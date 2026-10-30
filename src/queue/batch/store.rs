@@ -28,7 +28,7 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn open(manager: &QueueManager) -> Result<Self> {
         let database = manager.database()?;
-        let config = &manager.batches;
+        let config = &manager.config.batches;
 
         Ok(Self {
             connection: match &config.connection {

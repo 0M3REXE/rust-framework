@@ -54,7 +54,7 @@ mod redis;
 mod sqs;
 mod worker;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -64,7 +64,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 
-use crate::config::queue::{ConnectionConfig, DatabaseBatches, FailedJobs, Queue as QueueConfig};
+use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
 use crate::container::{self, Container, Inject, Services};
 use crate::context::Context;
 use crate::{Error, Result};
@@ -289,12 +289,7 @@ pub use laravel_omega_macros::queue_callback as callback;
 ///
 /// Resolve it with [`manager`] or inject it with `Inject<QueueManager>`.
 pub struct QueueManager {
-    default: String,
-    connections: BTreeMap<String, ConnectionConfig>,
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
-    failed: FailedJobs,
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
-    batches: DatabaseBatches,
+    config: QueueConfig,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
     created: Mutex<HashMap<String, Creation>>,
@@ -306,10 +301,7 @@ type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedDriver>>>>;
 impl QueueManager {
     pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
         Self {
-            default: config.default.clone(),
-            connections: config.connections.clone(),
-            failed: config.failed.clone(),
-            batches: config.batches.clone(),
+            config: config.clone(),
             fakes: Arc::default(),
             drivers,
             created: Mutex::default(),
@@ -328,17 +320,18 @@ impl QueueManager {
     /// The default connection's name, from `config.queue.default`.
     #[must_use]
     pub fn default_connection(&self) -> &str {
-        &self.default
+        &self.config.default
     }
 
     /// The names of every connection, sorted.
     #[must_use]
     pub fn connection_names(&self) -> Vec<String> {
-        self.connections.keys().cloned().collect()
+        self.config.connections.keys().cloned().collect()
     }
 
     fn connection(&self, name: &str) -> Result<&ConnectionConfig> {
-        self.connections
+        self.config
+            .connections
             .get(name)
             .ok_or_else(|| Error::msg(500, format!("queue connection `{name}` isn't defined")))
     }
@@ -346,7 +339,7 @@ impl QueueManager {
     /// Where a job goes: the chosen connection or the default one, and the chosen queue or the
     /// connection's.
     pub(crate) fn route(&self, connection: Option<&str>, queue: Option<&str>) -> Result<(String, String)> {
-        let connection = connection.unwrap_or(&self.default);
+        let connection = connection.unwrap_or(&self.config.default);
         let queue = queue.unwrap_or(self.connection(connection)?.queue());
 
         Ok((connection.to_owned(), queue.to_owned()))
@@ -468,10 +461,13 @@ impl QueueManager {
 
     #[cfg(all(feature = "sqs", feature = "database"))]
     pub(crate) fn cloud(&self) -> Option<&crate::config::queue::CloudQueue> {
-        self.connections.values().find_map(|connection| match connection {
-            ConnectionConfig::Cloud(cloud) => Some(cloud),
-            _ => None,
-        })
+        self.config
+            .connections
+            .values()
+            .find_map(|connection| match connection {
+                ConnectionConfig::Cloud(cloud) => Some(cloud),
+                _ => None,
+            })
     }
 
     fn created(&self) -> MutexGuard<'_, HashMap<String, Creation>> {
@@ -487,7 +483,7 @@ impl QueueManager {
 
     #[cfg(feature = "database")]
     pub(crate) fn failed(&self) -> Result<Option<database::Failed>> {
-        match &self.failed {
+        match &self.config.failed {
             FailedJobs::Database(config) => {
                 let database = self.database()?;
                 Ok(Some(database::Failed::new(&database, config)?))
@@ -498,7 +494,7 @@ impl QueueManager {
 
     #[cfg(not(feature = "database"))]
     pub(crate) fn failed(&self) -> Result<Option<std::convert::Infallible>> {
-        match &self.failed {
+        match &self.config.failed {
             FailedJobs::Database(_) => Err(Error::msg(
                 500,
                 "failed jobs are kept in a database table, which needs a database driver feature: \
@@ -563,7 +559,7 @@ async fn built_in(services: Container, definition: ConnectionDefinition) -> Resu
 impl fmt::Debug for QueueManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("QueueManager")
-            .field("default", &self.default)
+            .field("default", &self.config.default)
             .field("connections", &self.connection_names())
             .finish_non_exhaustive()
     }
