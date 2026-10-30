@@ -1336,6 +1336,13 @@ impl ValidationRule for Rule {
     }
 }
 
+#[cfg(feature = "database")]
+impl From<super::Unique> for Rule {
+    fn from(rule: super::Unique) -> Self {
+        Self(Kind::Unique(rule))
+    }
+}
+
 /// Matches the compiled pattern anywhere in the text, as [`Rule::regex`] does, for a [`Regex`]
 /// you built yourself, such as with [`RegexBuilder`](regex::RegexBuilder).
 ///
@@ -1348,13 +1355,6 @@ impl ValidationRule for Rule {
 /// ```
 ///
 /// [`Regex`]: regex::Regex
-#[cfg(feature = "database")]
-impl From<super::Unique> for Rule {
-    fn from(rule: super::Unique) -> Self {
-        Self(Kind::Unique(rule))
-    }
-}
-
 impl From<regex::Regex> for Rule {
     fn from(pattern: regex::Regex) -> Self {
         Self(Kind::Regex(pattern))
