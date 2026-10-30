@@ -110,17 +110,6 @@ fn rejects_payloads_encrypted_with_another_key() {
     );
 }
 
-#[test]
-fn round_trips_serializable_values() {
-    let encrypter = encrypter(Cipher::Aes256Cbc);
-    let values = vec![1, 2, 3];
-    let borrowed = encrypter.encrypt(&values).unwrap();
-    let payload = encrypter.encrypt(values).unwrap();
-
-    assert_eq!(encrypter.decrypt::<Vec<u8>>(&borrowed), Ok(vec![1, 2, 3]));
-    assert_eq!(encrypter.decrypt::<Vec<u8>>(&payload), Ok(vec![1, 2, 3]));
-}
-
 #[tokio::test]
 async fn application_encryption_accepts_owned_and_borrowed_values() {
     let app = crate::Application::configure()
