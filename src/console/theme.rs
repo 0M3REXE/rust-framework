@@ -10,7 +10,7 @@ use super::color::{Code, Colors};
 pub(crate) enum Tone {
     /// Neutral status, such as `●` messages and 3xx statuses.
     Info,
-    /// Completed work, such as `◆` and `◇` markers, `DONE`, and 2xx statuses.
+    /// Completed work, such as `◆` and `◇` markers, `Ran`, and 2xx statuses.
     Success,
     /// Warnings, retries, and 4xx statuses.
     Warning,
@@ -18,7 +18,7 @@ pub(crate) enum Tone {
     Error,
     /// Names the reader acts on: command names, options, HTTP methods, and the active prompt.
     Accent,
-    /// Supporting detail: headers, durations, hints, rails, and answered prompts.
+    /// Supporting detail: headers, durations, hints, and answered prompts.
     Muted,
 }
 
