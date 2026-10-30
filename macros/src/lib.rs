@@ -29,6 +29,7 @@ mod listener;
 mod mailable;
 mod middleware;
 mod migrations;
+mod notification;
 mod once;
 mod policy;
 mod query;
@@ -173,6 +174,20 @@ pub fn debug_handler(args: TokenStream, input: TokenStream) -> TokenStream {
             .into();
     }
     debug_handler::expand(parse_macro_input!(input as syn::ItemFn))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make a notification from the impl holding its `mail` and `sms` methods, and optionally its
+/// `channels` method. Use through `laravel::notification`.
+#[proc_macro_attribute]
+pub fn notification(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`notification` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    notification::expand(parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

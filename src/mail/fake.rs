@@ -310,11 +310,27 @@ struct Record {
     delivery: Delivery,
 }
 
+/// A mailable's type, which the fake files each email under.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Kind {
+    id: TypeId,
+    name: &'static str,
+}
+
+impl Kind {
+    pub(crate) fn of<M: Mailable>() -> Self {
+        Self {
+            id: TypeId::of::<M>(),
+            name: type_name::<M>(),
+        }
+    }
+}
+
 impl Recording {
-    pub(super) fn record<M: Mailable>(&self, mailer: String, delivery: Delivery) {
+    pub(super) fn record(&self, kind: Kind, mailer: String, delivery: Delivery) {
         let record = Record {
-            mailable: TypeId::of::<M>(),
-            mailable_name: type_name::<M>(),
+            mailable: kind.id,
+            mailable_name: kind.name,
             mailer,
             delivery,
         };

@@ -72,6 +72,7 @@ pub mod http;
 #[cfg(feature = "inertia")]
 pub mod inertia;
 pub mod mail;
+pub mod notification;
 pub mod numeric;
 pub mod prelude;
 pub mod process;
@@ -143,6 +144,11 @@ pub use laravel_omega_macros::embed;
 /// async fn missing_application_argument() {}
 /// ```
 pub use laravel_omega_macros::test;
+
+/// Make a notification from the impl holding its `mail` and `sms` methods. Importing
+/// `laravel::notification` brings in both this attribute and the module. See
+/// [`notification`](mod@notification).
+pub use laravel_omega_macros::notification;
 
 pub use crate::clock::now;
 pub use crate::config::config;

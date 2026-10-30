@@ -42,6 +42,7 @@
     - [Strings](#differs-strings)
     - [Broadcasting](#differs-broadcasting)
     - [Mail](#differs-mail)
+    - [Notifications](#differs-notifications)
     - [SMS](#differs-sms)
 - [What isn't here yet](#what-isnt-here-yet)
 
@@ -1073,6 +1074,25 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Markdown mailables with `<x-mail::message>`, `<x-mail::button>`, and other components | Views extend `laravel::mail.message` and import macros from `laravel::mail.components`. `Message::view` generates the text body from the same view. There's no Markdown, no CSS inlining, and no themes. The components carry inline styles. To show a logo in the header, set `MAIL_LOGO_URL` |
 | `php artisan vendor:publish --tag=laravel-mail` | Copy a view into `resources/views/vendor/laravel/mail/` |
 | `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable. `assert_queued_where` predicates also read the job's `queue()`, `connection()`, and `delay()` |
+
+<a name="differs-notifications"></a>
+### Notifications
+
+[Notifications](notifications.md) send email and text messages. The compiler checks each notification's channels.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `via($notifiable)` returns `['mail', 'vonage']` | A `#[notification]` impl sends each channel it has a method for: `mail`, `sms`, or both. To choose for each notifiable, add a `channels` method that calls `channels.add(Sms)`. It can't query the database, so load preferences before you send |
+| `toMail` returns a `MailMessage` built with `line`, `action`, and other methods, or a `Mailable` that sets its own `to` | `mail` returns any mailable, such as a derived `Mailable` with its own view. The send adds the notifiable's address to the mailable's recipients |
+| `toVonage` returns a `VonageMessage` | `sms` returns the text, or an `sms::Message` to set `from` |
+| The `Notifiable` trait, with `routeNotificationForMail` and `routeNotificationForVonage` | `impl ReceivesMail for User` and `impl ReceivesSms for User`, whose methods return the address and number, or `None` to skip that channel |
+| `$user->notify(new InvoicePaid($invoice))` and `Notification::send($users, ...)` | `notification::to(&user).send(InvoicePaid { invoice }).await?`, and `notification::to(&users)` for several |
+| `ShouldQueue` on a notification, or `sendNow` | `queue` or `send`. Whether to queue is the caller's choice, not the notification's |
+| A queued notification serializes itself, and the worker builds each channel's message | `queue` builds every message in the caller and queues one delivery job for each notifiable and channel |
+| `shouldSend($notifiable, $channel)` runs in the worker | There's no check in the worker. To decide at delivery time, dispatch a job of your own that checks, then sends the notification |
+| `Notification::route('mail', $address)` for on-demand notifications | Send a mailable with `mail::to(address)` or a text with `sms::to(number)` |
+| `Notification::fake()` with `assertSentTo($user, InvoicePaid::class)` | `notification::fake()` with `assert_sent_to::<InvoicePaid>(&user)`. `assert_sent_to_where` predicates read the rendered `mail()` and `sms()` |
+| The `database` and `broadcast` channels | Not built yet |
 
 <a name="differs-sms"></a>
 ### SMS

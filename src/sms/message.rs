@@ -130,7 +130,7 @@ impl Message {
     }
 
     /// Check the message and address it to one number...
-    pub(super) fn render(self, to: Option<PhoneNumber>, default_from: Option<&str>) -> Result<Sms> {
+    pub(crate) fn render(self, to: Option<PhoneNumber>, default_from: Option<&str>) -> Result<Sms> {
         let to = to
             .ok_or_else(|| Error::msg(500, "the SMS has no recipient; start it with `sms::to(number)`"))?
             .normalized()?;

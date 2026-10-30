@@ -7,13 +7,14 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
-use super::fake::{Delivery, QueuedEmail};
+use super::fake::{Delivery, Kind, QueuedEmail};
 use super::message::Envelope;
-use super::{Email, MailManager, Mailable, Recipients, SentMessage};
+use super::transport::Mailer;
+use super::{Address, Email, MailManager, Mailable, Recipients, SentMessage};
 use crate::context::Context;
 use crate::foundation::Background;
 use crate::foundation::logging::MAIL_TARGET;
-use crate::queue::{Attempt, Delay, Job, JobOptions};
+use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
 use crate::{Error, Result};
 
 /// An email's recipients and mailer, waiting for a mailable to send. Start one with
@@ -102,9 +103,7 @@ impl PendingMail {
         PendingQueue {
             mail: self,
             mailable,
-            connection: None,
-            queue: None,
-            delay: None,
+            placement: Placement::default(),
             caller: Location::caller(),
         }
     }
@@ -151,7 +150,7 @@ impl PendingMail {
                 )
             })?;
             if let Some(recording) = manager.fakes.active() {
-                recording.record::<M>(name, Delivery::Sent(email));
+                recording.record(Kind::of::<M>(), name, Delivery::Sent(email));
                 return Ok(());
             }
 
@@ -210,12 +209,7 @@ impl<M: Mailable> IntoFuture for PendingSend<M> {
             let mailer = manager.mailer(&name)?;
             let email = prepare(&context, self.mailable, self.mail.envelope)?;
 
-            if let Some(recording) = manager.fakes.active() {
-                recording.record::<M>(name, Delivery::Sent(email));
-                return Ok(SentMessage::default());
-            }
-
-            mailer.deliver(email).await
+            send_rendered(&manager, &mailer, Kind::of::<M>(), email).await
         })
     }
 }
@@ -225,28 +219,26 @@ impl<M: Mailable> IntoFuture for PendingSend<M> {
 pub struct PendingQueue<M> {
     mail: PendingMail,
     mailable: M,
-    connection: Option<String>,
-    queue: Option<String>,
-    delay: Option<Delay>,
+    placement: Placement,
     caller: &'static Location<'static>,
 }
 
 impl<M> PendingQueue<M> {
     /// Dispatch the delivery job to this queue connection, rather than `MAIL_QUEUE_CONNECTION`.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.connection = Some(connection.into());
+        self.placement.connection = Some(connection.into());
         self
     }
 
     /// Dispatch the delivery job to this queue, rather than `MAIL_QUEUE`.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.queue = Some(queue.into());
+        self.placement.queue = Some(queue.into());
         self
     }
 
     /// Wait before sending: a span or duration, or a timestamp to wait until.
     pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
-        self.delay = Some(delay.into());
+        self.placement.delay = Some(delay.into());
         self
     }
 }
@@ -256,9 +248,7 @@ impl<M> fmt::Debug for PendingQueue<M> {
         f.debug_struct("PendingQueue")
             .field("mail", &self.mail)
             .field("mailable", &type_name::<M>())
-            .field("connection", &self.connection)
-            .field("queue", &self.queue)
-            .field("delay", &self.delay)
+            .field("placement", &self.placement)
             .finish()
     }
 }
@@ -274,40 +264,128 @@ impl<M: Mailable> IntoFuture for PendingQueue<M> {
             let mailer = self.mail.mailer.unwrap_or_else(|| manager.default.clone());
             manager.mailer(&mailer)?;
             let email = prepare(&context, self.mailable, self.mail.envelope)?;
+            let (connection, queue) = resolve(&context, &self.placement)?;
 
-            let config = &context.config().mail;
-            let queues = crate::queue::QueueManager::of(context.services());
-            let connection = self
-                .connection
-                .or_else(|| config.queue_connection.clone())
-                .unwrap_or_else(|| queues.default_connection().to_owned());
-            let queue = queues.default_queue(self.queue.as_deref().or(config.queue.as_deref()), &connection)?;
-
-            if let Some(recording) = manager.fakes.active() {
-                let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
-                let record = move || async move {
-                    let queued = QueuedEmail::new(email, connection, queue, delay);
-                    recording.record::<M>(mailer, Delivery::Queued(queued));
-                    Ok(())
-                };
-                #[cfg(feature = "database")]
-                return crate::db::after_commit(record).await;
-                #[cfg(not(feature = "database"))]
-                return record().await;
-            }
-
-            let job = Deliver {
+            queue_rendered(
+                &manager,
                 mailer,
-                email: email.encrypt()?,
-            };
-            let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-            if let Some(delay) = self.delay {
-                dispatch = dispatch.delay(delay);
-            }
-
-            dispatch.await.map(drop)
+                Kind::of::<M>(),
+                email,
+                connection,
+                queue,
+                self.placement.delay,
+            )
+            .await
         })
     }
+}
+
+/// An email rendered for one recipient, waiting to go through the default mailer. A
+/// notification's mail channel renders one for each notifiable.
+#[derive(Debug)]
+pub struct Rendered {
+    pub(crate) email: Email,
+    kind: Kind,
+}
+
+impl Rendered {
+    /// Render the mailable with this address added to its recipients.
+    pub(crate) fn new<M: Mailable>(context: &Context, mailable: M, to: Address) -> Result<Self> {
+        let envelope = Envelope {
+            to: vec![to],
+            ..Envelope::default()
+        };
+
+        Ok(Self {
+            email: prepare(context, mailable, envelope)?,
+            kind: Kind::of::<M>(),
+        })
+    }
+
+    /// Send the email through the default mailer, now.
+    pub(crate) async fn send(self, context: &Context) -> Result<()> {
+        let manager = MailManager::of(context);
+        let mailer = manager.mailer(&manager.default)?;
+
+        send_rendered(&manager, &mailer, self.kind, self.email).await.map(drop)
+    }
+
+    /// Queue the email for the default mailer.
+    pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
+        let manager = MailManager::of(context);
+        manager.mailer(&manager.default)?;
+        let (connection, queue) = resolve(context, placement)?;
+        let mailer = manager.default.clone();
+
+        queue_rendered(
+            &manager,
+            mailer,
+            self.kind,
+            self.email,
+            connection,
+            queue,
+            placement.delay,
+        )
+        .await
+    }
+}
+
+/// The connection and queue, after `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE`, and the queue defaults
+/// apply.
+fn resolve(context: &Context, placement: &Placement) -> Result<(String, String)> {
+    let config = &context.config().mail;
+
+    placement.resolve(
+        context.services(),
+        config.queue_connection.as_deref(),
+        config.queue.as_deref(),
+    )
+}
+
+/// Send a rendered email through the mailer, or record it in the active fake.
+async fn send_rendered(manager: &MailManager, mailer: &Mailer, kind: Kind, email: Email) -> Result<SentMessage> {
+    if let Some(recording) = manager.fakes.active() {
+        recording.record(kind, mailer.name.to_string(), Delivery::Sent(email));
+        return Ok(SentMessage::default());
+    }
+
+    mailer.deliver(email).await
+}
+
+/// Dispatch a delivery job for a rendered email, or record it in the active fake once the current
+/// transaction commits.
+async fn queue_rendered(
+    manager: &MailManager,
+    mailer: String,
+    kind: Kind,
+    email: Email,
+    connection: String,
+    queue: String,
+    delay: Option<Delay>,
+) -> Result<()> {
+    if let Some(recording) = manager.fakes.active() {
+        let delay = delay.map_or(Duration::ZERO, |delay| delay.remaining());
+        let record = move || async move {
+            let queued = QueuedEmail::new(email, connection, queue, delay);
+            recording.record(kind, mailer, Delivery::Queued(queued));
+            Ok(())
+        };
+        #[cfg(feature = "database")]
+        return crate::db::after_commit(record).await;
+        #[cfg(not(feature = "database"))]
+        return record().await;
+    }
+
+    let job = Deliver {
+        mailer,
+        email: email.encrypt()?,
+    };
+    let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
+    if let Some(delay) = delay {
+        dispatch = dispatch.delay(delay);
+    }
+
+    dispatch.await.map(drop)
 }
 
 /// Build and render a mailable for sending, which needs at least one recipient...
