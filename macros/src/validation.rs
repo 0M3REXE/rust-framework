@@ -35,16 +35,17 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let mut detects_children = false;
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
-        let (nullable, ty) = option_inner(&field.ty).map_or((false, &field.ty), |ty| (true, ty));
+        let (nullable, ty) = optional(&field.ty);
+        let item = list_item(ty).map(optional);
         let mut parsed = ParsedRules::default();
         for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
             if matches!(&attr.meta, syn::Meta::Path(_)) {
-                let entry = if list_item(ty).is_some() {
-                    Entry::Each(attr.path().span(), None)
+                let children = if item.is_some() {
+                    Children::Each
                 } else {
-                    Entry::Nested(attr.path().span())
+                    Children::Nested
                 };
-                parsed.extend([entry])?;
+                parsed.extend([Entry::Children(attr.path().span(), children)])?;
             } else {
                 parsed
                     .extend(attr.parse_args_with(syn::punctuated::Punctuated::<Entry, Token![,]>::parse_terminated)?)?;
@@ -52,8 +53,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         }
         parsed.check_messages()?;
         let has_rules = !parsed.rules.is_empty()
-            || parsed.each.is_some()
-            || parsed.nested
+            || parsed.children.is_some()
             || parsed.label.is_some()
             || !parsed.messages.is_empty();
         if names_field.skip {
@@ -92,62 +92,6 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         }
         parsed.bind_field(ty, &original, ident)?;
         parsed.infer_string(ty);
-        if parsed.nested && parsed.each.is_some() {
-            return Err(syn::Error::new_spanned(
-                field,
-                "use `nested` for an object or `each` for a list, not both",
-            ));
-        }
-        // Without `nested` or `each`, a field whose type implements `Validate` applies its rules...
-        let children = if parsed.nested || parsed.each.is_some() {
-            quote!()
-        } else {
-            detects_children = true;
-            let children = quote!(::laravel::validation::__private::Children);
-            match list_item(ty) {
-                Some(item) => {
-                    let (nullable_item, item) = option_inner(item).map_or((false, item), |item| (true, item));
-                    quote!(let rules = (&#children::<#item>::NEW).each(rules, #field_name, #nullable_item);)
-                }
-                None => quote!(let rules = (&#children::<#ty>::NEW).nested(rules, #field_name);),
-            }
-        };
-        let nested = if parsed.nested {
-            add_bound(ty, &input.ident, &mut input.generics);
-            quote!(.nested::<#ty>(#field_name))
-        } else {
-            quote!()
-        };
-        let each = if let Some(entries) = parsed.each.take() {
-            let item = list_item(ty).ok_or_else(|| syn::Error::new_spanned(field, "`each` requires a `Vec` field"))?;
-            let (nullable_item, item) = option_inner(item).map_or((false, item), |item| (true, item));
-            let each = match entries {
-                None => {
-                    add_bound(item, &input.ident, &mut input.generics);
-                    quote!(.each::<#item>(#field_name))
-                }
-                Some(entries) => {
-                    let mut entries = ParsedRules::default().with_entries(entries)?;
-                    entries.check_messages()?;
-                    if entries.each.is_some() || entries.nested {
-                        return Err(syn::Error::new_spanned(
-                            field,
-                            "use a validated item struct for nested `each` rules",
-                        ));
-                    }
-                    entries.bind_field(item, &original, ident)?;
-                    entries.infer_string(item);
-                    let presentation = entries.presentation(&field_name, true);
-                    let rules = entries.rules;
-                    let rules = rule_list(&rules);
-                    quote!(.each_value(#field_name, #rules) #presentation)
-                }
-            };
-            let nullable_item = nullable_item.then(|| quote!(.nullable_items(#field_name)));
-            quote!(#each #nullable_item)
-        } else {
-            quote!()
-        };
         let presentation = parsed.presentation(&field_name, false);
         let rules = rule_list(&parsed.rules);
         let nullable = nullable.then(|| quote!(.nullable(#field_name)));
@@ -155,9 +99,52 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             .aliases
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
-        declarations.push(quote! {
-            let rules = rules.field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation;
-            #children
+        let field_rules = quote!(rules.field(#field_name, #rules) #nullable #(#aliases)*);
+        let nullable_items = item
+            .is_some_and(|(nullable_item, _)| nullable_item)
+            .then(|| quote!(.nullable_items(#field_name)));
+        let items = || item.ok_or_else(|| syn::Error::new_spanned(field, "`each` requires a `Vec` field"));
+        declarations.push(match parsed.children {
+            // Without `nested` or `each`, the field's type supplies its rules when it implements `Validate`.
+            None => {
+                detects_children = true;
+                let children = quote!(::laravel::validation::__private::Children);
+                let detect = match item {
+                    Some((nullable_item, item)) => {
+                        quote!((&#children::<#item>::NEW).each(rules, #field_name, #nullable_item))
+                    }
+                    None => quote!((&#children::<#ty>::NEW).nested(rules, #field_name)),
+                };
+                quote!(let rules = #field_rules #presentation; let rules = #detect;)
+            }
+            Some(Children::Nested) => {
+                add_bound(ty, &input.ident, &mut input.generics);
+                quote!(let rules = #field_rules .nested::<#ty>(#field_name) #presentation;)
+            }
+            Some(Children::Each) => {
+                let (_, item) = items()?;
+                add_bound(item, &input.ident, &mut input.generics);
+                quote!(let rules = #field_rules .each::<#item>(#field_name) #nullable_items #presentation;)
+            }
+            Some(Children::Values(entries)) => {
+                let (_, item) = items()?;
+                let mut entries = ParsedRules::default().with_entries(entries)?;
+                entries.check_messages()?;
+                if entries.children.is_some() {
+                    return Err(syn::Error::new_spanned(
+                        field,
+                        "use a validated item struct for nested `each` rules",
+                    ));
+                }
+                entries.bind_field(item, &original, ident)?;
+                entries.infer_string(item);
+                let item_presentation = entries.presentation(&field_name, true);
+                let item_rules = rule_list(&entries.rules);
+                quote! {
+                    let rules = #field_rules .each_value(#field_name, #item_rules) #item_presentation #nullable_items
+                        #presentation;
+                }
+            }
         });
     }
     // A current password field is often only validated, so validating it counts as reading it.
@@ -320,12 +307,21 @@ fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
     Ok(Settings { form, authorize })
 }
 
+/// What validates a field's children.
+enum Children {
+    /// `nested`: the field's type validates it as an object.
+    Nested,
+    /// `each`: the item type validates each item of the list.
+    Each,
+    /// `each(rule, ...)`: these rules validate each item of the list.
+    Values(Vec<Entry>),
+}
+
 enum Entry {
     Builtin(syn::Ident, TokenStream, bool),
-    Nested(Span),
     Custom(Expr),
     NamedCustom(syn::Ident, Expr),
-    Each(Span, Option<Vec<Entry>>),
+    Children(Span, Children),
     Label(LitStr),
     Messages(Vec<MessageEntry>),
 }
@@ -395,12 +391,12 @@ impl Entry {
                 if !bare(input) {
                     return Err(usage("`nested` takes no arguments"));
                 }
-                Self::Nested(ident.span())
+                Self::Children(ident.span(), Children::Nested)
             }
             "each" => {
                 input.call(syn::Ident::parse_any)?;
                 if bare(input) {
-                    return Ok(Some(Self::Each(ident.span(), None)));
+                    return Ok(Some(Self::Children(ident.span(), Children::Each)));
                 }
                 if !input.peek(syn::token::Paren) {
                     return Err(usage("expected `each` or `each(rule, ...)`"));
@@ -408,7 +404,7 @@ impl Entry {
                 let content;
                 syn::parenthesized!(content in input);
                 let entries = content.parse_terminated(Entry::parse, Token![,])?;
-                Self::Each(ident.span(), Some(entries.into_iter().collect()))
+                Self::Children(ident.span(), Children::Values(entries.into_iter().collect()))
             }
             "label" => {
                 input.call(syn::Ident::parse_any)?;
@@ -989,8 +985,7 @@ struct ParsedRules {
     builtins: std::collections::HashSet<String>,
     custom_names: Vec<String>,
     required_position: usize,
-    nested: bool,
-    each: Option<Option<Vec<Entry>>>,
+    children: Option<Children>,
     label: Option<LitStr>,
     messages: Vec<MessageEntry>,
 }
@@ -1049,12 +1044,6 @@ impl ParsedRules {
                         self.required_position = self.rules.len();
                     }
                 }
-                Entry::Nested(span) => {
-                    if self.nested {
-                        return Err(syn::Error::new(span, "duplicate nested rule"));
-                    }
-                    self.nested = true;
-                }
                 Entry::Custom(expression) => self
                     .rules
                     .push(quote!(::laravel::validation::Rule::custom(#expression))),
@@ -1081,11 +1070,14 @@ impl ParsedRules {
                         self.messages.push(message);
                     }
                 }
-                Entry::Each(span, entries) => {
-                    if self.each.is_some() {
-                        return Err(syn::Error::new(span, "duplicate each rule"));
+                Entry::Children(span, children) => {
+                    if self.children.is_some() {
+                        return Err(syn::Error::new(
+                            span,
+                            "a field takes one `nested`, `each`, or bare `#[validate]`",
+                        ));
                     }
-                    self.each = Some(entries);
+                    self.children = Some(children);
                 }
             }
         }
@@ -1211,6 +1203,11 @@ fn depends_on_generics(ty: &Type, generics: &syn::Generics) -> bool {
         syn::GenericParam::Const(parameter) => contains(quote!(#ty), &parameter.ident),
         syn::GenericParam::Lifetime(_) => false,
     })
+}
+
+/// Whether the type is an `Option`, and the type it holds.
+fn optional(ty: &Type) -> (bool, &Type) {
+    option_inner(ty).map_or((false, ty), |inner| (true, inner))
 }
 
 fn list_item(ty: &Type) -> Option<&Type> {
