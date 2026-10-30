@@ -1,9 +1,9 @@
-use std::any::type_name;
+use std::any::{Any, type_name};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::NotifiedBy;
 use super::sealed::{Delivery, Prepared, Route};
+use super::{Channel, NotifiedBy};
 use crate::context::Context;
 use crate::mail::Email;
 use crate::sms::Sms;
@@ -230,6 +230,7 @@ impl NotificationFake {
                 if let Some(sms) = &record.sent.sms {
                     channels.push(format!("sms to {}: {:?}", sms.to(), sms.text()));
                 }
+                channels.extend(record.sent.channels.iter().map(|sent| sent.summary.clone()));
                 format!("{} {delivery} by {}", record.notification, channels.join(" and "))
             })
             .collect()
@@ -258,8 +259,23 @@ impl Drop for NotificationFake {
 pub struct SentNotification {
     mail: Option<Email>,
     sms: Option<Sms>,
+    channels: Vec<ChannelMessage>,
     queued: bool,
     routes: Vec<Route>,
+}
+
+/// A package channel's message, kept for [`SentNotification::message`]...
+#[derive(Clone)]
+struct ChannelMessage {
+    channel: &'static str,
+    message: Arc<dyn Any + Send + Sync>,
+    summary: String,
+}
+
+impl fmt::Debug for ChannelMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.summary)
+    }
 }
 
 impl SentNotification {
@@ -273,6 +289,16 @@ impl SentNotification {
     #[must_use]
     pub const fn sms(&self) -> Option<&Sms> {
         self.sms.as_ref()
+    }
+
+    /// The message on a package channel, when the notifiable received it, as in
+    /// `sent.message::<Slack>()`.
+    #[must_use]
+    pub fn message<C: Channel>(&self) -> Option<&C::Message> {
+        self.channels
+            .iter()
+            .find(|sent| sent.channel == C::NAME)
+            .and_then(|sent| sent.message.downcast_ref())
     }
 
     /// Whether the notification was queued, rather than sent now.
@@ -320,6 +346,7 @@ impl Recording {
             let mut sent = SentNotification {
                 mail: None,
                 sms: None,
+                channels: Vec::new(),
                 queued,
                 routes: delivery.routes,
             };
@@ -327,6 +354,15 @@ impl Recording {
                 match message {
                     Prepared::Mail(rendered) => sent.mail = Some(rendered.email),
                     Prepared::Sms(sms) => sent.sms = Some(sms),
+                    Prepared::Channel(outgoing) => {
+                        let channel = outgoing.channel();
+                        let (message, summary) = outgoing.into_recorded();
+                        sent.channels.push(ChannelMessage {
+                            channel,
+                            message,
+                            summary,
+                        });
+                    }
                 }
             }
             Record {

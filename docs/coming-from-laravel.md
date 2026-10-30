@@ -1078,7 +1078,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-notifications"></a>
 ### Notifications
 
-[Notifications](notifications.md) send email and text messages. The compiler checks each notification's channels.
+[Notifications](notifications.md) send email, text messages, and messages on package channels. The compiler checks each notification's channels.
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -1092,6 +1092,8 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `shouldSend($notifiable, $channel)` runs in the worker | There's no check in the worker. To decide at delivery time, dispatch a job of your own that checks, then sends the notification |
 | `Notification::route('mail', $address)` for on-demand notifications | Send a mailable with `mail::to(address)` or a text with `sms::to(number)` |
 | `Notification::fake()` with `assertSentTo($user, InvoicePaid::class)` | `notification::fake()` with `assert_sent_to::<InvoicePaid>(&user)`. `assert_sent_to_where` predicates read the rendered `mail()` and `sms()` |
+| A custom channel class with `send($notifiable, $notification)`, which calls a `toSlack` method on the notification | A unit struct with `#[notification::channel]` on an `impl` that holds `async fn send(route, message)`. The notification marks the method that builds the message with `#[via(Slack)]`, and the compiler checks that the method exists |
+| `routeNotificationForSlack` on the notifiable | `impl Receives<Slack> for User`, whose `route` method returns the route, or `None` to skip the channel |
 | The `database` and `broadcast` channels | Not built yet |
 
 <a name="differs-sms"></a>
