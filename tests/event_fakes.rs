@@ -135,30 +135,6 @@ async fn excepted_types_run_their_listeners_while_others_are_faked() {
 }
 
 #[tokio::test]
-async fn events_are_asserted_not_dispatched_by_what_they_carry() {
-    let app = application();
-    app.scope(async || {
-        let events = event::fake();
-        app.post("/orders").await.assert_ok();
-
-        events.assert_not_dispatched_where::<OrderPlaced>(|event| event.id == 7);
-        let matched = catch_unwind(AssertUnwindSafe(|| {
-            events.assert_not_dispatched_where::<OrderPlaced>(|event| event.id == 42);
-        }))
-        .expect_err("a matching event was dispatched");
-
-        assert_eq!(
-            matched.downcast_ref::<String>().map(String::as_str),
-            Some(
-                "unexpected event `integration::event_fakes::OrderPlaced` matching the predicate: \
-                 1 of 1 recorded event(s) of this type match"
-            )
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn nested_fakes_have_fresh_recordings_and_restore_the_enclosing_fake() {
     let app = application();
     app.scope(async || {
@@ -430,6 +406,16 @@ async fn assertion_failures_name_the_event_and_observed_count() {
         assert!(message(error).contains("recorded 1 event(s)"));
         let error = catch_unwind(AssertUnwindSafe(|| events.assert_not_dispatched::<OrderPlaced>())).unwrap_err();
         assert!(message(error).contains("recorded 1"));
+        events.assert_not_dispatched_where::<OrderPlaced>(|event| event.id == 7);
+        let error = catch_unwind(AssertUnwindSafe(|| {
+            events.assert_not_dispatched_where::<OrderPlaced>(|event| event.id == 42)
+        }))
+        .unwrap_err();
+        assert_eq!(
+            message(error),
+            "unexpected event `integration::event_fakes::OrderPlaced` matching the predicate: \
+             1 of 1 recorded event(s) of this type match"
+        );
         let error = catch_unwind(AssertUnwindSafe(|| events.assert_nothing_dispatched())).unwrap_err();
         assert!(message(error).contains("OrderPlaced"));
     })
