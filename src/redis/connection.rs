@@ -194,10 +194,14 @@ impl Connection {
     ///
     /// # Errors
     /// Fails when the message doesn't serialize, or the command fails.
-    pub async fn publish(&mut self, channel: &str, message: impl Serialize) -> Result<usize> {
+    pub async fn publish(&self, channel: &str, message: impl Serialize) -> Result<usize> {
         let body = message::body(message)?;
 
-        Ok(::redis::cmd("PUBLISH").arg(channel).arg(body).query_async(self).await?)
+        Ok(::redis::cmd("PUBLISH")
+            .arg(channel)
+            .arg(body)
+            .query_async(&mut self.clone())
+            .await?)
     }
 
     /// Open a dedicated connection for commands that would hold up the shared connection, such as `BLPOP`,
@@ -249,12 +253,7 @@ impl Connection {
     /// # Errors
     /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn subscribe(&self, channels: impl ToRedisArgs) -> Result<Subscription> {
-        let topics = Topics {
-            channels: channels.to_redis_args(),
-            patterns: Vec::new(),
-        };
-
-        self.listen("subscriptions", topics).await
+        self.listen(Topics::Channels(channels.to_redis_args())).await
     }
 
     /// Subscribe to the channels that match patterns, such as `users.*`, as [`subscribe`](Self::subscribe) does.
@@ -263,16 +262,11 @@ impl Connection {
     /// # Errors
     /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn psubscribe(&self, patterns: impl ToRedisArgs) -> Result<Subscription> {
-        let topics = Topics {
-            channels: Vec::new(),
-            patterns: patterns.to_redis_args(),
-        };
-
-        self.listen("subscriptions", topics).await
+        self.listen(Topics::Patterns(patterns.to_redis_args())).await
     }
 
-    async fn listen(&self, feature: &str, topics: Topics) -> Result<Subscription> {
-        let server = self.server(feature)?;
+    async fn listen(&self, topics: Topics) -> Result<Subscription> {
+        let server = self.server("subscriptions")?;
 
         Subscription::open(server.client.clone(), server.connect_timeout, topics).await
     }
@@ -317,25 +311,7 @@ impl ConnectionLike for Connection {
         let span = self.span(None);
         let send = async move {
             let started = Instant::now();
-            let replies = match &self.0.target {
-                Target::Server(server) => {
-                    let shared = server.shared();
-                    let replies = (*shared).clone().req_packed_commands(pipeline, offset, count).await;
-                    let lost = match &replies {
-                        Ok(replies) => replies.iter().any(is_read_only),
-                        Err(error) => error.is_connection_dropped() || error.is_timeout(),
-                    };
-                    if lost {
-                        server.forget(&shared);
-                    }
-
-                    replies
-                }
-                Target::Cluster(cluster) => match cluster.connection().await {
-                    Ok(mut connection) => connection.req_packed_commands(pipeline, offset, count).await,
-                    Err(error) => Err(error),
-                },
-            };
+            let replies = self.0.target.send_pipeline(pipeline, offset, count).await;
             let error = || match &replies {
                 Ok(replies) => replies.iter().find_map(server_error),
                 Err(error) => Some(error.to_string()),
@@ -388,7 +364,7 @@ impl Connection {
     /// Log a command, or a pipeline when there's no command, at `debug`. Arguments are left out, since they may
     /// hold secrets.
     fn log(&self, cmd: Option<&Cmd>, commands: usize, error: impl FnOnce() -> Option<String>, started: Instant) {
-        if !tracing::enabled!(target: "laravel::redis", tracing::Level::DEBUG) {
+        if !tracing::enabled!(target: crate::foundation::logging::REDIS_TARGET, tracing::Level::DEBUG) {
             return;
         }
 
@@ -396,7 +372,7 @@ impl Connection {
         let duration_ms = crate::foundation::logging::duration_ms(started.elapsed());
         match error() {
             None => tracing::debug!(
-                target: "laravel::redis",
+                target: crate::foundation::logging::REDIS_TARGET,
                 connection = %self.0.name,
                 command,
                 commands,
@@ -404,7 +380,7 @@ impl Connection {
                 "Redis command executed",
             ),
             Some(error) => tracing::debug!(
-                target: "laravel::redis",
+                target: crate::foundation::logging::REDIS_TARGET,
                 connection = %self.0.name,
                 command,
                 commands,
@@ -443,13 +419,42 @@ impl Target {
             Self::Server(server) => {
                 let shared = server.shared();
                 let reply = (*shared).clone().req_packed_command(cmd).await;
-                if is_lost_connection(&reply) || reply.as_ref().is_err_and(RedisError::is_timeout) {
+                let lost = match &reply {
+                    Ok(value) => is_read_only(value),
+                    Err(error) => is_unusable(error),
+                };
+                if lost {
                     server.forget(&shared);
                 }
 
                 reply
             }
             Self::Cluster(cluster) => cluster.connection().await?.req_packed_command(cmd).await,
+        }
+    }
+
+    async fn send_pipeline(&self, pipeline: &Pipeline, offset: usize, count: usize) -> RedisResult<Vec<Value>> {
+        match self {
+            Self::Server(server) => {
+                let shared = server.shared();
+                let replies = (*shared).clone().req_packed_commands(pipeline, offset, count).await;
+                let lost = match &replies {
+                    Ok(replies) => replies.iter().any(is_read_only),
+                    Err(error) => is_unusable(error),
+                };
+                if lost {
+                    server.forget(&shared);
+                }
+
+                replies
+            }
+            Self::Cluster(cluster) => {
+                cluster
+                    .connection()
+                    .await?
+                    .req_packed_commands(pipeline, offset, count)
+                    .await
+            }
         }
     }
 }
@@ -497,7 +502,6 @@ impl Server {
     }
 
     /// After a lost connection, give the next command a fresh connection, which looks the host up again...
-    /// A socket that stops answering never closes, so a timed-out command loses it too.
     /// A demoted primary keeps its socket open but answers writes with `READONLY`, so reconnecting in place
     /// would stay on it. Only the connection that failed is forgotten, not one another command already replaced...
     fn forget(&self, used: &Arc<ConnectionManager>) {
@@ -553,6 +557,12 @@ fn is_lost_connection(reply: &RedisResult<Value>) -> bool {
         Ok(value) => is_read_only(value),
         Err(error) => error.is_connection_dropped(),
     }
+}
+
+/// Whether a failed command leaves its connection unusable: the socket dropped, or it stopped answering and
+/// never closes.
+fn is_unusable(error: &RedisError) -> bool {
+    error.is_connection_dropped() || error.is_timeout()
 }
 
 fn is_read_only(value: &Value) -> bool {

@@ -380,7 +380,7 @@ async fn subscriptions_receive_published_messages() {
     }
 
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.default_connection().unwrap();
+    let connection = manager.default_connection().unwrap();
     let channel = key("orders");
     let mut messages = connection.subscribe(channel.as_str()).await.unwrap();
     let mut matching = connection.psubscribe(format!("{channel}*")).await.unwrap();
@@ -486,7 +486,7 @@ async fn subscriptions_resubscribe_after_a_lost_connection() {
     proxy.drop_connections(false);
 
     // Publish until both subscriptions are back, since a message sent while they reconnect is lost...
-    let mut publisher = manager.default_connection().unwrap();
+    let publisher = manager.default_connection().unwrap();
     let started = Instant::now();
     while publisher.publish(&channel, "probe").await.unwrap_or(0) == 0
         || publisher.publish(&format!("{pattern}.42"), "probe").await.unwrap_or(0) == 0
