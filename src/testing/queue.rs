@@ -124,12 +124,7 @@ impl<J: Job> TestJob<J> {
                         };
                         payload.run(place).instrument(payload.span(place)).await
                     }
-                    Err(error) => Ran {
-                        outcome: Outcome::Failed { error, retry: false },
-                        chain: Default::default(),
-                        batch: Default::default(),
-                        context: None,
-                    },
+                    Err(error) => Ran::failed(error),
                 };
 
                 TestJobResult {
