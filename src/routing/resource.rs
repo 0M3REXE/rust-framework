@@ -5,7 +5,7 @@ use std::panic::Location;
 use super::handler::Handler;
 use http::Method;
 
-use super::router::{Router, join};
+use super::router::{Route, Router, join};
 use crate::http::middleware::{IntoMiddleware, MiddlewareGroup};
 use crate::str::Str;
 
@@ -86,7 +86,7 @@ impl Actions for &[Action] {
     }
 }
 
-type Register = Box<dyn FnOnce(&mut Router, &[Method], &str) -> usize>;
+type Register = Box<dyn FnOnce(&Router) -> Route>;
 
 /// A resource's handlers, one for each action it handles. The [`resource!`](crate::routing::resource)
 /// macro builds one from a module's handlers named after their actions. Build one yourself for
@@ -137,10 +137,9 @@ impl Resource {
         let location = Location::caller();
         self.handlers.push((
             action,
-            Box::new(move |router: &mut Router, methods: &[Method], uri: &str| {
-                let index = router.on_index(methods, uri, handler);
-                router.route_at(index).location = location;
-                index
+            Box::new(move |router: &Router| Route {
+                location,
+                ..router.handler_route(action.methods(), "", handler)
             }),
         ));
         self
@@ -201,7 +200,8 @@ where
     }
 }
 
-/// A resource's registered routes, to configure further.
+/// A resource's routes, to configure further. They're registered when it's dropped, at the end of
+/// the statement that registers the resource.
 ///
 /// ```
 /// use laravel::http::middleware::PreventRequestForgery;
@@ -226,10 +226,9 @@ where
 pub struct ResourceRoutes<'a> {
     router: &'a mut Router,
     name: String,
-    prefix: String,
     shape: Shape,
     parameters: HashMap<String, String>,
-    routes: Vec<(Action, usize)>,
+    routes: Vec<(Action, Route)>,
 }
 
 /// How a resource's URIs name its instance and its parents.
@@ -245,30 +244,26 @@ enum Shape {
 
 impl<'a> ResourceRoutes<'a> {
     pub(super) fn register(router: &'a mut Router, name: &str, resource: Resource) -> Self {
-        let prefix = router.prefix_of_group().to_owned();
-        let mut routes = Self {
+        let routes = resource
+            .handlers
+            .into_iter()
+            .map(|(action, register)| (action, register(router)))
+            .collect();
+
+        Self {
             router,
             name: name.trim_matches('/').to_owned(),
-            prefix,
             shape: Shape::Nested,
             parameters: HashMap::new(),
-            routes: Vec::new(),
-        };
-
-        for (action, register) in resource.handlers {
-            let index = register(routes.router, action.methods(), &routes.uri(action));
-            routes.routes.push((action, index));
+            routes,
         }
-        routes.check();
-
-        routes
     }
 
     /// Add middleware to every action's route.
     pub fn middleware(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         let middleware = middleware.into_group();
-        for (_, index) in &self.routes {
-            self.router.route_at(*index).middleware(middleware.clone());
+        for (_, route) in &mut self.routes {
+            route.middleware(middleware.clone());
         }
         self
     }
@@ -277,16 +272,16 @@ impl<'a> ResourceRoutes<'a> {
     /// or `.middleware_for([Action::Store, Action::Update], authenticate)`.
     pub fn middleware_for(&mut self, actions: impl Actions, middleware: impl IntoMiddleware) -> &mut Self {
         let middleware: MiddlewareGroup = middleware.into_group();
-        for index in self.indices(actions) {
-            self.router.route_at(index).middleware(middleware.clone());
+        for route in self.routes_for(actions) {
+            route.middleware(middleware.clone());
         }
         self
     }
 
     /// Opt every action's route out of middleware of the given type, even if it comes from a group.
     pub fn without_middleware<M: 'static>(&mut self) -> &mut Self {
-        for (_, index) in &self.routes {
-            self.router.route_at(*index).without_middleware::<M>();
+        for (_, route) in &mut self.routes {
+            route.without_middleware::<M>();
         }
         self
     }
@@ -294,8 +289,8 @@ impl<'a> ResourceRoutes<'a> {
     /// Opt some actions' routes out of middleware of the given type, even if it comes from a group:
     /// `.without_middleware_for::<PreventRequestForgery>(Action::Store)`.
     pub fn without_middleware_for<M: 'static>(&mut self, actions: impl Actions) -> &mut Self {
-        for index in self.indices(actions) {
-            self.router.route_at(index).without_middleware::<M>();
+        for route in self.routes_for(actions) {
+            route.without_middleware::<M>();
         }
         self
     }
@@ -304,8 +299,6 @@ impl<'a> ResourceRoutes<'a> {
     /// comments on a photo, with URIs such as `/photos/{photo}/comments`.
     pub fn name(&mut self, name: &str) -> &mut Self {
         self.name = name.trim_matches('/').to_owned();
-        self.rebuild();
-        self.check();
         self
     }
 
@@ -313,16 +306,7 @@ impl<'a> ResourceRoutes<'a> {
     /// `.except([Action::Create, Action::Edit])`.
     pub fn except(&mut self, actions: impl Actions) -> &mut Self {
         let actions = actions.into_actions();
-        for position in (0..self.routes.len()).rev() {
-            let (action, index) = self.routes[position];
-            if actions.contains(&action) {
-                self.router.remove_at(index);
-                self.routes.remove(position);
-                for (_, later) in &mut self.routes[position..] {
-                    *later -= 1;
-                }
-            }
-        }
+        self.routes.retain(|(action, _)| !actions.contains(action));
         self
     }
 
@@ -344,8 +328,6 @@ impl<'a> ResourceRoutes<'a> {
     /// ```
     pub fn single(&mut self) -> &mut Self {
         self.shape = Shape::Single;
-        self.rebuild();
-        self.check();
         self
     }
 
@@ -356,7 +338,6 @@ impl<'a> ResourceRoutes<'a> {
         if self.shape == Shape::Nested {
             self.shape = Shape::Shallow;
         }
-        self.rebuild();
         self
     }
 
@@ -370,64 +351,43 @@ impl<'a> ResourceRoutes<'a> {
                 .into_iter()
                 .map(|(segment, name)| (segment.replace('_', "-"), name.to_owned())),
         );
-        self.rebuild();
-        self.check();
         self
     }
 
-    fn indices(&self, actions: impl Actions) -> Vec<usize> {
+    fn routes_for(&mut self, actions: impl Actions) -> impl Iterator<Item = &mut Route> {
         let actions = actions.into_actions();
         self.routes
-            .iter()
-            .filter(|(action, _)| actions.contains(action))
-            .map(|(_, index)| *index)
-            .collect()
+            .iter_mut()
+            .filter(move |(action, _)| actions.contains(action))
+            .map(|(_, route)| route)
     }
 
-    fn rebuild(&mut self) {
-        for position in 0..self.routes.len() {
-            let (action, index) = self.routes[position];
-            let uri = join(&self.prefix, &self.uri(action));
-            self.router.route_at(index).uri = uri;
+    /// Why the action's route can't be registered, if it can't.
+    fn problem(&self, action: Action) -> Option<String> {
+        let name = &self.name;
+        let segments = || name.split('.');
+
+        if name.is_empty()
+            || segments().any(|segment| segment.is_empty() || segment.contains(['/', '{', '}', '?', '*']))
+        {
+            return Some(format!(
+                "`{name}` isn't a resource name: name it like `photos`, or `photos.comments` for a nested resource"
+            ));
         }
-    }
-
-    fn check(&mut self) {
-        let invalid_name = self.name.is_empty()
-            || self
-                .name
-                .split('.')
-                .any(|segment| segment.is_empty() || segment.contains(['/', '{', '}', '?', '*']));
-        let mut unknown_segments: Vec<&str> = self
+        if self.shape == Shape::Single && action == Action::Index {
+            return Some(format!(
+                "the single resource `{name}` can't have an `index` action, since there's only one: leave it out with `.except(Action::Index)`"
+            ));
+        }
+        let unknown = self
             .parameters
             .keys()
-            .filter(|key| !self.name.split('.').any(|segment| segment == key.as_str()))
-            .map(String::as_str)
-            .collect();
-        unknown_segments.sort_unstable();
+            .filter(|key| !segments().any(|segment| segment.replace('_', "-") == **key))
+            .min()?;
 
-        for (action, index) in &self.routes {
-            let problem = if invalid_name {
-                Some(format!(
-                    "`{}` isn't a resource name: name it like `photos`, or `photos.comments` for a nested resource",
-                    self.name
-                ))
-            } else if self.shape == Shape::Single && *action == Action::Index {
-                Some(format!(
-                    "the single resource `{}` can't have an `index` action, since there's only one: leave it out with `.except(Action::Index)`",
-                    self.name
-                ))
-            } else if let Some(segment) = unknown_segments.first() {
-                Some(format!(
-                    "`{segment}` isn't a segment of the resource `{}`, so `.parameters(..)` can't name its parameter",
-                    self.name
-                ))
-            } else {
-                None
-            };
-
-            self.router.route_at(*index).problem = problem;
-        }
+        Some(format!(
+            "`{unknown}` isn't a segment of the resource `{name}`, so `.parameters(..)` can't name its parameter"
+        ))
     }
 
     fn uri(&self, action: Action) -> String {
@@ -459,9 +419,19 @@ impl<'a> ResourceRoutes<'a> {
 
     fn parameter(&self, segment: &str) -> String {
         self.parameters
-            .get(segment)
+            .get(&segment.replace('_', "-"))
             .cloned()
             .unwrap_or_else(|| segment.singular().replace('-', "_"))
+    }
+}
+
+impl Drop for ResourceRoutes<'_> {
+    fn drop(&mut self) {
+        for (action, mut route) in std::mem::take(&mut self.routes) {
+            route.uri = join(self.router.prefix_of_group(), &self.uri(action));
+            route.problem = self.problem(action);
+            self.router.push(route);
+        }
     }
 }
 

@@ -133,14 +133,8 @@ impl Router {
         H: Handler<T>,
         T: 'static,
     {
-        let handler =
-            method_filter(methods).map_or_else(MethodRouter::new, |filter| handler.into_method_router(filter));
-        let mut route = self.route(methods, uri, handler, type_name::<H>());
-        route.target = Target::Handler(TypeId::of::<H>());
-
-        let index = self.routes.len();
-        self.routes.push(route);
-        &mut self.routes[index]
+        let route = self.handler_route(methods, uri, handler);
+        self.push(route)
     }
 
     /// Register a [resource](Resource)'s routes, from its name, such as `photos`, or
@@ -166,22 +160,23 @@ impl Router {
         ResourceRoutes::register(self, name, resource)
     }
 
+    /// A route for the handler, with the group's attributes, that isn't registered yet.
     #[track_caller]
-    pub(super) fn on_index<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> usize
+    pub(super) fn handler_route<H, T>(&self, methods: &[Method], uri: &str, handler: H) -> Route
     where
         H: Handler<T>,
         T: 'static,
     {
-        self.on(methods, uri, handler);
-        self.routes.len() - 1
+        let handler =
+            method_filter(methods).map_or_else(MethodRouter::new, |filter| handler.into_method_router(filter));
+        let mut route = self.route(methods, uri, handler, type_name::<H>());
+        route.target = Target::Handler(TypeId::of::<H>());
+        route
     }
 
-    pub(super) fn route_at(&mut self, index: usize) -> &mut Route {
-        &mut self.routes[index]
-    }
-
-    pub(super) fn remove_at(&mut self, index: usize) {
-        self.routes.remove(index);
+    pub(super) fn push(&mut self, route: Route) -> &mut Route {
+        self.routes.push(route);
+        self.routes.last_mut().expect("a route was just pushed")
     }
 
     pub(super) fn prefix_of_group(&self) -> &str {
@@ -303,8 +298,8 @@ impl Router {
         T: 'static,
     {
         // Use explicit methods because route layers can't wrap Axum's method fallback...
-        let handler = handler.into_method_router(ANY_FILTER);
-        let fallback = self.route(ANY, "{fallback}", handler, type_name::<H>());
+        let mut fallback = self.handler_route(ANY, "{fallback}", handler);
+        fallback.target = Target::Unlinked;
 
         let index = self.fallbacks.len();
         self.fallbacks.push(fallback);
@@ -485,15 +480,7 @@ impl Route {
     }
 }
 
-const ANY_FILTER: MethodFilter = MethodFilter::GET
-    .or(MethodFilter::HEAD)
-    .or(MethodFilter::POST)
-    .or(MethodFilter::PUT)
-    .or(MethodFilter::PATCH)
-    .or(MethodFilter::DELETE)
-    .or(MethodFilter::OPTIONS);
-
-pub const ANY: &[Method] = &[
+pub(super) const ANY: &[Method] = &[
     Method::GET,
     Method::HEAD,
     Method::POST,
@@ -505,7 +492,7 @@ pub const ANY: &[Method] = &[
 
 /// The filter matching every given method, or `None` when one of the methods
 /// can't be routed or there are none.
-pub fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
+pub(super) fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
     methods
         .iter()
         .map(|method| MethodFilter::try_from(method.clone()).ok())
@@ -514,7 +501,7 @@ pub fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
 }
 
 /// Join a prefix and a URI, without trailing slashes: `/admin` and `/` make `/admin`.
-pub fn join(prefix: &str, uri: &str) -> String {
+pub(crate) fn join(prefix: &str, uri: &str) -> String {
     let joined = format!("{}/{}", prefix.trim_end_matches('/'), uri.trim_start_matches('/'));
     let joined = joined.trim_end_matches('/');
 
@@ -539,11 +526,6 @@ mod tests {
     #[case::adds_slashes_between("admin", "users", "/admin/users")]
     fn joins_prefixes_and_uris(#[case] prefix: &str, #[case] uri: &str, #[case] expected: &str) {
         assert_eq!(join(prefix, uri), expected);
-    }
-
-    #[test]
-    fn the_any_filter_is_every_method_in_any() {
-        assert_eq!(method_filter(ANY), Some(ANY_FILTER));
     }
 
     #[test]

@@ -513,3 +513,18 @@ async fn convenience_route_keeps_web_sessions_and_csrf_protection() {
         .assert_exact_json(json!("saved for navigation"));
     app.get("/broadcasting/auth").await.assert_method_not_allowed();
 }
+
+#[tokio::test]
+async fn callbacks_read_the_channel_parameters_from_the_request() {
+    let mut channels = Channels::default();
+    channels.private("orders.{order}", |request: Request| async move {
+        let order: u64 = request.route_as("order")?;
+        Ok(order == 7 && request.route("order") == Some("7"))
+    });
+    let app = application(channels);
+
+    app.post("/broadcasting/auth")
+        .json(json!({"socket_id": "3.97", "channel_name": "private-orders.7"}))
+        .await
+        .assert_ok();
+}

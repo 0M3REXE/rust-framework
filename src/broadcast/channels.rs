@@ -13,7 +13,7 @@ use sha2::Sha256;
 
 use crate::config::broadcast::ConnectionConfig;
 use crate::http::Request;
-use crate::routing::CapturedParams;
+use crate::routing::CurrentRoute;
 use crate::{Error, Result};
 
 /// A presence member's server-selected identity and public information.
@@ -251,7 +251,10 @@ impl Channels {
         let socket = socket.to_owned();
         let wire = wire.to_owned();
         let mut raw = request.into_http();
-        raw.extensions_mut().insert(CapturedParams(captures));
+        raw.extensions_mut()
+            .get_mut::<CurrentRoute>()
+            .expect("channels run as a route's handler")
+            .params = captures;
         let member = match (route.authorize)(raw).await {
             Ok(member) => member,
             Err(response) => return Ok(response),
