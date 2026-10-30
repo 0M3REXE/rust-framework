@@ -7,6 +7,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Expr, LitStr, Token, Type};
 
 use super::builtins::{Arguments, BUILTINS, Builtin, check_identifier};
+use super::settings::STRUCT_SETTINGS;
 use super::{list_item, optional};
 use crate::syntax::is_named;
 
@@ -89,10 +90,14 @@ impl Entry {
             if let Some(entry) = Self::parse_setting(&ident, input, target)? {
                 return Ok(entry);
             }
+            if STRUCT_SETTINGS.contains(&name.as_str()) {
+                return Err(syn::Error::new(
+                    ident.span(),
+                    format!("`{name}` configures the struct, so it belongs in `#[validate(..)]` above the struct"),
+                ));
+            }
             if lookahead.peek(Token![=]) && !lookahead.peek(Token![==]) {
-                if DECODING_MESSAGES.contains(&name.as_str())
-                    || ["form", "public", "authorize"].contains(&name.as_str())
-                {
+                if DECODING_MESSAGES.contains(&name.as_str()) {
                     return Err(syn::Error::new_spanned(
                         ident,
                         format!("`{name}` is reserved and cannot name a custom validation rule"),
@@ -199,7 +204,7 @@ fn unknown_rule_name(expression: &Expr) -> Option<&syn::Ident> {
 
 fn unknown_rule(ident: &syn::Ident) -> syn::Error {
     let name = ident.to_string();
-    let help = match closest(&name, BUILTINS.iter().map(|rule| rule.name).chain(SETTINGS)) {
+    let help = match closest(&name, BUILTINS.iter().map(|rule| rule.name).chain(FIELD_SETTINGS)) {
         Some(candidate) => format!("did you mean `{candidate}`?"),
         None => "custom rules are types or expressions, such as `Slug` or `Slug::new()`".to_owned(),
     };
@@ -220,7 +225,7 @@ fn rule_alternative(name: &str) -> Option<&'static str> {
     })
 }
 
-fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(super) fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     candidates
         .map(|candidate| (distance(name, candidate), candidate))
         .filter(|(distance, candidate)| *distance <= (candidate.len() / 3).max(1))
@@ -245,7 +250,7 @@ fn distance(left: &str, right: &str) -> usize {
     rows[left.len()][right.len()]
 }
 
-pub(super) const SETTINGS: [&str; 4] = ["nested", "each", "label", "messages"];
+pub(super) const FIELD_SETTINGS: [&str; 4] = ["nested", "each", "label", "messages"];
 
 pub(super) struct MessageEntry {
     rule: syn::Ident,

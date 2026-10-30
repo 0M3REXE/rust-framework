@@ -1,5 +1,6 @@
 use super::builtins::BUILTINS;
-use super::entries::{DECODING_MESSAGES, SETTINGS};
+use super::entries::{DECODING_MESSAGES, FIELD_SETTINGS};
+use super::settings::STRUCT_SETTINGS;
 use super::*;
 
 #[test]
@@ -126,8 +127,8 @@ fn named_custom_rules_cannot_use_reserved_names() {
         .iter()
         .map(|rule| rule.name)
         .chain(DECODING_MESSAGES)
-        .chain(SETTINGS)
-        .chain(["form", "public", "authorize"])
+        .chain(FIELD_SETTINGS)
+        .chain(STRUCT_SETTINGS)
     {
         for spelling in [name.to_owned(), format!("r#{name}")] {
             let ident: syn::Ident = syn::parse_str(&spelling).unwrap();
@@ -347,8 +348,52 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
             quote!(#[validate(messages(bail = "a"))]),
             "unknown validation message `bail`",
         ),
+        (
+            quote!(#[validate(form = "login")]),
+            "`form` configures the struct, so it belongs in `#[validate(..)]` above the struct",
+        ),
+        (
+            quote!(#[validate(required, public)]),
+            "`public` configures the struct, so it belongs in `#[validate(..)]` above the struct",
+        ),
+        (
+            quote!(#[validate(authorize(PostPolicy::update))]),
+            "`authorize` configures the struct, so it belongs in `#[validate(..)]` above the struct",
+        ),
     ] {
         let error = expand(syn::parse2(quote!(struct Input { #attribute value: String })).unwrap()).err();
+        assert_eq!(
+            error.map(|error| error.to_string()).as_deref(),
+            Some(expected),
+            "{attribute}"
+        );
+    }
+}
+
+#[test]
+fn struct_level_misuse_names_the_struct_settings() {
+    for (attribute, expected) in [
+        (
+            quote!(#[validate(publik)]),
+            "unknown struct setting `publik`; did you mean `public`?",
+        ),
+        (
+            quote!(#[validate(forms = "login")]),
+            "unknown struct setting `forms`; did you mean `form`?",
+        ),
+        (
+            quote!(#[validate(authorise(PostPolicy::update))]),
+            "unknown struct setting `authorise`; did you mean `authorize`?",
+        ),
+        (
+            quote!(#[validate(trusted)]),
+            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `public`, or `authorize(...)`",
+        ),
+        (quote!(#[validate(required)]), "validation rules belong on input fields"),
+        (quote!(#[validate(nested)]), "validation rules belong on input fields"),
+        (quote!(#[validate(Slug)]), "validation rules belong on input fields"),
+    ] {
+        let error = expand(syn::parse2(quote!(#attribute struct Input { value: String })).unwrap()).err();
         assert_eq!(
             error.map(|error| error.to_string()).as_deref(),
             Some(expected),

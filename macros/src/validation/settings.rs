@@ -6,6 +6,11 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Attribute, DeriveInput, LitStr, Token};
 
+use super::builtins::BUILTINS;
+use super::entries::{FIELD_SETTINGS, closest};
+
+pub(super) const STRUCT_SETTINGS: [&str; 3] = ["form", "public", "authorize"];
+
 /// The struct's own `#[validate(...)]` settings.
 pub(super) struct Settings {
     /// The `form() -> &'static str` override, from `form = "login"`.
@@ -112,7 +117,7 @@ pub(super) fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
                 return Ok(());
             }
             if !meta.path.is_ident("form") {
-                return Err(rules_error());
+                return Err(unknown_setting(&meta.path).unwrap_or_else(rules_error));
             }
             if form.is_some() {
                 return Err(meta.error("the form is already named"));
@@ -133,4 +138,25 @@ pub(super) fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
         }
     });
     Ok(Settings { form, authorize })
+}
+
+/// The error for a lowercase name that is neither a struct setting nor a field's rule or setting.
+fn unknown_setting(path: &syn::Path) -> Option<syn::Error> {
+    let name = path.get_ident()?.to_string();
+    let field_only = BUILTINS
+        .iter()
+        .map(|rule| rule.name)
+        .chain(FIELD_SETTINGS)
+        .any(|known| known == name);
+    if field_only || !name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return None;
+    }
+    let help = match closest(&name, STRUCT_SETTINGS.into_iter()) {
+        Some(setting) => format!("did you mean `{setting}`?"),
+        None => "the struct takes `form = \"...\"`, `public`, or `authorize(...)`".to_owned(),
+    };
+    Some(syn::Error::new_spanned(
+        path,
+        format!("unknown struct setting `{name}`; {help}"),
+    ))
 }
