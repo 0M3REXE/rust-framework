@@ -405,7 +405,7 @@ impl RequestMessage {
         let Some((method, path)) = request.split_once(' ') else {
             return writeln!(writer, "{}", self.0);
         };
-        use crate::console::markup::Colors;
+        use crate::console::color::Colors;
         use crate::console::theme::Tone;
 
         let tone = match status.as_bytes() {

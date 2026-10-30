@@ -3,7 +3,7 @@
 
 use std::fmt::{Display, Write};
 
-use super::markup::{self, Code, Colors};
+use super::color::{Code, Colors};
 
 /// A role in console output, each with one Tailwind shade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,7 +49,7 @@ impl Tone {
     fn code(self, colors: Colors) -> Code {
         match colors {
             Colors::Plain | Colors::Ansi => Code::Ansi(self.ansi()),
-            colors => markup::shade(self.shade(), colors),
+            colors => Code::shade(self.shade(), colors),
         }
     }
 
@@ -58,13 +58,7 @@ impl Tone {
         if matches!(colors, Colors::Plain) {
             return text.to_string();
         }
-        let color = match self.code(colors) {
-            Code::Rgb([red, green, blue]) => format!("38;2;{red};{green};{blue}"),
-            Code::Indexed(index) => format!("38;5;{index}"),
-            Code::Ansi(index) if index < 8 => format!("{}", 30 + index),
-            Code::Ansi(index) => format!("{}", 90 + index - 8),
-        };
-        format!("\x1b[{color}m{text}\x1b[0m")
+        format!("{}{text}\x1b[0m", self.code(colors).sgr(false))
     }
 
     /// This tone as a `console` style, for prompts and progress. `console` would otherwise decide

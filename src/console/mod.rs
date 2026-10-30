@@ -50,7 +50,8 @@ use crate::context::Context;
 use crate::error::Result;
 
 mod arguments;
-pub(crate) mod markup;
+pub(crate) mod color;
+mod markup;
 mod output;
 mod progress;
 mod prompt;
@@ -59,7 +60,7 @@ pub(crate) mod theme;
 mod verbosity;
 
 pub(crate) use arguments::is_global_option;
-use markup::Colors;
+use color::Colors;
 pub use markup::escape_markup;
 pub use output::Console;
 pub(crate) use output::OutputClosed;

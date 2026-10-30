@@ -6,7 +6,7 @@ use comfy_table::{
 };
 
 use super::Verbosity;
-use super::markup::Colors;
+use super::color::Colors;
 use super::prompt::Script;
 use super::theme::{Status, Tone};
 

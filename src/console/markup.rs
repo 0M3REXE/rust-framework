@@ -1,7 +1,6 @@
 use std::fmt::Write;
-use std::io::IsTerminal;
 
-mod palette;
+use super::color::{Code, Colors, palette};
 
 /// Escape literal text for interpolation into [`Console::markup`](super::Console::markup).
 ///
@@ -24,14 +23,6 @@ pub fn escape_markup(text: impl AsRef<str>) -> String {
         escaped.push(character);
     }
     escaped
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Colors {
-    Plain,
-    Ansi,
-    Indexed,
-    Rgb,
 }
 
 #[derive(Clone, Copy)]
@@ -216,115 +207,13 @@ impl Color {
     }
 
     fn write(self, output: &mut String, background: bool, colors: Colors) {
-        let prefix = if background { 48 } else { 38 };
-        match self.code(colors) {
-            Code::Rgb([red, green, blue]) => {
-                let _ = write!(output, "\x1b[{prefix};2;{red};{green};{blue}m");
-            }
-            Code::Indexed(index) => {
-                let _ = write!(output, "\x1b[{prefix};5;{index}m");
-            }
-            Code::Ansi(index) => {
-                let code = if index < 8 { 30 + index } else { 90 + index - 8 } + if background { 10 } else { 0 };
-                let _ = write!(output, "\x1b[{code}m");
-            }
-        }
+        output.push_str(&self.code(colors).sgr(background));
     }
 
     fn code(self, colors: Colors) -> Code {
         match self {
             Self::Ansi(index) => Code::Ansi(index),
-            Self::Rgb(rgb) => match colors {
-                Colors::Rgb => Code::Rgb(rgb),
-                Colors::Indexed => Code::Indexed(nearest(rgb, 16..=255)),
-                Colors::Ansi | Colors::Plain => Code::Ansi(nearest(rgb, 0..=15)),
-            },
+            Self::Rgb(rgb) => Code::rgb(rgb, colors),
         }
-    }
-}
-
-/// How a terminal receives one color: as 24-bit RGB, a 256-color index, or one of the 16 ANSI colors.
-#[derive(Clone, Copy)]
-pub(crate) enum Code {
-    Rgb([u8; 3]),
-    Indexed(u8),
-    Ansi(u8),
-}
-
-/// Resolve a Tailwind shade, such as `emerald-400`, for the given color support.
-pub(crate) fn shade(name: &str, colors: Colors) -> Code {
-    Color::Rgb(palette::rgb(name).expect("the shade is in the palette")).code(colors)
-}
-
-impl Colors {
-    /// The colors the process's stdout supports.
-    pub(crate) fn stdout() -> Self {
-        Self::detect(&console::Term::stdout(), std::io::stdout().is_terminal())
-    }
-
-    /// The colors the process's stderr supports.
-    pub(crate) fn stderr() -> Self {
-        Self::detect(&console::Term::stderr(), std::io::stderr().is_terminal())
-    }
-
-    /// The colors a stream supports. Captured, redirected, `NO_COLOR`, and `TERM=dumb` output is plain.
-    pub(crate) fn detect(terminal: &console::Term, styled: bool) -> Self {
-        let allowed = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-            && std::env::var_os("TERM").is_none_or(|value| value != "dumb");
-        if !styled || !allowed {
-            Self::Plain
-        } else if terminal.features().true_colors_supported() {
-            Self::Rgb
-        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
-            Self::Indexed
-        } else {
-            Self::Ansi
-        }
-    }
-}
-
-fn nearest(rgb: [u8; 3], range: std::ops::RangeInclusive<u8>) -> u8 {
-    range
-        .min_by_key(|index| {
-            xterm_rgb(*index)
-                .into_iter()
-                .zip(rgb)
-                .map(|(left, right)| (i32::from(left) - i32::from(right)).pow(2))
-                .sum::<i32>()
-        })
-        .expect("the palette range isn't empty")
-}
-
-fn xterm_rgb(index: u8) -> [u8; 3] {
-    const ANSI: [[u8; 3]; 16] = [
-        [0, 0, 0],
-        [128, 0, 0],
-        [0, 128, 0],
-        [128, 128, 0],
-        [0, 0, 128],
-        [128, 0, 128],
-        [0, 128, 128],
-        [192, 192, 192],
-        [128, 128, 128],
-        [255, 0, 0],
-        [0, 255, 0],
-        [255, 255, 0],
-        [0, 0, 255],
-        [255, 0, 255],
-        [0, 255, 255],
-        [255, 255, 255],
-    ];
-    match index {
-        0..=15 => ANSI[index as usize],
-        16..=231 => {
-            let index = index - 16;
-            let levels = [0, 95, 135, 175, 215, 255];
-            [
-                levels[(index / 36) as usize],
-                levels[(index / 6 % 6) as usize],
-                levels[(index % 6) as usize],
-            ]
-        }
-        _ => [8 + (index - 232) * 10; 3],
     }
 }

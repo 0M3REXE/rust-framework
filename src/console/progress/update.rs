@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cliclack::Theme;
 
-use crate::console::markup::Colors;
+use crate::console::color::Colors;
 use crate::console::theme::ConsoleTheme;
 
 /// Updates the presentation of an automatically advanced progress bar.

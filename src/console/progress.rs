@@ -461,7 +461,7 @@ impl<'a> ProgressGroup<'a> {
                     Status::Error
                 }
             };
-            let marker = status.paint(super::markup::Colors::stderr());
+            let marker = status.paint(super::color::Colors::stderr());
             console::Term::stderr().write_line(&format!("{marker} {message}"))
         } else {
             self.write(message)
