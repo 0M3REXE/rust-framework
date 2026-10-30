@@ -535,7 +535,7 @@ let screenshot = Attachment::from_upload(request.file("screenshot").or_abort(422
 Message::new()
     .attach(Attachment::from_bytes(pdf, "Invoice.pdf"))
     .attach(screenshot)
-    .attach(Attachment::from_storage("exports/orders.csv").disk("s3"))
+    .attach(Attachment::from_storage_disk("s3", "exports/orders.csv"))
     .attach(Attachment::from_path("resources/terms.pdf"))
     .attach(Attachment::from_url("https://cdn.example.com/brochure.pdf"))
 ```
@@ -546,7 +546,7 @@ Message::new()
 | --- | --- | --- |
 | `from_bytes(contents, name)` | Already in memory | The bytes |
 | `from_upload(&file)` | When you await it | The bytes |
-| `from_storage(path)` | When the email is sent, through the disk | The disk name and path |
+| `from_storage(path)`, `from_storage_disk(disk, path)` | When the email is sent, through the disk | The disk name and path |
 | `from_path(path)` | When the email is sent | The path |
 | `from_url(url)` | When the email is sent. Resend downloads the file itself | The URL |
 
@@ -554,7 +554,7 @@ Message::new()
 
 `from_upload` reads an [uploaded file](requests.md) right away, because the upload's temporary file is deleted when the request finishes. The name is the upload's `client_name`. The content type is the type that the upload's bytes show, then a guess from the name, never the content type that the browser claimed.
 
-`from_storage` takes a path relative to the disk's root, and uses the default disk unless `disk` names another. It works with any disk, including `storage::fake`. A queued email reads the file in the worker, so the file must still exist then, and the worker must be able to reach the disk.
+`from_storage` takes a path relative to the default disk's root, and `from_storage_disk` takes a disk name and a path on that disk. It works with any disk, including `storage::fake`. A queued email reads the file in the worker, so the file must still exist then, and the worker must be able to reach the disk.
 
 `from_path` resolves a relative path against the application's base path, on the web server and on the worker. Use it for files that ship with the application. A file in a temporary directory might not exist when a worker sends the email, so pass its bytes to `from_bytes`, or write it to a disk and use `from_storage`.
 
@@ -569,7 +569,7 @@ let path = request.file("contract").or_abort(422)?.store("mail-attachments").dis
 
 mail::to(&user)
     .queue(ContractReceived {
-        contract: Attachment::from_storage(path).disk("s3").name("Contract.pdf"),
+        contract: Attachment::from_storage_disk("s3", path).name("Contract.pdf"),
     })
     .await?;
 ```

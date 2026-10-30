@@ -541,11 +541,7 @@ async fn resend_receives_every_field_with_the_email_id_as_its_idempotency_key() 
                     .text("Thanks!")
                     .header("List-Unsubscribe", "<https://acme.test/unsubscribe>")
                     .tag("category", "invoice")
-                    .attach(
-                        Attachment::from_storage("invoices/42.pdf")
-                            .disk("local")
-                            .name("Invoice.pdf"),
-                    )
+                    .attach(Attachment::from_storage_disk("local", "invoices/42.pdf").name("Invoice.pdf"))
                     .attach(Attachment::from_url("https://cdn.acme.test/terms.pdf"))
                     .embed("logo", Attachment::from_path("resources/logo.png")),
             )
