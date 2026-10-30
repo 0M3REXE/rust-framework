@@ -547,6 +547,37 @@ impl<T> OrAbort<T> for Option<T> {
     }
 }
 
+/// Report a failure and carry on, for an error that the application can
+/// recover from but someone should know about.
+///
+/// ```no_run
+/// # struct Product;
+/// # async fn fetch_recommendations() -> anyhow::Result<Vec<Product>> { Ok(vec![]) }
+/// async fn recommendations() -> Vec<Product> {
+///     fetch_recommendations().await.unwrap_or_else(|error| {
+///         laravel::report(error);
+///         Vec::new()
+///     })
+/// }
+/// ```
+///
+/// `report` treats the error as it treats a failed request's error. It logs
+/// the error with the request's fields and [context](crate::context::add),
+/// and passes it to the [reporters](crate::exceptions::Exceptions::report_all). It skips
+/// expected outcomes, such as a `404`, and types that the application
+/// [doesn't report](crate::exceptions::Exceptions::dont_report). Outside the application, such
+/// as in a task spawned without its [`Context`](crate::context::Context),
+/// `report` only logs the error.
+#[track_caller]
+pub fn report(error: impl Into<Error>) {
+    let error = error.into();
+
+    match crate::context::Context::current() {
+        Some(context) => context.report(error),
+        None => crate::exceptions::log(&error, false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

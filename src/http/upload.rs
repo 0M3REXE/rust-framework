@@ -299,7 +299,7 @@ pub async fn read(
     content_type: &str,
     limit: usize,
     text_limit: usize,
-    server: &crate::config::Server,
+    server: &crate::config::server::Server,
 ) -> Result<(Map<String, Value>, Files, usize)> {
     let boundary = multer::parse_boundary(content_type)
         .map_err(|error| Error::msg(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}")))?;

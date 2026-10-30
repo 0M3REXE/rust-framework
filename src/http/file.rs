@@ -16,7 +16,7 @@ use super::response_headers::PendingHeaders;
 /// can cache it and resume downloads.
 ///
 /// Relative paths, such as `storage/invoices/1234.pdf`, resolve against the
-/// application's [base path](crate::config::App::base_path). Absolute paths are used as they are.
+/// application's [base path](crate::config::app::App::base_path). Absolute paths are used as they are.
 ///
 /// ```no_run
 /// use laravel::http::File;

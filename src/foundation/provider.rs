@@ -280,16 +280,16 @@ mod tests {
                 configuring.lock().unwrap().push("application:config".to_owned());
                 config.app.name = "final".to_owned();
             })
+            .with_services(move |services| {
+                registering.lock().unwrap().push("application:register".to_owned());
+                services.instance(Origin(Mutex::new(vec!["application"])));
+            })
             .with_events(move |_, config| {
                 assert_eq!(config.app.name, "final");
                 registering_listeners
                     .lock()
                     .unwrap()
                     .push("application:events".to_owned());
-            })
-            .with_services(move |services| {
-                registering.lock().unwrap().push("application:register".to_owned());
-                services.instance(Origin(Mutex::new(vec!["application"])));
             })
             .booted(move |services| async move {
                 booting.lock().unwrap().push("application:boot".to_owned());

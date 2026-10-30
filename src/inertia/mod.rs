@@ -38,7 +38,7 @@
 //! By convention, first visits render the [view](mod@crate::view) `app`, at
 //! `resources/views/app.html`, as the root view. Assets come from Vite, and
 //! the asset version is a hash of Vite's build manifest. Pages are
-//! server-side rendered when [`config::Inertia::ssr`](crate::config::Inertia::ssr)
+//! server-side rendered when [`config::inertia::Inertia::ssr`](crate::config::inertia::Inertia::ssr)
 //! is on, as with `INERTIA_SSR=true`.
 
 use std::any::{TypeId, type_name};
@@ -354,7 +354,7 @@ fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
             let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
-            context.exceptions().respond(Arc::new(error), &request)
+            context.exceptions().respond(error, &request)
         }
         _ => error.into_response(),
     }

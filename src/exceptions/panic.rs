@@ -19,7 +19,7 @@ struct Panicked {
     message: Option<String>,
 }
 
-pub fn capture_locations() {
+pub(crate) fn capture_locations() {
     static INSTALLED: Once = Once::new();
 
     INSTALLED.call_once(|| {
@@ -42,7 +42,7 @@ pub fn capture_locations() {
     });
 }
 
-pub fn into_error(panic: &(dyn Any + Send)) -> Error {
+pub(crate) fn into_error(panic: &(dyn Any + Send)) -> Error {
     let message = panic
         .downcast_ref::<String>()
         .map(String::as_str)
@@ -63,7 +63,7 @@ pub fn into_error(panic: &(dyn Any + Send)) -> Error {
 }
 
 #[derive(Debug)]
-pub struct Panic {
+pub(crate) struct Panic {
     message: String,
     location: Option<PanicLocation>,
 }
@@ -86,7 +86,7 @@ impl fmt::Display for Panic {
 impl std::error::Error for Panic {}
 
 #[derive(Debug)]
-pub struct PanicLocation {
+pub(crate) struct PanicLocation {
     pub(crate) file: String,
     pub(crate) line: u32,
     column: u32,

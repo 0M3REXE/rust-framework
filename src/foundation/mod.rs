@@ -31,7 +31,7 @@ use crate::cache::CacheManager;
 use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
-use crate::container::{self, CallbackResult, Container, Inject, Registrar, Services};
+use crate::container::{CallbackResult, Container, Inject, Registrar, Services};
 use crate::context::{Context, Shared};
 use crate::crypt::{AppEncrypter, Cipher, Encrypter, KeyError};
 use crate::embed::Embedded;
@@ -77,7 +77,7 @@ pub struct Application {
     shared: Arc<Shared>,
     providers: Providers,
     log_layers: Arc<logging::PendingLayers>,
-    dotenv: Option<Arc<str>>,
+    dotenv: DotEnv,
 }
 
 impl Application {
@@ -88,26 +88,10 @@ impl Application {
             env: None,
             env_vars: Vec::new(),
             config_files: Vec::new(),
-            middleware: Vec::new(),
-            logging: Vec::new(),
-            views: Vec::new(),
-            services: Vec::new(),
+            registrations: Vec::new(),
             booted: Vec::new(),
             providers: Providers::default(),
             framework_providers: provider::framework(),
-            routing: Vec::new(),
-            exceptions: Vec::new(),
-            commands: Vec::new(),
-            events: Vec::new(),
-            auth: Vec::new(),
-            sessions: Vec::new(),
-            cache: Vec::new(),
-            mail: Vec::new(),
-            queue: Vec::new(),
-            schedule: Vec::new(),
-            ticks: Vec::new(),
-            #[cfg(feature = "database")]
-            migrations: crate::db::Migrations::default(),
         }
     }
 
@@ -190,7 +174,7 @@ impl Application {
             panic!("the application failed to boot: {error}");
         }
 
-        match container::inject(&self.shared.services).await {
+        match self.shared.services.resolve().await.map(Inject::from) {
             Ok(service) => service,
             Err(error) => panic!("{error}"),
         }
@@ -300,22 +284,10 @@ impl Application {
     }
 }
 
+/// The `.env` file's variables, which [`Application::run`] exports to the process.
+type DotEnv = Arc<[(String, String)]>;
 type ConfigFile = Box<dyn FnOnce(&mut Config, &Env)>;
-type RoutingFile = Box<dyn FnOnce(&mut Routing, &Config)>;
-type MiddlewareFile = Box<dyn FnOnce(&mut MiddlewareConfig, &Config)>;
-type LoggingFile = Box<dyn FnOnce(&mut LogLayers, &Config)>;
-type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
-type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
-type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
-type EventsFile = Box<dyn FnOnce(&mut Dispatcher, &Config)>;
-type AuthFile = Box<dyn FnOnce(&mut crate::auth::AuthConfig, &Config)>;
-type SessionsFile = Box<dyn FnOnce(&mut Drivers, &Config)>;
-type CacheFile = Box<dyn FnOnce(&mut crate::cache::Drivers, &Config)>;
-type MailFile = Box<dyn FnOnce(&mut crate::mail::Drivers, &Config)>;
-type QueueFile = Box<dyn FnOnce(&mut crate::queue::Drivers, &Config)>;
-type CommandsFile = Box<dyn FnOnce(&mut Commands, &Config)>;
-type ScheduleFile = Box<dyn FnOnce(&mut Schedule, &Config)>;
-type TicksFile = Box<dyn FnOnce(&mut Ticks, &Config)>;
+type Registration = Box<dyn FnOnce(&mut Registrar, &Config)>;
 
 /// Configures an [`Application`].
 #[must_use = "an application builder does nothing until `.create()` is called"]
@@ -323,26 +295,12 @@ pub struct ApplicationBuilder {
     env: Option<Env>,
     env_vars: Vec<(String, String)>,
     config_files: Vec<ConfigFile>,
-    middleware: Vec<MiddlewareFile>,
-    logging: Vec<LoggingFile>,
-    views: Vec<ViewsFile>,
-    services: Vec<ServicesFile>,
+    /// The application's own registrations, in the order they were added, which run after every
+    /// provider's `register` and the `app` crate's discovery.
+    registrations: Vec<Registration>,
     booted: Vec<boot::Booted>,
     providers: Providers,
     framework_providers: Providers,
-    routing: Vec<RoutingFile>,
-    exceptions: Vec<ExceptionsFile>,
-    commands: Vec<CommandsFile>,
-    events: Vec<EventsFile>,
-    auth: Vec<AuthFile>,
-    sessions: Vec<SessionsFile>,
-    cache: Vec<CacheFile>,
-    mail: Vec<MailFile>,
-    queue: Vec<QueueFile>,
-    schedule: Vec<ScheduleFile>,
-    ticks: Vec<TicksFile>,
-    #[cfg(feature = "database")]
-    migrations: crate::db::Migrations,
 }
 
 impl ApplicationBuilder {
@@ -470,9 +428,8 @@ impl ApplicationBuilder {
     ///     })
     ///     # ;
     /// ```
-    pub fn with_services(mut self, register: impl FnOnce(&mut Registrar) + 'static) -> Self {
-        self.services.push(Box::new(register));
-        self
+    pub fn with_services(self, register: impl FnOnce(&mut Registrar) + 'static) -> Self {
+        self.registration(|app, _| register(app))
     }
 
     /// Register event listeners with the final configuration, after every provider's
@@ -485,9 +442,8 @@ impl ApplicationBuilder {
     /// async fn record(_: Event<OrderPlaced>) {}
     /// Application::configure().with_events(|events, _| { events.listen(record); });
     /// ```
-    pub fn with_events(mut self, configure: impl FnOnce(&mut Dispatcher, &Config) + 'static) -> Self {
-        self.events.push(Box::new(configure));
-        self
+    pub fn with_events(self, configure: impl FnOnce(&mut Dispatcher, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.events, config))
     }
 
     /// Register the application's [session guard](crate::auth::AuthConfig), which logs users in
@@ -515,9 +471,8 @@ impl ApplicationBuilder {
     ///     auth.session::<Users>();
     /// });
     /// ```
-    pub fn with_auth(mut self, configure: impl FnOnce(&mut crate::auth::AuthConfig, &Config) + 'static) -> Self {
-        self.auth.push(Box::new(configure));
-        self
+    pub fn with_auth(self, configure: impl FnOnce(&mut crate::auth::AuthConfig, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.auth, config))
     }
 
     /// Register session drivers after every provider's registrations.
@@ -531,9 +486,8 @@ impl ApplicationBuilder {
     ///     sessions.extend("shared", |app| async move { app.resolve::<MemoryStore>().await });
     /// });
     /// ```
-    pub fn with_sessions(mut self, configure: impl FnOnce(&mut Drivers, &Config) + 'static) -> Self {
-        self.sessions.push(Box::new(configure));
-        self
+    pub fn with_sessions(self, configure: impl FnOnce(&mut Drivers, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.sessions, config))
     }
 
     /// Register cache drivers after every provider's registrations.
@@ -547,17 +501,15 @@ impl ApplicationBuilder {
     ///     cache.extend("shared", |_app, _definition| async { Ok(MemoryStore::default()) });
     /// });
     /// ```
-    pub fn with_cache(mut self, configure: impl FnOnce(&mut crate::cache::Drivers, &Config) + 'static) -> Self {
-        self.cache.push(Box::new(configure));
-        self
+    pub fn with_cache(self, configure: impl FnOnce(&mut crate::cache::Drivers, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.cache, config))
     }
 
     /// Register mail transports after every provider's registrations.
     /// Application registrations replace package defaults of the same name.
     /// See [`Drivers`](crate::mail::Drivers) for an example.
-    pub fn with_mail(mut self, configure: impl FnOnce(&mut crate::mail::Drivers, &Config) + 'static) -> Self {
-        self.mail.push(Box::new(configure));
-        self
+    pub fn with_mail(self, configure: impl FnOnce(&mut crate::mail::Drivers, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.mail, config))
     }
 
     /// Register queue drivers after every provider's registrations.
@@ -591,9 +543,8 @@ impl ApplicationBuilder {
     /// ```
     ///
     /// See [`Drivers`](crate::queue::Drivers) for writing a driver.
-    pub fn with_queue(mut self, configure: impl FnOnce(&mut crate::queue::Drivers, &Config) + 'static) -> Self {
-        self.queue.push(Box::new(configure));
-        self
+    pub fn with_queue(self, configure: impl FnOnce(&mut crate::queue::Drivers, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.queue, config))
     }
 
     /// Validate shared services and initialize integrations when the
@@ -630,9 +581,8 @@ impl ApplicationBuilder {
     /// Register the route files, and the health check. The callback runs after
     /// every service provider has added its routes. It receives the final
     /// config, so it can decide which routes to add.
-    pub fn with_routing(mut self, configure: impl FnOnce(&mut Routing, &Config) + 'static) -> Self {
-        self.routing.push(Box::new(configure));
-        self
+    pub fn with_routing(self, configure: impl FnOnce(&mut Routing, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.routing, config))
     }
 
     /// Configure global middleware and the `web` and `api` groups. The callback
@@ -660,40 +610,35 @@ impl ApplicationBuilder {
     ///     })
     ///     # ;
     /// ```
-    pub fn with_middleware(mut self, configure: impl FnOnce(&mut MiddlewareConfig, &Config) + 'static) -> Self {
-        self.middleware.push(Box::new(configure));
-        self
+    pub fn with_middleware(self, configure: impl FnOnce(&mut MiddlewareConfig, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.middleware, config))
     }
 
     /// Send log events to any `tracing` layer, such as Sentry's, alongside the
     /// configured channels. The callback runs after every service provider has
     /// added its own layers, and it receives the final config.
-    pub fn with_logging(mut self, configure: impl FnOnce(&mut LogLayers, &Config) + 'static) -> Self {
-        self.logging.push(Box::new(configure));
-        self
+    pub fn with_logging(self, configure: impl FnOnce(&mut LogLayers, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.logging, config))
     }
 
     /// Configure views: template engines, namespaces, and data shared with
     /// every view. The callback runs after every service provider's registrations.
-    pub fn with_views(mut self, configure: impl FnOnce(&mut ViewConfig, &Config) + 'static) -> Self {
-        self.views.push(Box::new(configure));
-        self
+    pub fn with_views(self, configure: impl FnOnce(&mut ViewConfig, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.views, config))
     }
 
     /// Configure how errors are reported and rendered. The callback runs after
     /// every service provider's registrations and receives the final config.
     /// Its statuses and renderers replace a package's.
-    pub fn with_exceptions(mut self, configure: impl FnOnce(&mut Exceptions, &Config) + 'static) -> Self {
-        self.exceptions.push(Box::new(configure));
-        self
+    pub fn with_exceptions(self, configure: impl FnOnce(&mut Exceptions, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.exceptions, config))
     }
 
     /// Register console commands with the final configuration. The callback runs after every
     /// service provider's [`register`](ServiceProvider::register) hook, so the
     /// application's commands replace package commands with the same name.
-    pub fn with_commands(mut self, configure: impl FnOnce(&mut Commands, &Config) + 'static) -> Self {
-        self.commands.push(Box::new(configure));
-        self
+    pub fn with_commands(self, configure: impl FnOnce(&mut Commands, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.commands, config))
     }
 
     /// Append scheduled tasks after every provider's registrations, with final configuration.
@@ -705,9 +650,8 @@ impl ApplicationBuilder {
     ///     schedule.call(|| async {}).name("prune").daily();
     /// });
     /// ```
-    pub fn with_schedule(mut self, configure: impl FnOnce(&mut Schedule, &Config) + 'static) -> Self {
-        self.schedule.push(Box::new(configure));
-        self
+    pub fn with_schedule(self, configure: impl FnOnce(&mut Schedule, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.schedule, config))
     }
 
     /// Add ticks, which repeat while the application serves. The callback runs after
@@ -720,9 +664,8 @@ impl ApplicationBuilder {
     ///     ticks.every(30.seconds(), || async {}).name("refresh-flags").immediately();
     /// });
     /// ```
-    pub fn with_ticks(mut self, configure: impl FnOnce(&mut Ticks, &Config) + 'static) -> Self {
-        self.ticks.push(Box::new(configure));
-        self
+    pub fn with_ticks(self, configure: impl FnOnce(&mut Ticks, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.ticks, config))
     }
 
     /// Register the application's migrations. The `migrate` commands run them, and every
@@ -732,8 +675,14 @@ impl ApplicationBuilder {
     /// laravel::Application::configure().with_migrations(laravel::db::migrations!("database/migrations"));
     /// ```
     #[cfg(feature = "database")]
-    pub fn with_migrations(mut self, migrations: crate::db::Migrations) -> Self {
-        self.migrations.add(migrations);
+    pub fn with_migrations(self, migrations: crate::db::Migrations) -> Self {
+        self.registration(|app, _| {
+            app.migrations.add(migrations);
+        })
+    }
+
+    fn registration(mut self, register: impl FnOnce(&mut Registrar, &Config) + 'static) -> Self {
+        self.registrations.push(Box::new(register));
         self
     }
 
@@ -800,246 +749,217 @@ impl ApplicationBuilder {
     /// routes for the same method and URI. Each error lists every problem of
     /// its kind. Building also checks console commands, scheduled tasks, log
     /// channels, the session driver, and cache stores. See [`StartupError`].
-    pub fn try_create(mut self) -> Result<Application, StartupError> {
+    pub fn try_create(self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
         crate::tls::install_crypto_provider();
 
-        let mut providers = std::mem::take(&mut self.framework_providers);
-        providers.extend(self.providers.clone());
+        let Self {
+            env,
+            env_vars,
+            config_files,
+            registrations,
+            booted,
+            providers: application_providers,
+            framework_providers: mut providers,
+        } = self;
+        providers.extend(application_providers.clone());
 
-        let (config, dotenv) = self.read_config(&providers)?;
-        let (registrar, drivers) = self.register(&providers, &config)?;
+        let mut env = env.unwrap_or_else(Env::from_process);
+        env.set(env_vars);
+        let (config, dotenv) = read_config(env, config_files, &providers)?;
+        let registered = register(registrations, &providers, &config)?;
 
-        self.assemble(registrar, drivers, providers, config, dotenv)
+        assemble(registered, providers, application_providers, booted, config, dotenv)
+    }
+}
+
+fn read_config(
+    mut env: Env,
+    config_files: Vec<ConfigFile>,
+    providers: &Providers,
+) -> Result<(Arc<Config>, DotEnv), StartupError> {
+    let mut config = Config::from_env(&env);
+    for provider in providers.iter() {
+        provider.provider.config(&mut config, &env);
+    }
+    config.discover("app", &env);
+    for configure in config_files {
+        configure(&mut config, &env);
     }
 
-    fn read_config(&mut self, providers: &Providers) -> Result<(Arc<Config>, Option<Arc<str>>), StartupError> {
-        let mut env = self.env.take().unwrap_or_else(Env::from_process);
-        env.set(std::mem::take(&mut self.env_vars));
-        let mut config = Config::from_env(&env);
-        for provider in providers.iter() {
-            provider.provider.config(&mut config, &env);
-        }
-        config.discover("app", &env);
-        for configure in std::mem::take(&mut self.config_files) {
-            configure(&mut config, &env);
-        }
-
-        config.validate_env(&env)?;
-        if let Some(destination) = config.logging.duplicate_destination() {
-            return Err(StartupError::DuplicateLogChannel(destination.name()));
-        }
-
-        Ok((Arc::new(config), env.take_dotenv().map(Arc::from)))
+    config.validate_env(&env)?;
+    if let Some(destination) = config.logging.duplicate_destination() {
+        return Err(StartupError::DuplicateLogChannel(destination.name()));
     }
 
-    fn register(
-        &mut self,
-        providers: &Providers,
-        config: &Arc<Config>,
-    ) -> Result<(Registrar, RegisteredDrivers), StartupError> {
-        let mut registrar = Registrar::new(Arc::clone(config));
-        for provider in providers.iter() {
-            registrar.provider(Some(provider.name));
-            provider.provider.register(&mut registrar);
-        }
-        registrar.provider(None);
-        registrar.discover_services("app");
-        for register in std::mem::take(&mut self.services) {
-            register(&mut registrar);
-        }
-        if !registrar.conflicts.is_empty() {
-            return Err(StartupError::Services(std::mem::take(&mut registrar.conflicts)));
-        }
+    Ok((Arc::new(config), env.take_dotenv().into()))
+}
 
-        registrar.events.discover("app");
-        for configure in std::mem::take(&mut self.events) {
-            configure(&mut registrar.events, config);
-        }
-
-        let mut auth = crate::auth::AuthConfig::default();
-        auth.discover("app");
-        for configure in std::mem::take(&mut self.auth) {
-            configure(&mut auth, config);
-        }
-        let (auth, auth_problems) = auth.finish().map_err(StartupError::Auth)?;
-        registrar.auth_pages = auth.pages;
-        registrar.auth_problems = auth_problems;
-        registrar.instance(auth);
-
-        for configure in std::mem::take(&mut self.sessions) {
-            configure(&mut registrar.sessions, config);
-        }
-        std::mem::take(&mut registrar.sessions)
-            .register(&mut registrar)
-            .map_err(|error| StartupError::Session(error.to_string()))?;
-
-        for configure in std::mem::take(&mut self.cache) {
-            configure(&mut registrar.cache, config);
-        }
-        let cache_drivers = std::mem::take(&mut registrar.cache)
-            .register(&registrar)
-            .map_err(|error| StartupError::Cache(error.to_string()))?;
-        for configure in std::mem::take(&mut self.queue) {
-            configure(&mut registrar.queue, config);
-        }
-        let queue_drivers = std::mem::take(&mut registrar.queue)
-            .register(&registrar)
-            .map_err(StartupError::Queue)?;
-        crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
-        crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
-        for configure in std::mem::take(&mut self.mail) {
-            configure(&mut registrar.mail, config);
-        }
-        let mail_drivers = std::mem::take(&mut registrar.mail)
-            .register(config)
-            .map_err(StartupError::Mail)?;
-        crate::sms::validate(config).map_err(StartupError::Sms)?;
-        crate::hash::valid_rounds(config.hashing.rounds).map_err(StartupError::Hashing)?;
-
-        for configure in std::mem::take(&mut self.middleware) {
-            configure(&mut registrar.middleware, config);
-        }
-        for configure in std::mem::take(&mut self.routing) {
-            configure(&mut registrar.routing, config);
-        }
-        for configure in std::mem::take(&mut self.views) {
-            configure(&mut registrar.views, config);
-        }
-        for configure in std::mem::take(&mut self.logging) {
-            configure(&mut registrar.logging, config);
-        }
-        for configure in std::mem::take(&mut self.exceptions) {
-            configure(&mut registrar.exceptions, config);
-        }
-        registrar.commands.discover("app");
-        for configure in std::mem::take(&mut self.commands) {
-            configure(&mut registrar.commands, config);
-        }
-        for configure in std::mem::take(&mut self.schedule) {
-            configure(&mut registrar.schedule, config);
-        }
-
-        registrar.commands.validate().map_err(StartupError::Commands)?;
-        registrar
-            .schedule
-            .validate(&registrar.commands)
-            .map_err(StartupError::Schedule)?;
-        let schedule = std::mem::take(&mut registrar.schedule);
-        registrar.instance(schedule);
-        for configure in std::mem::take(&mut self.ticks) {
-            configure(&mut registrar.ticks, config);
-        }
-        registrar.ticks.validate().map_err(StartupError::Ticks)?;
-        let ticks = std::mem::take(&mut registrar.ticks);
-        registrar.instance(ticks);
-        #[cfg(feature = "database")]
-        {
-            let mut migrations = std::mem::take(&mut registrar.migrations);
-            migrations.add(std::mem::take(&mut self.migrations));
-            migrations.validate().map_err(StartupError::Migrations)?;
-            registrar.instance(migrations);
-        }
-        registrar.register_events();
-
-        Ok((
-            registrar,
-            RegisteredDrivers {
-                cache: cache_drivers,
-                mail: mail_drivers,
-                queue: queue_drivers,
-            },
-        ))
+fn register(
+    registrations: Vec<Registration>,
+    providers: &Providers,
+    config: &Arc<Config>,
+) -> Result<Registered, StartupError> {
+    let mut registrar = Registrar::new(Arc::clone(config));
+    for provider in providers.iter() {
+        registrar.provider(Some(provider.name));
+        provider.provider.register(&mut registrar);
+    }
+    registrar.provider(None);
+    registrar.discover_services("app");
+    registrar.events.discover("app");
+    registrar.auth.discover("app");
+    registrar.commands.discover("app");
+    for register in registrations {
+        register(&mut registrar, config);
+    }
+    if !registrar.conflicts.is_empty() {
+        return Err(StartupError::Services(std::mem::take(&mut registrar.conflicts)));
     }
 
-    fn assemble(
-        self,
-        registrar: Registrar,
-        drivers: RegisteredDrivers,
-        providers: Providers,
-        config: Arc<Config>,
-        dotenv: Option<Arc<str>>,
-    ) -> Result<Application, StartupError> {
-        let queue_bound = registrar.is_bound::<crate::queue::QueueManager>();
-        let Registrar {
-            bindings,
-            middleware,
-            mut routing,
-            views,
-            logging: log_layers,
-            exceptions,
-            commands,
-            auth_pages,
-            mut auth_problems,
-            ..
-        } = registrar;
-        let views = views.build(&config);
+    let (auth, auth_problems) = std::mem::take(&mut registrar.auth)
+        .finish()
+        .map_err(StartupError::Auth)?;
+    let auth_pages = auth.pages;
+    registrar.instance(auth);
 
-        let encrypter = Encrypter::from_config(&config.app);
-        let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
-        let boundary = ResponseBoundary::new(Arc::clone(&handler));
+    std::mem::take(&mut registrar.sessions)
+        .register(&mut registrar)
+        .map_err(|error| StartupError::Session(error.to_string()))?;
+    let cache_drivers = std::mem::take(&mut registrar.cache)
+        .register(&registrar)
+        .map_err(|error| StartupError::Cache(error.to_string()))?;
+    let queue_drivers = std::mem::take(&mut registrar.queue)
+        .register(&registrar)
+        .map_err(StartupError::Queue)?;
+    crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
+    crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
+    let mail_drivers = std::mem::take(&mut registrar.mail)
+        .register(config)
+        .map_err(StartupError::Mail)?;
+    crate::sms::validate(config).map_err(StartupError::Sms)?;
+    crate::hash::valid_rounds(config.hashing.rounds).map_err(StartupError::Hashing)?;
 
-        let health_path = routing.health.clone();
-        let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
-        crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
-        let files = routing.collect();
-        let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
-            .map_err(StartupError::Routes)?;
-        auth_problems.extend(auth_pages.check_routes(&table));
-        if let Some(health) = &health_path {
-            let shadowed = shadowed_by_health_check(&table, health);
-            if !shadowed.is_empty() {
-                return Err(StartupError::Routes(shadowed));
-            }
-        }
-
-        let shared = Arc::new_cyclic(|shared| Shared {
-            commands,
-            routes: Arc::new(table),
-            services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
-            boot: Arc::new(Boot::new(Weak::clone(shared), providers, self.booted)),
-            encrypter: AppEncrypter::new(encrypter),
-            config,
-            views,
-            assets,
-            exceptions: handler,
-            shutdown: Shutdown::new(),
-            clock: Clock::default(),
-            process_fakes: Arc::default(),
-            http_client_fakes: Arc::default(),
-            broadcast_fakes: Arc::default(),
-            auth_problems,
-        });
-        if let Some(factories) = drivers.cache {
-            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
-            shared.services.insert(Arc::new(manager));
-        }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, &drivers.mail, &shared.services.container());
-        shared.services.insert(Arc::new(mail));
-        shared.services.insert(Arc::new(crate::sms::Fakes::default()));
-        shared.services.insert(Arc::new(crate::notification::Fakes::default()));
-        if !queue_bound {
-            let manager =
-                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());
-            shared.services.insert(Arc::new(manager));
-        }
-        crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
-        let router = middleware.global.apply_to_router(router);
-        let kernel = Kernel {
-            app: Arc::clone(&shared),
-            proxies: middleware.proxies.on_laravel_cloud(shared.config.app.laravel_cloud),
-            health: health_path,
-        };
-        let router = kernel::wrap(router, kernel, boundary);
-
-        Ok(Application {
-            router,
-            shared,
-            providers: self.providers,
-            log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
-            dotenv,
-        })
+    registrar.commands.validate().map_err(StartupError::Commands)?;
+    registrar
+        .schedule
+        .validate(&registrar.commands)
+        .map_err(StartupError::Schedule)?;
+    let schedule = std::mem::take(&mut registrar.schedule);
+    registrar.instance(schedule);
+    registrar.ticks.validate().map_err(StartupError::Ticks)?;
+    let ticks = std::mem::take(&mut registrar.ticks);
+    registrar.instance(ticks);
+    #[cfg(feature = "database")]
+    {
+        let migrations = std::mem::take(&mut registrar.migrations);
+        migrations.validate().map_err(StartupError::Migrations)?;
+        registrar.instance(migrations);
     }
+    registrar.register_events();
+
+    Ok(Registered {
+        registrar,
+        auth_pages,
+        auth_problems,
+        cache: cache_drivers,
+        mail: mail_drivers,
+        queue: queue_drivers,
+    })
+}
+
+fn assemble(
+    registered: Registered,
+    providers: Providers,
+    application_providers: Providers,
+    booted: Vec<boot::Booted>,
+    config: Arc<Config>,
+    dotenv: DotEnv,
+) -> Result<Application, StartupError> {
+    let Registered {
+        registrar,
+        auth_pages,
+        mut auth_problems,
+        cache,
+        mail,
+        queue,
+    } = registered;
+    let queue_bound = registrar.is_bound::<crate::queue::QueueManager>();
+    let Registrar {
+        bindings,
+        middleware,
+        mut routing,
+        views,
+        logging: log_layers,
+        exceptions,
+        commands,
+        ..
+    } = registrar;
+    let views = views.build(&config);
+
+    let encrypter = Encrypter::from_config(&config.app);
+    let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
+    let boundary = ResponseBoundary::new(Arc::clone(&handler));
+
+    let health_path = routing.health.clone();
+    let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
+    crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
+    let files = routing.collect();
+    let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
+        .map_err(StartupError::Routes)?;
+    auth_problems.extend(auth_pages.check_routes(&table));
+    if let Some(health) = &health_path {
+        let shadowed = shadowed_by_health_check(&table, health);
+        if !shadowed.is_empty() {
+            return Err(StartupError::Routes(shadowed));
+        }
+    }
+
+    let shared = Arc::new_cyclic(|shared| Shared {
+        commands,
+        routes: Arc::new(table),
+        services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
+        boot: Arc::new(Boot::new(Weak::clone(shared), providers, booted)),
+        encrypter: AppEncrypter::new(encrypter),
+        config,
+        views,
+        assets,
+        exceptions: handler,
+        shutdown: Shutdown::new(),
+        clock: Clock::default(),
+        process_fakes: Arc::default(),
+        http_client_fakes: Arc::default(),
+        broadcast_fakes: Arc::default(),
+        auth_problems,
+    });
+    if let Some(factories) = cache {
+        let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
+        shared.services.insert(Arc::new(manager));
+    }
+    let mail = crate::mail::MailManager::new(&shared.config.mail, &mail, &shared.services.container());
+    shared.services.insert(Arc::new(mail));
+    shared.services.insert(Arc::new(crate::sms::Fakes::default()));
+    shared.services.insert(Arc::new(crate::notification::Fakes::default()));
+    if !queue_bound {
+        let manager = crate::queue::QueueManager::new(&shared.config.queue, queue, shared.services.container());
+        shared.services.insert(Arc::new(manager));
+    }
+    crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
+    let router = middleware.global.apply_to_router(router);
+    let kernel = Kernel {
+        app: Arc::clone(&shared),
+        proxies: middleware.proxies.on_laravel_cloud(shared.config.app.laravel_cloud),
+        health: health_path,
+    };
+    let router = kernel::wrap(router, kernel, boundary);
+
+    Ok(Application {
+        router,
+        shared,
+        providers: application_providers,
+        log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
+        dotenv,
+    })
 }
 
 /// The routes the health check answers before routing can reach them, as problems.
@@ -1061,7 +981,11 @@ fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
         .collect()
 }
 
-struct RegisteredDrivers {
+/// What the providers and the application registered, checked and ready to assemble.
+struct Registered {
+    registrar: Registrar,
+    auth_pages: crate::auth::Pages,
+    auth_problems: Vec<String>,
     cache: Option<crate::cache::Factories>,
     mail: crate::mail::Factories,
     queue: crate::queue::Factories,

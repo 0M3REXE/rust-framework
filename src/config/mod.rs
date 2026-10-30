@@ -53,19 +53,9 @@ pub mod session;
 pub mod sms;
 mod unknown_value;
 
-pub use self::app::App;
-pub use self::cache::Cache;
-pub use self::cors::Cors;
 pub use self::driver_settings::DriverSettings;
 use self::env::Problems;
 pub use self::env::{Env, InvalidEnv};
-pub use self::hashing::Hashing;
-#[cfg(feature = "inertia")]
-pub use self::inertia::Inertia;
-pub use self::logging::Logging;
-#[cfg(feature = "opentelemetry")]
-pub use self::opentelemetry::OpenTelemetry;
-pub use self::queue::Queue;
 pub use self::section::Section;
 use self::section::Sections;
 #[doc(hidden)]
@@ -73,8 +63,6 @@ pub use self::section::{__Minutes, __Registration, __Seconds, __configure, __spl
 #[doc(hidden)]
 pub use inventory as __inventory;
 
-pub use self::server::Server;
-pub use self::session::Session;
 pub use self::unknown_value::UnknownValue;
 /// Read a config section from the environment, over defaults declared on its fields.
 ///
@@ -160,38 +148,38 @@ pub fn config() -> std::sync::Arc<Config> {
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     /// The application: name, environment, URL and encryption key.
-    pub app: App,
+    pub app: app::App,
     /// Named broadcast connections and delivery queue routing.
     pub broadcast: broadcast::Broadcasting,
     /// Sessions.
-    pub session: Session,
+    pub session: session::Session,
     /// Named cache stores.
-    pub cache: Cache,
+    pub cache: cache::Cache,
     /// Named local, S3, and read-through disks.
     pub filesystems: filesystems::Filesystems,
     /// Named database connections.
     #[cfg(feature = "database")]
     pub database: database::Database,
     /// Cross-origin resource sharing, for the paths that allow it.
-    pub cors: Cors,
+    pub cors: cors::Cors,
     /// Password hashing.
-    pub hashing: Hashing,
+    pub hashing: hashing::Hashing,
     /// Inertia.
     #[cfg(feature = "inertia")]
-    pub inertia: Inertia,
+    pub inertia: inertia::Inertia,
     /// Logging.
-    pub logging: Logging,
+    pub logging: logging::Logging,
     /// Named mailers and the default sender.
     pub mail: mail::Mail,
     /// Exporting traces to OpenTelemetry.
     #[cfg(feature = "opentelemetry")]
-    pub opentelemetry: OpenTelemetry,
+    pub opentelemetry: opentelemetry::OpenTelemetry,
     /// Named queue connections.
-    pub queue: Queue,
+    pub queue: queue::Queue,
     /// Named Redis connections.
     pub redis: redis::Redis,
     /// Serving the application: its address, and how it shuts down.
-    pub server: Server,
+    pub server: server::Server,
     /// Named SMS senders and the default `from` number.
     pub sms: sms::Sms,
     /// The application's own sections, by type.
@@ -207,24 +195,24 @@ impl Config {
     /// the problem for [`Env::validate`].
     pub fn from_env(env: &Env) -> Self {
         Self {
-            app: App::from_env(env),
+            app: app::App::from_env(env),
             broadcast: broadcast::Broadcasting::from_env(env),
-            session: Session::from_env(env),
-            cache: Cache::from_env(env),
+            session: session::Session::from_env(env),
+            cache: cache::Cache::from_env(env),
             filesystems: filesystems::Filesystems::from_env(env),
             #[cfg(feature = "database")]
             database: database::Database::from_env(env),
-            cors: Cors::default(),
-            hashing: Hashing::from_env(env),
+            cors: cors::Cors::default(),
+            hashing: hashing::Hashing::from_env(env),
             #[cfg(feature = "inertia")]
-            inertia: Inertia::from_env(env),
-            logging: Logging::from_env(env),
+            inertia: inertia::Inertia::from_env(env),
+            logging: logging::Logging::from_env(env),
             mail: mail::Mail::from_env(env),
             #[cfg(feature = "opentelemetry")]
-            opentelemetry: OpenTelemetry::from_env(env),
-            queue: Queue::from_env(env),
+            opentelemetry: opentelemetry::OpenTelemetry::from_env(env),
+            queue: queue::Queue::from_env(env),
             redis: redis::Redis::from_env(env),
-            server: Server::from_env(env),
+            server: server::Server::from_env(env),
             sms: sms::Sms::from_env(env),
             sections: Sections::default(),
             section_problems: IndexMap::new(),

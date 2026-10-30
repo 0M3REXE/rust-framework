@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use super::app::App;
 use super::queue::AwsCredentials;
-use super::{App, DriverSettings, Env};
+use super::{DriverSettings, Env};
 use crate::mail::Address;
 use crate::time::ExactDuration;
 

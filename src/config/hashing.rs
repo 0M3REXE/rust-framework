@@ -7,7 +7,8 @@ use super::{Env, Section};
 /// Password hashing, read from the environment by [`Hashing::from_env`].
 ///
 /// ```
-/// use laravel::config::{Env, Hashing};
+/// use laravel::config::Env;
+/// use laravel::config::hashing::Hashing;
 ///
 /// let hashing = Hashing::from_env(&Env::from_iter([("BCRYPT_ROUNDS", "13")]));
 /// assert_eq!(hashing.rounds, 13);

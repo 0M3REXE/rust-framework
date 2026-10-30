@@ -1,5 +1,6 @@
 use laravel::Application;
-use laravel::config::{Env, Hashing};
+use laravel::config::Env;
+use laravel::config::hashing::Hashing;
 use laravel::hash::{self, PasswordHash, PasswordTooLong};
 use laravel::http::StatusCode;
 

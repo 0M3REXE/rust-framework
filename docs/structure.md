@@ -105,7 +105,7 @@ Git ignores the paths that appear once you start working: Cargo's `target/`, npm
 | `src/main.rs` | The binary, which serves your application or runs a [console command](console.md). |
 | `src/app.rs` | Configures your application: its config, commands, schedule, packages' [service providers](providers.md), routes, and middleware. `app::configure()` returns the builder, and `app::create()` builds it. |
 | `src/testing.rs` | Creates an isolated application for `#[laravel::test]`. Customize its test configuration here. |
-| `src/config/` | Your [config files](configuration.md#config-files). A new application has files for cache stores, CORS, database connections, and queue connections. `.env` and Laravel Omega's defaults cover the rest. |
+| `src/config/` | Your [config files](configuration.md#config-files). A new application has files for broadcasting, cache stores, CORS, database connections, filesystems, mail, queue connections, Redis, and third-party services. `.env` and Laravel Omega's defaults cover the rest. |
 | `src/console/` | Your [console commands](console.md#writing-commands), such as the example `inspire` command, and the [schedule](scheduling.md) that runs them. |
 | `src/events/` | Your [events](events.md). |
 | `src/listeners/` | Their listeners, [discovered](events.md#discovering-tagged-listeners) by their `#[listener]` attribute. |

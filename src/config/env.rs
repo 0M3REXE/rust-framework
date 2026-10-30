@@ -26,8 +26,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub struct Env {
     vars: HashMap<String, String>,
     problems: Mutex<Vec<Problem>>,
-    /// The `.env` file's contents, for the process's environment.
-    dotenv: Option<String>,
+    /// The `.env` file's variables, for the process's environment.
+    dotenv: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -73,10 +73,10 @@ impl Env {
 
         match super::dotenv::read(dotenv) {
             Ok(Some(dotenv)) => {
-                for (key, value) in dotenv.vars {
-                    env.vars.entry(key).or_insert(value);
+                for (key, value) in &dotenv {
+                    env.vars.entry(key.clone()).or_insert_with(|| value.clone());
                 }
-                env.dotenv = Some(dotenv.contents);
+                env.dotenv = dotenv;
             }
             Ok(None) => {}
             Err(message) => env.record(".env", message),
@@ -89,8 +89,8 @@ impl Env {
         self.vars.extend(vars);
     }
 
-    pub(crate) const fn take_dotenv(&mut self) -> Option<String> {
-        self.dotenv.take()
+    pub(crate) fn take_dotenv(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.dotenv)
     }
 
     /// A variable, parsed into a type. Missing and empty values are `None`,
@@ -218,7 +218,7 @@ impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for Env {
                 .map(|(key, value)| (key.into(), value.into()))
                 .collect(),
             problems: Mutex::default(),
-            dotenv: None,
+            dotenv: Vec::new(),
         }
     }
 }
@@ -440,7 +440,7 @@ mod tests {
         assert!(std::env::var_os("LARAVEL_ENV_TEST_NAME").is_none());
         assert!(
             env.take_dotenv()
-                .is_some_and(|contents| contents.contains("LARAVEL_ENV_TEST_NAME"))
+                .contains(&("LARAVEL_ENV_TEST_NAME".to_owned(), "Laravel".to_owned()))
         );
     }
 }

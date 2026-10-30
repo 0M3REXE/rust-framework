@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega keeps all of its configuration in one typed value, `laravel::config::Config`, so every setting your application relies on is a field the compiler can check. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
+Laravel Omega keeps all of its configuration in one typed value, `laravel::config::Config`, so every setting your application relies on is a field the compiler can check. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `broadcast`, `mail`, `sms`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
 
 <a name="environment-configuration"></a>
 ## Environment configuration
@@ -112,7 +112,7 @@ pub fn config(env: &Env) -> Session {
 }
 ```
 
-The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults. Gather your config files in `src/config/mod.rs`, where the skeleton already configures its cache stores, CORS, and database connections:
+The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults. Gather your config files in `src/config/mod.rs`, where the skeleton already configures broadcasting, cache stores, CORS, database connections, filesystems, mail, queues, Redis, and a section for third-party services. This example adds a `session` file:
 
 ```rust
 // src/config/mod.rs

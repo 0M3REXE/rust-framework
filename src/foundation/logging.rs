@@ -136,7 +136,7 @@ pub enum LoggingError {
         /// Why the directory can't be written.
         source: rolling::InitError,
     },
-    /// The process already has a logger, such as one a test installed.
+    /// The process already has a `tracing` subscriber, such as one a test installed.
     #[error("a logger is already installed")]
     AlreadyInstalled,
     /// The OpenTelemetry exporter's configuration is invalid, such as an
@@ -162,7 +162,7 @@ impl Application {
     ///
     /// Fails when the `daily` channel can't write its directory, when the
     /// OpenTelemetry exporter's configuration is invalid, or when the process
-    /// already has a logger.
+    /// already has a `tracing` subscriber.
     pub fn init_logging(&self) -> Result<LogGuard, LoggingError> {
         let config = &self.config().logging;
         let mut layers = Vec::with_capacity(config.channels.len());
@@ -195,8 +195,10 @@ impl Application {
 
         tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layers))
             .map_err(|_| LoggingError::AlreadyInstalled)?;
-        log::set_logger(&LogBridge).map_err(|_| LoggingError::AlreadyInstalled)?;
-        log::set_max_level(LevelFilter::current().as_log());
+        // An application that installed its own `log` logger keeps receiving `log` records there.
+        if log::set_logger(&LogBridge).is_ok() {
+            log::set_max_level(LevelFilter::current().as_log());
+        }
 
         Ok(LogGuard {
             #[cfg(feature = "opentelemetry")]
@@ -606,7 +608,7 @@ pub(crate) fn duration_ms(elapsed: std::time::Duration) -> f64 {
     (elapsed.as_secs_f64() * 1_000_000.0).round() / 1000.0
 }
 
-const REQUEST_TARGET: &str = "laravel::request";
+pub(crate) const REQUEST_TARGET: &str = "laravel::request";
 
 pub(crate) const TICK_TARGET: &str = "laravel::tick";
 
