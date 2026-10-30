@@ -1607,13 +1607,12 @@ use laravel::testing::RunsJobs;
 
 app.callback(ImportFinished { import_id: 7 })
     .catch(InvalidRow { row: 812 })
-    .await
-    .assert_succeeded();
+    .await?;
 
-app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await.assert_succeeded();
+app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await?;
 ```
 
-`then()`, `catch(error)`, and `finally()` call the method of that name. The method receives a `&Batch` that the test doesn't store. By default, the batch has one job and looks as it would at that point: finished for `then` and `finally`, and with a failed job for `catch`. `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, and `cancelled` change it. The result has `assert_succeeded()`, `assert_failed()`, and `error()`. A panic in the callback counts as a failure.
+`then()`, `catch(error)`, and `finally()` call the method of that name. The method receives a `&Batch` that the test doesn't store. By default, the batch has one job and looks as it would at that point: finished for `then` and `finally`, and with a failed job for `catch`. Failed jobs count as pending, so a batch whose only pending jobs failed is finished. `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, and `cancelled` change it. Awaiting the method returns the callback's `laravel::Result<()>`. A panic in the callback is an error.
 
 To test a job that adds jobs to its batch or cancels it, run the job [`in_batch`](#testing-a-job). The job gets a batch ID, but no batch is stored, and the jobs it adds don't run:
 

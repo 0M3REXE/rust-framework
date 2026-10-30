@@ -921,10 +921,9 @@ async fn test_callbacks_fail_when_a_worker_couldnt_decode_them() {
 
     let app = Application::configure().replace_env(Env::default()).create();
 
-    let result = app.callback(Lossy { note: "kept".into() }).then().await;
+    let error = app.callback(Lossy { note: "kept".into() }).then().await.unwrap_err();
 
-    result.assert_failed();
-    assert!(result.error().unwrap().to_string().contains("missing field `note`"));
+    assert!(error.to_string().contains("missing field `note`"), "{error}");
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -952,12 +951,13 @@ async fn test_callbacks_see_a_batch_whose_jobs_have_all_run_as_finished() {
         .failed_jobs(1)
         .finally()
         .await
-        .assert_succeeded();
-    app.callback(FinishedCheck)
+        .unwrap();
+    let unfinished = app
+        .callback(FinishedCheck)
         .total_jobs(3)
         .failed_jobs(1)
         .pending_jobs(2)
         .finally()
-        .await
-        .assert_failed();
+        .await;
+    assert!(unfinished.is_err());
 }

@@ -326,7 +326,8 @@ impl TestJobResult {
 
 /// A [callback](macro@crate::queue::callback) waiting to be called in a test. Await
 /// [`then`](Self::then), [`catch`](Self::catch) or [`finally`](Self::finally) to call that method
-/// in a fresh context of the application, as a worker would. The callback goes through
+/// in a fresh context of the application, as a worker would, and get the callback's result. A
+/// panic in the callback is an error. The callback goes through
 /// serialization as it would when stored with a batch, so it must survive it.
 ///
 /// The method receives a `&Batch` that isn't stored. By default it looks like a batch of one job
@@ -354,13 +355,13 @@ impl TestJobResult {
 ///     .replace_env(laravel::config::Env::default())
 ///     .create();
 /// laravel::testing::__run(async {
-///     app.callback(ImportFinished { import_id: 7 }).finally().await.assert_succeeded();
+///     app.callback(ImportFinished { import_id: 7 }).finally().await.unwrap();
 ///     app.callback(ImportFinished { import_id: 7 })
 ///         .total_jobs(3)
 ///         .failed_jobs(1)
 ///         .finally()
 ///         .await
-///         .assert_failed();
+///         .unwrap_err();
 /// });
 /// ```
 #[derive(Debug)]
@@ -413,7 +414,7 @@ impl<C: Callback> TestCallback<C> {
         self
     }
 
-    async fn call<F, Fut>(self, failing: bool, call: F) -> TestCallbackResult
+    async fn call<F, Fut>(self, failing: bool, call: F) -> crate::Result<()>
     where
         F: FnOnce(C, Batch) -> Fut + Send + 'static,
         Fut: Future<Output = crate::Result<()>> + Send,
@@ -427,7 +428,7 @@ impl<C: Callback> TestCallback<C> {
         let pending = batch.pending.unwrap_or(failed);
         let total = batch.total.unwrap_or(1).max(pending).max(failed);
 
-        let result = application
+        application
             .scope(async move || {
                 let now = jiff::Timestamp::try_from(crate::clock::system_now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
                 let batch = Batch::new(
@@ -447,25 +448,20 @@ impl<C: Callback> TestCallback<C> {
                     })?;
                 crate::queue::catch(call(callback, batch)).await
             })
-            .await;
-
-        TestCallbackResult {
-            callback: C::NAME,
-            result,
-        }
+            .await
     }
 }
 
 impl<C: Then> TestCallback<C> {
     /// Call the callback's `then`, as a batch whose jobs all succeeded does.
-    pub fn then(self) -> impl Future<Output = TestCallbackResult> + Send {
+    pub fn then(self) -> impl Future<Output = crate::Result<()>> + Send {
         self.call(false, |callback, batch| async move { callback.then(&batch).await })
     }
 }
 
 impl<C: Catch> TestCallback<C> {
     /// Call the callback's `catch` with `error`, as the worker does when a job fails for good.
-    pub fn catch(self, error: impl Into<Error>) -> impl Future<Output = TestCallbackResult> + Send {
+    pub fn catch(self, error: impl Into<Error>) -> impl Future<Output = crate::Result<()>> + Send {
         let error = error.into();
 
         self.call(true, |callback, batch| async move {
@@ -476,53 +472,7 @@ impl<C: Catch> TestCallback<C> {
 
 impl<C: Finally> TestCallback<C> {
     /// Call the callback's `finally`, as a batch whose jobs have all run does.
-    pub fn finally(self) -> impl Future<Output = TestCallbackResult> + Send {
+    pub fn finally(self) -> impl Future<Output = crate::Result<()>> + Send {
         self.call(false, |callback, batch| async move { callback.finally(&batch).await })
-    }
-}
-
-/// How a callback the test called ended.
-#[derive(Debug)]
-pub struct TestCallbackResult {
-    callback: &'static str,
-    result: crate::Result<()>,
-}
-
-impl TestCallbackResult {
-    /// The error the callback returned, or panicked with, if it failed.
-    #[must_use]
-    pub fn error(&self) -> Option<&Error> {
-        self.result.as_ref().err()
-    }
-
-    /// Assert that the callback returned without an error.
-    ///
-    /// # Panics
-    ///
-    /// Panics when it failed.
-    #[track_caller]
-    pub fn assert_succeeded(&self) -> &Self {
-        if let Err(error) = &self.result {
-            panic!(
-                "expected callback `{}` to succeed, but it failed: {error}",
-                self.callback
-            );
-        }
-        self
-    }
-
-    /// Assert that the callback returned an error or panicked.
-    ///
-    /// # Panics
-    ///
-    /// Panics when it succeeded.
-    #[track_caller]
-    pub fn assert_failed(&self) -> &Self {
-        assert!(
-            self.result.is_err(),
-            "expected callback `{}` to fail, but it succeeded",
-            self.callback
-        );
-        self
     }
 }
