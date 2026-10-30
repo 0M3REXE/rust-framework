@@ -45,12 +45,6 @@ pub trait Transport: Send + Sync + 'static {
     fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send;
 }
 
-impl<T: Transport> Transport for Arc<T> {
-    fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send {
-        T::send(self, email)
-    }
-}
-
 pub(super) trait ErasedTransport: Send + Sync + 'static {
     fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>>;
 }
