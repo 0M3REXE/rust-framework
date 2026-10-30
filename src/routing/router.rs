@@ -8,7 +8,7 @@ use http::{Method, StatusCode};
 
 use super::redirect;
 use super::resource::{Resource, ResourceRoutes};
-use super::table::CurrentRoute;
+use super::table::{CurrentRoute, Group};
 use crate::http::redirect::Redirect;
 use crate::http::{IntoMiddleware, MiddlewareGroup};
 
@@ -344,6 +344,7 @@ impl Router {
             methods: methods.to_vec(),
             uri: join(&self.attributes.prefix, uri),
             domain: self.attributes.domain.clone(),
+            group: None,
             middleware: self.attributes.middleware.clone(),
             excluded: Vec::new(),
             handler_name: handler_name.to_owned(),
@@ -435,6 +436,7 @@ pub struct Route {
     pub(crate) methods: Vec<Method>,
     pub(crate) uri: String,
     pub(crate) domain: Option<String>,
+    pub(crate) group: Option<Group>,
     pub(crate) middleware: MiddlewareGroup,
     pub(crate) excluded: Vec<TypeId>,
     pub(crate) handler_name: String,

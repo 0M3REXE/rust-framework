@@ -81,16 +81,15 @@ fn validate_segment(segment: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn fallback_paths(uri: &str) -> Result<Vec<String>, String> {
-    if uri.contains('?') {
-        return Err("fallback prefixes cannot contain optional parameters".to_owned());
-    }
+/// The paths under a fallback's prefix, or none for the root fallback, which
+/// handles every path. The caller has already checked the URI with [`paths`].
+pub(super) fn fallback_paths(uri: &str) -> Vec<String> {
     let prefix = uri.trim_end_matches("{fallback}").trim_end_matches('/');
     if prefix.is_empty() {
-        Ok(Vec::new())
+        Vec::new()
     } else {
         let prefix = encode(prefix);
-        Ok(vec![prefix.clone(), format!("{prefix}/{{*fallback}}")])
+        vec![prefix.clone(), format!("{prefix}/{{*fallback}}")]
     }
 }
 

@@ -171,8 +171,8 @@ impl RouteTable {
         self.handlers.get(&handler).into_iter().flatten().copied()
     }
 
-    fn record(&mut self, group: Option<Group>, route: &Route, middleware: &MiddlewareConfig) {
-        let group_middleware = middleware_for_group(middleware, group).without(&route.excluded);
+    fn record(&mut self, route: &Route, middleware: &MiddlewareConfig) {
+        let group_middleware = middleware_for_group(middleware, route.group).without(&route.excluded);
         let info = RouteInfo {
             methods: method_names(&route.methods),
             uri: route.uri.clone(),
@@ -389,15 +389,15 @@ fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Un
 
 #[derive(Default)]
 pub struct RouteFiles {
-    pub(crate) routes: Vec<(Option<Group>, Route)>,
-    pub(crate) fallbacks: Vec<(Option<Group>, Route)>,
+    pub(crate) routes: Vec<Route>,
+    pub(crate) fallbacks: Vec<Route>,
 }
 
+/// A host's routes and fallbacks, each with the registration order that decides which wins across hosts.
 #[derive(Default)]
 struct DomainRoutes {
-    files: RouteFiles,
-    orders: Vec<usize>,
-    fallback_orders: Vec<usize>,
+    routes: Vec<(usize, Route)>,
+    fallbacks: Vec<(usize, Route)>,
 }
 
 /// Validate the routes and compile them into an Axum router.
@@ -412,7 +412,7 @@ pub fn compile(
 
     let mut problems = Vec::new();
     let mut hosts = Vec::new();
-    for (pattern, routes) in domains {
+    for (pattern, routes) in &domains {
         match compile_host(pattern.as_deref(), routes, middleware, boundary, public_path, assets) {
             Ok(host) => hosts.push(host),
             Err(mut host_problems) => problems.append(&mut host_problems),
@@ -422,35 +422,34 @@ pub fn compile(
         return Err(problems);
     }
 
-    if hosts.iter().all(|host| host.domain.is_some()) {
-        let no_routes = DomainRoutes::default();
-        let generic = compile_host(None, no_routes, middleware, boundary, public_path, assets);
-        hosts.push(generic.expect("a host without routes is valid"));
-    }
-
     Ok((super::dispatch::router(hosts), table))
 }
 
 fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, IndexMap<Option<String>, DomainRoutes>) {
     let mut table = RouteTable::default();
-    let mut domains: IndexMap<Option<String>, DomainRoutes> = IndexMap::new();
+    // Requests that match no domain go to the host without one, so it always exists...
+    let mut domains: IndexMap<Option<String>, DomainRoutes> = IndexMap::from([(None, DomainRoutes::default())]);
 
-    for (order, (group, route)) in files.routes.into_iter().enumerate() {
-        table.record(group, &route, middleware);
-        let domain = domains.entry(route.domain.clone()).or_default();
-        domain.files.routes.push((group, route));
-        domain.orders.push(order);
+    for (order, route) in files.routes.into_iter().enumerate() {
+        table.record(&route, middleware);
+        domains
+            .entry(route.domain.clone())
+            .or_default()
+            .routes
+            .push((order, route));
     }
 
     let mut fallbacks = IndexMap::new();
-    for (group, route) in files.fallbacks {
-        fallbacks.insert((route.domain.clone(), route.uri.clone()), (group, route));
+    for route in files.fallbacks {
+        fallbacks.insert((route.domain.clone(), route.uri.clone()), route);
     }
-    for (order, (group, route)) in fallbacks.into_values().enumerate() {
-        table.record(group, &route, middleware);
-        let domain = domains.entry(route.domain.clone()).or_default();
-        domain.files.fallbacks.push((group, route));
-        domain.fallback_orders.push(order);
+    for (order, route) in fallbacks.into_values().enumerate() {
+        table.record(&route, middleware);
+        domains
+            .entry(route.domain.clone())
+            .or_default()
+            .fallbacks
+            .push((order, route));
     }
 
     (table, domains)
@@ -458,59 +457,72 @@ fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, I
 
 fn compile_host(
     pattern: Option<&str>,
-    routes: DomainRoutes,
+    routes: &DomainRoutes,
     middleware: &MiddlewareConfig,
     boundary: &ResponseBoundary,
     public_path: &Path,
     assets: &Arc<Assets>,
 ) -> std::result::Result<super::dispatch::HostRoutes, Vec<String>> {
-    let DomainRoutes {
-        files,
-        orders,
-        fallback_orders,
-    } = routes;
     let domain = pattern
         .map(Domain::parse)
         .transpose()
         .map_err(|error| vec![format!("domain `{}`: {error}", pattern.unwrap_or_default())])?;
 
     let mut problems = Vec::new();
-    validate(&files.routes, domain.as_ref(), &mut problems);
-    validate(&files.fallbacks, domain.as_ref(), &mut problems);
-    if !problems.is_empty() {
-        return Err(problems);
+    let mut routes_by_path: IndexMap<String, Vec<(&Method, usize, &Route)>> = IndexMap::new();
+    let mut route_paths = Vec::new();
+    for (order, route) in &routes.routes {
+        let Some(paths) = check(route, domain.as_ref(), &mut problems) else {
+            continue;
+        };
+        for path in &paths {
+            let seen = routes_by_path.entry(path.clone()).or_default();
+            for method in &route.methods {
+                if let Some((_, _, other)) = seen.iter().find(|(seen, ..)| *seen == method) {
+                    problems.push(format!(
+                        "`{method} {}` is registered twice: by {} and by {}",
+                        route.uri, other.handler_name, route.handler_name
+                    ));
+                }
+            }
+            seen.extend(route.methods.iter().map(|method| (method, *order, route)));
+        }
+        route_paths.push((route, paths));
     }
 
-    let mut methods_by_path: IndexMap<String, Vec<(Method, usize)>> = IndexMap::new();
-    for ((_, route), order) in files.routes.iter().zip(orders) {
-        for uri in super::pattern::paths(&route.uri).expect("validated route") {
-            methods_by_path
-                .entry(uri)
-                .or_default()
-                .extend(route.methods.iter().cloned().map(|method| (method, order)));
-        }
-    }
     let mut paths = matchit::Router::new();
-    for (uri, methods) in methods_by_path {
-        paths.insert(uri, methods).expect("validated route");
+    for (path, routes) in routes_by_path {
+        let (_, _, first) = routes[0];
+        let methods = routes
+            .into_iter()
+            .map(|(method, order, _)| (method.clone(), order))
+            .collect();
+        if let Err(error) = paths.insert(path, methods) {
+            problems.push(format!(
+                "`{}` ({}) can't be registered: {error}",
+                first.uri, first.handler_name
+            ));
+        }
     }
 
     let mut fallbacks = matchit::Router::new();
     let mut root_fallback = None;
-    for ((_, route), order) in files.fallbacks.iter().zip(fallback_orders) {
-        match super::pattern::fallback_paths(&route.uri) {
-            Ok(paths) => {
-                if paths.is_empty() {
-                    root_fallback = Some(order);
-                }
-                for path in paths {
-                    if let Err(error) = fallbacks.insert(path, order) {
-                        problems.push(format!("fallback `{}` can't be registered: {error}", route.uri));
-                    }
-                }
-            }
-            Err(error) => problems.push(format!("fallback `{}`: {error}", route.uri)),
+    let mut fallback_paths = Vec::new();
+    for (order, fallback) in &routes.fallbacks {
+        if check(fallback, domain.as_ref(), &mut problems).is_none() {
+            continue;
         }
+        let prefixes = super::pattern::fallback_paths(&fallback.uri);
+        if prefixes.is_empty() {
+            root_fallback = Some(*order);
+        }
+        for prefix in &prefixes {
+            if let Err(error) = fallbacks.insert(prefix, *order) {
+                problems.push(format!("fallback `{}` can't be registered: {error}", fallback.uri));
+                break;
+            }
+        }
+        fallback_paths.push((fallback, prefixes));
     }
     if !problems.is_empty() {
         return Err(problems);
@@ -521,7 +533,14 @@ fn compile_host(
         paths,
         fallbacks,
         root_fallback,
-        router: compile_paths(files, middleware, boundary, public_path, Arc::clone(assets)),
+        router: compile_paths(
+            route_paths,
+            fallback_paths,
+            middleware,
+            boundary,
+            public_path,
+            Arc::clone(assets),
+        ),
     })
 }
 
@@ -534,36 +553,33 @@ fn middleware_for_group(middleware: &MiddlewareConfig, group: Option<Group>) -> 
 }
 
 fn compile_paths(
-    files: RouteFiles,
+    routes: Vec<(&Route, Vec<String>)>,
+    fallbacks: Vec<(&Route, Vec<String>)>,
     middleware: &MiddlewareConfig,
     boundary: &ResponseBoundary,
     public_path: &Path,
     assets: Arc<Assets>,
 ) -> axum::Router {
-    let mut by_uri: IndexMap<String, MethodRouter> = IndexMap::new();
+    let mut by_path: IndexMap<String, MethodRouter> = IndexMap::new();
 
-    for (group, route) in files.routes {
-        let group_middleware = middleware_for_group(middleware, group).without(&route.excluded);
-        let uri = route.uri.clone();
-        let compiled = compile_route(route, group, &group_middleware, boundary);
+    for (route, paths) in routes {
+        let compiled = compile_route(route, middleware, boundary);
 
-        for uri in super::pattern::paths(&uri).expect("validated route") {
-            let method_router = by_uri.entry(uri).or_default();
+        for path in paths {
+            let method_router = by_path.entry(path).or_default();
             *method_router = std::mem::take(method_router).merge(compiled.clone());
         }
     }
 
     let mut router = axum::Router::new();
-    for (uri, method_router) in by_uri {
-        router = router.route(&uri, method_router);
+    for (path, method_router) in by_path {
+        router = router.route(&path, method_router);
     }
 
     let mut fallback = axum::Router::new();
     let mut root_fallback = None;
-    for (group, route) in files.fallbacks {
-        let paths = super::pattern::fallback_paths(&route.uri).expect("validated fallback");
-        let group_middleware = middleware_for_group(middleware, group).without(&route.excluded);
-        let compiled = compile_route(route, group, &group_middleware, boundary);
+    for (route, paths) in fallbacks {
+        let compiled = compile_route(route, middleware, boundary);
 
         if paths.is_empty() {
             root_fallback = Some(compiled);
@@ -608,24 +624,20 @@ async fn not_found() -> Error {
     abort(404)
 }
 
-fn compile_route(
-    route: Route,
-    group: Option<Group>,
-    group_middleware: &MiddlewareGroup,
-    boundary: &ResponseBoundary,
-) -> MethodRouter {
+fn compile_route(route: &Route, middleware: &MiddlewareConfig, boundary: &ResponseBoundary) -> MethodRouter {
     let identity = Arc::new(RouteIdentity {
         handler_type: route.target.handler_type(),
-        handler: route.handler_name,
-        uri: route.uri,
-        domain: route.domain,
-        group,
+        handler: route.handler_name.clone(),
+        uri: route.uri.clone(),
+        domain: route.domain.clone(),
+        group: route.group,
         location: route.location,
     });
 
+    let group_middleware = middleware_for_group(middleware, route.group).without(&route.excluded);
     let limits = route.middleware.limits().or(group_middleware.limits());
 
-    let handler = route.handler.layer(axum::middleware::from_fn(limits::enforce));
+    let handler = route.handler.clone().layer(axum::middleware::from_fn(limits::enforce));
     let handler = route
         .middleware
         .apply_to_route(handler.route_layer(boundary.clone()), boundary);
@@ -672,79 +684,54 @@ async fn with_current_route(
     next.run(axum::extract::Request::from_parts(parts, body)).await
 }
 
-fn validate(routes: &[(Option<Group>, Route)], domain: Option<&Domain>, problems: &mut Vec<String>) {
-    let mut matcher = matchit::Router::new();
-    let mut methods_by_uri: IndexMap<String, Vec<(&Method, &str)>> = IndexMap::new();
-
-    for (_, route) in routes {
-        if let Some(problem) = &route.problem {
-            problems.push(format!("`{}` ({}): {problem}", route.uri, route.handler_name));
-            continue;
+/// The paths a route matches, or `None` when it can't be registered, after recording why.
+fn check(route: &Route, domain: Option<&Domain>, problems: &mut Vec<String>) -> Option<Vec<String>> {
+    if let Some(problem) = &route.problem {
+        problems.push(format!("`{}` ({}): {problem}", route.uri, route.handler_name));
+        return None;
+    }
+    let paths = match super::pattern::paths(&route.uri) {
+        Ok(paths) => paths,
+        Err(error) => {
+            problems.push(format!("`{}`: {error}", route.uri));
+            return None;
         }
-        let paths = match super::pattern::paths(&route.uri) {
-            Ok(paths) => paths,
-            Err(error) => {
-                problems.push(format!("`{}`: {error}", route.uri));
-                continue;
-            }
-        };
-        let path_parameters: Vec<_> = route
-            .uri
-            .split('/')
-            .filter_map(|segment| {
-                let placeholder = Segment::parse(segment).placeholder?;
-                Some((placeholder.name, placeholder.optional))
-            })
-            .collect();
-        if let Some(domain) = domain {
-            for name in domain
-                .parameters()
-                .filter(|name| path_parameters.iter().any(|(path_name, _)| path_name == name))
-            {
-                problems.push(format!(
-                    "`{}`: parameter `{name}` appears in both the domain and path",
-                    route.uri
-                ));
-            }
-        }
-        if let Target::Redirect(destination) = &route.target {
-            let domain_parameters = domain.into_iter().flat_map(Domain::parameters);
-            let parameters: Vec<_> = domain_parameters
-                .map(|name| (name, false))
-                .chain(path_parameters)
-                .collect();
-            if let Err(error) = super::redirect::check(destination, &parameters) {
-                problems.push(format!("`{}` redirects to `{destination}`: {error}", route.uri));
-            }
-        }
-        if method_filter(&route.methods).is_none() {
-            problems.push(unroutable_methods(route));
-            continue;
-        }
-
-        for uri in paths {
-            let seen = methods_by_uri.entry(uri.clone()).or_default();
-
-            if seen.is_empty()
-                && let Err(error) = matcher.insert(uri, ())
-            {
-                problems.push(format!(
-                    "`{}` ({}) can't be registered: {error}",
-                    route.uri, route.handler_name
-                ));
-            }
-
-            for method in &route.methods {
-                if let Some((_, other)) = seen.iter().find(|(seen, _)| *seen == method) {
-                    problems.push(format!(
-                        "`{method} {}` is registered twice: by {other} and by {}",
-                        route.uri, route.handler_name
-                    ));
-                }
-            }
-            seen.extend(route.methods.iter().map(|method| (method, route.handler_name.as_str())));
+    };
+    let path_parameters: Vec<_> = route
+        .uri
+        .split('/')
+        .filter_map(|segment| {
+            let placeholder = Segment::parse(segment).placeholder?;
+            Some((placeholder.name, placeholder.optional))
+        })
+        .collect();
+    if let Some(domain) = domain {
+        for name in domain
+            .parameters()
+            .filter(|name| path_parameters.iter().any(|(path_name, _)| path_name == name))
+        {
+            problems.push(format!(
+                "`{}`: parameter `{name}` appears in both the domain and path",
+                route.uri
+            ));
         }
     }
+    if let Target::Redirect(destination) = &route.target {
+        let domain_parameters = domain.into_iter().flat_map(Domain::parameters);
+        let parameters: Vec<_> = domain_parameters
+            .map(|name| (name, false))
+            .chain(path_parameters)
+            .collect();
+        if let Err(error) = super::redirect::check(destination, &parameters) {
+            problems.push(format!("`{}` redirects to `{destination}`: {error}", route.uri));
+        }
+    }
+    if method_filter(&route.methods).is_none() {
+        problems.push(unroutable_methods(route));
+        return None;
+    }
+
+    Some(paths)
 }
 
 fn unroutable_methods(route: &Route) -> String {
