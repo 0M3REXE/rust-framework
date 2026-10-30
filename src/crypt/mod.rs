@@ -29,7 +29,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use crate::config::App;
+use crate::config::app::App;
 use crate::context::Context;
 
 /// Encrypt a string with the application's key.

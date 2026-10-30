@@ -38,7 +38,7 @@
 //! By convention, first visits render the [view](mod@crate::view) `app`, at
 //! `resources/views/app.html`, as the root view. Assets come from Vite, and
 //! the asset version is a hash of Vite's build manifest. Pages are
-//! server-side rendered when [`config::Inertia::ssr`](crate::config::Inertia::ssr)
+//! server-side rendered when [`config::inertia::Inertia::ssr`](crate::config::inertia::Inertia::ssr)
 //! is on, as with `INERTIA_SSR=true`.
 
 use std::any::{TypeId, type_name};

@@ -18,7 +18,7 @@ use ipnet::IpNet;
 /// It runs first, before any other middleware.
 ///
 /// An application that doesn't say which proxies to
-/// trust trusts every one on [Laravel Cloud](crate::config::App::laravel_cloud),
+/// trust trusts every one on [Laravel Cloud](crate::config::app::App::laravel_cloud),
 /// whose load balancers' addresses it can't know.
 #[derive(Debug, Clone, Default)]
 pub struct TrustProxies {
