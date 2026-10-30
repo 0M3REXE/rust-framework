@@ -770,6 +770,34 @@ async fn into_response_returns_a_laravel_response() {
         .assert_see("Queued");
 }
 
+#[tokio::test]
+async fn tuples_wrap_an_application_response_type() {
+    struct Report(&'static str);
+
+    impl IntoResponse for Report {
+        fn into_response(self) -> Response {
+            Json(json!({ "report": self.0 })).into_response()
+        }
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.post("/reports", || async {
+                    (StatusCode::ACCEPTED, [("x-report", "monthly")], Report("monthly"))
+                });
+            });
+        })
+        .create();
+
+    app.post("/reports")
+        .await
+        .assert_status(202)
+        .assert_header("x-report", "monthly")
+        .assert_json(json!({ "report": "monthly" }));
+}
+
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 struct NewPost {
     title: String,
