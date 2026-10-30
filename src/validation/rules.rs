@@ -950,7 +950,7 @@ impl Rule {
 
     /// Require an uploaded file. The file rules check the request's files under the field's name,
     /// every one of them for a list such as `photos[]`, and an uploaded file counts as a value for
-    /// [`Rule::required`].
+    /// [`Rule::required`] and the other presence rules.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -1276,7 +1276,7 @@ impl Kind {
                 return rule.rule.validate(&field).await;
             }
 
-            Self::Required => presence::required(field),
+            Self::Required => presence::expect(field, "required", filled),
             Self::Filled => presence::filled_when_present(field),
             Self::Present => presence::expect(field, "present", present),
             Self::Missing => presence::expect(field, "missing", missing),
