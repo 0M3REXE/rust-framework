@@ -326,7 +326,8 @@ impl TestJobResult {
 
 /// A [callback](macro@crate::queue::callback) waiting to be called in a test. Await
 /// [`then`](Self::then), [`catch`](Self::catch) or [`finally`](Self::finally) to call that method
-/// in a fresh context of the application, as a worker would.
+/// in a fresh context of the application, as a worker would. The callback goes through
+/// serialization as it would when stored with a batch, so it must survive it.
 ///
 /// The method receives a `&Batch` that isn't stored. By default it looks like a batch of one job
 /// at that point: succeeded and finished for `then` and `finally`, and failed for `catch`. The
@@ -437,6 +438,12 @@ impl<C: Callback> TestCallback<C> {
                     batch.cancelled.then_some(now),
                     (pending == 0).then_some(now),
                 );
+                // A worker calls the callback it decodes from the stored batch, not the value given...
+                let callback = serde_json::to_value(callback)
+                    .and_then(serde_json::from_value::<C>)
+                    .map_err(|error| {
+                        Error::msg(500, format!("the callback `{}` couldn't be decoded: {error}", C::NAME))
+                    })?;
                 crate::queue::catch(call(callback, batch)).await
             })
             .await;

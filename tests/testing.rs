@@ -901,3 +901,28 @@ async fn awaited_request_failures_name_the_line_that_made_the_request() {
     let message = awaited_failure(failing.get("/")).await;
     assert!(message.contains(&at(line)), "{message}");
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Lossy {
+    #[serde(skip_serializing)]
+    note: String,
+}
+
+#[laravel::queue::callback]
+impl Lossy {
+    async fn then(self, _batch: &laravel::queue::Batch) -> laravel::Result<()> {
+        Err(laravel::Error::msg(500, self.note))
+    }
+}
+
+#[tokio::test]
+async fn test_callbacks_fail_when_a_worker_couldnt_decode_them() {
+    use laravel::testing::RunsJobs;
+
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    let result = app.callback(Lossy { note: "kept".into() }).then().await;
+
+    result.assert_failed();
+    assert!(result.error().unwrap().to_string().contains("missing field `note`"));
+}
