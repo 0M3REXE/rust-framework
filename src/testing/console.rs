@@ -38,6 +38,10 @@ use crate::console::{Answer, ChoiceAnswer, Console, ExpectedPrompt, Signal};
 pub trait MakesConsoleRequests {
     /// Run a command line. The method parses quotes and escapes without shell execution,
     /// environment expansion or command substitution.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the command line has an unmatched quote or escape.
     #[track_caller]
     fn command(&self, command: &str) -> TestCommand;
 
@@ -53,11 +57,11 @@ pub trait MakesConsoleRequests {
 impl MakesConsoleRequests for Application {
     #[track_caller]
     fn command(&self, command: &str) -> TestCommand {
-        let arguments = shlex::split(command)
-            .map(|arguments| arguments.into_iter().map(OsString::from).collect())
-            .ok_or_else(|| "the command line contains an unmatched quote or escape".to_owned());
+        let Some(arguments) = shlex::split(command) else {
+            panic!("`{command}` has an unmatched quote or escape");
+        };
 
-        TestCommand::new(self, arguments)
+        TestCommand::new(self, arguments.into_iter().map(OsString::from).collect())
     }
 
     #[track_caller]
@@ -66,7 +70,7 @@ impl MakesConsoleRequests for Application {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
-        TestCommand::new(self, Ok(arguments.into_iter().map(Into::into).collect()))
+        TestCommand::new(self, arguments.into_iter().map(Into::into).collect())
     }
 }
 
@@ -75,7 +79,7 @@ impl MakesConsoleRequests for Application {
 #[must_use = "a test command does nothing unless awaited"]
 pub struct TestCommand {
     application: Application,
-    arguments: Result<Vec<OsString>, String>,
+    arguments: Vec<OsString>,
     prompts: Vec<ExpectedPrompt>,
     signals: Vec<Signal>,
     location: &'static Location<'static>,
@@ -83,7 +87,7 @@ pub struct TestCommand {
 
 impl TestCommand {
     #[track_caller]
-    fn new(application: &Application, arguments: Result<Vec<OsString>, String>) -> Self {
+    fn new(application: &Application, arguments: Vec<OsString>) -> Self {
         Self {
             application: application.clone(),
             arguments,

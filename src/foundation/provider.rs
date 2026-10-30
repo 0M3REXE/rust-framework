@@ -345,7 +345,7 @@ mod tests {
         let first = async {
             let mut console = Console::captured();
             let code = app
-                .run_command("first".into(), Ok(vec!["binary:name".into()]), &mut console)
+                .run_command("first".into(), vec!["binary:name".into()], &mut console)
                 .await;
             assert_eq!(code, 0);
             assert_eq!(console.into_output().0.trim(), "first");
@@ -353,7 +353,7 @@ mod tests {
         let second = async {
             let mut console = Console::captured();
             let code = app
-                .run_command("second".into(), Ok(vec!["binary:name".into()]), &mut console)
+                .run_command("second".into(), vec!["binary:name".into()], &mut console)
                 .await;
             assert_eq!(code, 0);
             assert_eq!(console.into_output().0.trim(), "second");
