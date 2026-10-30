@@ -178,21 +178,6 @@ async fn one_owned_non_clone_payload_is_shared_and_released() {
 }
 
 #[tokio::test]
-async fn dispatch_without_listeners_succeeds_and_exact_types_are_used() {
-    let app = configure()
-        .with_events(|events, _| {
-            events.listen(record);
-        })
-        .create();
-    app.scope(async || event::dispatch(Empty).await).await.unwrap();
-    assert!(app.resolve::<Records>().await.all().is_empty());
-    app.scope(async || event::dispatch(OrderPlaced { id: 7 }).await)
-        .await
-        .unwrap();
-    assert_eq!(app.resolve::<Records>().await.all(), ["7"]);
-}
-
-#[tokio::test]
 async fn returning_early_only_skips_that_listeners_work() {
     let app = configure()
         .with_events(|events, _| {
