@@ -3,14 +3,14 @@
 
 use std::fmt::{Display, Write};
 
-use super::markup::{self, Code, Colors};
+use super::color::{Code, Colors};
 
 /// A role in console output, each with one Tailwind shade.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
     /// Neutral status, such as `●` messages and 3xx statuses.
     Info,
-    /// Completed work, such as `◆` and `◇` markers, `DONE`, and 2xx statuses.
+    /// Completed work, such as `◆` and `◇` markers, `Ran`, and 2xx statuses.
     Success,
     /// Warnings, retries, and 4xx statuses.
     Warning,
@@ -18,7 +18,7 @@ pub(crate) enum Tone {
     Error,
     /// Names the reader acts on: command names, options, HTTP methods, and the active prompt.
     Accent,
-    /// Supporting detail: headers, durations, hints, rails, and answered prompts.
+    /// Supporting detail: headers, durations, hints, and answered prompts.
     Muted,
 }
 
@@ -49,7 +49,7 @@ impl Tone {
     fn code(self, colors: Colors) -> Code {
         match colors {
             Colors::Plain | Colors::Ansi => Code::Ansi(self.ansi()),
-            colors => markup::shade(self.shade(), colors),
+            colors => Code::shade(self.shade(), colors),
         }
     }
 
@@ -58,18 +58,13 @@ impl Tone {
         if matches!(colors, Colors::Plain) {
             return text.to_string();
         }
-        let color = match self.code(colors) {
-            Code::Rgb([red, green, blue]) => format!("38;2;{red};{green};{blue}"),
-            Code::Indexed(index) => format!("38;5;{index}"),
-            Code::Ansi(index) if index < 8 => format!("{}", 30 + index),
-            Code::Ansi(index) => format!("{}", 90 + index - 8),
-        };
-        format!("\x1b[{color}m{text}\x1b[0m")
+        format!("{}{text}\x1b[0m", self.code(colors).sgr(false))
     }
 
-    /// This tone as a `console` style, for prompts and progress.
+    /// This tone as a `console` style, for prompts and progress. `console` would otherwise decide
+    /// from stdout, and prompts and progress write to stderr.
     pub(crate) fn style(self, colors: Colors) -> console::Style {
-        let style = console::Style::new();
+        let style = console::Style::new().force_styling(colors != Colors::Plain);
         match self.code(colors) {
             Code::Rgb([red, green, blue]) => style.true_color(red, green, blue),
             Code::Indexed(index) | Code::Ansi(index) => style.color256(index),
@@ -96,6 +91,42 @@ impl Tone {
     }
 }
 
+/// A console message's kind, which picks its marker and tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Info,
+    Success,
+    Step,
+    Warning,
+    Error,
+}
+
+impl Status {
+    const fn marker(self) -> &'static str {
+        match self {
+            Self::Info => "●",
+            Self::Success => "◆",
+            Self::Step => "◇",
+            Self::Warning => "▲",
+            Self::Error => "■",
+        }
+    }
+
+    const fn tone(self) -> Tone {
+        match self {
+            Self::Info => Tone::Info,
+            Self::Success | Self::Step => Tone::Success,
+            Self::Warning => Tone::Warning,
+            Self::Error => Tone::Error,
+        }
+    }
+
+    /// This status's marker, in its tone.
+    pub(crate) fn paint(self, colors: Colors) -> String {
+        self.tone().paint(self.marker(), colors)
+    }
+}
+
 /// How long something took, as `12.3ms` or `1.25s`.
 pub(crate) fn elapsed(duration: std::time::Duration) -> String {
     if duration < std::time::Duration::from_secs(1) {
@@ -103,20 +134,6 @@ pub(crate) fn elapsed(duration: std::time::Duration) -> String {
     } else {
         format!("{:.2}s", duration.as_secs_f64())
     }
-}
-
-/// The colors stdout supports, for help and listings.
-pub(crate) fn stdout_colors(captured: bool) -> Colors {
-    use std::io::IsTerminal;
-
-    Colors::detect(&console::Term::stdout(), !captured && std::io::stdout().is_terminal())
-}
-
-/// The colors stderr supports, for messages, prompts, and progress.
-pub(crate) fn stderr_colors(captured: bool) -> Colors {
-    use std::io::IsTerminal;
-
-    Colors::detect(&console::Term::stderr(), !captured && std::io::stderr().is_terminal())
 }
 
 /// The prompt and progress presentation, installed once for terminal consoles.
@@ -131,17 +148,13 @@ pub(crate) fn install() {
     INSTALLED.call_once(|| cliclack::set_theme(ConsoleTheme));
 }
 
-fn colors() -> Colors {
-    Colors::detect(&console::Term::stderr(), true)
-}
-
 fn style(tone: Tone) -> console::Style {
-    tone.style(colors())
+    tone.style(Colors::stderr())
 }
 
 /// An `indicatif` template style suffix, such as `.#7dd3fc`, or nothing for plain output.
 fn template_style(tone: Tone) -> String {
-    match colors() {
+    match Colors::stderr() {
         Colors::Plain => String::new(),
         colors => match tone.code(colors) {
             Code::Rgb([red, green, blue]) => format!(".#{red:02x}{green:02x}{blue:02x}"),
@@ -164,6 +177,10 @@ fn indented(text: &str, style: &console::Style) -> String {
 impl ConsoleTheme {
     fn marker(tone: Tone, marker: &str) -> String {
         style(tone).apply_to(marker).to_string()
+    }
+
+    fn status(status: Status) -> String {
+        Self::marker(status.tone(), status.marker())
     }
 }
 
@@ -202,40 +219,16 @@ impl cliclack::Theme for ConsoleTheme {
         }
     }
 
-    fn remark_symbol(&self) -> String {
-        Self::marker(Tone::Muted, "›")
-    }
-
-    fn info_symbol(&self) -> String {
-        Self::marker(Tone::Info, "●")
-    }
-
     fn warning_symbol(&self) -> String {
-        Self::marker(Tone::Warning, "▲")
+        Self::status(Status::Warning)
     }
 
     fn error_symbol(&self) -> String {
-        Self::marker(Tone::Error, "■")
+        Self::status(Status::Error)
     }
 
     fn active_symbol(&self) -> String {
-        Self::marker(Tone::Success, "◆")
-    }
-
-    fn submit_symbol(&self) -> String {
-        Self::marker(Tone::Success, "◇")
-    }
-
-    fn format_intro(&self, title: &str) -> String {
-        format!("{} {title}\n", self.remark_symbol())
-    }
-
-    fn format_outro(&self, message: &str) -> String {
-        format!("{} {message}\n", self.active_symbol())
-    }
-
-    fn format_outro_cancel(&self, message: &str) -> String {
-        format!("{} {message}\n", self.error_symbol())
+        Self::status(Status::Success)
     }
 
     fn format_header(&self, state: &cliclack::ThemeState, prompt: &str) -> String {
@@ -387,14 +380,6 @@ impl cliclack::Theme for ConsoleTheme {
         }
     }
 
-    fn format_note_with_symbol(&self, _is_outro: bool, _symbol: &str, prompt: &str, message: &str) -> String {
-        let mut note = format!("{} {prompt}\n", self.info_symbol());
-        for line in message.lines() {
-            let _ = writeln!(note, "  {line}");
-        }
-        note
-    }
-
     fn format_log_with_spacing(&self, text: &str, symbol: &str, _spacing: bool) -> String {
         text.lines()
             .enumerate()
@@ -403,5 +388,19 @@ impl cliclack::Theme for ConsoleTheme {
                 _ => format!("  {line}\n"),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_styles_follow_the_detected_colors_rather_than_stdout() {
+        let accent = Tone::Accent.style(Colors::Rgb).apply_to("›").to_string();
+        assert_eq!(accent, "\x1b[38;2;116;212;255m›\x1b[0m");
+
+        let plain = Tone::Accent.style(Colors::Plain).apply_to("›").to_string();
+        assert_eq!(plain, "›");
     }
 }
