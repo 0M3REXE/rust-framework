@@ -23,13 +23,24 @@ fn definition(url: impl Into<String>) -> ConnectionConfig {
     config
 }
 
+/// Whether a MySQL connection's server is MariaDB, which supports `INSERT` and `DELETE` with `RETURNING`.
+async fn mariadb(connection: &AnyConnection) -> laravel::Result<bool> {
+    let mariadb = connection
+        .query("SELECT VERSION() LIKE '%MariaDB%'")
+        .scalar::<i64>()
+        .await?;
+    Ok(mariadb == Some(1))
+}
+
 async fn primitive_and_transaction_contract(connection: AnyConnection) -> laravel::Result<()> {
     row_mapping_contract(&connection).await?;
     temporal_and_decimal_contract(&connection).await?;
     json_and_identifier_contract(&connection).await?;
     unsigned_contract(&connection).await?;
     insert_returning_contract(&connection).await?;
-    typed_returning_contract(&connection).await?;
+    if connection.driver() != Driver::MySql || mariadb(&connection).await? {
+        typed_returning_contract(&connection).await?;
+    }
     bulk_insert_contract(&connection).await?;
     validated_payment_contract(connection.configuration().clone()).await?;
     validated_contact_contract(connection.configuration().clone()).await?;
@@ -1476,8 +1487,8 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
     let result = db::query!(connection, "SELECT {past} AS before_epoch")
         .scalar::<Timestamp>()
         .await;
-    if connection.driver() == Driver::MySql {
-        assert!(result.is_err());
+    if connection.driver() == Driver::MySql && mariadb(connection).await? {
+        assert!(result.is_err(), "MariaDB reads a TIMESTAMP before the epoch as NULL");
     } else {
         assert_eq!(result?, Some(past));
     }

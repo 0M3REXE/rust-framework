@@ -329,7 +329,10 @@ async fn postgres_runs_transaction_steps_atomically_and_connection_steps_outside
         .assert_error_output_contains(&format!("migration `{POSTS}` failed: "));
     assert_eq!(recorded(&app, "postgres").await?, ran(&[(USERS, 1), (INDEX, 1)]));
     let tables = connection
-        .query("SELECT COUNT(*) FROM information_schema.tables WHERE table_name IN ('users', 'posts')")
+        .query(
+            "SELECT COUNT(*) FROM information_schema.tables \
+             WHERE table_schema = current_schema() AND table_name IN ('users', 'posts')",
+        )
         .scalar::<i64>()
         .await?;
     let indexes = connection

@@ -160,14 +160,14 @@ impl Backend for sqlx::MySql {
             .downcast_ref::<sqlx::Error>()
             .and_then(sqlx::Error::as_database_error)
             .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
-            .is_some_and(|error| matches!(error.number(), 1205 | 1213))
+            .is_some_and(|error| matches!(error.number(), 1020 | 1205 | 1213))
     }
     fn invalidates_transaction(error: &Error) -> bool {
         error
             .downcast_ref::<sqlx::Error>()
             .and_then(sqlx::Error::as_database_error)
             .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
-            .is_some_and(|error| error.number() == 1213)
+            .is_some_and(|error| matches!(error.number(), 1020 | 1213))
     }
 }
 

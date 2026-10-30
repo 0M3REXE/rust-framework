@@ -827,6 +827,27 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
             .await?,
         Some(text.into())
     );
+    connection
+        .query(
+            "DROP TABLE IF EXISTS omega_collated;
+        CREATE TABLE omega_collated (name VARCHAR(255) COLLATE utf8mb4_unicode_ci);
+        INSERT INTO omega_collated VALUES ('Taylor')",
+        )
+        .unprepared()
+        .await?;
+    let literal = connection.escape("taylor")?;
+    assert_eq!(
+        connection
+            .query(sqlx::AssertSqlSafe(format!(
+                "SELECT name FROM omega_collated WHERE name = {}",
+                literal.as_str()
+            )))
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("Taylor"),
+        "text literals take the column's collation"
+    );
     let bytes = vec![0, 39, 92, 255];
     let literal = connection.escape(bytes.clone())?;
     assert_eq!(
@@ -837,7 +858,7 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
         Some(bytes)
     );
     connection
-        .query("DROP PROCEDURE omega_result_groups")
+        .query("DROP PROCEDURE omega_result_groups; DROP TABLE omega_collated")
         .unprepared()
         .await?;
     connection.close().await;
