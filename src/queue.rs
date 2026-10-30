@@ -736,37 +736,5 @@ pub(crate) async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<(
         .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)))
 }
 
-/// A service or config section a job's methods receive.
-#[doc(hidden)]
-pub trait __Dependency: sealed::Dependency + Sized + Send + 'static {
-    fn resolve(job: &'static str) -> impl Future<Output = Result<Self>> + Send;
-}
-
-impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
-    fn resolve(job: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("queued job injection");
-
-        async move {
-            container::inject(&context)
-                .await
-                .map_err(|error| error.for_boot(format!("injecting job `{job}` failed")))
-        }
-    }
-}
-
-impl<T: Send + Sync + 'static> __Dependency for crate::config::Section<T> {
-    fn resolve(_job: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("queued job injection");
-
-        async move { Self::of(context.config()) }
-    }
-}
-
-mod sealed {
-    pub trait Dependency {}
-    impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
-    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
-}
-
 #[doc(hidden)]
 pub use inventory as __inventory;
