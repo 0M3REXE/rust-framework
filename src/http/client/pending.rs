@@ -481,10 +481,10 @@ impl PendingRequest {
     /// ```
     pub fn retry(mut self, times: u32, backoff: impl Into<Backoff>) -> Self {
         self.retry = Some(Retry {
-            times: times.max(1),
+            times,
             backoff: backoff.into(),
         });
-        self
+        self.ensure_successful()
     }
 
     /// Retry only when this returns `true`, given the failed attempt's error and its number,
