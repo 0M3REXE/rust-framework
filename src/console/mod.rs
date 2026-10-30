@@ -66,6 +66,7 @@ pub(crate) use output::OutputClosed;
 pub use progress::{Progress, ProgressGroup, ProgressUpdate};
 pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedPrompt};
 pub use prompt::{Choice, ChoicePrompt, MultiselectPrompt, PasswordPrompt, Prompt, PromptError, Suggest};
+pub(crate) use signals::trap_stop;
 pub use signals::{Signal, Signals};
 use theme::Tone;
 pub use verbosity::Verbosity;
@@ -315,18 +316,6 @@ impl<T: Send + Sync + 'static> __Dependency for Section<T> {
 
         async move { Section::of(context.config()) }
     }
-}
-
-pub(crate) fn trap_stop(command: &impl Command) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
-    let mut signals = vec![Signal::Interrupt];
-    #[cfg(unix)]
-    signals.push(Signal::Terminate);
-
-    let (stop, stopping) = tokio::sync::watch::channel(false);
-    command.trap(signals, move |_| {
-        stop.send_replace(true);
-    })?;
-    Ok(stopping)
 }
 
 mod sealed {

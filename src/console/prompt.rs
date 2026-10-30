@@ -706,6 +706,84 @@ fn next_expected(
 }
 
 impl Console {
+    /// Ask for editable text. Await the prompt, optionally providing a default.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let name = console.ask("What is your name?").default("Taylor").await?;
+    /// console.info(format!("Hello, {name}!"));
+    /// # Ok(()) }
+    /// ```
+    pub fn ask(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
+        Prompt::text(self, question.into())
+    }
+
+    /// Ask for masked text. Empty input is accepted unless `required(true)` is set.
+    /// Password defaults and scripted answers are redacted from debug output.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let password = console.password("Password?").required(true).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn password(&mut self, question: impl Into<String>) -> PasswordPrompt<'_> {
+        PasswordPrompt::new(self, question.into())
+    }
+
+    /// Ask for a yes or no answer. Without interaction, the prompt requires an explicit default.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// if console.confirm("Send the emails?").default(false).await? {
+    ///     console.info("Sending...");
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub fn confirm(&mut self, question: impl Into<String>) -> Prompt<'_, bool> {
+        Prompt::confirmation(self, question.into())
+    }
+
+    /// Choose one of the provided values using an arrow-key menu.
+    ///
+    /// Plain strings return an owned `String`. Pass [`Choice<T>`](Choice) options
+    /// for typed values with separate labels and hints. Defaults and validators
+    /// use the stored value, rather than its index or label.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let queue = console.choice("Which queue?", ["default", "high"]).default("default").await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn choice<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> ChoicePrompt<'_, T>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Choice<T>>,
+        T: Clone + Eq + Send + 'static,
+    {
+        let choices = choices.into_iter().map(Into::into).collect();
+        ChoicePrompt::new(self, question.into(), choices)
+    }
+
+    /// Choose multiple values. Space toggles an option, and Enter submits.
+    /// Empty selections are accepted unless `required(true)` is set.
+    /// The prompt returns values in menu order, including in tests and with defaults.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let roles = console.multiselect("Roles?", ["admin", "editor"])
+    ///     .searchable().default(["editor"]).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn multiselect<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> MultiselectPrompt<'_, T>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Choice<T>>,
+        T: Clone + Eq + Send + 'static,
+    {
+        let choices = choices.into_iter().map(Into::into).collect();
+        MultiselectPrompt::new(self, question.into(), choices)
+    }
+
     pub(crate) fn expect_prompts(&mut self, expected: Vec<ExpectedPrompt>) {
         if !expected.is_empty() {
             self.interaction = Interaction::Scripted {

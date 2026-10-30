@@ -6,6 +6,8 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::mpsc;
 
+use super::Console;
+
 /// An operating-system signal a command can trap.
 ///
 /// `Interrupt` is Ctrl+C on Unix and Windows. Other named signals are Unix-only.
@@ -401,6 +403,91 @@ mod unix {
             }
         }
     }
+}
+
+impl Console {
+    /// Register a synchronous callback for one or more signals during this invocation, as
+    /// [`Command::trap`](super::Command::trap) does for command structs.
+    ///
+    /// ```no_run
+    /// use std::sync::Arc;
+    /// use std::sync::atomic::{AtomicBool, Ordering};
+    /// use laravel::console::{Console, Signal, command};
+    ///
+    /// /// Process pending jobs until stopped.
+    /// #[command("work")]
+    /// async fn work(console: &mut Console) -> laravel::Result<()> {
+    ///     let stopping = Arc::new(AtomicBool::new(false));
+    ///     let stop = Arc::clone(&stopping);
+    ///     console.trap([Signal::Interrupt, Signal::Terminate], move |_| stop.store(true, Ordering::Relaxed))?;
+    ///
+    ///     while !stopping.load(Ordering::Relaxed) {
+    ///         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    ///     }
+    ///
+    ///     Ok(())
+    /// }
+    /// # fn main() {}
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails for an empty signal selection, an unsupported or uncatchable signal, or an OS
+    /// registration failure.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a command invocation.
+    #[track_caller]
+    pub fn trap(
+        &self,
+        signals: impl Into<Signals>,
+        callback: impl FnMut(Signal) + Send + 'static,
+    ) -> std::io::Result<()> {
+        trap("Console::trap()", signals.into(), callback)
+    }
+
+    /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.
+    /// Captured tests never install signal handlers, so in tests this future stays pending.
+    /// Create the future before borrowing the console for progress. Use it around
+    /// asynchronous work, after prompts have completed.
+    /// For graceful shutdown callbacks, use [`Command::trap`](super::Command::trap).
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let shutdown = console.shutdown();
+    /// let spinner = console.spinner("Working...")?;
+    /// tokio::select! {
+    ///     () = shutdown => {
+    ///         spinner.cancel("Cancelled.")?;
+    ///         return Err(laravel::console::PromptError::Cancelled.into());
+    ///     }
+    ///     () = async { /* Work here. */ } => spinner.finish("Done.")?,
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
+        let captured = self.is_captured();
+        async move {
+            if captured {
+                std::future::pending::<()>().await;
+            } else {
+                crate::foundation::shutdown_signal().await;
+            }
+        }
+    }
+}
+
+pub(crate) fn trap_stop(command: &impl super::Command) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
+    let mut signals = vec![Signal::Interrupt];
+    #[cfg(unix)]
+    signals.push(Signal::Terminate);
+
+    let (stop, stopping) = tokio::sync::watch::channel(false);
+    command.trap(signals, move |_| {
+        stop.send_replace(true);
+    })?;
+    Ok(stopping)
 }
 
 #[track_caller]

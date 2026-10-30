@@ -43,36 +43,6 @@ impl std::fmt::Debug for Progress<'_> {
 }
 
 impl Console {
-    /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.
-    /// Captured tests never install signal handlers, so in tests this future stays pending.
-    /// Create the future before borrowing the console for progress. Use it around
-    /// asynchronous work, after prompts have completed.
-    /// For graceful shutdown callbacks, use [`Command::trap`](super::Command::trap).
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// let shutdown = console.shutdown();
-    /// let spinner = console.spinner("Working...")?;
-    /// tokio::select! {
-    ///     () = shutdown => {
-    ///         spinner.cancel("Cancelled.")?;
-    ///         return Err(laravel::console::PromptError::Cancelled.into());
-    ///     }
-    ///     () = async { /* Work here. */ } => spinner.finish("Done.")?,
-    /// }
-    /// # Ok(()) }
-    /// ```
-    pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
-        let captured = self.is_captured();
-        async move {
-            if captured {
-                std::future::pending::<()>().await;
-            } else {
-                crate::foundation::shutdown_signal().await;
-            }
-        }
-    }
-
     /// Start a spinner for work whose length is unknown.
     ///
     /// ```no_run
