@@ -104,7 +104,8 @@ impl<DB: Backend> Connection<DB> {
                     ));
                 }
                 match DB::DRIVER {
-                    Driver::MySql => format!("CONVERT(X'{}' USING utf8mb4)", hex::encode(value.as_bytes())),
+                    // An introducer, unlike `CONVERT`, takes the collation of the column it's compared with...
+                    Driver::MySql => format!("_utf8mb4 X'{}'", hex::encode(value.as_bytes())),
                     Driver::Postgres => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
                     Driver::Sqlite => format!("'{}'", value.replace('\'', "''")),
                 }
