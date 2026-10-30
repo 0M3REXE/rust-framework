@@ -3,7 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use laravel::config::database::{ConnectionConfig, Database, Endpoint};
+use laravel::config::Env;
+use laravel::config::database::{ConnectionConfig, Database, Endpoint, Source};
 use laravel::db::sqlx::{self, Row, Sqlite, sqlite::SqliteConnectOptions};
 use laravel::db::{Backend, DatabaseManager, Driver};
 
@@ -147,7 +148,6 @@ fn mysql_native_options_inherit_everything_except_host() -> laravel::Result<()> 
 #[tokio::test]
 async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
     use laravel::Application;
-    use laravel::config::Env;
     use laravel::db::{self, sqlx::MySql};
 
     let app = Application::configure()
@@ -163,4 +163,24 @@ async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+#[test]
+fn database_url_replaces_the_default_connection_s_url_and_keeps_its_settings() {
+    let env = Env::from_iter([("DB_CONNECTION", "primary"), ("DATABASE_URL", "sqlite::memory:")]);
+    let mut database = Database::from_env(&env);
+    let mut primary = ConnectionConfig::new("postgres://primary/app");
+    primary.max_connections = 20;
+    database
+        .add_connection("primary", primary)
+        .add_connection("reporting", ConnectionConfig::new("postgres://reporting/app"))
+        .apply_database_url(&env);
+
+    let url = |name: &str| match &database.connections[name].source {
+        Source::Url(url) => url.clone(),
+        _ => unreachable!("connections here are URLs"),
+    };
+    assert_eq!(url("primary"), "sqlite::memory:");
+    assert_eq!(database.connections["primary"].max_connections, 20);
+    assert_eq!(url("reporting"), "postgres://reporting/app");
 }

@@ -10,7 +10,8 @@ use serde::Serialize;
 use super::{ConnectionError, Error, InvalidRequest, Request, Response};
 use crate::context::Context;
 use crate::http::IntoStatusCode;
-use crate::str::resembles;
+use crate::str::Str;
+use crate::testing::{FakeGuard, FakeStack};
 
 /// Answer this application's outgoing requests with fakes, and record them for assertions.
 ///
@@ -49,11 +50,10 @@ use crate::str::resembles;
 #[track_caller]
 pub fn fake() -> HttpFake {
     let context = Context::expect("laravel::http::client::fake()");
-    let fakes = Arc::clone(context.http_client_fakes());
-    let recording = Arc::new(Recording::default());
-    fakes.lock().push(Arc::clone(&recording));
 
-    HttpFake { fakes, recording }
+    HttpFake {
+        recording: context.http_client_fakes().push(),
+    }
 }
 
 /// A fake response, for [`HttpFake::with`]: an empty `200` to start from.
@@ -96,8 +96,7 @@ pub fn failed_connection() -> FakeHandler {
 /// The handle isn't cloneable, because its lifetime determines when the fake is active.
 #[must_use = "bind the HTTP fake to a name, as in `let http = client::fake();`, because dropping it restores real requests, and `let _ = ..` drops it straight away"]
 pub struct HttpFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl HttpFake {
@@ -228,14 +227,6 @@ impl HttpFake {
             describe(&sent)
         );
         self
-    }
-}
-
-impl Drop for HttpFake {
-    fn drop(&mut self) {
-        self.fakes
-            .lock()
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
     }
 }
 
@@ -462,27 +453,10 @@ where
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
-
-impl Fakes {
-    pub(super) fn active(&self) -> Option<Arc<Recording>> {
-        self.lock().last().cloned()
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Vec<Arc<Recording>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl fmt::Debug for Fakes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Fakes").field("active", &self.lock().len()).finish()
-    }
-}
+pub(crate) type Fakes = FakeStack<Recording>;
 
 #[derive(Default)]
-pub(super) struct Recording(Mutex<State>);
+pub(crate) struct Recording(Mutex<State>);
 
 #[derive(Default)]
 struct State {
@@ -537,7 +511,7 @@ impl Recording {
 fn matches(pattern: &str, url: &str) -> bool {
     let pattern = format!("*{}", pattern.trim_start_matches('*'));
 
-    resembles(&pattern, url) || url.strip_suffix('/').is_some_and(|url| resembles(&pattern, url))
+    url.resembles(&pattern) || url.strip_suffix('/').is_some_and(|url| url.resembles(&pattern))
 }
 
 #[cfg(test)]

@@ -57,15 +57,11 @@ mod worker;
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, Shared};
-
 use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
-use crate::container::{self, Container, Inject, Services};
+use crate::container::{self, Container, Inject, Lazy, Services};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -74,10 +70,11 @@ pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch,
 #[doc(hidden)]
 pub use self::callback::__CallbackRegistration;
 pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
+pub(crate) use self::callback::{EncodedCallback, Point};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub(crate) use self::chain::{EncodedJob, Link};
 pub(crate) use self::dispatch::Placement;
-pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
+pub use self::dispatch::{PendingBulk, PendingDispatch};
 pub use self::driver::{
     ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, Reservation, ReservedJob,
 };
@@ -94,7 +91,7 @@ pub use serde as __serde;
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
 ///
 /// `handle` consumes `self` and may take [`Inject<T>`](crate::container::Inject) services,
-/// [`Section<T>`](crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
+/// [`Section<T>`](struct@crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
 /// order. It returns `()` or `laravel::Result<()>`. An optional async `failed` method runs once
 /// the job has failed for good, with the error as an `&laravel::Error` argument and the same
 /// kinds of arguments as `handle`.
@@ -171,7 +168,7 @@ pub use laravel_omega_macros::job;
 ///
 /// The function takes `next: Next` and returns `laravel::Result<()>`, usually from
 /// `next.run().await`, which runs the rest of the job. Before `next`, it may take
-/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](crate::config::Section)
+/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](struct@crate::config::Section)
 /// config sections and an [`&Attempt`](Attempt), in any order. Parameters go after `next`, and
 /// become the struct's fields, so a job passes them when it lists the middleware:
 ///
@@ -219,7 +216,7 @@ pub use laravel_omega_macros::job_middleware as middleware;
 /// good, and `finally` once every job of a batch has run. `then` and `finally` may take the
 /// [`&Batch`](Batch), and `catch` may take the `&Batch` and the job's [`&laravel::Error`](crate::Error).
 /// Each may also take [`Inject<T>`](crate::container::Inject) services and
-/// [`Section<T>`](crate::config::Section) config sections, in any order. A chain calls only
+/// [`Section<T>`](struct@crate::config::Section) config sections, in any order. A chain calls only
 /// `catch` methods that don't take a `&Batch`.
 ///
 /// ```no_run
@@ -292,11 +289,9 @@ pub struct QueueManager {
     config: QueueConfig,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
-    created: Mutex<HashMap<String, Creation>>,
+    created: Mutex<HashMap<String, Lazy<Arc<dyn ErasedDriver>>>>,
     services: Container,
 }
-
-type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedDriver>>>>;
 
 impl QueueManager {
     pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
@@ -412,8 +407,8 @@ impl QueueManager {
                 ),
             ));
         }
-        if let Some(Ok(driver)) = self.created().get(name).and_then(Shared::peek) {
-            return Ok(Arc::clone(driver));
+        if let Some(driver) = self.created().get(name).and_then(Lazy::get) {
+            return Ok(driver);
         }
 
         let work = format!("the queue connection `{name}`");
@@ -421,23 +416,16 @@ impl QueueManager {
             Some(context) => container::wait_for_work(&context, &work)?,
             None => None,
         };
-        let (creation, failed) = {
-            let mut created = self.created();
-            match created.get(name) {
-                Some(creation) if !matches!(creation.peek(), Some(Err(_))) => (creation.clone(), None),
-                _ => {
-                    let creation = self.create(name, config, &work);
-                    (creation.clone(), created.insert(name.to_owned(), creation))
-                }
-            }
-        };
-        // Drop a failed attempt after the lock, since its error can wrap an application error...
-        drop(failed);
-
-        creation.await
+        let driver = self.created().entry(name.to_owned()).or_default().clone();
+        driver.get_or_try_init(|| self.create(name, config, &work)).await
     }
 
-    fn create(&self, name: &str, config: &ConnectionConfig, work: &str) -> Creation {
+    fn create(
+        &self,
+        name: &str,
+        config: &ConnectionConfig,
+        work: &str,
+    ) -> impl Future<Output = Result<Arc<dyn ErasedDriver>>> + Send + 'static {
         let factory = self
             .drivers
             .0
@@ -455,8 +443,6 @@ impl QueueManager {
                 .await
                 .map_err(|error| error.context(format!("failed to create queue connection `{name}`")))
         }
-        .boxed()
-        .shared()
     }
 
     #[cfg(all(feature = "sqs", feature = "database"))]
@@ -470,7 +456,7 @@ impl QueueManager {
             })
     }
 
-    fn created(&self) -> MutexGuard<'_, HashMap<String, Creation>> {
+    fn created(&self) -> MutexGuard<'_, HashMap<String, Lazy<Arc<dyn ErasedDriver>>>> {
         self.created.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -727,45 +713,6 @@ pub fn batch<Kind>(jobs: impl IntoBatchJobs<Kind>) -> PendingBatch {
 #[track_caller]
 pub fn dispatch_sync<J: Job>(job: J) -> impl Future<Output = Result<()>> + Send {
     dispatch::run_now(job, std::panic::Location::caller())
-}
-
-pub(crate) async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<()> {
-    AssertUnwindSafe(future)
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)))
-}
-
-/// A service or config section a job's methods receive.
-#[doc(hidden)]
-pub trait __Dependency: sealed::Dependency + Sized + Send + 'static {
-    fn resolve(job: &'static str) -> impl Future<Output = Result<Self>> + Send;
-}
-
-impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
-    fn resolve(job: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("queued job injection");
-
-        async move {
-            container::inject(&context)
-                .await
-                .map_err(|error| error.for_boot(format!("injecting job `{job}` failed")))
-        }
-    }
-}
-
-impl<T: Send + Sync + 'static> __Dependency for crate::config::Section<T> {
-    fn resolve(_job: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("queued job injection");
-
-        async move { Self::of(context.config()) }
-    }
-}
-
-mod sealed {
-    pub trait Dependency {}
-    impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
-    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
 }
 
 #[doc(hidden)]

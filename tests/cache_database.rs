@@ -89,6 +89,7 @@ fn sqlite(directory: &TempDir) -> ConnectionConfig {
     ))
 }
 
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 async fn db_connection(app: &Application) -> laravel::Result<AnyConnection> {
     app.resolve::<DatabaseManager>().await.default_connection()
 }
@@ -424,8 +425,7 @@ async fn cache_writes_join_a_transaction_on_their_connection_and_roll_back_with_
 }
 
 /// A lock taken inside a transaction is visible outside it straight away, and a rollback keeps it.
-/// On SQLite the transaction runs no statement first, because a read there would make SQLite's single
-/// writer wait for it.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
     let cache = store(app, "database").await?;
     let outside = db::default_connection()?.outside_transaction();
@@ -436,9 +436,7 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
             .await
     };
     let rolled_back: laravel::Result<()> = db::transaction(async |tx| {
-        if !matches!(tx.driver(), Driver::Sqlite) {
-            tx.query("SELECT COUNT(*) FROM omega_cache").select().await?;
-        }
+        tx.query("SELECT COUNT(*) FROM omega_cache").select().await?;
         assert!(cache.lock("invoice", MINUTE).acquire().await?);
         assert_eq!(
             locks().await?,
@@ -457,6 +455,7 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
 
 /// A counter incremented inside a transaction sees the latest value, even when another connection
 /// changed it after the transaction's snapshot. A snapshot read would retry the increment forever.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 async fn transaction_increment_contract() -> laravel::Result<()> {
     cache::put("hits", 1, MINUTE).await?;
     db::transaction(async |_| {

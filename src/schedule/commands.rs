@@ -1,10 +1,8 @@
-use std::panic::AssertUnwindSafe;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use comfy_table::Cell;
-use futures_util::FutureExt;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use jiff::{Timestamp, Unit, Zoned};
 use serde::Serialize;
@@ -20,6 +18,7 @@ use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
 use crate::context::Context;
 use crate::event;
+use crate::exceptions::panic;
 use crate::{Application, Result};
 
 pub fn register(commands: &mut Commands) {
@@ -143,7 +142,7 @@ impl Run {
                     active[index] = true;
                     if task.sequential { blocking = Some(index); }
                     let invocation = invocation.clone();
-                    let handle = crate::task::spawn(async move { catch(invocation.attempt(index)).await });
+                    let handle = crate::task::spawn(async move { panic::catch(invocation.attempt(index)).await });
                     running.push(async move { (index, handle.await.map_err(crate::Error::from).and_then(|result| result)) });
                 }
                 () = tokio::time::sleep_until(next), if !finished && blocking.is_none() && initial == due.len() => {}
@@ -214,7 +213,7 @@ impl Invocation {
         self.app
             .scope(async || {
                 crate::context::add("scheduled_task", &task.description);
-                let overlap = match catch(self.admit(index)).await {
+                let overlap = match panic::catch(self.admit(index)).await {
                     Ok(Admission::Admitted(overlap)) => overlap,
                     Ok(Admission::Skipped) => {
                         return Ok((None, emit(ScheduledTaskSkipped { task: task.info() }).await));
@@ -231,7 +230,7 @@ impl Invocation {
                         return Ok((Some(fail(result).await), true));
                     }
                 };
-                let outcome = catch(async {
+                let outcome = panic::catch(async {
                     let failed = emit(ScheduledTaskStarting { task: task.info() }).await;
                     Ok((failed, task.execute(&self.app, self.captured).await))
                 })
@@ -301,7 +300,7 @@ async fn release(overlap: Option<Lock>) -> Result<()> {
     let Some(lock) = overlap else {
         return Ok(());
     };
-    catch(lock.release()).await.map(drop).inspect_err(|error| {
+    panic::catch(lock.release()).await.map(drop).inspect_err(|error| {
         Context::expect("scheduled overlap lock release").report(error.clone());
     })
 }
@@ -543,18 +542,8 @@ fn remaining_minute(now: Timestamp) -> Duration {
     Duration::from_nanos((60_000_000_000 - nanos) as u64)
 }
 
-pub(super) async fn catch<F, T>(future: F) -> Result<T>
-where
-    F: Future<Output = Result<T>>,
-{
-    AssertUnwindSafe(future)
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)))
-}
-
 async fn emit<E: Send + Sync + 'static>(event: E) -> bool {
-    let Err(error) = catch(event::dispatch(event)).await else {
+    let Err(error) = panic::catch(event::dispatch(event)).await else {
         return false;
     };
     Context::expect("scheduler event failure").report(error);

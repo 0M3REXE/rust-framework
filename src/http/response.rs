@@ -64,17 +64,10 @@ impl Response {
     /// lead to another page without being a redirect. Like a redirect's, it
     /// needs the `web` group's session.
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
-        let key = key.into();
-
-        match serde_json::to_value(value) {
-            Ok(value) => match self.0.extensions_mut().get_mut::<Flash>() {
-                Some(flash) => flash.0.push((key, value)),
-                None => {
-                    self.0.extensions_mut().insert(Flash(vec![(key, value)]));
-                }
-            },
-            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a response"),
-        }
+        self.0
+            .extensions_mut()
+            .get_or_insert_default::<Flash>()
+            .push(key, value);
         self
     }
 }

@@ -1,5 +1,4 @@
 use std::fmt;
-use std::panic::AssertUnwindSafe;
 use std::sync::Weak;
 
 use futures_util::FutureExt;
@@ -23,13 +22,9 @@ pub struct Boot {
 
 impl Boot {
     pub(crate) fn new(app: Weak<context::Shared>, providers: Providers, booted: Vec<Booted>) -> Self {
-        let boot = AssertUnwindSafe(boot(app, providers, booted))
-            .catch_unwind()
-            .map(|booted| {
-                booted.unwrap_or_else(|panic| {
-                    Err(panic::into_error(&*panic).for_boot("booting the application failed".to_owned()))
-                })
-            });
+        let boot = panic::catch(boot(app, providers, booted).map(Ok)).map(|caught| {
+            caught.unwrap_or_else(|error| Err(error.for_boot("booting the application failed".to_owned())))
+        });
 
         Self {
             boot: boot.boxed().shared(),
@@ -71,10 +66,7 @@ async fn boot(app: Weak<context::Shared>, providers: Providers, booted: Vec<Boot
 }
 
 async fn run_hook<'a>(hook: impl FnOnce() -> BoxFuture<'a, Result<()>>) -> Result<()> {
-    AssertUnwindSafe(async move { hook().await })
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+    panic::catch(async move { hook().await }).await
 }
 
 impl fmt::Debug for Boot {

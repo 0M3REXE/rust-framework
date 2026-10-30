@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::fake::{Delivery, Fakes, QueuedSms};
 use super::{Message, PhoneNumber, SentSms, Sms};
 use crate::context::Context;
-use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement};
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// A text message's recipient and sender, waiting for a message to send. Start one with
@@ -137,7 +138,7 @@ impl PendingQueue {
     }
 
     /// Wait before sending: a span or duration, or a timestamp to wait until.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.placement.delay = Some(delay.into());
         self
     }

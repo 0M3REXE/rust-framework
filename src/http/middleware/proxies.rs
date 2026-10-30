@@ -37,7 +37,7 @@ const FORWARDED_HEADERS: [&str; 6] = [
     "x-forwarded-proto",
 ];
 
-/// A proxy given to [`MiddlewareConfig::try_trust_proxies`](super::MiddlewareConfig::try_trust_proxies)
+/// A proxy given to [`MiddlewareConfig::try_trust_proxies`](super::pipeline::MiddlewareConfig::try_trust_proxies)
 /// isn't an IP address or network.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("`{0}` isn't an IP address or network, such as `10.0.0.0/8`")]

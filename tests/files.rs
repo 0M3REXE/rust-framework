@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::{File, HeaderValue, Middleware, Next, Request, Response};
+use laravel::http::{File, HeaderValue, IntoResponse, Middleware, Next, Request, Response};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 
@@ -52,6 +52,15 @@ fn app() -> WithDir {
                 let exported = report.clone();
                 route.post("/report/export", move || async move { File::download(exported) });
 
+                let flashed = report.clone();
+                route.post("/report/flashed", move || async move {
+                    File::download(flashed)
+                        .into_response()
+                        .with_header("content-type", "text/markdown")
+                        .with_cookie(("exported", "yes"))
+                        .with("status", "Exported")
+                });
+
                 let named = report;
                 route.get("/report/resume", move || async move {
                     File::download(named).name("Résumé.txt")
@@ -99,6 +108,19 @@ async fn names_that_arent_ascii_are_kept_exactly() {
 #[tokio::test]
 async fn route_middleware_headers_are_kept() {
     app().get("/report/download").await.assert_header("x-tagged", "yes");
+}
+
+#[tokio::test]
+async fn headers_cookies_and_flash_added_to_a_file_response_are_kept() {
+    let response = app().post("/report/flashed").await;
+
+    response
+        .assert_ok()
+        .assert_header("content-type", "text/markdown")
+        .assert_header("content-disposition", r#"attachment; filename="report.txt""#)
+        .assert_session_has("status", "Exported")
+        .assert_see("Revenue is up.");
+    assert_eq!(response.cookie("exported").as_deref(), Some("yes"));
 }
 
 #[tokio::test]

@@ -561,3 +561,61 @@ async fn memoized_values_are_logged_when_read_from_the_store() -> laravel::Resul
     assert_eq!(crate::cache_logging::logged(&lines, "Cache hit").len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn an_abandoned_store_build_lets_go_of_the_application() {
+    use std::sync::atomic::AtomicBool;
+
+    use tokio::sync::Notify;
+
+    struct Witness(Arc<AtomicBool>);
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "slow")]))
+        .with_config(|config, _| {
+            config.cache.add_store("slow", StoreConfig::custom("slow"));
+        })
+        .with_services({
+            let dropped = Arc::clone(&dropped);
+            move |services| {
+                services.instance(Witness(dropped));
+            }
+        })
+        .with_cache({
+            let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+            move |cache, _| {
+                cache.extend("slow", move |_app, _definition| {
+                    let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                    async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(MemoryStore::default())
+                    }
+                });
+            }
+        })
+        .create();
+
+    tokio::select! {
+        _ = app.scope(async || cache::has("key").await) => panic!("the store's driver is still waiting"),
+        () = entered.notified() => {}
+    }
+    release.notify_one();
+    drop(app);
+
+    for _ in 0..100 {
+        if dropped.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the application outlived the store build nobody awaited");
+}

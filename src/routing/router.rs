@@ -1,14 +1,15 @@
-use std::any::{TypeId, type_name};
+use std::any::TypeId;
+use std::fmt;
 use std::panic::Location;
 
-use super::handler::Handler;
+use super::handler::{Handler, HandlerId};
 use axum::Extension;
 use axum::routing::{MethodFilter, MethodRouter};
 use http::{Method, StatusCode};
 
 use super::redirect;
 use super::resource::{Resource, ResourceRoutes};
-use super::table::CurrentRoute;
+use super::table::{CurrentRoute, Group};
 use crate::http::redirect::Redirect;
 use crate::http::{IntoMiddleware, MiddlewareGroup};
 
@@ -167,11 +168,7 @@ impl Router {
         H: Handler<T>,
         T: 'static,
     {
-        let handler =
-            method_filter(methods).map_or_else(MethodRouter::new, |filter| handler.into_method_router(filter));
-        let mut route = self.route(methods, uri, handler, type_name::<H>());
-        route.target = Target::Handler(TypeId::of::<H>());
-        route
+        self.route(methods, uri, handler, Target::Handler(HandlerId::of_type::<H>()))
     }
 
     pub(super) fn push(&mut self, route: Route) -> &mut Route {
@@ -209,16 +206,18 @@ impl Router {
 
     #[track_caller]
     fn redirect_with(&mut self, from: &str, to: &str, status: StatusCode) -> &mut Route {
-        let target = to.to_owned();
+        let destination = to.to_owned();
         let handler = move |Extension(route): Extension<CurrentRoute>| {
-            let target = redirect::destination(&target, route.params());
-            async move { Redirect::to(target).status(status) }
+            let destination = redirect::destination(&destination, route.params());
+            async move { Redirect::to(destination).status(status) }
         };
 
-        let route = self.on(ANY, from, handler);
-        route.handler_name = format!("redirect {status} → {to}");
-        route.target = Target::Redirect(to.to_owned());
-        route
+        let target = Target::Redirect {
+            to: to.to_owned(),
+            status,
+        };
+        let route = self.route(ANY, from, handler, target);
+        self.push(route)
     }
 
     /// Render a [view](crate::view::view) for `GET` and `HEAD` requests, for a page that needs no
@@ -236,14 +235,13 @@ impl Router {
     #[track_caller]
     pub fn view(&mut self, uri: &str, name: &str) -> &mut Route {
         let view = crate::view::view(name, ());
-        let route = self.get(uri, move || {
+        let handler = move || {
             let view = view.clone();
             async move { view }
-        });
+        };
 
-        route.handler_name = format!("view {name}");
-        route.target = Target::Unlinked;
-        route
+        let route = self.route(&[Method::GET], uri, handler, Target::View(name.to_owned()));
+        self.push(route)
     }
 
     /// Render an [Inertia](crate::inertia) page for `GET` and `HEAD` requests, for a page that
@@ -262,14 +260,13 @@ impl Router {
     #[track_caller]
     pub fn inertia(&mut self, uri: &str, component: &str) -> &mut Route {
         let page = component.to_owned();
-        let route = self.get(uri, move || {
+        let handler = move || {
             let page = page.clone();
             async move { crate::inertia::render(page, crate::inertia::Props::new()) }
-        });
+        };
 
-        route.handler_name = format!("inertia {component}");
-        route.target = Target::Unlinked;
-        route
+        let route = self.route(&[Method::GET], uri, handler, Target::Inertia(component.to_owned()));
+        self.push(route)
     }
 
     /// Handle requests that match no route and no file in `public/`,
@@ -298,8 +295,7 @@ impl Router {
         T: 'static,
     {
         // Use explicit methods because route layers can't wrap Axum's method fallback...
-        let mut fallback = self.handler_route(ANY, "{fallback}", handler);
-        fallback.target = Target::Unlinked;
+        let fallback = self.route(ANY, "{fallback}", handler, Target::Fallback(HandlerId::of_type::<H>()));
 
         let index = self.fallbacks.len();
         self.fallbacks.push(fallback);
@@ -339,15 +335,22 @@ impl Router {
     }
 
     #[track_caller]
-    fn route(&self, methods: &[Method], uri: &str, handler: MethodRouter, handler_name: &str) -> Route {
+    fn route<H, T>(&self, methods: &[Method], uri: &str, handler: H, target: Target) -> Route
+    where
+        H: Handler<T>,
+        T: 'static,
+    {
+        let handler =
+            method_filter(methods).map_or_else(MethodRouter::new, |filter| handler.into_method_router(filter));
+
         Route {
             methods: methods.to_vec(),
             uri: join(&self.attributes.prefix, uri),
             domain: self.attributes.domain.clone(),
+            group: None,
             middleware: self.attributes.middleware.clone(),
             excluded: Vec::new(),
-            handler_name: handler_name.to_owned(),
-            target: Target::Unlinked,
+            target,
             problem: None,
             handler,
             location: Location::caller(),
@@ -435,9 +438,9 @@ pub struct Route {
     pub(crate) methods: Vec<Method>,
     pub(crate) uri: String,
     pub(crate) domain: Option<String>,
+    pub(crate) group: Option<Group>,
     pub(crate) middleware: MiddlewareGroup,
     pub(crate) excluded: Vec<TypeId>,
-    pub(crate) handler_name: String,
     pub(crate) target: Target,
     pub(crate) problem: Option<String>,
     pub(crate) handler: MethodRouter,
@@ -445,21 +448,40 @@ pub struct Route {
 }
 
 /// What a route runs, which decides whether [`url::route`](crate::url::route) can link to it.
+/// It displays as the route's handler in `route:list`.
 #[derive(Debug)]
 pub(crate) enum Target {
     /// A handler, which links to the route.
-    Handler(TypeId),
-    /// A redirect to this destination, whose parameters are checked against the route's.
-    Redirect(String),
-    /// A view, an Inertia page or a fallback, which nothing links to.
-    Unlinked,
+    Handler(HandlerId),
+    /// A redirect, whose destination's parameters are checked against the route's.
+    Redirect { to: String, status: StatusCode },
+    /// A view, which nothing links to.
+    View(String),
+    /// An Inertia page, which nothing links to.
+    #[cfg(feature = "inertia")]
+    Inertia(String),
+    /// A fallback handler, which has no URL of its own.
+    Fallback(HandlerId),
 }
 
 impl Target {
-    pub(crate) const fn handler_type(&self) -> Option<TypeId> {
+    /// The handler that links to the route.
+    pub(crate) const fn handler(&self) -> Option<HandlerId> {
         match self {
             Self::Handler(handler) => Some(*handler),
-            Self::Redirect(_) | Self::Unlinked => None,
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Target {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Handler(handler) | Self::Fallback(handler) => f.write_str(handler.name),
+            Self::Redirect { to, status } => write!(f, "redirect {status} → {to}"),
+            Self::View(name) => write!(f, "view {name}"),
+            #[cfg(feature = "inertia")]
+            Self::Inertia(component) => write!(f, "inertia {component}"),
         }
     }
 }

@@ -103,13 +103,13 @@ async fn throttle_teams(request: Request, next: Next) -> laravel::Result<Respons
         Some("admins") => Ok(next.run(request).await),
         Some(team) => {
             let team = team.to_owned();
-            Throttle::per_minute(2)
+            Throttle::new(Limit::per_minute(2))
                 .bucket(format!("team:{team}"))
                 .global()
                 .handle(request, next)
                 .await
         }
-        None => Throttle::per_minute(1).handle(request, next).await,
+        None => Throttle::new(Limit::per_minute(1)).handle(request, next).await,
     }
 }
 
@@ -133,39 +133,43 @@ fn app() -> Application {
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
-                route.get("/three", ok).middleware(Throttle::per_minute(3));
-                route.get("/also-three", ok).middleware(Throttle::per_minute(3));
-                route.get("/ten", ok).middleware(Throttle::per_minute(10));
-                route.get("/custom", ok).middleware(Throttle::per_minute(1));
+                route.get("/three", ok).middleware(Throttle::new(Limit::per_minute(3)));
+                route
+                    .get("/also-three", ok)
+                    .middleware(Throttle::new(Limit::per_minute(3)));
+                route.get("/ten", ok).middleware(Throttle::new(Limit::per_minute(10)));
+                route.get("/custom", ok).middleware(Throttle::new(Limit::per_minute(1)));
                 route.get("/log-in/{id}", log_in);
-                route.get("/global", ok).middleware(Throttle::per_minute(2).global());
+                route
+                    .get("/global", ok)
+                    .middleware(Throttle::new(Limit::per_minute(2)).global());
                 route
                     .get("/uploads", ok)
-                    .middleware(Throttle::per_minute(3).bucket("uploads"));
+                    .middleware(Throttle::new(Limit::per_minute(3)).bucket("uploads"));
                 route
                     .get("/signups", ok)
-                    .middleware(Throttle::per_minute(2).bucket("signups").global());
+                    .middleware(Throttle::new(Limit::per_minute(2)).bucket("signups").global());
                 route
                     .get("/second-and-minute", ok)
-                    .middleware(Throttle::per_second(1).and(Limit::per_minute(3)));
+                    .middleware(Throttle::new(Limit::per_second(1)).and(Limit::per_minute(3)));
                 route.get("/teams", ok).middleware(throttle_teams);
-                route.middleware(Throttle::per_minute(100)).group(|route| {
-                    route.get("/nested", ok).middleware(Throttle::per_minute(2));
+                route.middleware(Throttle::new(Limit::per_minute(100))).group(|route| {
+                    route.get("/nested", ok).middleware(Throttle::new(Limit::per_minute(2)));
                     route.get("/unthrottled", ok).without_middleware::<Throttle>();
                 });
             });
             routing.api(|route| {
-                route.middleware(Throttle::per_minute(2)).group(|route| {
+                route.middleware(Throttle::new(Limit::per_minute(2))).group(|route| {
                     route.get("/open", ok);
                     route
                         .get("/me", ok)
                         .middleware(Authenticate::via::<IdTokens>())
-                        .middleware(Throttle::per_minute(1));
+                        .middleware(Throttle::new(Limit::per_minute(1)));
                 });
                 route
                     .get("/sensor", ok)
                     .middleware(Authenticate::via::<DeviceTokens>())
-                    .middleware(Throttle::per_minute(1));
+                    .middleware(Throttle::new(Limit::per_minute(1)));
             });
         })
         .create();
@@ -503,7 +507,7 @@ async fn a_throttle_in_global_middleware_counts_every_request() {
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_middleware(|middleware, _| {
-            middleware.append(Throttle::per_minute(2));
+            middleware.append(Throttle::new(Limit::per_minute(2)));
         })
         .with_routing(|routing, _| {
             routing.web(|route| {

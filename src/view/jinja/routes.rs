@@ -1,6 +1,7 @@
 use minijinja::value::{Kwargs, Rest, ValueKind};
 use minijinja::{Error, ErrorKind, Value};
 
+use crate::context::Context;
 use crate::routing::url::Params;
 
 /// The URL of the route whose handler's path ends with `name`, as in
@@ -20,8 +21,13 @@ pub(super) fn route(name: &str, parameters: Rest<Value>, named: Kwargs) -> Resul
         params.named.push((key.to_owned(), param(&named.get::<Value>(key)?)?));
     }
 
-    crate::routing::url::route_named(name, params)
-        .map_err(|error| Error::new(ErrorKind::InvalidOperation, error.to_string()))
+    let context = Context::expect("route()");
+    let destination = context
+        .routes()
+        .destination_named(name, params, context.root())
+        .map_err(|error| Error::new(ErrorKind::InvalidOperation, error.to_string()))?;
+
+    Ok(destination.url())
 }
 
 fn param(value: &Value) -> Result<String, Error> {

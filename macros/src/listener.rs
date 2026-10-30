@@ -191,10 +191,7 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
     }
     let ty = &*implementation.self_ty;
     let Type::Path(path) = ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`listener` goes on the impl of a unit struct",
-        ));
+        return Err(syn::Error::new_spanned(ty, "`listener` goes on the impl of a struct"));
     };
     let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
@@ -305,9 +302,9 @@ fn listener_impl(queued: &Queued, ty: &Type, ident: &Ident, event: &Type, method
         }
     });
     let delay = queued.delay.as_ref().map(|delay| {
-        let delay = quote_spanned! {delay.span()=> ::std::convert::Into::<::laravel::queue::Delay>::into(#delay)};
+        let delay = quote_spanned! {delay.span()=> ::std::convert::Into::<::laravel::time::Moment>::into(#delay)};
         quote! {
-            fn delay() -> ::std::option::Option<::laravel::queue::Delay> {
+            fn delay() -> ::std::option::Option<::laravel::time::Moment> {
                 #[allow(unused_imports)]
                 use ::laravel::time::ToSpan as _;
 
@@ -340,7 +337,7 @@ fn registration(ty: &Type) -> TokenStream {
             ::laravel::event::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: ::std::any::type_name::<#ty>,
-                register: |events| { events.listen(#ty); },
+                register: |events| { events.__listen_queued::<#ty>(); },
             }
         }
     }

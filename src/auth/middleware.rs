@@ -69,7 +69,7 @@ pub(super) fn reject_guest(request: &Request, pages: Pages) -> Result<Error> {
 impl Authenticate {
     /// Lets through only requests that a [`RequestGuard`] authenticates, such as by an API key.
     /// Others get a `401`. The middleware resolves the guard from the container, so register it
-    /// as a service, such as by deriving `Service`. On these routes, [`Auth`] returns the user the
+    /// as a service, such as by deriving `Service`. On these routes, [`Auth`](super::Auth) returns the user the
     /// guard found.
     ///
     /// ```no_run

@@ -280,9 +280,9 @@ default_disk_operation! {
     /// Generate a public URL on the default disk. The disk must support public URLs.
     fn url(path: &str) -> Result<String>;
     /// Generate a temporary download URL on the default disk.
-    fn temporary_url(path: &str, expiration: impl crate::url::Expiration) -> Result<String>;
+    fn temporary_url(path: &str, expiration: impl Into<crate::time::Moment>) -> Result<String>;
     /// Generate a temporary upload URL with its required method and headers on the default disk.
-    fn temporary_upload_url(path: &str, expiration: impl crate::url::Expiration) -> Result<SignedRequest>;
+    fn temporary_upload_url(path: &str, expiration: impl Into<crate::time::Moment>) -> Result<SignedRequest>;
 }
 
 macro_rules! default_disk_listing {

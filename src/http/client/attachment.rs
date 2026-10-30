@@ -24,11 +24,11 @@ use crate::http::UploadedFile;
 pub struct Attachment {
     pub(crate) file_name: String,
     mime: Option<String>,
-    pub(crate) source: Source,
+    pub(super) source: Source,
 }
 
 #[derive(Clone)]
-pub(crate) enum Source {
+pub(super) enum Source {
     Data(Bytes),
     Path(PathBuf),
 }
@@ -69,6 +69,14 @@ impl Attachment {
     pub fn mime(mut self, mime: impl Into<String>) -> Self {
         self.mime = Some(mime.into());
         self
+    }
+
+    /// The attachment's contents, resolving a relative path against `base_path`.
+    pub(crate) async fn read(&self, base_path: &Path) -> Result<Bytes, super::Error> {
+        match &self.source {
+            Source::Data(contents) => Ok(contents.clone()),
+            Source::Path(path) => super::body::read(&base_path.join(path)).await,
+        }
     }
 
     pub(crate) fn content_type(&self) -> String {

@@ -52,17 +52,6 @@ pub(crate) fn route_to(handler: HandlerId, parameters: impl RouteParams) -> Resu
     Ok(destination.url())
 }
 
-/// The absolute URL of the route whose handler's path ends with `name`, such
-/// as `posts::show`. Templates' `route(..)` calls it, since templates can't
-/// name the handler itself.
-#[cfg(feature = "minijinja")]
-pub fn route_named(name: &str, params: Params) -> Result<String> {
-    let context = Context::expect("route()");
-    let destination = context.routes().destination_named(name, params, context.root())?;
-
-    Ok(destination.url())
-}
-
 /// The absolute URL of a path: `url("/about")` is `http://localhost/about`.
 /// Outside of a request, it starts with `APP_URL`.
 ///

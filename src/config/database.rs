@@ -50,12 +50,43 @@ impl Database {
     pub fn from_env(env: &Env) -> Self {
         let mut database = Self::default();
         database.default = env.get("DB_CONNECTION").unwrap_or(database.default);
-        if let Some(url) = env.get::<String>("DATABASE_URL") {
-            let name = database.default.clone();
-            database.add_connection(name, ConnectionConfig::new(url));
-        }
+        database.apply_database_url(env);
 
         database
+    }
+
+    /// Point the default connection at `DATABASE_URL`, when it's set, keeping the connection's other
+    /// settings. Without a default connection, `DATABASE_URL` defines one.
+    ///
+    /// [`from_env`](Self::from_env) applies it to the connections it starts with. Apply it again
+    /// after defining the default connection:
+    ///
+    /// ```
+    /// use laravel::config::Env;
+    /// use laravel::config::database::{ConnectionConfig, Database};
+    ///
+    /// pub fn config(env: &Env) -> Database {
+    ///     let mut database = Database::from_env(env);
+    ///
+    ///     database
+    ///         .add_connection("postgres", ConnectionConfig::new("postgres://postgres@127.0.0.1/laravel"))
+    ///         .apply_database_url(env);
+    ///
+    ///     database
+    /// }
+    /// ```
+    pub fn apply_database_url(&mut self, env: &Env) -> &mut Self {
+        if let Some(url) = env.get::<String>("DATABASE_URL") {
+            match self.connections.get_mut(&self.default) {
+                Some(connection) => connection.source = Source::Url(url),
+                None => {
+                    let name = self.default.clone();
+                    self.add_connection(name, ConnectionConfig::new(url));
+                }
+            }
+        }
+
+        self
     }
 
     /// Add a named connection, replacing any connection with the same name.

@@ -468,7 +468,7 @@ async fn missing_services_fail_the_job_naming_it() {
     let result = app.job(NeedsMailer).await;
     let error = result.assert_failed().error().unwrap().to_string();
     assert!(
-        error.contains("injecting job `integration::queue::NeedsMailer` failed"),
+        error.contains("injecting `integration::queue::NeedsMailer` failed"),
         "{error}"
     );
 }

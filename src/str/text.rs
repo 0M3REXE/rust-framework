@@ -182,7 +182,7 @@ pub(super) fn swap(value: &str, replacements: &[(&str, &str)]) -> String {
     swapped
 }
 
-pub(crate) fn resembles(pattern: &str, value: &str) -> bool {
+pub(super) fn resembles(value: &str, pattern: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let value: Vec<char> = value.chars().collect();
 
@@ -329,6 +329,6 @@ mod tests {
     #[case("blah/baz", "blah/baz/foo", false)]
     #[case("ä*", "ä/", true)]
     fn patterns_match_with_wildcards(#[case] pattern: &str, #[case] value: &str, #[case] expected: bool) {
-        assert_eq!(resembles(pattern, value), expected);
+        assert_eq!(resembles(value, pattern), expected);
     }
 }

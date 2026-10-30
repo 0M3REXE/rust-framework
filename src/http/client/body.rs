@@ -177,7 +177,7 @@ async fn open(path: &Path) -> Result<(tokio::fs::File, u64), Error> {
     Ok((file, length))
 }
 
-async fn read(path: &Path) -> Result<Bytes, Error> {
+pub(super) async fn read(path: &Path) -> Result<Bytes, Error> {
     tokio::fs::read(path)
         .await
         .map(Bytes::from)

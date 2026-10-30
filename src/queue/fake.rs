@@ -2,7 +2,7 @@ use std::any::type_name;
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::batch::{BatchId, BatchSpec};
@@ -11,6 +11,7 @@ use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::context::Context;
+use crate::testing::{FakeGuard, FakeStack};
 use crate::time::ExactDuration;
 
 /// Record this application's dispatched jobs without pushing or running them.
@@ -51,18 +52,9 @@ use crate::time::ExactDuration;
 #[track_caller]
 pub fn fake() -> QueueFake {
     let manager = QueueManager::of(Context::expect("laravel::queue::fake()").services());
-    let recording = Arc::new(Recording::default());
-
-    manager
-        .fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
 
     QueueFake {
-        fakes: Arc::clone(&manager.fakes),
-        recording,
+        recording: manager.fakes.push(),
     }
 }
 
@@ -71,8 +63,7 @@ pub fn fake() -> QueueFake {
 /// The handle is not cloneable: its lifetime determines when the fake is active.
 #[must_use = "bind the queue fake to a name, as in `let queue = queue::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
 pub struct QueueFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl QueueFake {
@@ -366,16 +357,6 @@ impl QueueFake {
     }
 }
 
-impl Drop for QueueFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
-    }
-}
-
 impl fmt::Debug for QueueFake {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("QueueFake")
@@ -653,14 +634,9 @@ impl<J> Deref for Pushed<J> {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(super) type Fakes = FakeStack<Recording>;
 
 impl Fakes {
-    fn active(&self) -> Option<Arc<Recording>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
-    }
-
     pub(super) fn record(&self, payload: &Payload, connection: &str, queue: &str, delay: Duration) -> bool {
         let Some(recording) = self.active() else {
             return false;
@@ -692,9 +668,7 @@ impl Fakes {
     }
 
     pub(super) fn find_batch(&self, id: BatchId) -> Option<(BatchSpec, bool)> {
-        let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
-
-        recordings.iter().find_map(|recording| {
+        self.recordings().iter().find_map(|recording| {
             let state = recording.state();
             let batch = state.batches.iter().find(|batch| batch.spec.id == id)?;
             Some((batch.spec.clone(), batch.cancelled))
@@ -702,9 +676,7 @@ impl Fakes {
     }
 
     pub(super) fn cancel_batch(&self, id: BatchId) -> bool {
-        let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
-
-        recordings.iter().any(|recording| {
+        self.recordings().iter().any(|recording| {
             let mut state = recording.state();
             let Some(batch) = state.batches.iter_mut().find(|batch| batch.spec.id == id) else {
                 return false;
@@ -716,7 +688,7 @@ impl Fakes {
 }
 
 #[derive(Default)]
-struct Recording(Mutex<State>);
+pub(super) struct Recording(Mutex<State>);
 
 impl Recording {
     fn state(&self) -> MutexGuard<'_, State> {

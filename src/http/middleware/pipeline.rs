@@ -37,7 +37,7 @@ use crate::session::StartSession;
 /// ```
 ///
 /// Middleware are attached by value, so parameters are fields and the
-/// compiler checks them: `.middleware(`[`Throttle::per_minute(60)`](Throttle::per_minute)`)`. Middleware
+/// compiler checks them: `.middleware(`[`Throttle::new(Limit::per_minute(60))`](super::Throttle::new)`)`. Middleware
 /// without parameters is usually simpler as an async function marked with
 /// [`#[middleware]`](macro@crate::http::middleware). Any tower layer can be used as
 /// middleware too, with [`layer`].
@@ -384,8 +384,8 @@ tuple_middleware!(A, B, C, D, E, F);
 ///   [trusted proxies](Self::trust_proxies) are applied, first of all;
 /// - `web`: [`EncryptCookies`], [`StartSession`] and [`PreventRequestForgery`].
 ///
-/// Every route also has a [`LimitBody`] of 2 MB for a body read into memory,
-/// a [`LimitUploads`] of 16 MB for a multipart form, and a [`Timeout`] of 30
+/// Every route also has a [`LimitBody`](super::LimitBody) of 2 MB for a body read into memory,
+/// a [`LimitUploads`](super::LimitUploads) of 16 MB for a multipart form, and a [`Timeout`](super::Timeout) of 30
 /// seconds, unless middleware set others.
 ///
 /// Customize a default with [`MiddlewareConfig::replace`], or drop it with

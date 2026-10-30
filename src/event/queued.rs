@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Event, Listener};
-use crate::queue::{Attempt, Delay, Job, JobOptions, MiddlewareGroup};
+use crate::queue::{Attempt, Job, JobOptions, MiddlewareGroup};
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// A listener that the queue runs, rather than the dispatch that raised its event.
@@ -40,7 +41,7 @@ pub trait QueuedListener: Send + Sync + 'static {
     /// How long to keep the job from running after it's pushed, or `None` to run it when a
     /// worker is free.
     #[must_use]
-    fn delay() -> Option<Delay> {
+    fn delay() -> Option<Moment> {
         None
     }
 
@@ -180,19 +181,23 @@ pub enum __Queued {}
 impl<L: QueuedListener> Listener<L::Event, __Queued> for L {
     const AFTER_COMMIT: bool = true;
 
-    async fn call(&self, event: Event<L::Event>) -> Result<()> {
-        if !L::should_queue(&event) {
-            return Ok(());
-        }
-
-        let mut dispatch = crate::queue::dispatch(Queued::<L> { event });
-        if let Some(connection) = L::connection() {
-            dispatch = dispatch.on_connection(connection);
-        }
-        if let Some(delay) = L::delay() {
-            dispatch = dispatch.delay(delay);
-        }
-
-        dispatch.await.map(drop)
+    fn call(&self, event: Event<L::Event>) -> impl Future<Output = Result<()>> + Send {
+        push::<L>(event)
     }
+}
+
+pub(super) async fn push<L: QueuedListener>(event: Event<L::Event>) -> Result<()> {
+    if !L::should_queue(&event) {
+        return Ok(());
+    }
+
+    let mut dispatch = crate::queue::dispatch(Queued::<L> { event });
+    if let Some(connection) = L::connection() {
+        dispatch = dispatch.on_connection(connection);
+    }
+    if let Some(delay) = L::delay() {
+        dispatch = dispatch.delay(delay);
+    }
+
+    dispatch.await.map(drop)
 }

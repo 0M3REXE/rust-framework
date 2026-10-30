@@ -65,8 +65,9 @@ use crate::Result;
 use crate::auth::Authenticated;
 use crate::context::Context;
 use crate::mail::{Address, Mailable};
-use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement};
 use crate::sms::PhoneNumber;
+use crate::time::Moment;
 
 pub(crate) use self::fake::Fakes;
 pub use self::fake::{NotificationFake, SentNotification, fake};
@@ -675,7 +676,7 @@ impl<N, T> PendingQueue<'_, N, T> {
     }
 
     /// Wait before sending: a span or duration, or a timestamp to wait until.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.placement.delay = Some(delay.into());
         self
     }
@@ -773,7 +774,8 @@ mod sealed {
     use super::{Mail, Receives, ReceivesMail, ReceivesSms, Selected, Sms, ToChannel, ToMail, ToSms};
     use crate::Result;
     use crate::context::Context;
-    use crate::queue::{Delay, Placement};
+    use crate::queue::Placement;
+    use crate::time::Moment;
 
     /// A message one channel built for one notifiable.
     #[derive(Debug)]
@@ -823,7 +825,7 @@ mod sealed {
             self: Box<Self>,
             connection: String,
             queue: String,
-            delay: Option<Delay>,
+            delay: Option<Moment>,
         ) -> BoxFuture<'static, Result<()>>;
 
         /// The message, for the fake, with a summary that lists it in assertion failures.
@@ -854,7 +856,7 @@ mod sealed {
             self: Box<Self>,
             connection: String,
             queue: String,
-            delay: Option<Delay>,
+            delay: Option<Moment>,
         ) -> BoxFuture<'static, Result<()>> {
             Box::pin(async move {
                 let job = super::__Deliver::<C> {

@@ -156,6 +156,32 @@ async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
     .assert_failed();
 }
 
+#[derive(Debug, Event, Serialize, Deserialize)]
+struct ShipmentSent {
+    shipment_id: i64,
+}
+
+struct NotifyCarrier {
+    _private: (),
+}
+
+#[listener(queued)]
+impl NotifyCarrier {
+    async fn handle(event: Event<ShipmentSent>, records: Inject<Records>) {
+        records.push(format!("carrier notified of {}", event.shipment_id));
+    }
+}
+
+#[tokio::test]
+async fn queued_listener_structs_with_fields_are_discovered() {
+    let app = configure().create();
+    app.scope(async || ShipmentSent { shipment_id: 3 }.dispatch().await)
+        .await
+        .unwrap();
+
+    assert_eq!(app.resolve::<Records>().await.all(), ["carrier notified of 3"]);
+}
+
 #[tokio::test]
 async fn testing_runs_one_queued_listener_on_the_sync_connection() {
     let app = configure().create();

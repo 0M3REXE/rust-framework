@@ -7,6 +7,7 @@ use super::{Channel, NotifiedBy};
 use crate::context::Context;
 use crate::mail::Email;
 use crate::sms::Sms;
+use crate::testing::{FakeGuard, FakeStack};
 
 /// Record notifications instead of sending them, for tests.
 ///
@@ -48,17 +49,16 @@ use crate::sms::Sms;
 #[track_caller]
 pub fn fake() -> NotificationFake {
     let fakes = Fakes::of(&Context::expect("laravel::notification::fake()"));
-    let recording = Arc::new(Recording::default());
-    fakes.stack().push(Arc::clone(&recording));
 
-    NotificationFake { fakes, recording }
+    NotificationFake {
+        recording: fakes.push(),
+    }
 }
 
 /// Recorded notifications, with assertions by notification type. [`fake`] returns one.
 #[must_use = "bind the notification fake to a name, as in `let notifications = notification::fake();`, because dropping it restores sending, and `let _ = ..` drops it straight away"]
 pub struct NotificationFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl NotificationFake {
@@ -245,14 +245,6 @@ impl fmt::Debug for NotificationFake {
     }
 }
 
-impl Drop for NotificationFake {
-    fn drop(&mut self) {
-        self.fakes
-            .stack()
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
-    }
-}
-
 /// A notification that [`NotificationFake`] recorded for one notifiable, with the message each
 /// channel built.
 #[derive(Debug, Clone)]
@@ -309,8 +301,7 @@ impl SentNotification {
 }
 
 /// The application's active notification fakes, newest last.
-#[derive(Debug, Default)]
-pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(crate) type Fakes = FakeStack<Recording>;
 
 impl Fakes {
     pub(super) fn of(context: &Context) -> Arc<Self> {
@@ -319,18 +310,10 @@ impl Fakes {
             .built()
             .expect("the application registers its notification fakes as an instance")
     }
-
-    pub(super) fn active(&self) -> Option<Arc<Recording>> {
-        self.stack().last().cloned()
-    }
-
-    fn stack(&self) -> MutexGuard<'_, Vec<Arc<Recording>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Recording(Mutex<Vec<Record>>);
+pub(crate) struct Recording(Mutex<Vec<Record>>);
 
 #[derive(Debug)]
 struct Record {

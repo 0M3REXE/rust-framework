@@ -1,9 +1,8 @@
 use std::fmt;
-use std::panic::{AssertUnwindSafe, Location};
+use std::panic::Location;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::FutureExt;
 use jiff::ZonedArithmetic;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
@@ -192,10 +191,7 @@ impl Tick {
     }
 
     async fn invoke(&self) -> Result<()> {
-        AssertUnwindSafe((self.call)())
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+        panic::catch((self.call)()).await
     }
 
     fn span(&self) -> tracing::Span {

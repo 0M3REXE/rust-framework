@@ -155,7 +155,7 @@ route.get("/about", async || { view("about", data! { company => "Laravel" }) });
 To send markup you already have and trust, such as HTML rendered from Markdown, wrap it with `Html::raw`, which doesn't escape it:
 
 ```rust
-use laravel::http::Html;
+use laravel::view::Html;
 
 route.get("/terms", async || Html::raw(terms_html()));
 ```

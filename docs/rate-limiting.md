@@ -21,8 +21,9 @@ A rate limit allows a number of attempts within a span of time, such as 60 reque
 
 ```rust
 use laravel::http::middleware::Throttle;
+use laravel::rate_limit::Limit;
 
-route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
+route.post("/messages", messages::store).middleware(Throttle::new(Limit::per_minute(60)));
 ```
 
 <a name="defining-limits"></a>
@@ -61,22 +62,23 @@ To limit the requests to a route, attach a `Throttle`. It goes anywhere [middlew
 
 ```rust
 use laravel::http::middleware::Throttle;
+use laravel::rate_limit::Limit;
 
-route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
+route.post("/messages", messages::store).middleware(Throttle::new(Limit::per_minute(60)));
 
 .with_middleware(|middleware, _| {
     middleware.api(|api| {
-        api.append(Throttle::per_minute(60));
+        api.append(Throttle::new(Limit::per_minute(60)));
     });
 })
 ```
 
 A `Throttle` has the same constructors as a `Limit`: `per_second`, `per_minute`, `per_hour`, `per_day`, and `per`.
 
-Routes with equal throttles share each client's count. A client that has made 60 requests to one route with `Throttle::per_minute(60)` gets a `429` from every other route with `Throttle::per_minute(60)`, in any group. To give a throttle its own counts, put it in a bucket:
+Routes with equal throttles share each client's count. A client that has made 60 requests to one route with `Throttle::new(Limit::per_minute(60))` gets a `429` from every other route with `Throttle::new(Limit::per_minute(60))`, in any group. To give a throttle its own counts, put it in a bucket:
 
 ```rust
-route.post("/uploads", uploads::store).middleware(Throttle::per_minute(60).bucket("uploads"));
+route.post("/uploads", uploads::store).middleware(Throttle::new(Limit::per_minute(60)).bucket("uploads"));
 ```
 
 Throttles share counts only when they have the same limits and the same bucket, or no bucket. Within a bucket, each client still has its own count.
@@ -94,7 +96,7 @@ The logged-in user is the one a [request guard](authentication.md) authenticated
 route
     .get("/api/me", users::me)
     .middleware(Authenticate::via::<ApiTokens>())
-    .middleware(Throttle::per_minute(60));
+    .middleware(Throttle::new(Limit::per_minute(60)));
 ```
 
 A throttle in global middleware runs before the session starts, so it counts every client by IP address.
@@ -109,7 +111,7 @@ use laravel::rate_limit::Limit;
 
 route
     .prefix("/exports")
-    .middleware(Throttle::per_minute(10).and(Limit::per_day(100)))
+    .middleware(Throttle::new(Limit::per_minute(10)).and(Limit::per_day(100)))
     .group(|route| {
         // ...
     });
@@ -123,7 +125,7 @@ To count every client's requests together, call `global`. Give the throttle a bu
 ```rust
 route
     .post("/signups", signups::store)
-    .middleware(Throttle::per_minute(1_000).bucket("signups").global());
+    .middleware(Throttle::new(Limit::per_minute(1_000)).bucket("signups").global());
 ```
 
 <a name="choosing-a-limit-for-each-request"></a>
@@ -134,6 +136,7 @@ To choose a limit from the request, write a [`#[middleware]` function](middlewar
 ```rust
 use laravel::auth::Auth;
 use laravel::http::middleware::Throttle;
+use laravel::rate_limit::Limit;
 use laravel::http::{Middleware, Next, Request, Response, middleware};
 
 #[middleware]
@@ -141,13 +144,13 @@ pub async fn throttle_api(auth: Auth<User>, request: Request, next: Next) -> lar
     match auth.user().await? {
         Some(user) if user.is_admin => Ok(next.run(request).await),
         Some(user) => {
-            Throttle::per_minute(user.plan.requests_per_minute())
+            Throttle::new(Limit::per_minute(user.plan.requests_per_minute()))
                 .bucket(format!("team:{}", user.team_id))
                 .global()
                 .handle(request, next)
                 .await
         }
-        None => Throttle::per_minute(10).handle(request, next).await,
+        None => Throttle::new(Limit::per_minute(10)).handle(request, next).await,
     }
 }
 ```
