@@ -1223,7 +1223,7 @@ impl Request {
                     .map_err(ValidationError::Failed)?,
             );
             self.hide_passwords(rules.password_paths(input));
-            let mut validation = rules
+            let validation = rules
                 .validate_input(input, Some(self))
                 .await
                 .map_err(ValidationError::Failed)?;
@@ -1233,31 +1233,9 @@ impl Request {
                 })
             });
 
-            let mut errors = std::mem::take(&mut validation.errors);
-            if let Err(invalid) = &decoded {
-                for (field, messages) in invalid.errors() {
-                    let field = validation.submitted_path(field);
-                    let has_rule_errors = errors.errors().contains_key(&field);
-                    let has_stopped_parent = validation
-                        .stopped
-                        .iter()
-                        .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
-
-                    if has_rule_errors || has_stopped_parent {
-                        continue;
-                    }
-                    for message in messages {
-                        errors.add(&field, message);
-                    }
-                }
-            }
-
-            let errors = match decoded {
-                Ok(input) if errors.is_empty() => return Ok(input),
-                Err(invalid) if errors.is_empty() => invalid,
-                _ => errors,
-            };
-            Err(ValidationError::Invalid(errors.for_form(T::form())))
+            validation
+                .finish(decoded)
+                .map_err(|errors| ValidationError::Invalid(errors.for_form(T::form())))
         }
     }
 
