@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use super::{Middleware, Next};
 use crate::error::Result;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Trims whitespace from string input, except passwords and the given

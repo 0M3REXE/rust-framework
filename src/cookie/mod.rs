@@ -32,7 +32,7 @@ use sha1::Sha1;
 pub use self::builder::{Cookie, Removal, SameSite};
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
-use crate::http::middleware::{Middleware, Next};
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Encrypts cookies present on the outgoing response, and decrypts the

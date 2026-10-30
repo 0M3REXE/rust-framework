@@ -546,7 +546,7 @@ impl Request {
         (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
     }
 
-    /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::MiddlewareConfig::trust_proxies),
+    /// The client's IP address: as reported by a [trusted proxy](crate::http::MiddlewareConfig::trust_proxies),
     /// or the peer the server is talking to. An IPv4 address is IPv4, even
     /// when a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`.
     pub fn ip(&self) -> Option<std::net::IpAddr> {

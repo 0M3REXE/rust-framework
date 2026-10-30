@@ -6,7 +6,7 @@ use super::handler::Handler;
 use http::Method;
 
 use super::router::{Route, Router, join};
-use crate::http::middleware::{IntoMiddleware, MiddlewareGroup};
+use crate::http::{IntoMiddleware, MiddlewareGroup};
 use crate::str::Str;
 
 /// One of a resource's conventional actions.

@@ -344,7 +344,7 @@ impl TestRequest {
     }
 
     /// Send the request from an IP address other than `127.0.0.1`. Use a load
-    /// balancer's address to test [trusted proxies](crate::http::middleware::MiddlewareConfig::trust_proxies),
+    /// balancer's address to test [trusted proxies](crate::http::MiddlewareConfig::trust_proxies),
     /// or a client's address to test `request.ip()`:
     ///
     /// ```no_run

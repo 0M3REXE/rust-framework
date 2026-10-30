@@ -56,7 +56,7 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
         .collect();
     let extractions = extracted.iter().zip(&bindings).map(|(ty, binding)| {
         quote_spanned! {ty.span()=>
-            let #binding = match ::laravel::http::middleware::__extract::<#ty>(&mut __laravel_request).await {
+            let #binding = match ::laravel::http::__extract::<#ty>(&mut __laravel_request).await {
                 ::std::result::Result::Ok(value) => value,
                 ::std::result::Result::Err(rejection) => return ::std::result::Result::Ok(*rejection),
             };
@@ -66,7 +66,7 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
         .map(|index| format_ident!("__laravel_parameter_{index}"))
         .collect();
     let call = quote_spanned! {output=>
-        ::laravel::http::middleware::__MiddlewareResult::into_result(
+        ::laravel::http::__MiddlewareResult::into_result(
             #name(#(#bindings,)* __laravel_request, __laravel_next, #(#parameter_bindings),*).await
         )
     };

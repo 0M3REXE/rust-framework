@@ -25,7 +25,11 @@ pub use self::download::Download;
 pub use self::file::File;
 pub use self::into_response::IntoResponse;
 pub use self::json::Json;
-pub use self::middleware::{IntoMiddleware, Layer, Middleware, MiddlewareConfig, MiddlewareGroup, Next, layer};
+#[doc(hidden)]
+pub use self::middleware::pipeline::{__MiddlewareResult, __extract};
+pub use self::middleware::pipeline::{
+    IntoMiddleware, Layer, Middleware, MiddlewareConfig, MiddlewareGroup, Next, layer,
+};
 pub use self::redirect::Redirect;
 pub use self::request::Request;
 pub use self::request_id::RequestId;

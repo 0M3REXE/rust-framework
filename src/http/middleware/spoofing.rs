@@ -2,9 +2,9 @@
 
 use http::Method;
 
-use super::{Middleware, Next};
 use crate::error::Result;
 use crate::http::request::BodyKind;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response, header};
 
 /// Lets HTML forms, which can only send `GET` and `POST`, send `PUT`,

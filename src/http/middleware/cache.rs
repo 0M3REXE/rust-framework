@@ -8,8 +8,8 @@ use http_body_util::BodyExt;
 use jiff::ZonedArithmetic;
 use sha2::{Digest, Sha256};
 
-use super::{Middleware, Next};
 use crate::error::Result;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Sets `Cache-Control` on the responses of the routes it's on, and with

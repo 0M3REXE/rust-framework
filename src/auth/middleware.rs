@@ -6,7 +6,7 @@ use http::Method;
 
 use super::{AuthCache, ErasedGuard, INTENDED, Pages, Registry, RequestGuard, RequestUser};
 use crate::error::{Error, Result};
-use crate::http::middleware::{Middleware, Next};
+use crate::http::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
 use crate::routing::url::route_to;
 

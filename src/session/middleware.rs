@@ -13,7 +13,7 @@ use crate::context::Context;
 use crate::cookie::EncryptCookies;
 use crate::crypt::Encrypter;
 use crate::error::Result;
-use crate::http::middleware::{Middleware, Next};
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 use crate::str::try_random;
 

@@ -3,10 +3,10 @@
 use http::{Method, header};
 use subtle::ConstantTimeEq;
 
-use super::{Middleware, Next};
 use crate::cookie::{decrypt_value, to_header};
 use crate::error::{Result, abort_with};
 use crate::http::request::BodyKind;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 use crate::session::{Session, session_cookie};
 
@@ -21,7 +21,8 @@ const XSRF_COOKIE: &str = "XSRF-TOKEN";
 /// clients, including Inertia, send from the `XSRF-TOKEN` cookie.
 ///
 /// ```
-/// use laravel::http::middleware::{MiddlewareConfig, PreventRequestForgery};
+/// use laravel::http::MiddlewareConfig;
+/// use laravel::http::middleware::PreventRequestForgery;
 ///
 /// fn configure(middleware: &mut MiddlewareConfig) {
 ///     middleware.replace(PreventRequestForgery::new().except(["webhooks/*"]));

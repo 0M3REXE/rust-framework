@@ -25,7 +25,7 @@ use super::url::{Params, encode_segment};
 use crate::error::{Error, Result, abort};
 use crate::exceptions::ResponseBoundary;
 use crate::http::middleware::limits::{self, Limits, RouteLimits};
-use crate::http::middleware::{MiddlewareConfig, MiddlewareGroup};
+use crate::http::{MiddlewareConfig, MiddlewareGroup};
 
 /// The middleware group a route file's routes belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

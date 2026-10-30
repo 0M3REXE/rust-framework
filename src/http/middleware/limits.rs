@@ -17,9 +17,9 @@ use http::HeaderMap;
 use http_body_util::Limited;
 use jiff::ZonedArithmetic;
 
-use super::{IntoMiddleware, MiddlewareGroup};
 use crate::error::Error;
 use crate::http::request::BodyKind;
+use crate::http::{IntoMiddleware, MiddlewareGroup};
 use crate::time::ExactDuration;
 
 /// How large a body read into memory may be: JSON, a URL-encoded form, or

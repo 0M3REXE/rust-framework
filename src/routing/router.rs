@@ -9,8 +9,8 @@ use http::{Method, StatusCode};
 use super::redirect;
 use super::resource::{Resource, ResourceRoutes};
 use super::table::CurrentRoute;
-use crate::http::middleware::{IntoMiddleware, MiddlewareGroup};
 use crate::http::redirect::Redirect;
+use crate::http::{IntoMiddleware, MiddlewareGroup};
 
 /// Registers routes.
 ///
