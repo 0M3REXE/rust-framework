@@ -559,7 +559,7 @@ impl Request {
         (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
     }
 
-    /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::TrustProxies),
+    /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::MiddlewareConfig::trust_proxies),
     /// or the peer the server is talking to. An IPv4 address is IPv4, even
     /// when a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`.
     pub fn ip(&self) -> Option<std::net::IpAddr> {
@@ -1363,7 +1363,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 ///
 /// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop.
 /// The first is the one the client used.
-/// [`TrustProxies`](crate::http::middleware::TrustProxies) already removed untrusted proxies' headers.
+/// The kernel already removed untrusted proxies' headers.
 ///
 /// Malformed hosts are skipped, falling back to the next header or URI authority. A host
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in

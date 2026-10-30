@@ -29,8 +29,9 @@ pub use self::hosts::TrustHosts;
 pub use self::input::{ConvertEmptyStringsToNull, TrimStrings};
 use self::limits::Limits;
 pub use self::limits::{LimitBody, LimitUploads, TimedOut, Timeout};
+pub use self::proxies::InvalidProxy;
+pub(crate) use self::proxies::TrustProxies;
 pub(crate) use self::proxies::TrustedClient;
-pub use self::proxies::{InvalidProxy, TrustProxies};
 pub use self::signature::ValidateSignature;
 pub use self::spoofing::SpoofMethods;
 pub use self::throttle::Throttle;
@@ -400,8 +401,8 @@ tuple_middleware!(A, B, C, D, E, F);
 /// The default middleware are:
 ///
 /// - global, in order: [`TrustHosts`], [`HandleCors`], [`SpoofMethods`],
-///   [`TrimStrings`] and [`ConvertEmptyStringsToNull`], after
-///   [`TrustProxies`], which runs first of all;
+///   [`TrimStrings`] and [`ConvertEmptyStringsToNull`], after the
+///   [trusted proxies](Self::trust_proxies) are applied, first of all;
 /// - `web`: [`EncryptCookies`], [`StartSession`] and [`PreventRequestForgery`].
 ///
 /// Every route also has a [`LimitBody`] of 2 MB for a body read into memory,
