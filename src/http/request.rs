@@ -1427,7 +1427,7 @@ mod tests {
         let mut request = Request::from_http(http::Request::get("/?name=Current").body(Body::empty()).unwrap());
         assert_eq!(request.old("name"), None);
 
-        let session = Session::start("old-input-test".to_owned(), Map::new()).unwrap();
+        let session = Session::start("old-input-test".to_owned(), Map::new(), crate::session::Write::New).unwrap();
         request.extensions_mut().insert(session.clone());
         assert_eq!(request.old("name"), None);
         session.flash(
