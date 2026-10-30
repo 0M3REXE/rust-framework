@@ -333,7 +333,7 @@ impl MailManager {
             #[cfg(feature = "ses")]
             MailerConfig::Ses(settings) => Ok(Arc::new(ses::SesTransport::new(settings.clone()))),
             #[cfg(not(feature = "ses"))]
-            MailerConfig::Ses(_) => Err(Error::msg(500, format!("mailer `{name}` needs the `ses` feature"))),
+            MailerConfig::Ses(_) => Ok(Arc::new(transport::SesUnavailable(name.to_owned()))),
             MailerConfig::Log => Ok(Arc::new(LogTransport)),
             MailerConfig::Failover(failover) => {
                 let mailers = failover

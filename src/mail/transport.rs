@@ -164,6 +164,21 @@ impl Transport for LogTransport {
     }
 }
 
+/// Refuses each email, for an SES mailer in a build without the `ses` feature, so a failover
+/// mailer moves on to its next mailer.
+#[cfg(not(feature = "ses"))]
+pub(super) struct SesUnavailable(pub(super) String);
+
+#[cfg(not(feature = "ses"))]
+impl Transport for SesUnavailable {
+    async fn send(&self, _: &Email) -> Result<SentMessage> {
+        Err(crate::Error::new(
+            500,
+            super::Rejected(format!("mailer `{}` needs the `ses` feature", self.0)),
+        ))
+    }
+}
+
 /// Tries each mailer in order and returns the first success, or the last error.
 pub(super) struct FailoverTransport {
     name: String,
