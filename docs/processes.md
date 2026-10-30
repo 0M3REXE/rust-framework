@@ -345,7 +345,7 @@ let processes = process::fake()
 
 The fake still records these processes. Combine them with a sequence, as with `rsync` above, to test retries.
 
-Faked output reaches `on_output`, `chunks`, and `wait_until` one line per chunk, standard output first, so your tests see the same chunks every time. A started fake has already finished when `start` returns, and its `id()` is `0`.
+Faked output reaches `on_output`, `chunks`, and `wait_until` one line per chunk, standard output first, so your tests see the same chunks every time. A started fake has already finished when `start` returns, and its `id()` is `None`.
 
 <a name="preventing-stray-processes"></a>
 ### Preventing stray processes

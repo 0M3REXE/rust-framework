@@ -340,22 +340,6 @@ mod tests {
         (sink, chunks)
     }
 
-    fn invocation() -> Invocation {
-        Invocation {
-            command: "example".into(),
-            #[cfg(windows)]
-            shell: false,
-            program: "example".into(),
-            arguments: Vec::new(),
-            path: ".".into(),
-            timeout: Some(Duration::from_secs(60)),
-            idle_timeout: None,
-            env: std::collections::BTreeMap::new(),
-            inherit_env: true,
-            input: None,
-        }
-    }
-
     fn chunk(kind: OutputKind, text: &str) -> Output {
         Output::new(kind, text)
     }
@@ -412,7 +396,9 @@ mod tests {
         let (sink, chunks) = collecting();
         let faked = super::super::result().output("one\ntwo\nthree").error_output("oops\n");
 
-        let result = sink.replay(&invocation(), &faked).unwrap();
+        let invocation = super::super::Process::new(["example"]).invocation;
+
+        let result = sink.replay(&invocation, &faked).unwrap();
 
         assert_eq!(
             *chunks.lock().unwrap(),

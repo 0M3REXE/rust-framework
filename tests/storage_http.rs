@@ -42,7 +42,6 @@ fn app(root: &std::path::Path) -> Application {
                 route.get("/download", || async {
                     storage::disk("local")?
                         .download("invoice.txt")
-                        .await
                         .map(|file| file.name("Invoice.txt"))
                 });
             });
@@ -70,8 +69,8 @@ async fn default_disk_helpers_use_the_configured_disk() {
         })
         .with_routing(|routing, _| {
             routing.api(|route| {
-                route.get("/download", || async { storage::download("report.txt").await });
-                route.get("/inline", || async { storage::response("report.txt").await });
+                route.get("/download", || async { storage::download("report.txt") });
+                route.get("/inline", || async { storage::response("report.txt") });
             });
         })
         .create();
@@ -361,9 +360,7 @@ async fn read_through_ranges_still_promote_the_complete_file() {
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
-                route.get("/file", || async {
-                    storage::disk("through")?.response("file.txt").await
-                });
+                route.get("/file", || async { storage::disk("through")?.response("file.txt") });
             });
         })
         .create();
@@ -459,7 +456,7 @@ async fn handlers_that_read_a_missing_file_or_an_invalid_path_are_server_errors(
                 });
                 route.get("/escape", || async { storage::get("../.env").await });
                 route.get("/downloads/{name}", |Params(name): Params<String>| async move {
-                    storage::disk("local")?.download(&format!("reports/{name}")).await
+                    storage::disk("local")?.download(&format!("reports/{name}"))
                 });
             });
         })

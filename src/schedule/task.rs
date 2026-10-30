@@ -37,7 +37,6 @@ pub struct Task {
     pub(super) overlap_expiration: Option<Duration>,
     action: Action,
     arguments: Vec<OsString>,
-    expression: Option<Expression>,
     pub(super) environments: Vec<String>,
     windows: Vec<Window>,
     filters: Vec<Filter>,
@@ -100,7 +99,6 @@ impl Task {
             on_one_runner: false,
             overlap_expiration: None,
             arguments: Vec::new(),
-            expression: None,
             environments: Vec::new(),
             windows: Vec::new(),
             filters: Vec::new(),
@@ -320,7 +318,7 @@ impl Task {
         self
     }
 
-    pub(super) fn validate(&mut self, commands: &Commands) -> Result<(), String> {
+    pub(super) fn validate(&self, commands: &Commands) -> Result<(), String> {
         if let Some(error) = &self.invalid {
             return Err(error.clone());
         }
@@ -356,8 +354,7 @@ impl Task {
                 return Err("scheduler commands can't schedule themselves".to_owned());
             }
         }
-        self.expression = Some(Expression::parse(&self.fields)?);
-        Ok(())
+        Expression::parse(&self.fields).map(drop)
     }
 
     pub(super) fn info(&self) -> TaskInfo {
@@ -374,7 +371,6 @@ impl Task {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect(),
             expression: self.fields.join(" "),
-            timezone: "UTC".to_owned(),
         }
     }
 
@@ -395,20 +391,13 @@ impl Task {
 
     pub(super) fn is_due(&self, timestamp: Timestamp, config: &Config) -> bool {
         (self.environments.is_empty() || self.environments.iter().any(|env| env == config.app.env.as_str()))
-            && self
-                .expression
-                .as_ref()
-                .expect("task expression was validated")
-                .matches(timestamp)
+            && self.expression().matches(timestamp)
     }
 
     pub(super) fn next_run(&self, timestamp: Timestamp) -> Option<Zoned> {
+        let expression = self.expression();
         if let Some(seconds) = self.repeat_seconds
-            && self
-                .expression
-                .as_ref()
-                .expect("task expression was validated")
-                .matches(timestamp)
+            && expression.matches(timestamp)
         {
             let seconds = i64::from(seconds);
             let next = (timestamp.as_second().div_euclid(seconds) + 1) * seconds;
@@ -416,10 +405,11 @@ impl Task {
                 .ok()
                 .map(|time| time.to_zoned(TimeZone::UTC));
         }
-        self.expression
-            .as_ref()
-            .expect("task expression was validated")
-            .next(timestamp)
+        expression.next(timestamp)
+    }
+
+    fn expression(&self) -> Expression {
+        Expression::parse(&self.fields).expect("task expression was validated")
     }
 
     pub(super) async fn runner_should_run(&self, minute: Timestamp, store: Option<&str>) -> Result<bool> {

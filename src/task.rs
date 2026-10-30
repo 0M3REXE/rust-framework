@@ -112,18 +112,30 @@ where
 #[track_caller]
 pub fn background(future: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
     let context = Context::expect("laravel::task::background()");
-    let runtime = Handle::try_current()
-        .map_err(|error| crate::Error::msg(500, format!("background tasks require a Tokio runtime: {error}")))?;
-    let work = context.background().ok_or_else(|| {
-        crate::Error::msg(
-            503,
-            "background tasks can't start while the application is shutting down",
-        )
-    })?;
+    let (runtime, work) = admit(&context, Context::background, "background tasks")?;
 
     run_background(context, &runtime, work, future);
 
     Ok(())
+}
+
+/// Find the runtime and admit background work with `admission`: `Context::background` for work
+/// that starts now, or `Context::committed_work` for work held until its transaction commits.
+pub(crate) fn admit(
+    context: &Context,
+    admission: fn(&Context) -> Option<Background>,
+    work: &str,
+) -> Result<(Handle, Background)> {
+    let runtime = Handle::try_current()
+        .map_err(|error| crate::Error::msg(500, format!("{work} can't run without a Tokio runtime: {error}")))?;
+    let admitted = admission(context).ok_or_else(|| {
+        crate::Error::msg(
+            503,
+            format!("{work} can't start while the application is shutting down"),
+        )
+    })?;
+
+    Ok((runtime, admitted))
 }
 
 pub(crate) fn run_background(

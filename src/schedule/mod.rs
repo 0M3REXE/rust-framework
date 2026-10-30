@@ -139,8 +139,8 @@ impl Schedule {
         self.tasks.last_mut().expect("the task was just registered")
     }
 
-    pub(crate) fn validate(&mut self, commands: &Commands) -> Result<(), String> {
-        for task in &mut self.tasks {
+    pub(crate) fn validate(&self, commands: &Commands) -> Result<(), String> {
+        for task in &self.tasks {
             task.validate(commands)
                 .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
         }
@@ -168,8 +168,6 @@ pub struct TaskInfo {
     pub arguments: Vec<String>,
     /// The five-field cron expression.
     pub expression: String,
-    /// The timezone used for calendar matching, always `UTC`.
-    pub timezone: String,
 }
 
 /// Completion information supplied to after, success and failure hooks.
