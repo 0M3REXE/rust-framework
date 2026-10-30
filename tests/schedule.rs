@@ -464,6 +464,57 @@ fn one_server_callbacks_require_nonempty_explicit_names() {
     }
 }
 
+#[test]
+fn callbacks_that_inject_an_unregistered_service_fail_startup() {
+    struct Reports;
+    let schedules: [fn(&mut laravel::schedule::Schedule); 4] = [
+        |schedule| {
+            schedule.call(|_: Inject<Reports>| async {}).name("nightly");
+        },
+        |schedule| {
+            schedule
+                .call(|| async {})
+                .before(|_: Inject<Reports>| async {})
+                .name("nightly");
+        },
+        |schedule| {
+            schedule
+                .call(|| async {})
+                .when(|_: Inject<Reports>| async { true })
+                .name("nightly");
+        },
+        |schedule| {
+            schedule
+                .call(|| async {})
+                .skip(|_: Inject<Reports>| async { false })
+                .name("nightly");
+        },
+    ];
+    for define in schedules {
+        let error = configure()
+            .with_schedule(move |schedule, _| define(schedule))
+            .try_create()
+            .unwrap_err();
+        assert!(matches!(error, StartupError::Schedule(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("::Reports` service, which the scheduled task `nightly` needs"),
+            "{error}"
+        );
+    }
+
+    configure()
+        .with_schedule(|schedule, _| {
+            schedule.call(|_: Inject<Reports>| async {}).name("nightly");
+        })
+        .with_services(|app| {
+            app.instance(Reports);
+        })
+        .try_create()
+        .expect("a registered service satisfies the task");
+}
+
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
 async fn one_server_uses_shared_database_locks_and_distinguishes_process_definitions() -> laravel::Result<()> {

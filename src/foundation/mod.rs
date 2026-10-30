@@ -945,6 +945,7 @@ fn assemble(
         shared.services.insert(Arc::new(manager));
     }
     crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
+    Schedule::check_dependencies(&shared).map_err(StartupError::Schedule)?;
     let router = middleware.global.apply_to_router(router);
     let kernel = Kernel {
         app: Arc::clone(&shared),
@@ -979,7 +980,8 @@ pub enum StartupError {
     /// Console command definitions conflict or contain invalid argument declarations.
     #[error("the application's console commands are invalid: {0}")]
     Commands(String),
-    /// A scheduled task contains invalid frequencies, options or an unknown command.
+    /// A scheduled task contains invalid frequencies, options or an unknown command,
+    /// or one of its callbacks injects a service that isn't registered.
     #[error("the application's schedule is invalid: {0}")]
     Schedule(String),
     /// A tick's name, interval or jitter is invalid, two ticks have the same name,

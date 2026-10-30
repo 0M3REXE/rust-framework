@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use super::Lazy;
 use super::registrar::{Binding, Factory, Lifetime, Source};
-use super::{boot_error, unregistered};
+use super::{Requirement, boot_error, unregistered};
 use crate::config::Config;
 use crate::context::{self, Context};
 use crate::error::{Error, Result};
@@ -198,6 +198,17 @@ impl Services {
 
     pub(crate) fn is_registered(&self, type_id: TypeId) -> bool {
         self.slot(type_id).is_some()
+    }
+
+    /// Fail when one of a callback's injected services isn't registered, naming the `dependent` that needs it.
+    pub(crate) fn require(&self, dependencies: &[Requirement], dependent: &str) -> Result<(), String> {
+        match dependencies
+            .iter()
+            .find(|requirement| !self.is_registered(requirement.type_id))
+        {
+            Some(requirement) => Err(unregistered(requirement.name, &format!(", which {dependent} needs")).to_string()),
+            None => Ok(()),
+        }
     }
 
     pub(crate) async fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {

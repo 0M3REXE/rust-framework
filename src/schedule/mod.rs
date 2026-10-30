@@ -35,6 +35,7 @@ use serde::Serialize;
 use crate::Result;
 use crate::console::Commands;
 use crate::container::{self, Callback, CallbackResult};
+use crate::context::App;
 use crate::event::Event;
 use crate::time::ExactDuration;
 
@@ -92,8 +93,9 @@ impl Schedule {
         H::Output: CallbackResult,
     {
         let description = container::describe::<H>(std::panic::Location::caller());
-
-        self.push(description, Action::Call(container::boxed(callback)))
+        let task = self.push(description, Action::Call(container::boxed(callback)));
+        task.dependencies = H::dependencies();
+        task
     }
 
     /// Schedule a registered application command in a fresh application process.
@@ -137,6 +139,21 @@ impl Schedule {
     fn push(&mut self, description: String, action: Action) -> &mut Task {
         self.tasks.push(Task::new(description, action));
         self.tasks.last_mut().expect("the task was just registered")
+    }
+
+    pub(crate) fn check_dependencies(app: &App) -> Result<(), String> {
+        let schedule = app
+            .services
+            .built::<Self>()
+            .expect("the application registers its schedule");
+
+        for task in &schedule.tasks {
+            app.services.require(
+                &task.dependencies,
+                &format!("the scheduled task `{}`", task.description),
+            )?;
+        }
+        Ok(())
     }
 
     pub(crate) fn validate(&self, commands: &Commands) -> Result<(), String> {
