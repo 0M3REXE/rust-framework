@@ -637,6 +637,94 @@ async fn get_releases_the_lock_when_its_caller_is_cancelled() -> laravel::Result
     Ok(())
 }
 
+/// Memory locks whose store answers slowly after taking the lock, like a remote store whose reply
+/// is still in flight.
+#[derive(Default)]
+struct SlowLocks(MemoryStore);
+
+impl Store for SlowLocks {
+    async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        self.0.get(key).await
+    }
+    async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        self.0.put(key, value, ttl).await
+    }
+    async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        self.0.add(key, value, ttl).await
+    }
+    async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        self.0.increment(key, by).await
+    }
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        self.0.forget(key).await
+    }
+    async fn flush(&self) -> laravel::Result<()> {
+        self.0.flush().await
+    }
+    fn locks(&self) -> Option<&impl LockStore> {
+        Some(self)
+    }
+}
+
+impl LockStore for SlowLocks {
+    async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> {
+        let taken = self.0.acquire_lock(name, owner, ttl).await?;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        Ok(taken)
+    }
+    async fn release_lock(&self, name: &str, owner: &str) -> laravel::Result<bool> {
+        self.0.release_lock(name, owner).await
+    }
+    async fn force_release_lock(&self, name: &str) -> laravel::Result<()> {
+        self.0.force_release_lock(name).await
+    }
+    async fn refresh_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> {
+        self.0.refresh_lock(name, owner, ttl).await
+    }
+    async fn lock_owner(&self, name: &str) -> laravel::Result<Option<String>> {
+        self.0.lock_owner(name).await
+    }
+}
+
+#[tokio::test]
+async fn get_releases_a_lock_taken_while_its_caller_stopped_waiting_for_the_store() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "slow")]))
+        .with_config(|config, _| {
+            config.cache.add_store("slow", StoreConfig::custom("slow"));
+        })
+        .with_cache(|cache, _| {
+            cache.extend("slow", |_app, _definition| async { Ok(SlowLocks::default()) });
+        })
+        .create();
+
+    app.scope(async || {
+        let lock = cache::lock("invoices", MINUTE)?;
+        let sent = lock.get(|| async { Ok("sent") });
+        assert!(tokio::time::timeout(Duration::from_millis(20), sent).await.is_err());
+
+        let lock = cache::lock("reports", MINUTE)?;
+        let report = lock.block(Duration::from_secs(1)).get(|| async { Ok("generated") });
+        assert!(tokio::time::timeout(Duration::from_millis(20), report).await.is_err());
+
+        for name in ["invoices", "reports"] {
+            let lock = cache::lock(name, MINUTE)?;
+            for _ in 0..100 {
+                if !lock.is_locked().await? {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(
+                !lock.is_locked().await?,
+                "`{name}` is released after its caller stopped waiting"
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn block_waits_for_the_lock_or_times_out() -> laravel::Result<()> {
     app()

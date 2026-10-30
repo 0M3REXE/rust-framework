@@ -136,7 +136,7 @@ Boot hooks and service factories may dispatch events too. A listener that a fact
 
 The first listener error stops dispatch, and `dispatch` returns that error unchanged. Later listeners don't run, and nothing undoes the work of earlier ones. If an HTTP handler returns the error, it goes through normal [exception handling](errors.md). A listener can't stop propagation, so put authorization and validation before the operation that raises the event. If the dispatch future is cancelled, such as when a request times out, the current listener is dropped and the rest don't run.
 
-A listener that runs inside a [database transaction](database.md#transactions) can't query that transaction's connection or roll it back. Such a query returns an error immediately. When a listener needs the committed data, [hold it until the transaction commits](#database-transactions). When writes must commit or roll back with the transaction, do them in the code that holds `tx`, not in a listener.
+A listener that you dispatch and await inside a [database transaction](database.md#transactions) runs in the transaction, so its writes roll back with yours. When a listener sends something that shouldn't go out for data that might roll back, such as an email, [hold it until the transaction commits](#database-transactions).
 
 <a name="background-dispatch"></a>
 ### Background dispatch
@@ -149,7 +149,7 @@ order_placed.dispatch_background()?;
 
 There's no `.await`. The call schedules the work immediately with the caller's context and tracing span, and its result says only whether scheduling succeeded. The application's exception handler reports listener errors and panics, and the first failure still skips later listeners. Background dispatch requires a Tokio runtime.
 
-Inside a database transaction, [queued listeners](#queued-listeners) and [after-commit listeners](#handling-events-after-commit) wait for the commit, and a rollback discards them. The event's other listeners start immediately. During graceful shutdown, the server waits for background events up to its deadline, then cancels the rest. [Console commands](console.md#background-work) wait the same way when they finish. Once shutdown begins, `dispatch_background` rejects new events.
+Inside a database transaction, [queued listeners](#queued-listeners) and [after-commit listeners](#handling-events-after-commit) wait for the commit, and a rollback discards them. The event's other listeners start immediately, outside the transaction, so their writes stay if it rolls back. During graceful shutdown, the server waits for background events up to its deadline, then cancels the rest. [Console commands](console.md#background-work) wait the same way when they finish. Once shutdown begins, `dispatch_background` rejects new events.
 
 > [!WARNING]
 > Background events run in the current process, with no durable storage or retries. Nested command invocations, test command invocations, and custom runtimes don't wait for them, so await `dispatch` when completion matters.

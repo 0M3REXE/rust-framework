@@ -1,35 +1,136 @@
+use std::any::Any;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use tracing::Instrument;
 
 use crate::context::Context;
 use crate::{Error, Result};
 
-type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
+pub(super) type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
 
 tokio::task_local! {
-    static CURRENT: Option<Arc<Frame>>;
+    static CURRENT: Option<Scope>;
+    static COMMITS: Arc<Commits>;
 }
 
-/// The innermost scoped frame, or its open savepoint when one exists. An open savepoint borrows its
-/// parent mutably, so each frame has at most one pending child, and it is the last one begun.
+/// Root commits begun while a future runs, so work that must follow them, such as releasing a cache
+/// lock after its caller stops waiting, can wait for them. A commit runs in a task of its own, so it
+/// can outlive the future that began it.
+pub(crate) struct Commits {
+    running: tokio::sync::watch::Sender<usize>,
+    parent: Option<Arc<Commits>>,
+}
+
+impl Commits {
+    /// Track the root commits that `future` begins, including in nested tracking.
+    pub(crate) fn track<F: Future>(future: F) -> (Arc<Self>, impl Future<Output = F::Output>) {
+        let commits = Arc::new(Self {
+            running: tokio::sync::watch::Sender::new(0),
+            parent: COMMITS.try_with(Arc::clone).ok(),
+        });
+        (Arc::clone(&commits), COMMITS.scope(commits, future))
+    }
+
+    /// Wait until every tracked commit and its after-commit work has finished.
+    pub(crate) async fn finished(&self) {
+        let _ = self.running.subscribe().wait_for(|running| *running == 0).await;
+    }
+
+    fn start(self: &Arc<Self>) -> Running {
+        let mut commits = Some(self);
+        while let Some(tracked) = commits {
+            tracked.running.send_modify(|running| *running += 1);
+            commits = tracked.parent.as_ref();
+        }
+        Running(Arc::clone(self))
+    }
+}
+
+/// A root commit in progress, counted by every enclosing [`Commits`] until it drops.
+pub(super) struct Running(Arc<Commits>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut commits = Some(&self.0);
+        while let Some(tracked) = commits {
+            tracked.running.send_modify(|running| *running -= 1);
+            commits = tracked.parent.as_ref();
+        }
+    }
+}
+
+/// Count a root commit beginning in the current task, for as long as the returned value lives.
+pub(super) fn commit_started() -> Option<Running> {
+    COMMITS.try_with(Commits::start).ok()
+}
+
+/// A transaction frame installed for a task, and the task that runs the transaction's closure.
+/// Only that task's queries join the transaction. A context restored in a spawned task keeps the
+/// original task, so its queries don't join.
+#[derive(Clone)]
+pub struct Scope {
+    frame: Arc<Frame>,
+    task: Option<tokio::task::Id>,
+}
+
+/// The innermost scoped frame, or the savepoint begun in it with `begin` when one is open. Each
+/// frame has at most one pending child, the last one begun, because a savepoint commits before its
+/// parent.
 pub fn current() -> Option<Arc<Frame>> {
-    let mut frame = CURRENT.try_with(Clone::clone).ok().flatten()?;
+    captured().map(|scope| scope.frame)
+}
+
+/// The current frame with the task that runs its transaction, for a context to restore elsewhere.
+pub fn captured() -> Option<Scope> {
+    let Scope { mut frame, task } = CURRENT.try_with(Clone::clone).ok().flatten()?;
     while let Some(child) = frame.open_child() {
         frame = child;
     }
-    Some(frame)
+    Some(Scope { frame, task })
 }
 
+/// Run `future` in `frame`'s transaction context, as the task whose queries join it.
+///
+/// While the future is alive, code outside it no longer follows the frame from its parent, so a
+/// sibling `join!` branch keeps its own level instead of running its queries in this one.
 pub fn scope<F: Future>(frame: Option<Arc<Frame>>, future: F) -> impl Future<Output = F::Output> {
-    CURRENT.scope(frame, future)
+    let entered = frame.as_ref().map(|frame| Entered::new(Arc::clone(frame)));
+    let scope = frame.map(|frame| Scope {
+        frame,
+        task: tokio::task::try_id(),
+    });
+    async move {
+        let _entered = entered;
+        CURRENT.scope(scope, future).await
+    }
 }
 
-pub fn sync_scope<T>(frame: Option<Arc<Frame>>, function: impl FnOnce() -> T) -> T {
-    CURRENT.sync_scope(frame, function)
+/// Counts a frame's live scopes for as long as it's held.
+struct Entered(Arc<Frame>);
+
+impl Entered {
+    fn new(frame: Arc<Frame>) -> Self {
+        frame.scopes.fetch_add(1, Ordering::AcqRel);
+        Self(frame)
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        self.0.scopes.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Restore a captured transaction context, keeping the task that joins it.
+pub fn restore<F: Future>(scope: Option<Scope>, future: F) -> impl Future<Output = F::Output> {
+    CURRENT.scope(scope, future)
+}
+
+pub fn sync_restore<T>(scope: Option<Scope>, function: impl FnOnce() -> T) -> T {
+    CURRENT.sync_scope(scope, function)
 }
 
 #[derive(Clone, Copy)]
@@ -48,19 +149,26 @@ struct State {
 
 pub struct Frame {
     connection: u64,
+    /// The transaction's shared connection, which queries joining it use.
+    handle: Box<dyn Any + Send + Sync>,
     parent: Option<Weak<Self>>,
     enclosing: Option<Weak<Self>>,
     state: Mutex<State>,
+    /// Whether the transaction has begun on the database, so queries can run in it.
+    opened: AtomicBool,
+    /// Live closures running in this frame, with [`scope`].
+    scopes: AtomicUsize,
 }
 
 impl Frame {
-    fn new(connection: u64, parent: Option<Arc<Self>>) -> Result<Arc<Self>> {
+    fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<Arc<Self>>) -> Result<Arc<Self>> {
         let enclosing = match parent {
             Some(_) => None,
             None => current().as_ref().map(Arc::downgrade),
         };
         let frame = Arc::new(Self {
             connection,
+            handle,
             parent: parent.as_ref().map(Arc::downgrade),
             enclosing,
             state: Mutex::new(State {
@@ -68,6 +176,8 @@ impl Frame {
                 callbacks: Vec::new(),
                 children: Vec::new(),
             }),
+            opened: AtomicBool::new(false),
+            scopes: AtomicUsize::new(0),
         });
         if let Some(parent) = parent {
             let mut state = parent.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -79,6 +189,10 @@ impl Frame {
         Ok(frame)
     }
 
+    pub(super) fn handle<T: 'static>(&self) -> Option<&T> {
+        self.handle.downcast_ref()
+    }
+
     fn is_pending(&self) -> bool {
         matches!(
             self.state.lock().unwrap_or_else(PoisonError::into_inner).status,
@@ -86,6 +200,14 @@ impl Frame {
         )
     }
 
+    /// Record that the transaction has begun on the database.
+    pub(super) fn open(&self) {
+        self.opened.store(true, Ordering::Release);
+    }
+
+    /// The savepoint that code in this frame's scope runs in: one begun with `begin` and used inline.
+    /// A savepoint still beginning, or one whose closure runs in its own scope, belongs to other code,
+    /// such as another `join!` branch.
     fn open_child(&self) -> Option<Arc<Self>> {
         let child = self
             .state
@@ -94,7 +216,8 @@ impl Frame {
             .children
             .last()
             .cloned()?;
-        child.is_pending().then_some(child)
+        let inline = child.opened.load(Ordering::Acquire) && child.scopes.load(Ordering::Acquire) == 0;
+        (inline && child.is_pending()).then_some(child)
     }
 
     fn register(&self, callback: Callback) -> Result<Option<Callback>> {
@@ -153,14 +276,14 @@ pub(super) struct Callbacks {
 }
 
 impl Callbacks {
-    pub(super) fn new(connection: u64, parent: Option<Arc<Frame>>) -> Result<Self> {
+    pub(super) fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<Arc<Frame>>) -> Result<Self> {
         Ok(Self {
-            frame: Frame::new(connection, parent)?,
+            frame: Frame::new(connection, handle, parent)?,
             finished: false,
         })
     }
 
-    pub(super) async fn commit(mut self) -> Result<()> {
+    pub(super) fn commit(mut self) -> Result<Vec<Callback>> {
         self.finished = true;
         if self.frame.parent.is_some() {
             let mut state = self.frame.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -171,25 +294,18 @@ impl Callbacks {
                 .into());
             }
             state.status = Status::Released;
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let callbacks = self.frame.finish(true);
-        if callbacks.is_empty() {
-            return Ok(());
-        }
-        run_committed(callbacks).await
+        Ok(self.frame.finish(true))
     }
 }
 
-/// Run a committed transaction's callbacks in a task of their own, so a caller that stops waiting,
-/// such as a handler whose client disconnected, can't skip work for data that's already committed.
-/// Graceful shutdown waits for the task, even for a commit made while it waits for requests in
-/// progress, and its deadline stops it. The future is boxed, so the
-/// context's types stay out of every committing future's type.
-fn run_committed(callbacks: Vec<Callback>) -> BoxFuture<'static, Result<()>> {
-    let context = Context::current();
-    let work = context.as_ref().and_then(Context::committed_work);
-    let cut_off = context.as_ref().map(Context::cutting_off);
+/// Run callbacks in the root commit's task, outside the committing application's context.
+/// Each callback restores its registration context. The shutdown deadline stops unfinished work.
+pub(super) fn run_committed(
+    callbacks: Vec<Callback>,
+    cut_off: Option<impl Future<Output = ()> + Send + 'static>,
+) -> BoxFuture<'static, Result<()>> {
     let run = AssertUnwindSafe(async move {
         for callback in callbacks {
             callback().await?;
@@ -199,22 +315,15 @@ fn run_committed(callbacks: Vec<Callback>) -> BoxFuture<'static, Result<()>> {
     .catch_unwind()
     .map(|result| result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic))));
 
-    let task = tokio::spawn(
-        async move {
-            let _work = work;
-            match cut_off {
-                Some(cut_off) => tokio::select! {
-                    biased;
-                    () = cut_off => Err(Error::msg(500, "the application shut down before after-commit work finished")),
-                    result = run => result,
-                },
-                None => run.await,
-            }
-        }
-        .instrument(tracing::Span::current()),
-    );
     Box::pin(async move {
-        let result = task.await.unwrap_or_else(|error| Err(error.into()));
+        let result = match cut_off {
+            Some(cut_off) => tokio::select! {
+                biased;
+                () = cut_off => Err(Error::msg(500, "the application shut down before after-commit work finished")),
+                result = run => result,
+            },
+            None => run.await,
+        };
         result.map_err(|source| AfterCommitError { source: source.into() }.into())
     })
 }
@@ -227,19 +336,37 @@ impl Drop for Callbacks {
     }
 }
 
-pub(super) fn is_inside(connection: u64) -> bool {
-    let mut frame = current();
-    while let Some(transaction) = frame {
-        if transaction.connection == connection && transaction.is_pending() {
-            return true;
+/// Where the current task stands relative to a pending transaction on `connection`.
+pub(super) enum Enclosing {
+    Outside,
+    /// The task runs the innermost pending transaction level on the connection.
+    Joins(Arc<Frame>),
+    /// The transaction is pending, but another task runs it, such as the task that spawned this one.
+    OtherTask,
+}
+
+pub(super) fn enclosing(connection: u64) -> Enclosing {
+    let Some(Scope { mut frame, task }) = captured() else {
+        return Enclosing::Outside;
+    };
+    loop {
+        if frame.connection == connection && frame.is_pending() {
+            return if task == tokio::task::try_id() {
+                Enclosing::Joins(frame)
+            } else {
+                Enclosing::OtherTask
+            };
         }
-        frame = transaction
+        match frame
             .parent
             .as_ref()
-            .or(transaction.enclosing.as_ref())
-            .and_then(Weak::upgrade);
+            .or(frame.enclosing.as_ref())
+            .and_then(Weak::upgrade)
+        {
+            Some(outer) => frame = outer,
+            None => return Enclosing::Outside,
+        }
     }
-    false
 }
 
 /// A confirmed commit whose deferred callback failed. Database work must not be retried.

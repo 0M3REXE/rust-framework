@@ -56,7 +56,7 @@ A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel 
 > [!WARNING]
 > On MySQL, a DDL statement such as `CREATE TABLE` commits everything before it and ends the transaction, so every statement after it commits as it runs. A failed migration can leave those changes behind. Only a migration without DDL rolls back as a whole.
 
-Queries join the transaction only when they run through `tx`. A query on the same connection that doesn't go through `tx`, such as a connection-free `db::query!` or one in a service you call, returns an error, as it does in any [transaction](database.md#transactions). Pass `tx` to the code you call.
+Every query on the migration's connection runs in its transaction, including a connection-free `db::query!` or one in a service you call, as in any [transaction](database.md#transactions).
 
 <a name="creating-a-migration"></a>
 ### Creating a migration

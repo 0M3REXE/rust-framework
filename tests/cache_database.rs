@@ -89,6 +89,10 @@ fn sqlite(directory: &TempDir) -> ConnectionConfig {
     ))
 }
 
+async fn db_connection(app: &Application) -> laravel::Result<AnyConnection> {
+    app.resolve::<DatabaseManager>().await.default_connection()
+}
+
 async fn store(app: &Application, name: &str) -> laravel::Result<Repository> {
     app.resolve::<CacheManager>().await.store(name)
 }
@@ -389,29 +393,122 @@ async fn sqlite_stores_values_in_their_tables() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn the_cache_works_beside_a_transaction_on_its_connection_while_other_queries_fail() -> laravel::Result<()> {
+async fn cache_writes_join_a_transaction_on_their_connection_and_roll_back_with_it() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-transaction");
     let app = application(sqlite(&directory)).await?;
 
     app.scope(async || {
         db::transaction(async |tx| {
             tx.query("SELECT 1").statement().await?;
-            cache::put("inside", 1, MINUTE).await?;
-
-            let error = db::query!("SELECT COUNT(*) FROM omega_cache")
-                .scalar::<i64>()
-                .await
-                .expect_err("a query beside the transaction would run outside it");
-            assert!(
-                error.to_string().contains("run the query through the transaction"),
-                "{error}"
-            );
-
+            cache::put("committed", 1, MINUTE).await?;
+            let rows = tx.query("SELECT COUNT(*) FROM omega_cache").scalar::<i64>().await?;
+            assert_eq!(rows, Some(1), "the cache wrote in the transaction");
             Ok(())
         })
         .await?;
 
-        assert_eq!(cache::get::<i64>("inside").await?, Some(1));
+        let rolled_back: laravel::Result<()> = db::transaction(async |_| {
+            cache::put("rolled-back", 2, MINUTE).await?;
+            assert_eq!(cache::get::<i64>("rolled-back").await?, Some(2));
+            Err(laravel::Error::msg(409, "Roll back"))
+        })
+        .await;
+        assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
+
+        let cache = cache::store("database")?;
+        assert_eq!(cache.get::<i64>("committed").await?, Some(1));
+        assert_eq!(cache.get::<i64>("rolled-back").await?, None);
+        Ok(())
+    })
+    .await
+}
+
+/// A lock taken inside a transaction is visible outside it straight away, and a rollback keeps it.
+/// On SQLite the transaction runs no statement first, because a read there would make SQLite's single
+/// writer wait for it.
+async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
+    let cache = store(app, "database").await?;
+    let outside = db::default_connection()?.outside_transaction();
+    let locks = async || -> laravel::Result<Option<i64>> {
+        outside
+            .query("SELECT COUNT(*) FROM omega_cache_locks")
+            .scalar::<i64>()
+            .await
+    };
+    let rolled_back: laravel::Result<()> = db::transaction(async |tx| {
+        if !matches!(tx.driver(), Driver::Sqlite) {
+            tx.query("SELECT COUNT(*) FROM omega_cache").select().await?;
+        }
+        assert!(cache.lock("invoice", MINUTE).acquire().await?);
+        assert_eq!(
+            locks().await?,
+            Some(1),
+            "other connections see the lock before the commit"
+        );
+        Err(laravel::Error::msg(409, "Roll back"))
+    })
+    .await;
+    let error = rolled_back.unwrap_err();
+    assert_eq!(error.status().as_u16(), 409, "{error:?}");
+    assert_eq!(locks().await?, Some(1), "the rollback doesn't release the lock");
+    assert!(!cache.lock("invoice", MINUTE).acquire().await?);
+    Ok(())
+}
+
+/// A counter incremented inside a transaction sees the latest value, even when another connection
+/// changed it after the transaction's snapshot. A snapshot read would retry the increment forever.
+async fn transaction_increment_contract() -> laravel::Result<()> {
+    cache::put("hits", 1, MINUTE).await?;
+    db::transaction(async |_| {
+        assert_eq!(cache::get::<i64>("hits").await?, Some(1));
+        db::default_connection()?
+            .outside_transaction()
+            .query("UPDATE omega_cache SET value = '5'")
+            .update()
+            .await?;
+        let incremented = tokio::time::timeout(std::time::Duration::from_secs(5), cache::increment("hits", 1))
+            .await
+            .expect("the increment must not retry a stale read forever")?;
+        assert_eq!(incremented, Some(6));
+        Ok(())
+    })
+    .await?;
+    assert_eq!(cache::get::<i64>("hits").await?, Some(6));
+    Ok(())
+}
+
+/// SQLite allows one writer, so a lock outside a transaction that has written would wait for that
+/// transaction. A lock there joins the transaction instead, and a rollback releases it.
+#[tokio::test]
+async fn sqlite_locks_join_transactions_instead_of_waiting_for_them() -> laravel::Result<()> {
+    let directory = TempDir::new("cache-sqlite-locks");
+    let app = application(sqlite(&directory)).await?;
+
+    app.scope(async || {
+        let cache = store(&app, "database").await?;
+        let rolled_back: laravel::Result<()> = db::transaction(async |tx| {
+            tx.query("INSERT INTO omega_cache (key, value, expiration) VALUES ('written', '1', 0)")
+                .insert()
+                .await?;
+            let acquired = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                cache.lock("invoice", MINUTE).acquire(),
+            )
+            .await
+            .expect("the lock doesn't wait for the transaction it runs in")?;
+            assert!(acquired);
+            assert!(
+                !cache.lock("invoice", MINUTE).acquire().await?,
+                "the lock is held inside the transaction"
+            );
+            Err(laravel::Error::msg(409, "Roll back"))
+        })
+        .await;
+        assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
+        assert!(
+            cache.lock("invoice", MINUTE).acquire().await?,
+            "the rollback released the lock"
+        );
         Ok(())
     })
     .await
@@ -541,7 +638,10 @@ async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
     let app = application(ConnectionConfig::new(url)).await?;
 
     app.scope(async || store_contract(&app).await).await?;
-    app.scope(async || concurrency_contract(&app).await).await
+    app.scope(async || concurrency_contract(&app).await).await?;
+    recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
+    app.scope(async || transaction_lock_contract(&app).await).await?;
+    app.scope(transaction_increment_contract).await
 }
 
 #[cfg(feature = "database-mysql")]
@@ -552,7 +652,10 @@ async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
     let app = application(ConnectionConfig::new(url)).await?;
 
     app.scope(async || store_contract(&app).await).await?;
-    app.scope(async || concurrency_contract(&app).await).await
+    app.scope(async || concurrency_contract(&app).await).await?;
+    recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
+    app.scope(async || transaction_lock_contract(&app).await).await?;
+    app.scope(transaction_increment_contract).await
 }
 
 fn server(directory: &TempDir, store: DatabaseStore) -> Application {

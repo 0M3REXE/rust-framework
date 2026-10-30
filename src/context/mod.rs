@@ -76,7 +76,7 @@ pub struct Context {
     state: Arc<State>,
     building: Option<BuildScope>,
     #[cfg(feature = "database")]
-    transaction: Option<Arc<crate::db::callbacks::Frame>>,
+    transaction: Option<crate::db::callbacks::Scope>,
     #[cfg(feature = "database")]
     database_defaults: crate::db::defaults::Defaults,
 }
@@ -202,7 +202,7 @@ impl Context {
         let context = CURRENT.try_with(Self::clone).ok();
         #[cfg(feature = "database")]
         let context = context.map(|mut context| {
-            context.transaction = crate::db::callbacks::current();
+            context.transaction = crate::db::callbacks::captured();
             context.database_defaults = crate::db::defaults::current();
             context
         });
@@ -241,7 +241,7 @@ impl Context {
         #[cfg(feature = "database")]
         return crate::db::defaults::scope(
             self.database_defaults.clone(),
-            crate::db::callbacks::scope(self.transaction.clone(), CURRENT.scope(self, future)),
+            crate::db::callbacks::restore(self.transaction.clone(), CURRENT.scope(self, future)),
         );
         #[cfg(not(feature = "database"))]
         CURRENT.scope(self, future)
@@ -250,7 +250,7 @@ impl Context {
     pub(crate) fn sync_scope<R>(self, function: impl FnOnce() -> R) -> R {
         #[cfg(feature = "database")]
         return crate::db::defaults::sync_scope(self.database_defaults.clone(), || {
-            crate::db::callbacks::sync_scope(self.transaction.clone(), || CURRENT.sync_scope(self, function))
+            crate::db::callbacks::sync_restore(self.transaction.clone(), || CURRENT.sync_scope(self, function))
         });
         #[cfg(not(feature = "database"))]
         CURRENT.sync_scope(self, function)

@@ -49,20 +49,24 @@ impl DatabaseStore {
     }
 
     fn connection(&self) -> Result<AnyConnection> {
-        self.connection
-            .as_ref()
-            .map_or_else(
-                || self.database.default_connection(),
-                |name| self.database.connection(name),
-            )
-            .map(AnyConnection::detached)
+        self.connection.as_ref().map_or_else(
+            || self.database.default_connection(),
+            |name| self.database.connection(name),
+        )
     }
 
+    /// Locks stay outside any open transaction, so other connections see a lock while it's held. On
+    /// SQLite, which allows one writer, a lock outside would wait for a transaction that has written, so
+    /// it joins the transaction there. Other processes can't write until the transaction ends anyway.
     fn lock_connection(&self) -> Result<AnyConnection> {
-        self.lock_connection.as_ref().map_or_else(
-            || self.connection(),
-            |name| self.database.connection(name).map(AnyConnection::detached),
-        )
+        let connection = self
+            .lock_connection
+            .as_ref()
+            .map_or_else(|| self.connection(), |name| self.database.connection(name))?;
+        Ok(match connection.driver() {
+            Driver::Sqlite => connection,
+            _ => connection.outside_transaction(),
+        })
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {
@@ -198,10 +202,16 @@ impl Store for DatabaseStore {
 
     async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let connection = self.connection()?;
+        // A locking read sees the latest committed value inside a transaction, where a snapshot read
+        // would keep returning the value the update below no longer matches...
+        let select = match connection.driver() {
+            Driver::Sqlite => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?",
+            _ => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ? FOR UPDATE",
+        };
 
         loop {
             let row = self
-                .query(&connection, "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?")
+                .query(&connection, select)
                 .bind(key)
                 .use_write_connection()
                 .select_one()
