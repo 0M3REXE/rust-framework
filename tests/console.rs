@@ -717,39 +717,6 @@ async fn in_process_commands_do_not_install_server_signal_handlers() {
         .assert_output_contains("--port");
 }
 
-#[tokio::test]
-async fn invalid_arguments_and_unknown_commands_have_status_two() {
-    let app = configure().create();
-    for command in [
-        "mail:send not-a-number",
-        "mail:send",
-        "mail:send 42 --unknown",
-        "unknown",
-        "help unknown",
-        "list -q -v",
-    ] {
-        let result = app.command(command).await;
-        result.assert_exit_code(2);
-        assert!(!result.error_output().is_empty());
-        assert!(
-            !result.error_output().starts_with("error:"),
-            "{command}: {}",
-            result.error_output()
-        );
-        assert!(result.output().is_empty());
-    }
-    let result = app.command("route:lis").await;
-    result.assert_exit_code(2);
-    assert!(result.error_output().starts_with("unknown command `route:lis`\n"));
-    assert!(!result.error_output().contains("tip:"));
-    assert!(!result.error_output().contains("route:list"));
-    assert!(result.error_output().contains("Usage:"));
-    let result = app.command("serve --por 8000").await;
-    result.assert_exit_code(2);
-    assert!(!result.error_output().contains("tip:"));
-    assert!(result.error_output().starts_with("unexpected argument `--por`\n"));
-}
-
 #[derive(clap::Parser)]
 #[command(name = "parser:probe")]
 struct ParserProbe {
@@ -856,6 +823,9 @@ async fn parser_errors_have_consistent_headlines_and_preserve_validation_details
         assert!(!result.error_output().contains("tip:"), "{command}");
         assert!(result.output().is_empty(), "{command}");
     }
+    app.command("route:lis")
+        .await
+        .assert_error_output_contains("\n\nUsage:");
 }
 
 #[derive(clap::Parser)]
