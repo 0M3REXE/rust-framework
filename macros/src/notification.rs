@@ -65,7 +65,6 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
         ));
     };
 
-    let mut inherent = remaining;
     let ty = implementation.self_ty.to_token_stream();
     let (impl_generics, _, where_clause) = implementation.generics.split_for_impl();
     let (impl_generics, where_clause) = (impl_generics.to_token_stream(), where_clause.to_token_stream());
@@ -84,34 +83,12 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     let traits: Vec<TokenStream> = messages
         .into_iter()
         .map(|(message, mut method)| {
-            let (to, method) = match message {
-                Message::Mail => (quote!(ToMail<#notifiable>), quote!(#method)),
-                // `sms` may return anything that converts into a message, so it stays on the
-                // type under a private name and the trait method converts its result...
-                Message::Sms => {
-                    let renamed = syn::Ident::new("__laravel_sms", method.sig.ident.span());
-                    method.sig.ident = renamed.clone();
-                    method.attrs.push(syn::parse_quote!(#[doc(hidden)]));
-                    inherent.push(ImplItem::Fn(converted(method)));
-                    let method = quote! {
-                        fn sms(&self, notifiable: &#notifiable) -> ::laravel::Result<::laravel::sms::Message> {
-                            Self::#renamed(self, notifiable).map(::core::convert::Into::into)
-                        }
-                    };
-                    (quote!(ToSms<#notifiable>), method)
-                }
+            let to = match message {
+                Message::Mail => quote!(ToMail<#notifiable>),
+                Message::Sms => quote!(ToSms<#notifiable>),
                 Message::Via(channel) => {
-                    let name = method.sig.ident.clone();
-                    inherent.push(ImplItem::Fn(converted(method)));
-                    let method = quote! {
-                        fn message(
-                            &self,
-                            notifiable: &#notifiable,
-                        ) -> ::laravel::Result<<#channel as ::laravel::notification::Channel>::Message> {
-                            Self::#name(self, notifiable).map(::core::convert::Into::into)
-                        }
-                    };
-                    (quote!(ToChannel<#channel, #notifiable>), method)
+                    method.sig.ident = syn::Ident::new("message", method.sig.ident.span());
+                    quote!(ToChannel<#channel, #notifiable>)
                 }
             };
             quote! {
@@ -122,8 +99,8 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
             }
         })
         .collect();
-    let remaining = (!inherent.is_empty()).then(|| {
-        implementation.items = inherent;
+    let remaining = (!remaining.is_empty()).then(|| {
+        implementation.items = remaining;
         quote!(#implementation)
     });
 
@@ -172,15 +149,6 @@ fn take_via(method: &mut ImplItemFn) -> syn::Result<Option<TokenStream>> {
     });
 
     error.map_or(Ok(channel), Err)
-}
-
-/// A method kept on the type for a trait method that converts its result. The trait fixes the
-/// `Result`, so a body that can't fail mustn't trip the lint...
-fn converted(mut method: ImplItemFn) -> ImplItemFn {
-    method
-        .attrs
-        .push(syn::parse_quote!(#[allow(clippy::unnecessary_wraps)]));
-    method
 }
 
 /// The channel's name and the impl holding its `send` function.
