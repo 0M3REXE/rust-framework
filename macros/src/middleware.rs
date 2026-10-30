@@ -49,11 +49,6 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("doc"));
-    let conditions: Vec<TokenStream> = attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(|attribute| quote!(#attribute))
-        .collect();
     function.attrs = attributes;
 
     let bindings: Vec<_> = (0..extracted.len())
@@ -100,11 +95,9 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
 
     Ok(quote! {
         #(#documentation)*
-        #(#conditions)*
         #[allow(non_camel_case_types)]
         #definition
 
-        #(#conditions)*
         impl ::laravel::http::Middleware for #name {
             async fn handle(
                 &self,

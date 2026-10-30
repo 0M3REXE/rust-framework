@@ -164,11 +164,6 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
     let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("doc"));
-    let conditions: Vec<TokenStream> = attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(|attribute| quote!(#attribute))
-        .collect();
     function.attrs = attributes;
     let ty: Type = syn::parse_quote!(#name);
     let listener = listener_impl(
@@ -192,15 +187,12 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
 
     Ok(quote! {
         #(#documentation)*
-        #(#conditions)*
         #[expect(non_camel_case_types, reason = "queued listeners keep their function's name")]
         #[derive(Debug, Clone, Copy, Default)]
         #visibility struct #name;
 
-        #(#conditions)*
         #listener
 
-        #(#conditions)*
         #registration
     })
 }
@@ -307,21 +299,14 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         });
     }
 
-    let conditions: Vec<_> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .collect();
     let listener = listener_impl(&queued, ty, event, &quote!(#(#methods)*));
     let registration = registration(ty);
 
     Ok(quote! {
         #implementation
 
-        #(#conditions)*
         #listener
 
-        #(#conditions)*
         #registration
     })
 }

@@ -156,12 +156,6 @@ pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Re
         .filter(|attribute| attribute.path().is_ident("doc"))
         .map(|attribute| quote!(#attribute))
         .collect();
-    let conditions: Vec<TokenStream> = function
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(|attribute| quote!(#attribute))
-        .collect();
 
     let mut console = false;
     let mut application = false;
@@ -254,7 +248,6 @@ pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Re
     let command_name = options.name.iter().map(|name| quote!(name = #name));
     let rest = options.rest.iter();
     let path = quote!(#module::#name);
-    let registration = registration(&path, &conditions);
 
     function
         .attrs
@@ -263,11 +256,9 @@ pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Re
     Ok(quote! {
         #function
 
-        #(#conditions)*
         #[allow(unused_imports)]
         #visibility use #module::#name;
 
-        #(#conditions)*
         #[doc(hidden)]
         mod #module {
             #[allow(unused_imports)]
@@ -296,22 +287,15 @@ pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Re
             }
         }
 
-        #registration
-    })
-}
-
-fn registration(ty: &TokenStream, conditions: &[TokenStream]) -> TokenStream {
-    quote! {
-        #(#conditions)*
         ::laravel::console::__inventory::submit! {
             ::laravel::console::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
-                name: || ::std::any::type_name::<#ty>(),
-                definition: || <#ty as ::laravel::console::clap::CommandFactory>::command(),
-                register: |commands| { commands.add::<#ty>(); },
+                name: || ::std::any::type_name::<#path>(),
+                definition: || <#path as ::laravel::console::clap::CommandFactory>::command(),
+                register: |commands| { commands.add::<#path>(); },
             }
         }
-    }
+    })
 }
 
 fn handler(implementation: &ItemImpl) -> syn::Result<&ImplItemFn> {

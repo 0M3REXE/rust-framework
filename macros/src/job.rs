@@ -160,16 +160,10 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         |name| quote!(#name),
     );
     let setters = &options.setters;
-    let conditions: Vec<_> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .collect();
 
     Ok(quote! {
         #implementation
 
-        #(#conditions)*
         impl ::laravel::queue::Job for #ty {
             const NAME: &'static str = #name;
 
@@ -191,7 +185,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             #failed
         }
 
-        #(#conditions)*
         impl #ty {
             /// Dispatch this job to its queue: await the returned dispatch to push it.
             /// See [`laravel::queue::dispatch`](::laravel::queue::dispatch).
@@ -208,7 +201,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             }
         }
 
-        #(#conditions)*
         ::laravel::queue::__inventory::submit! {
             ::laravel::queue::__Registration::new::<#ty>()
         }

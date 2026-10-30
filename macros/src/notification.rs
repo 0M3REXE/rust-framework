@@ -69,12 +69,6 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     let ty = implementation.self_ty.to_token_stream();
     let (impl_generics, _, where_clause) = implementation.generics.split_for_impl();
     let (impl_generics, where_clause) = (impl_generics.to_token_stream(), where_clause.to_token_stream());
-    let conditions: Vec<TokenStream> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(ToTokens::to_token_stream)
-        .collect();
     let listed: Vec<TokenStream> = messages
         .iter()
         .map(|(message, _)| match message {
@@ -121,7 +115,6 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
                 }
             };
             quote! {
-                #(#conditions)*
                 #[allow(refining_impl_trait)]
                 impl #impl_generics ::laravel::notification::#to for #ty #where_clause {
                     #method
@@ -137,7 +130,6 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     Ok(quote! {
         #remaining
 
-        #(#conditions)*
         impl #impl_generics ::laravel::notification::Notification<#notifiable> for #ty #where_clause {
             type Channels = #listed;
 
@@ -264,16 +256,10 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
         || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
         |name| quote!(#name),
     );
-    let conditions: Vec<_> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .collect();
 
     Ok(quote! {
         #implementation
 
-        #(#conditions)*
         impl ::laravel::notification::Channel for #ty {
             const NAME: &'static str = #name;
             type Route = #route;
@@ -287,7 +273,6 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
             }
         }
 
-        #(#conditions)*
         ::laravel::queue::__inventory::submit! {
             ::laravel::queue::__Registration::new::<::laravel::notification::__Deliver<#ty>>()
         }

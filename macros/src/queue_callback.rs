@@ -98,14 +98,8 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         .iter()
         .filter(|attr| attr.path().is_ident("doc"))
         .collect();
-    let conditions: Vec<_> = function
-        .attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr"))
-        .collect();
     let definition = quote! {
         #(#documentation)*
-        #(#conditions)*
         #[expect(non_camel_case_types, reason = "callback constructors use their function's name")]
         #[derive(::laravel::queue::__serde::Serialize, ::laravel::queue::__serde::Deserialize)]
         #[serde(crate = "::laravel::queue::__serde")]
@@ -113,11 +107,8 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
     };
     let name = function.sig.ident.clone();
     let output = quote!(#output);
-    let conditions: Vec<_> = conditions.iter().map(|attr| quote!(#attr)).collect();
     function.vis = syn::Visibility::Inherited;
-    function.attrs.retain(|attr| {
-        !attr.path().is_ident("doc") && !attr.path().is_ident("cfg") && !attr.path().is_ident("cfg_attr")
-    });
+    function.attrs.retain(|attr| !attr.path().is_ident("doc"));
 
     let methods: Vec<_> = if error { vec!["catch"] } else { vec!["then", "finally"] }
         .into_iter()
@@ -133,7 +124,6 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         })
         .collect();
     let implementation = syn::parse2(quote! {
-        #(#conditions)*
         impl #name {
             #(#methods)*
         }
@@ -200,11 +190,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         ));
     };
     let ident = &path.path.segments.last().expect("a type path has a segment").ident;
-    let conditions: Vec<_> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .collect();
 
     let then = method(&implementation, "then")?;
     let catch = method(&implementation, "catch")?;
@@ -221,7 +206,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     if let Some(then) = then {
         let (call, _) = call(ty, then, Kind::Then)?;
         impls.push(quote! {
-            #(#conditions)*
             impl ::laravel::queue::Then for #ty {
                 async fn then(self, __laravel_batch: &::laravel::queue::Batch) -> ::laravel::Result<()> {
                     #call
@@ -247,12 +231,10 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         });
         let chain = (!takes_batch).then(|| {
             quote! {
-                #(#conditions)*
                 impl ::laravel::queue::ChainCatch for #ty {}
             }
         });
         impls.push(quote! {
-            #(#conditions)*
             impl ::laravel::queue::Catch for #ty {
                 async fn catch(
                     self,
@@ -271,7 +253,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     if let Some(finally) = finally {
         let (call, _) = call(ty, finally, Kind::Finally)?;
         impls.push(quote! {
-            #(#conditions)*
             impl ::laravel::queue::Finally for #ty {
                 async fn finally(self, __laravel_batch: &::laravel::queue::Batch) -> ::laravel::Result<()> {
                     #call
@@ -289,14 +270,12 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     Ok(quote! {
         #implementation
 
-        #(#conditions)*
         impl ::laravel::queue::Callback for #ty {
             const NAME: &'static str = #name;
         }
 
         #(#impls)*
 
-        #(#conditions)*
         ::laravel::queue::__inventory::submit! {
             ::laravel::queue::__CallbackRegistration::new::<#ty>() #(#registrations)*
         }
