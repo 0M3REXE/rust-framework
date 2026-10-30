@@ -631,12 +631,8 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
                 recording.record::<T>(deliveries, false);
                 return Ok(());
             }
-            for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
-                match prepared {
-                    sealed::Prepared::Mail(email) => (*email).send(&context).await.map(drop)?,
-                    sealed::Prepared::Sms(sms) => sms.send(&context).await.map(drop)?,
-                    sealed::Prepared::Channel(message) => message.send().await?,
-                }
+            for message in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
+                message.send(&context).await?;
             }
 
             Ok(())
@@ -707,15 +703,8 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                 #[cfg(not(feature = "database"))]
                 return record().await;
             }
-            for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
-                match prepared {
-                    sealed::Prepared::Mail(email) => (*email).queue(&context, &self.placement).await?,
-                    sealed::Prepared::Sms(sms) => sms.queue(&context, &self.placement).await?,
-                    sealed::Prepared::Channel(message) => {
-                        let (connection, queue) = self.placement.resolve(context.services(), None, None)?;
-                        message.queue(connection, queue, self.placement.delay).await?;
-                    }
-                }
+            for message in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
+                message.queue(&context, &self.placement).await?;
             }
 
             Ok(())
@@ -782,6 +771,25 @@ mod sealed {
     }
 
     impl Prepared {
+        pub(crate) async fn send(self, context: &Context) -> Result<()> {
+            match self {
+                Self::Mail(email) => email.send(context).await.map(drop),
+                Self::Sms(sms) => sms.send(context).await.map(drop),
+                Self::Channel(message) => message.send().await,
+            }
+        }
+
+        pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
+            match self {
+                Self::Mail(email) => email.queue(context, placement).await,
+                Self::Sms(sms) => sms.queue(context, placement).await,
+                Self::Channel(message) => {
+                    let (connection, queue) = placement.resolve(context.services(), None, None)?;
+                    message.queue(connection, queue, placement.delay).await
+                }
+            }
+        }
+
         /// The connection and queue the message's channel queues it on.
         pub(crate) fn queue_placement(&self, context: &Context, placement: &Placement) -> Result<(String, String)> {
             match self {
