@@ -114,15 +114,14 @@ impl<J: Job> PendingDispatch<J> {
     }
 }
 
-pub(super) fn send(
+pub(super) async fn send(
     manager: Inject<QueueManager>,
-    payload: Payload,
+    mut payload: Payload,
     connection: String,
     queue: String,
     delay: Option<Duration>,
-) -> BoxFuture<'static, Result<()>> {
+) -> Result<()> {
     let push = move || async move {
-        let mut payload = payload;
         let (delay, claim) = debounce::claim(&mut payload, delay).await?;
         if manager.fakes.record(&payload, &connection, &queue, delay) {
             return Ok(());
@@ -137,9 +136,9 @@ pub(super) fn send(
         pushed
     };
     #[cfg(feature = "database")]
-    return Box::pin(crate::db::after_commit(push));
+    return crate::db::after_commit(push).await;
     #[cfg(not(feature = "database"))]
-    Box::pin(push())
+    push().await
 }
 
 impl<J: Job> IntoFuture for PendingDispatch<J> {
