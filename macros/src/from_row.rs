@@ -1,6 +1,8 @@
 use proc_macro2::TokenStream;
-use quote::quote;
-use syn::{Data, DataStruct, DeriveInput, Field, Fields, LitStr, parse_quote};
+use quote::{quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::spanned::Spanned;
+use syn::{Data, DataStruct, DeriveInput, Field, Fields, LitStr, parse_quote_spanned};
 
 use crate::syntax::option_inner;
 
@@ -28,28 +30,26 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut assignments = Vec::new();
     for field in fields.named {
         let ident = field.ident.as_ref().expect("named fields have names");
-        let column = Column::of(&field)?;
+        let Column { name: column, decode } = Column::of(&field)?;
         let ty = &field.ty;
-        let decoded = if column.nullable {
-            let inner = option_inner(ty)
-                .ok_or_else(|| syn::Error::new_spanned(ty, "`json(nullable)` requires an `Option<T>` field"))?;
-            quote!(::core::option::Option<::laravel::db::Json<#inner>>)
-        } else if column.json {
-            quote!(::laravel::db::Json<#ty>)
-        } else {
-            quote!(#ty)
+        let (decoded, unwrap) = match decode {
+            Decode::Value => (quote!(#ty), quote!()),
+            Decode::Json => (quote!(::laravel::db::Json<#ty>), quote!(.0)),
+            Decode::NullableJson => {
+                let inner = option_inner(ty)
+                    .ok_or_else(|| syn::Error::new_spanned(ty, "`json(nullable)` requires an `Option<T>` field"))?;
+                (
+                    quote!(::core::option::Option<::laravel::db::Json<#inner>>),
+                    quote!(.map(|value| value.0)),
+                )
+            }
         };
+        let span = ty.span();
         generics
             .make_where_clause()
             .predicates
-            .push(parse_quote!(#decoded: ::laravel::db::Decode));
-        let unwrap = if column.nullable {
-            Some(quote!(.map(|value| value.0)))
-        } else {
-            column.json.then(|| quote!(.0))
-        };
-        let column_name = &column.name;
-        assignments.push(quote!(#ident: row.try_get::<#decoded>(#column_name)? #unwrap));
+            .push(parse_quote_spanned!(span=> #decoded: ::laravel::db::Decode));
+        assignments.push(quote_spanned!(span=> #ident: row.try_get::<#decoded>(#column)? #unwrap));
     }
     let (implementation, types, constraints) = generics.split_for_impl();
 
@@ -64,37 +64,34 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
 
 struct Column {
     name: LitStr,
-    json: bool,
-    nullable: bool,
+    decode: Decode,
+}
+
+/// How a column's value becomes the field's.
+enum Decode {
+    Value,
+    Json,
+    NullableJson,
 }
 
 impl Column {
     fn of(field: &Field) -> syn::Result<Self> {
         let ident = field.ident.as_ref().expect("FromRow fields are named");
-        let field_name = ident.to_string();
-        let mut name = LitStr::new(field_name.strip_prefix("r#").unwrap_or(&field_name), ident.span());
-        let mut renamed = false;
-        let mut json = false;
-        let mut nullable = false;
-        for attr in &field.attrs {
-            if !attr.path().is_ident("db") {
-                continue;
-            }
-            let mut populated = false;
+        let mut rename: Option<LitStr> = None;
+        let mut decode = None;
+        for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("db")) {
             attr.parse_nested_meta(|meta| {
-                populated = true;
                 if meta.path.is_ident("rename") {
-                    if renamed {
+                    if rename.is_some() {
                         return Err(meta.error("duplicate `FromRow` `rename`"));
                     }
-                    name = meta.value()?.parse()?;
-                    renamed = true;
+                    rename = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("json") {
-                    if json {
+                    if decode.is_some() {
                         return Err(meta.error("duplicate `FromRow` `json`"));
                     }
-                    json = true;
-                    if meta.input.peek(syn::token::Paren) {
+                    decode = Some(if meta.input.peek(syn::token::Paren) {
+                        let mut nullable = false;
                         meta.parse_nested_meta(|option| {
                             if !option.path.is_ident("nullable") || nullable {
                                 return Err(option.error("expected a single `nullable` option"));
@@ -102,21 +99,21 @@ impl Column {
                             nullable = true;
                             Ok(())
                         })?;
-                        if !nullable {
-                            return Err(meta.error("expected `json(nullable)`"));
-                        }
-                    }
+                        Decode::NullableJson
+                    } else {
+                        Decode::Json
+                    });
                 } else {
                     return Err(meta.error("`FromRow` supports `#[db(rename = \"column\")]` and `#[db(json)]`"));
                 }
                 Ok(())
             })?;
-            if !populated {
-                return Err(syn::Error::new_spanned(attr, "expected `rename` or `json`"));
-            }
         }
 
-        Ok(Self { name, json, nullable })
+        Ok(Self {
+            name: rename.unwrap_or_else(|| LitStr::new(&ident.unraw().to_string(), ident.span())),
+            decode: decode.unwrap_or(Decode::Value),
+        })
     }
 }
 
@@ -125,94 +122,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_unsupported_shapes_and_attributes() {
-        for input in [
-            quote!(
-                enum Record {
-                    One,
-                }
+    fn invalid_rows_have_actionable_errors() {
+        for (input, message) in [
+            ("enum Record { One }", "requires a named-field struct"),
+            ("struct Record(i64);", "requires a named-field struct"),
+            ("struct Record;", "requires a named-field struct"),
+            (
+                "#[db(rename = \"records\")] struct Record { id: i64 }",
+                "doesn't support container `#[db]` attributes",
             ),
-            quote!(
-                struct Record(i64);
+            ("struct Record { #[db(default)] id: i64 }", "supports `#[db(rename"),
+            (
+                "struct Record { #[db(rename = \"a\", rename = \"b\")] id: i64 }",
+                "duplicate `FromRow` `rename`",
             ),
-            quote!(
-                struct Record;
+            ("struct Record { #[db] id: i64 }", "expected attribute arguments"),
+            ("struct Record { #[db(rename = 1)] id: i64 }", "expected string literal"),
+            (
+                "struct Record { #[db(json, json)] value: String }",
+                "duplicate `FromRow` `json`",
             ),
-            quote!(
-                #[db(rename = "records")]
-                struct Record {
-                    id: i64,
-                }
+            (
+                "struct Record { #[db(json)] #[db(json)] value: String }",
+                "duplicate `FromRow` `json`",
             ),
-            quote!(
-                struct Record {
-                    #[db(default)]
-                    id: i64,
-                }
+            ("struct Record { #[db(json = true)] value: String }", "expected `,`"),
+            (
+                "struct Record { #[db(json(unknown))] value: String }",
+                "a single `nullable` option",
             ),
-            quote!(
-                struct Record {
-                    #[db(rename = "a", rename = "b")]
-                    id: i64,
-                }
+            (
+                "struct Record { #[db(json(nullable))] value: String }",
+                "requires an `Option<T>` field",
             ),
-            quote!(
-                struct Record {
-                    #[db]
-                    id: i64,
-                }
+            (
+                "struct Record { #[db(json(nullable, nullable))] value: Option<String> }",
+                "a single `nullable` option",
             ),
-            quote!(
-                struct Record {
-                    #[db(rename = 1)]
-                    id: i64,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json, json)]
-                    value: String,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json)]
-                    #[db(json)]
-                    value: String,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json = true)]
-                    value: String,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json(unknown))]
-                    value: String,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json(nullable))]
-                    value: String,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json(nullable, nullable))]
-                    value: Option<String>,
-                }
-            ),
-            quote!(
-                struct Record {
-                    #[db(json())]
-                    value: Option<String>,
-                }
+            (
+                "struct Record { #[db(json())] value: Option<String> }",
+                "expected nested attribute",
             ),
         ] {
-            assert!(expand(syn::parse2(input).unwrap()).is_err());
+            let error = expand(syn::parse_str(input).unwrap()).unwrap_err().to_string();
+            assert!(error.contains(message), "{input}: {error}");
         }
     }
 }
