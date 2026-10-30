@@ -298,8 +298,8 @@ impl Router {
         T: 'static,
     {
         // Use explicit methods because route layers can't wrap Axum's method fallback...
-        let handler = handler.into_method_router(ANY_FILTER);
-        let fallback = self.route(ANY, "{fallback}", handler, type_name::<H>());
+        let mut fallback = self.handler_route(ANY, "{fallback}", handler);
+        fallback.target = Target::Unlinked;
 
         let index = self.fallbacks.len();
         self.fallbacks.push(fallback);
@@ -480,14 +480,6 @@ impl Route {
     }
 }
 
-const ANY_FILTER: MethodFilter = MethodFilter::GET
-    .or(MethodFilter::HEAD)
-    .or(MethodFilter::POST)
-    .or(MethodFilter::PUT)
-    .or(MethodFilter::PATCH)
-    .or(MethodFilter::DELETE)
-    .or(MethodFilter::OPTIONS);
-
 pub const ANY: &[Method] = &[
     Method::GET,
     Method::HEAD,
@@ -534,11 +526,6 @@ mod tests {
     #[case::adds_slashes_between("admin", "users", "/admin/users")]
     fn joins_prefixes_and_uris(#[case] prefix: &str, #[case] uri: &str, #[case] expected: &str) {
         assert_eq!(join(prefix, uri), expected);
-    }
-
-    #[test]
-    fn the_any_filter_is_every_method_in_any() {
-        assert_eq!(method_filter(ANY), Some(ANY_FILTER));
     }
 
     #[test]

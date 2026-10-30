@@ -81,13 +81,7 @@ pub fn temporary_signed_route<H, T>(
 where
     H: RouteHandler<T>,
 {
-    let context = Context::expect("laravel::url::temporary_signed_route()");
-    sign_route(
-        &context,
-        HandlerId::of(handler),
-        parameters,
-        Some(expiration.expires_at()),
-    )
+    temporary_signed_route_to(HandlerId::of(handler), expiration, parameters)
 }
 
 /// When a [temporary signed URL](temporary_signed_route) expires.
