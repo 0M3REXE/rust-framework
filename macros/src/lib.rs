@@ -18,15 +18,14 @@
 
 mod auth_page;
 mod authenticatable;
+mod binding;
 mod command;
-mod database_enum;
 mod debug_handler;
 mod embed;
 mod event;
 mod from_row;
 mod job;
 mod job_middleware;
-mod json;
 mod listener;
 mod mailable;
 mod middleware;
@@ -90,12 +89,12 @@ pub fn from_row(input: TokenStream) -> TokenStream {
 
 #[proc_macro_derive(Json)]
 pub fn json(input: TokenStream) -> TokenStream {
-    expand(input, |input| Ok(json::expand(input)))
+    expand(input, |input| Ok(binding::expand_json(input)))
 }
 
 #[proc_macro_derive(Enum, attributes(serde))]
 pub fn database_enum(input: TokenStream) -> TokenStream {
-    expand(input, database_enum::expand)
+    expand(input, binding::expand_enum)
 }
 
 #[proc_macro]
