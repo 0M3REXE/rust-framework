@@ -34,6 +34,7 @@
     - [Setting up verification](#setting-up-verification)
     - [Sending verification links](#sending-verification-links)
     - [Verifying the email](#verifying-the-email)
+    - [Changing a user's email](#changing-the-email)
     - [Requiring a verified email](#requiring-a-verified-email)
     - [Customizing the verification email](#customizing-the-verification-email)
 - [Testing](#testing)
@@ -198,7 +199,7 @@ The application fails to start in these cases:
 - You mark two handlers as the same page.
 - No route uses a marked handler.
 - The route of the `reset_password` page has no `{token}` parameter, or the route of the `verify_email` page lacks `{id}` or `{hash}`.
-- You mark a verification page, but your user type doesn't [derive `MustVerifyEmail`](#setting-up-verification).
+- You mark a verification page, but your user type doesn't [derive `MustVerifyEmail`](#setting-up-verification), or your user type derives it and no handler is marked `#[auth::page(verify_email)]`.
 
 The error names the file and line of each attribute.
 
@@ -760,7 +761,15 @@ pub struct User {
 }
 ```
 
-The `email_verified_at` field can be an `Option` of a `Timestamp`, a `civil::DateTime`, or a `Zoned`, or a `bool`. Mark fields with other names with `#[auth(email)]` and `#[auth(email_verified_at)]`. The derive is the only way to implement `MustVerifyEmail`, and it doesn't work on generic structs. Add a nullable `email_verified_at` column to your `users` table.
+The `email_verified_at` field can be an `Option` of a `Timestamp`, a `civil::DateTime`, or a `Zoned`, or a `bool`. Mark fields with other names with `#[auth(email)]` and `#[auth(email_verified_at)]`. The derive is the only way to implement `MustVerifyEmail`, and it doesn't work on generic structs.
+
+Add a nullable `email_verified_at` column to your `users` table, of the type that [decodes](database.md#dates-timestamps-and-decimals) to your field. For an `Option<Timestamp>` on PostgreSQL, that's `TIMESTAMPTZ`:
+
+```sql
+ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMPTZ NULL;
+```
+
+An `Option<civil::DateTime>` needs a `TIMESTAMP` column instead, and a `bool` needs a `BOOLEAN` column.
 
 Then add `mark_email_as_verified` to your [provider](#your-user-provider), so it can store the verification:
 
@@ -776,9 +785,9 @@ impl UserProvider for Users {
 }
 ```
 
-Until you add it, opening a verification link fails with a server error that says to.
+Until you add it, opening a verification link fails with a server error that names your provider and says to add it.
 
-Verification needs three routes, for logged-in users. Laravel Omega fills the link route's `{id}` and `{hash}` parameters, and links need the route's handler to be marked `#[auth::page(verify_email)]`:
+Verification needs three routes, for logged-in users. Laravel Omega fills the link route's `{id}` and `{hash}` parameters. Give each throttle its own [bucket](rate-limiting.md), so that asking for links doesn't use up the counts for opening them:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -786,8 +795,8 @@ use laravel::http::middleware::Throttle;
 
 route.middleware(Authenticate).group(|route| {
     route.get("/verify-email", verification::notice);
-    route.post("/verify-email", verification::resend).middleware(Throttle::per_minute(6));
-    route.get("/verify-email/{id}/{hash}", verification::verify).middleware(Throttle::per_minute(6));
+    route.post("/verify-email", verification::resend).middleware(Throttle::per_minute(6).bucket("verification-resend"));
+    route.get("/verify-email/{id}/{hash}", verification::verify).middleware(Throttle::per_minute(6).bucket("verification-verify"));
 });
 ```
 
@@ -815,17 +824,26 @@ pub async fn sign_up(
 }
 ```
 
-The notice page asks the user to open the link, and its form asks for a new one:
+The notice page asks the user to open the link, and its form asks for a new one. Both send a user who has already verified their email on to the page they wanted:
 
 ```rust
-use laravel::auth::{self, Authenticated, EmailVerification};
+use laravel::auth::{self, Authenticated, EmailVerification, MustVerifyEmail};
+use laravel::http;
 
 #[auth::page(verification_notice)]
-pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
-    inertia::render("auth/VerifyEmail", props! { "email" => &user.email })
+pub async fn notice(user: Authenticated<User>) -> laravel::Result<http::Response> {
+    if user.has_verified_email() {
+        return Ok(Redirect::intended(dashboard::show, ()).into_response());
+    }
+
+    Ok(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?.into_response())
 }
 
 pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
+    if user.has_verified_email() {
+        return Ok(Redirect::intended(dashboard::show, ()));
+    }
+
     verification.send_link(&user).await?;
 
     Ok(Redirect::back().with("status", "We've sent you a new verification link."))
@@ -856,7 +874,20 @@ When the link doesn't check out, `verify` fails:
 
 - A guest goes to the login page, as [`Authenticate`](#redirecting-guests) sends them. Once they log in, `Redirect::intended` brings them back to the link.
 - A changed or expired link gets a `403` with an [`InvalidSignature`](urls.md#responding-to-invalid-signed-routes) error. Render it to offer a new link.
-- A link for another user, or for an address the user no longer has, gets a `403`.
+- A link for another user, or for an address the user no longer has, gets a `403` with an `InvalidVerificationLink` error. Render it the same way to offer a new link.
+
+<a name="changing-the-email"></a>
+### Changing a user's email
+
+A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
+
+```rust
+let user = users.update_email(&user, &form.email).await?; // also sets email_verified_at = NULL
+
+verification.send_link(&user).await?;
+```
+
+Links sent to the old address stop working, because each link holds a hash of the address it was sent to.
 
 <a name="requiring-a-verified-email"></a>
 ### Requiring a verified email
@@ -915,3 +946,24 @@ async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> 
 ```
 
 The request acts as the user for the guard that authenticates the user's type, without the session. To test logging in itself, post to your login route, then send the response's cookies with `with_cookies_from` on the next request.
+
+To test email verification, [fake mail](mail.md#testing), take the link from the queued `VerificationEmail`, and open it as the user:
+
+```rust
+use laravel::auth::VerificationEmail;
+use laravel::mail;
+
+let mail = mail::fake();
+
+app.post("/verify-email").acting_as(&user).await.assert_redirect();
+
+let emails = mail.queued::<VerificationEmail>();
+let link = emails[0].text().unwrap().split_whitespace().find(|word| word.starts_with("http://localhost/verify-email/")).unwrap();
+
+app.get(link.trim_start_matches("http://localhost"))
+    .acting_as(&user)
+    .await
+    .assert_redirect_to_route(dashboard::show, ());
+```
+
+To test a page for verified users, act as a user whose `email_verified_at` is already set.

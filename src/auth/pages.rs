@@ -111,7 +111,7 @@ impl Pages {
                 ));
             } else if let Some(name) = missing {
                 problems.push(format!(
-                    "`{}` is marked `{}` at {}, so its route needs a `{{{name}}}` parameter, as in `{example}`",
+                    "`{}` is marked `{}` at {}, so its route needs the `{{{name}}}` parameter, as in `{example}`",
                     page.handler.name,
                     kind.attribute(),
                     page.location,
@@ -122,11 +122,19 @@ impl Pages {
         problems
     }
 
-    /// The problems with marking the verification pages when the session guard's user type
-    /// doesn't derive `MustVerifyEmail`.
+    /// The problems with the verification pages, given whether the session guard's user type
+    /// derives `MustVerifyEmail`: a verification page without the derive, or the derive without a
+    /// page for its links to open.
     pub(crate) fn check_verification(&self, verifies_emails: bool) -> Vec<String> {
         if verifies_emails {
-            return Vec::new();
+            return match self.verify_email {
+                Some(_) => Vec::new(),
+                None => vec![
+                    "the session guard's user type derives `MustVerifyEmail`, so verification links need a page \
+                     to open: mark the handler of `/verify-email/{id}/{hash}` `#[auth::page(verify_email)]`"
+                        .to_owned(),
+                ],
+            };
         }
 
         [
@@ -254,7 +262,7 @@ mod tests {
 
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems[0].contains("`#[auth::page(login)]` at src/a.rs:1, but no route uses it"));
-        assert!(problems[1].contains("its route needs a `{token}` parameter"));
+        assert!(problems[1].contains("its route needs the `{token}` parameter"));
     }
 
     #[test]

@@ -21,8 +21,23 @@ use crate::view::{data, view};
 /// How long a verification link works.
 const LIFETIME: Duration = Duration::from_secs(60 * 60);
 
-/// The message a verification link for another user or an old email address gets.
-const INVALID: &str = "This verification link is invalid.";
+/// A verification link that was sent to another user, or to an address the logged-in user no
+/// longer has. [`EmailVerification::verify`] fails with it, with a `403`.
+///
+/// Render it to offer a new link, as for an [`InvalidSignature`](crate::url::InvalidSignature):
+///
+/// ```no_run
+/// use laravel::auth::InvalidVerificationLink;
+///
+/// laravel::Application::configure().with_exceptions(|exceptions, _| {
+///     exceptions.render(|_: &InvalidVerificationLink, _request, status| {
+///         Some((status, "This link isn't for your current email address. Please request a new one."))
+///     });
+/// });
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("This verification link is invalid.")]
+pub struct InvalidVerificationLink;
 
 /// A user who verifies their email address before using parts of the application.
 ///
@@ -152,7 +167,7 @@ pub struct EmailVerification<U: MustVerifyEmail> {
     request: Request,
     pages: Pages,
     /// The handler marked `#[auth::page(verify_email)]`, which links open.
-    verify_page: Option<HandlerId>,
+    verify_page: HandlerId,
 }
 
 impl<U: MustVerifyEmail> fmt::Debug for EmailVerification<U> {
@@ -178,7 +193,11 @@ impl<U: MustVerifyEmail, S: Send + Sync> FromRequestParts<S> for EmailVerificati
             provider: (definition.provider)(services).await?,
             request: Request::from_http(http::Request::from_parts(parts.clone(), Body::empty())),
             pages: registry.pages,
-            verify_page: registry.pages.verify_email.map(|page| page.handler),
+            verify_page: registry
+                .pages
+                .verify_email
+                .expect("the application starts only when a user type that verifies emails has a `verify_email` page")
+                .handler,
         })
     }
 }
@@ -210,18 +229,11 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     ///
     /// # Errors
     ///
-    /// Fails when no handler is marked `#[auth::page(verify_email)]`, when there's no `APP_KEY` to
-    /// sign the link with, or when the user's ID can't be serialized.
+    /// Fails when there's no `APP_KEY` to sign the link with, or when the user's ID can't be
+    /// serialized.
     pub fn url(&self, user: &U) -> Result<String> {
-        let page = self.verify_page.ok_or_else(|| {
-            crate::abort_with(
-                500,
-                "verification links need a page to open: mark the verification handler `#[auth::page(verify_email)]`",
-            )
-        })?;
-
         temporary_signed_route_to(
-            page,
+            self.verify_page,
             LIFETIME,
             [
                 ("id", super::id_string(&user.auth_id())?),
@@ -243,7 +255,8 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     /// A guest gets what [`Authenticate`](super::Authenticate) gives them, so they come back to the
     /// link once they log in. A link that was changed, never signed, or has expired fails with a
     /// `403` [`InvalidSignature`](crate::url::InvalidSignature). A link for another user, or for
-    /// an address the user no longer has, fails with a `403`. Fails when the provider fails.
+    /// an address the user no longer has, fails with a `403` [`InvalidVerificationLink`]. Fails
+    /// when the provider fails.
     pub async fn verify(&self) -> Result<U> {
         let Some(user) = self.auth.user().await? else {
             return Err(super::middleware::reject_guest(&self.request, self.pages)?);
@@ -259,7 +272,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
             bool::from(given.as_bytes().ct_eq(expected.as_bytes()))
         };
         if !(matches("id", &id) & matches("hash", &hash)) {
-            return Err(crate::abort_with(403, INVALID));
+            return Err(Error::new(403, InvalidVerificationLink));
         }
         if user.has_verified_email() {
             return Ok(user);

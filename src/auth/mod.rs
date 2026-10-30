@@ -71,7 +71,7 @@ pub use self::passwords::{Passwords, ResetPasswordEmail};
 pub use self::policy::{Ability, Access, Authorizable, Decision};
 #[doc(hidden)]
 pub use self::verification::__VerifiedUser;
-pub use self::verification::{EmailVerification, MustVerifyEmail, VerificationEmail};
+pub use self::verification::{EmailVerification, InvalidVerificationLink, MustVerifyEmail, VerificationEmail};
 use crate::container::Services;
 use crate::crypt::Encrypter;
 use crate::error::Result;
@@ -180,7 +180,8 @@ pub use laravel_omega_macros::policy;
 /// The application fails to start when two handlers are marked as the same page, when no route
 /// uses a marked handler, or when a page's route lacks a parameter its links fill. It also fails
 /// when a verification page is marked but the session guard's user type doesn't derive
-/// [`MustVerifyEmail`](trait@MustVerifyEmail).
+/// [`MustVerifyEmail`](trait@MustVerifyEmail), or the type derives it without a `verify_email`
+/// page.
 pub use laravel_omega_macros::auth_page as page;
 
 /// The session key of the page a guest tried to visit before logging in.
@@ -438,12 +439,17 @@ pub trait UserProvider: Send + Sync + 'static {
     /// # Errors
     ///
     /// Fails when the change can't be stored. Unless you implement it, it fails with a server
-    /// error that says to.
+    /// error that names the provider and says to.
     fn mark_email_as_verified(&self, user: &Self::User) -> impl Future<Output = Result<()>> + Send {
         let _ = user;
         std::future::ready(Err(crate::abort_with(
             500,
-            "verifying emails needs somewhere to store them: implement `UserProvider::mark_email_as_verified`",
+            format!(
+                "`{}` derives `MustVerifyEmail`, so its provider must store verifications: implement \
+                 `mark_email_as_verified` in `impl UserProvider for {}`",
+                type_name::<Self::User>(),
+                type_name::<Self>(),
+            ),
         )))
     }
 }

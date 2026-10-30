@@ -1161,19 +1161,19 @@ async fn reset_emails_go_to_the_user_with_a_link_that_expires_in_an_hour() {
 
 #[tokio::test]
 async fn reset_emails_need_a_reset_page() {
-    let users = Arc::new(Users::default());
-    users.add("taylor@example.com", None);
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_services(move |app| {
-            app.instance_as(users);
+        .with_services(|app| {
+            app.instance(Members);
         })
         .with_auth(|auth, _| {
-            auth.session::<Users>();
+            auth.session::<Members>();
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
-                route.post("/forgot-password", send_reset_link);
+                route.post("/forgot-password", async |passwords: Passwords<Member>| {
+                    passwords.send_reset_link("nobody@example.com").await
+                });
             });
         })
         .create();
@@ -1436,6 +1436,12 @@ struct Member {
 
 struct Members;
 
+impl From<&Member> for Address {
+    fn from(member: &Member) -> Self {
+        Self::new(format!("member-{}@example.com", member.id))
+    }
+}
+
 impl UserProvider for Members {
     type User = Member;
 
@@ -1495,7 +1501,7 @@ async fn users_whose_type_doesnt_verify_emails_pass_ensure_email_is_verified() {
 }
 
 #[test]
-fn verification_pages_need_a_user_type_that_verifies_emails() {
+fn verification_pages_and_the_derive_need_each_other() {
     let problems = |result: Result<Application, StartupError>| match result {
         Err(StartupError::Auth(problems)) => problems.join("\n"),
         Err(error) => panic!("expected invalid auth pages, got {error}"),
@@ -1548,7 +1554,24 @@ fn verification_pages_need_a_user_type_that_verifies_emails() {
     };
     assert!(
         users("/verify-email/{id}")
-            .contains("so its route needs a `{hash}` parameter, as in `/verify-email/{id}/{hash}`")
+            .contains("so its route needs the `{hash}` parameter, as in `/verify-email/{id}/{hash}`")
     );
     assert_eq!(users("/verify-email/{id}/{hash}"), "");
+
+    let without_pages = Arc::new(Users::default());
+    let without_pages = problems(
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_services(move |app| {
+                app.instance_as(without_pages);
+            })
+            .with_auth(|auth, _| {
+                auth.session::<Users>();
+            })
+            .try_create(),
+    );
+    assert!(
+        without_pages.contains("derives `MustVerifyEmail`, so verification links need a page to open"),
+        "{without_pages}"
+    );
 }
