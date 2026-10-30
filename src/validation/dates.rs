@@ -121,11 +121,11 @@ pub(super) fn formatted(format: &str, text: &str) -> Result<(), jiff::Error> {
 }
 
 pub(super) fn date(field: &Field<'_>) -> Option<Message> {
-    calendar(field.value).is_none().then(|| Message::new("date"))
+    calendar(field.value).is_none().then(|| Message::rule("date"))
 }
 
 pub(super) fn datetime(field: &Field<'_>) -> Option<Message> {
-    instant(field.value).is_none().then(|| Message::new("datetime"))
+    instant(field.value).is_none().then(|| Message::rule("datetime"))
 }
 
 pub(super) fn timezone(field: &Field<'_>) -> Option<Message> {
@@ -134,7 +134,7 @@ pub(super) fn timezone(field: &Field<'_>) -> Option<Message> {
         .and_then(Value::as_str)
         .and_then(|name| jiff::tz::TimeZone::get(name).ok())
         .is_none()
-        .then(|| Message::new("timezone"))
+        .then(|| Message::rule("timezone"))
 }
 
 pub(super) fn date_format(field: &Field<'_>, formats: &[String]) -> Option<Message> {
@@ -142,7 +142,7 @@ pub(super) fn date_format(field: &Field<'_>, formats: &[String]) -> Option<Messa
         .value
         .and_then(Value::as_str)
         .is_some_and(|text| formats.iter().any(|format| formatted(format, text).is_ok())))
-    .then(|| Message::new("date_format").with("format", formats.join(", ")))
+    .then(|| Message::rule("date_format").with("format", formats.join(", ")))
 }
 
 pub(super) fn compare(
@@ -152,11 +152,11 @@ pub(super) fn compare(
     expected: fn(Ordering) -> bool,
 ) -> Option<Message> {
     let Some(value) = Temporal::parse(field.value) else {
-        return Some(Message::new("date"));
+        return Some(Message::rule("date"));
     };
     let order = Temporal::parse(field.get(other)).and_then(|other| value.compare(other));
     (!order.is_some_and(expected)).then(|| {
         let label = field.other_label(other);
-        Message::new(rule).with("date", label.clone()).with("other", label)
+        Message::rule(rule).with("date", label.clone()).with("other", label)
     })
 }

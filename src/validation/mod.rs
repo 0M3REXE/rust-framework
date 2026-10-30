@@ -60,14 +60,15 @@ pub use numeric::Number;
 mod presence;
 mod rules;
 mod text;
-use messages::{Message as RuleMessage, Presentation};
+pub use messages::Message;
+use messages::Presentation;
 /// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a pattern
 /// yourself to pass to `Rule::from`, and naming its errors.
 pub use regex;
 pub use rules::Rule;
 
 mod rule_error;
-pub use rule_error::{Message, RuleError};
+pub use rule_error::RuleError;
 
 /// Declare rules on a named input struct. `String` fields enforce string
 /// input, and `Option` fields are nullable. The derive supports serde field
@@ -325,21 +326,16 @@ impl<'a> Field<'a> {
     /// }
     /// ```
     pub fn reject(&self, message: impl Into<Message>) -> RuleError {
-        let message = message.into();
-        let template = self
-            .message_key
-            .and_then(|key| self.presentation.messages.get(key))
-            .map_or(message.template.as_str(), String::as_str);
-        RuleError::invalid(messages::render(
-            template,
-            self.name,
-            self.presentation,
-            &message.replacements,
-        ))
+        let overridden = self.message_key.and_then(|key| self.presentation.messages.get(key));
+        RuleError::invalid(
+            message
+                .into()
+                .render(self.name, self.presentation, overridden.map(String::as_str)),
+        )
     }
 
-    fn message(&self, message: &RuleMessage) -> String {
-        message.render(self.name, self.presentation)
+    fn message(&self, message: &Message) -> String {
+        message.render(self.name, self.presentation, None)
     }
 
     /// Read another submitted field relative to the object declaring this rule.
@@ -843,7 +839,7 @@ impl Rules {
                             _ => add_error(
                                 &mut validation.errors,
                                 &path,
-                                shape_message(value).render(&path, &definition.item_presentation),
+                                shape_message(value).render(&path, &definition.item_presentation, None),
                             ),
                         }
                     }
@@ -963,13 +959,17 @@ impl Validation {
         }
     }
 
-    pub(crate) fn decoding_message(&self, path: &[String], message: &RuleMessage) -> String {
+    pub(crate) fn decoding_message(&self, path: &[String], message: &Message) -> String {
         let path = if path.is_empty() {
             "input".to_owned()
         } else {
             self.submitted_path(&path.join("."))
         };
-        message.render(&path, self.presentations.get(&path).unwrap_or(&Presentation::default()))
+        message.render(
+            &path,
+            self.presentations.get(&path).unwrap_or(&Presentation::default()),
+            None,
+        )
     }
 
     /// The decoded input, or the rule errors joined by decoding errors for fields without rule
@@ -1041,8 +1041,8 @@ fn list_entries(value: &Value) -> Option<Vec<(String, &Value)>> {
     }
 }
 
-fn shape_message(value: &Value) -> RuleMessage {
-    RuleMessage::new(if value.is_null() { "required" } else { "array" })
+fn shape_message(value: &Value) -> Message {
+    Message::rule(if value.is_null() { "required" } else { "array" })
 }
 
 async fn validate_rules(
@@ -1174,18 +1174,3 @@ where
 
 /// The input fields that hold passwords, which are never flashed or shown.
 pub(crate) const PASSWORD_FIELDS: [&str; 3] = ["password", "password_confirmation", "current_password"];
-
-/// The input to flash as old input: everything except the password fields
-/// and the application's [`dont_flash`](crate::exceptions::Exceptions::dont_flash) fields.
-pub(crate) fn old_input(input: &Map<String, Value>) -> Map<String, Value> {
-    let mut input = input.clone();
-    for name in PASSWORD_FIELDS {
-        input.remove(name);
-    }
-    if let Some(context) = crate::context::Context::current() {
-        for path in context.exceptions().dont_flash() {
-            crate::http::input::forget(&mut input, path);
-        }
-    }
-    input
-}

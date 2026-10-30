@@ -38,11 +38,11 @@ pub(super) fn filled_when_present(field: &Field<'_>) -> Option<Message> {
 
 pub(super) fn prohibits(field: &Field<'_>, others: &[String]) -> Option<Message> {
     (filled(Submitted::of(field)) && any_filled(field, others))
-        .then(|| Message::new("prohibits").with("other", labels(field, others)))
+        .then(|| Message::rule("prohibits").with("other", labels(field, others)))
 }
 
 pub(super) fn expect(field: &Field<'_>, rule: &'static str, valid: fn(Submitted<'_>) -> bool) -> Option<Message> {
-    (!valid(Submitted::of(field))).then(|| Message::new(rule))
+    (!valid(Submitted::of(field))).then(|| Message::rule(rule))
 }
 
 pub(super) fn required_if(field: &Field<'_>, other: &str, value: &Value) -> Option<Message> {
@@ -63,7 +63,7 @@ pub(super) fn if_equals(
 fn equals_failure(field: &Field<'_>, rule: &'static str, other: &str, value: &Value, valid: bool) -> Option<Message> {
     let actual = field.get(other).unwrap_or(&Value::Null);
     (condition_matches(actual, value) && !valid).then(|| {
-        Message::new(rule)
+        Message::rule(rule)
             .with("other", field.other_label(other))
             .with("value", display_value(actual))
     })
@@ -79,7 +79,7 @@ pub(super) fn unless_equals(
 ) -> Option<Message> {
     let actual = field.get(other).unwrap_or(&Value::Null);
     (!condition_matches(actual, value) && !valid(Submitted::of(field))).then(|| {
-        Message::new(rule)
+        Message::rule(rule)
             .with("other", field.other_label(other))
             .with(parameter, display_value(value))
     })
@@ -93,7 +93,7 @@ pub(super) fn when_other(
     valid: fn(Submitted<'_>) -> bool,
 ) -> Option<Message> {
     (active(Submitted::other(field, other)) && !valid(Submitted::of(field)))
-        .then(|| Message::new(rule).with("other", field.other_label(other)))
+        .then(|| Message::rule(rule).with("other", field.other_label(other)))
 }
 
 pub(super) fn with_others(
@@ -104,7 +104,7 @@ pub(super) fn with_others(
     valid: fn(Submitted<'_>) -> bool,
 ) -> Option<Message> {
     (active(field, others) && !valid(Submitted::of(field)))
-        .then(|| Message::new(rule).with("values", labels(field, others)))
+        .then(|| Message::rule(rule).with("values", labels(field, others)))
 }
 
 pub(super) fn any_filled(field: &Field<'_>, others: &[String]) -> bool {

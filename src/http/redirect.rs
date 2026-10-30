@@ -168,7 +168,16 @@ impl Redirect {
     /// Flash old form input, excluding password fields and the fields given to
     /// [`Exceptions::dont_flash`](crate::exceptions::Exceptions::dont_flash).
     pub fn with_input(self, input: &serde_json::Map<String, Value>) -> Self {
-        self.with("_old_input", crate::validation::old_input(input))
+        let mut input = input.clone();
+        for name in crate::validation::PASSWORD_FIELDS {
+            input.remove(name);
+        }
+        if let Some(context) = crate::context::Context::current() {
+            for path in context.exceptions().dont_flash() {
+                crate::http::input::forget(&mut input, path);
+            }
+        }
+        self.with("_old_input", input)
     }
 
     /// Respond with `301 Moved Permanently`.

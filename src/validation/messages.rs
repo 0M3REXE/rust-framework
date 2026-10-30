@@ -9,45 +9,87 @@ pub(super) struct Presentation {
     pub messages: IndexMap<String, String>,
 }
 
-/// A failure's identity and parameters, before choosing its wording.
+/// A validation message template and its placeholder replacements.
+///
+/// Pass a message to [`super::Field::reject`] to fill in field labels and apply
+/// a named rule's message override. Replacement values are never interpolated again.
+///
+/// ```
+/// use laravel::validation::Message;
+/// let message = Message::new("The :attribute must contain :prefix.")
+///     .with("prefix", "+44");
+/// ```
 #[derive(Clone, Debug)]
 pub struct Message {
-    rule: &'static str,
-    parameters: Vec<(&'static str, String)>,
+    template: Template,
+    replacements: Vec<(&'static str, String)>,
+}
+
+/// A literal template, or a built-in rule whose template is chosen when rendering.
+#[derive(Clone, Debug)]
+enum Template {
+    Text(String),
+    Rule(&'static str),
 }
 
 impl Message {
-    pub(crate) const fn new(rule: &'static str) -> Self {
+    /// Set the default message template.
+    pub fn new(template: impl Into<String>) -> Self {
+        Self::from_template(Template::Text(template.into()))
+    }
+
+    /// A built-in rule's message, worded by the application's override or the rule's default.
+    pub(crate) const fn rule(rule: &'static str) -> Self {
+        Self::from_template(Template::Rule(rule))
+    }
+
+    const fn from_template(template: Template) -> Self {
         Self {
-            rule,
-            parameters: Vec::new(),
+            template,
+            replacements: Vec::new(),
         }
     }
 
-    pub(crate) fn with(mut self, name: &'static str, value: impl Into<String>) -> Self {
-        self.parameters.push((name, value.into()));
+    /// Supply a placeholder without its leading colon. The first value wins for repeated names.
+    ///
+    /// Field placeholders `attribute`, `Attribute`, `ATTRIBUTE`, `index`, and `position`
+    /// are reserved and cannot be overridden.
+    #[must_use]
+    pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.replacements.push((name, value.into()));
         self
     }
 
     pub(crate) fn default_message(&self, path: &str) -> String {
-        self.render(path, &Presentation::default())
+        self.render(path, &Presentation::default(), None)
     }
 
-    pub(super) fn render(&self, path: &str, presentation: &Presentation) -> String {
-        let template = presentation
-            .messages
-            .get(self.rule)
-            .map_or_else(|| default(self.rule), String::as_str);
-        render(template, path, presentation, &self.parameters)
+    /// Render the message for the field at `path`. An `overridden` template wins over the message's own.
+    pub(super) fn render(&self, path: &str, presentation: &Presentation, overridden: Option<&str>) -> String {
+        let template = overridden.unwrap_or_else(|| match &self.template {
+            Template::Text(text) => text,
+            Template::Rule(rule) => presentation
+                .messages
+                .get(*rule)
+                .map_or_else(|| default(rule), String::as_str),
+        });
+        render(template, path, presentation, &self.replacements)
     }
 }
 
-pub(super) fn render(
-    template: &str,
-    path: &str,
-    presentation: &Presentation,
-    replacements: &[(&str, String)],
-) -> String {
+impl From<&str> for Message {
+    fn from(template: &str) -> Self {
+        Self::new(template)
+    }
+}
+
+impl From<String> for Message {
+    fn from(template: String) -> Self {
+        Self::new(template)
+    }
+}
+
+fn render(template: &str, path: &str, presentation: &Presentation, replacements: &[(&str, String)]) -> String {
     let attribute = presentation.label.clone().unwrap_or_else(|| display_name(path));
     let index = path.split('.').find_map(|part| part.parse::<usize>().ok());
     let mut parameters = Vec::new();
