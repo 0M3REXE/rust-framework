@@ -1462,28 +1462,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn merges_query_input() {
-        assert_eq!(json_request().await.string("page"), Some("2"));
-    }
+    async fn input_merges_the_query_and_reads_values_as_types() {
+        let request = json_request().await;
 
-    #[tokio::test]
-    async fn parses_integers_from_strings() {
-        assert_eq!(json_request().await.integer("age"), Some(40));
-    }
-
-    #[tokio::test]
-    async fn reads_booleans() {
-        assert!(json_request().await.boolean("admin"));
-    }
-
-    #[tokio::test]
-    async fn missing_booleans_are_false() {
-        assert!(!json_request().await.boolean("missing"));
-    }
-
-    #[tokio::test]
-    async fn query_ignores_body_input() {
-        assert_eq!(json_request().await.query("name"), None);
+        assert_eq!(request.string("page"), Some("2"));
+        assert_eq!(request.integer("age"), Some(40));
+        assert!(request.boolean("admin"));
+        assert!(!request.boolean("missing"));
+        assert_eq!(request.query("name"), None);
     }
 
     #[tokio::test]
