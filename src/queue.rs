@@ -343,10 +343,13 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, format!("queue connection `{name}` isn't defined")))
     }
 
-    pub(crate) fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
-        let connection = self.connection(connection)?;
+    /// Where a job goes: the chosen connection or the default one, and the chosen queue or the
+    /// connection's.
+    pub(crate) fn route(&self, connection: Option<&str>, queue: Option<&str>) -> Result<(String, String)> {
+        let connection = connection.unwrap_or(&self.default);
+        let queue = queue.unwrap_or(self.connection(connection)?.queue());
 
-        Ok(own.unwrap_or_else(|| connection.queue()).to_owned())
+        Ok((connection.to_owned(), queue.to_owned()))
     }
 
     fn messaging_system(&self, connection: &str) -> Option<&str> {

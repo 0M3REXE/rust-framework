@@ -63,13 +63,10 @@ struct Work {
 impl Work {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<()> {
         let mut stop = trap_stop(&self)?;
-        let connection = self
-            .connection
-            .clone()
-            .unwrap_or_else(|| manager.default_connection().to_owned());
+        let (connection, queue) = manager.route(self.connection.as_deref(), None)?;
         let worker = Arc::new(Worker::new(&manager, &connection).await?);
         let queues = if self.queue.is_empty() {
-            vec![manager.default_queue(None, &connection)?]
+            vec![queue]
         } else {
             self.queue.clone()
         };
@@ -244,13 +241,7 @@ struct Clear {
 #[crate::console::command]
 impl Clear {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<()> {
-        let connection = self
-            .connection
-            .unwrap_or_else(|| manager.default_connection().to_owned());
-        let queue = match self.queue {
-            Some(queue) => queue,
-            None => manager.default_queue(None, &connection)?,
-        };
+        let (connection, queue) = manager.route(self.connection.as_deref(), self.queue.as_deref())?;
         let deleted = manager.driver(&connection).await?.clear(&queue).await?;
 
         match deleted {
