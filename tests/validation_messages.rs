@@ -4,15 +4,14 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{
-    Field, Message, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
-};
+use laravel::validation::{Field, Message, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Input {
     #[serde(alias = "email")]
     #[validate(
@@ -53,12 +52,6 @@ struct Input {
     contact: Option<String>,
 }
 
-impl ValidatesRequest for Input {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Child {
     #[serde(alias = "nickname")]
@@ -80,6 +73,7 @@ struct Child {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Parent {
     #[serde(alias = "members")]
     #[validate]
@@ -87,12 +81,6 @@ struct Parent {
     #[serde(alias = "home")]
     #[validate]
     child: Option<Child>,
-}
-
-impl ValidatesRequest for Parent {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {
@@ -233,6 +221,7 @@ async fn customized_errors_are_flashed_without_changing_keys_or_old_input() {
 #[tokio::test]
 async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
     #[derive(Debug, Deserialize, Validate)]
+    #[validate(public)]
     #[expect(dead_code, reason = "only validation is exercised")]
     struct Decode {
         #[validate(label = "account number", messages(required = "Supply your :attribute."))]
@@ -245,11 +234,6 @@ async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
         scores: Vec<u32>,
     }
 
-    impl laravel::validation::ValidatesRequest for Decode {
-        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-            Ok(true)
-        }
-    }
     let mut request = Request::from_http(
         http::Request::post("/")
             .header("content-type", "application/json")
@@ -436,6 +420,7 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         Yes,
     }
     #[derive(Debug, Deserialize, Validate)]
+    #[validate(public)]
     #[expect(dead_code, reason = "only validation is exercised")]
     struct Decode {
         #[validate(messages(character = "One character, please."))]
@@ -450,12 +435,6 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         nonzero: std::num::NonZeroU32,
         #[validate(messages(required = "Pick something."))]
         enabled: bool,
-    }
-
-    impl laravel::validation::ValidatesRequest for Decode {
-        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-            Ok(true)
-        }
     }
     let mut request = Request::from_http(
         http::Request::post("/")

@@ -7,18 +7,11 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::support::Invalid;
-
-async fn errors(rules: &Rules, input: &Value) -> Value {
-    match rules.validate(input.as_object().unwrap()).await {
-        Ok(()) => json!({}),
-        Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
-    }
-}
+use crate::validation::errors;
 
 #[tokio::test]
 async fn membership_matches_classic_with_explicit_strict_contains_differences() {
@@ -40,6 +33,7 @@ async fn membership_matches_classic_with_explicit_strict_contains_differences() 
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Roles {
     #[serde(alias = "permissions")]
     #[validate(
@@ -55,24 +49,13 @@ struct Roles {
     roles: Vec<String>,
 }
 
-impl ValidatesRequest for Roles {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Codes {
     #[validate(contains(1), doesnt_contain(2))]
     codes: Vec<u32>,
     #[validate(contains(1), doesnt_contain(2))]
     options: Option<BTreeMap<String, u32>>,
-}
-
-impl ValidatesRequest for Codes {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -92,30 +75,21 @@ struct Group {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
 }
 
-impl ValidatesRequest for Groups {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Mixed {
     #[validate(contains("editor", 1, -2, true, Value::Null, json!({"id": 7})), doesnt_contain(1.0))]
     values: Vec<Value>,
 }
 
-impl ValidatesRequest for Mixed {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Buckets {
     #[validate(each(
         min_items = 1,
@@ -126,12 +100,6 @@ struct Buckets {
         messages(contains = "Bucket :position needs an editor.")
     ))]
     buckets: Vec<Vec<String>>,
-}
-
-impl ValidatesRequest for Buckets {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

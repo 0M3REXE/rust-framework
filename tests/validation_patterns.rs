@@ -5,24 +5,17 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ulid::Ulid;
 use uuid::Uuid;
 
-use crate::support::Invalid;
+use crate::validation::errors;
 
 const V4: &str = "550e8400-e29b-41d4-a716-446655440000";
 const V7: &str = "01890f47-6a80-7cc0-8000-000000000000";
 const ULID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
-
-async fn errors(rules: &Rules, input: &Value) -> Value {
-    match rules.validate(input.as_object().unwrap()).await {
-        Ok(()) => json!({}),
-        Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
-    }
-}
 
 #[tokio::test]
 async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differences() {
@@ -50,6 +43,7 @@ async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differenc
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Endpoint {
     #[serde(alias = "account")]
     #[validate(required, uuid = 7, label = "account ID")]
@@ -68,13 +62,8 @@ struct Endpoint {
     ids: Vec<Option<Uuid>>,
 }
 
-impl ValidatesRequest for Endpoint {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct PatternInput {
     #[serde(alias = "product_code")]
     #[validate(bail, required, regex = r"\A[A-Z]{3}-[0-9]{4}\z", label = "product code")]
@@ -94,24 +83,13 @@ struct PatternInput {
     tags: Vec<Option<String>>,
 }
 
-impl ValidatesRequest for PatternInput {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Batch {
     #[validate]
     endpoints: Vec<Endpoint>,
     #[validate]
     products: Vec<PatternInput>,
-}
-
-impl ValidatesRequest for Batch {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -124,16 +102,11 @@ struct DecodedItem {
 }
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct DecodedBatch {
     #[serde(alias = "entries")]
     #[validate]
     items: Vec<DecodedItem>,
-}
-
-impl ValidatesRequest for DecodedBatch {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

@@ -322,13 +322,18 @@ async fn nested_transactions_are_savepoints_and_concurrent_ones_fail_without_han
         assert_eq!(ids, [1, 3]);
 
         // A second `join!` branch would nest inside the first branch's savepoint. It fails with an error
-        // that names the fix, and the first branch and the transaction carry on...
+        // that names the fix, and the first branch and the transaction carry on. Each branch yields inside its
+        // savepoint, because under load SQLite can answer every statement before the branch would wait, so the
+        // first branch would finish before the second one starts...
+        let nested = || {
+            db::transaction(async |_| {
+                tokio::task::yield_now().await;
+                count("sources").await.map(drop)
+            })
+        };
         let errors = Mutex::new(Vec::new());
         let concurrent = db::transaction(async |_| {
-            let (first, second) = tokio::join!(
-                db::transaction(async |_| count("sources").await.map(drop)),
-                db::transaction(async |_| count("sources").await.map(drop)),
-            );
+            let (first, second) = tokio::join!(nested(), nested());
             let failures = [first, second].into_iter().filter_map(Result::err);
             errors.lock().unwrap().extend(failures.map(|error| error.to_string()));
             Ok(())
@@ -645,7 +650,9 @@ async fn after_commit_work_runs_exactly_when_a_canceled_transaction_committed() 
                 .await
             }));
             let mut transaction = transaction;
-            for _ in 0..id {
+            // The last transaction runs to the end, so one commits however slowly the database answers...
+            let polls = if id == 299 { i64::MAX } else { id };
+            for _ in 0..polls {
                 if futures_util::poll!(transaction.as_mut()).is_ready() {
                     break;
                 }
@@ -670,7 +677,6 @@ async fn after_commit_work_runs_exactly_when_a_canceled_transaction_committed() 
         }
         let mut ran = ran.lock().unwrap().clone();
         ran.sort_unstable();
-        assert!(!committed.is_empty(), "some transactions commit");
         assert_eq!(
             ran, committed,
             "after-commit work runs for exactly the committed transactions"

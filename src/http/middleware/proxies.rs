@@ -173,18 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_peers_lose_their_forwarded_headers() {
+    fn untrusted_peers_lose_their_forwarded_headers_and_dont_report_the_client() {
         let mut untrusted = request("198.51.100.1");
         TrustProxies::at(["10.0.0.0/8"]).apply(&mut untrusted);
 
         assert!(untrusted.headers().get("x-forwarded-proto").is_none());
-    }
-
-    #[test]
-    fn untrusted_peers_dont_report_the_client() {
-        let mut untrusted = request("198.51.100.1");
-        TrustProxies::at(["10.0.0.0/8"]).apply(&mut untrusted);
-
         assert!(untrusted.extensions().get::<TrustedClient>().is_none());
     }
 

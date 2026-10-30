@@ -7,18 +7,11 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::support::Invalid;
-
-async fn errors(rules: &Rules, input: &Value) -> Value {
-    match rules.validate(input.as_object().unwrap()).await {
-        Ok(()) => json!({}),
-        Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
-    }
-}
+use crate::validation::errors;
 
 #[tokio::test]
 async fn collection_shapes_match_classic_error_maps_and_unexpected_key_messages() {
@@ -48,6 +41,7 @@ async fn collection_shapes_match_classic_error_maps_and_unexpected_key_messages(
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Preferences {
     #[serde(alias = "settings")]
     #[validate(
@@ -59,13 +53,8 @@ struct Preferences {
     preferences: BTreeMap<String, Value>,
 }
 
-impl ValidatesRequest for Preferences {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Tags {
     #[serde(alias = "labels")]
     #[validate(
@@ -82,22 +71,11 @@ struct Tags {
     sparse: Vec<String>,
 }
 
-impl ValidatesRequest for Tags {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct LiteralKeys {
     #[validate(allowed_keys("a.b", "*", ""), required_keys("a.b", "*"))]
     values: BTreeMap<String, Value>,
-}
-
-impl ValidatesRequest for LiteralKeys {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -116,27 +94,17 @@ struct Group {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
 }
 
-impl ValidatesRequest for Groups {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Buckets {
     #[validate(each(list, label = "bucket", messages(list = "Bucket :position must be a list.")))]
     buckets: Vec<Vec<Option<String>>>,
-}
-
-impl ValidatesRequest for Buckets {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -146,15 +114,10 @@ struct User {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct UserInput {
     #[validate(allowed_keys("name"), required_keys("name"), nested)]
     user: User,
-}
-
-impl ValidatesRequest for UserInput {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

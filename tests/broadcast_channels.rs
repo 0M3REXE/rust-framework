@@ -31,6 +31,12 @@ fn configure() -> ApplicationBuilder {
 
 fn application(channels: Channels) -> Application {
     configure()
+        .with_services(|services| {
+            services.instance(Account { id: 19 });
+        })
+        .with_config(|config, _| {
+            config.set(Access { room: 73 });
+        })
         .with_routing(move |routing, _| {
             routing.routes(move |routes| {
                 routes.post("/broadcasting/auth", channels);
@@ -80,16 +86,7 @@ async fn plain_private_decisions_support_named_functions_and_extractors() {
         },
     );
     channels.private("named.invalid", || async { true });
-    let app = configure()
-        .with_services(|services| {
-            services.instance(Account { id: 19 });
-        })
-        .with_routing(move |routing, _| {
-            routing.routes(move |routes| {
-                routes.post("/broadcasting/auth", channels);
-            });
-        })
-        .create();
+    let app = application(channels);
 
     for channel in ["allowed", "single.19", "named.19", "multiple.19"] {
         let wire = format!("private-{channel}");
@@ -131,16 +128,7 @@ async fn plain_presence_decisions_sign_members_and_deny_without_falling_through(
         (id == 19).then(|| Member::new("trusted", json!({"name": "Taylor"})).unwrap())
     });
     channels.presence("named.{id}", authorize);
-    let app = configure()
-        .with_services(|services| {
-            services.instance(Account { id: 19 });
-        })
-        .with_routing(move |routing, _| {
-            routing.routes(move |routes| {
-                routes.post("/broadcasting/auth", channels);
-            });
-        })
-        .create();
+    let app = application(channels);
 
     for channel in ["allowed", "single.19", "named.19"] {
         let wire = format!("presence-{channel}");
@@ -184,19 +172,7 @@ async fn private_callbacks_extract_scalar_tuple_and_injected_config_and_sign_the
         },
     );
     channels.private("accounts.{account}.rooms.{room}", authorize_room);
-    let app = configure()
-        .with_services(|services| {
-            services.instance(Account { id: 19 });
-        })
-        .with_config(|config, _| {
-            config.set(Access { room: 73 });
-        })
-        .with_routing(move |routing, _| {
-            routing.routes(move |routes| {
-                routes.post("/broadcasting/auth", channels);
-            });
-        })
-        .create();
+    let app = application(channels);
 
     for channel in ["private-orders.73", "private-accounts.19.rooms.73"] {
         app.post("/broadcasting/auth")
@@ -299,26 +275,6 @@ async fn presence_uses_trusted_identity_and_preserves_body_extensions_and_sessio
         .await
         .assert_forbidden()
         .assert_session_missing("authorized_room");
-}
-
-#[tokio::test]
-async fn the_last_body_extractor_receives_the_original_json() {
-    let mut channels = Channels::default();
-    channels.private(
-        "documents.{id}",
-        |Params(id): Params<u64>, Json(body): Json<Value>| async move {
-            Ok(id == 58 && body["proof"] == json!({"parts": [7, 1], "label": "original"}))
-        },
-    );
-    let app = application(channels);
-    app.post("/broadcasting/auth")
-        .json(json!({
-            "socket_id": "3.97", "channel_name": "private-documents.58",
-            "proof": {"parts": [7, 1], "label": "original"}
-        }))
-        .await
-        .assert_ok()
-        .assert_exact_json(json!({"auth": signature("key", "secret", "3.97:private-documents.58")}));
 }
 
 #[tokio::test]

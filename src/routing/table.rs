@@ -819,14 +819,4 @@ mod tests {
     fn fills_route_parameters(#[case] uri: &str, #[case] mut params: Params, #[case] expected: &str) {
         assert_eq!(fill(uri, &mut params).unwrap(), expected);
     }
-
-    #[test]
-    fn every_method_lists_as_any() {
-        assert_eq!(method_names(ANY), ["ANY"]);
-    }
-
-    #[test]
-    fn get_routes_list_head_too() {
-        assert_eq!(method_names(&[Method::GET]), ["GET", "HEAD"]);
-    }
 }

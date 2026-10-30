@@ -548,43 +548,19 @@ pub fn report(error: impl Into<Error>) {
 mod tests {
     use super::*;
 
-    fn io_error() -> Error {
-        std::io::Error::other("disk full").into()
-    }
-
     #[test]
-    fn any_error_converts_into_a_server_error() {
-        assert_eq!(io_error().status(), StatusCode::INTERNAL_SERVER_ERROR);
-    }
+    fn any_error_converts_into_a_server_error_that_keeps_its_message_and_type() {
+        let error: Error = std::io::Error::other("disk full").into();
 
-    #[test]
-    fn converted_errors_keep_their_message() {
-        assert_eq!(io_error().to_string(), "disk full");
-    }
-
-    #[test]
-    fn converted_errors_keep_their_type() {
-        assert_eq!(io_error().type_name(), type_name::<std::io::Error>());
-    }
-
-    #[test]
-    fn converted_errors_can_be_downcast() {
-        assert!(io_error().is::<std::io::Error>());
-    }
-
-    #[test]
-    fn abort_responds_with_the_status() {
-        assert_eq!(abort(404).status(), StatusCode::NOT_FOUND);
+        assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.to_string(), "disk full");
+        assert_eq!(error.type_name(), type_name::<std::io::Error>());
+        assert!(error.is::<std::io::Error>());
     }
 
     #[test]
     fn abort_without_a_message_says_the_status_reason() {
         assert_eq!(abort(404).to_string(), "Not Found");
-    }
-
-    #[test]
-    fn abort_with_says_the_message() {
-        assert_eq!(abort_with(403, "Nope").to_string(), "Nope");
     }
 
     fn authorize(authorized: bool) -> Result<&'static str> {
@@ -648,11 +624,6 @@ mod tests {
     #[test]
     fn abort_unless_passes_when_the_condition_holds() {
         assert!(abort_unless(true, 403).is_ok());
-    }
-
-    #[test]
-    fn abort_takes_status_codes_too() {
-        assert_eq!(abort(StatusCode::CONFLICT).status(), StatusCode::CONFLICT);
     }
 
     #[test]

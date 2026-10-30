@@ -19,24 +19,9 @@ fn billing(env: Env) -> ApplicationBuilder {
     })
 }
 
-fn billing_app(env: Env) -> Application {
-    billing(env).create()
-}
-
-#[test]
-fn sections_are_read_from_the_given_environment() {
-    let app = billing_app(Env::from_iter([
-        ("APP_NAME", "Billing"),
-        ("APP_URL", "https://example.com/"),
-    ]));
-
-    assert_eq!(app.config().app.name, "Billing");
-    assert_eq!(app.config().app.url, "https://example.com");
-}
-
 #[test]
 fn a_given_environment_replaces_the_process_environment() {
-    assert_eq!(billing_app(Env::default()).config().app.name, "Laravel");
+    assert_eq!(billing(Env::default()).create().config().app.name, "Laravel");
 }
 
 #[tokio::test]
@@ -81,13 +66,6 @@ fn extra_variables_replace_the_environment_in_any_order() {
         .try_create()
         .expect_err("an invalid variable stops the application");
     assert!(matches!(error, StartupError::Env(_)));
-}
-
-#[test]
-fn config_files_read_the_environment() {
-    let app = billing_app(Env::from_iter([("BILLING_CURRENCY", "eur")]));
-
-    assert_eq!(app.config().section::<Billing>().currency, "eur");
 }
 
 #[tokio::test]

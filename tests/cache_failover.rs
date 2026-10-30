@@ -6,7 +6,7 @@ use laravel::Application;
 use laravel::cache::{self, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
-use laravel::foundation::{ApplicationBuilder, StartupError};
+use laravel::foundation::StartupError;
 
 use crate::logging::Lines;
 
@@ -85,12 +85,6 @@ impl Store for FlakyStore {
 }
 
 fn app() -> (Application, FlakyStore, FlakyStore) {
-    let (app, primary, backup) = configure();
-
-    (app.create(), primary, backup)
-}
-
-fn configure() -> (ApplicationBuilder, FlakyStore, FlakyStore) {
     let (primary, backup) = (FlakyStore::default(), FlakyStore::default());
     let app = Application::configure()
         .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
@@ -114,7 +108,8 @@ fn configure() -> (ApplicationBuilder, FlakyStore, FlakyStore) {
                         async move { Ok(backup) }
                     });
             }
-        });
+        })
+        .create();
 
     (app, primary, backup)
 }

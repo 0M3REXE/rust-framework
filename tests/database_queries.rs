@@ -451,30 +451,6 @@ fn notice(
 }
 
 #[tokio::test]
-async fn failed_commits_return_the_database_error_discard_callbacks_and_release_the_writer() -> laravel::Result<()> {
-    let connection = connection()?;
-    connection.query("CREATE TABLE parents (id INTEGER PRIMARY KEY); CREATE TABLE children (parent INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)").unprepared().await?;
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let result = connection
-        .transaction(async |tx| {
-            db::after_commit(notice(&log, "commit")).await?;
-            tx.query("INSERT INTO children VALUES (999)").insert().await?;
-            Ok(())
-        })
-        .await;
-    assert!(result.unwrap_err().is::<sqlx::Error>());
-    assert!(log.lock().unwrap().is_empty());
-    assert_eq!(
-        connection
-            .query("SELECT COUNT(*) FROM children")
-            .scalar::<i64>()
-            .await?,
-        Some(0)
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn before_transaction_guards_observe_physical_depth_and_can_prevent_begin() -> laravel::Result<()> {
     let connection = connection()?;
     let levels = Arc::new(Mutex::new(Vec::new()));

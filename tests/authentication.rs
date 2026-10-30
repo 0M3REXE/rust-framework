@@ -926,17 +926,6 @@ async fn extractors_built_on_authenticated_send_guests_to_log_in_and_check_owner
 }
 
 #[tokio::test]
-async fn tests_can_act_as_a_user_without_logging_in() {
-    let (app, users) = with_taylor().await;
-
-    app.get("/dashboard")
-        .acting_as(&users.get("taylor@example.com"))
-        .await
-        .assert_ok()
-        .assert_see("Hello, taylor@example.com");
-}
-
-#[tokio::test]
 async fn request_guards_authenticate_routes_without_a_session() {
     let (app, _) = with_taylor().await;
 

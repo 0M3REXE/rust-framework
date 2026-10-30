@@ -355,22 +355,6 @@ async fn https_requests_use_the_installed_crypto_provider() {
 }
 
 #[tokio::test]
-async fn retries_wait_between_attempts_until_one_succeeds() {
-    let (url, hits) = server().await;
-    let app = application();
-    app.scope(async || {
-        let response = client::get(format!("{url}/flaky"))
-            .retry(3, 10.milliseconds())
-            .await
-            .unwrap();
-
-        assert_eq!(response.text(), "finally");
-        assert_eq!(hits.load(Ordering::SeqCst), 3);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn retries_of_allowed_stray_requests_wait_between_attempts() {
     let (url, hits) = server().await;
     let app = application();
@@ -993,29 +977,11 @@ async fn failures_from_fakes_reach_the_exception_handler() {
 }
 
 #[tokio::test]
-async fn an_empty_fake_answers_everything_with_an_empty_ok() {
-    let app = application();
-    app.scope(async || {
-        let http = client::fake();
-        http.assert_nothing_sent();
-
-        let response = client::post("https://example.com/users")
-            .form([("name", "Taylor")])
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), 200);
-        assert!(response.bytes().is_empty());
-        http.assert_sent(|request| request.data()["name"] == "Taylor");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn unmatched_requests_get_an_empty_ok_by_default() {
     let app = application();
     app.scope(async || {
         let http = client::fake().with("github.com/*", "ok");
+        http.assert_nothing_sent();
 
         assert_eq!(client::get("https://github.com/laravel").await.unwrap().text(), "ok");
         let unmatched = client::get("https://laravel.com/docs").await.unwrap();

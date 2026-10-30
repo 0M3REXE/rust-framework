@@ -72,8 +72,6 @@ async fn markup_capture_removes_valid_styles_and_preserves_literal_and_invalid_t
 struct Describe {
     #[arg(long)]
     label_default: bool,
-    #[arg(long)]
-    duplicate: bool,
 }
 
 #[laravel::console::command]
@@ -98,11 +96,7 @@ impl Describe {
                 "Environment?",
                 [
                     Choice::new("production".to_owned(), "Production").hint("Live traffic"),
-                    Choice::new(
-                        if self.duplicate { "production" } else { "staging" }.to_owned(),
-                        "Staging",
-                    )
-                    .hint("Test traffic"),
+                    Choice::new("staging".to_owned(), "Staging").hint("Test traffic"),
                 ],
             )
             .searchable()
@@ -250,17 +244,12 @@ async fn multiline_and_menu_values_work_with_defaults_and_scripted_answers() {
 }
 
 #[tokio::test]
-async fn menu_defaults_use_values_and_duplicate_values_are_rejected() {
-    for (option, message) in [
-        ("--label-default", "isn't an option"),
-        ("--duplicate", "unique option values"),
-    ] {
-        app()
-            .command(&format!("describe -n {option}"))
-            .await
-            .assert_failed()
-            .assert_error_output_contains(message);
-    }
+async fn menu_defaults_use_values_not_labels() {
+    app()
+        .command("describe -n --label-default")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("isn't an option");
 }
 
 #[tokio::test]

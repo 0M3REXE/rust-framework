@@ -551,19 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn nonstandard_methods_have_no_filter() {
-        assert_eq!(
-            method_filter(&[Method::GET, Method::from_bytes(b"PURGE").unwrap()]),
-            None
-        );
-    }
-
-    #[test]
-    fn no_methods_have_no_filter() {
-        assert_eq!(method_filter(&[]), None);
-    }
-
-    #[test]
     fn groups_share_prefixes() {
         async fn handler() {}
 

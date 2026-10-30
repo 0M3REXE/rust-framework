@@ -349,36 +349,25 @@ async fn started_processes_stream_chunks_without_waiting_for_line_endings() {
 }
 
 #[tokio::test]
-async fn started_processes_can_be_signalled() {
+async fn started_processes_can_be_signalled_with_valid_signal_numbers() {
     let root = TempDir::new("process-signals");
     let app = app(&root);
 
     app.scope(async || {
-        let process = Process::new(["sleep", "5"]).start().unwrap();
-        process.signal(Signal::Terminate).unwrap();
-        let result = tokio::time::timeout(Duration::from_secs(3), process.wait())
+        let terminated = Process::new(["sleep", "5"]).start().unwrap();
+        terminated.signal(Signal::Terminate).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), terminated.wait())
             .await
             .unwrap()
             .unwrap();
-
         assert_eq!(result.exit_code(), None);
         assert!(result.failed());
-    })
-    .await;
-}
 
-#[tokio::test]
-async fn only_valid_signal_numbers_are_sent() {
-    let root = TempDir::new("process-signal-numbers");
-    let app = app(&root);
-
-    app.scope(async || {
-        let process = Process::new(["sleep", "5"]).start().unwrap();
-        let error = process.signal(Signal::Unix(9999)).unwrap_err();
+        let killed = Process::new(["sleep", "5"]).start().unwrap();
+        let error = killed.signal(Signal::Unix(9999)).unwrap_err();
         assert!(error.to_string().contains("can't send signal 9999"), "{error}");
-
-        process.signal(Signal::Unix(9)).unwrap();
-        let result = tokio::time::timeout(Duration::from_secs(3), process.wait())
+        killed.signal(Signal::Unix(9)).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), killed.wait())
             .await
             .unwrap()
             .unwrap();
