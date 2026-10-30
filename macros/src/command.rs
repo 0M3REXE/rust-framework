@@ -3,11 +3,26 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, FnArg, ImplItem, ImplItemFn, ItemFn, ItemImpl, LitStr, Meta, Pat, ReturnType, Token, Type};
+use syn::{Attribute, FnArg, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, LitStr, Meta, Pat, ReturnType, Token, Type};
 
 use crate::syntax::{self, is_dependency, is_mut_reference_to, is_reference_to};
 
-pub(crate) fn expand(implementation: ItemImpl) -> syn::Result<TokenStream> {
+pub(crate) fn expand(options: Options, item: Item) -> syn::Result<TokenStream> {
+    match item {
+        Item::Fn(function) => expand_function(options, function),
+        Item::Impl(implementation) if options.is_empty() => expand_impl(implementation),
+        Item::Impl(implementation) => Err(syn::Error::new_spanned(
+            implementation.impl_token,
+            "`command` on an impl takes no arguments: name the command with clap's `#[command(name = ..)]` on its struct",
+        )),
+        item => Err(syn::Error::new_spanned(
+            item,
+            "`command` goes on an async function, or on the impl of a command struct",
+        )),
+    }
+}
+
+fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some()
         || !implementation.generics.params.is_empty()
         || implementation.generics.where_clause.is_some()
@@ -112,7 +127,7 @@ impl Parse for Options {
 }
 
 impl Options {
-    pub(crate) fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.name.is_none() && self.rest.is_empty()
     }
 
@@ -132,7 +147,7 @@ enum Parameter<'a> {
     Argument(&'a syn::Ident),
 }
 
-pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenStream> {
+fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     syntax::require_async(
         signature,
@@ -356,7 +371,7 @@ mod tests {
                 "at most one",
             ),
         ] {
-            let error = expand(syn::parse_str(input).unwrap()).unwrap_err();
+            let error = expand_impl(syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
     }

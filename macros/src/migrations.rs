@@ -6,7 +6,7 @@ use syn::{FnArg, Ident, Item, ItemFn, LitStr, Type};
 
 /// Include each `.rs` file in the directory as a module, and wrap its `migrate` in a step whose
 /// kind follows the function's parameter.
-pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
+pub(crate) fn expand(literal: LitStr) -> syn::Result<TokenStream> {
     let error = |message: String| syn::Error::new(literal.span(), message);
     let manifest = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| error("`CARGO_MANIFEST_DIR` isn't set".into()))?;
     let files = files(&Path::new(&manifest).join(literal.value())).map_err(error)?;
