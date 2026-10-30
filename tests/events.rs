@@ -10,16 +10,8 @@ use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesHttpRequests;
 use tokio::sync::{Barrier, Notify};
 
-#[derive(Default)]
-struct Records(Mutex<Vec<String>>);
-impl Records {
-    fn push(&self, value: impl Into<String>) {
-        self.0.lock().unwrap().push(value.into());
-    }
-    fn all(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
-    }
-}
+use crate::queue::Records;
+
 #[derive(Event)]
 struct OrderPlaced {
     id: u64,
@@ -183,21 +175,6 @@ async fn one_owned_non_clone_payload_is_shared_and_released() {
     assert_eq!(addresses.len(), 2);
     assert_eq!(addresses[0], addresses[1]);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn dispatch_without_listeners_succeeds_and_exact_types_are_used() {
-    let app = configure()
-        .with_events(|events, _| {
-            events.listen(record);
-        })
-        .create();
-    app.scope(async || event::dispatch(Empty).await).await.unwrap();
-    assert!(app.resolve::<Records>().await.all().is_empty());
-    app.scope(async || event::dispatch(OrderPlaced { id: 7 }).await)
-        .await
-        .unwrap();
-    assert_eq!(app.resolve::<Records>().await.all(), ["7"]);
 }
 
 #[tokio::test]

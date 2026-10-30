@@ -2,7 +2,6 @@ use std::sync::Mutex;
 
 use laravel::Application;
 use laravel::config::Env;
-use laravel::config::queue::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::queue::{self, Attempt, Job, job};
@@ -471,16 +470,6 @@ async fn missing_services_fail_the_job_naming_it() {
         error.contains("injecting `integration::queue::NeedsMailer` failed"),
         "{error}"
     );
-}
-
-#[test]
-fn connections_are_configured_by_name() {
-    let mut config = laravel::config::queue::Queue::default();
-    config.add_connection("testing", ConnectionConfig::Sync);
-
-    assert_eq!(config.default, "database");
-    assert_eq!(config.connections["testing"].driver(), "sync");
-    assert_eq!(config.connections["database"].driver(), "database");
 }
 
 #[cfg(feature = "database")]

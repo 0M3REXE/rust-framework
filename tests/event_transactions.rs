@@ -48,7 +48,7 @@ impl Records {
     }
 }
 
-fn application() -> Application {
+fn configure() -> laravel::foundation::ApplicationBuilder {
     Application::configure()
         .replace_env(Env::default())
         .with_config(|config, _| {
@@ -60,6 +60,10 @@ fn application() -> Application {
         .with_services(|services| {
             services.instance(Records::default());
         })
+}
+
+fn application() -> Application {
+    configure()
         .with_events(|events, _| {
             events.listen(record_order);
             events.listen(|event: Event<OrderAudited>, records: Inject<Records>| async move {
@@ -222,14 +226,7 @@ async fn listener_failures_after_commit_keep_committed_data() -> laravel::Result
     #[event(after_commit)]
     struct Rejected;
 
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_config(|config, _| {
-            let mut connection = ConnectionConfig::new("sqlite::memory:");
-            connection.max_connections = 1;
-            config.database.default = "primary".into();
-            config.database.connections.insert("primary".into(), connection);
-        })
+    let app = configure()
         .with_events(|events, _| {
             events.listen(|_: Event<Rejected>| async { Err(laravel::abort_with(500, "Listener failed")) });
         })
@@ -334,22 +331,6 @@ async fn notify_customer(event: Event<OrderShipped>, records: Inject<Records>) {
     records.push(format!("notified {}", event.id));
 }
 
-fn shipping_application(events: impl Fn(&mut event::Dispatcher) + Send + Sync + 'static) -> Application {
-    Application::configure()
-        .replace_env(Env::default())
-        .with_config(|config, _| {
-            let mut connection = ConnectionConfig::new("sqlite::memory:");
-            connection.max_connections = 1;
-            config.database.default = "primary".into();
-            config.database.connections.insert("primary".into(), connection);
-        })
-        .with_services(|services| {
-            services.instance(Records::default());
-        })
-        .with_events(move |dispatcher, _| events(dispatcher))
-        .create()
-}
-
 async fn record_shipment(event: Event<OrderShipped>, records: Inject<Records>) {
     records.push(format!("shipped {}", event.id));
 }
@@ -365,10 +346,12 @@ async fn ship(id: i64, outcome: laravel::Result<()>) -> laravel::Result<()> {
 
 #[tokio::test]
 async fn after_commit_listeners_wait_while_the_others_run_immediately() -> laravel::Result<()> {
-    let app = shipping_application(|events| {
-        events.listen_after_commit(notify_customer);
-        events.listen(record_shipment);
-    });
+    let app = configure()
+        .with_events(|events, _| {
+            events.listen_after_commit(notify_customer);
+            events.listen(record_shipment);
+        })
+        .create();
     let records = app.resolve::<Records>().await;
     app.scope(async || {
         assert!(
@@ -402,12 +385,14 @@ async fn after_commit_listeners_wait_while_the_others_run_immediately() -> larav
 
 #[tokio::test]
 async fn tagged_after_commit_listeners_are_discovered_and_failures_follow_the_commit() -> laravel::Result<()> {
-    let app = shipping_application(|events| {
-        events.discover(env!("CARGO_CRATE_NAME"));
-        events.listen_after_commit(|_: Event<OrderShipped>| async {
-            Err(laravel::abort_with(500, "Notification failed"))
-        });
-    });
+    let app = configure()
+        .with_events(|events, _| {
+            events.discover(env!("CARGO_CRATE_NAME"));
+            events.listen_after_commit(|_: Event<OrderShipped>| async {
+                Err(laravel::abort_with(500, "Notification failed"))
+            });
+        })
+        .create();
     let error = app.scope(async || ship(4, Ok(())).await).await.unwrap_err();
     assert!(error.is::<db::AfterCommitError>());
     assert_eq!(app.resolve::<Records>().await.all(), ["notified 4"]);
@@ -416,10 +401,12 @@ async fn tagged_after_commit_listeners_are_discovered_and_failures_follow_the_co
 
 #[tokio::test]
 async fn background_after_commit_listeners_are_scheduled_separately_at_commit() -> laravel::Result<()> {
-    let app = shipping_application(|events| {
-        events.listen_after_commit(notify_customer);
-        events.listen(record_shipment);
-    });
+    let app = configure()
+        .with_events(|events, _| {
+            events.listen_after_commit(notify_customer);
+            events.listen(record_shipment);
+        })
+        .create();
     let records = app.resolve::<Records>().await;
     let wait_for = |count: usize| {
         let records = records.clone();
