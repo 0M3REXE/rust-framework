@@ -82,8 +82,8 @@ pub struct Passwords<U: Authenticatable> {
 struct Entry {
     /// The token's HMAC, keyed with the application key, in hex.
     hash: String,
-    /// When the token was made, in seconds since the Unix epoch, for the resend window.
-    created: u64,
+    /// When the token was made, in milliseconds since the Unix epoch, for the resend window.
+    created: u128,
 }
 
 impl<U: Authenticatable> fmt::Debug for Passwords<U> {
@@ -188,7 +188,7 @@ impl<U: Authenticatable> Passwords<U> {
         let now = now();
 
         if let Some(entry) = self.cache.get::<Entry>(&key).await?
-            && now.saturating_sub(entry.created) < RESEND_WINDOW.as_secs()
+            && now.saturating_sub(entry.created) < RESEND_WINDOW.as_millis()
         {
             return Ok(());
         }
@@ -313,11 +313,11 @@ fn token() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn now() -> u64 {
+fn now() -> u128 {
     crate::clock::system_now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs()
+        .as_millis()
 }
 
 fn invalid() -> Error {

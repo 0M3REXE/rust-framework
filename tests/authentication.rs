@@ -1119,9 +1119,10 @@ async fn unknown_emails_get_the_same_response_and_no_link() {
 #[tokio::test]
 async fn a_new_link_waits_a_minute_and_replaces_the_old_one() {
     let (app, _) = with_taylor().await;
+    app.travel_to("2026-10-12T12:00:00.9Z".parse::<Timestamp>().unwrap());
     let (first, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
 
-    app.travel(59.seconds());
+    app.travel(59_200.milliseconds());
     assert_eq!(
         reset_link(&app, "taylor@example.com").await,
         None,
