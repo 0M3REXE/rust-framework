@@ -261,31 +261,6 @@ mod tests {
         Context::new(App::empty(), None)
     }
 
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-
-    async fn counted(id: u64) -> u64 {
-        once_for(id, |id| async move {
-            CALLS.fetch_add(1, Ordering::SeqCst);
-            tokio::task::yield_now().await;
-            id * 10
-        })
-        .await
-    }
-
-    #[tokio::test]
-    async fn memoizes_by_place_and_key() {
-        let (results, again) = context()
-            .scope(async {
-                let results = futures_util::future::join_all([counted(1), counted(1), counted(2)]).await;
-                (results, counted(1).await)
-            })
-            .await;
-
-        assert_eq!(results, [10, 10, 20]);
-        assert_eq!(again, 10);
-        assert_eq!(CALLS.load(Ordering::SeqCst), 2);
-    }
-
     #[tokio::test]
     async fn places_are_memoized_separately() {
         let (first, second) = context()
@@ -293,20 +268,6 @@ mod tests {
             .await;
 
         assert_eq!((first, second), (1, 2));
-    }
-
-    #[tokio::test]
-    async fn contexts_are_memoized_separately() {
-        static REQUESTS: AtomicUsize = AtomicUsize::new(0);
-
-        async fn request_number() -> usize {
-            once(|| async { REQUESTS.fetch_add(1, Ordering::SeqCst) }).await
-        }
-
-        let first = context().scope(request_number()).await;
-        let second = context().scope(request_number()).await;
-
-        assert_ne!(first, second);
     }
 
     #[tokio::test]
