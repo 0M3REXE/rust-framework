@@ -140,14 +140,7 @@ impl PendingMail {
         let fakes = Arc::clone(&MailManager::of(&context).fakes);
 
         let start = move |admission: fn(&Context) -> Option<Background>| -> Result<()> {
-            let runtime = tokio::runtime::Handle::try_current()
-                .map_err(|error| Error::msg(500, format!("background mail requires a Tokio runtime: {error}")))?;
-            let work = admission(&context).ok_or_else(|| {
-                Error::msg(
-                    503,
-                    "background mail can't start while the application is shutting down",
-                )
-            })?;
+            let (runtime, work) = crate::task::admit(&context, admission, "background mail")?;
             if let Some(recording) = fakes.active() {
                 recording.record(
                     rendered.kind,
