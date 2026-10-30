@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tracing::Instrument;
 
-use super::attempt::Requested;
+use super::attempt::{Effects, Requested};
 use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
 use super::job::__Registration;
@@ -140,12 +140,19 @@ impl Payload {
                 Ok(handle) => super::catch(handle).await,
                 Err(error) => return Ran::failed(error),
             };
+            let Effects {
+                requested,
+                chain: jobs,
+                batch,
+            } = attempt.take_effects();
             let chain = Chain {
-                jobs: attempt.take_chain(),
-                ..self.chain.clone()
+                jobs,
+                connection: self.chain.connection.clone(),
+                queue: self.chain.queue.clone(),
+                catch: self.chain.catch.clone(),
             };
 
-            let outcome = match (attempt.take_request(), result) {
+            let outcome = match (requested, result) {
                 (Some(Requested::Fail(error)), _) => Outcome::Failed { error, retry: false },
                 (_, Err(error)) => Outcome::Failed { error, retry: true },
                 (Some(Requested::Release(delay)), Ok(())) => Outcome::Released(delay),
@@ -156,7 +163,7 @@ impl Payload {
             Ran {
                 outcome,
                 chain,
-                batch: attempt.take_batch_changes(),
+                batch,
                 context: Some((values.logged.clone(), values.hidden().clone())),
             }
         })
