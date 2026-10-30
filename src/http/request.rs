@@ -1535,13 +1535,7 @@ mod tests {
     async fn bodies_over_the_limit_are_too_large() {
         let request = http::Request::post("/")
             .header("content-type", "application/json")
-            .body(Body::from(vec![
-                b' ';
-                crate::http::middleware::LimitBody::DEFAULT
-                    .max()
-                    .unwrap()
-                    + 1
-            ]))
+            .body(Body::from(vec![b' '; 2 * 1024 * 1024 + 1]))
             .unwrap();
 
         let error = Request::from_request(request, &()).await.unwrap_err();

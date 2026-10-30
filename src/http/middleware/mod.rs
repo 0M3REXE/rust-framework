@@ -298,8 +298,20 @@ impl<M: Middleware> IntoMiddleware for M {
 }
 
 impl MiddlewareGroup {
+    /// A limit, which routing reads instead of running it.
+    fn of_limits<M: 'static>(limits: Limits) -> Self {
+        Self {
+            entries: vec![Entry {
+                ids: [TypeId::of::<M>(); 2],
+                name: type_name::<M>(),
+                limits,
+                route: Arc::new(|route| route),
+                router: Arc::new(|router| router),
+            }],
+        }
+    }
+
     pub(crate) fn of<M: Middleware>(middleware: M, ids: [TypeId; 2], name: &'static str) -> Self {
-        let limits = Limits::of(&middleware);
         let middleware = Arc::new(middleware);
 
         let handle = move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -319,7 +331,7 @@ impl MiddlewareGroup {
             entries: vec![Entry {
                 ids,
                 name,
-                limits,
+                limits: Limits::default(),
                 route: Arc::new(move |route| route.route_layer(axum::middleware::from_fn(for_route.clone()))),
                 router: Arc::new(move |router| router.layer(axum::middleware::from_fn(handle.clone()))),
             }],
