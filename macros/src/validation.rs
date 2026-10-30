@@ -959,7 +959,7 @@ struct MessageEntry {
     text: LitStr,
 }
 
-const DECODING_MESSAGES: [&str; 9] = [
+const DECODING_MESSAGES: [&str; 10] = [
     "array",
     "integer",
     "between",
@@ -969,6 +969,7 @@ const DECODING_MESSAGES: [&str; 9] = [
     "character",
     "selected",
     "invalid",
+    "max_bytes",
 ];
 
 impl Parse for MessageEntry {
