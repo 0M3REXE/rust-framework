@@ -41,6 +41,7 @@ pub(crate) mod commands;
 #[cfg(feature = "database")]
 mod database;
 mod debounce;
+pub(crate) mod delivery;
 mod dispatch;
 mod driver;
 pub mod events;
@@ -73,7 +74,7 @@ pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
 pub(crate) use self::callback::{EncodedCallback, Point};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub(crate) use self::chain::{EncodedJob, Link};
-pub(crate) use self::dispatch::Placement;
+pub(crate) use self::delivery::Placement;
 pub use self::dispatch::{PendingBulk, PendingDispatch};
 pub use self::driver::{
     ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, Reservation, ReservedJob,

@@ -55,7 +55,6 @@ use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
 use std::panic::Location;
-use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -65,7 +64,7 @@ use crate::Result;
 use crate::auth::Authenticated;
 use crate::context::Context;
 use crate::mail::{Address, Mailable};
-use crate::queue::{Attempt, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::sms::PhoneNumber;
 use crate::time::Moment;
 
@@ -355,21 +354,13 @@ impl<C: Channel> Job for __Deliver<C> {
     const NAME: &'static str = C::NAME;
 
     fn options() -> JobOptions {
-        JobOptions::new()
-            .tries(3)
-            .backoff([Duration::from_secs(10), Duration::from_secs(60)])
+        delivery::options()
     }
 
     async fn handle(self, attempt: &Attempt) -> Result<()> {
         let (route, message): (C::Route, C::Message) = crate::crypt::decrypt(&self.payload)?;
 
-        match C::send(route, message).await {
-            Err(error) if rejected(&error) => {
-                attempt.fail(error);
-                Ok(())
-            }
-            sent => sent,
-        }
+        delivery::settle(attempt, C::send(route, message).await, rejected)
     }
 }
 
@@ -701,10 +692,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                     recording.record::<T>(deliveries, true);
                     Ok(())
                 };
-                #[cfg(feature = "database")]
-                return crate::db::after_commit(record).await;
-                #[cfg(not(feature = "database"))]
-                return record().await;
+                return delivery::record(record).await;
             }
             for message in deliveries.into_iter().flat_map(|(_, messages)| messages) {
                 message.queue(&context, &self.placement).await?;
@@ -862,12 +850,7 @@ mod sealed {
                     payload: crate::crypt::encrypt((&self.route, &self.message))?,
                     channel: PhantomData,
                 };
-                let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-                if let Some(delay) = delay {
-                    dispatch = dispatch.delay(delay);
-                }
-
-                dispatch.await.map(drop)
+                super::delivery::dispatch(job, connection, queue, delay).await
             })
         }
 
