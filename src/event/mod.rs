@@ -51,7 +51,7 @@ use crate::context::Context;
 /// crate. Packages and custom crate names opt in with [`Dispatcher::discover`].
 ///
 /// The first argument is an [`Event<T>`](struct@Event), followed by up to fifteen
-/// `Inject<T>` services and [`Section<T>`](crate::config::Section) config sections.
+/// `Inject<T>` services and [`Section<T>`](struct@crate::config::Section) config sections.
 /// Return `()` or `laravel::Result<()>`.
 /// The attribute rejects generic, unsafe and non-async functions.
 /// `#[listener(after_commit)]` registers with [`Dispatcher::listen_after_commit`].
@@ -69,7 +69,7 @@ use crate::context::Context;
 /// `#[listener(queued)]` makes a [`QueuedListener`]. Dispatching the event pushes a [`Queued`]
 /// job holding the event, and a queue worker runs the listener. The event must be `Serialize` and
 /// `Deserialize`. After the event, a queued listener may take `Inject<T>` services,
-/// [`Section<T>`](crate::config::Section) config sections and an
+/// [`Section<T>`](struct@crate::config::Section) config sections and an
 /// [`&Attempt`](crate::queue::Attempt). The attribute turns the function into a unit struct of
 /// the same name, which [`Dispatcher::listen`] also accepts. It takes these options, besides
 /// `#[job(..)]`'s `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`,
