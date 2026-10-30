@@ -96,15 +96,15 @@ pub fn captured() -> Option<Scope> {
 ///
 /// While the future is alive, code outside it no longer follows the frame from its parent, so a
 /// sibling `join!` branch keeps its own level instead of running its queries in this one.
-pub fn scope<F: Future>(frame: Option<Arc<Frame>>, future: F) -> impl Future<Output = F::Output> {
-    let entered = frame.as_ref().map(|frame| Entered::new(Arc::clone(frame)));
-    let scope = frame.map(|frame| Scope {
+pub fn scope<F: Future>(frame: Arc<Frame>, future: F) -> impl Future<Output = F::Output> {
+    let entered = Entered::new(Arc::clone(&frame));
+    let scope = Scope {
         frame,
         task: tokio::task::try_id(),
-    });
+    };
     async move {
         let _entered = entered;
-        CURRENT.scope(scope, future).await
+        CURRENT.scope(Some(scope), future).await
     }
 }
 

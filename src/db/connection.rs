@@ -181,8 +181,15 @@ impl<DB: Backend> Connection<DB> {
         }
     }
 
-    pub(super) fn joins_transaction(&self) -> bool {
-        matches!(self.joined(None), Ok(Some(_)))
+    /// How many attempts a transaction gets, and which errors retry it. Inside a pending transaction of
+    /// this connection, it runs once in a savepoint, because a deadlock aborts the whole transaction.
+    pub(super) fn retry_policy(&self, attempts: u32) -> (u32, fn(&Error) -> bool) {
+        let attempts = if matches!(self.joined(None), Ok(Some(_))) {
+            attempts.min(1)
+        } else {
+            attempts
+        };
+        (attempts, DB::retryable)
     }
 
     pub(super) async fn acquire_read(
@@ -278,12 +285,8 @@ impl<DB: Backend> Connection<DB> {
     where
         F: AsyncFnOnce(&mut Transaction<'_, DB>) -> Result<T> + Clone,
     {
-        let attempts = if self.joins_transaction() {
-            attempts.min(1)
-        } else {
-            attempts
-        };
-        super::transaction::run(attempts, || self.begin(), callback, DB::retryable).await
+        let (attempts, retryable) = self.retry_policy(attempts);
+        super::transaction::run(attempts, || self.begin(), callback, retryable).await
     }
 
     /// Force reads onto the writer for this logical connection in the current scope.

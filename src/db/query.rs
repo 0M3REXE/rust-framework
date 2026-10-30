@@ -61,12 +61,7 @@ impl<DB: Backend> Session<DB> {
             Self::Pooled(connection) => execute(connection, query)
                 .await
                 .map_err(|error| pooled_error::<DB>(info, error)),
-            Self::Transaction(locked) => {
-                let (connection, state) = locked.statement(info.location);
-                let result = execute(connection, query).await;
-                state.answered();
-                locked.finish(result, info)
-            }
+            Self::Transaction(locked) => locked.run(info, move |connection| execute(connection, query)).await,
         }
     }
 }
@@ -914,37 +909,37 @@ where
     }
 
     let unclosed = locked.pinned().take_unclosed_cursors();
-    let (connection, state) = locked.statement(info.location);
-    let result: BoxFuture<'_, sqlx::Result<Option<String>>> = Box::pin(async move {
-        for name in unclosed {
-            let exists = format!("SELECT 1 FROM pg_cursors WHERE name = '{name}'");
-            if statement::<DB>(connection, exists).await?.is_some() {
-                statement::<DB>(connection, format!("CLOSE {name}")).await?;
-            }
-        }
-        let name = format!("omega_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
-        statement::<DB>(connection, "SAVEPOINT omega_cursor".to_owned()).await?;
-        let declare = format!("DECLARE {name} NO SCROLL CURSOR FOR {sql}");
-        let declared = sqlx::query_with(AssertSqlSafe(declare), arguments)
-            .persistent(false)
-            .execute(&mut *connection)
-            .await;
-        match declared {
-            Ok(_) => {
-                statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
-                Ok(Some(name))
-            }
-            Err(error) if error.as_database_error().is_some() => {
-                statement::<DB>(connection, "ROLLBACK TO SAVEPOINT omega_cursor".to_owned()).await?;
-                statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
-    });
-    let result = result.await;
-    state.answered();
-    locked.finish(result, info)
+    let name = format!("omega_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
+    let declare = format!("DECLARE {name} NO SCROLL CURSOR FOR {sql}");
+    locked
+        .run(info, move |connection| {
+            Box::pin(async move {
+                for name in unclosed {
+                    let exists = format!("SELECT 1 FROM pg_cursors WHERE name = '{name}'");
+                    if statement::<DB>(connection, exists).await?.is_some() {
+                        statement::<DB>(connection, format!("CLOSE {name}")).await?;
+                    }
+                }
+                statement::<DB>(connection, "SAVEPOINT omega_cursor".to_owned()).await?;
+                let declared = sqlx::query_with(AssertSqlSafe(declare), arguments)
+                    .persistent(false)
+                    .execute(&mut *connection)
+                    .await;
+                match declared {
+                    Ok(_) => {
+                        statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                        Ok(Some(name))
+                    }
+                    Err(error) if error.as_database_error().is_some() => {
+                        statement::<DB>(connection, "ROLLBACK TO SAVEPOINT omega_cursor".to_owned()).await?;
+                        statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                        Ok(None)
+                    }
+                    Err(error) => Err(error),
+                }
+            })
+        })
+        .await
 }
 
 /// A PostgreSQL server-side cursor declared in a transaction. One dropped before it closes is closed
@@ -967,10 +962,7 @@ impl<DB: Backend> Declared<DB> {
             .lock_for_cursor()
             .await
             .map_err(|error| info.locate(error))?;
-        let (connection, state) = locked.statement(info.location);
-        let result = statement(connection).await;
-        state.answered();
-        locked.finish(result, info)
+        locked.run(info, statement).await
     }
 }
 

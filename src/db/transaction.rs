@@ -5,6 +5,8 @@ use std::panic::Location;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
+use futures_util::future::BoxFuture;
+
 use sqlx::pool::PoolConnection;
 use sqlx_core::transaction::TransactionManager;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -93,7 +95,7 @@ where
     F: AsyncFnOnce(&mut Tx) -> Result<T>,
 {
     let mut transaction = begin.await?;
-    match callbacks::scope(Some(transaction.frame()), callback(&mut transaction)).await {
+    match callbacks::scope(transaction.frame(), callback(&mut transaction)).await {
         Ok(value) => transaction.commit().await.map(|()| value),
         Err(error) => {
             transaction.rollback_after_error(&error).await?;
@@ -279,11 +281,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     where
         F: AsyncFnOnce(&mut Transaction<'_, DB>) -> Result<T>,
     {
-        callbacks::scope(
-            Some(Arc::clone(&self.callbacks.frame)),
-            async move { callback(self).await },
-        )
-        .await
+        callbacks::scope(Arc::clone(&self.callbacks.frame), async move { callback(self).await }).await
     }
 
     /// Register an owned async callback directly on this transaction, including outside its scope.
@@ -724,9 +722,22 @@ impl<DB: Backend> Locked<DB> {
         }
     }
 
-    /// Start a statement built at `location`. The connection counts as running it until
-    /// [`State::answered`], so a statement canceled before the database answers leaves the transaction
-    /// unusable. Pass its result to [`Self::finish`].
+    /// Run one statement, which counts as running until the database answers, and record its error
+    /// against the transaction.
+    pub(super) async fn run<T>(
+        &mut self,
+        info: &QueryInfo,
+        statement: impl for<'s> FnOnce(&'s mut DB::Connection) -> BoxFuture<'s, sqlx::Result<T>>,
+    ) -> Result<T> {
+        let (connection, state) = self.statement(info.location);
+        let result = statement(connection).await;
+        state.answered();
+        self.finish(result, info)
+    }
+
+    /// Start a statement built at `location`. A streaming cursor uses this, because its rows arrive after
+    /// the database answers. The connection counts as running it until [`State::answered`], so a
+    /// statement canceled before then leaves the transaction unusable. Pass its result to [`Self::finish`].
     pub(super) fn statement(&mut self, location: &'static Location<'static>) -> (&mut DB::Connection, &mut State) {
         let physical = &mut *self.physical;
         physical.state = State::Running(location);
@@ -896,6 +907,6 @@ impl<DB: Backend> Drop for Physical<DB> {
 
 /// Erase a future that locks or drives the physical connection, so its connection internals stay out...
 /// of every caller's future type, where rustc's layout and `Send` checks would walk them...
-fn erased<'a, T>(future: impl Future<Output = T> + Send + 'a) -> futures_util::future::BoxFuture<'a, T> {
+fn erased<'a, T>(future: impl Future<Output = T> + Send + 'a) -> BoxFuture<'a, T> {
     Box::pin(future)
 }

@@ -215,25 +215,8 @@ impl AnyConnection {
     where
         F: AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T> + Clone,
     {
-        let attempts = if dispatch!(self, AnyConnection, connection => connection.joins_transaction()) {
-            attempts.min(1)
-        } else {
-            attempts
-        };
-        super::transaction::run(
-            attempts,
-            || self.begin(),
-            callback,
-            |error| match self {
-                #[cfg(feature = "database-postgres")]
-                Self::Postgres(_) => sqlx::Postgres::retryable(error),
-                #[cfg(feature = "database-mysql")]
-                Self::MySql(_) => sqlx::MySql::retryable(error),
-                #[cfg(feature = "database-sqlite")]
-                Self::Sqlite(_) => sqlx::Sqlite::retryable(error),
-            },
-        )
-        .await
+        let (attempts, retryable) = dispatch!(self, AnyConnection, connection => connection.retry_policy(attempts));
+        super::transaction::run(attempts, || self.begin(), callback, retryable).await
     }
 
     /// Force reads onto the writer in the current application scope.
