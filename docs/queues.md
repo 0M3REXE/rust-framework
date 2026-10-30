@@ -878,6 +878,8 @@ The chain continues after a batch that wasn't cancelled, including a batch that 
 - When the queue can't dispatch the batch's jobs, it cancels the batch, calls the chain's `catch` callbacks with that error, and sends the error to your [exception reporting](errors.md#reporting-errors). The job before the batch still succeeds.
 - A batch cancelled with `cancel_batch` stops the chain without calling them.
 
+If the queue can't dispatch the step after a finished batch, the chain stops there. It isn't retried as a failed job's chain is, because the batch has already finished. The worker calls the chain's `catch` callbacks with the error and reports it. When the chain is one of another batch's jobs, it counts as a failed job of that batch.
+
 Chains and batches can be nested to any depth. When a batch is a step of a chain that's inside another batch, the inner batch counts as one job of the outer batch.
 
 <a name="adding-jobs-and-cancelling-batches"></a>

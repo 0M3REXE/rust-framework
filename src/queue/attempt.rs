@@ -1,4 +1,4 @@
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::ZonedArithmetic;
@@ -43,11 +43,17 @@ pub struct Attempt {
     connection: String,
     queue: String,
     number: u32,
-    requested: Mutex<Option<Requested>>,
-    chain: Mutex<Vec<Link>>,
     debounce_id: Option<String>,
     batch: Option<BatchId>,
-    batch_changes: Mutex<BatchChanges>,
+    effects: Mutex<Effects>,
+}
+
+/// What the job asked of the queue as it ran, applied once the attempt ends.
+#[derive(Debug, Default)]
+pub(crate) struct Effects {
+    pub(crate) requested: Option<Requested>,
+    pub(crate) chain: Vec<Link>,
+    pub(crate) batch: BatchChanges,
 }
 
 #[derive(Debug)]
@@ -65,11 +71,12 @@ impl Attempt {
             connection: place.connection.to_owned(),
             queue: place.queue.to_owned(),
             number: place.number,
-            requested: Mutex::new(None),
-            chain: Mutex::new(payload.chain.jobs.clone()),
             debounce_id: payload.debounce_id.clone(),
             batch: payload.batch,
-            batch_changes: Mutex::default(),
+            effects: Mutex::new(Effects {
+                chain: payload.chain.jobs.clone(),
+                ..Effects::default()
+            }),
         }
     }
 
@@ -131,7 +138,7 @@ impl Attempt {
     pub fn prepend_to_chain<Kind>(&self, jobs: impl IntoJobs<Kind>) {
         match jobs.into_links() {
             Ok(links) => {
-                self.chain().splice(0..0, links);
+                self.effects().chain.splice(0..0, links);
             }
             Err(error) => self.fail(error),
         }
@@ -144,7 +151,7 @@ impl Attempt {
     /// If a job can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
     pub fn append_to_chain<Kind>(&self, jobs: impl IntoJobs<Kind>) {
         match jobs.into_links() {
-            Ok(links) => self.chain().extend(links),
+            Ok(links) => self.effects().chain.extend(links),
             Err(error) => self.fail(error),
         }
     }
@@ -174,7 +181,7 @@ impl Attempt {
         }
 
         match jobs.into_chains() {
-            Ok(chains) => self.batch_changes().added.extend(chains),
+            Ok(chains) => self.effects().batch.added.extend(chains),
             Err(error) => self.fail(error),
         }
     }
@@ -183,35 +190,19 @@ impl Attempt {
     /// haven't run yet are skipped, and its `then` callbacks never run. A job that isn't one of a
     /// batch's jobs ignores this.
     pub fn cancel_batch(&self) {
-        self.batch_changes().cancel = true;
-    }
-
-    fn batch_changes(&self) -> std::sync::MutexGuard<'_, BatchChanges> {
-        self.batch_changes.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn take_batch_changes(&self) -> BatchChanges {
-        std::mem::take(&mut *self.batch_changes())
-    }
-
-    fn chain(&self) -> std::sync::MutexGuard<'_, Vec<Link>> {
-        self.chain.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn take_chain(&self) -> Vec<Link> {
-        std::mem::take(&mut *self.chain())
+        self.effects().batch.cancel = true;
     }
 
     fn request(&self, requested: Requested) {
-        let replaced = self
-            .requested
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(requested);
+        let replaced = self.effects().requested.replace(requested);
         drop(replaced);
     }
 
-    pub(crate) fn take_request(&self) -> Option<Requested> {
-        self.requested.lock().unwrap_or_else(PoisonError::into_inner).take()
+    fn effects(&self) -> MutexGuard<'_, Effects> {
+        self.effects.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn take_effects(&self) -> Effects {
+        std::mem::take(&mut *self.effects())
     }
 }

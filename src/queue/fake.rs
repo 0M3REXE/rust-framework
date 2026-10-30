@@ -276,8 +276,7 @@ impl QueueFake {
             .state()
             .batches
             .iter()
-            .cloned()
-            .map(PushedBatch)
+            .map(|batch| PushedBatch(batch.spec.clone()))
             .collect()
     }
 
@@ -658,8 +657,12 @@ impl<J> Deref for Pushed<J> {
 pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
 
 impl Fakes {
+    fn active(&self) -> Option<Arc<Recording>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
+    }
+
     pub(super) fn record(&self, payload: &Payload, connection: &str, queue: &str, delay: Duration) -> bool {
-        let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
+        let Some(recording) = self.active() else {
             return false;
         };
         let mut state = recording.state();
@@ -677,11 +680,14 @@ impl Fakes {
     }
 
     pub(super) fn record_batch(&self, batch: &BatchSpec) -> bool {
-        let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
+        let Some(recording) = self.active() else {
             return false;
         };
 
-        recording.state().batches.push(batch.clone());
+        recording.state().batches.push(RecordedBatch {
+            spec: batch.clone(),
+            cancelled: false,
+        });
         true
     }
 
@@ -690,8 +696,8 @@ impl Fakes {
 
         recordings.iter().find_map(|recording| {
             let state = recording.state();
-            let batch = state.batches.iter().find(|batch| batch.id == id)?;
-            Some((batch.clone(), state.cancelled.contains(&id)))
+            let batch = state.batches.iter().find(|batch| batch.spec.id == id)?;
+            Some((batch.spec.clone(), batch.cancelled))
         })
     }
 
@@ -700,11 +706,11 @@ impl Fakes {
 
         recordings.iter().any(|recording| {
             let mut state = recording.state();
-            let recorded = state.batches.iter().any(|batch| batch.id == id);
-            if recorded {
-                state.cancelled.insert(id);
-            }
-            recorded
+            let Some(batch) = state.batches.iter_mut().find(|batch| batch.spec.id == id) else {
+                return false;
+            };
+            batch.cancelled = true;
+            true
         })
     }
 }
@@ -723,8 +729,12 @@ struct State {
     only: Option<HashSet<&'static str>>,
     except: HashSet<&'static str>,
     records: Vec<Record>,
-    batches: Vec<BatchSpec>,
-    cancelled: HashSet<BatchId>,
+    batches: Vec<RecordedBatch>,
+}
+
+struct RecordedBatch {
+    spec: BatchSpec,
+    cancelled: bool,
 }
 
 impl State {

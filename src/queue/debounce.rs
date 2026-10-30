@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::JobId;
-use super::job::Registered;
+use super::job::__Registration;
 use super::payload::{Payload, unix_now};
 use crate::Error;
 use crate::cache::Repository;
@@ -48,7 +48,7 @@ impl Claim {
 }
 
 pub(super) async fn claim(payload: &mut Payload, delay: Option<Duration>) -> crate::Result<(Duration, Option<Claim>)> {
-    let options = Registered::find(&payload.job)
+    let options = __Registration::find(&payload.job)
         .map(|registered| registered.options())
         .unwrap_or_default();
     let (Some(keys), Some(debounce_for)) = (Keys::of(payload), options.debounce_for.map(Duration::from)) else {

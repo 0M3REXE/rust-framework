@@ -148,7 +148,7 @@ impl Message {
         }
 
         Ok(Sms {
-            id: crate::queue::time_ordered_uuid()?.to_string(),
+            id: crate::str::uuid7().to_string(),
             from,
             to,
             text: self.text,

@@ -91,12 +91,8 @@ impl<J: Job> TestJob<J> {
 
     /// Run as one of a batch's jobs, so [`Attempt::batch_id`](crate::queue::Attempt::batch_id)
     /// returns an ID, and the job can add jobs to its batch and cancel it. No batch is stored.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the system's random number generator fails.
     pub fn in_batch(mut self) -> Self {
-        self.batch = Some(BatchId::generate().expect("the system generates random IDs"));
+        self.batch = Some(BatchId::generate());
         self
     }
 
@@ -430,7 +426,7 @@ impl<C: Callback> TestCallback<C> {
             .scope(async move || {
                 let now = jiff::Timestamp::try_from(crate::clock::system_now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
                 let batch = Batch::new(
-                    BatchId::generate()?,
+                    BatchId::generate(),
                     batch.name,
                     (total, pending, failed),
                     now,

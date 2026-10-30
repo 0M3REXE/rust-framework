@@ -8,7 +8,6 @@ use crate::config::cache::StoreConfig;
 use crate::console::{Commands, Console, clap};
 use crate::container::Inject;
 use crate::queue::QueueManager;
-use crate::queue::job::time_ordered_uuid;
 use crate::{Error, Result};
 
 pub(super) fn register(commands: &mut Commands) {
@@ -38,7 +37,7 @@ struct Restart;
 impl Restart {
     async fn handle(self, console: &mut Console) -> Result<()> {
         shared_store(console)?
-            .put(RESTART, time_ordered_uuid()?.to_string(), KEPT_FOR)
+            .put(RESTART, crate::str::uuid7().to_string(), KEPT_FOR)
             .await?;
 
         console.success("Restart signal sent.");
