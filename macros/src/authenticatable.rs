@@ -177,17 +177,38 @@ pub(crate) fn expand_must_verify_email(user: DeriveInput) -> syn::Result<TokenSt
             ::laravel::auth::__private::EmailVerifiedField::verified(&self.#field)
         )
     };
-    let (impl_generics, type_generics, where_clause) = user.generics.split_for_impl();
+    if !user.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &user.generics,
+            "`MustVerifyEmail` registers the user type with the session guard, so it can't be derived for a \
+             generic struct",
+        ));
+    }
 
     Ok(quote! {
         #[automatically_derived]
-        impl #impl_generics ::laravel::auth::MustVerifyEmail for #name #type_generics #where_clause {
+        impl ::laravel::auth::MustVerifyEmail for #name {
             fn email_for_verification(&self) -> &str {
                 #email
             }
 
             fn has_verified_email(&self) -> bool {
                 #verified
+            }
+        }
+
+        #[automatically_derived]
+        impl ::laravel::auth::__private::DerivedMustVerifyEmail for #name {}
+
+        ::laravel::auth::__inventory::submit! {
+            ::laravel::auth::__VerifiedUser {
+                user: ::core::any::TypeId::of::<#name>,
+                verified: |user| {
+                    ::core::option::Option::is_some_and(
+                        <dyn ::core::any::Any>::downcast_ref::<#name>(user),
+                        <#name as ::laravel::auth::MustVerifyEmail>::has_verified_email,
+                    )
+                },
             }
         }
     })

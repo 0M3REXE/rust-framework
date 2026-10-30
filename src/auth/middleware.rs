@@ -153,8 +153,8 @@ impl Middleware for RedirectIfAuthenticated {
     }
 }
 
-/// Lets only users who have verified their email address through, once the session guard
-/// [verifies emails](super::SessionGuard::verify_emails).
+/// Lets only users who have verified their email address through. Users whose type doesn't
+/// derive [`MustVerifyEmail`](trait@super::MustVerifyEmail) always get through.
 ///
 /// It sends a user who hasn't verified their email to the handler marked
 /// [`#[auth::page(verification_notice)]`](macro@super::page). For a `GET` request, the session

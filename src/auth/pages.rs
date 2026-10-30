@@ -122,38 +122,29 @@ impl Pages {
         problems
     }
 
-    /// The problems with marking the verification pages, given whether the session guard verifies
-    /// emails: a verification page without `verify_emails`, or `verify_emails` without a page for
-    /// its links to open.
+    /// The problems with marking the verification pages when the session guard's user type
+    /// doesn't derive `MustVerifyEmail`.
     pub(crate) fn check_verification(&self, verifies_emails: bool) -> Vec<String> {
-        let marked = [
-            (__PageKind::VerificationNotice, self.verification_notice),
-            (__PageKind::VerifyEmail, self.verify_email),
-        ];
-        if !verifies_emails {
-            return marked
-                .into_iter()
-                .filter_map(|(kind, page)| {
-                    let page = page?;
-                    Some(format!(
-                        "`{}` is marked `{}` at {}, but the session guard doesn't verify emails: register it \
-                         with `auth.session::<Users>().verify_emails()`",
-                        page.handler.name,
-                        kind.attribute(),
-                        page.location
-                    ))
-                })
-                .collect();
-        }
-        if self.verify_email.is_none() {
-            return vec![
-                "the session guard verifies emails, so verification links need a page to open: mark its handler \
-                 `#[auth::page(verify_email)]`"
-                    .to_owned(),
-            ];
+        if verifies_emails {
+            return Vec::new();
         }
 
-        Vec::new()
+        [
+            (__PageKind::VerificationNotice, self.verification_notice),
+            (__PageKind::VerifyEmail, self.verify_email),
+        ]
+        .into_iter()
+        .filter_map(|(kind, page)| {
+            let page = page?;
+            Some(format!(
+                "`{}` is marked `{}` at {}, but the session guard's users don't verify their email: derive \
+                 `MustVerifyEmail` for the user type",
+                page.handler.name,
+                kind.attribute(),
+                page.location
+            ))
+        })
+        .collect()
     }
 }
 

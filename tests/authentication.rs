@@ -5,7 +5,7 @@ use laravel::OrAbort;
 use laravel::auth::{
     self, Auth, Authenticatable, Authenticate, Authenticated, EmailVerification, EnsureEmailIsVerified,
     MustVerifyEmail, Passwords, RedirectIfAuthenticated, RequestGuard, ResetPasswordEmail, UserProvider,
-    VerificationEmail, VerifiesEmails,
+    VerificationEmail,
 };
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
@@ -95,9 +95,7 @@ impl UserProvider for Users {
         self.update(user.id, |user| user.remember_token = Some(token.to_owned()));
         Ok(())
     }
-}
 
-impl VerifiesEmails for Users {
     async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
         self.update(user.id, |user| {
             user.email_verified_at = Some(laravel::now().timestamp())
@@ -410,8 +408,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
             });
         })
         .with_auth(|auth, _| {
-            auth.session::<Users>().verify_emails();
-            auth.discover(env!("CARGO_CRATE_NAME"));
+            auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
         })
         .with_middleware(|middleware, _| {
             #[cfg(feature = "inertia")]
@@ -1429,58 +1426,129 @@ async fn verification_links_fail_when_changed_expired_or_not_for_this_user_and_a
     assert!(users.get("jess@example.com").email_verified_at.is_none());
 }
 
-#[test]
-fn verification_pages_and_verify_emails_need_each_other() {
-    let start = |verify_emails: bool, discover: bool, verify_route: &'static str| {
-        let users = Arc::new(Users::default());
-        let problems = Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_services(move |app| {
-                app.instance_as(users);
-            })
-            .with_auth(move |auth, _| {
-                let guard = auth.session::<Users>();
-                if verify_emails {
-                    guard.verify_emails();
-                }
-                if discover {
-                    auth.discover(env!("CARGO_CRATE_NAME"));
-                }
-            })
-            .with_routing(move |routing, _| {
-                routing.web(|route| {
-                    route.get("/login", show_login);
-                    route.get("/dashboard", dashboard);
-                    route.get("/reset-password/{token}", show_reset_password);
-                    route.get("/verify-email", verification_notice);
-                    route.get(verify_route, verify_email);
-                });
-            })
-            .try_create();
+/// A user type that doesn't derive `MustVerifyEmail`.
+#[derive(Clone, Authenticatable)]
+struct Member {
+    id: u64,
+    password: Option<PasswordHash>,
+    remember_token: Option<String>,
+}
 
-        match problems {
-            Err(StartupError::Auth(problems)) => problems.join("\n"),
-            Err(error) => panic!("expected invalid auth pages, got {error}"),
-            Ok(_) => String::new(),
+struct Members;
+
+impl UserProvider for Members {
+    type User = Member;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<Member>> {
+        Ok(Some(Member {
+            id: *id,
+            password: None,
+            remember_token: None,
+        }))
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<Member>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &Member, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &Member, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn users_whose_type_doesnt_verify_emails_pass_ensure_email_is_verified() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|app| {
+            app.instance(Members);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Members>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route
+                    .get("/settings", async |member: Authenticated<Member>| {
+                        format!("Settings for {}", member.id)
+                    })
+                    .middleware(Authenticate)
+                    .middleware(EnsureEmailIsVerified);
+            });
+        })
+        .create();
+    let member = Member {
+        id: 7,
+        password: None,
+        remember_token: None,
+    };
+
+    app.get("/settings")
+        .acting_as(&member)
+        .await
+        .assert_ok()
+        .assert_see("Settings for 7");
+}
+
+#[test]
+fn verification_pages_need_a_user_type_that_verifies_emails() {
+    let problems = |result: Result<Application, StartupError>| match result {
+        Err(StartupError::Auth(problems)) => problems.join("\n"),
+        Err(error) => panic!("expected invalid auth pages, got {error}"),
+        Ok(_) => String::new(),
+    };
+    let routes = |verify_route: &'static str| {
+        move |routing: &mut laravel::foundation::Routing, _: &laravel::config::Config| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard);
+                route.get("/reset-password/{token}", show_reset_password);
+                route.get("/verify-email", verification_notice);
+                route.get(verify_route, verify_email);
+            });
         }
     };
 
-    let problems = start(false, true, "/verify-email/{id}/{hash}");
+    let members = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|app| {
+            app.instance(Members);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Members>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(routes("/verify-email/{id}/{hash}"))
+        .try_create();
+    let members = problems(members);
     assert!(
-        problems.contains("::verify_email` is marked `#[auth::page(verify_email)]`")
-            && problems.contains("::verification_notice` is marked `#[auth::page(verification_notice)]`")
-            && problems.contains("register it with `auth.session::<Users>().verify_emails()`"),
-        "{problems}"
+        members.contains("::verify_email` is marked `#[auth::page(verify_email)]`")
+            && members.contains("::verification_notice` is marked `#[auth::page(verification_notice)]`")
+            && members.contains("derive `MustVerifyEmail` for the user type"),
+        "{members}"
     );
-    let problems = start(true, false, "/verify-email/{id}/{hash}");
+
+    let users = |verify_route| {
+        let users = Arc::new(Users::default());
+        problems(
+            Application::configure()
+                .for_testing(env!("CARGO_MANIFEST_DIR"))
+                .with_services(move |app| {
+                    app.instance_as(users);
+                })
+                .with_auth(|auth, _| {
+                    auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+                })
+                .with_routing(routes(verify_route))
+                .try_create(),
+        )
+    };
     assert!(
-        problems.contains("verification links need a page to open: mark its handler `#[auth::page(verify_email)]`"),
-        "{problems}"
+        users("/verify-email/{id}")
+            .contains("so its route needs a `{hash}` parameter, as in `/verify-email/{id}/{hash}`")
     );
-    let problems = start(true, true, "/verify-email/{id}");
-    assert!(
-        problems.contains("so its route needs a `{hash}` parameter, as in `/verify-email/{id}/{hash}`"),
-        "{problems}"
-    );
-    assert_eq!(start(true, true, "/verify-email/{id}/{hash}"), "");
+    assert_eq!(users("/verify-email/{id}/{hash}"), "");
 }

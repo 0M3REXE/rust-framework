@@ -198,7 +198,7 @@ The application fails to start in these cases:
 - You mark two handlers as the same page.
 - No route uses a marked handler.
 - The route of the `reset_password` page has no `{token}` parameter, or the route of the `verify_email` page lacks `{id}` or `{hash}`.
-- You mark a verification page, but the session guard doesn't [verify emails](#setting-up-verification), or it verifies emails without a `verify_email` page.
+- You mark a verification page, but your user type doesn't [derive `MustVerifyEmail`](#setting-up-verification).
 
 The error names the file and line of each attribute.
 
@@ -741,7 +741,7 @@ To make sure users own the address they signed up with, Laravel Omega can email 
 <a name="setting-up-verification"></a>
 ### Setting up verification
 
-Derive `MustVerifyEmail` for your user type. It reads the user's address from the `email` field, and whether they've verified it from the `email_verified_at` field:
+Derive `MustVerifyEmail` for your user type. That turns verification on: the derive reads the user's address from the `email` field, and whether they've verified it from the `email_verified_at` field:
 
 ```rust
 use laravel::auth::{Authenticatable, MustVerifyEmail};
@@ -760,14 +760,14 @@ pub struct User {
 }
 ```
 
-The `email_verified_at` field can be an `Option` of a `Timestamp`, a `civil::DateTime`, or a `Zoned`, or a `bool`. Mark fields with other names with `#[auth(email)]` and `#[auth(email_verified_at)]`. Add a nullable `email_verified_at` column to your `users` table.
+The `email_verified_at` field can be an `Option` of a `Timestamp`, a `civil::DateTime`, or a `Zoned`, or a `bool`. Mark fields with other names with `#[auth(email)]` and `#[auth(email_verified_at)]`. The derive is the only way to implement `MustVerifyEmail`, and it doesn't work on generic structs. Add a nullable `email_verified_at` column to your `users` table.
 
-Then implement `VerifiesEmails` for your provider, so it can store the verification:
+Then add `mark_email_as_verified` to your [provider](#your-user-provider), so it can store the verification:
 
 ```rust
-use laravel::auth::VerifiesEmails;
+impl UserProvider for Users {
+    // ...
 
-impl VerifiesEmails for Users {
     async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
         let id = user.id;
         db::query!("UPDATE users SET email_verified_at = CURRENT_TIMESTAMP WHERE id = {id}").update().await?;
@@ -776,16 +776,9 @@ impl VerifiesEmails for Users {
 }
 ```
 
-Finally, register the session guard with `verify_emails`:
+Until you add it, opening a verification link fails with a server error that says to.
 
-```rust
-Application::configure()
-    .with_auth(|auth, _| {
-        auth.session::<Users>().verify_emails();
-    })
-```
-
-Verification needs three routes, for logged-in users. Laravel Omega fills the link route's `{id}` and `{hash}` parameters:
+Verification needs three routes, for logged-in users. Laravel Omega fills the link route's `{id}` and `{hash}` parameters, and links need the route's handler to be marked `#[auth::page(verify_email)]`:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -878,7 +871,7 @@ route.middleware(Authenticate).middleware(EnsureEmailIsVerified).group(|route| {
 });
 ```
 
-It sends a user who hasn't verified their email to the page marked `#[auth::page(verification_notice)]`. If they were visiting a page with `GET`, the session remembers it, so `Redirect::intended` in your `verify` handler sends them there. A request that expects JSON, or an application without a notice page, gets a `403` instead. A guest gets what `Authenticate` gives them.
+It sends a user who hasn't verified their email to the page marked `#[auth::page(verification_notice)]`. If they were visiting a page with `GET`, the session remembers it, so `Redirect::intended` in your `verify` handler sends them there. A request that expects JSON, or an application without a notice page, gets a `403` instead. A guest gets what `Authenticate` gives them. If your user type doesn't derive `MustVerifyEmail`, every user gets through.
 
 To check a user yourself, call `user.has_verified_email()`.
 

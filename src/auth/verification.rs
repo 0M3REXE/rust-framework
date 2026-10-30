@@ -1,16 +1,15 @@
+use std::any::{Any, TypeId};
 use std::fmt;
-use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::FromRequestParts;
-use futures_util::future::BoxFuture;
 use http::request::Parts;
 use sha1::{Digest, Sha1};
 use subtle::ConstantTimeEq;
 
-use super::{Auth, Authenticatable, Pages, Provider, Registry, UserProvider};
+use super::{Auth, Authenticatable, Pages, Provider, Registry};
 use crate::container::Services;
 use crate::error::{Error, Result};
 use crate::http::Request;
@@ -44,10 +43,16 @@ const INVALID: &str = "This verification link is invalid.";
 /// }
 /// ```
 ///
+/// Deriving it turns on email verification for the session guard's users: [`EmailVerification`]
+/// sends and checks links, and [`EnsureEmailIsVerified`](super::EnsureEmailIsVerified) keeps users
+/// who haven't verified their email out of routes. The provider stores verifications with
+/// [`UserProvider::mark_email_as_verified`](super::UserProvider::mark_email_as_verified).
+///
 /// The email field is a `String`. The verification field is an `Option` of a
 /// [`Timestamp`](crate::time::Timestamp), a [`civil::DateTime`](crate::time::civil::DateTime), or a
 /// [`Zoned`](crate::time::Zoned), or a `bool`. Mark fields with other names with `#[auth(email)]`
-/// or `#[auth(email_verified_at)]`.
+/// or `#[auth(email_verified_at)]`. The derive is the only way to implement the trait, because it
+/// registers the user type with the session guard, and it doesn't work on generic structs.
 ///
 /// A struct without one of the two fields doesn't compile:
 ///
@@ -58,8 +63,19 @@ const INVALID: &str = "This verification link is invalid.";
 /// }
 /// ```
 ///
-/// To compute these values another way, implement the trait yourself.
-pub trait MustVerifyEmail: Authenticatable {
+/// Neither does an implementation written by hand, which the session guard wouldn't know about:
+///
+/// ```compile_fail
+/// # use laravel::auth::{Authenticatable, MustVerifyEmail};
+/// # use laravel::hash::PasswordHash;
+/// # #[derive(Clone, Authenticatable)]
+/// # pub struct User { pub id: i64, pub email: String, pub password: Option<PasswordHash>, pub remember_token: Option<String> }
+/// impl MustVerifyEmail for User {
+///     fn email_for_verification(&self) -> &str { &self.email }
+///     fn has_verified_email(&self) -> bool { true }
+/// }
+/// ```
+pub trait MustVerifyEmail: Authenticatable + super::__private::DerivedMustVerifyEmail {
     /// The address that verification emails go to. A verification link works only while the user
     /// still has this address.
     fn email_for_verification(&self) -> &str;
@@ -68,106 +84,43 @@ pub trait MustVerifyEmail: Authenticatable {
     fn has_verified_email(&self) -> bool;
 }
 
-/// Marks users' email addresses as verified, for the session guard.
-///
-/// Implement it for the [`UserProvider`] that the session guard uses, and register the guard with
-/// [`verify_emails`](super::SessionGuard::verify_emails):
-///
-/// ```no_run
-/// # #[cfg(feature = "database")] mod example {
-/// # use laravel::auth::{Authenticatable, MustVerifyEmail, UserProvider};
-/// # use laravel::hash::PasswordHash;
-/// # #[derive(Clone)] pub struct User { pub id: i64 }
-/// # impl Authenticatable for User {
-/// #     type Id = i64;
-/// #     fn auth_id(&self) -> i64 { self.id }
-/// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
-/// #     fn remember_token(&self) -> Option<&str> { None }
-/// # }
-/// # impl MustVerifyEmail for User {
-/// #     fn email_for_verification(&self) -> &str { "" }
-/// #     fn has_verified_email(&self) -> bool { false }
-/// # }
-/// # pub struct Users;
-/// # impl UserProvider for Users {
-/// #     type User = User;
-/// #     async fn find(&self, _: &i64) -> laravel::Result<Option<User>> { Ok(None) }
-/// #     async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> { Ok(None) }
-/// #     async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> { Ok(()) }
-/// #     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> { Ok(()) }
-/// # }
-/// use laravel::auth::VerifiesEmails;
-/// use laravel::db;
-///
-/// impl VerifiesEmails for Users {
-///     async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
-///         let id = user.id;
-///         db::query!("update users set email_verified_at = current_timestamp where id = {id}").update().await?;
-///         Ok(())
-///     }
-/// }
-/// # }
-/// ```
-pub trait VerifiesEmails: UserProvider<User: MustVerifyEmail> {
-    /// Store that the user has verified their email address.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the change can't be stored.
-    fn mark_email_as_verified(&self, user: &Self::User) -> impl Future<Output = Result<()>> + Send;
+/// A user type that derives [`MustVerifyEmail`], which `#[derive(MustVerifyEmail)]` registers, so
+/// the session guard verifies the emails of users of that type.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct __VerifiedUser {
+    pub user: fn() -> TypeId,
+    pub verified: fn(&dyn Any) -> bool,
 }
 
-/// A [`VerifiesEmails`] provider, without its type.
-pub(crate) trait Verifier<U>: Send + Sync {
-    fn mark_email_as_verified<'a>(&'a self, user: &'a U) -> BoxFuture<'a, Result<()>>;
-}
+inventory::collect!(__VerifiedUser);
 
-impl<P: VerifiesEmails> Verifier<P::User> for P {
-    fn mark_email_as_verified<'a>(&'a self, user: &'a P::User) -> BoxFuture<'a, Result<()>> {
-        Box::pin(VerifiesEmails::mark_email_as_verified(self, user))
-    }
-}
-
-/// Resolves the session guard's [`Verifier`] from the container.
-type ResolveVerifier<U> = fn(Services) -> BoxFuture<'static, Result<Arc<dyn Verifier<U>>>>;
-
-/// How the session guard verifies its users' emails, which
-/// [`verify_emails`](super::SessionGuard::verify_emails) registers.
-pub(crate) struct Verification<U> {
-    pub(crate) verifier: ResolveVerifier<U>,
-    pub(crate) verified: fn(&U) -> bool,
-}
-
-impl<U: MustVerifyEmail> Verification<U> {
-    pub(crate) fn of<P: VerifiesEmails<User = U>>() -> Self {
-        Self {
-            verifier: |services| Box::pin(async move { Ok(services.resolve::<P>().await? as Arc<dyn Verifier<U>>) }),
-            verified: U::has_verified_email,
-        }
-    }
+/// Whether a user of type `U` has verified their email, when `U` derives [`MustVerifyEmail`].
+pub(crate) fn verified_of<U: 'static>() -> Option<fn(&dyn Any) -> bool> {
+    inventory::iter::<__VerifiedUser>
+        .into_iter()
+        .find(|registered| (registered.user)() == TypeId::of::<U>())
+        .map(|registered| registered.verified)
 }
 
 /// Email verification for users of type `U`: sending verification links, and verifying emails
 /// with them.
 ///
-/// Take it as a handler argument, on routes in the `web` group. It needs the session guard for
-/// `U`, registered with [`verify_emails`](super::SessionGuard::verify_emails):
+/// Take it as a handler argument, on routes in the `web` group, where the session guard logs in
+/// users of type `U`:
 ///
 /// ```no_run
 /// # mod app {
 /// # use laravel::auth::{Authenticatable, MustVerifyEmail};
 /// # use laravel::hash::PasswordHash;
 /// # use laravel::mail::Address;
-/// # #[derive(Clone)] pub struct User { pub email: String }
-/// # impl Authenticatable for User {
-/// #     type Id = u64;
-/// #     fn auth_id(&self) -> u64 { 1 }
-/// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
-/// #     fn remember_token(&self) -> Option<&str> { None }
-/// # }
-/// # impl MustVerifyEmail for User {
-/// #     fn email_for_verification(&self) -> &str { &self.email }
-/// #     fn has_verified_email(&self) -> bool { false }
+/// # #[derive(Clone, Authenticatable, MustVerifyEmail)]
+/// # pub struct User {
+/// #     pub id: u64,
+/// #     pub email: String,
+/// #     pub email_verified_at: Option<laravel::time::Timestamp>,
+/// #     pub password: Option<PasswordHash>,
+/// #     pub remember_token: Option<String>,
 /// # }
 /// # impl From<&User> for Address { fn from(user: &User) -> Self { Address::new(&user.email) } }
 /// # }
@@ -196,11 +149,10 @@ impl<U: MustVerifyEmail> Verification<U> {
 pub struct EmailVerification<U: MustVerifyEmail> {
     auth: Auth<U>,
     provider: Arc<dyn Provider<U>>,
-    verifier: Arc<dyn Verifier<U>>,
     request: Request,
     pages: Pages,
     /// The handler marked `#[auth::page(verify_email)]`, which links open.
-    verify_page: HandlerId,
+    verify_page: Option<HandlerId>,
 }
 
 impl<U: MustVerifyEmail> fmt::Debug for EmailVerification<U> {
@@ -220,20 +172,13 @@ impl<U: MustVerifyEmail, S: Send + Sync> FromRequestParts<S> for EmailVerificati
             .ok_or_else(|| crate::abort_with(500, "`EmailVerification` needs the application's services"))?;
         let registry = services.resolve::<Registry>().await?;
         let definition = registry.definition::<U>()?;
-        let verification = definition.verification()?;
-        let verify_page = registry
-            .pages
-            .verify_email
-            .expect("the application starts only when `verify_emails` has a `verify_email` page")
-            .handler;
 
         Ok(Self {
             auth: Auth::of(parts).await?,
-            provider: (definition.provider)(services.clone()).await?,
-            verifier: (verification.verifier)(services).await?,
+            provider: (definition.provider)(services).await?,
             request: Request::from_http(http::Request::from_parts(parts.clone(), Body::empty())),
             pages: registry.pages,
-            verify_page,
+            verify_page: registry.pages.verify_email.map(|page| page.handler),
         })
     }
 }
@@ -246,7 +191,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     ///
     /// # Errors
     ///
-    /// Fails when the link can't be signed, or the email can't be rendered or queued.
+    /// Fails as [`url`](Self::url) does, or when the email can't be rendered or queued.
     pub async fn send_link(&self, user: &U) -> Result<()>
     where
         for<'a> &'a U: Into<Address>,
@@ -265,10 +210,18 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     ///
     /// # Errors
     ///
-    /// Fails when there's no `APP_KEY` to sign the link with, or the user's ID can't be serialized.
+    /// Fails when no handler is marked `#[auth::page(verify_email)]`, when there's no `APP_KEY` to
+    /// sign the link with, or when the user's ID can't be serialized.
     pub fn url(&self, user: &U) -> Result<String> {
+        let page = self.verify_page.ok_or_else(|| {
+            crate::abort_with(
+                500,
+                "verification links need a page to open: mark the verification handler `#[auth::page(verify_email)]`",
+            )
+        })?;
+
         temporary_signed_route_to(
-            self.verify_page,
+            page,
             LIFETIME,
             [
                 ("id", super::id_string(&user.auth_id())?),
@@ -283,7 +236,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     ///
     /// It checks that the link is signed and hasn't expired, and that it was sent to the logged-in
     /// user at their current address. Then it stores the verification with the provider's
-    /// [`mark_email_as_verified`](VerifiesEmails::mark_email_as_verified).
+    /// [`mark_email_as_verified`](super::UserProvider::mark_email_as_verified).
     ///
     /// # Errors
     ///
@@ -312,7 +265,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
             return Ok(user);
         }
 
-        self.verifier.mark_email_as_verified(&user).await?;
+        self.provider.mark_email_as_verified(&user).await?;
         match self.provider.find(&user.auth_id()).await? {
             Some(user) => Ok(user),
             None => Err(super::middleware::reject_guest(&self.request, self.pages)?),
