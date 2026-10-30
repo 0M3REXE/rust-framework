@@ -64,9 +64,7 @@ use messages::{Message as RuleMessage, Presentation};
 /// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a pattern
 /// yourself to pass to `Rule::from`, and naming its errors.
 pub use regex;
-#[doc(hidden)]
-pub use rules::{__PasswordType, __StringType};
-pub use rules::{CustomRule, Rule};
+pub use rules::Rule;
 
 mod rule_error;
 pub use rule_error::{Message, RuleError};
@@ -456,6 +454,12 @@ impl Definition {
         std::iter::once(declared).chain(self.aliases.iter().map(String::as_str))
     }
 
+    /// The first of the declared name and its aliases that `object` has, with its value.
+    fn submitted<'a, 'v>(&'a self, declared: &'a str, object: &'v Map<String, Value>) -> Option<(&'a str, &'v Value)> {
+        self.names(declared)
+            .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
+    }
+
     fn each(&self) -> Option<&Each> {
         match &self.children {
             Some(Children::Each(each)) => Some(each),
@@ -745,16 +749,11 @@ impl Rules {
     /// Unlike [`Request::validate`], field errors don't capture old input
     /// for a form redirect.
     pub async fn validate(&self, input: &Map<String, Value>) -> Result<(), ValidationError> {
-        let errors = self
-            .validate_input(input, None)
+        self.validate_input(input, None)
             .await
             .map_err(ValidationError::Failed)?
-            .errors;
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(ValidationError::Invalid(errors))
-        }
+            .finish(Ok(()))
+            .map_err(ValidationError::Invalid)
     }
 
     pub(crate) async fn validate_input(
@@ -784,9 +783,8 @@ impl Rules {
             }
 
             let (name, value) = definition
-                .names(declared_name)
-                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, Some(value))))
-                .unwrap_or((declared_name, None));
+                .submitted(declared_name, object)
+                .map_or((declared_name.as_str(), None), |(name, value)| (name, Some(value)));
             let path = child_path(prefix, name);
             if name != declared_name {
                 validation
@@ -883,10 +881,7 @@ impl Rules {
 
     fn collect_password_paths(&self, object: &Map<String, Value>, prefix: &str, paths: &mut Vec<String>) {
         for (declared_name, definition) in &self.0 {
-            let Some((name, value)) = definition
-                .names(declared_name)
-                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
-            else {
+            let Some((name, value)) = definition.submitted(declared_name, object) else {
                 continue;
             };
             let path = child_path(prefix, name);
@@ -955,8 +950,8 @@ impl Rules {
 
 #[derive(Default)]
 pub(crate) struct Validation {
-    pub errors: InvalidInput,
-    pub stopped: Vec<String>,
+    errors: InvalidInput,
+    stopped: Vec<String>,
     presentations: IndexMap<String, Presentation>,
     submitted_paths: IndexMap<String, String>,
 }
@@ -977,8 +972,37 @@ impl Validation {
         message.render(&path, self.presentations.get(&path).unwrap_or(&Presentation::default()))
     }
 
+    /// The decoded input, or the rule errors joined by decoding errors for fields without rule
+    /// errors and outside a field whose rules stopped.
+    pub(crate) fn finish<T>(mut self, decoded: Result<T, InvalidInput>) -> Result<T, InvalidInput> {
+        let mut errors = std::mem::take(&mut self.errors);
+        if let Err(invalid) = &decoded {
+            for (field, messages) in invalid.errors() {
+                let field = self.submitted_path(field);
+                let has_rule_errors = errors.errors().contains_key(&field);
+                let has_stopped_parent = self
+                    .stopped
+                    .iter()
+                    .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
+
+                if has_rule_errors || has_stopped_parent {
+                    continue;
+                }
+                for message in messages {
+                    errors.add(&field, message);
+                }
+            }
+        }
+
+        match decoded {
+            Ok(input) if errors.is_empty() => Ok(input),
+            Err(invalid) if errors.is_empty() => Err(invalid),
+            _ => Err(errors),
+        }
+    }
+
     // Serde can name the declared field when rejecting a recovery placeholder for an alias...
-    pub(crate) fn submitted_path(&self, path: &str) -> String {
+    fn submitted_path(&self, path: &str) -> String {
         let mut submitted = String::new();
         for segment in path.split('.') {
             if !submitted.is_empty() {

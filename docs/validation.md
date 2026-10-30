@@ -884,7 +884,7 @@ pub async fn update(Valid(profile): Valid<UpdateProfile>) -> laravel::Result<Red
 }
 ```
 
-An uploaded file counts as a value for `required`, so `required` fails when the file input is left empty. Use `Option<UploadedFile>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<UploadedFile>`, and the file rules check every file in the list.
+An uploaded file counts as a value for `required` and the other presence rules, such as `required_without` and `prohibited`, so `required` fails when the file input is left empty. Use `Option<UploadedFile>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<UploadedFile>`, and the file rules check every file in the list.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |

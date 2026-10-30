@@ -42,6 +42,22 @@ pub(super) fn string_or_number(
     (!numeric_text(field).as_deref().is_some_and(valid)).then(|| Message::new(rule))
 }
 
+pub(super) fn string_type(field: &Field<'_>) -> Option<Message> {
+    field
+        .value
+        .is_some_and(|value| !value.is_null() && !value.is_string())
+        .then(|| Message::new("string"))
+}
+
+pub(super) fn password(field: &Field<'_>) -> Option<Message> {
+    let max = crate::hash::MAX_PASSWORD_BYTES;
+    field
+        .value
+        .and_then(Value::as_str)
+        .is_some_and(|password| password.len() > max)
+        .then(|| Message::new("max_bytes").with("max", max.to_string()))
+}
+
 pub(super) fn json(field: &Field<'_>) -> Option<Message> {
     (!field.value.and_then(scalar_text).as_deref().is_some_and(valid_json)).then(|| Message::new("json"))
 }
