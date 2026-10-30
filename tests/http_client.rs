@@ -977,29 +977,11 @@ async fn failures_from_fakes_reach_the_exception_handler() {
 }
 
 #[tokio::test]
-async fn an_empty_fake_answers_everything_with_an_empty_ok() {
-    let app = application();
-    app.scope(async || {
-        let http = client::fake();
-        http.assert_nothing_sent();
-
-        let response = client::post("https://example.com/users")
-            .form([("name", "Taylor")])
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), 200);
-        assert!(response.bytes().is_empty());
-        http.assert_sent(|request| request.data()["name"] == "Taylor");
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn unmatched_requests_get_an_empty_ok_by_default() {
     let app = application();
     app.scope(async || {
         let http = client::fake().with("github.com/*", "ok");
+        http.assert_nothing_sent();
 
         assert_eq!(client::get("https://github.com/laravel").await.unwrap().text(), "ok");
         let unmatched = client::get("https://laravel.com/docs").await.unwrap();
