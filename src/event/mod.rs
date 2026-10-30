@@ -42,7 +42,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
 use crate::Result;
-use crate::container::{self, CallbackResult, Inject, Services};
+use crate::container::{__Injectable, CallbackResult, Inject, Services};
 use crate::context::Context;
 
 /// Mark an async function as an event listener.
@@ -93,7 +93,7 @@ use crate::context::Context;
 /// }
 /// ```
 ///
-/// On the impl of a unit struct, `#[listener(queued)]` takes an async `handle` function, and
+/// On the impl of a struct, `#[listener(queued)]` takes an async `handle` function, and
 /// optional `failed`, `should_queue`, `middleware` and `debounce_id` functions. None of them take
 /// `self`: `handle` and `failed` take the `Event<T>` first, and the others take `&T`.
 ///
@@ -261,6 +261,13 @@ impl Dispatcher {
         H: Listener<E, Args>,
     {
         self.register(listener, true)
+    }
+
+    /// Append a queued listener by its type, as `#[listener(queued)]` discovery does, since a
+    /// listener struct may have fields its registration can't fill.
+    #[doc(hidden)]
+    pub fn __listen_queued<L: QueuedListener>(&mut self) -> &mut Self {
+        self.listen_after_commit(queued::push::<L>)
     }
 
     fn register<E, Args, H>(&mut self, listener: H, after_commit: bool) -> &mut Self
@@ -534,37 +541,6 @@ pub trait Listener<E, Args>: Send + Sync + 'static {
     fn call(&self, event: Event<E>) -> impl Future<Output = Result<()>> + Send;
 }
 
-#[doc(hidden)]
-pub trait __Dependency: sealed::Dependency + Sized + Send + 'static {
-    fn resolve(listener: &'static str) -> impl Future<Output = Result<Self>> + Send;
-}
-
-impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
-    fn resolve(listener: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("event listener injection");
-
-        async move {
-            container::inject(&context)
-                .await
-                .map_err(|error| error.context(format!("injecting event listener `{listener}` failed")))
-        }
-    }
-}
-
-impl<T: Send + Sync + 'static> __Dependency for crate::config::Section<T> {
-    fn resolve(_listener: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let section = Self::of(Context::expect("event listener injection").config());
-
-        std::future::ready(section)
-    }
-}
-
-mod sealed {
-    pub trait Dependency {}
-    impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
-    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
-}
-
 macro_rules! listener {
     ($($arg:ident),*) => {
         impl<E, H, F, R, $($arg,)*> Listener<E, ($($arg,)*)> for H
@@ -572,7 +548,7 @@ macro_rules! listener {
               H: Fn(Event<E>, $($arg),*) -> F + Send + Sync + 'static,
               F: Future<Output = R> + Send,
               R: CallbackResult,
-              $($arg: __Dependency,)*
+              $($arg: __Injectable,)*
         {
             async fn call(&self, event: Event<E>) -> Result<()> {
                 self(event, $($arg::resolve(type_name::<H>()).await?),*).await.into_result()

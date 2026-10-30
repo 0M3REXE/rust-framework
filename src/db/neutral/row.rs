@@ -147,6 +147,9 @@ impl AnyRow {
 
 /// A value supported by the driver-neutral row interface.
 /// The trait is implemented for primitives, temporal types, decimals, JSON, identifiers and nullable forms.
+#[diagnostic::on_unimplemented(
+    note = "mark a `FromRow` field `#[db(json)]` to decode it from a JSON column"
+)]
 pub trait Decode: private::Sealed + Sized {
     #[doc(hidden)]
     const NULLABLE: bool = false;

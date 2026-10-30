@@ -110,6 +110,11 @@ impl Channel {
 ///     }
 /// }
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a broadcast event",
+    note = "implement `Broadcast` for it, or list its channels in the attribute, as in \
+            `#[event(broadcast(private = \"..\"))]`"
+)]
 pub trait Broadcast: __Event {
     /// Channels to publish to. An empty list skips delivery.
     ///

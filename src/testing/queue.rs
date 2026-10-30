@@ -7,7 +7,8 @@ use tracing::Instrument;
 
 use crate::context::Context;
 use crate::queue::{
-    Batch, BatchId, Callback, Catch, EncodedJob, Finally, Job, JobList, Link, Outcome, Payload, Place, Ran, Then,
+    Batch, BatchId, Callback, Catch, EncodedCallback, EncodedJob, Finally, Job, JobList, Link, Outcome, Payload, Place,
+    Point, Ran, Then,
 };
 use crate::{Application, Error};
 
@@ -405,19 +406,16 @@ impl<C: Callback> TestCallback<C> {
         self
     }
 
-    async fn call<F, Fut>(self, failing: bool, call: F) -> crate::Result<()>
-    where
-        F: FnOnce(C, Batch) -> Fut + Send + 'static,
-        Fut: Future<Output = crate::Result<()>> + Send,
-    {
+    async fn call(self, method: Method) -> crate::Result<()> {
         let Self {
             application,
             callback,
             batch,
         } = self;
-        let failed = batch.failed.unwrap_or(u64::from(failing));
+        let failed = batch.failed.unwrap_or(u64::from(matches!(method, Method::Catch(_))));
         let pending = batch.pending.unwrap_or(failed);
         let total = batch.total.unwrap_or(1).max(pending).max(failed);
+        let callback = EncodedCallback::new(callback)?;
 
         application
             .scope(async move || {
@@ -431,39 +429,41 @@ impl<C: Callback> TestCallback<C> {
                     // Failed jobs stay pending, so a batch is finished once only they are...
                     (pending == failed).then_some(now),
                 );
-                // A worker calls the callback it decodes from the stored batch, not the value given...
-                let callback = serde_json::to_value(callback)
-                    .and_then(serde_json::from_value::<C>)
-                    .map_err(|error| {
-                        Error::msg(500, format!("the callback `{}` couldn't be decoded: {error}", C::NAME))
-                    })?;
-                crate::queue::catch(call(callback, batch)).await
+                let point = match &method {
+                    Method::Then => Point::Then(&batch),
+                    Method::Catch(error) => Point::Catch(Some(&batch), error),
+                    Method::Finally => Point::Finally(&batch),
+                };
+                callback.run(point).await
             })
             .await
     }
 }
 
+/// The callback method a [`TestCallback`] calls.
+enum Method {
+    Then,
+    Catch(Error),
+    Finally,
+}
+
 impl<C: Then> TestCallback<C> {
     /// Call the callback's `then`, as a batch whose jobs all succeeded does.
     pub fn then(self) -> impl Future<Output = crate::Result<()>> + Send {
-        self.call(false, |callback, batch| async move { callback.then(&batch).await })
+        self.call(Method::Then)
     }
 }
 
 impl<C: Catch> TestCallback<C> {
     /// Call the callback's `catch` with `error`, as the worker does when a job fails for good.
     pub fn catch(self, error: impl Into<Error>) -> impl Future<Output = crate::Result<()>> + Send {
-        let error = error.into();
-
-        self.call(true, |callback, batch| async move {
-            callback.catch(Some(&batch), &error).await
-        })
+        self.call(Method::Catch(error.into()))
     }
 }
 
 impl<C: Finally> TestCallback<C> {
     /// Call the callback's `finally`, as a batch whose jobs have all run does.
     pub fn finally(self) -> impl Future<Output = crate::Result<()>> + Send {
-        self.call(false, |callback, batch| async move { callback.finally(&batch).await })
+        self.call(Method::Finally)
     }
 }

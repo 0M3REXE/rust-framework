@@ -72,7 +72,7 @@ pub(crate) fn arguments<'a>(
         } else if is_dependency(ty) {
             let binding = format_ident!("__laravel_dependency_{index}");
             arguments.resolve.push(quote_spanned! {ty.span()=>
-                let #binding: #ty = <#ty as ::laravel::queue::__Dependency>::resolve(#owner).await?;
+                let #binding: #ty = <#ty as ::laravel::container::__Injectable>::resolve(#owner).await?;
             });
             arguments.values.push(quote!(#binding));
         } else {

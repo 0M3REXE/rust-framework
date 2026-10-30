@@ -191,10 +191,7 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
     }
     let ty = &*implementation.self_ty;
     let Type::Path(path) = ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`listener` goes on the impl of a unit struct",
-        ));
+        return Err(syn::Error::new_spanned(ty, "`listener` goes on the impl of a struct"));
     };
     let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
@@ -340,7 +337,7 @@ fn registration(ty: &Type) -> TokenStream {
             ::laravel::event::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: ::std::any::type_name::<#ty>,
-                register: |events| { events.listen(#ty); },
+                register: |events| { events.__listen_queued::<#ty>(); },
             }
         }
     }

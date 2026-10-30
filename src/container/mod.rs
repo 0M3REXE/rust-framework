@@ -149,6 +149,37 @@ impl __Dependency for Container {
     }
 }
 
+/// A service or config section that a job, listener or callback receives as it runs, resolved in
+/// the current context for the `owner` it names in errors.
+#[doc(hidden)]
+pub trait __Injectable: sealed::Injectable + Sized + Send + 'static {
+    fn resolve(owner: &'static str) -> impl Future<Output = Result<Self>> + Send;
+}
+
+impl<T: ?Sized + Send + Sync + 'static> __Injectable for Inject<T> {
+    fn resolve(owner: &'static str) -> impl Future<Output = Result<Self>> + Send {
+        let context = Context::expect(owner);
+
+        async move {
+            inject(&context)
+                .await
+                .map_err(|error| error.for_boot(format!("injecting `{owner}` failed")))
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> __Injectable for crate::config::Section<T> {
+    fn resolve(owner: &'static str) -> impl Future<Output = Result<Self>> + Send {
+        std::future::ready(Self::of(Context::expect(owner).config()))
+    }
+}
+
+mod sealed {
+    pub trait Injectable {}
+    impl<T: ?Sized + Send + Sync + 'static> Injectable for super::Inject<T> {}
+    impl<T: Send + Sync + 'static> Injectable for crate::config::Section<T> {}
+}
+
 #[doc(hidden)]
 pub use inventory as __inventory;
 
