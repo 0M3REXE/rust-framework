@@ -9,11 +9,12 @@ use serde_json::Value;
 
 use super::batch::{BatchId, BatchSpec};
 use super::callback::{ChainCatch, EncodedCallback, Point};
-use super::dispatch::{Delay, own_queue, send};
+use super::dispatch::{own_queue, send};
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// A job encoded for its payload: its ID, name and data. The ID is chosen when the job is
@@ -303,7 +304,7 @@ pub enum ChainDispatched {
 #[must_use = "a chain is dispatched only when it's awaited"]
 pub struct PendingChain {
     chain: Result<Chain>,
-    delay: Option<Delay>,
+    delay: Option<Moment>,
     caller: &'static Location<'static>,
 }
 
@@ -349,7 +350,7 @@ impl PendingChain {
     /// Keep the chain's first job from running for a while, as `10.minutes()`, or until a time.
     /// A chain starting with a batch can't have a delay.
     /// The jobs after it run as soon as the job before them finishes.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
         self
     }

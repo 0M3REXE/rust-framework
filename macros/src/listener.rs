@@ -305,9 +305,9 @@ fn listener_impl(queued: &Queued, ty: &Type, ident: &Ident, event: &Type, method
         }
     });
     let delay = queued.delay.as_ref().map(|delay| {
-        let delay = quote_spanned! {delay.span()=> ::std::convert::Into::<::laravel::queue::Delay>::into(#delay)};
+        let delay = quote_spanned! {delay.span()=> ::std::convert::Into::<::laravel::time::Moment>::into(#delay)};
         quote! {
-            fn delay() -> ::std::option::Option<::laravel::queue::Delay> {
+            fn delay() -> ::std::option::Option<::laravel::time::Moment> {
                 #[allow(unused_imports)]
                 use ::laravel::time::ToSpan as _;
 

@@ -77,7 +77,7 @@ pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub(crate) use self::chain::{EncodedJob, Link};
 pub(crate) use self::dispatch::Placement;
-pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
+pub use self::dispatch::{PendingBulk, PendingDispatch};
 pub use self::driver::{
     ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, Reservation, ReservedJob,
 };
