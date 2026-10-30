@@ -466,18 +466,7 @@ impl Console {
 
         let result = if self.marks_stderr() {
             let marker = tone.paint(marker, self.stderr_colors());
-            let message = message
-                .lines()
-                .map(|line| {
-                    if line.is_empty() {
-                        String::new()
-                    } else {
-                        format!("  {line}")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            self.try_write_line(Stream::Stderr, &format!("{marker} {}", &message[2..]))
+            self.try_write_line(Stream::Stderr, &marked(&marker, message))
         } else {
             self.try_write_line(Stream::Stderr, message)
         };
@@ -855,6 +844,23 @@ fn placeholderless(argument: &str) -> String {
     }
 }
 
+fn marked(marker: &str, message: &str) -> String {
+    let mut lines = message.lines();
+    let mut marked = marker.to_owned();
+    if let Some(first) = lines.next().filter(|line| !line.is_empty()) {
+        marked.push(' ');
+        marked.push_str(first);
+    }
+    for line in lines {
+        marked.push('\n');
+        if !line.is_empty() {
+            marked.push_str("  ");
+            marked.push_str(line);
+        }
+    }
+    marked
+}
+
 pub(super) fn color_allowed() -> bool {
     std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
         && std::env::var_os("TERM").is_none_or(|value| value != "dumb")
@@ -863,6 +869,14 @@ pub(super) fn color_allowed() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_messages_indent_continuations_and_keep_blank_lines_bare() {
+        assert_eq!(marked("●", "Done."), "● Done.");
+        assert_eq!(marked("●", "First\n\nThird"), "● First\n\n  Third");
+        assert_eq!(marked("●", ""), "●");
+        assert_eq!(marked("●", "\nSecond"), "●\n  Second");
+    }
 
     #[test]
     fn a_closed_stdout_fails_once_and_leaves_stderr_writable() {
