@@ -94,7 +94,7 @@ pub use serde as __serde;
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
 ///
 /// `handle` consumes `self` and may take [`Inject<T>`](crate::container::Inject) services,
-/// [`Section<T>`](crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
+/// [`Section<T>`](struct@crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
 /// order. It returns `()` or `laravel::Result<()>`. An optional async `failed` method runs once
 /// the job has failed for good, with the error as an `&laravel::Error` argument and the same
 /// kinds of arguments as `handle`.
@@ -171,7 +171,7 @@ pub use laravel_omega_macros::job;
 ///
 /// The function takes `next: Next` and returns `laravel::Result<()>`, usually from
 /// `next.run().await`, which runs the rest of the job. Before `next`, it may take
-/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](crate::config::Section)
+/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](struct@crate::config::Section)
 /// config sections and an [`&Attempt`](Attempt), in any order. Parameters go after `next`, and
 /// become the struct's fields, so a job passes them when it lists the middleware:
 ///
@@ -219,7 +219,7 @@ pub use laravel_omega_macros::job_middleware as middleware;
 /// good, and `finally` once every job of a batch has run. `then` and `finally` may take the
 /// [`&Batch`](Batch), and `catch` may take the `&Batch` and the job's [`&laravel::Error`](crate::Error).
 /// Each may also take [`Inject<T>`](crate::container::Inject) services and
-/// [`Section<T>`](crate::config::Section) config sections, in any order. A chain calls only
+/// [`Section<T>`](struct@crate::config::Section) config sections, in any order. A chain calls only
 /// `catch` methods that don't take a `&Batch`.
 ///
 /// ```no_run

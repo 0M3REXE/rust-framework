@@ -48,19 +48,7 @@ impl DatabaseStore {
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {
-        prepare(
-            connection,
-            template,
-            &[
-                ("table", &self.table),
-                ("id", "id"),
-                ("user_id", "user_id"),
-                ("ip_address", "ip_address"),
-                ("user_agent", "user_agent"),
-                ("payload", "payload"),
-                ("last_activity", "last_activity"),
-            ],
-        )
+        prepare(connection, template, &[("table", &self.table)])
     }
 }
 

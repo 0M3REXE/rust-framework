@@ -60,7 +60,7 @@ Without a driver feature, the `laravel::db` module doesn't exist. The `database`
 <a name="configuration"></a>
 ## Configuration
 
-Database settings live in `src/config/database.rs`. The skeleton defines one connection, named `postgres`. `DB_CONNECTION` chooses the default connection, and the skeleton's `.env.example` sets it to `postgres`. `DATABASE_URL` replaces the default connection's URL and keeps its other settings. If the config file doesn't define that connection, `DATABASE_URL` defines it:
+Database settings live in `src/config/database.rs`. The skeleton defines one connection, named `postgres`. `DB_CONNECTION` chooses the default connection, and the skeleton's `.env.example` sets it to `postgres`. `DATABASE_URL` replaces the default connection's URL and keeps its other settings. If the config file doesn't define that connection, `DATABASE_URL` defines it. The config file applies it with `Database::apply_database_url`, after defining its connections:
 
 ```ini
 DB_CONNECTION=postgres

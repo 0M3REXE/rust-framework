@@ -73,14 +73,7 @@ impl DatabaseStore {
         crate::db::template::prepare(
             connection,
             template,
-            &[
-                ("table", &self.table),
-                ("locks", &self.lock_table),
-                ("key", "key"),
-                ("value", "value"),
-                ("owner", "owner"),
-                ("expiration", "expiration"),
-            ],
+            &[("table", &self.table), ("locks", &self.lock_table)],
         )
     }
 

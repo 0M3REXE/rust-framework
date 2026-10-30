@@ -458,7 +458,7 @@ impl Registrar {
         })
     }
 
-    /// Register this crate's [`#[singleton]`](singleton) functions and [`#[derive(Service)]`](Service)
+    /// Register this crate's [`#[singleton]`](macro@super::singleton) functions and [`#[derive(Service)]`](derive@super::Service)
     /// types, its [`#[listener]`](crate::event::listener) functions, and its
     /// [command functions](macro@crate::console::command).
     ///

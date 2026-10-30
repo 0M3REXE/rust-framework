@@ -155,20 +155,7 @@ impl Table {
     }
 
     fn query(&self, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(
-            &self.connection,
-            template,
-            &[
-                ("table", &*self.table),
-                ("id", "id"),
-                ("queue", "queue"),
-                ("payload", "payload"),
-                ("attempts", "attempts"),
-                ("reserved_at", "reserved_at"),
-                ("available_at", "available_at"),
-                ("created_at", "created_at"),
-            ],
-        )
+        crate::db::template::prepare(&self.connection, template, &[("table", &*self.table)])
     }
 
     async fn reserve(&self, queue: &str) -> Result<Option<Reserved>> {
@@ -329,20 +316,7 @@ impl Failed {
     }
 
     fn query(&self, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(
-            &self.connection,
-            template,
-            &[
-                ("table", &*self.table),
-                ("id", "id"),
-                ("job_id", "job_id"),
-                ("connection", "connection"),
-                ("queue", "queue"),
-                ("payload", "payload"),
-                ("error", "error"),
-                ("failed_at", "failed_at"),
-            ],
-        )
+        crate::db::template::prepare(&self.connection, template, &[("table", &*self.table)])
     }
 
     const COLUMNS: &str = "{job_id}, {connection}, {queue}, {payload}, {error}, {failed_at}";

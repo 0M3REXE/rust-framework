@@ -912,7 +912,7 @@ impl Request {
     ///
     /// # Panics
     ///
-    /// Panics outside of the application's context, as [`laravel::once`](crate::once) does.
+    /// Panics outside of the application's context, as [`laravel::once`](fn@crate::once) does.
     pub async fn model<T: crate::routing::RouteModel>(&self, name: &str) -> Result<T> {
         crate::routing::find_model(&self.parts, name).await
     }
