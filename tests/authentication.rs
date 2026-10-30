@@ -326,6 +326,12 @@ async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -
     Ok(Redirect::back())
 }
 
+async fn reset_to_a_default_password(auth: Auth<User>) -> laravel::Result<Redirect> {
+    auth.update_password(&"default-password".into()).await?;
+
+    Ok(Redirect::back())
+}
+
 /// Projects by ID, with the ID of the user who owns each.
 const PROJECTS: [(u64, u64); 2] = [(1, 1), (2, 2)];
 
@@ -444,6 +450,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                     });
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
+                route.post("/password/default", reset_to_a_default_password);
                 route.put("/teams/{team}", rename_team);
                 route.get("/projects/{project}/edit", edit_project);
                 route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -760,6 +767,22 @@ async fn a_password_changed_elsewhere_logs_the_session_out() {
         .with_cookies_from(&response)
         .await
         .assert_redirect_to("http://localhost/login");
+}
+
+#[tokio::test]
+async fn guests_that_a_request_guard_or_a_password_change_rejects_are_sent_to_log_in() {
+    let (app, _) = with_taylor().await;
+
+    app.post("/password/default")
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_redirect_to("http://localhost/login");
+    app.get("/keyed").await.assert_redirect_to("http://localhost/login");
+    app.post("/password/default")
+        .json(json!({}))
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "Unauthenticated.");
 }
 
 #[tokio::test]

@@ -4,7 +4,6 @@ mod boundary;
 mod page;
 pub(crate) mod panic;
 
-use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;
 use std::sync::Arc;
@@ -16,7 +15,7 @@ use serde_json::{Value, json};
 use self::boundary::PendingError;
 use crate::error::Error;
 use crate::http::{IntoStatusCode, Request, StatusCode};
-use crate::validation::InvalidInput;
+use crate::rate_limit::TooManyAttempts;
 
 #[cfg(feature = "inertia")]
 pub(crate) use self::boundary::RenderRequest;
@@ -67,7 +66,7 @@ pub struct __Status {
 }
 inventory::collect!(__Status);
 
-fn derived_status(error: &Error) -> Option<StatusCode> {
+pub(crate) fn derived_status(error: &Error) -> Option<StatusCode> {
     inventory::iter::<__Status>
         .into_iter()
         .find_map(|status| (status.of)(error))
@@ -132,7 +131,16 @@ impl Default for Exceptions {
             responders: Vec::new(),
             dont_flash: Vec::new(),
         };
-        exceptions.status::<InvalidInput>(StatusCode::UNPROCESSABLE_ENTITY);
+        exceptions.renderers.push(Arc::new(crate::auth::redirect_guest));
+        exceptions
+            .renderers
+            .push(Arc::new(crate::validation::invalid_input::render));
+        exceptions.respond(|mut response, error, _request| {
+            if let Some(limited) = error.downcast_ref::<TooManyAttempts>() {
+                append_missing(&limited.headers(), response.headers_mut(), &[]);
+            }
+            response
+        });
         exceptions
     }
 }
@@ -322,9 +330,6 @@ impl ExceptionHandler {
         if let Some(headers) = error.headers() {
             append_missing(headers, response.headers_mut(), &[]);
         }
-        if let Some(limited) = error.downcast_ref::<crate::rate_limit::TooManyAttempts>() {
-            append_missing(&limited.headers(), response.headers_mut(), &[]);
-        }
 
         let mut response = self
             .exceptions
@@ -407,34 +412,8 @@ impl ExceptionHandler {
             error.to_string()
         };
 
-        if status == StatusCode::UNAUTHORIZED
-            && let Some(crate::auth::Unauthenticated { login: Some(login) }) = error.downcast_ref()
-        {
-            return crate::http::IntoResponse::into_response(crate::http::Redirect::to(login.clone())).into_http();
-        }
-
-        if status == StatusCode::UNPROCESSABLE_ENTITY
-            && let Some(invalid) = error.downcast_ref::<InvalidInput>()
-            && !request.expects_json()
-            && request.session().is_ok()
-        {
-            let input = crate::context::Context::current().and_then(|context| context.form_input());
-            let input = input.as_deref().unwrap_or_else(|| request.all());
-            let errors = match input.get("_form").and_then(Value::as_str) {
-                Some(form) if !form.is_empty() => Cow::Owned(invalid.clone().for_form(form)),
-                _ => Cow::Borrowed(invalid),
-            };
-
-            let redirect = crate::http::Redirect::back().with_errors(errors).with_input(input);
-            return crate::http::IntoResponse::into_response(redirect).into_http();
-        }
-
         if request.expects_json() {
             let mut body = json!({ "message": message });
-
-            if let Some(invalid) = error.downcast_ref::<InvalidInput>() {
-                body["errors"] = json!(invalid);
-            }
 
             if self.debug && is_failure {
                 body["exception"] = Value::from(error.type_name());

@@ -165,7 +165,7 @@ Every abort helper takes the status as a number or a `StatusCode`, so `abort!(40
 > [!NOTE]
 > A number that isn't an HTTP status code, such as `abort!(42)`, is a bug, so it panics. `abort_if` and `or_abort` check the status even when they don't abort, so you'll find the mistake the first time the code runs.
 
-The `abort` and `abort_with` functions build the same error as a value: a `laravel::Error` holding a `laravel::HttpError`. Use them to [add headers](#headers) or to turn a missing value into an error:
+The `abort` and `abort_with` functions build the same error as a value: a `laravel::Error` with the status and message. Use them to [add headers](#headers) or to turn a missing value into an error:
 
 ```rust
 let user = users.find(id).await?.ok_or_else(|| laravel::abort(404))?;
