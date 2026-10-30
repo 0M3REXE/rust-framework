@@ -13,11 +13,13 @@ fn manager() -> DatabaseManager {
 
 #[tokio::test]
 async fn initialization_runs_on_each_physical_connection_and_replacement() -> laravel::Result<()> {
-    let connection = manager().connect_for::<Sqlite>(
-        ConnectionConfig::sqlite(SqliteConnectOptions::new().in_memory(true))
-            .initialize("CREATE TEMP TABLE session_policy (value INTEGER)")
-            .initialize("INSERT INTO session_policy VALUES (42)"),
-    )?;
+    let connection = manager()
+        .connect(
+            ConnectionConfig::sqlite(SqliteConnectOptions::new().in_memory(true))
+                .initialize("CREATE TEMP TABLE session_policy (value INTEGER)")
+                .initialize("INSERT INTO session_policy VALUES (42)"),
+        )?
+        .typed::<Sqlite>()?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
     let mut first = pool.acquire().await?;
@@ -45,7 +47,7 @@ async fn endpoint_url_replaces_native_options_but_keeps_initialization() -> lara
     let mut config = ConnectionConfig::sqlite(SqliteConnectOptions::new().filename("missing/native.sqlite"))
         .initialize("PRAGMA cache_size = 1234");
     config.write = Some(Endpoint::new("sqlite::memory:"));
-    let connection = manager().connect_for::<Sqlite>(config)?;
+    let connection = manager().connect(config)?.typed::<Sqlite>()?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
     let row = sqlx::query("PRAGMA cache_size").fetch_one(&pool).await?;
@@ -71,7 +73,8 @@ async fn typed_options_select_their_driver() -> laravel::Result<()> {
     #[cfg(feature = "database-postgres")]
     assert!(
         manager
-            .connect_for::<Sqlite>(ConnectionConfig::postgres(Default::default()))
+            .connect(ConnectionConfig::postgres(Default::default()))?
+            .typed::<Sqlite>()
             .is_err()
     );
     Ok(())
@@ -81,7 +84,7 @@ async fn typed_options_select_their_driver() -> laravel::Result<()> {
 async fn failed_initialization_never_leases_a_connection() -> laravel::Result<()> {
     let mut config = ConnectionConfig::new("sqlite::memory:").initialize("SELECT * FROM missing_session_table");
     config.acquire_timeout = Duration::from_millis(100).into();
-    let connection = manager().connect_for::<Sqlite>(config)?;
+    let connection = manager().connect(config)?.typed::<Sqlite>()?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
     assert!(pool.acquire().await.is_err());

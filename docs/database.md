@@ -806,13 +806,12 @@ Application::configure().booted(async |app| {
 });
 ```
 
-Providers can do the same in `boot`, and requests and commands can use `db::manager().add_connection(...)` or inject `DatabaseManager`. For a one-off connection that doesn't need a name, use `manager.connect_for::<Sqlite>(ConnectionConfig::new(...))` and keep the handle to reuse its pools. The manager also controls connection lifecycles:
+Providers can do the same in `boot`, and requests and commands can use `db::manager().add_connection(...)` or inject `DatabaseManager`. For a one-off connection that doesn't need a name, use `manager.connect(ConnectionConfig::new(...))?.typed::<Sqlite>()` and keep the handle to reuse its pools. The manager also controls connection lifecycles:
 
 | Method | Effect |
 | --- | --- |
 | `add_connection(name, config)` | Replaces the definition for future lookups. Existing handles keep their old config and pools, which close once those handles are dropped. |
 | `manager.disconnect(name)` or `connection.disconnect()` | Retires the pools. They reopen lazily on next use. |
-| `manager.reconnect(name)` | Refreshes the pools lazily, keeping the connection's identity. |
 | `manager.purge(name)` | Gives future lookups a fresh identity and pools. Existing handles stay valid, and the old pools close once they're dropped. |
 | `manager.remove_connection(name)` | Removes the definition. Existing handles stay valid, and its pools close once they're dropped. |
 | `connection.close().await` | Closes the pools and waits for checked-out connections. |
@@ -837,7 +836,7 @@ db::using_connection("tenant_42", async {
 }).await?;
 ```
 
-Overrides nest, and each one restores the previous default when it ends, even on cancellation or panic. Tasks spawned through the framework inherit them, but raw Tokio tasks don't. `manager.using_connection(name, future)` works outside an application context too. For introspection, the manager offers `default_connection`, `connection_names`, `configuration(name)`, `supported_drivers`, and `available_drivers`.
+Overrides nest, and each one restores the previous default when it ends, even on cancellation or panic. Tasks spawned through the framework inherit them, but raw Tokio tasks don't. `manager.using_connection(name, future)` works outside an application context too. For introspection, the manager offers `default_connection_name`, `connection_names`, and `configuration(name)`.
 
 <a name="native-sqlx-access"></a>
 ## Native SQLx access
