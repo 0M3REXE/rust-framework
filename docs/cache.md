@@ -117,7 +117,7 @@ When a store fails, the failover store skips it for the next 10 seconds, then tr
 
 Only failures of the store itself fail over. An error about the value, such as incrementing a value that isn't an integer, comes back from the store that holds the value.
 
-Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible once the first store is back. Fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
+Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible while the first store works, and can reappear during a later outage, even after you forget or flush it. Fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
 
 [Locks](#atomic-locks) don't fail over. They always use the first store, so while the first store is down, lock operations return its error. Values do fail over, so `add` can claim a key in the fallback during an outage. When only one process may do the work, use a lock rather than `add`.
 
@@ -504,23 +504,7 @@ Keys are written without the cache prefix, and values are never logged. For `man
 <a name="custom-drivers"></a>
 ## Custom drivers
 
-A store is any type that implements `laravel::cache::Store`. Its six required async methods keep encoded string values by key, and the `Repository` handles serialization, prefixes, lifetimes, logging, and memoization. Methods like `increment_or_add`, `touch`, `many`, and `put_many` have default implementations built on the required methods, and a store can override them with a single atomic step. `prune` does nothing unless the store overrides it. [Rate limiting](rate-limiting.md) needs `compare_and_swap`, which stores a value only when the key's current value matches, in one atomic step. It fails by default, so a store without it can't rate limit. Locks are optional. To support them, implement `laravel::cache::LockStore` and its five methods: `acquire_lock`, `release_lock`, `force_release_lock`, `refresh_lock`, and `lock_owner`. Then return the store from `Store::locks`:
-
-```rust
-impl Store for MemcachedStore {
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-
-    // get, put, add, increment, forget, and flush...
-}
-
-impl LockStore for MemcachedStore {
-    // acquire_lock, release_lock, force_release_lock, refresh_lock, and lock_owner...
-}
-```
-
-A store that doesn't override `locks` has no locks, and locking it is an error.
+A store is any type that implements `laravel::cache::Store`. Its six required async methods keep encoded string values by key, and the `Repository` handles serialization, prefixes, lifetimes, logging, and memoization. Methods like `increment_or_add`, `touch`, `many`, and `put_many` have default implementations built on the required methods, and a store can override them with a single atomic step. `prune` does nothing unless the store overrides it. [Rate limiting](rate-limiting.md) needs `compare_and_swap`, which stores a value only when the key's current value matches, in one atomic step. It fails by default, so a store without it can't rate limit. Locks are optional, too. To support them, override the five lock methods: `acquire_lock`, `release_lock`, `force_release_lock`, `refresh_lock`, and `lock_owner`. They fail by default, so locking a store without them is an error.
 
 Register drivers by name. A package usually registers its store as a singleton that reads settings from the package's own config section, and the driver's factory resolves that singleton:
 

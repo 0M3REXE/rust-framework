@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::{self, CacheManager, LockStore, LockTimeout, MemoryStore, Store};
+use laravel::cache::{self, CacheManager, LockTimeout, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
 use laravel::container::Inject;
@@ -661,12 +661,6 @@ impl Store for SlowLocks {
     async fn flush(&self) -> laravel::Result<()> {
         self.0.flush().await
     }
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for SlowLocks {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> {
         let taken = self.0.acquire_lock(name, owner, ttl).await?;
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -833,9 +827,7 @@ async fn lock_names_carry_the_prefix_and_stores_without_locks_fail() -> laravel:
         let lock = cache::store("shared")?.lock("reports", MINUTE);
         assert!(lock.acquire().await?);
         assert_eq!(
-            LockStore::lock_owner(&shared, "laravel_cache_reports")
-                .await?
-                .as_deref(),
+            Store::lock_owner(&shared, "laravel_cache_reports").await?.as_deref(),
             Some(lock.owner())
         );
 

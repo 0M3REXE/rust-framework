@@ -115,7 +115,7 @@ fn selects_database(url: &str) -> bool {
 /// let mut connection = ConnectionConfig::new("rediss://app:secret@redis.internal:6380").database(2);
 /// connection.response_timeout = Some(10.seconds().into());
 /// ```
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ConnectionConfig {
     /// What the connection connects to: one server's URL, or a cluster's nodes.
     pub source: Source,
@@ -166,17 +166,6 @@ impl ConnectionConfig {
         self.database = Some(database);
 
         self
-    }
-}
-
-impl fmt::Debug for ConnectionConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ConnectionConfig")
-            .field("source", &self.source)
-            .field("database", &self.database)
-            .field("connect_timeout", &self.connect_timeout)
-            .field("response_timeout", &self.response_timeout)
-            .finish()
     }
 }
 
