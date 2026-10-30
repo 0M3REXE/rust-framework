@@ -47,7 +47,19 @@ fn host(uri: &http::Uri, app_url: &str) -> HeaderValue {
     HeaderValue::try_from(host).unwrap_or_else(|_| HeaderValue::from_static("localhost"))
 }
 
-/// A request to send to the application. Await it to get the response.
+/// A request to send to the application. Await it to boot the application if needed, send the
+/// request and get the response.
+///
+/// A response whose body fails part way, as an erroring stream does, fails
+/// the test unless the test asserts the failure with
+/// [`assert_body_failed`](TestResponse::assert_body_failed).
+///
+/// # Panics
+///
+/// Awaiting it panics when the application fails to boot, an
+/// [attached](Self::attach) file can't be read or goes with a
+/// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
+/// follows more than ten redirects.
 #[derive(Debug)]
 #[must_use = "a test request does nothing unless awaited"]
 pub struct TestRequest {
@@ -415,19 +427,7 @@ impl TestRequest {
         );
     }
 
-    /// Send the request, booting the application first if needed.
-    ///
-    /// A response whose body fails part way, as an erroring stream does, fails
-    /// the test unless the test asserts the failure with
-    /// [`assert_body_failed`](TestResponse::assert_body_failed).
-    ///
-    /// # Panics
-    ///
-    /// Panics when the application fails to boot, an
-    /// [attached](Self::attach) file can't be read or goes with a
-    /// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
-    /// follows more than ten redirects.
-    pub async fn send(mut self) -> TestResponse {
+    async fn send(mut self) -> TestResponse {
         if let Err(error) = self.application.boot().await {
             panic!("the application failed to boot: {error}\n\nat {}", self.location);
         }

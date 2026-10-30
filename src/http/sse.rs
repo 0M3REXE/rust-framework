@@ -298,7 +298,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             app.begin_shutdown();
         };
-        let streamed = tokio::time::timeout(Duration::from_secs(5), app.get("/api/forever").send());
+        let streamed = tokio::time::timeout(Duration::from_secs(5), app.get("/api/forever"));
         let (response, ()) = tokio::join!(streamed, stop);
 
         let response = response.expect("the stream ends once the server begins to stop");

@@ -198,7 +198,7 @@ mod tests {
             app.begin_shutdown();
             gate.released.notify_one();
         };
-        let (response, ()) = tokio::join!(app.get("/api/held").send(), stop);
+        let (response, ()) = tokio::join!(app.get("/api/held"), stop);
 
         response.assert_ok().assert_see("finished");
     }
@@ -212,7 +212,7 @@ mod tests {
             gate.started.notified().await;
             app.cut_off_requests();
         };
-        let handled = tokio::time::timeout(Duration::from_secs(5), app.get("/api/held").send());
+        let handled = tokio::time::timeout(Duration::from_secs(5), app.get("/api/held"));
         let (response, ()) = tokio::join!(handled, cut_off);
 
         response.expect("the request is cut off").assert_status(503);
