@@ -91,25 +91,17 @@ mod tests {
     }
 
     #[test]
-    fn names_are_quoted_as_their_mapped_identifier_or_themselves() {
-        let template = "SELECT {payload} FROM {table} WHERE {id} = ? AND data = '{}'";
+    fn names_are_quoted_and_postgres_placeholders_are_numbered() {
+        let template = "SELECT {payload} FROM {table} WHERE {id} = ? AND data = '{}' AND attempts < ?";
         let identifiers = [("table", "app.jobs"), ("id", "job_id")];
 
         assert_eq!(
             render(Driver::MySql, template, &identifiers),
-            "SELECT `payload` FROM `app`.`jobs` WHERE `job_id` = ? AND data = '{}'"
+            "SELECT `payload` FROM `app`.`jobs` WHERE `job_id` = ? AND data = '{}' AND attempts < ?"
         );
         assert_eq!(
             render(Driver::Postgres, template, &identifiers),
-            r#"SELECT "payload" FROM "app"."jobs" WHERE "job_id" = $1 AND data = '{}'"#
-        );
-    }
-
-    #[test]
-    fn postgres_placeholders_are_numbered() {
-        assert_eq!(
-            numbered_placeholders("WHERE key = ? AND expiration <= ?"),
-            "WHERE key = $1 AND expiration <= $2"
+            r#"SELECT "payload" FROM "app"."jobs" WHERE "job_id" = $1 AND data = '{}' AND attempts < $2"#
         );
     }
 }
