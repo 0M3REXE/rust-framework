@@ -1,4 +1,3 @@
-use std::any::TypeId;
 use std::collections::HashMap;
 use std::panic::Location;
 use std::path::Path;
@@ -44,8 +43,8 @@ pub struct CurrentRoute {
 
 #[derive(Debug)]
 struct RouteIdentity {
-    handler_type: Option<TypeId>,
-    handler: String,
+    handler: Option<HandlerId>,
+    handler_name: String,
     uri: String,
     domain: Option<String>,
     group: Option<Group>,
@@ -56,7 +55,7 @@ impl CurrentRoute {
     /// The path of the route's handler, such as `app::http::handlers::users::show`.
     #[must_use]
     pub fn handler(&self) -> &str {
-        &self.route.handler
+        &self.route.handler_name
     }
 
     /// Whether the route is handled by the given handler: `route.is(users::show)`.
@@ -65,7 +64,7 @@ impl CurrentRoute {
     where
         H: RouteHandler<T>,
     {
-        self.route.handler_type == Some(HandlerId::of(handler).type_id)
+        self.route.handler == Some(HandlerId::of(handler))
     }
 
     /// The URI pattern, such as `/users/{user}`.
@@ -132,7 +131,7 @@ pub struct RouteInfo {
 #[derive(Debug, Default)]
 pub struct RouteTable {
     routes: Vec<RouteInfo>,
-    handlers: HashMap<TypeId, Vec<usize>>,
+    handlers: HashMap<HandlerId, Vec<usize>>,
 }
 
 impl RouteTable {
@@ -158,16 +157,15 @@ impl RouteTable {
     where
         H: RouteHandler<T>,
     {
-        self.indexes(HandlerId::of(handler).type_id)
-            .map(|index| &self.routes[index])
+        self.indexes(HandlerId::of(handler)).map(|index| &self.routes[index])
     }
 
     /// The URIs of the routes a handler handles.
-    pub(crate) fn uris_of(&self, handler: TypeId) -> impl Iterator<Item = &str> {
+    pub(crate) fn uris_of(&self, handler: HandlerId) -> impl Iterator<Item = &str> {
         self.indexes(handler).map(|index| self.routes[index].uri.as_str())
     }
 
-    fn indexes(&self, handler: TypeId) -> impl Iterator<Item = usize> {
+    fn indexes(&self, handler: HandlerId) -> impl Iterator<Item = usize> {
         self.handlers.get(&handler).into_iter().flatten().copied()
     }
 
@@ -177,7 +175,7 @@ impl RouteTable {
             methods: method_names(&route.methods),
             uri: route.uri.clone(),
             domain: route.domain.clone(),
-            handler: route.handler_name.clone(),
+            handler: route.target.to_string(),
             middleware: group_middleware
                 .names()
                 .chain(route.middleware.names())
@@ -185,14 +183,10 @@ impl RouteTable {
                 .collect(),
         };
 
-        if let Some(handler) = route.target.handler_type() {
+        if let Some(handler) = route.target.handler() {
             self.handlers.entry(handler).or_default().push(self.routes.len());
         }
         self.routes.push(info);
-    }
-
-    pub(crate) fn destination(&self, handler: HandlerId, params: Params, root: &str) -> Result<Destination> {
-        self.handler_destination(handler.type_id, handler.name, params, root)
     }
 
     #[cfg(feature = "minijinja")]
@@ -200,25 +194,21 @@ impl RouteTable {
         let ends_with = |handler: &str, name: &str| {
             handler == name || handler.strip_suffix(name).is_some_and(|parent| parent.ends_with("::"))
         };
-        let mut handlers: Vec<(&str, TypeId)> = self
-            .handlers
-            .iter()
-            .map(|(type_id, indexes)| (self.routes[indexes[0]].handler.as_str(), *type_id))
-            .collect();
-        handlers.sort_unstable_by_key(|(handler, _)| *handler);
+        let mut handlers: Vec<HandlerId> = self.handlers.keys().copied().collect();
+        handlers.sort_unstable_by_key(|handler| handler.name);
 
         let matches: Vec<_> = handlers
             .iter()
-            .filter(|(handler, _)| ends_with(handler, name))
+            .filter(|handler| ends_with(handler.name, name))
             .collect();
         match matches.as_slice() {
-            [(handler, type_id)] => self.handler_destination(*type_id, handler, params, root),
+            [handler] => self.destination(**handler, params, root),
             [] => {
                 let last = name.rsplit("::").next().unwrap_or(name);
                 let similar: Vec<String> = handlers
                     .iter()
-                    .filter(|(handler, _)| ends_with(handler, last))
-                    .map(|(handler, _)| format!("`{handler}`"))
+                    .filter(|handler| ends_with(handler.name, last))
+                    .map(|handler| format!("`{}`", handler.name))
                     .collect();
                 let hint = if similar.is_empty() {
                     "`route:list` lists them".to_owned()
@@ -237,7 +227,7 @@ impl RouteTable {
                     "`{name}` could be the handler of more than one route: name more of its path, such as {}",
                     matches
                         .iter()
-                        .map(|(handler, _)| format!("`{handler}`"))
+                        .map(|handler| format!("`{}`", handler.name))
                         .collect::<Vec<_>>()
                         .join(" or ")
                 ),
@@ -245,13 +235,8 @@ impl RouteTable {
         }
     }
 
-    fn handler_destination(
-        &self,
-        handler: TypeId,
-        handler_name: &str,
-        mut params: Params,
-        root: &str,
-    ) -> Result<Destination> {
+    pub(crate) fn destination(&self, handler: HandlerId, mut params: Params, root: &str) -> Result<Destination> {
+        let handler_name = handler.name;
         let mut destinations: Vec<_> = self
             .indexes(handler)
             .map(|index| (&self.routes[index].uri, &self.routes[index].domain))
@@ -481,7 +466,7 @@ fn compile_host(
                 if let Some((_, _, other)) = seen.iter().find(|(seen, ..)| *seen == method) {
                     problems.push(format!(
                         "`{method} {}` is registered twice: by {} and by {}",
-                        route.uri, other.handler_name, route.handler_name
+                        route.uri, other.target, route.target
                     ));
                 }
             }
@@ -500,7 +485,7 @@ fn compile_host(
         if let Err(error) = paths.insert(path, methods) {
             problems.push(format!(
                 "`{}` ({}) can't be registered: {error}",
-                first.uri, first.handler_name
+                first.uri, first.target
             ));
         }
     }
@@ -626,8 +611,8 @@ async fn not_found() -> Error {
 
 fn compile_route(route: &Route, middleware: &MiddlewareConfig, boundary: &ResponseBoundary) -> MethodRouter {
     let identity = Arc::new(RouteIdentity {
-        handler_type: route.target.handler_type(),
-        handler: route.handler_name.clone(),
+        handler: route.target.handler(),
+        handler_name: route.target.to_string(),
         uri: route.uri.clone(),
         domain: route.domain.clone(),
         group: route.group,
@@ -687,7 +672,7 @@ async fn with_current_route(
 /// The paths a route matches, or `None` when it can't be registered, after recording why.
 fn check(route: &Route, domain: Option<&Domain>, problems: &mut Vec<String>) -> Option<Vec<String>> {
     if let Some(problem) = &route.problem {
-        problems.push(format!("`{}` ({}): {problem}", route.uri, route.handler_name));
+        problems.push(format!("`{}` ({}): {problem}", route.uri, route.target));
         return None;
     }
     let paths = match super::pattern::paths(&route.uri) {
@@ -716,7 +701,7 @@ fn check(route: &Route, domain: Option<&Domain>, problems: &mut Vec<String>) -> 
             ));
         }
     }
-    if let Target::Redirect(destination) = &route.target {
+    if let Target::Redirect { to: destination, .. } = &route.target {
         let domain_parameters = domain.into_iter().flat_map(Domain::parameters);
         let parameters: Vec<_> = domain_parameters
             .map(|name| (name, false))
@@ -743,12 +728,12 @@ fn unroutable_methods(route: &Route) -> String {
         .collect();
 
     if unsupported.is_empty() {
-        format!("`{}` ({}) has no HTTP methods", route.uri, route.handler_name)
+        format!("`{}` ({}) has no HTTP methods", route.uri, route.target)
     } else {
         format!(
             "`{}` ({}) uses {}, which the router doesn't support",
             route.uri,
-            route.handler_name,
+            route.target,
             unsupported.join(", ")
         )
     }
