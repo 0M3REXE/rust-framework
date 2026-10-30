@@ -22,7 +22,7 @@ use crate::error::{Error, Result};
 use crate::http::middleware::TrustedClient;
 use crate::routing::{CurrentRoute, Group, RouteHandler, signed};
 use crate::session::Session;
-use crate::str::resembles;
+use crate::str::Str;
 use crate::url::InvalidSignature;
 use crate::validation::PASSWORD_FIELDS;
 
@@ -502,7 +502,7 @@ impl Request {
     /// Whether the path matches a pattern, where `*` is a wildcard:
     /// `request.resembles("admin/*")`.
     pub fn resembles(&self, pattern: &str) -> bool {
-        resembles(pattern.trim_matches('/'), self.path().trim_matches('/'))
+        self.path().trim_matches('/').resembles(pattern.trim_matches('/'))
     }
 
     /// Whether the request's URL is [signed](crate::url::signed_route) by the
