@@ -393,8 +393,8 @@ impl<C: Callback> TestCallback<C> {
         self
     }
 
-    /// Leave this many of the batch's jobs pending. Defaults to the failed jobs for `catch`, and
-    /// to none otherwise, which finishes the batch.
+    /// Leave this many of the batch's jobs pending, counting its failed jobs, as a batch does.
+    /// Defaults to the failed jobs, which finishes the batch.
     pub const fn pending_jobs(mut self, jobs: u64) -> Self {
         self.batch.pending = Some(jobs);
         self
@@ -436,7 +436,8 @@ impl<C: Callback> TestCallback<C> {
                     (total, pending, failed),
                     now,
                     batch.cancelled.then_some(now),
-                    (pending == 0).then_some(now),
+                    // Failed jobs stay pending, so a batch is finished once only they are...
+                    (pending == failed).then_some(now),
                 );
                 // A worker calls the callback it decodes from the stored batch, not the value given...
                 let callback = serde_json::to_value(callback)

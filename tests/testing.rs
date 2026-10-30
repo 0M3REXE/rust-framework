@@ -926,3 +926,38 @@ async fn test_callbacks_fail_when_a_worker_couldnt_decode_them() {
     result.assert_failed();
     assert!(result.error().unwrap().to_string().contains("missing field `note`"));
 }
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FinishedCheck;
+
+#[laravel::queue::callback]
+impl FinishedCheck {
+    async fn finally(self, batch: &laravel::queue::Batch) -> laravel::Result<()> {
+        if batch.is_finished() {
+            Ok(())
+        } else {
+            Err(laravel::Error::msg(500, "unfinished"))
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_callbacks_see_a_batch_whose_jobs_have_all_run_as_finished() {
+    use laravel::testing::RunsJobs;
+
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    app.callback(FinishedCheck)
+        .total_jobs(3)
+        .failed_jobs(1)
+        .finally()
+        .await
+        .assert_succeeded();
+    app.callback(FinishedCheck)
+        .total_jobs(3)
+        .failed_jobs(1)
+        .pending_jobs(2)
+        .finally()
+        .await
+        .assert_failed();
+}
