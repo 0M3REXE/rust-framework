@@ -605,7 +605,7 @@ fn unroutable_methods_are_rejected() {
         .replace_env(Env::default())
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
-                route.on(&[Method::from_bytes(b"PURGE").unwrap()], "/cache", home);
+                route.on(&[Method::GET, Method::from_bytes(b"PURGE").unwrap()], "/cache", home);
             });
         })
         .create();
