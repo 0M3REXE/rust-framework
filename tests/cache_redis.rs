@@ -5,6 +5,7 @@ use std::time::Duration;
 use laravel::Application;
 use laravel::cache::{CacheManager, Repository};
 use laravel::config::Env;
+use laravel::config::cache::StoreConfig;
 use laravel::config::redis::ConnectionConfig;
 use laravel::redis::{Commands, Connection, RedisManager, client};
 
@@ -13,13 +14,14 @@ use crate::redis::{key, server};
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
-/// An application whose default store is the `redis` store, with its own cache prefix. Its `cache` connection
-/// is database 13, which only these tests flush, and its `default` connection, for locks, is database 14.
-fn application(prefix: &str) -> Application {
+/// An application whose default store is `store`, with its own cache prefix. Its `cache` connection is
+/// database 13, which only these tests flush, and its `default` connection, for locks, is database 14. Its
+/// `failover` store tries the `redis` store, then the `memory` store.
+fn application(store: &str, prefix: &str) -> Application {
     let (url, prefix) = (server(), prefix.to_owned());
 
     Application::configure()
-        .replace_env(Env::from_iter([("CACHE_STORE", "redis")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", store)]))
         .with_config(move |config, _| {
             config.cache.prefix = prefix;
             config
@@ -28,6 +30,9 @@ fn application(prefix: &str) -> Application {
             config
                 .redis
                 .add_connection("cache", ConnectionConfig::new(url).database(13));
+            config
+                .cache
+                .add_store("failover", StoreConfig::failover(["redis", "memory"]));
         })
         .create()
 }
@@ -50,7 +55,7 @@ async fn expires_in(connection: &mut Connection, key: &str) -> i64 {
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn values_are_kept_on_the_cache_connection_under_the_prefix() -> laravel::Result<()> {
     let prefix = key("cache");
-    let app = application(&prefix);
+    let app = application("redis", &prefix);
 
     app.scope(async || values_contract(&app, &prefix).await).await
 }
@@ -145,7 +150,7 @@ async fn values_contract(app: &Application, prefix: &str) -> laravel::Result<()>
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn locks_are_kept_on_the_lock_connection_under_the_prefix() -> laravel::Result<()> {
     let prefix = key("cache");
-    let app = application(&prefix);
+    let app = application("redis", &prefix);
 
     app.scope(async || locks_contract(&app, &prefix).await).await
 }
@@ -229,24 +234,7 @@ async fn values_spread_across_the_nodes_of_a_cluster() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn counters_that_arent_integers_are_errors_a_failover_store_returns() -> laravel::Result<()> {
-    use laravel::config::cache::StoreConfig;
-
-    let (url, prefix) = (server(), key("cache"));
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
-        .with_config(move |config, _| {
-            config.cache.prefix = prefix;
-            config
-                .redis
-                .add_connection("default", ConnectionConfig::new(url.clone()).database(14));
-            config
-                .redis
-                .add_connection("cache", ConnectionConfig::new(url).database(13));
-            config
-                .cache
-                .add_store("failover", StoreConfig::failover(["redis", "memory"]));
-        })
-        .create();
+    let app = application("failover", &key("cache"));
 
     app.scope(async || {
         laravel::cache::put("visits", "many", MINUTE).await?;
