@@ -254,7 +254,7 @@ impl Client {
         };
 
         Sender {
-            client: Inject::new(client),
+            client: Inject::from(client),
             fakes: Arc::clone(context.http_client_fakes()),
             base_path: context.config().app.base_path.clone(),
         }

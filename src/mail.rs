@@ -282,7 +282,7 @@ impl MailManager {
     }
 
     fn of(context: &Context) -> Inject<Self> {
-        Inject::new(
+        Inject::from(
             context
                 .services()
                 .built()

@@ -302,7 +302,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
     fn resolve() -> impl Future<Output = Result<Self>> + Send {
         let context = Context::expect("console command injection");
 
-        async move { container::inject(context.services()).await }
+        async move { container::inject(&context).await }
     }
 }
 

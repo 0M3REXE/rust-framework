@@ -315,7 +315,7 @@ impl Dispatcher {
     }
 
     fn of(services: &Services) -> Inject<Self> {
-        Inject::new(
+        Inject::from(
             services
                 .built()
                 .expect("the application registers its dispatcher as an instance"),
@@ -558,7 +558,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
         let context = Context::expect("event listener injection");
 
         async move {
-            container::inject_in(&context)
+            container::inject(&context)
                 .await
                 .map_err(|error| error.context(format!("injecting event listener `{listener}` failed")))
         }

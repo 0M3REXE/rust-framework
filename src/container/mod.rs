@@ -1320,7 +1320,7 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
     let caller = Location::caller();
     async move {
         let context = Context::expect_for("laravel::resolve()", caller);
-        inject_in(&context).await.map_err(|error| {
+        inject(&context).await.map_err(|error| {
             if context.services().is_registered(TypeId::of::<T>()) {
                 error
             } else {
@@ -1351,12 +1351,6 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
 /// The service is built using its binding's lifetime. When no provider registered the service,
 /// or building it fails, `Inject` rejects the request with a server error, which is reported.
 pub struct Inject<T: ?Sized>(Arc<T>);
-
-impl<T: ?Sized> Inject<T> {
-    pub(crate) const fn new(service: Arc<T>) -> Self {
-        Self(service)
-    }
-}
 
 impl<T: ?Sized> Deref for Inject<T> {
     type Target = T;
@@ -1392,6 +1386,22 @@ impl<T: ?Sized> From<Inject<T>> for Arc<T> {
     }
 }
 
+/// A service handle as an injection, such as to call a service function or a handler yourself in a test.
+///
+/// ```
+/// use std::sync::Arc;
+/// use laravel::container::Inject;
+///
+/// pub struct Stripe;
+///
+/// let stripe: Inject<Stripe> = Arc::new(Stripe).into();
+/// ```
+impl<T: ?Sized> From<Arc<T>> for Inject<T> {
+    fn from(service: Arc<T>) -> Self {
+        Self(service)
+    }
+}
+
 impl<T: ?Sized + fmt::Debug> fmt::Debug for Inject<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
@@ -1419,11 +1429,7 @@ where
     }
 }
 
-pub(crate) async fn inject<T: ?Sized + Send + Sync + 'static>(services: &Services) -> Result<Inject<T>> {
-    services.resolve().await.map(Inject)
-}
-
-pub(crate) async fn inject_in<T: ?Sized + Send + Sync + 'static>(context: &Context) -> Result<Inject<T>> {
+pub(crate) async fn inject<T: ?Sized + Send + Sync + 'static>(context: &Context) -> Result<Inject<T>> {
     context.services().resolve_for(context.build_scope()).await.map(Inject)
 }
 

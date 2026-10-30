@@ -31,7 +31,7 @@ use crate::cache::CacheManager;
 use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
-use crate::container::{self, CallbackResult, Container, Inject, Registrar, Services};
+use crate::container::{CallbackResult, Container, Inject, Registrar, Services};
 use crate::context::{Context, Shared};
 use crate::crypt::{AppEncrypter, Cipher, Encrypter, KeyError};
 use crate::embed::Embedded;
@@ -174,7 +174,7 @@ impl Application {
             panic!("the application failed to boot: {error}");
         }
 
-        match container::inject(&self.shared.services).await {
+        match self.shared.services.resolve().await.map(Inject::from) {
             Ok(service) => service,
             Err(error) => panic!("{error}"),
         }

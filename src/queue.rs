@@ -322,7 +322,7 @@ impl QueueManager {
     }
 
     pub(crate) fn of(services: &Services) -> Inject<Self> {
-        Inject::new(
+        Inject::from(
             services
                 .built()
                 .expect("the application registers its queue manager as an instance"),
@@ -758,7 +758,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
         let context = Context::expect("queued job injection");
 
         async move {
-            container::inject_in(&context)
+            container::inject(&context)
                 .await
                 .map_err(|error| error.for_boot(format!("injecting job `{job}` failed")))
         }
