@@ -13,6 +13,7 @@ use tracing::Instrument;
 use super::body::Outgoing;
 use super::error::redact;
 use super::fake::{Answer, Fakes, Recording};
+use super::request::SentBody;
 use super::retry::{Retry, RetryWhen};
 use super::stream::{Body, StreamedResponse, within};
 use super::{ConnectionError, Error, InvalidRequest, PendingRequest, Request, Response};
@@ -301,9 +302,7 @@ impl Client {
                 method: pending.method,
                 url,
                 headers,
-                body: Bytes::new(),
-                fields: Vec::new(),
-                files: Vec::new(),
+                body: SentBody::Bytes(Bytes::new()),
             },
             body,
             timeout: pending.timeout.unwrap_or(self.timeout),
