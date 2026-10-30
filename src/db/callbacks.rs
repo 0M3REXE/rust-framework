@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures_util::FutureExt;
@@ -154,39 +154,38 @@ pub struct Frame {
     parent: Option<Weak<Self>>,
     enclosing: Option<Weak<Self>>,
     state: Mutex<State>,
-    /// Whether the transaction has begun on the database, so queries can run in it.
-    opened: AtomicBool,
     /// Live closures running in this frame, with [`scope`].
     scopes: AtomicUsize,
 }
 
 impl Frame {
-    fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<Arc<Self>>) -> Result<Arc<Self>> {
+    /// A level's frame. A savepoint joins its parent's children once the database has begun it.
+    pub(super) fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<&Arc<Self>>) -> Arc<Self> {
         let enclosing = match parent {
             Some(_) => None,
             None => current().as_ref().map(Arc::downgrade),
         };
-        let frame = Arc::new(Self {
+        Arc::new(Self {
             connection,
             handle,
-            parent: parent.as_ref().map(Arc::downgrade),
+            parent: parent.map(Arc::downgrade),
             enclosing,
             state: Mutex::new(State {
                 status: Status::Pending,
                 callbacks: Vec::new(),
                 children: Vec::new(),
             }),
-            opened: AtomicBool::new(false),
             scopes: AtomicUsize::new(0),
-        });
-        if let Some(parent) = parent {
-            let mut state = parent.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if !matches!(state.status, Status::Pending) {
-                return Err(Error::msg(500, "can't begin work in a completed transaction context"));
-            }
-            state.children.push(Arc::clone(&frame));
-        }
-        Ok(frame)
+        })
+    }
+
+    /// Record a savepoint the database has begun inside this frame's level.
+    pub(super) fn nest(&self, child: Arc<Self>) {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .children
+            .push(child);
     }
 
     pub(super) fn handle<T: 'static>(&self) -> Option<&T> {
@@ -200,11 +199,6 @@ impl Frame {
         )
     }
 
-    /// Record that the transaction has begun on the database.
-    pub(super) fn open(&self) {
-        self.opened.store(true, Ordering::Release);
-    }
-
     /// This frame, or the savepoint that code in its scope runs in, followed through nested savepoints.
     fn innermost(self: Arc<Self>) -> Arc<Self> {
         let mut frame = self;
@@ -215,8 +209,8 @@ impl Frame {
     }
 
     /// The savepoint that code in this frame's scope runs in: one begun with `begin` and used inline.
-    /// A savepoint still beginning, or one whose closure runs in its own scope, belongs to other code,
-    /// such as another `join!` branch.
+    /// A savepoint whose closure runs in its own scope belongs to other code, such as another `join!`
+    /// branch.
     fn open_child(&self) -> Option<Arc<Self>> {
         let child = self
             .state
@@ -225,8 +219,7 @@ impl Frame {
             .children
             .last()
             .cloned()?;
-        let inline = child.opened.load(Ordering::Acquire) && child.scopes.load(Ordering::Acquire) == 0;
-        (inline && child.is_pending()).then_some(child)
+        (child.scopes.load(Ordering::Acquire) == 0 && child.is_pending()).then_some(child)
     }
 
     fn register(&self, callback: Callback) -> Result<Option<Callback>> {
@@ -254,6 +247,24 @@ impl Frame {
         }
     }
 
+    /// Commit this frame's level. A savepoint's callbacks wait for its parent's outcome, and a root's
+    /// are returned to run.
+    pub(super) fn commit(&self) -> Vec<Callback> {
+        if self.parent.is_none() {
+            return self.finish(true);
+        }
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(state.status, Status::Pending) {
+            state.status = Status::Released;
+        }
+        Vec::new()
+    }
+
+    /// Discard this frame's callbacks and its savepoints', because its level rolled back.
+    pub(super) fn abort(&self) {
+        self.finish(false);
+    }
+
     fn finish(&self, committed: bool) -> Vec<Callback> {
         let (commit, callbacks, children) = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -276,36 +287,6 @@ impl Frame {
             ready.extend(callbacks);
         }
         ready
-    }
-}
-
-pub(super) struct Callbacks {
-    pub(super) frame: Arc<Frame>,
-    finished: bool,
-}
-
-impl Callbacks {
-    pub(super) fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<Arc<Frame>>) -> Result<Self> {
-        Ok(Self {
-            frame: Frame::new(connection, handle, parent)?,
-            finished: false,
-        })
-    }
-
-    pub(super) fn commit(mut self) -> Result<Vec<Callback>> {
-        self.finished = true;
-        if self.frame.parent.is_some() {
-            let mut state = self.frame.state.lock().unwrap_or_else(PoisonError::into_inner);
-            if !matches!(state.status, Status::Pending) {
-                return Err(AfterCommitError {
-                    source: Error::msg(500, "parent transaction completed before its child committed").into(),
-                }
-                .into());
-            }
-            state.status = Status::Released;
-            return Ok(Vec::new());
-        }
-        Ok(self.frame.finish(true))
     }
 }
 
@@ -335,14 +316,6 @@ pub(super) fn run_committed(
         };
         result.map_err(|source| AfterCommitError { source: source.into() }.into())
     })
-}
-
-impl Drop for Callbacks {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.frame.finish(false);
-        }
-    }
 }
 
 /// Where the current task stands relative to a pending transaction on `connection`.

@@ -13,7 +13,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{Error, Result};
 
-use super::callbacks::{self, Callbacks, Frame};
+use super::callbacks::{self, Frame};
 use super::query::Source;
 use super::routing::ActiveTransaction;
 use super::{Backend, Connection, Query, QueryInfo};
@@ -151,7 +151,6 @@ pub struct Transaction<'c, DB: Backend> {
     connection: Connection<DB>,
     level: Level<DB>,
     active: ActiveTransaction,
-    callbacks: Callbacks,
     parent: PhantomData<&'c mut ()>,
 }
 
@@ -179,21 +178,26 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
             failed: Arc::clone(&pinned.failed),
             depth: pinned.depth,
         };
-        let callbacks = Callbacks::new(connection.entry.id, Box::new(handle), parent)?;
+        let frame = Frame::new(connection.entry.id, Box::new(handle), parent.as_ref());
 
         erased(async {
             // Locking the outer level fails while another branch of a `join!` holds a savepoint open.
             outer.lock().await?.lifecycle(Lifecycle::Begin).await
         })
         .await?;
-        callbacks.frame.open();
+        if let Some(parent) = parent {
+            parent.nest(Arc::clone(&frame));
+        }
 
         let active = ActiveTransaction::new(connection.entry.routing());
         Ok(Self {
             connection,
-            level: Level { pinned, open: true },
+            level: Level {
+                pinned,
+                frame,
+                open: true,
+            },
             active,
-            callbacks,
             parent: PhantomData,
         })
     }
@@ -227,7 +231,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         Transaction::new(
             self.connection.clone(),
             self.level.pinned.clone(),
-            Some(Arc::clone(&self.callbacks.frame)),
+            Some(Arc::clone(&self.level.frame)),
         )
         .await
     }
@@ -281,7 +285,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     where
         F: AsyncFnOnce(&mut Transaction<'_, DB>) -> Result<T>,
     {
-        callbacks::scope(Arc::clone(&self.callbacks.frame), async move { callback(self).await }).await
+        callbacks::scope(Arc::clone(&self.level.frame), async move { callback(self).await }).await
     }
 
     /// Register an owned async callback directly on this transaction, including outside its scope.
@@ -303,7 +307,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        callbacks::register(Some(Arc::clone(&self.callbacks.frame)), callback).await
+        callbacks::register(Some(Arc::clone(&self.level.frame)), callback).await
     }
 
     /// Commit the transaction or release a savepoint. Modification state remains set after completion.
@@ -324,14 +328,12 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
             connection,
             level,
             active,
-            callbacks,
             parent: _,
         } = self;
         let root = Transaction::<'static, DB> {
             connection,
             level,
             active,
-            callbacks,
             parent: PhantomData,
         };
         let context = crate::context::Context::current();
@@ -378,9 +380,10 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
 
         // Return the connection to its pool before after-commit work, which may need it...
         self.level.open = false;
+        let frame = Arc::clone(&self.level.frame);
         drop(self.level);
         drop(self.active);
-        self.callbacks.commit()
+        Ok(frame.commit())
     }
 
     /// Roll back the transaction or savepoint. Rolling back does not clear the scope's modification state.
@@ -420,13 +423,14 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         })
         .await;
         self.level.open = false;
+        self.level.frame.abort();
         rolled_back
     }
 }
 
 impl<DB: Backend> ManagedTransaction for Transaction<'_, DB> {
     fn frame(&self) -> Arc<Frame> {
-        Arc::clone(&self.callbacks.frame)
+        Arc::clone(&self.level.frame)
     }
 
     async fn commit(self) -> Result<()> {
@@ -841,9 +845,11 @@ impl<DB: Backend> Joined<DB> {
     }
 }
 
-/// One level of a transaction: the root, or a savepoint. An unfinished level rolls back on drop.
+/// One level of a transaction: the root, or a savepoint, with the frame its after-commit callbacks
+/// wait in. An unfinished level rolls back on drop and discards its callbacks.
 struct Level<DB: Backend> {
     pinned: Pinned<DB>,
+    frame: Arc<Frame>,
     open: bool,
 }
 
@@ -852,6 +858,7 @@ impl<DB: Backend> Drop for Level<DB> {
         if !self.open {
             return;
         }
+        self.frame.abort();
         let shared = &self.pinned.shared;
         let Ok(mut physical) = shared.physical.try_lock() else {
             // A statement or cursor still has the connection, so this level can't roll back...
