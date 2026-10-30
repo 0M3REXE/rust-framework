@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use super::Sms;
 use crate::context::Context;
+use crate::testing::{FakeGuard, FakeStack};
 use crate::time::ExactDuration;
 
 /// Record text messages instead of sending them, for tests.
@@ -33,21 +34,16 @@ use crate::time::ExactDuration;
 #[track_caller]
 pub fn fake() -> SmsFake {
     let fakes = Fakes::of(&Context::expect("laravel::sms::fake()"));
-    let recording = Arc::new(Recording::default());
-    fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
 
-    SmsFake { fakes, recording }
+    SmsFake {
+        recording: fakes.push(),
+    }
 }
 
 /// Recorded text messages, with assertions. [`fake`] returns one.
 #[must_use = "bind the SMS fake to a name, as in `let sms = sms::fake();`, because dropping it restores sending, and `let _ = ..` drops it straight away"]
 pub struct SmsFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl SmsFake {
@@ -173,16 +169,6 @@ impl fmt::Debug for SmsFake {
     }
 }
 
-impl Drop for SmsFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
-    }
-}
-
 /// A queued message that [`SmsFake`] recorded, with the queue connection, queue, and delay its
 /// delivery job would have used. It dereferences to the [`Sms`].
 #[derive(Debug, Clone)]
@@ -237,8 +223,7 @@ pub(super) enum Delivery {
     Queued(QueuedSms),
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(crate) type Fakes = FakeStack<Recording>;
 
 impl Fakes {
     pub(super) fn of(context: &Context) -> Arc<Self> {
@@ -247,14 +232,10 @@ impl Fakes {
             .built()
             .expect("the application registers its SMS fakes as an instance")
     }
-
-    pub(super) fn active(&self) -> Option<Arc<Recording>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
-    }
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Recording(Mutex<Vec<Record>>);
+pub(crate) struct Recording(Mutex<Vec<Record>>);
 
 #[derive(Debug)]
 struct Record {
