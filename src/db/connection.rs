@@ -326,7 +326,7 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Close both pools and await checked-out connections without initializing unused pools.
-    /// All clones stay closed until `disconnect` or the manager's `reconnect` refreshes their pools.
+    /// All clones stay closed until `disconnect` refreshes their pools.
     pub async fn close(&self) {
         self.entry.pools().close().await;
     }

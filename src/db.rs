@@ -374,35 +374,6 @@ impl DatabaseManager {
         Ok(self.entry(name)?.config.clone())
     }
 
-    /// Return the drivers supported by the framework, independently of Cargo features.
-    ///
-    /// ```no_run
-    /// # async fn example() {
-    /// assert_eq!(laravel::db::manager().supported_drivers(), ["sqlite", "mysql", "postgres"]);
-    /// # }
-    /// ```
-    pub fn supported_drivers(&self) -> Vec<&'static str> {
-        vec!["sqlite", "mysql", "postgres"]
-    }
-
-    /// Return supported drivers enabled by this build's Cargo features.
-    ///
-    /// ```no_run
-    /// # async fn example() {
-    /// let drivers = laravel::db::manager().available_drivers();
-    /// # }
-    /// ```
-    pub fn available_drivers(&self) -> Vec<&'static str> {
-        vec![
-            #[cfg(feature = "database-sqlite")]
-            "sqlite",
-            #[cfg(feature = "database-mysql")]
-            "mysql",
-            #[cfg(feature = "database-postgres")]
-            "postgres",
-        ]
-    }
-
     /// Run a future with a task-local default for this manager, without changing its shared default.
     /// Nested scopes restore the previous name even on panic or cancellation. Concurrent futures
     /// are isolated. Captured contexts and framework-spawned tasks inherit the override. Raw Tokio
@@ -491,15 +462,6 @@ impl DatabaseManager {
         if let Ok(entry) = self.entry(name) {
             entry.disconnect();
         }
-    }
-
-    /// Refresh both pools without connecting eagerly. Existing logical handles use the fresh pools.
-    ///
-    /// # Errors
-    /// Fails when the name is undefined.
-    pub fn reconnect(&self, name: &str) -> Result<()> {
-        self.entry(name)?.disconnect();
-        Ok(())
     }
 
     /// Forget the logical identity, retaining its definition for future lookups.

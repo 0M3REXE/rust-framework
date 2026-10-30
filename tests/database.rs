@@ -752,7 +752,7 @@ async fn disconnect_refreshes_both_pools_without_invalidating_active_transaction
         transaction.commit().await?;
         assert_eq!(connection.pool().await?.size(), 0);
         assert_eq!(value(&connection).await?, 61);
-        manager.reconnect("primary")?;
+        manager.disconnect("primary");
         assert!(connection.has_modified_records());
         assert_eq!(connection.pool().await?.size(), 0);
         assert_eq!(value(&connection).await?, 61);

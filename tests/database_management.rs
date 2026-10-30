@@ -47,11 +47,6 @@ fn introspection_is_lazy_and_tracks_runtime_definitions() -> laravel::Result<()>
     assert_eq!(url(manager.configuration("invalid")?), "replacement");
     manager.remove_connection("invalid");
     assert!(manager.configuration("invalid").is_err());
-    assert_eq!(manager.supported_drivers(), ["sqlite", "mysql", "postgres"]);
-    let available = manager.available_drivers();
-    assert!(available.contains(&"sqlite"));
-    assert_eq!(available.contains(&"mysql"), cfg!(feature = "database-mysql"));
-    assert_eq!(available.contains(&"postgres"), cfg!(feature = "database-postgres"));
     Ok(())
 }
 
@@ -154,7 +149,7 @@ async fn shutdown_closes_all_generations_and_native_handles_without_opening_unus
     );
     drop(closing);
     original.disconnect();
-    manager.reconnect("reporting")?;
+    manager.disconnect("reporting");
     manager.add_connection("late", ConnectionConfig::new("sqlite::memory:"));
     for connection in [
         original,
