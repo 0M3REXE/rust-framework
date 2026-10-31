@@ -831,12 +831,12 @@ use laravel::auth::{self, Authenticated, EmailVerification, MustVerifyEmail};
 use laravel::http::Response;
 
 #[auth::page(verification_notice)]
-pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
+pub async fn notice(user: Authenticated<User>) -> Response {
     if user.has_verified_email() {
-        return Ok(Response::new(Redirect::intended(dashboard::show, ())));
+        return Redirect::intended(dashboard::show, ()).into_response();
     }
 
-    Ok(Response::new(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?))
+    inertia::render("auth/VerifyEmail", props! { "email" => &user.email }).into_response()
 }
 
 pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {

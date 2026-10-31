@@ -258,12 +258,11 @@ use laravel::validation::ValidationError;
 let user = match request.validate::<NewUser>().await {
     Ok(user) => user,
     Err(ValidationError::Invalid(errors)) => {
-        return Ok(Response::new((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            view("users.create", data! { name => request.string("name") })
-                .with_errors(errors)
-                .fragment("form"),
-        )));
+        return Ok(view("users.create", data! { name => request.string("name") })
+            .with_errors(errors)
+            .fragment("form")
+            .into_response()
+            .with_status(StatusCode::UNPROCESSABLE_ENTITY));
     }
     Err(ValidationError::Failed(error)) => return Err(error),
 };

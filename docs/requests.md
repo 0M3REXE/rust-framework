@@ -139,8 +139,8 @@ To respond in whichever format the client prefers, such as Markdown for an AI ag
 
 ```rust
 match request.prefers(&["text/html", "text/markdown"]) {
-    Some("text/markdown") => Ok(Response::new(([(header::CONTENT_TYPE, "text/markdown")], markdown))),
-    _ => Ok(Response::new(view("docs.page", data! { page }))),
+    Some("text/markdown") => ([(header::CONTENT_TYPE, "text/markdown")], markdown).into_response(),
+    _ => view("docs.page", data! { page }).into_response(),
 }
 ```
 
