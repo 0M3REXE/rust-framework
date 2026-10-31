@@ -369,3 +369,31 @@ fn mysql_rebuilds_a_database_after_ddl_commits_a_tests_transaction() -> laravel:
     })?;
     ran
 }
+
+#[test]
+fn on_sqlite_writes_outside_the_transaction_join_the_tests_transaction() -> laravel::Result<()> {
+    let root = TempDir::new("refresh-outside");
+    let url = sqlite(&root);
+
+    test(async || {
+        let app = application(&url, users());
+        let outside = database(&app).await?.outside_transaction();
+        // SQLite allows one writer, and the test's transaction is already writing.
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            outside
+                .query("INSERT INTO users (email) VALUES ('taylor@laravel.com')")
+                .insert(),
+        )
+        .await
+        .expect("the write shouldn't wait for the test's transaction")?;
+        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 1);
+        Ok(())
+    })?;
+
+    test(async || {
+        let app = application(&url, users());
+        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
+        Ok(())
+    })
+}

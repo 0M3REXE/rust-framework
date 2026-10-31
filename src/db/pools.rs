@@ -130,14 +130,16 @@ pub(super) struct Pools {
     /// Readers, when the configuration names them. Reads use the writer otherwise.
     pub(super) reader: Option<Group>,
     /// A connection of their own for handles outside the transaction, which a pinned writer's one
-    /// connection can't give them while a transaction holds it.
+    /// connection can't give them while a transaction holds it. SQLite has none, so those handles
+    /// use the writer.
     pub(super) outside_transaction: Option<Group>,
 }
 
 impl Pools {
     pub(super) fn new(mode: Mode, config: &ConnectionConfig) -> Self {
         let reader = (matches!(mode, Mode::Configured) && config.read.is_some()).then(|| Group::new(mode.clone()));
-        let outside_transaction = matches!(mode, Mode::Test { pinned: true, .. }).then(|| Group::new(mode.clone()));
+        let outside_transaction = (matches!(mode, Mode::Test { pinned: true, .. }) && !is_sqlite(&config.source))
+            .then(|| Group::new(mode.clone()));
         Self {
             writer: Group::new(mode),
             reader,
@@ -416,6 +418,17 @@ fn test_pool<DB: Backend>(config: &ConnectionConfig, statements: Arc<Vec<SqlStr>
             Ok(true)
         })
     })
+}
+
+/// SQLite allows one writer, and a test's transaction writes from its start, so a second connection
+/// to the test's database could never write.
+fn is_sqlite(source: &Source) -> bool {
+    #[cfg(feature = "database-sqlite")]
+    if sqlx::Sqlite::accepts(source) {
+        return true;
+    }
+    let _ = source;
+    false
 }
 
 fn shuffled_hosts(endpoint: Option<&Endpoint>) -> Result<Vec<Option<&str>>> {
