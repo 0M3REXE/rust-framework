@@ -110,19 +110,21 @@ inertia::render("Reports/Show", props! { report })?.with_headers([("x-report-id"
 
 A header replaces any existing header of the same name, including defaults such as a file's `Content-Type`. Other responses, such as `Json`, strings, and tuples, get the same methods from `IntoResponse` in `laravel::prelude`, which turns them into a `laravel::http::Response`.
 
-When a handler's branches return different kinds of responses, wrap each in a `laravel::http::Response` with `Response::new(..)` or `.into_response()`. `Response` has `with_header`, `with_headers`, `with_cookie`, `without_cookie`, `with_status`, and `with` to flash data to the session:
+When a handler's branches return different kinds of responses, return `laravel::http::Response` and call `.into_response()` on each branch. `.into_response()` also accepts a `laravel::Result`, so a fallible branch such as `inertia::render(..)` needs no `?`. An error still renders through the error handler. `Response` has `with_header`, `with_headers`, `with_cookie`, `without_cookie`, `with_status`, and `with` to flash data to the session:
 
 ```rust
 use laravel::http::Response;
 
-pub async fn show(request: Request) -> laravel::Result<Response> {
+pub async fn show(request: Request) -> Response {
     if request.expects_json() {
-        return Ok(Response::new(Json(report)));
+        return Json(report).into_response();
     }
 
-    Ok(Response::new(view("reports.show", data! { report })).with_status(StatusCode::ACCEPTED))
+    view("reports.show", data! { report }).into_response().with_status(StatusCode::ACCEPTED)
 }
 ```
+
+When the handler also uses `?`, return `laravel::Result<Response>` and wrap the branches in `Ok(..)`.
 
 `Response` dereferences to the `http` crate's response, so `headers_mut()`, `status()`, and its other methods work too. `into_http()` returns that underlying response.
 
