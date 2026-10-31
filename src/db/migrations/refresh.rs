@@ -16,12 +16,12 @@
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use super::database::drop_all_tables;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use super::missing_database::MissingDatabase;
-use super::{Migrations, Migrator, fnv1a};
+use super::{Migrations, Migrator};
 use crate::config::database::Source;
 use crate::db::pools::Mode;
 use crate::db::{AnyConnection, Backend, DatabaseManager, Entry};
@@ -64,13 +64,19 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
     let entry = manager.entry(&name)?;
     let slot = Slot::lease(&entry)?;
     let refresh = manager.refresh.get_or_init(|| Refresh { connection: name, slot });
-    manager.reconnect_for_tests();
+    let entries: Vec<_> = {
+        let registry = manager.registry.lock().unwrap_or_else(PoisonError::into_inner);
+        registry.connections.values().cloned().collect()
+    };
+    for entry in entries {
+        entry.connect_with(refresh.mode(&entry.name));
+    }
 
     let connection = AnyConnection::new(Arc::clone(&entry))?;
     let Some(slot) = &refresh.slot else {
         return migrate(&connection, migrations).await;
     };
-    let fingerprint = migrations.fingerprint();
+    let fingerprint = fingerprint(migrations);
     if claim(&connection, &fingerprint).await? {
         return Ok(());
     }
@@ -95,6 +101,23 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
             entry.name
         ),
     ))
+}
+
+/// A hash of every migration's name and contents, which changes when a migration is added,
+/// removed or edited.
+fn fingerprint(migrations: &Migrations) -> String {
+    let bytes = migrations.by_name().into_values().flat_map(|migration| {
+        let name = migration.name.bytes().chain([0]);
+        name.chain(migration.checksum.to_le_bytes())
+    });
+    format!("{:016x}", fnv1a(bytes))
+}
+
+/// The 64-bit FNV-1a hash, which `migrations!` also computes for each file.
+fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// Delete the slot's fingerprint row in the test's transaction. Without a matching row, or when

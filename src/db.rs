@@ -456,17 +456,6 @@ impl DatabaseManager {
             .map_or(Mode::Configured, |refresh| refresh.mode(name))
     }
 
-    /// Give every defined connection a test's pools, once the application refreshes the database.
-    fn reconnect_for_tests(&self) {
-        let entries: Vec<_> = {
-            let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
-            registry.connections.values().cloned().collect()
-        };
-        for entry in entries {
-            entry.connect_with(self.mode(&entry.name));
-        }
-    }
-
     /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
     /// Unknown names are ignored. The connection keeps its sticky and forced-writer routing state.
     pub fn disconnect(&self, name: &str) {

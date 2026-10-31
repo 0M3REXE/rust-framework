@@ -284,7 +284,7 @@ fn postgres_creates_a_database_for_each_concurrent_test_and_survives_failed_quer
 #[cfg(feature = "database-postgres")]
 #[test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-fn postgres_framework_stores_work_inside_an_application_transaction() -> laravel::Result<()> {
+fn postgres_cache_and_its_locks_work_inside_an_application_transaction() -> laravel::Result<()> {
     let (server, name) = disposable(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "stores");
     let mut migrations = users();
     migrations.add(laravel::db::migrations!("tests/fixtures/migrations/cache"));
@@ -302,13 +302,15 @@ fn postgres_framework_stores_work_inside_an_application_transaction() -> laravel
                     tx.query("INSERT INTO users (email) VALUES ('taylor@laravel.com')")
                         .insert()
                         .await?;
-                    // The cache store runs apart from the application's transaction, as it does outside tests.
-                    tokio::time::timeout(
-                        Duration::from_secs(2),
-                        laravel::cache::put("greeting", "Hello", Duration::from_secs(60)),
-                    )
-                    .await
-                    .expect("the cache shouldn't wait for the transaction")
+                    laravel::cache::put("greeting", "Hello", Duration::from_secs(60)).await?;
+                    // Locks run outside the application's transaction, as they do outside tests, so
+                    // they need a connection the transaction isn't holding.
+                    let lock = laravel::cache::lock("reports", Duration::from_secs(60))?;
+                    let acquired = tokio::time::timeout(Duration::from_secs(2), lock.acquire())
+                        .await
+                        .expect("the lock shouldn't wait for the transaction")?;
+                    assert!(acquired);
+                    Ok(())
                 })
                 .await?;
             assert_eq!(
@@ -330,10 +332,10 @@ fn postgres_framework_stores_work_inside_an_application_transaction() -> laravel
 fn mysql_rebuilds_a_database_after_ddl_commits_a_tests_transaction() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
     let (server, name) = disposable(&url, "ddl");
-    let slot = format!("{server}/{name}");
+    let configured = format!("{server}/{name}");
 
     let ran = test(async || {
-        let app = application(&slot, users());
+        let app = application(&configured, users());
         let connection = database(&app).await?;
         connection
             .query("INSERT INTO users (id, email) VALUES (1, 'taylor@laravel.com')")
@@ -344,7 +346,7 @@ fn mysql_rebuilds_a_database_after_ddl_commits_a_tests_transaction() -> laravel:
     })
     .and_then(|()| {
         test(async || {
-            let app = application(&slot, users());
+            let app = application(&configured, users());
             assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
             let leftovers = "SELECT COUNT(*) FROM information_schema.tables \
                              WHERE table_schema = DATABASE() AND table_name = 'leftovers'";
