@@ -1,6 +1,7 @@
 use proc_macro2::TokenStream;
+use proc_macro2::TokenTree;
 use quote::{ToTokens, quote};
-use syn::{FnArg, ImplItem, ImplItemFn, ItemImpl, Type, Visibility};
+use syn::{FnArg, ImplItem, ImplItemFn, ItemImpl, ReturnType, Type, Visibility, parse_quote};
 
 pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some() {
@@ -48,7 +49,10 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
         }
         method.vis = Visibility::Inherited;
         match message {
-            Some(message) => messages.push((message, method)),
+            Some(message) => {
+                wrap_in_result(&mut method);
+                messages.push((message, method));
+            }
             None => channels = Some(method),
         }
     }
@@ -244,6 +248,32 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
             ::laravel::queue::__Registration::new::<::laravel::notification::__Deliver<#ty>>()
         }
     })
+}
+
+/// Let a method that can't fail return its message: a return type other than a `Result`
+/// becomes `laravel::Result<..>`, and the body runs in a closure, so `return` still works,
+/// whose value is wrapped in `Ok`...
+fn wrap_in_result(method: &mut ImplItemFn) {
+    let ReturnType::Type(_, ty) = &method.sig.output else {
+        return;
+    };
+    if matches!(&**ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Result")) {
+        return;
+    }
+    let ty = ty.to_token_stream();
+    let block = &method.block;
+    // A closure can't name an `impl Trait` type, so it infers those...
+    let opaque = ty
+        .clone()
+        .into_iter()
+        .any(|token| matches!(token, TokenTree::Ident(ident) if ident == "impl"));
+    let closure = if opaque {
+        quote!(|| #block)
+    } else {
+        quote!(|| -> #ty #block)
+    };
+    method.block = parse_quote!({ ::core::result::Result::Ok((#closure)()) });
+    method.sig.output = parse_quote!(-> ::laravel::Result<#ty>);
 }
 
 /// The notifiable type that a `mail`, `sms`, `slack`, `#[via]`, or `channels` method takes as `&N`, after `&self`...

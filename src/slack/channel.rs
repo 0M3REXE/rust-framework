@@ -127,10 +127,7 @@ async fn post_message(channel: String, token: Option<String>, message: &Message)
     body.insert("channel".into(), channel.into());
 
     let response = CLIENT
-        .post(format!(
-            "{}/api/chat.postMessage",
-            config.slack.endpoint.trim_end_matches('/')
-        ))
+        .post("https://slack.com/api/chat.postMessage")
         .token(token)
         .json(body)
         .timeout(config.slack.timeout)

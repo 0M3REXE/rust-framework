@@ -33,8 +33,6 @@ pub struct Slack {
     /// The secret that [`slack::interactions`](crate::slack::interactions) checks each
     /// request's signature with.
     pub signing_secret: Option<String>,
-    /// The Web API's origin, `https://slack.com` unless a test or proxy needs another.
-    pub endpoint: String,
     /// How long one request to Slack may take, ten seconds by default.
     pub timeout: ExactDuration,
 }
@@ -44,7 +42,6 @@ impl Default for Slack {
         Self {
             bot_token: None,
             signing_secret: None,
-            endpoint: "https://slack.com".into(),
             timeout: ExactDuration::new(Duration::from_secs(10)),
         }
     }
@@ -69,7 +66,6 @@ impl fmt::Debug for Slack {
         f.debug_struct("Slack")
             .field("bot_token", &redacted(&self.bot_token))
             .field("signing_secret", &redacted(&self.signing_secret))
-            .field("endpoint", &self.endpoint)
             .field("timeout", &self.timeout)
             .finish()
     }

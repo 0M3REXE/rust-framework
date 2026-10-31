@@ -49,8 +49,8 @@ pub trait Action: Serialize + DeserializeOwned + Send + 'static {
 pub struct Interaction {
     user_id: String,
     team_id: Option<String>,
-    channel_id: Option<String>,
-    message_ts: Option<String>,
+    channel_id: String,
+    message_ts: String,
     response_url: Option<String>,
     selected_user: Option<String>,
     selected_conversation: Option<String>,
@@ -69,16 +69,17 @@ impl Interaction {
         self.team_id.as_deref()
     }
 
-    /// The ID of the channel the message is in.
+    /// The ID of the channel the message is in, as in `C0123ABC`.
     #[must_use]
-    pub fn channel_id(&self) -> Option<&str> {
-        self.channel_id.as_deref()
+    pub fn channel_id(&self) -> &str {
+        &self.channel_id
     }
 
-    /// The timestamp, `ts`, of the message holding the button or menu.
+    /// The timestamp, `ts`, of the message holding the button or menu. With
+    /// [`channel_id`](Self::channel_id), it identifies the message.
     #[must_use]
-    pub fn message_ts(&self) -> Option<&str> {
-        self.message_ts.as_deref()
+    pub fn message_ts(&self) -> &str {
+        &self.message_ts
     }
 
     /// The user picked from a [`UsersSelect`](super::UsersSelect).
@@ -219,17 +220,20 @@ pub async fn interactions(headers: HeaderMap, body: Bytes) -> Result<StatusCode>
     struct Form {
         payload: String,
     }
-    let malformed = || crate::abort_with(400, "the Slack interaction payload is malformed");
     let form: Form = serde_urlencoded::from_bytes(&body).map_err(|_| malformed())?;
     let payload: Payload = serde_json::from_str(&form.payload).map_err(|_| malformed())?;
     let dispatch = payload
-        .into_action()
+        .into_action()?
         .and_then(|(registration, value, interaction)| (registration.dispatch)(&value, interaction));
     if let Some(dispatch) = dispatch {
         dispatch.await?;
     }
 
     Ok(StatusCode::OK)
+}
+
+fn malformed() -> crate::Error {
+    crate::abort_with(400, "the Slack interaction payload is malformed")
 }
 
 /// Check Slack's `v0` signature over the timestamp and the body...
@@ -266,8 +270,7 @@ struct Payload {
     kind: String,
     user: Id,
     team: Option<Id>,
-    channel: Option<Id>,
-    message: Option<Ts>,
+    container: Option<Container>,
     response_url: Option<String>,
     #[serde(default)]
     actions: Vec<Used>,
@@ -279,9 +282,11 @@ struct Id {
     team_id: Option<String>,
 }
 
+/// Where the element is: a message, for every element a [`Message`] holds...
 #[derive(Deserialize)]
-struct Ts {
-    ts: String,
+struct Container {
+    channel_id: Option<String>,
+    message_ts: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -301,36 +306,45 @@ struct Picked {
 }
 
 impl Payload {
-    /// The registered action behind the element that was used, with its encoded value...
-    fn into_action(self) -> Option<(&'static __Registration, String, Interaction)> {
+    /// The registered action behind the element that was used, with its encoded value, or an
+    /// error when the payload doesn't say which message holds the element...
+    fn into_action(self) -> Result<Option<(&'static __Registration, String, Interaction)>> {
         if self.kind != "block_actions" {
-            return None;
+            return Ok(None);
         }
-        let used = self.actions.into_iter().next()?;
-        let (name, rest) = used.action_id.split_once('#')?;
+        let Some(used) = self.actions.into_iter().next() else {
+            return Ok(None);
+        };
+        let Some((name, rest)) = used.action_id.split_once('#') else {
+            return Ok(None);
+        };
         let Some(registration) = registry().get(name) else {
             tracing::warn!(
                 action = name,
                 "a Slack interaction names an action that isn't registered"
             );
-            return None;
+            return Ok(None);
         };
         let value = match used.kind.as_str() {
             "users_select" | "conversations_select" => Some(rest.to_owned()),
             "static_select" | "overflow" => used.selected_option.map(|option| option.value),
             _ => used.value,
-        }?;
+        };
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        let container = self.container.ok_or_else(malformed)?;
         let interaction = Interaction {
             team_id: self.team.map(|team| team.id).or(self.user.team_id),
             user_id: self.user.id,
-            channel_id: self.channel.map(|channel| channel.id),
-            message_ts: self.message.map(|message| message.ts),
+            channel_id: container.channel_id.ok_or_else(malformed)?,
+            message_ts: container.message_ts.ok_or_else(malformed)?,
             response_url: self.response_url,
             selected_user: used.selected_user,
             selected_conversation: used.selected_conversation,
         };
 
-        Some((registration, value, interaction))
+        Ok(Some((registration, value, interaction)))
     }
 }
 

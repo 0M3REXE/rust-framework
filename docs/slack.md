@@ -30,11 +30,11 @@ use laravel::slack::{self, Button, Message, Section};
 
 #[notification]
 impl Deployed {
-    fn slack(&self, _team: &Team) -> laravel::Result<Message> {
-        Ok(Message::new(format!("{} was deployed", self.site.name))
+    fn slack(&self, _team: &Team) -> Message {
+        Message::new(format!("{} was deployed", self.site.name))
             .header("Deployment finished")
             .section(Section::new(slack::markdown!("*{}* deployed `{}`", self.author, self.commit)).field("Duration", "42s"))
-            .actions([Button::link("View deployment", self.url.clone()).primary()]))
+            .actions([Button::link("View deployment", &self.url).primary()])
     }
 }
 
@@ -399,7 +399,7 @@ Button::action("Refund", Refund { invoice_id: 42 }).danger().confirm("Refund $1,
 
 `handle` takes `self`, and optionally an `&Interaction`, `Inject<T>` services, and `Section<T>` config sections. It returns `()` or `laravel::Result<()>`.
 
-The action's fields travel inside the message. Keep them to IDs: a button holds at most 2,000 characters of the action's JSON, and a menu option 150. Slack signs each request, so nobody can change the fields. But anyone who can see the message can click it, so check in `handle` that the person who clicked may do what the action does. `interaction.user_id()` and `interaction.team_id()` identify them in Slack.
+The action's fields travel inside the message. Keep them to IDs: a button holds at most 2,000 characters of the action's JSON, and a menu option 150. Slack signs each request, so nobody can change the fields. But anyone who can see the message can click it, so check in `handle` that the person who clicked may do what the action does. `interaction.user_id()` and `interaction.team_id()` identify them in Slack. `interaction.channel_id()` and `interaction.message_ts()` identify the message they clicked in.
 
 The action runs in a [queued job](queues.md). `#[slack::action(..)]` takes the same options as [`#[job]`](queues.md#job-options), such as `queue = "slack"` and `tries = 3`. The action's name defaults to its type's path. Slack sends the name back with each click, so moving or renaming the type breaks the buttons in messages already sent, unless `name = ".."` keeps it. A click on such a button, or on a button whose action's fields no longer decode, logs a warning.
 

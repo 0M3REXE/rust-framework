@@ -44,19 +44,21 @@ pub struct InvoicePaid {
 
 #[notification]
 impl InvoicePaid {
-    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
-        Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id })
+    fn mail(&self, user: &User) -> impl Mailable {
+        InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id }
     }
 
-    fn sms(&self, _user: &User) -> laravel::Result<String> {
-        Ok(format!("Invoice #{} is paid. Thanks!", self.invoice.id))
+    fn sms(&self, _user: &User) -> String {
+        format!("Invoice #{} is paid. Thanks!", self.invoice.id)
     }
 }
 ```
 
 The type of the second argument, `&User`, is the notifiable the notification goes to. Every method in the `impl` takes the same notifiable. To notify teams too, write a second `#[notification]` impl whose methods take `&Team`.
 
-`mail` and `sms` run once for each notifiable, in the code that sends the notification. URLs, configuration, and [context values](context.md) come from that code. An error from either one fails the send. Neither can be `async`.
+`mail` and `sms` run once for each notifiable, in the code that sends the notification. URLs, configuration, and [context values](context.md) come from that code. Neither can be `async`.
+
+A method that can fail to build its message returns a `laravel::Result` of the message instead, as the [Slack example](#slack-messages) does for its route URL. An error fails the send, before any message is sent.
 
 <a name="mail-messages"></a>
 ### Mail messages
@@ -82,8 +84,8 @@ Laravel Omega adds the notifiable's address to the email's recipients, alongside
 ```rust
 use laravel::sms;
 
-fn sms(&self, _user: &User) -> laravel::Result<sms::Message> {
-    Ok(sms::Message::new("Your invoice is paid.").from("+15555550199"))
+fn sms(&self, _user: &User) -> sms::Message {
+    sms::Message::new("Your invoice is paid.").from("+15555550199")
 }
 ```
 
@@ -124,7 +126,7 @@ impl ToMail<User> for InvoicePaid {
 }
 ```
 
-A hand-written `ToSms::sms` returns `laravel::Result<impl Into<sms::Message>>`, so it can return the text or an `sms::Message`, as the `#[notification]` method can. If `Channels` lists a channel without its trait, the `impl` fails to compile.
+The trait methods always return a `laravel::Result`. A hand-written `ToSms::sms` returns `laravel::Result<impl Into<sms::Message>>`, so it can return the text or an `sms::Message`, as the `#[notification]` method can. If `Channels` lists a channel without its trait, the `impl` fails to compile.
 
 <a name="notifiables"></a>
 ## Notifiables
@@ -209,13 +211,13 @@ use discord_notifications::{Discord, DiscordMessage};
 
 #[notification]
 impl InvoicePaid {
-    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
-        Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id })
+    fn mail(&self, user: &User) -> impl Mailable {
+        InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id }
     }
 
     #[via(Discord)]
-    fn discord(&self, _user: &User) -> laravel::Result<DiscordMessage> {
-        Ok(DiscordMessage::new(format!("Invoice #{} is paid.", self.invoice.id)))
+    fn discord(&self, _user: &User) -> DiscordMessage {
+        DiscordMessage::new(format!("Invoice #{} is paid.", self.invoice.id))
     }
 }
 ```

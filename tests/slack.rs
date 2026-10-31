@@ -58,7 +58,11 @@ struct SetPriority {
 #[slack::action(name = "tests.priority")]
 impl SetPriority {
     async fn handle(self, interaction: &Interaction) -> laravel::Result<()> {
-        interaction.reply(format!("Priority {}", self.level)).await
+        let (channel, ts) = (interaction.channel_id(), interaction.message_ts());
+
+        interaction
+            .reply(format!("Priority {} for {ts} in {channel}", self.level))
+            .await
     }
 }
 
@@ -121,8 +125,8 @@ struct TooLong;
 
 #[notification]
 impl TooLong {
-    fn slack(&self, _: &Team) -> laravel::Result<Message> {
-        Ok(Message::new("Long").header("x".repeat(151)))
+    fn slack(&self, _: &Team) -> Message {
+        Message::new("Long").header("x".repeat(151))
     }
 }
 
@@ -355,8 +359,7 @@ fn clicked(element: &Value, used: Value) -> Value {
         "type": "block_actions",
         "user": { "id": "U777", "team_id": "T1" },
         "team": { "id": "T1" },
-        "channel": { "id": "C0123" },
-        "message": { "ts": "1.2" },
+        "container": { "type": "message", "channel_id": "C0123", "message_ts": "1.2", "is_ephemeral": false },
         "response_url": "https://hooks.slack.com/actions/T1/1/xyz",
         "actions": [action],
     })
@@ -397,6 +400,15 @@ async fn buttons_and_menus_run_their_actions_with_the_interaction() {
                 .await
                 .assert_ok();
         }
+        let mut outside_a_message = clicked(&elements[1], json!({ "value": elements[1]["value"] }));
+        outside_a_message.as_object_mut().unwrap().remove("container");
+        let (body, timestamp, signature) = signed(&outside_a_message, 10, SECRET);
+        app.post("/api/slack/interactions")
+            .header("x-slack-request-timestamp", &timestamp)
+            .header("x-slack-signature", &signature)
+            .body(body)
+            .await
+            .assert_status(400);
 
         let replies: Vec<Value> = http.sent()[1..]
             .iter()
@@ -409,7 +421,7 @@ async fn buttons_and_menus_run_their_actions_with_the_interaction() {
             replies,
             [
                 json!({ "text": "Invoice #42 refunded by <@U777>", "replace_original": true }),
-                json!({ "text": "Priority 2", "response_type": "ephemeral" }),
+                json!({ "text": "Priority 2 for 1.2 in C0123", "response_type": "ephemeral" }),
                 json!({ "text": "#42 assigned to <@U999>", "response_type": "ephemeral" }),
             ]
         );

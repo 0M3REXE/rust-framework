@@ -33,12 +33,12 @@
 //!
 //! #[notification]
 //! impl InvoicePaid {
-//!     fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
-//!         Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice_id })
+//!     fn mail(&self, user: &User) -> impl Mailable {
+//!         InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice_id }
 //!     }
 //!
-//!     fn sms(&self, _user: &User) -> laravel::Result<String> {
-//!         Ok(format!("Invoice #{} is paid.", self.invoice_id))
+//!     fn sms(&self, _user: &User) -> String {
+//!         format!("Invoice #{} is paid.", self.invoice_id)
 //!     }
 //! }
 //!
@@ -47,6 +47,10 @@
 //! notification::to(&team).queue(InvoicePaid { invoice_id: 42 }).await?;
 //! # Ok(()) }
 //! ```
+//!
+//! A method that can fail to build its message, such as one that links to a route, returns a
+//! `laravel::Result` of it instead. The traits always return a `Result`, and the attribute wraps
+//! the message of a method that doesn't.
 
 mod fake;
 
