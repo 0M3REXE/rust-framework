@@ -6,7 +6,7 @@ use std::time::Duration;
 use laravel::Application;
 use laravel::broadcast::{self, Broadcast, Channel};
 use laravel::config::Env;
-use laravel::config::broadcast::Reverb;
+use laravel::config::broadcasting::Reverb;
 use laravel::event::{self, Event};
 use laravel::http::client;
 use laravel::testing::MakesHttpRequests;
@@ -106,13 +106,13 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
 
 fn publishing() -> laravel::foundation::ApplicationBuilder {
     configure().with_config(|config, _| {
-        config.broadcast.default = "reverb".into();
-        config.broadcast.queue_connection = Some("sync".into());
-        config.broadcast.add_connection(
+        config.broadcasting.default = "reverb".into();
+        config.broadcasting.queue_connection = Some("sync".into());
+        config.broadcasting.add_connection(
             "reverb",
             Reverb::new("app", "key", "secret").endpoint("http://localhost:8080"),
         );
-        config.broadcast.add_connection(
+        config.broadcasting.add_connection(
             "secondary",
             Reverb::new("other-app", "other-key", "other-secret").endpoint("http://localhost:8081"),
         );
@@ -365,7 +365,7 @@ async fn log_and_discard_deliver_without_reverb_and_preserve_local_listeners() {
         let app = Application::configure()
             .replace_env(Env::from_iter([("BROADCAST_CONNECTION", driver)]))
             .with_config(|config, _| {
-                config.broadcast.queue_connection = Some("sync".into());
+                config.broadcasting.queue_connection = Some("sync".into());
             })
             .with_events(move |events, _| {
                 events.listen(move |_: Event<Shipped>| {
@@ -377,7 +377,7 @@ async fn log_and_discard_deliver_without_reverb_and_preserve_local_listeners() {
             })
             .create();
         app.scope(async || {
-            assert_eq!(laravel::config().broadcast.default, driver);
+            assert_eq!(laravel::config().broadcasting.default, driver);
             let http = client::fake();
             broadcast::event(shipped()).except_socket("17.93").await.unwrap();
             broadcast::event(Updated { id: 81 }).via(driver).await.unwrap();
@@ -1122,7 +1122,7 @@ mod transactions {
                 config
                     .queue
                     .add_connection("deliveries", DatabaseQueue::new().queue("wrong-default"));
-                config.broadcast.queue = Some("wrong-broadcast-default".into());
+                config.broadcasting.queue = Some("wrong-broadcast-default".into());
             })
             .create();
         app.travel_to(Timestamp::from_second(1_800_000_000).unwrap());
