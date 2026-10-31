@@ -18,6 +18,7 @@ mod commands;
 mod database;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 mod missing_database;
+pub(crate) mod refresh;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -90,14 +91,16 @@ impl Migrations {
 #[derive(Clone, Copy, Debug)]
 pub struct Migration {
     name: &'static str,
+    /// The file's FNV-1a hash, which tells a test that refreshes the database that it changed.
+    checksum: u64,
     step: Step,
 }
 
 impl Migration {
     #[doc(hidden)]
     #[must_use]
-    pub const fn __new(name: &'static str, step: Step) -> Self {
-        Self { name, step }
+    pub const fn __new(name: &'static str, checksum: u64, step: Step) -> Self {
+        Self { name, checksum, step }
     }
 }
 

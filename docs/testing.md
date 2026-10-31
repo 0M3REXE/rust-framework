@@ -448,6 +448,50 @@ The assertions read the default connection's writer, so they see what your appli
 app.assert_database_count("reporting.audits", 1).connection("reporting").await;
 ```
 
+<a name="refreshing-the-database"></a>
+### Refreshing the database
+
+To give each test a database that your [migrations](migrations.md) built, call `refresh_database` in `src/testing.rs`:
+
+```rust
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
+        .refresh_database()
+}
+```
+
+When a test's application boots, it borrows a database of its own and keeps it until the test ends. The borrowed databases are numbered copies of the one you configure. With `laravel_test`, the first test uses `laravel_test_1`, a test that runs at the same time uses `laravel_test_2`, and so on. For SQLite, `database.sqlite` becomes `database_1.sqlite`. When a test ends, the next test can borrow its database. Laravel Omega never uses the configured database itself.
+
+Tests run in parallel without waiting for each other, under both `cargo test` and `cargo nextest`. Laravel Omega marks the databases in use with lock files in the temporary directory, so tests in other threads and other processes borrow other databases.
+
+Each test runs in a transaction that's never committed, so its changes disappear when the test ends. The application's own transactions become savepoints inside it. They commit and roll back as usual, and `db::after_commit` callbacks run when they commit.
+
+When the application boots, Laravel Omega rebuilds the borrowed database in these cases:
+
+1. The database doesn't exist yet. Laravel Omega creates it on PostgreSQL and MySQL, so the connection's user needs permission to create databases.
+2. Your migrations changed since the database was built. Adding, deleting, or editing a migration file counts as a change.
+3. A previous test committed its transaction, such as with a DDL statement on MySQL.
+
+To rebuild it, Laravel Omega drops every table and runs every migration, as `migrate:fresh` does. Later tests reuse the database without running migrations, until one of these cases happens again.
+
+Laravel Omega detects a changed migration from the migration file alone. If a migration calls code in another file and you change that code, drop the numbered databases, such as `laravel_test_1`, or delete the numbered SQLite files. The next tests rebuild them.
+
+An in-memory SQLite database, such as `sqlite::memory:`, starts empty in each test, so Laravel Omega migrates it for every test.
+
+The transaction changes how the database behaves in tests:
+
+- Each connection uses one physical connection. A query waits for it while another query or a transaction holds it, such as in a task you spawned. After 5 seconds, the query fails with an error that says so.
+- Rows that a test wrote aren't visible to other processes, such as a queue worker you started separately.
+- Only the default connection gets a database of its own. Other connections also run in a transaction, but they use the database they're configured with, which Laravel Omega doesn't migrate. Tests that run at the same time share those databases.
+- A handle from `outside_transaction()`, such as the database cache store's locks, runs apart from the application's transactions, as it does outside tests. On PostgreSQL and MySQL, it uses a second connection to the test's database, in a transaction of its own. Its queries don't see the rows that the test wrote, and the test's queries and assertions don't see its writes. On SQLite, which allows one writer, it uses the test's connection, so its writes roll back with the test and wait while an application transaction holds the connection.
+- Auto-increment IDs keep counting from one test to the next on PostgreSQL and MySQL, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
+- If a query in a transaction is canceled before the database answers, such as by a timeout, Laravel Omega discards the connection. The test loses everything that it wrote before, and later queries start in a new transaction.
+- On MySQL, a DDL statement such as `CREATE TABLE` commits the test's transaction. Later statements in the test commit as they run, and the application's transactions fail. Laravel Omega rebuilds that database before the next test uses it. Create tables in migrations, not in tests.
+
+`refresh_database` only works when `APP_ENV` is `testing`, which `for_testing` sets. In any other environment, the application refuses to start.
+
 <a name="testing-events"></a>
 ## Testing events
 

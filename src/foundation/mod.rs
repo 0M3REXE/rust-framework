@@ -680,6 +680,37 @@ impl ApplicationBuilder {
         })
     }
 
+    /// Give each test a database of its own, built by the migrations, and roll back what the test
+    /// changed. Use it in a test application, which runs with `APP_ENV=testing`:
+    ///
+    /// ```no_run
+    /// use laravel::foundation::ApplicationBuilder;
+    ///
+    /// pub fn configure() -> ApplicationBuilder {
+    ///     laravel::Application::configure()
+    ///         .for_testing(env!("CARGO_MANIFEST_DIR"))
+    ///         .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
+    ///         .refresh_database()
+    /// }
+    /// ```
+    ///
+    /// When the application boots, it borrows a numbered copy of the default connection's
+    /// database, such as `laravel_test_1`, that no other running test uses. Laravel Omega creates
+    /// the copy if it doesn't exist. It rebuilds the copy as `migrate:fresh` does when the
+    /// migrations changed or a previous test committed to it. Each connection runs the test on one
+    /// physical connection, inside a transaction that's never committed. The application's own
+    /// transactions are savepoints in it, and `db::after_commit` callbacks run when they commit.
+    /// An in-memory SQLite database starts empty, so each test migrates its own.
+    ///
+    /// See [Refreshing the database](https://github.com/laravel/omega-framework/blob/main/docs/testing.md#refreshing-the-database)
+    /// for what a test can't do inside the transaction.
+    #[cfg(feature = "database")]
+    pub fn refresh_database(self) -> Self {
+        self.registration(|app, _| {
+            app.instance(crate::db::migrations::refresh::RefreshDatabase);
+        })
+    }
+
     fn registration(mut self, register: impl FnOnce(&mut Registrar, &Config) + 'static) -> Self {
         self.registrations.push(Box::new(register));
         self
@@ -854,6 +885,11 @@ fn register(
         let migrations = std::mem::take(&mut registrar.migrations);
         migrations.validate().map_err(StartupError::Migrations)?;
         registrar.instance(migrations);
+        if registrar.is_bound::<crate::db::migrations::refresh::RefreshDatabase>()
+            && config.app.env != crate::config::app::Environment::Testing
+        {
+            return Err(StartupError::RefreshDatabase(config.app.env.as_str().to_owned()));
+        }
     }
     registrar.register_events();
 
@@ -1000,6 +1036,10 @@ pub enum StartupError {
     /// Two migrations have the same name.
     #[error("the application's migrations are invalid: {0}")]
     Migrations(String),
+    /// The application refreshes the database outside the `testing` environment, where it could
+    /// drop the tables of a database that isn't a test's.
+    #[error("`refresh_database` drops tables, so it only runs when `APP_ENV` is `testing`, not `{0}`")]
+    RefreshDatabase(String),
     /// Broadcasting selects an undefined connection or invalid Reverb settings.
     #[error("the application's broadcasting is invalid: {0}")]
     Broadcast(String),

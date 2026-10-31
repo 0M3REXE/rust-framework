@@ -37,12 +37,12 @@ impl MissingDatabase {
             return Ok(None);
         }
 
-        // The writer's URL replaces the source's. Its hosts keep the source's database.
+        // The writer's URL, or a test's own database, replaces the source. The writer's hosts stay.
+        let source = connection.writer_source();
         let mut server = connection.configuration().clone();
-        let source = match server.write.as_mut().and_then(|write| write.url.take()) {
-            Some(url) => Source::Url(url),
-            None => server.source.clone(),
-        };
+        if let Some(write) = server.write.as_mut() {
+            write.url = None;
+        }
         server.read = None;
         server.init_sql.clear();
         server.max_connections = 1;

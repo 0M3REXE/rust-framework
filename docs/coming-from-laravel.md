@@ -593,6 +593,8 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 | `make:migration --create` and `--table` start the migration with a `Schema::create` or `Schema::table` call | `make:migration` always creates an empty migration |
 | `migrate:install`, `schema:dump`, `--pretend`, `--seed`, `--path`, and `--isolated` | None of these exist. `migrate` creates the `migrations` table. Run `migrate` from one server per deploy |
 | `DB::prohibitDestructiveCommands()` blocks commands in production | `migrate` and `migrate:fresh` ask for confirmation in production, and `--force` skips the question |
+| The `RefreshDatabase` trait runs `migrate:fresh` once per test process, then wraps each test in a transaction. Parallel tests use a database for each worker | `refresh_database()` gives each test that runs at the same time a database of its own, and rebuilds it only when the migrations change or a test committed to it. It creates a missing database, and wraps every connection that the application defines in a transaction, not only the default one |
+| `DatabaseMigrations` and `DatabaseTruncation` rebuild or empty the database after each test | They don't exist. Use `refresh_database()` |
 
 <a name="differs-cache"></a>
 ### Cache

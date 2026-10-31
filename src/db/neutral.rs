@@ -140,6 +140,12 @@ impl AnyConnection {
         dispatch!(self, AnyConnection, connection => connection.outside_transaction().into())
     }
 
+    /// Where writes go: a test's own database, the writer's URL, or the connection's source.
+    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+    pub(crate) fn writer_source(&self) -> crate::config::database::Source {
+        dispatch!(self, AnyConnection, connection => connection.entry.writer_source())
+    }
+
     /// The logical connection name, without opening the database.
     #[must_use]
     pub fn name(&self) -> &str {
