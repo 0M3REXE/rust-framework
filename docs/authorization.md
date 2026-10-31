@@ -61,7 +61,7 @@ A policy is an ordinary struct, so put it anywhere and import it with `use`. Lar
 When the policy lives in its record's module, you can name the struct `Policy`, because the module already names the record:
 
 ```rust
-// src/models/posts.rs
+// src/models/post.rs
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
@@ -77,21 +77,21 @@ impl Policy {
 }
 ```
 
-Import the module, and the policy reads as `posts::Policy`:
+Import the module, and the policy reads as `post::Policy`:
 
 ```rust
-use crate::models::posts::{self, Post};
+use crate::models::post::{self, Post};
 
-user.authorize(posts::Policy::update, &post).await?;
+user.authorize(post::Policy::update, &post).await?;
 
 #[derive(Deserialize, Validate)]
-#[validate(authorize(posts::Policy::update, route("post")))]
+#[validate(authorize(post::Policy::update, route("post")))]
 pub struct UpdatePost {
     // ...
 }
 ```
 
-Give the module a plural name, such as `posts`, so that it doesn't share a name with a `post` variable. The rest of this guide names policies `PostPolicy`. Both names work the same way.
+Name a record's module in the singular, such as `post`, and its [resource handler module](routing.md#resource-routes) in the plural, such as `posts`. A file can then import both without renaming either. A `post` variable doesn't clash with the `post` module, because Rust keeps modules and variables apart. The rest of this guide names policies `PostPolicy`. Both names work the same way.
 
 <a name="denying-with-a-message"></a>
 ### Denying with a message or a 404
