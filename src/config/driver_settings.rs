@@ -4,6 +4,8 @@ use std::any::{Any, type_name};
 use std::fmt;
 use std::sync::Arc;
 
+use crate::Result;
+
 /// A custom driver's settings, of the driver's own type. Clones share them.
 ///
 /// Two settings are equal only when they're the same settings or clones of them, not when they
@@ -27,18 +29,31 @@ impl DriverSettings {
         }
     }
 
-    /// The settings as a `T`, or `None` when they're of another type.
-    #[must_use]
-    pub fn get<T: 'static>(&self) -> Option<&T> {
-        let value: &dyn Any = &*self.value;
+    /// The settings as the driver's own type. `owner` names whose settings they are in errors, such as
+    /// ``cache store `files` ``.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there are no settings, or they're of another type.
+    pub(crate) fn downcast<T: 'static>(settings: Option<&Self>, owner: impl fmt::Display) -> Result<&T> {
+        let expected = type_name::<T>();
+        let Some(settings) = settings else {
+            return Err(crate::abort_with(
+                500,
+                format!("{owner} has no settings, but its driver expects `{expected}`"),
+            ));
+        };
+        let value: &dyn Any = &*settings.value;
 
-        value.downcast_ref()
-    }
-
-    /// The name of the settings' type, for error messages.
-    #[must_use]
-    pub const fn type_name(&self) -> &'static str {
-        self.type_name
+        value.downcast_ref().ok_or_else(|| {
+            crate::abort_with(
+                500,
+                format!(
+                    "{owner} has settings of type `{}`, but its driver expects `{expected}`",
+                    settings.type_name,
+                ),
+            )
+        })
     }
 }
 

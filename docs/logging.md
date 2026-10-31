@@ -22,9 +22,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Logs show you what's happening inside your application. Laravel Omega writes them to standard error, daily files, or both, as readable text or JSON.
+Laravel Omega writes your logs to standard error, daily files, or both, as readable text or JSON, and tags each line with the request or command it came from, so you can see what your application is doing.
 
-Logging is built on [`tracing`](https://docs.rs/tracing), the widely used logging library for async Rust. If you've used it before, there's nothing new to learn. Every crate that logs with `tracing`, including your packages and your database driver, writes to the same place in the same format.
+Logging is built on [`tracing`](https://docs.rs/tracing), so if you've used it before, you already know how to log. Every crate that logs with `tracing`, including your packages and your database driver, writes to the same place in the same format.
 
 <a name="configuration"></a>
 ## Configuration
@@ -45,18 +45,18 @@ The `logging` section of your [configuration](configuration.md) controls logging
 
 The level decides which messages Laravel Omega writes: `trace`, `debug`, `info`, `warn`, `error`, or `off`. It writes messages at the given level and above, so `info` writes `info`, `warn`, and `error` messages. Five more names work too, each mapped to the closest level. `notice` is `info`, `warning` is `warn`, and `critical`, `alert`, and `emergency` are `error`.
 
-You may also give each module its own level with `tracing`'s filter syntax. Use it to get more detail from your own code while keeping a noisy dependency quiet:
+You may also give each module its own level with `tracing`'s filter syntax:
 
 ```ini
 LOG_LEVEL=info,app=debug,sqlx=warn
 ```
 
-`RUST_LOG` works too, and wins over `LOG_LEVEL` when both are set. An invalid level, such as `LOG_LEVEL=verbose`, stops your application from starting instead of silently logging nothing.
+`RUST_LOG` takes the same syntax and wins over `LOG_LEVEL` when both are set. An invalid level, such as `LOG_LEVEL=verbose`, stops your application from starting.
 
 <a name="formats"></a>
 ### Formats
 
-The `text` format writes one readable line per message. In production, you'll likely want `json`, which writes one JSON object per line for your log aggregator to index:
+The `text` format writes one readable line per message. The `json` format writes one JSON object per line, for a log aggregator to index:
 
 ```ini
 LOG_FORMAT=json
@@ -73,7 +73,7 @@ Channels decide where Laravel Omega writes your logs:
 | `stdout` | Standard output. |
 | `daily` | A file per day in `storage/logs`, such as `laravel.2026-10-04.log`, keeping the last `LOG_DAILY_DAYS` days, or every day with `LOG_DAILY_DAYS=0`. |
 
-To write to more than one, list them. A new application writes to both your terminal and a daily file:
+To write to more than one channel, list them. A new application writes to both your terminal and a daily file:
 
 ```ini
 LOG_CHANNEL=stderr,daily
@@ -150,14 +150,12 @@ Every request runs inside a `request` span with its ID, method, path, and matche
 INFO request{id=4bf92f3577b34da6a3ce929d0e0e4736 method=GET path=/users/1 route=/users/{user}}: app::users: Looking up the user
 ```
 
-In the `json` format, the request span is the first object in the line's `spans` list. When the message isn't in a span of your own, the request span is also the line's `span` object. As each request finishes, Laravel Omega writes a line with its status and duration.
+In the `json` format, the request span is the first object in the line's `spans` list. When the message isn't in a span of your own, the request span is also the line's `span` object. As each request finishes, Laravel Omega writes a line with its [status and duration](#framework-log-lines).
 
 <a name="request-ids"></a>
 ### Request IDs
 
-Each response includes its request's ID in the `X-Request-Id` header. When a user reports that something went wrong, search your logs for that ID to find the request's log lines.
-
-A request that arrives with an `X-Request-Id` header, such as from a load balancer, keeps that ID, so one ID can follow a request through all of your services. To use the ID yourself, take a `RequestId` argument in your handler, or call `request.id()`:
+Each response includes its request's ID in the `X-Request-Id` header, so you can search your logs for the ID a user reports. A request that arrives with an `X-Request-Id` header, such as from a load balancer, keeps that ID. To use the ID yourself, take a `RequestId` argument in your handler, or call `request.id()`:
 
 ```rust
 use laravel::http::RequestId;
@@ -170,7 +168,7 @@ pub async fn show(id: RequestId) -> String {
 <a name="command-context"></a>
 ### Command context
 
-Every console command runs inside a `command` span with the command's name, so tracing tools can time a command and group what it did. Each message it writes carries the span, including the error reported if the command fails. The stdout and stderr channels leave that error out, because the command already displays it:
+Every console command runs inside a `command` span with the command's name. Each message it writes carries the span, including the error reported if the command fails. The stdout and stderr channels leave that error out, because the command already displays it:
 
 ```text
 INFO command{command=reports:generate}: app::reports: Generating the monthly report
@@ -181,7 +179,7 @@ INFO command{command=reports:generate}: app::reports: Generating the monthly rep
 <a name="adding-context"></a>
 ### Adding context
 
-Your application knows things about a request that Laravel Omega doesn't, such as which tenant the user belongs to. `laravel::context::add` attaches a value to every message written afterwards while handling the request. That includes any reported failure. A middleware is a good place to add it:
+`laravel::context::add` attaches a value, such as the user's tenant, to every message written afterwards while handling the request, including any reported failure. A middleware is a good place to add it:
 
 ```rust
 use laravel::http::{Next, Request, Response, middleware};
@@ -245,7 +243,7 @@ ERROR request{id=… method=GET path=/reports}: error reported error=panic at sr
 <a name="framework-log-lines"></a>
 ## Framework log lines
 
-Laravel Omega logs what it does under `laravel::` targets, with structured fields, so you can watch requests, queries, and cache lookups without instrumenting them yourself. Lines below `info` are quiet by default. Raise a target's level to see them:
+Laravel Omega logs what it does under `laravel::` targets, with structured fields. Lines below `info` are quiet by default. Raise a target's level to see them:
 
 ```ini
 LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug
@@ -262,14 +260,14 @@ LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug
 | `laravel::view` | `debug` | Each [view](views.md) rendered, with its `view` name and `duration_ms` |
 | `sqlx::query` | `debug` | Each [database](database.md) statement, from SQLx. Statements slower than a second log at `warn` |
 
-Every line written while handling a request carries the request span, and every line written by a command carries the command span, so their queries, cache lookups, and outgoing requests are grouped with them. Queries, cache operations, Redis commands, and mail also run in `debug` spans of their own, for [tracing](tracing.md). Your channels leave those spans out, so a query's line shows only the request or command span. Use these targets for debugging tools and metrics: a [layer](#sending-logs-elsewhere) filtered to the targets you care about receives each line with its fields. Field names are stable. Message wording may change.
+Queries, cache operations, Redis commands, and mail also run in `debug` spans of their own, for [tracing](tracing.md). Your channels leave those spans out, so a query's line shows only the request or command span. For debugging tools and metrics, add a [layer](#sending-logs-elsewhere) filtered to the targets you care about, and it receives each line with its fields. Field names are stable. Message wording may change.
 
 With `APP_ENV=local`, text console channels show request completions as `GET /users 200 12ms`. Daily files, JSON, and added layers retain the full request fields. Other log messages and level filters are unchanged.
 
 <a name="sending-logs-elsewhere"></a>
 ## Sending logs elsewhere
 
-Since Laravel Omega logs with `tracing`, anything that receives `tracing` events can receive your logs, such as error trackers or a layer of your own. To export traces to OpenTelemetry, see [Tracing](tracing.md). Add these `tracing` *layers* alongside your channels with `with_logging` in your application's `src/app.rs`:
+Anything that receives `tracing` events, such as an error tracker or a layer of your own, can receive your logs. To export traces to OpenTelemetry, see [Tracing](tracing.md). Add `tracing` layers alongside your channels with `with_logging` in your application's `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -300,7 +298,7 @@ The [error handler](errors.md) logs every failure at the `error` level inside th
 <a name="from-packages"></a>
 ### From packages
 
-[Service providers](providers.md) may add layers through `app.logging()` in their `register` method, so a package can bring its own integration. Since `app.config()` holds your final configuration, the package can decide whether to add its layer at all:
+[Service providers](providers.md) may add layers through `app.logging()` in their `register` method. `app.config()` holds the final configuration, so a package can decide whether to add its layer:
 
 ```rust
 impl ServiceProvider for TelemetryServiceProvider {

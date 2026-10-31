@@ -4,15 +4,14 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{
-    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
-};
+use laravel::validation::{Field, Message, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Input {
     #[serde(alias = "email")]
     #[validate(
@@ -53,12 +52,6 @@ struct Input {
     contact: Option<String>,
 }
 
-impl ValidatesRequest for Input {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Child {
     #[serde(alias = "nickname")]
@@ -80,6 +73,7 @@ struct Child {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Parent {
     #[serde(alias = "members")]
     #[validate]
@@ -87,12 +81,6 @@ struct Parent {
     #[serde(alias = "home")]
     #[validate]
     child: Option<Child>,
-}
-
-impl ValidatesRequest for Parent {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {
@@ -183,7 +171,7 @@ async fn unlabeled_camel_case_paths_read_as_words() {
         serde_json::to_value(errors).unwrap(),
         json!({
             "lastName": ["The last name field is required unless first name is in tAylor."],
-            "items.0.unitPrice": ["Check items.0.unit price."]
+            "items.0.unitPrice": ["Check items.0.unitPrice."]
         })
     );
 }
@@ -233,6 +221,7 @@ async fn customized_errors_are_flashed_without_changing_keys_or_old_input() {
 #[tokio::test]
 async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
     #[derive(Debug, Deserialize, Validate)]
+    #[validate(public)]
     #[expect(dead_code, reason = "only validation is exercised")]
     struct Decode {
         #[validate(label = "account number", messages(required = "Supply your :attribute."))]
@@ -245,11 +234,6 @@ async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
         scores: Vec<u32>,
     }
 
-    impl laravel::validation::ValidatesRequest for Decode {
-        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-            Ok(true)
-        }
-    }
     let mut request = Request::from_http(
         http::Request::post("/")
             .header("content-type", "application/json")
@@ -436,6 +420,7 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         Yes,
     }
     #[derive(Debug, Deserialize, Validate)]
+    #[validate(public)]
     #[expect(dead_code, reason = "only validation is exercised")]
     struct Decode {
         #[validate(messages(character = "One character, please."))]
@@ -450,12 +435,6 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         nonzero: std::num::NonZeroU32,
         #[validate(messages(required = "Pick something."))]
         enabled: bool,
-    }
-
-    impl laravel::validation::ValidatesRequest for Decode {
-        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-            Ok(true)
-        }
     }
     let mut request = Request::from_http(
         http::Request::post("/")
@@ -549,5 +528,294 @@ async fn child_condition_labels_and_nested_positions_use_the_declaring_scope() {
             "members.7.tags.2": ["Tag #8 is required."],
             "home.street": ["The street address field is required when shipping mode is ship."]
         })
+    );
+}
+
+#[tokio::test]
+async fn builtin_messages_display_typed_values_like_classic() {
+    let rules = Rules::new()
+        .field("mode", [Rule::decimal(2)])
+        .field("threshold", [Rule::gt("mode")])
+        .field("name", [Rule::required_if("mode", 1.0)])
+        .field("address", [Rule::required_unless("mode", Value::Null)])
+        .field(
+            "roles",
+            [Rule::doesnt_contain([Value::Null, json!(["admin"]), json!(true)])],
+        );
+    let input = serde_json::from_str::<Value>(r#"{"mode":1.00,"threshold":1,"roles":[null]}"#).unwrap();
+    let errors = rules.validate(input.as_object().unwrap()).await.unwrap_err();
+    assert_eq!(
+        serde_json::to_value(errors.invalid()).unwrap(),
+        json!({
+            "threshold": ["The threshold field must be greater than 1."],
+            "name": ["The name field is required when mode is 1."],
+            "address": ["The address field is required unless mode is in empty."],
+            "roles": ["The roles field must not contain any of the following: empty, array, true."]
+        })
+    );
+
+    for (raw, display) in [
+        ("1.00", "1"),
+        ("1e13", "10000000000000"),
+        ("1e14", "1.0E+14"),
+        ("0.0001", "0.0001"),
+        ("0.00001", "1.0E-5"),
+        ("1.234567890123456", "1.2345678901235"),
+        ("-0", "0"),
+        ("-0.0", "-0"),
+        ("9223372036854775807", "9223372036854775807"),
+        ("18446744073709551615", "1.844674407371E+19"),
+        ("1e999", "INF"),
+        (r#""1.00""#, "1.00"),
+        ("false", "false"),
+        ("{}", "array"),
+    ] {
+        let value: Value = serde_json::from_str(raw).unwrap();
+        let rules = Rules::new().field("values", [Rule::doesnt_contain([value.clone()])]);
+        let errors = rules
+            .validate(json!({"values": [value]}).as_object().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            errors.invalid().errors()["values"],
+            [format!(
+                "The values field must not contain any of the following: {display}."
+            )],
+            "{raw}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn wildcard_names_keep_submitted_spelling_for_rules_decoding_and_references() {
+    #[derive(Debug, Deserialize, Validate)]
+    struct Member {
+        #[serde(rename = "firstName")]
+        #[validate(required)]
+        _first_name: Option<String>,
+        #[serde(rename = "item_count")]
+        _item_count: u8,
+        #[serde(rename = "deliveryMode")]
+        _delivery_mode: Option<String>,
+        #[serde(rename = "street_address")]
+        #[validate(required_if("deliveryMode", "ship"))]
+        _street_address: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize, Validate)]
+    #[validate(public)]
+    struct Input {
+        #[validate(each)]
+        members: Vec<Member>,
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/names", |Valid(input): Valid<Input>| async move {
+                    input.members.len().to_string()
+                });
+            });
+        })
+        .create();
+    let response = app
+        .post("/api/names")
+        .json(json!({"members": [{"deliveryMode": "ship"}]}))
+        .await;
+    response.assert_status(422).assert_nothing_reported();
+    assert_eq!(
+        response.json()["errors"],
+        json!({
+            "members.0.firstName": ["The members.0.firstName field is required."],
+            "members.0.item_count": ["The members.0.item_count field is required."],
+            "members.0.street_address": ["The members.0.street_address field is required when members.0.deliveryMode is ship."]
+        })
+    );
+}
+
+struct RequiredFor {
+    other: &'static str,
+    when: &'static str,
+}
+
+impl ValidationRule for RequiredFor {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field.get(self.other).and_then(Value::as_str) == Some(self.when)
+            && field
+                .value
+                .is_none_or(|value| value.is_null() || value.as_str() == Some(""))
+        {
+            return Err(field.reject(
+                Message::new("The :attribute is required when :other is :value.")
+                    .with("other", field.other_label(self.other))
+                    .with("value", self.when),
+            ));
+        }
+        Ok(())
+    }
+
+    fn implicit(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn custom_templates_support_defaults_overrides_and_scoped_references() {
+    #[derive(Deserialize, Validate)]
+    struct Contact {
+        #[serde(alias = "kind")]
+        #[validate(label = "account type")]
+        _account_type: Option<String>,
+        #[serde(alias = "company")]
+        #[validate(
+            label = "company name",
+            messages(company = "Entry :position: :attribute needs :other = :value."),
+            company = RequiredFor { other: "_account_type", when: "business" }
+        )]
+        _company_name: Option<String>,
+        #[validate(RequiredFor { other: "_account_type", when: "business" }, label = "tax number")]
+        _tax: Option<String>,
+    }
+
+    #[derive(Deserialize, Validate)]
+    #[validate(public)]
+    struct Contacts {
+        contacts: Vec<Contact>,
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/contacts", |Valid(input): Valid<Contacts>| async move {
+                    input.contacts.len().to_string()
+                });
+            });
+        })
+        .create();
+    for account_name in ["kind", "_account_type"] {
+        let response = app
+            .post("/api/contacts")
+            .form([
+                (format!("contacts[7][{account_name}]"), "business"),
+                ("contacts[7][company]".to_owned(), ""),
+                (format!("contacts[2][{account_name}]"), "personal"),
+                (format!("contacts[4][{account_name}]"), "business"),
+                ("contacts[4][company]".to_owned(), "Acme"),
+                ("contacts[4][_tax]".to_owned(), "123"),
+            ])
+            .await;
+        response.assert_status(422).assert_nothing_reported();
+        assert_eq!(
+            response.json()["errors"],
+            json!({
+                "contacts.7.company": ["Entry 8: company name needs account type = business."],
+                "contacts.7._tax": ["The tax number is required when account type is business."]
+            }),
+            "{account_name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn custom_item_messages_preserve_literals_and_rule_identity() {
+    struct Prefix(&'static str);
+    impl ValidationRule for Prefix {
+        async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+            if field
+                .value
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.starts_with(self.0))
+            {
+                return Ok(());
+            }
+            Err(field.reject(
+                Message::new("The :attribute must start with :prefix.")
+                    .with("prefix", self.0)
+                    .with("prefix", "ignored")
+                    .with("attribute", "ignored")
+                    .with("position", "ignored"),
+            ))
+        }
+    }
+
+    fn prefix_rule() -> Rule {
+        Rule::custom(Prefix("a:attribute"))
+    }
+
+    #[derive(Deserialize, Validate)]
+    struct Tags {
+        #[validate(
+            label = "collection",
+            each(
+                first = prefix_rule(),
+                second = Rule::custom_named("inner", Prefix("b")),
+                Prefix("c"),
+                label = "tag :prefix",
+                messages(first = ":Attribute #:position needs :prefix (:unknown).", second = "Second :prefix.")
+            )
+        )]
+        _tags: Vec<String>,
+    }
+
+    let errors = Tags::declared_rules()
+        .validate(json!({"_tags": ["wrong", "abc"]}).as_object().unwrap())
+        .await
+        .unwrap_err()
+        .invalid()
+        .clone();
+    assert_eq!(
+        errors.errors()["_tags.0"],
+        [
+            "Tag :prefix #1 needs a:attribute (:unknown).",
+            "Second b.",
+            "The tag :prefix must start with c."
+        ]
+    );
+    assert_eq!(
+        errors.errors()["_tags.1"],
+        [
+            "Tag :prefix #2 needs a:attribute (:unknown).",
+            "Second b.",
+            "The tag :prefix must start with c."
+        ]
+    );
+
+    let rules = Rules::new()
+        .field("phone", [Rule::custom_named("phone", Prefix("+44"))])
+        .label("phone", "mobile number")
+        .message("phone", "phone", "Send a :attribute starting with :prefix.");
+    let errors = rules
+        .validate(json!({"phone": "123"}).as_object().unwrap())
+        .await
+        .unwrap_err()
+        .invalid()
+        .clone();
+    assert_eq!(errors.errors()["phone"], ["Send a mobile number starting with +44."]);
+    rules
+        .validate(json!({"phone": "+44123"}).as_object().unwrap())
+        .await
+        .unwrap();
+}
+
+#[derive(Deserialize, Validate)]
+struct Login {
+    #[validate(required, messages(max_bytes = "Use at most :max bytes."))]
+    #[expect(dead_code, reason = "only the derived rules are under test")]
+    password: laravel::hash::Password,
+}
+
+#[tokio::test]
+async fn password_fields_take_a_max_bytes_message() {
+    let errors = Login::declared_rules()
+        .validate(json!({"password": "a".repeat(73)}).as_object().unwrap())
+        .await
+        .unwrap_err()
+        .invalid()
+        .clone();
+    assert_eq!(
+        serde_json::to_value(errors).unwrap(),
+        json!({"password": ["Use at most 72 bytes."]})
     );
 }

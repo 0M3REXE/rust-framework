@@ -1,4 +1,4 @@
-use axum::response::{IntoResponse, Response};
+use crate::http::{IntoResponse, Response};
 use http::StatusCode;
 use serde::Serialize;
 

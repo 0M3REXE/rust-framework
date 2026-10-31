@@ -304,7 +304,7 @@ impl Agent {
             .unix_socket(socket)
             .build()
             .map_err(|error| {
-                Error::msg(
+                crate::abort_with(
                     500,
                     format!("the Laravel Cloud agent's client couldn't be built: {error}"),
                 )
@@ -315,7 +315,7 @@ impl Agent {
 
     #[cfg(not(unix))]
     fn new(_socket: &Path) -> Result<Self> {
-        Err(Error::msg(500, "the Laravel Cloud agent needs a Unix socket"))
+        Err(crate::abort_with(500, "the Laravel Cloud agent needs a Unix socket"))
     }
 
     async fn next(&self, sqs: &Sqs, queue: &str) -> Result<Option<AgentMessage>> {
@@ -436,7 +436,7 @@ impl Agent {
             )));
         }
         if !status.is_success() {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "the Laravel Cloud agent returned HTTP {} from `POST /result`",

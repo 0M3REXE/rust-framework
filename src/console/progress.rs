@@ -2,7 +2,7 @@ use std::io;
 use std::sync::{Mutex, PoisonError};
 
 use super::Console;
-use super::output::color_allowed;
+use super::theme::Status;
 
 mod update;
 pub use update::ProgressUpdate;
@@ -28,51 +28,18 @@ pub use update::ProgressUpdate;
 #[must_use = "keep the progress handle alive until the operation completes"]
 pub struct Progress<'a> {
     output: ProgressOutput<'a>,
-    display: Option<cliclack::ProgressBar>,
     updates: ProgressUpdate,
-    finished: bool,
 }
 
 impl std::fmt::Debug for Progress<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Progress")
             .field("updates", &self.updates)
-            .field("finished", &self.finished)
             .finish_non_exhaustive()
     }
 }
 
 impl Console {
-    /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.
-    /// Captured tests never install signal handlers, so in tests this future stays pending.
-    /// Create the future before borrowing the console for progress. Use it around
-    /// asynchronous work, after prompts have completed.
-    /// For graceful shutdown callbacks, use [`Command::trap`](super::Command::trap).
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// let shutdown = console.shutdown();
-    /// let spinner = console.spinner("Working...")?;
-    /// tokio::select! {
-    ///     () = shutdown => {
-    ///         spinner.cancel("Cancelled.")?;
-    ///         return Err(laravel::console::PromptError::Cancelled.into());
-    ///     }
-    ///     () = async { /* Work here. */ } => spinner.finish("Done.")?,
-    /// }
-    /// # Ok(()) }
-    /// ```
-    pub fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
-        let captured = self.is_captured();
-        async move {
-            if captured {
-                std::future::pending::<()>().await;
-            } else {
-                crate::foundation::shutdown_signal().await;
-            }
-        }
-    }
-
     /// Start a spinner for work whose length is unknown.
     ///
     /// ```no_run
@@ -210,7 +177,8 @@ impl Console {
 
 impl<'a> Progress<'a> {
     fn new(console: &'a mut Console, length: Option<u64>, message: String) -> io::Result<Self> {
-        let display = if !console.is_quiet() && console.can_animate() && color_allowed() {
+        let display = if console.animates_progress() {
+            console.space_after_prompt()?;
             let display = length.map_or_else(cliclack::spinner, cliclack::progress_bar);
             display.start(&message);
             Some(display)
@@ -221,9 +189,7 @@ impl<'a> Progress<'a> {
 
         Ok(Self {
             output: ProgressOutput::Console(console),
-            updates: ProgressUpdate::new(display.clone(), length, message),
-            display,
-            finished: false,
+            updates: ProgressUpdate::new(display, length, message),
         })
     }
 
@@ -302,14 +268,15 @@ impl<'a> Progress<'a> {
     }
 
     fn end(&mut self, message: &str, end: End) -> io::Result<()> {
-        self.finished = true;
-        self.updates.close();
+        if !self.updates.close() {
+            return Ok(());
+        }
 
         if let ProgressOutput::Group(group) = &self.output {
             group.record(end);
         }
 
-        if let Some(display) = &self.display {
+        if let Some(display) = self.updates.display() {
             match end {
                 End::Success => display.stop(message),
                 End::Cancelled => display.cancel(message),
@@ -324,10 +291,8 @@ impl<'a> Progress<'a> {
 
 impl Drop for Progress<'_> {
     fn drop(&mut self) {
-        if !self.finished {
-            let message = format!("Cancelled: {}", self.updates.current_message());
-            let _ = self.end(&message, End::Cancelled);
-        }
+        let message = format!("Cancelled: {}", self.updates.current_message());
+        let _ = self.end(&message, End::Cancelled);
     }
 }
 
@@ -363,7 +328,8 @@ trait GroupOutput: Send + Sync {
 /// The group borrows the console, preventing unrelated output from interfering.
 /// A cancelled or failed child makes the final group cancelled or failed, even
 /// when `finish` is called. Cliclack presents the final outcome for the whole group.
-/// Interactive groups end with a styled closing message and a blank separator.
+/// Interactive groups end with a closing message marked like [`Console::success`](super::Console::success),
+/// [`Console::warn`](super::Console::warn), or [`Console::error`](super::Console::error).
 /// Dropping an unfinished group cancels it. Plain output writes headings and
 /// child start and finish messages to stderr, without animation or per-tick output.
 ///
@@ -400,7 +366,8 @@ impl std::fmt::Debug for ProgressGroup<'_> {
 
 impl<'a> ProgressGroup<'a> {
     fn new(console: &'a mut Console, message: String) -> io::Result<Self> {
-        let display = if !console.is_quiet() && console.can_animate() && color_allowed() {
+        let display = if console.animates_progress() {
+            console.space_after_prompt()?;
             Some(cliclack::multi_progress(&message))
         } else {
             console.write_status(&message)?;
@@ -445,9 +412,7 @@ impl<'a> ProgressGroup<'a> {
 
         Ok(Progress {
             output: ProgressOutput::Group(self),
-            updates: ProgressUpdate::new(display.clone(), length, message),
-            display,
-            finished: false,
+            updates: ProgressUpdate::new(display, length, message),
         })
     }
 
@@ -481,30 +446,23 @@ impl<'a> ProgressGroup<'a> {
         self.record(end);
 
         if let Some(display) = &self.display {
-            let terminal = console::Term::stderr();
             let outcome = *self.outcome.get_mut().unwrap_or_else(PoisonError::into_inner);
-            match outcome {
+            let status = match outcome {
                 End::Success => {
                     display.stop();
-                    cliclack::outro(message)?;
+                    Status::Success
                 }
                 End::Cancelled => {
                     display.cancel();
-                    // Replace Cliclack's fixed cancellation footer after stopping the animation...
-                    if display.length() > 0 {
-                        terminal.clear_last_lines(1)?;
-                    }
-                    cliclack::outro_cancel(message)?;
+                    Status::Warning
                 }
                 End::Failed => {
-                    display.error(message);
-                    // With no child bars, Cliclack doesn't render a footer...
-                    if display.length() == 0 {
-                        cliclack::outro_cancel(message)?;
-                    }
+                    display.cancel();
+                    Status::Error
                 }
-            }
-            terminal.write_line("")
+            };
+            let marker = status.paint(super::color::Colors::stderr());
+            console::Term::stderr().write_line(&format!("{marker} {message}"))
         } else {
             self.write(message)
         }

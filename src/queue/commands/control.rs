@@ -8,7 +8,6 @@ use crate::config::cache::StoreConfig;
 use crate::console::{Commands, Console, clap};
 use crate::container::Inject;
 use crate::queue::QueueManager;
-use crate::queue::job::time_ordered_uuid;
 use crate::{Error, Result};
 
 pub(super) fn register(commands: &mut Commands) {
@@ -29,7 +28,7 @@ fn store() -> Result<Repository> {
     crate::cache::manager().default_store()
 }
 
-/// Restart the queue workers once their running jobs finish.
+/// Restart the queue workers.
 #[derive(clap::Parser)]
 #[command(name = "queue:restart")]
 struct Restart;
@@ -38,15 +37,15 @@ struct Restart;
 impl Restart {
     async fn handle(self, console: &mut Console) -> Result<()> {
         shared_store(console)?
-            .put(RESTART, time_ordered_uuid()?.to_string(), KEPT_FOR)
+            .put(RESTART, crate::str::uuid7().to_string(), KEPT_FOR)
             .await?;
 
-        console.success("Restart signal sent. Each worker exits once its running jobs finish.");
+        console.success("Restart signal sent.");
         Ok(())
     }
 }
 
-/// Pause a queue, so workers stop taking its jobs.
+/// Pause a queue.
 #[derive(clap::Parser)]
 #[command(name = "queue:pause")]
 struct Pause {
@@ -146,7 +145,7 @@ fn shared_store(console: &mut Console) -> Result<Repository> {
     let cache = &crate::config().cache;
     match cache.stores.get(&cache.default) {
         Some(StoreConfig::Discard) => {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "the default cache store `{}` keeps nothing, so no worker would see this; set `CACHE_STORE` \
@@ -156,8 +155,7 @@ fn shared_store(console: &mut Console) -> Result<Repository> {
             ));
         }
         Some(StoreConfig::Memory) => console.warn(format!(
-            "The default cache store `{}` is kept in this process's memory, so workers in other processes won't \
-             see this. Set `CACHE_STORE` to a shared store, such as `database` or `redis`.",
+            "The `{}` cache store only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.",
             cache.default
         )),
         _ => {}

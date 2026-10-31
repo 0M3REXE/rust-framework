@@ -56,7 +56,7 @@ impl Item {
         records.push(self.name.clone());
         match self.then.as_deref().unwrap_or_default() {
             "fail" if !repaired.0.load(Ordering::SeqCst) => {
-                return Err(laravel::Error::msg(500, format!("{} broke", self.name)));
+                return Err(laravel::abort_with(500, format!("{} broke", self.name)));
             }
             "cancel" => attempt.cancel_batch(),
             "tenant" => records.push(format!("tenant {:?}", laravel::context::get::<String>("tenant"))),
@@ -510,6 +510,29 @@ async fn a_batch_that_cant_dispatch_a_job_is_cancelled_and_stops_its_chain_once(
 }
 
 #[tokio::test]
+async fn a_chain_that_cant_go_on_after_its_batch_fails_and_finishes_its_own_batch() {
+    let directory = crate::support::TempDir::new("queue-batches-stuck-continuation");
+    let app = sqlite(&directory, "database").await;
+
+    let id = dispatch(
+        &app,
+        queue::batch(
+            queue::chain(queue::batch([item("inner")]))
+                .then(item("never"))
+                .on_connection("missing")
+                .catch(Note("catch".into())),
+        )
+        .finally(Note("finally".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+
+    assert_eq!(records(&app).await, ["inner", "catch", "finally"]);
+    let (_, pending, failed) = counts(&app, id).await;
+    assert_eq!((pending, failed), (1, 1), "the chain's steps settle as one failure");
+}
+
+#[tokio::test]
 async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
     let directory = crate::support::TempDir::new("queue-batches-running");
     let app = sqlite(&directory, "database").await;
@@ -534,7 +557,7 @@ async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
     work(&app, "")
         .await
         .assert_successful()
-        .assert_output_contains("DELETED");
+        .assert_error_output_contains(" deleted  ");
     assert_eq!(
         records(&app).await,
         ["a", "finally"],
@@ -677,7 +700,7 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
             let rolled_back = connection
                 .transaction(async |_| {
                     queue::batch([item("never")]).await?;
-                    Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                    Err::<(), _>(laravel::abort_with(500, "rolled back"))
                 })
                 .await;
             assert!(rolled_back.is_err());
@@ -713,7 +736,7 @@ async fn a_leading_batch_and_its_continuation_wait_for_commit_and_are_discarded_
                 queue::chain(queue::batch([item("never")]))
                     .then(item("also never"))
                     .await?;
-                Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                Err::<(), _>(laravel::abort_with(500, "rolled back"))
             })
             .await;
         assert!(rollback.is_err());
@@ -822,31 +845,34 @@ async fn the_fake_records_batches_without_running_them() {
 async fn test_callbacks_run_against_a_batch_shaped_for_their_point() {
     let app = fake_application();
 
-    app.callback(Note("then".into())).then().await.assert_succeeded();
+    app.callback(Note("then".into())).then().await.unwrap();
     app.callback(Note("catch".into()))
-        .catch(laravel::Error::msg(500, "row 812 is invalid"))
+        .catch(laravel::abort_with(500, "row 812 is invalid"))
         .await
-        .assert_succeeded();
+        .unwrap();
     app.callback(Note("finally".into()))
         .total_jobs(3)
         .failed_jobs(1)
         .cancelled()
         .finally()
         .await
-        .assert_succeeded();
+        .unwrap();
 
     assert_eq!(app.resolve::<Records>().await.all(), ["then", "catch", "finally"]);
     let notes = app.resolve::<Notes>().await;
     assert_eq!(*notes.errors.lock().unwrap(), ["row 812 is invalid"]);
     assert_eq!(notes.batches.lock().unwrap().len(), 2);
 
-    let result = app.callback(Picky).then().await;
-    result.assert_succeeded();
-    let result = app.callback(Picky).total_jobs(4).pending_jobs(1).then().await;
-    result.assert_failed();
-    assert_eq!(result.error().unwrap().to_string(), "3 of 4 jobs processed, unfinished");
-    let panicked = app.callback(Picky).cancelled().then().await;
-    panicked.assert_failed();
+    app.callback(Picky).then().await.unwrap();
+    let error = app
+        .callback(Picky)
+        .total_jobs(4)
+        .pending_jobs(1)
+        .then()
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "3 of 4 jobs processed, unfinished");
+    assert!(app.callback(Picky).cancelled().then().await.is_err());
 }
 
 #[derive(Serialize, Deserialize)]
@@ -857,7 +883,7 @@ impl Picky {
     async fn then(self, batch: &Batch) -> laravel::Result<()> {
         assert!(!batch.is_cancelled(), "a cancelled batch never calls then");
         if !batch.is_finished() {
-            return Err(laravel::Error::msg(
+            return Err(laravel::abort_with(
                 500,
                 format!(
                     "{} of {} jobs processed, unfinished",
@@ -921,7 +947,7 @@ async fn retry_batch_pushes_back_the_failed_jobs_of_batches_that_were_not_cancel
             "batch `{cancelled}` was cancelled, so its failed jobs can't be retried"
         ))
         .assert_error_output_contains("no batch has the ID `missing`");
-    assert_eq!(result.error_output().matches("Pushed failed job `").count(), 2);
+    assert_eq!(result.error_output().matches("` retried.").count(), 2);
     work(&app, "").await.assert_successful();
     let mut retried = records(&app).await;
     retried[..2].sort();
@@ -966,7 +992,7 @@ async fn prune_batches_deletes_old_batches_with_their_jobs() {
     app.command("queue:prune-batches")
         .await
         .assert_successful()
-        .assert_error_output_contains("Deleted 1 finished batch.");
+        .assert_error_output_contains("1 finished batch deleted.");
     assert_eq!(
         stored_batches(&app).await,
         [(ids[1], 2), (ids[2], 2), (ids[3], 2)].map(|(id, jobs)| (id.to_string(), jobs))
@@ -977,9 +1003,9 @@ async fn prune_batches_deletes_old_batches_with_their_jobs() {
     assert_eq!(
         result.error_output().lines().collect::<Vec<_>>(),
         [
-            "Deleted 0 finished batches.",
-            "Deleted 1 unfinished batch.",
-            "Deleted 1 cancelled batch."
+            "No finished batches found.",
+            "1 unfinished batch deleted.",
+            "1 cancelled batch deleted."
         ]
     );
     assert_eq!(stored_batches(&app).await, [(ids[1].to_string(), 2)]);

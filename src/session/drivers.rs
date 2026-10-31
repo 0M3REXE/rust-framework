@@ -77,20 +77,31 @@ impl Drivers {
             return Ok(());
         }
 
-        let backend = match &config.session.driver {
-            Driver::File => Backend::Store(Box::new(FileStore::new(
-                config.app.base_path.join(&config.session.files),
-            ))),
-            Driver::Database => return register_database(app),
-            #[cfg(feature = "redis")]
-            Driver::Redis => {
-                super::redis::register(app);
-                return Ok(());
+        match &config.session.driver {
+            Driver::File => {
+                let directory = config.app.base_path.join(&config.session.files);
+                app.instance(Backend::Store(Box::new(FileStore::new(directory))));
             }
+            Driver::Memory => {
+                app.instance(Backend::Store(Box::new(MemoryStore::default())));
+            }
+            Driver::Cookie => {
+                app.instance(Backend::Cookie);
+            }
+            #[cfg(feature = "database")]
+            Driver::Database => super::database::register(app)?,
+            #[cfg(not(feature = "database"))]
+            Driver::Database => {
+                return Err(anyhow::anyhow!(
+                    "the `database` session driver needs a database driver feature: `database-sqlite`, \
+                     `database-postgres` or `database-mysql`"
+                )
+                .into());
+            }
+            #[cfg(feature = "redis")]
+            Driver::Redis => super::redis::register(app),
             #[cfg(not(feature = "redis"))]
             Driver::Redis => return Err(anyhow::anyhow!("the `redis` session driver needs the `redis` feature").into()),
-            Driver::Memory => Backend::Store(Box::new(MemoryStore::default())),
-            Driver::Cookie => Backend::Cookie,
             Driver::Custom(name) if name == "array" => {
                 return Err(anyhow::anyhow!(
                     "the session driver `array` isn't registered: the in-memory driver is `memory`"
@@ -98,22 +109,8 @@ impl Drivers {
                 .into());
             }
             Driver::Custom(name) => return Err(anyhow::anyhow!("the session driver `{name}` isn't registered").into()),
-        };
-        app.instance(backend);
+        }
 
         Ok(())
     }
-}
-
-#[cfg(feature = "database")]
-fn register_database(app: &mut Registrar) -> Result<()> {
-    super::database::register(app)
-}
-
-#[cfg(not(feature = "database"))]
-fn register_database(_app: &mut Registrar) -> Result<()> {
-    Err(anyhow::anyhow!(
-        "the `database` session driver needs a database driver feature: `database-sqlite`, `database-postgres` or `database-mysql`"
-    )
-    .into())
 }

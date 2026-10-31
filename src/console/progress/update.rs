@@ -3,6 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cliclack::Theme;
 
+use crate::console::color::Colors;
+use crate::console::theme::ConsoleTheme;
+
 /// Updates the presentation of an automatically advanced progress bar.
 ///
 /// `Console::progress_each` passes an updater by value to each callback, so the
@@ -84,38 +87,43 @@ impl ProgressUpdate {
     }
 
     fn update(&self, message: Option<String>, hint: Option<String>) {
-        let (message, hint) = {
-            let mut presentation = self.presentation();
-            if !presentation.active {
-                return;
-            }
-            if let Some(message) = message {
-                presentation.message = message;
-            }
-            if let Some(hint) = hint {
-                presentation.hint = hint;
-            }
-            (presentation.message.clone(), presentation.hint.clone())
-        };
+        // Restart the display under the lock, so it can't restart after `close` finished it...
+        let mut presentation = self.presentation();
+        if !presentation.active {
+            return;
+        }
+        if let Some(message) = message {
+            presentation.message = message;
+        }
+        if let Some(hint) = hint {
+            presentation.hint = hint;
+        }
 
         if let Some(display) = &self.state.display {
-            display.clone().with_template(&self.template(&hint)).start(message);
+            display
+                .clone()
+                .with_template(&self.template(&presentation.hint))
+                .start(&presentation.message);
         }
     }
 
     fn template(&self, hint: &str) -> String {
         let mut template = match self.state.length {
-            Some(_) => ProgressTheme.default_progress_template(),
-            None => ProgressTheme.default_spinner_template(),
+            Some(_) => ConsoleTheme.default_progress_template(),
+            None => ConsoleTheme.default_spinner_template(),
         };
 
         if !hint.is_empty() {
-            let hint = console::Style::new().dim().apply_to(hint).to_string();
+            let hint = console::Style::new()
+                .dim()
+                .force_styling(Colors::stderr() != Colors::Plain)
+                .apply_to(hint)
+                .to_string();
             // Hints are literal template text, so braces must not become indicatif fields...
             let hint = hint.replace('{', "{{").replace('}', "}}");
             let hint = hint
                 .lines()
-                .map(|line| format!("│  {line}"))
+                .map(|line| format!("  {line}"))
                 .collect::<Vec<_>>()
                 .join("\n");
             template.push('\n');
@@ -143,14 +151,15 @@ impl ProgressUpdate {
         self.presentation().message.clone()
     }
 
-    pub(super) fn close(&self) {
-        self.presentation().active = false;
+    /// End updates, returning whether they were still active.
+    pub(super) fn close(&self) -> bool {
+        std::mem::replace(&mut self.presentation().active, false)
+    }
+
+    pub(super) fn display(&self) -> Option<&cliclack::ProgressBar> {
+        self.state.display.as_ref()
     }
 }
-
-struct ProgressTheme;
-
-impl Theme for ProgressTheme {}
 
 impl std::fmt::Debug for ProgressUpdate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

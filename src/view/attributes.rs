@@ -1,7 +1,7 @@
 use std::fmt;
 
 use super::Html;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::html::escape_into;
 
 /// The attributes of an element, such as those a component is given. They
@@ -62,7 +62,7 @@ impl Attributes {
     /// such a name could add attributes of its own.
     pub fn insert(&mut self, name: &str, value: impl Into<AttributeValue>) -> Result<()> {
         if !is_valid_name(name) {
-            return Err(Error::msg(500, format!("`{name}` isn't a valid attribute name")));
+            return Err(crate::abort_with(500, format!("`{name}` isn't a valid attribute name")));
         }
         let value = value.into();
         match self.position(name) {

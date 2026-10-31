@@ -184,7 +184,7 @@ impl<'c> AnyQuery<'c> {
             .await?
             .map(|row| {
                 if row.len() != 1 {
-                    return Err(Error::msg(
+                    return Err(crate::abort_with(
                         500,
                         "a scalar database query must return exactly one column",
                     ));

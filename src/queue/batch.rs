@@ -31,8 +31,8 @@ use self::unsupported::Store;
 pub struct BatchId(uuid::Uuid);
 
 impl BatchId {
-    pub(crate) fn generate() -> Result<Self> {
-        super::job::time_ordered_uuid().map(Self)
+    pub(crate) fn generate() -> Self {
+        Self(crate::str::uuid7())
     }
 
     pub(crate) const fn into_uuid(self) -> uuid::Uuid {
@@ -131,8 +131,15 @@ impl BatchSpec {
             let store = Store::open(&manager)?;
             match store.create(&self).await? {
                 Created::Already => return Ok(id),
-                Created::Empty(reached) => {
-                    fire(id, *reached, None, &context).await;
+                Created::Empty => {
+                    let reached = Reached {
+                        then: true,
+                        catch: false,
+                        finally: true,
+                        cancelled: false,
+                        options: self.options,
+                    };
+                    fire(id, reached, None, &context).await;
                     return Ok(id);
                 }
                 Created::Pending => {}
@@ -298,7 +305,7 @@ impl Bulk {
 )]
 pub(crate) enum Created {
     Already,
-    Empty(Box<Reached>),
+    Empty,
     Pending,
 }
 
@@ -400,7 +407,8 @@ async fn fire(id: BatchId, reached: Reached, error: Option<&Error>, context: &Co
                 let error = match error {
                     Some(error) => error,
                     None => {
-                        fallback = Error::msg(500, format!("a batch in a chain of the batch `{id}` was cancelled"));
+                        fallback =
+                            crate::abort_with(500, format!("a batch in a chain of the batch `{id}` was cancelled"));
                         &fallback
                     }
                 };
@@ -451,7 +459,27 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
         .await;
     }
 
-    chain.dispatch_next(context, context.values(), member_of).await?;
+    let members: Vec<_> = chain.member_ids().collect();
+    let catch = chain.catch.clone();
+    if let Err(error) = chain.dispatch_next(context, context.values(), member_of).await {
+        // The batch has finished, so no retry can dispatch the rest: the chain fails here...
+        for callback in &catch {
+            callback.call(Point::Catch(None, &error), context).await;
+        }
+        if let Some(outer) = member_of {
+            record(
+                outer,
+                id.into_uuid(),
+                Ended::Failed,
+                Some(&error),
+                members,
+                Vec::new(),
+                context.clone(),
+            )
+            .await?;
+        }
+        return Err(error);
+    }
     match member_of {
         Some(outer) => {
             record(
@@ -795,13 +823,11 @@ pub struct PendingBatch {
 impl PendingBatch {
     #[track_caller]
     pub(super) fn new<Kind>(jobs: impl IntoBatchJobs<Kind>) -> Self {
-        let spec = BatchId::generate().and_then(|id| {
-            Ok(BatchSpec {
-                id,
-                name: None,
-                jobs: jobs.into_chains()?,
-                options: Options::default(),
-            })
+        let spec = jobs.into_chains().map(|jobs| BatchSpec {
+            id: BatchId::generate(),
+            name: None,
+            jobs,
+            options: Options::default(),
         });
 
         Self {
@@ -906,13 +932,13 @@ mod unsupported {
     use super::{Batch, BatchId, BatchSpec, Created, Ended, Options, Reached};
     use crate::queue::QueueManager;
 
-    use crate::{Error, Result};
+    use crate::Result;
 
     pub(crate) struct Store(Infallible);
 
     impl Store {
         pub(crate) fn open(_manager: &QueueManager) -> Result<Self> {
-            Err(Error::msg(
+            Err(crate::abort_with(
                 500,
                 "batches are kept in database tables, which need a database driver feature: \
                  `database-sqlite`, `database-postgres` or `database-mysql`",

@@ -167,6 +167,67 @@ async fn a_demoted_primary_reconnects_and_repeats_safe_commands() {
 }
 
 #[tokio::test]
+async fn a_connection_that_stops_answering_is_replaced_after_a_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((socket, _)) = listener.accept().await {
+            if std::mem::take(&mut first) {
+                tokio::spawn(async move {
+                    let (reader, mut writer) = socket.into_split();
+                    let mut reader = tokio::io::BufReader::new(reader);
+                    while let Some(command) = read_command(&mut reader).await {
+                        if command != "INCRBY" {
+                            writer.write_all(b"+OK\r\n").await.unwrap();
+                        }
+                    }
+                });
+            } else {
+                tokio::spawn(answer(socket, false));
+            }
+        }
+    });
+    let mut config = ConnectionConfig::new(url);
+    config.response_timeout = Some(Duration::from_millis(100).into());
+    let mut connection = manager([("default", config)]).default_connection().unwrap();
+
+    let timed_out = connection.incr("visits", 1).await.unwrap_err();
+
+    assert!(timed_out.is_timeout(), "{timed_out:?}");
+    assert_eq!(connection.incr("visits", 1).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn opening_a_subscription_times_out_when_the_server_never_answers() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (reader, mut writer) = socket.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                while let Some(command) = read_command(&mut reader).await {
+                    if command != "SUBSCRIBE" {
+                        writer.write_all(b"+OK\r\n").await.unwrap();
+                    }
+                }
+            });
+        }
+    });
+    let mut config = ConnectionConfig::new(url);
+    config.connect_timeout = Duration::from_millis(200).into();
+    let connection = manager([("default", config)]).default_connection().unwrap();
+
+    let opened = tokio::time::timeout(Duration::from_secs(5), connection.subscribe("orders")).await;
+
+    let Ok(Err(error)) = opened else {
+        panic!("the subscription didn't time out");
+    };
+    assert_eq!(error.to_string(), "opening a Redis subscription timed out");
+}
+
+#[tokio::test]
 async fn commands_are_logged_once_without_their_arguments() {
     let (lines, _guard) = crate::logging::Lines::capture();
     let (url, _connections) = demoted_primary().await;
@@ -348,7 +409,7 @@ async fn subscriptions_receive_published_messages() {
     }
 
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.default_connection().unwrap();
+    let connection = manager.default_connection().unwrap();
     let channel = key("orders");
     let mut messages = connection.subscribe(channel.as_str()).await.unwrap();
     let mut matching = connection.psubscribe(format!("{channel}*")).await.unwrap();
@@ -454,7 +515,7 @@ async fn subscriptions_resubscribe_after_a_lost_connection() {
     proxy.drop_connections(false);
 
     // Publish until both subscriptions are back, since a message sent while they reconnect is lost...
-    let mut publisher = manager.default_connection().unwrap();
+    let publisher = manager.default_connection().unwrap();
     let started = Instant::now();
     while publisher.publish(&channel, "probe").await.unwrap_or(0) == 0
         || publisher.publish(&format!("{pattern}.42"), "probe").await.unwrap_or(0) == 0

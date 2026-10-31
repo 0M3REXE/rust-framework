@@ -6,7 +6,7 @@ use super::{Identity, SessionStore, Write};
 use crate::container::Registrar;
 use crate::db::template::{is_identifier_path, prepare};
 use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver, Value};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 struct DatabaseStore {
     database: Arc<DatabaseManager>,
@@ -18,7 +18,7 @@ pub(super) fn register(app: &mut Registrar) -> Result<()> {
     let config = &app.config().session;
     let (connection, table) = (config.connection.clone(), config.table.clone());
     if !is_identifier_path(&table) {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!("the session table `{table}` must be letters, digits and underscores, optionally schema-qualified"),
         ));
@@ -45,23 +45,10 @@ impl DatabaseStore {
             Some(name) => self.database.connection(name),
             None => self.database.default_connection(),
         }
-        .map(AnyConnection::detached)
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {
-        prepare(
-            connection,
-            template,
-            &[
-                ("table", &self.table),
-                ("id", "id"),
-                ("user_id", "user_id"),
-                ("ip_address", "ip_address"),
-                ("user_agent", "user_agent"),
-                ("payload", "payload"),
-                ("last_activity", "last_activity"),
-            ],
-        )
+        prepare(connection, template, &[("table", &self.table)])
     }
 }
 

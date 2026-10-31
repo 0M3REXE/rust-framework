@@ -33,29 +33,6 @@ impl fmt::Debug for Transforms {
     }
 }
 
-pub fn each_string(input: &mut Map<String, Value>, visit: &impl Fn(&str, &mut Value)) {
-    for (key, value) in input.iter_mut() {
-        walk(value, key, visit);
-    }
-}
-
-fn walk(value: &mut Value, path: &str, visit: &impl Fn(&str, &mut Value)) {
-    match value {
-        Value::String(_) => visit(path, value),
-        Value::Array(items) => {
-            for (index, item) in items.iter_mut().enumerate() {
-                walk(item, &format!("{path}.{index}"), visit);
-            }
-        }
-        Value::Object(object) => {
-            for (key, item) in object.iter_mut() {
-                walk(item, &format!("{path}.{key}"), visit);
-            }
-        }
-        _ => {}
-    }
-}
-
 pub fn parse_form(query: &str) -> Map<String, Value> {
     parse_pairs(fields(query.as_bytes()))
 }
@@ -78,7 +55,7 @@ fn fields(form: &[u8]) -> impl Iterator<Item = (String, String)> {
 }
 
 pub fn too_many_fields(max_fields: usize) -> Error {
-    Error::msg(
+    crate::abort_with(
         StatusCode::PAYLOAD_TOO_LARGE,
         format!("The form has more than {max_fields} fields (`SERVER_MAX_INPUT_VARS`)."),
     )
@@ -178,6 +155,21 @@ pub fn get<'a>(input: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {
     Some(value)
 }
 
+pub fn get_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Value> {
+    let mut segments = path.split('.');
+    let mut value = input.get_mut(segments.next()?)?;
+
+    for segment in segments {
+        value = match value {
+            Value::Object(object) => object.get_mut(segment)?,
+            Value::Array(items) => items.get_mut(segment.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+
+    Some(value)
+}
+
 /// Remove the value at a dot-notation path. A list item becomes `null`
 /// instead, so the items after it keep their indexes.
 pub fn forget(input: &mut Map<String, Value>, path: &str) {
@@ -186,28 +178,11 @@ pub fn forget(input: &mut Map<String, Value>, path: &str) {
         return;
     };
 
-    let mut segments = parent.split('.');
-    let Some(mut value) = segments.next().and_then(|first| input.get_mut(first)) else {
-        return;
-    };
-
-    for segment in segments {
-        let child = match value {
-            Value::Object(object) => object.get_mut(segment),
-            Value::Array(items) => segment.parse::<usize>().ok().and_then(|index| items.get_mut(index)),
-            _ => None,
-        };
-        let Some(child) = child else {
-            return;
-        };
-        value = child;
-    }
-
-    match value {
-        Value::Object(object) => {
+    match get_mut(input, parent) {
+        Some(Value::Object(object)) => {
             object.remove(key);
         }
-        Value::Array(items) => {
+        Some(Value::Array(items)) => {
             if let Some(item) = key.parse::<usize>().ok().and_then(|index| items.get_mut(index)) {
                 *item = Value::Null;
             }

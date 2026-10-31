@@ -4,15 +4,14 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
+use crate::http::{IntoResponse, Response};
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
 use futures_util::stream::{BoxStream, Stream, StreamExt};
 use http::HeaderValue;
 use jiff::ZonedArithmetic;
 
 use super::response_headers::PendingHeaders;
 use crate::context::Context;
-use crate::error::Error;
 use crate::view::{Html, View};
 
 /// A stream of server-sent events, as a response.
@@ -62,7 +61,7 @@ pub struct EventStream {
 }
 
 impl EventStream {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send the stream's events: [`Event`]s, or data for `update` events.
     pub fn new<E>(events: impl Stream<Item = E> + Send + 'static) -> Self
@@ -184,7 +183,7 @@ impl Event {
             if let Some(value) = value
                 && value.contains(['\n', '\r', '\0'])
             {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!("an event's {field} can't contain line breaks: `{value}`"),
                 ));
@@ -195,7 +194,7 @@ impl Event {
             Data::Text(text) => text,
             Data::Html(html) => html.into_string(),
             Data::View(view) => view.render()?.into_string(),
-            Data::Json(json) => json.map_err(|error| Error::msg(500, error))?,
+            Data::Json(json) => json.map_err(|error| crate::abort_with(500, error))?,
         };
         // Axum splits at both CR and LF, so normalize CRLF to avoid adding blank data lines...
         if data.contains("\r\n") {
@@ -298,12 +297,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             app.begin_shutdown();
         };
-        let streamed = tokio::time::timeout(Duration::from_secs(5), app.get("/api/forever").send());
+        let streamed = tokio::time::timeout(Duration::from_secs(5), app.get("/api/forever"));
         let (response, ()) = tokio::join!(streamed, stop);
 
         let response = response.expect("the stream ends once the server begins to stop");
         assert_eq!(response.text(), "event: first\ndata: 1\n\n");
     }
 }
-
-crate::http::response_headers::pending_headers!(EventStream);

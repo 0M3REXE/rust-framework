@@ -17,9 +17,9 @@ use crate::context::Context;
 ///
 /// ```
 /// use laravel::container::Inject;
-/// # pub struct Mailer;
+/// # pub struct Digests;
 ///
-/// async fn send_digest(mailer: Inject<Mailer>) -> laravel::Result<()> {
+/// async fn send_digest(digests: Inject<Digests>) -> laravel::Result<()> {
 ///     Ok(())
 /// }
 ///
@@ -101,7 +101,7 @@ impl<T: ?Sized + Send + Sync + 'static> Dependency for Inject<T> {
         let context = Context::expect("callback injection");
 
         async move {
-            super::inject(context.services())
+            super::inject(&context)
                 .await
                 .map_err(|error| error.for_boot(format!("injecting callback `{callback}` failed")))
         }

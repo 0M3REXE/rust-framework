@@ -26,7 +26,7 @@ impl Flaky {
     async fn handle(self, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
         records.push(format!("flaky {} ran as attempt {}", self.id, attempt.number()));
         if attempt.number() <= self.failures {
-            return Err(laravel::Error::msg(500, format!("flaky {} broke", self.id)));
+            return Err(laravel::abort_with(500, format!("flaky {} broke", self.id)));
         }
 
         Ok(())
@@ -70,7 +70,7 @@ impl Unsteady {
             return Ok(());
         }
 
-        Err(laravel::Error::msg(500, format!("unsteady {} broke", self.0)))
+        Err(laravel::abort_with(500, format!("unsteady {} broke", self.0)))
     }
 }
 
@@ -287,7 +287,12 @@ async fn worker_contract(app: &Application) {
 
     let result = work(app, "").await;
     result.assert_successful();
-    assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
+    assert_eq!(
+        result.error_output().matches(" retrying  ").count(),
+        2,
+        "{}",
+        result.error_output()
+    );
     assert_eq!(
         rows(app).await,
         [row("default", 1, 10), row("default", 1, 10)],
@@ -304,8 +309,12 @@ async fn worker_contract(app: &Application) {
 
     app.travel(1.minutes());
     let result = work(app, "").await;
-    assert!(result.output().contains(" DONE"), "{}", result.output());
-    assert!(result.output().contains(" FAILED"), "{}", result.output());
+    assert!(
+        crate::support::outcomes(result.error_output()).contains(&"done"),
+        "{}",
+        result.error_output()
+    );
+    assert!(result.error_output().contains(" failed  "), "{}", result.error_output());
     assert!(rows(app).await.is_empty());
     assert_eq!(
         records(app).await,
@@ -352,7 +361,7 @@ async fn worker_contract(app: &Application) {
     app.command(&format!("queue:retry {second}"))
         .await
         .assert_successful()
-        .assert_error_output_contains("back onto the `default` queue");
+        .assert_error_output_contains("` retried.");
     assert!(failed(app).await.is_empty());
     assert_eq!(rows(app).await, [row("default", 0, 70)], "a retried job starts over");
     app.command("queue:clear").await.assert_successful();
@@ -393,10 +402,7 @@ async fn worker_contract(app: &Application) {
         app.resolve::<Gate>().await.0.send_replace(true);
     };
     let (holding, ()) = tokio::join!(work(app, ""), held);
-    holding
-        .assert_successful()
-        .assert_output_contains("Hold")
-        .assert_output_contains("DONE");
+    holding.assert_successful().assert_error_output_contains("Hold  ");
 
     for note in 0..40 {
         dispatch(app, Note(format!("note {note:02}"))).await;
@@ -547,10 +553,16 @@ mod sqlite {
 
         let result = work(&app, "--queue=high,low --max-jobs=3").await;
         result.assert_successful().assert_error_output_contains(
-            "Processing jobs from the `high`, `low` queues on the `database` connection.",
+            "Processing jobs from `database:high`, `database:low`. Press Ctrl+C to stop.",
         );
         assert_eq!(records(&app).await, ["high 1", "high 2", "low 1"]);
-        assert_eq!(result.output().matches("integration::queue_worker::Note").count(), 3);
+        assert_eq!(
+            result
+                .error_output()
+                .matches("integration::queue_worker::Note  ")
+                .count(),
+            3
+        );
         assert_eq!(rows(&app).await, [row("low", 0, 0)]);
     }
 
@@ -563,7 +575,7 @@ mod sqlite {
         work(&app, "")
             .await
             .assert_successful()
-            .assert_output_contains(" FAILED");
+            .assert_error_output_contains(" failed  ");
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].error, "the job ran longer than its timeout of 100ms");
@@ -601,10 +613,14 @@ mod sqlite {
         let app = application(url).await;
         dispatch(&app, Poll).await;
 
-        work(&app, "--queue=polls").await.assert_output_contains(" RELEASED");
+        work(&app, "--queue=polls")
+            .await
+            .assert_error_output_contains(" released  ");
         assert_eq!(rows(&app).await, [row("polls", 1, 30)], "the job keeps its row");
         app.travel(30.seconds());
-        work(&app, "--queue=polls").await.assert_output_contains(" FAILED");
+        work(&app, "--queue=polls")
+            .await
+            .assert_error_output_contains(" failed  ");
         assert_eq!(
             records(&app).await,
             ["poll ran as attempt 1"],
@@ -620,9 +636,13 @@ mod sqlite {
 
         dispatch(&app, PollForAnHour).await;
         statement(&app, "UPDATE jobs SET attempts = 500").await;
-        work(&app, "--queue=polls").await.assert_output_contains(" RELEASED");
+        work(&app, "--queue=polls")
+            .await
+            .assert_error_output_contains(" released  ");
         app.travel(2.hours());
-        work(&app, "--queue=polls").await.assert_output_contains(" FAILED");
+        work(&app, "--queue=polls")
+            .await
+            .assert_error_output_contains(" failed  ");
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 2);
         assert!(
@@ -650,17 +670,11 @@ mod sqlite {
 
         let result = work(&app, "").await;
         result.assert_successful();
-        let outcomes: Vec<_> = result
-            .output()
-            .lines()
-            .filter_map(|line| line.split_whitespace().last())
-            .filter(|word| ["DONE", "RELEASED", "RETRYING", "FAILED"].contains(word))
-            .collect();
         assert_eq!(
-            outcomes,
-            ["DONE", "DONE", "RELEASED", "RETRYING", "FAILED"],
+            crate::support::outcomes(result.error_output()),
+            ["done", "done", "released", "retrying", "failed"],
             "{}",
-            result.output()
+            result.error_output()
         );
         assert_eq!(
             rows(&app).await,
@@ -692,12 +706,12 @@ mod sqlite {
         let app = application(url).await;
         let id = dispatch(&app, Unsteady(1)).await;
 
-        work(&app, "").await.assert_output_contains(" RELEASED");
+        work(&app, "").await.assert_error_output_contains(" released  ");
         app.travel(30.seconds());
         work(&app, "")
             .await
-            .assert_output_contains(" RETRYING")
-            .assert_output_contains(" FAILED");
+            .assert_error_output_contains(" retrying  ")
+            .assert_error_output_contains(" failed  ");
         assert_eq!(
             records(&app).await,
             [
@@ -728,7 +742,7 @@ mod sqlite {
         .await
         .unwrap();
         app.travel(30.seconds());
-        work(&app, "").await.assert_output_contains(" FAILED");
+        work(&app, "").await.assert_error_output_contains(" failed  ");
         assert_eq!(records(&app).await.len(), 4, "the job didn't run again");
         let failures = failed(&app).await;
         assert!(
@@ -756,8 +770,8 @@ mod sqlite {
         let result = work(&app, "").await;
         result
             .assert_successful()
-            .assert_output_contains("removed.job")
-            .assert_output_contains("an unreadable job");
+            .assert_error_output_contains("removed.job failed  ")
+            .assert_error_output_contains("an unreadable job failed  ");
         assert!(rows(&app).await.is_empty());
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 2);
@@ -773,7 +787,7 @@ mod sqlite {
             .await
             .assert_exit_code(1)
             .assert_error_output_contains(&format!("failed job `{}` couldn't be retried", failures[0].job_id))
-            .assert_error_output_contains(&format!("Pushed failed job `{id}`"));
+            .assert_error_output_contains(&format!("Failed job `{id}` retried."));
         assert_eq!(rows(&app).await.len(), 1);
         assert_eq!(failed(&app).await.len(), 1);
     }
@@ -805,7 +819,7 @@ mod sqlite {
         app.command(&format!("queue:forget {}", ids[0]))
             .await
             .assert_successful()
-            .assert_error_output_contains(format!("Deleted failed job `{}`.", ids[0]).as_str());
+            .assert_error_output_contains(format!("Failed job `{}` deleted.", ids[0]).as_str());
         app.command(&format!("queue:forget {}", ids[0]))
             .await
             .assert_exit_code(1)
@@ -813,13 +827,13 @@ mod sqlite {
         app.command("queue:flush --hours=1")
             .await
             .assert_successful()
-            .assert_error_output_contains("Deleted 1 failed job.");
+            .assert_error_output_contains("1 failed job deleted.");
         assert_eq!(failed(&app).await[0].job_id, ids[2].to_string());
 
         app.command("queue:retry nonsense all")
             .await
             .assert_successful()
-            .assert_error_output_contains(format!("Pushed failed job `{}`", ids[2]).as_str());
+            .assert_error_output_contains(format!("Failed job `{}` retried.", ids[2]).as_str());
         assert!(failed(&app).await.is_empty());
         assert_eq!(rows(&app).await.len(), 1);
         app.command("queue:retry nonsense")
@@ -830,7 +844,7 @@ mod sqlite {
         app.command("queue:clear")
             .await
             .assert_successful()
-            .assert_error_output_contains("Cleared 1 job from the `default` queue on the `database` connection.");
+            .assert_error_output_contains("1 job cleared from `database:default`.");
         assert!(rows(&app).await.is_empty());
         app.command("queue:flush").await.assert_successful();
     }
@@ -859,7 +873,7 @@ mod sqlite {
         work(&app, "")
             .await
             .assert_successful()
-            .assert_output_contains(" FAILED");
+            .assert_error_output_contains(" failed  ");
         assert!(rows(&app).await.is_empty());
         app.command("queue:failed")
             .await
@@ -903,7 +917,7 @@ mod sqlite {
             .await
             .assert_successful()
             .assert_error_output_contains("Queue `database:high` paused.")
-            .assert_error_output_contains("The default cache store `memory` is kept in this process's memory");
+            .assert_error_output_contains("The `memory` cache store only reaches this process.");
         work(&app, "--queue=high,low")
             .await
             .assert_successful()
@@ -979,7 +993,7 @@ mod sqlite {
             .assert_successful()
             .assert_error_output_contains("Queue `default` paused.")
             .assert_error_output_contains("Queue `default` resumed.")
-            .assert_error_output_contains("Restarting, as `queue:restart` asked.");
+            .assert_error_output_contains("Restart signal received.");
         assert_eq!(records(&app).await, ["while paused"]);
     }
 
@@ -1000,10 +1014,9 @@ mod sqlite {
         let (worker, ()) = tokio::join!(worker, restart);
         worker
             .assert_successful()
-            .assert_output_contains("Hold")
-            .assert_output_contains("DONE")
-            .assert_error_output_contains("Restarting, as `queue:restart` asked.");
-        assert!(!worker.output().contains("Note"), "{}", worker.output());
+            .assert_error_output_contains("Hold  ")
+            .assert_error_output_contains("Restart signal received.");
+        assert!(!worker.error_output().contains("Note"), "{}", worker.error_output());
         assert_eq!(rows(&app).await, [row("default", 0, 0)]);
 
         work(&app, "").await.assert_successful();

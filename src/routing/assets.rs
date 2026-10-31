@@ -133,7 +133,7 @@ impl fmt::Debug for Assets {
 }
 
 #[derive(Clone)]
-pub struct ServeAssets<S> {
+pub(super) struct ServeAssets<S> {
     pub(crate) assets: Arc<Assets>,
     pub(crate) fallback: S,
 }

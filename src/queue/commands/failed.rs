@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use comfy_table::Cell;
 use jiff::Timestamp;
 use serde_json::Value;
 
@@ -36,15 +37,14 @@ impl ListFailed {
             return Ok(());
         }
 
-        console.table(
-            ["ID", "Connection", "Queue", "Job", "Failed at"],
+        console.listing(
+            vec!["ID", "Queue", "Job", "Failed at"],
             jobs.iter().map(|job| {
-                [
-                    job.id.to_string(),
-                    job.connection.clone(),
-                    job.queue.clone(),
-                    job_name(job),
-                    failed_at(job),
+                vec![
+                    Cell::new(job.id),
+                    Cell::new(format!("{}:{}", job.connection, job.queue)),
+                    Cell::new(job_name(job)),
+                    Cell::new(failed_at(job)),
                 ]
             }),
         );
@@ -82,8 +82,12 @@ impl Retry {
             console.warn(NOT_KEPT);
             return Ok(1);
         };
-        let jobs = if ids.iter().any(|id| id == "all") {
-            failed.all().await?.into_iter().rev().map(Ok).collect()
+        let jobs: Vec<_> = if ids.iter().any(|id| id == "all") {
+            let jobs = failed.all().await?;
+            if jobs.is_empty() {
+                console.info("No failed jobs found.");
+            }
+            jobs.into_iter().rev().map(Ok).collect()
         } else {
             let mut jobs = Vec::new();
             for id in &ids {
@@ -134,21 +138,10 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
     let events = Events::new(&cloud.events);
     let mut retried = true;
     for job in jobs {
-        let pushed = async {
-            let mut payload = Payload::decode(&job.payload)?;
-            payload.dispatched_at = unix_now();
-            payload.deduplication_id = None;
-            manager
-                .push(&job.connection, &job.queue, &payload, Duration::ZERO)
-                .await
-        };
-        match pushed.await {
+        match requeue(manager, &job.connection, &job.queue, &job.payload).await {
             Ok(()) => {
                 events.retried(&job).await;
-                console.info(format!(
-                    "Pushed failed job `{}` back onto the `{}` queue.",
-                    job.id, job.queue
-                ));
+                console.success(format!("Failed job `{}` retried.", job.id));
             }
             Err(error) => {
                 console.error(format!("failed job `{}` couldn't be retried: {error}", job.id));
@@ -168,10 +161,7 @@ pub(super) async fn retry_and_report(
 ) -> bool {
     match retry(manager, failed, job).await {
         Ok(()) => {
-            console.success(format!(
-                "Pushed failed job `{}` back onto the `{}` queue.",
-                job.id, job.queue
-            ));
+            console.success(format!("Failed job `{}` retried.", job.id));
             true
         }
         Err(error) => {
@@ -182,16 +172,19 @@ pub(super) async fn retry_and_report(
 }
 
 async fn retry(manager: &QueueManager, failed: &Failed, job: &FailedJob) -> Result<()> {
-    let mut payload = Payload::decode(&job.payload)?;
-    payload.dispatched_at = unix_now();
-    payload.deduplication_id = None;
-    manager
-        .push(&job.connection, &job.queue, &payload, Duration::ZERO)
-        .await?;
-
+    requeue(manager, &job.connection, &job.queue, &job.payload).await?;
     failed.forget(job.id).await?;
 
     Ok(())
+}
+
+/// Push a failed job's payload back to its queue as though it were just dispatched.
+async fn requeue(manager: &QueueManager, connection: &str, queue: &str, payload: &str) -> Result<()> {
+    let mut payload = Payload::decode(payload)?;
+    payload.dispatched_at = unix_now();
+    payload.deduplication_id = None;
+
+    manager.push(connection, queue, &payload, Duration::ZERO).await
 }
 
 /// Delete a failed queue job.
@@ -218,7 +211,7 @@ impl Forget {
             return Ok(1);
         }
 
-        console.info(format!("Deleted failed job `{}`.", self.id));
+        console.success(format!("Failed job `{}` deleted.", self.id));
         Ok(0)
     }
 }
@@ -228,7 +221,7 @@ impl Forget {
 #[command(name = "queue:flush")]
 struct Flush {
     /// Only delete jobs that failed more than this many hours ago.
-    #[arg(long)]
+    #[arg(long, value_name = "HOURS")]
     hours: Option<u32>,
 }
 
@@ -244,20 +237,21 @@ impl Flush {
             .map(|hours| unix_now().saturating_sub(i64::from(hours) * 3600));
         let deleted = failed.flush(before).await?;
 
-        console.info(match deleted {
-            1 => "Deleted 1 failed job.".to_owned(),
-            deleted => format!("Deleted {deleted} failed jobs."),
-        });
+        match deleted {
+            0 => console.info("No failed jobs found."),
+            1 => console.success("1 failed job deleted."),
+            deleted => console.success(format!("{deleted} failed jobs deleted.")),
+        }
         Ok(())
     }
 }
 
-pub(super) const NOT_KEPT: &str = "Failed jobs aren't kept, since `config.queue.failed` is `FailedJobs::Discard`.";
+pub(super) const NOT_KEPT: &str = "Failed jobs aren't kept. `config.queue.failed` is `FailedJobs::Discard`.";
 
 fn job_name(job: &FailedJob) -> String {
     serde_json::from_str::<Value>(&job.payload)
         .ok()
-        .and_then(|payload| Some(payload.get("job")?.as_str()?.to_owned()))
+        .and_then(|payload| Some(super::job_label(payload.get("job")?.as_str()?).to_owned()))
         .unwrap_or_default()
 }
 

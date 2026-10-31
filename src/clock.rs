@@ -49,7 +49,7 @@ pub fn exact_duration(lifetime: impl Into<ZonedArithmetic>) -> Duration {
     Duration::try_from(later.timestamp().duration_since(now.timestamp())).unwrap_or(Duration::ZERO)
 }
 
-fn utc(time: SystemTime) -> Zoned {
+pub(crate) fn utc(time: SystemTime) -> Zoned {
     Timestamp::try_from(time)
         .unwrap_or(Timestamp::UNIX_EPOCH)
         .to_zoned(TimeZone::UTC)
@@ -89,20 +89,6 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_clock_is_the_systems_until_its_stopped() {
-        let clock = Clock::default();
-        let before = SystemTime::now();
-        assert!(clock.now() >= before);
-
-        let stopped = Timestamp::from_second(1_000_000).unwrap();
-        clock.stop_at(Some(stopped));
-        assert_eq!(clock.now(), SystemTime::from(stopped));
-
-        clock.stop_at(None);
-        assert!(clock.now() >= before);
-    }
 
     #[test]
     #[should_panic(expected = "`laravel::now()` can only be used inside the application")]

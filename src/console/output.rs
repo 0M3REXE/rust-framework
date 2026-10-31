@@ -1,12 +1,14 @@
 use std::io::{self, IsTerminal, Write};
 
 use comfy_table::{
-    Attribute, Cell, ContentArrangement, Table,
+    Cell, ContentArrangement, Table,
     presets::{NOTHING, UTF8_FULL_CONDENSED},
 };
 
 use super::Verbosity;
-use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, PasswordPrompt, Prompt};
+use super::color::Colors;
+use super::prompt::Script;
+use super::theme::{Status, Tone};
 
 /// A command's output and interactive input.
 ///
@@ -16,13 +18,16 @@ use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, Passwo
 #[derive(Debug)]
 pub struct Console {
     output: Output,
-    pub(super) interaction: Interaction,
+    /// A test's scripted prompt answers, on a captured console.
+    pub(super) script: Option<Script>,
     pub(crate) no_interaction: bool,
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,
     closed: Closed,
     failure: Option<io::Error>,
+    /// Whether a prompt was just answered on the terminal, so the next output starts after a blank line.
+    pub(super) answered: bool,
 }
 
 #[derive(Debug, Default)]
@@ -87,57 +92,18 @@ enum Stream {
 }
 
 impl Console {
-    /// Register a synchronous callback for one or more signals during this invocation, as
-    /// [`Command::trap`](super::Command::trap) does for command structs.
-    ///
-    /// ```no_run
-    /// use std::sync::Arc;
-    /// use std::sync::atomic::{AtomicBool, Ordering};
-    /// use laravel::console::{Console, Signal, command};
-    ///
-    /// /// Process pending jobs until stopped.
-    /// #[command("work")]
-    /// async fn work(console: &mut Console) -> laravel::Result<()> {
-    ///     let stopping = Arc::new(AtomicBool::new(false));
-    ///     let stop = Arc::clone(&stopping);
-    ///     console.trap([Signal::Interrupt, Signal::Terminate], move |_| stop.store(true, Ordering::Relaxed))?;
-    ///
-    ///     while !stopping.load(Ordering::Relaxed) {
-    ///         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    /// # fn main() {}
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// Fails for an empty signal selection, an unsupported or uncatchable signal, or an OS
-    /// registration failure.
-    ///
-    /// # Panics
-    ///
-    /// Panics outside a command invocation.
-    #[track_caller]
-    pub fn trap(
-        &self,
-        signals: impl Into<super::Signals>,
-        callback: impl FnMut(super::Signal) + Send + 'static,
-    ) -> std::io::Result<()> {
-        super::signals::trap("Console::trap()", signals.into(), callback)
-    }
-
     pub(crate) fn terminal() -> Self {
+        super::theme::install();
         Self {
             output: Output::Terminal,
-            interaction: Interaction::Terminal,
+            script: None,
             no_interaction: false,
             verbosity: Verbosity::Normal,
             questions: Vec::new(),
             signals: super::signals::ScriptedSignals::default(),
             closed: Closed::default(),
             failure: None,
+            answered: false,
         }
     }
 
@@ -147,13 +113,14 @@ impl Console {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
             },
-            interaction: Interaction::Disabled,
+            script: None,
             no_interaction: false,
             verbosity: Verbosity::Normal,
             questions: Vec::new(),
             signals: super::signals::ScriptedSignals::default(),
             closed: Closed::default(),
             failure: None,
+            answered: false,
         }
     }
 
@@ -205,10 +172,6 @@ impl Console {
     #[must_use]
     pub fn is_interactive(&self) -> bool {
         !self.is_captured() && !self.no_interaction && io::stdin().is_terminal() && io::stderr().is_terminal()
-    }
-
-    pub(super) fn can_animate(&self) -> bool {
-        !self.is_captured() && !self.no_interaction && io::stderr().is_terminal()
     }
 
     /// The exact output level selected by the global quiet and verbose flags.
@@ -306,32 +269,11 @@ impl Console {
     /// # }
     /// ```
     pub fn markup(&mut self, message: impl AsRef<str>) {
-        use super::markup::Colors;
-
-        if self.is_quiet() || self.closed.contains(Stream::Stdout) {
-            return;
-        }
-
-        let terminal = console::Term::stdout();
-        let colors = if self.is_captured()
-            || !io::stdout().is_terminal()
-            || !color_allowed()
-            || !terminal.features().colors_supported()
-        {
-            Colors::Plain
-        } else if terminal.features().true_colors_supported() {
-            Colors::Rgb
-        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
-            Colors::Indexed
-        } else {
-            Colors::Ansi
-        };
-
-        self.line(super::markup::render(message.as_ref(), colors));
+        self.line(super::markup::render(message.as_ref(), self.stdout_colors()));
     }
 
     pub(crate) fn help(&mut self, help: &super::clap::builder::StyledStr) {
-        let message = if !self.is_captured() && io::stdout().is_terminal() && color_allowed() {
+        let message = if self.stdout_colors() != Colors::Plain {
             help.ansi().to_string()
         } else {
             help.to_string()
@@ -354,13 +296,13 @@ impl Console {
     }
 
     /// Display an informational message on stderr with a blue dot.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Captured and redirected output is a plain line.
     pub fn info(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("●").blue());
+        self.message(Status::Info, message.as_ref());
     }
 
     /// Display a successful operation on stderr with a green solid diamond.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Captured and redirected output is a plain line.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -368,7 +310,7 @@ impl Console {
     /// # }
     /// ```
     pub fn success(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("◆").green());
+        self.message(Status::Success, message.as_ref());
     }
 
     /// Display a step in a process on stderr with a green hollow diamond.
@@ -379,36 +321,23 @@ impl Console {
     /// # }
     /// ```
     pub fn step(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("◇").green());
+        self.message(Status::Step, message.as_ref());
     }
 
-    /// Display a warning on stderr with a yellow triangle.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Display a warning on stderr with an amber triangle.
+    /// Captured and redirected output is a plain line.
     pub fn warn(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("▲").yellow());
+        self.message(Status::Warning, message.as_ref());
     }
 
-    /// Display an error on stderr with a red square, including in quiet mode.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Display an error on stderr with a rose square, including in quiet mode.
+    /// Captured and redirected output is a plain line.
     pub fn error(&mut self, message: impl AsRef<str>) {
-        self.message_at(message.as_ref(), console::style("■").red(), Verbosity::Quiet);
+        self.message(Status::Error, message.as_ref());
     }
 
     pub(crate) fn argument_error(&mut self, error: &clap::Error) {
-        let message = error.to_string();
-        let mut paragraphs = message.strip_prefix("error: ").unwrap_or(&message).split("\n\n");
-        let original = paragraphs.next().unwrap_or_default();
-        let normalized = parser_message(error);
-        let headline = normalized.as_deref().unwrap_or(original);
-        let paragraphs = paragraphs.skip_while(|paragraph| {
-            normalized.is_some() && !paragraph.starts_with("Usage:") && !paragraph.starts_with("For more information,")
-        });
-        let message = std::iter::once(headline)
-            .chain(paragraphs)
-            .filter(|paragraph| !paragraph.trim_start().starts_with("tip:"))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        self.error(message.trim_end());
+        self.error(super::arguments::parser_error(error));
     }
 
     /// Display a titled note on stderr. Redirected and captured output is plain text.
@@ -419,16 +348,7 @@ impl Console {
     /// # }
     /// ```
     pub fn note(&mut self, title: impl AsRef<str>, message: impl AsRef<str>) {
-        if self.is_quiet() || self.closed.contains(Stream::Stderr) {
-            return;
-        }
-
-        let result = if self.styles_stderr() {
-            cliclack::note(title.as_ref(), message.as_ref())
-        } else {
-            self.write_status(&format!("{}\n{}", title.as_ref(), message.as_ref()))
-        };
-        self.record(Stream::Stderr, result);
+        self.message(Status::Info, &format!("{}\n{}", title.as_ref(), message.as_ref()));
     }
 
     /// Fail with the error of the first write that failed, such as once
@@ -451,35 +371,62 @@ impl Console {
     /// Fails when a write failed. It returns the error once. The command then
     /// ends with that error, unless the command handles it.
     pub fn ensure_written(&mut self) -> io::Result<()> {
-        self.take_failure().map_or(Ok(()), Err)
+        self.failure.take().map_or(Ok(()), Err)
     }
 
-    pub(crate) const fn take_failure(&mut self) -> Option<io::Error> {
-        self.failure.take()
-    }
-
-    fn message(&mut self, message: &str, marker: console::StyledObject<&str>) {
-        self.message_at(message, marker, Verbosity::Normal);
-    }
-
-    fn message_at(&mut self, message: &str, marker: console::StyledObject<&str>, minimum: Verbosity) {
+    fn message(&mut self, status: Status, message: &str) {
+        let minimum = if status == Status::Error {
+            Verbosity::Quiet
+        } else {
+            Verbosity::Normal
+        };
         if self.verbosity < minimum || self.closed.contains(Stream::Stderr) {
             return;
         }
 
-        let result = if self.styles_stderr() {
-            self.try_write_line(
-                Stream::Stderr,
-                &format!("{} {}", marker.force_styling(true), message.replace('\n', "\n  ")),
-            )
+        let result = if self.marks_stderr() {
+            let marker = status.paint(self.stderr_colors());
+            self.try_write_line(Stream::Stderr, &marked(&marker, message))
         } else {
             self.try_write_line(Stream::Stderr, message)
         };
         self.record(Stream::Stderr, result);
     }
 
-    fn styles_stderr(&self) -> bool {
-        !self.is_captured() && io::stderr().is_terminal() && color_allowed()
+    /// Whether stderr is a terminal that shows markers. `NO_COLOR` keeps them, uncolored.
+    pub(super) fn marks_stderr(&self) -> bool {
+        !self.is_captured() && io::stderr().is_terminal() && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+    }
+
+    fn stdout_is_terminal(&self) -> bool {
+        !self.is_captured() && io::stdout().is_terminal()
+    }
+
+    /// The colors stdout supports, for help and listings.
+    pub(crate) fn stdout_colors(&self) -> Colors {
+        if self.is_captured() {
+            Colors::Plain
+        } else {
+            Colors::stdout()
+        }
+    }
+
+    fn stderr_colors(&self) -> Colors {
+        if self.is_captured() {
+            Colors::Plain
+        } else {
+            Colors::stderr()
+        }
+    }
+
+    /// Whether progress animates on stderr, rather than writing plain start and finish lines.
+    pub(super) fn animates_progress(&self) -> bool {
+        !self.is_quiet() && !self.no_interaction && self.stderr_colors() != Colors::Plain
+    }
+
+    /// `text` muted for a styled stderr, such as a duration after a message.
+    pub(crate) fn muted(&self, text: &str) -> String {
+        Tone::Muted.paint(text, self.stderr_colors())
     }
 
     pub(super) fn write_status(&mut self, message: &str) -> io::Result<()> {
@@ -499,7 +446,16 @@ impl Console {
         self.record(stream, result);
     }
 
+    /// Leave a blank line after an answered prompt, before whatever the command shows next.
+    pub(super) fn space_after_prompt(&mut self) -> io::Result<()> {
+        if std::mem::take(&mut self.answered) {
+            writeln!(io::stderr().lock()).map_err(OutputClosed::mark)?;
+        }
+        Ok(())
+    }
+
     fn try_write_line(&mut self, stream: Stream, message: &str) -> io::Result<()> {
+        self.space_after_prompt()?;
         match (&mut self.output, stream) {
             (Output::Terminal, Stream::Stdout) => {
                 writeln!(io::stdout().lock(), "{message}").map_err(OutputClosed::mark)
@@ -561,7 +517,7 @@ impl Console {
             .load_preset(UTF8_FULL_CONDENSED)
             .set_header(headers.map(|cell| cell.as_ref().to_owned()));
 
-        if !self.is_captured() && io::stdout().is_terminal() {
+        if self.stdout_is_terminal() {
             table
                 .set_content_arrangement(ContentArrangement::Dynamic)
                 .set_width(console::Term::stdout().size().1);
@@ -575,20 +531,20 @@ impl Console {
     }
 
     pub(crate) fn listing(&mut self, headers: Vec<&str>, rows: impl IntoIterator<Item = Vec<Cell>>) {
+        let muted = Tone::Muted.table(self.stdout_colors());
         let mut table = Table::new();
-        table.load_preset(NOTHING).force_no_tty().set_header(
-            headers
-                .into_iter()
-                .map(|header| Cell::new(header).add_attribute(Attribute::Dim)),
-        );
+        table
+            .load_preset(NOTHING)
+            .force_no_tty()
+            .set_header(headers.into_iter().map(|header| Cell::new(header).fg(muted)));
 
-        if !self.is_captured() && io::stdout().is_terminal() {
+        if self.stdout_is_terminal() {
             table
                 .set_content_arrangement(ContentArrangement::Dynamic)
                 .set_width(console::Term::stdout().size().1);
-            if color_allowed() {
-                table.enforce_styling();
-            }
+        }
+        if self.stdout_colors() != Colors::Plain {
+            table.enforce_styling();
         }
 
         for row in rows {
@@ -597,189 +553,43 @@ impl Console {
         for column in table.column_iter_mut() {
             column.set_padding((0, 2));
         }
+        // The first column identifies each row, so narrow terminals wrap the others instead...
+        if let Some(column) = table.column_mut(0) {
+            column.set_constraint(comfy_table::ColumnConstraint::ContentWidth);
+        }
 
         self.line(table.trim_fmt());
     }
-
-    /// Ask for editable text. Await the prompt, optionally providing a default.
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// let name = console.ask("What is your name?").default("Taylor").await?;
-    /// console.info(format!("Hello, {name}!"));
-    /// # Ok(()) }
-    /// ```
-    pub fn ask(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
-        Prompt::text(self, question.into())
-    }
-
-    /// Ask for masked text. Empty input is accepted unless `required(true)` is set.
-    /// Password defaults and scripted answers are redacted from debug output.
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// let password = console.password("Password?").required(true).await?;
-    /// # Ok(()) }
-    /// ```
-    pub fn password(&mut self, question: impl Into<String>) -> PasswordPrompt<'_> {
-        PasswordPrompt::new(self, question.into())
-    }
-
-    /// Ask for a yes or no answer. Without interaction, the prompt requires an explicit default.
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// if console.confirm("Send the emails?").default(false).await? {
-    ///     console.info("Sending...");
-    /// }
-    /// # Ok(()) }
-    /// ```
-    pub fn confirm(&mut self, question: impl Into<String>) -> Prompt<'_, bool> {
-        Prompt::confirmation(self, question.into())
-    }
-
-    /// Choose one of the provided values using an arrow-key menu.
-    ///
-    /// Plain strings return an owned `String`. Pass [`Choice<T>`](Choice) options
-    /// for typed values with separate labels and hints. Defaults and validators
-    /// use the stored value, rather than its index or label.
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// let queue = console.choice("Which queue?", ["default", "high"]).default("default").await?;
-    /// # Ok(()) }
-    /// ```
-    pub fn choice<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> ChoicePrompt<'_, T>
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<Choice<T>>,
-        T: Clone + Eq + Send + 'static,
-    {
-        let choices = choices.into_iter().map(Into::into).collect();
-        ChoicePrompt::new(self, question.into(), choices)
-    }
-
-    /// Choose multiple values. Space toggles an option, and Enter submits.
-    /// Empty selections are accepted unless `required(true)` is set.
-    /// The prompt returns values in menu order, including in tests and with defaults.
-    ///
-    /// ```no_run
-    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
-    /// let roles = console.multiselect("Roles?", ["admin", "editor"])
-    ///     .searchable().default(["editor"]).await?;
-    /// # Ok(()) }
-    /// ```
-    pub fn multiselect<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> MultiselectPrompt<'_, T>
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<Choice<T>>,
-        T: Clone + Eq + Send + 'static,
-    {
-        let choices = choices.into_iter().map(Into::into).collect();
-        MultiselectPrompt::new(self, question.into(), choices)
-    }
 }
 
-fn parser_message(error: &clap::Error) -> Option<String> {
-    use clap::error::{ContextKind as Context, ContextValue as Value, ErrorKind as Kind};
-
-    let string = |kind| match error.get(kind) {
-        Some(Value::String(value)) => Some(value.as_str()),
-        _ => None,
-    };
-    let number = |kind| match error.get(kind) {
-        Some(Value::Number(value)) => Some(value),
-        _ => None,
-    };
-    let choices = |kind, label: &str| match error.get(kind) {
-        Some(Value::Strings(values)) if !values.is_empty() => format!("\n{label}: {}", values.join(", ")),
-        _ => String::new(),
-    };
-
-    Some(match error.kind() {
-        Kind::InvalidSubcommand => format!("unknown command `{}`", string(Context::InvalidSubcommand)?),
-        Kind::UnknownArgument => format!("unexpected argument `{}`", string(Context::InvalidArg)?),
-        Kind::MissingRequiredArgument => {
-            let Some(Value::Strings(arguments)) = error.get(Context::InvalidArg) else {
-                return None;
-            };
-            format!("missing required arguments:\n  {}", arguments.join("\n  "))
+fn marked(marker: &str, message: &str) -> String {
+    let mut lines = message.lines();
+    let mut marked = marker.to_owned();
+    if let Some(first) = lines.next().filter(|line| !line.is_empty()) {
+        marked.push(' ');
+        marked.push_str(first);
+    }
+    for line in lines {
+        marked.push('\n');
+        if !line.is_empty() {
+            marked.push_str("  ");
+            marked.push_str(line);
         }
-        Kind::MissingSubcommand => format!(
-            "command `{}` requires a subcommand{}",
-            string(Context::InvalidSubcommand)?,
-            choices(Context::ValidSubcommand, "Available commands"),
-        ),
-        Kind::NoEquals => format!("argument `{}` requires a value using `=`", string(Context::InvalidArg)?),
-        Kind::InvalidValue | Kind::ValueValidation => {
-            let argument = string(Context::InvalidArg)?;
-            let value = string(Context::InvalidValue)?;
-            let mut message = if value.is_empty() && error.kind() == Kind::InvalidValue {
-                format!("argument `{argument}` requires a value")
-            } else {
-                format!("invalid value `{value}` for `{argument}`")
-            };
-            message.push_str(&choices(Context::ValidValue, "Valid values"));
-            if error.kind() == Kind::ValueValidation
-                && let Some(source) = std::error::Error::source(error)
-            {
-                message.push('\n');
-                message.push_str(&source.to_string());
-            }
-            message
-        }
-        Kind::TooManyValues => format!(
-            "unexpected value `{}` for `{}`; no more values were expected",
-            string(Context::InvalidValue)?,
-            string(Context::InvalidArg)?,
-        ),
-        Kind::TooFewValues | Kind::WrongNumberOfValues => {
-            let expected = number(if error.kind() == Kind::TooFewValues {
-                Context::MinValues
-            } else {
-                Context::ExpectedNumValues
-            })?;
-            let minimum = if error.kind() == Kind::TooFewValues {
-                "at least "
-            } else {
-                ""
-            };
-            let unit = if *expected == 1 { "value" } else { "values" };
-            format!(
-                "argument `{}` requires {minimum}{expected} {unit}; received {}",
-                string(Context::InvalidArg)?,
-                number(Context::ActualNumValues)?,
-            )
-        }
-        Kind::ArgumentConflict => {
-            let subject = if let Some(argument) = string(Context::InvalidArg) {
-                format!("argument `{argument}`")
-            } else {
-                format!("command `{}`", string(Context::InvalidSubcommand)?)
-            };
-            match error.get(Context::PriorArg)? {
-                Value::String(prior) if Some(prior.as_str()) == string(Context::InvalidArg) => {
-                    format!("{subject} can't be used multiple times")
-                }
-                Value::String(prior) => format!("{subject} can't be used with `{prior}`"),
-                Value::Strings(prior) => format!("{subject} can't be used with:\n  {}", prior.join("\n  ")),
-                Value::None => format!("{subject} can't be used with the other specified arguments"),
-                _ => return None,
-            }
-        }
-        Kind::InvalidUtf8 => "an argument contains invalid UTF-8".to_owned(),
-        _ => return None,
-    })
-}
-
-pub(super) fn color_allowed() -> bool {
-    std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-        && std::env::var_os("TERM").is_none_or(|value| value != "dumb")
+    }
+    marked
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marked_messages_indent_continuations_and_keep_blank_lines_bare() {
+        assert_eq!(marked("●", "Done."), "● Done.");
+        assert_eq!(marked("●", "First\n\nThird"), "● First\n\n  Third");
+        assert_eq!(marked("●", ""), "●");
+        assert_eq!(marked("●", "\nSecond"), "●\n  Second");
+    }
 
     #[test]
     fn a_closed_stdout_fails_once_and_leaves_stderr_writable() {

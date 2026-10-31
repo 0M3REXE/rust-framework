@@ -60,8 +60,10 @@ use crate::error::{Error, Result};
 /// `increment_or_add`, `touch`, `many` and `put_many` combine the required methods unless a
 /// store overrides them with one step.
 ///
-/// Locks are optional. A store supports [locks](super::Lock) by implementing [`LockStore`] and
-/// returning itself from [`locks`](Self::locks).
+/// [Locks](super::Lock) are optional. A store supports them by implementing the five lock methods,
+/// from [`acquire_lock`](Self::acquire_lock) to [`lock_owner`](Self::lock_owner), which fail by
+/// default. Lock names arrive with the cache prefix already applied. An owner is a random token
+/// that identifies one [`Lock`](super::Lock).
 pub trait Store: Send + Sync + 'static {
     /// The value of a key that hasn't expired.
     ///
@@ -124,9 +126,37 @@ pub trait Store: Send + Sync + 'static {
                 }
             }
 
-            Err(Error::msg(
+            Err(crate::abort_with(
                 500,
                 format!("the cached value of `{key}` kept changing while it was incremented"),
+            ))
+        }
+    }
+
+    /// Store `new` for `ttl` only when the key's value is `current`, atomically, and say whether
+    /// it was stored. A `current` of `None` means the key has no value that hasn't expired, as with
+    /// [`add`](Self::add).
+    ///
+    /// [Rate limiting](crate::rate_limit) needs it. By default it fails, so a store that doesn't
+    /// implement it can't rate limit.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read or written, or doesn't implement it.
+    fn compare_and_swap(
+        &self,
+        key: &str,
+        current: Option<&str>,
+        new: String,
+        ttl: Duration,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let _ = (current, new, ttl);
+        let key = key.to_owned();
+
+        async move {
+            Err(crate::abort_with(
+                500,
+                format!("the cache store can't compare and swap `{key}`, which rate limiting needs"),
             ))
         }
     }
@@ -190,106 +220,54 @@ pub trait Store: Send + Sync + 'static {
         async { Ok(()) }
     }
 
-    /// The store's locks. A store that implements [`LockStore`] returns `Some(self)`. The default
-    /// returns `None`, and locking the store is then an error.
-    ///
-    /// ```
-    /// # use std::time::Duration;
-    /// use laravel::cache::{LockStore, Store};
-    ///
-    /// struct MemcachedStore { /* a client */ }
-    ///
-    /// impl Store for MemcachedStore {
-    ///     fn locks(&self) -> Option<&impl LockStore> {
-    ///         Some(self)
-    ///     }
-    ///     // ...
-    /// #   async fn get(&self, key: &str) -> laravel::Result<Option<String>> { Ok(None) }
-    /// #   async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> { Ok(()) }
-    /// #   async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> { Ok(true) }
-    /// #   async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> { Ok(None) }
-    /// #   async fn forget(&self, key: &str) -> laravel::Result<bool> { Ok(false) }
-    /// #   async fn flush(&self) -> laravel::Result<()> { Ok(()) }
-    /// }
-    ///
-    /// impl LockStore for MemcachedStore {
-    ///     // ...
-    /// #   async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> { Ok(true) }
-    /// #   async fn release_lock(&self, name: &str, owner: &str) -> laravel::Result<bool> { Ok(true) }
-    /// #   async fn force_release_lock(&self, name: &str) -> laravel::Result<()> { Ok(()) }
-    /// #   async fn refresh_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> { Ok(true) }
-    /// #   async fn lock_owner(&self, name: &str) -> laravel::Result<Option<String>> { Ok(None) }
-    /// }
-    /// ```
-    fn locks(&self) -> Option<&impl LockStore> {
-        None::<&NoLocks>
-    }
-}
-
-/// A [`Store`]'s [locks](super::Lock). A store that implements this trait returns itself from
-/// [`Store::locks`].
-///
-/// Lock names arrive with the cache prefix already applied. An owner is a random token that
-/// identifies one [`Lock`](super::Lock).
-pub trait LockStore: Send + Sync + 'static {
     /// Take a lock for `owner` until `ttl` passes, unless anyone holds it, and say whether it was taken.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be written.
-    fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> impl Future<Output = Result<bool>> + Send;
+    /// Fails when the store can't be written, or doesn't support locks.
+    fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> impl Future<Output = Result<bool>> + Send {
+        let _ = (name, owner, ttl);
+        async { Err(locks_unsupported()) }
+    }
 
     /// Release a lock `owner` holds, and say whether it did.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be written.
-    fn release_lock(&self, name: &str, owner: &str) -> impl Future<Output = Result<bool>> + Send;
+    /// Fails when the store can't be written, or doesn't support locks.
+    fn release_lock(&self, name: &str, owner: &str) -> impl Future<Output = Result<bool>> + Send {
+        let _ = (name, owner);
+        async { Err(locks_unsupported()) }
+    }
 
     /// Release a lock whoever holds it.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be written.
-    fn force_release_lock(&self, name: &str) -> impl Future<Output = Result<()>> + Send;
+    /// Fails when the store can't be written, or doesn't support locks.
+    fn force_release_lock(&self, name: &str) -> impl Future<Output = Result<()>> + Send {
+        let _ = name;
+        async { Err(locks_unsupported()) }
+    }
 
     /// Extend a lock `owner` holds, that hasn't expired, to `ttl` from now, and say whether it did.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be written.
-    fn refresh_lock(&self, name: &str, owner: &str, ttl: Duration) -> impl Future<Output = Result<bool>> + Send;
+    /// Fails when the store can't be written, or doesn't support locks.
+    fn refresh_lock(&self, name: &str, owner: &str, ttl: Duration) -> impl Future<Output = Result<bool>> + Send {
+        let _ = (name, owner, ttl);
+        async { Err(locks_unsupported()) }
+    }
 
     /// The owner of a lock that's held and hasn't expired.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be read.
-    fn lock_owner(&self, name: &str) -> impl Future<Output = Result<Option<String>>> + Send;
-}
-
-/// The locks of a store without locks, which [`Store::locks`] never returns.
-enum NoLocks {}
-
-impl LockStore for NoLocks {
-    async fn acquire_lock(&self, _name: &str, _owner: &str, _ttl: Duration) -> Result<bool> {
-        match *self {}
-    }
-
-    async fn release_lock(&self, _name: &str, _owner: &str) -> Result<bool> {
-        match *self {}
-    }
-
-    async fn force_release_lock(&self, _name: &str) -> Result<()> {
-        match *self {}
-    }
-
-    async fn refresh_lock(&self, _name: &str, _owner: &str, _ttl: Duration) -> Result<bool> {
-        match *self {}
-    }
-
-    async fn lock_owner(&self, _name: &str) -> Result<Option<String>> {
-        match *self {}
+    /// Fails when the store can't be read, or doesn't support locks.
+    fn lock_owner(&self, name: &str) -> impl Future<Output = Result<Option<String>>> + Send {
+        let _ = name;
+        async { Err(locks_unsupported()) }
     }
 }
 
@@ -322,6 +300,10 @@ impl<S: Store> Store for Arc<S> {
         self.as_ref().increment_or_add(key, by, ttl).await
     }
 
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        self.as_ref().compare_and_swap(key, current, new, ttl).await
+    }
+
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
         self.as_ref().touch(key, ttl).await
     }
@@ -338,12 +320,6 @@ impl<S: Store> Store for Arc<S> {
         self.as_ref().prune().await
     }
 
-    fn locks(&self) -> Option<&impl LockStore> {
-        self.as_ref().locks()
-    }
-}
-
-impl<S: LockStore> LockStore for Arc<S> {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         self.as_ref().acquire_lock(name, owner, ttl).await
     }
@@ -399,12 +375,10 @@ impl Store for DiscardStore {
         Ok(by)
     }
 
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
+    async fn compare_and_swap(&self, _key: &str, current: Option<&str>, _new: String, _ttl: Duration) -> Result<bool> {
+        Ok(current.is_none())
     }
-}
 
-impl LockStore for DiscardStore {
     async fn acquire_lock(&self, _name: &str, _owner: &str, _ttl: Duration) -> Result<bool> {
         Ok(true)
     }
@@ -427,7 +401,7 @@ impl LockStore for DiscardStore {
 }
 
 fn locks_unsupported() -> Error {
-    Error::msg(500, "this cache store doesn't support locks")
+    crate::abort_with(500, "this cache store doesn't support locks")
 }
 
 pub(super) fn add_to_integer(key: &str, value: &str, by: i64) -> Result<i64> {
@@ -473,6 +447,13 @@ pub(super) trait ErasedStore: Send + Sync {
     fn forget<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<bool>>;
     fn flush(&self) -> BoxFuture<'_, Result<()>>;
     fn increment_or_add<'a>(&'a self, key: &'a str, by: i64, ttl: Duration) -> BoxFuture<'a, Result<i64>>;
+    fn compare_and_swap<'a>(
+        &'a self,
+        key: &'a str,
+        current: Option<&'a str>,
+        new: String,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<bool>>;
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>>;
     fn many<'a>(&'a self, keys: &'a [String]) -> BoxFuture<'a, Result<Vec<Option<String>>>>;
     fn put_many(&self, values: Vec<(String, String)>, ttl: Duration) -> BoxFuture<'_, Result<()>>;
@@ -513,6 +494,16 @@ impl<S: Store> ErasedStore for S {
         Box::pin(Store::increment_or_add(self, key, by, ttl))
     }
 
+    fn compare_and_swap<'a>(
+        &'a self,
+        key: &'a str,
+        current: Option<&'a str>,
+        new: String,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(Store::compare_and_swap(self, key, current, new, ttl))
+    }
+
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
         Box::pin(Store::touch(self, key, ttl))
     }
@@ -530,38 +521,23 @@ impl<S: Store> ErasedStore for S {
     }
 
     fn acquire_lock<'a>(&'a self, name: &'a str, owner: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
-        match self.locks() {
-            Some(locks) => Box::pin(locks.acquire_lock(name, owner, ttl)),
-            None => Box::pin(async { Err(locks_unsupported()) }),
-        }
+        Box::pin(Store::acquire_lock(self, name, owner, ttl))
     }
 
     fn release_lock<'a>(&'a self, name: &'a str, owner: &'a str) -> BoxFuture<'a, Result<bool>> {
-        match self.locks() {
-            Some(locks) => Box::pin(locks.release_lock(name, owner)),
-            None => Box::pin(async { Err(locks_unsupported()) }),
-        }
+        Box::pin(Store::release_lock(self, name, owner))
     }
 
     fn force_release_lock<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<()>> {
-        match self.locks() {
-            Some(locks) => Box::pin(locks.force_release_lock(name)),
-            None => Box::pin(async { Err(locks_unsupported()) }),
-        }
+        Box::pin(Store::force_release_lock(self, name))
     }
 
     fn refresh_lock<'a>(&'a self, name: &'a str, owner: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
-        match self.locks() {
-            Some(locks) => Box::pin(locks.refresh_lock(name, owner, ttl)),
-            None => Box::pin(async { Err(locks_unsupported()) }),
-        }
+        Box::pin(Store::refresh_lock(self, name, owner, ttl))
     }
 
     fn lock_owner<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Option<String>>> {
-        match self.locks() {
-            Some(locks) => Box::pin(locks.lock_owner(name)),
-            None => Box::pin(async { Err(locks_unsupported()) }),
-        }
+        Box::pin(Store::lock_owner(self, name))
     }
 }
 

@@ -17,14 +17,10 @@
 <a name="introduction"></a>
 ## Introduction
 
-All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
-
-Every setting is a typed field rather than a string key, so the compiler catches a misspelled setting. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
+Laravel Omega keeps all of its configuration in one typed value, `laravel::config::Config`, so every setting your application relies on is a field the compiler can check. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `broadcast`, `mail`, `sms`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
 
 <a name="environment-configuration"></a>
 ## Environment configuration
-
-Your application often needs different configuration depending on where it runs. For example, you may want a different session driver locally than on your production server.
 
 Laravel Omega reads your environment variables along with the `.env` file in the working directory. A fresh application includes a `.env.example` file with the most common variables, which you copy to `.env` when you set up the application. Variables already set in your environment take precedence over those in `.env`.
 
@@ -32,7 +28,7 @@ Laravel Omega reads your environment variables along with the `.env` file in the
 > Creating an application never changes the process's environment. Only the synchronous `Application::run` entry point loads `.env` into the process, before starting the runtime, for libraries that read environment variables directly.
 
 > [!WARNING]
-> Don't commit your `.env` file to source control. Each developer and server may need a different environment, and the file contains secrets such as your encryption key.
+> Don't commit your `.env` file to source control. It contains secrets such as your encryption key.
 
 <a name="reading-environment-variables"></a>
 ### Reading environment variables
@@ -62,7 +58,7 @@ Read a variable your application can't run without, such as an API key, with `re
 let stripe_key: String = env.require("STRIPE_KEY");
 ```
 
-When the variable is missing or empty, Laravel Omega records the problem, and the application refuses to start. The startup error lists the variable along with any [invalid values](#invalid-values), so you find out when you deploy rather than on the first request that needs the key. Until then, `require` returns the type's default, so the rest of your configuration can still load.
+When the variable is missing or empty, the application refuses to start, and the startup error lists the variable along with any [invalid values](#invalid-values). Until then, `require` returns the type's default, so the rest of your configuration can still load.
 
 <a name="invalid-values"></a>
 ### Invalid values
@@ -116,7 +112,7 @@ pub fn config(env: &Env) -> Session {
 }
 ```
 
-The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults, so you only write what you're changing. Gather your config files in `src/config/mod.rs`, where the skeleton already configures its cache stores, CORS, and database connections:
+The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults. Gather your config files in `src/config/mod.rs`, where the skeleton already configures broadcasting, cache stores, CORS, database connections, filesystems, mail, queues, Redis, and a section for third-party services. This example adds a `session` file:
 
 ```rust
 // src/config/mod.rs
@@ -156,7 +152,7 @@ let name = &laravel::config().app.name;
 let lifetime = laravel::config().session.lifetime;
 ```
 
-Service providers run during setup, before the application is ready, so they receive configuration explicitly instead. A provider's `config` method receives `&mut Config` and the `Env` to set defaults. Its `register` and `boot` methods read the final configuration through `app.config()`.
+Service providers run before the application is ready, so they receive configuration explicitly. A provider's `config` method receives `&mut Config` and the `Env` to set defaults. Its `register` and `boot` methods read the final configuration through `app.config()`.
 
 <a name="your-own-config-sections"></a>
 ## Your own config sections
@@ -202,7 +198,7 @@ Each field's `#[env(..)]` takes the variable's name, followed by any of these op
 Laravel Omega doesn't read a field without `#[env(..)]` from the environment. Give such a field a default with `#[section(default = ..)]`. The derive also writes the section's `Default` implementation and a `from_env` function whose documentation lists every variable, so don't derive or implement `Default` yourself.
 
 > [!NOTE]
-> The prelude doesn't include `Section`. Import `laravel::config::Section`, which is both the derive and the handler argument, so the `config::` path appears at the top of the file.
+> The prelude doesn't include `Section`. Import `laravel::config::Section`, which is both the derive and the handler argument.
 
 Then accept it as a handler argument with `Section`, or read it from the configuration:
 
@@ -241,8 +237,6 @@ pub fn configure(config: &mut Config, env: &Env) {
 
 <a name="the-built-in-sections"></a>
 ## The built-in sections
-
-These tables list the variables Laravel Omega's own sections read, along with their defaults.
 
 `config.app` reads these variables:
 
@@ -329,7 +323,7 @@ These tables list the variables Laravel Omega's own sections read, along with th
 <a name="debug-mode"></a>
 ## Debug mode
 
-The `debug` option, read from `APP_DEBUG`, controls how much detail about an error the user sees. With debug mode on, server errors render a detailed page with the error, its causes, the route, and the request. Debug mode also picks up changes to [the root view](inertia.md#the-root-view), your Vite manifest, and whether Vite's development server is running, rather than reading them once. You'll want it on during local development.
+The `debug` option, read from `APP_DEBUG`, controls how much detail about an error the user sees. With debug mode on, server errors render a detailed page with the error, its causes, the route, and the request. Debug mode also picks up changes to [the root view](inertia.md#the-root-view), your Vite manifest, and whether Vite's development server is running, rather than reading them once. Turn it on during local development.
 
 > [!WARNING]
 > Always set `APP_DEBUG` to `false` in production. Debug pages can show your users sensitive details about your application.
@@ -337,9 +331,7 @@ The `debug` option, read from `APP_DEBUG`, controls how much detail about an err
 <a name="the-base-path"></a>
 ## The base path
 
-Laravel Omega finds your `public`, `storage`, and `resources` directories in your application's base path, `config.app.base_path`. By default, the base path is the directory your application starts from, so running `cargo run` from your project's root needs no configuration.
-
-In production, a process manager may start your application from somewhere else. Tell Laravel Omega where its files are with `APP_BASE_PATH`:
+Laravel Omega finds your `public`, `storage`, and `resources` directories in your application's base path, `config.app.base_path`. By default, the base path is the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH`:
 
 ```ini
 APP_BASE_PATH=/srv/my-app
@@ -359,7 +351,7 @@ let view = config.app.resource_path("views/app.html");
 <a name="configuration-in-tests"></a>
 ## Configuration in tests
 
-Tests often need specific configuration. Every test that runs concurrently shares the process's environment, so rather than changing it, give the application an environment of its own. `for_testing` gives it a fixed one, with a fresh key and sessions and the cache in memory, and `with_env` adds or replaces a variable:
+Concurrent tests share the process's environment, so give each test application an environment of its own instead of changing it. `for_testing` gives it a fixed one, with a fresh key and sessions and the cache in memory, and `with_env` adds or replaces a variable:
 
 ```rust
 let app = Application::configure()
@@ -369,4 +361,4 @@ let app = Application::configure()
     .create();
 ```
 
-An application configured this way ignores the process's environment and your `.env` file, so the test behaves the same on every machine. To start from an empty environment instead, pass an `Env` to `replace_env`. [Testing](testing.md#configuring-your-tests) lists the variables `for_testing` sets.
+An application configured this way ignores the process's environment and your `.env` file. To start from an empty environment instead, pass an `Env` to `replace_env`. [Testing](testing.md#configuring-your-tests) lists the variables `for_testing` sets.

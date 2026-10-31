@@ -69,22 +69,34 @@ impl<E: Engine + ?Sized> Engine for Arc<E> {
     }
 }
 
+/// What a render produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    /// HTML, with values escaped.
+    Html,
+    /// Plain text, such as a hand-written text body, with values displayed as they are.
+    PlainText,
+    /// HTML for an email's generated text body: escaped as HTML, with the mail components'
+    /// simple markup, before the email converts it to text.
+    TextVersion,
+}
+
 /// A view for an [`Engine`] to render: its file, its data, and the
 /// application's views.
 pub struct Template<'a> {
     pub(super) name: &'a str,
     pub(super) file: &'a ViewFile,
-    pub(super) shared: &'a Arc<Map<String, Value>>,
+    pub(super) shared: &'a Map<String, Value>,
     pub(super) request: &'a Map<String, Value>,
     pub(super) data: &'a Map<String, Value>,
     pub(super) markup: &'a [(String, Html)],
     pub(super) block: Option<&'a str>,
-    pub(super) plain_text: bool,
+    pub(super) format: Format,
     pub(super) finder: &'a Arc<ViewFinder>,
     pub(super) session: Option<&'a Session>,
     pub(super) config: &'a Config,
     #[cfg(feature = "minijinja")]
-    pub(super) minijinja: &'a super::jinja::Configures,
+    pub(super) minijinja: &'a [super::jinja::Configure],
 }
 
 impl Template<'_> {
@@ -121,11 +133,12 @@ impl Template<'_> {
     /// is a copy, built for engines that take one map. Engines that can
     /// layer maps should use [`data_layers`](Self::data_layers) instead.
     ///
-    /// The map also holds [markup](Self::markup) as strings. An engine that
+    /// The map also holds the markup given with
+    /// [`View::with_html`](super::View::with_html) as strings. An engine that
     /// escapes values must display those strings as they are.
     #[must_use]
     pub fn data(&self) -> Map<String, Value> {
-        let mut data = (**self.shared).clone();
+        let mut data = self.shared.clone();
         for layer in [self.request, self.data] {
             data.extend(layer.iter().map(|(key, value)| (key.clone(), value.clone())));
         }
@@ -135,18 +148,8 @@ impl Template<'_> {
         data
     }
 
-    /// Markup to display as it is, without escaping, by name, as given with
-    /// [`View::with_html`](super::View::with_html). Markup replaces data
-    /// with the same names.
-    #[must_use]
-    pub const fn markup(&self) -> &[(String, Html)] {
-        self.markup
-    }
-
     /// The view's data in its three layers, plus its markup. Each layer
-    /// replaces the ones before it where names collide. The application's
-    /// layer is the same map on every render, so an engine may convert it
-    /// once and keep the result.
+    /// replaces the ones before it where names collide.
     #[must_use]
     pub const fn data_layers(&self) -> DataLayers<'_> {
         DataLayers {
@@ -168,7 +171,12 @@ impl Template<'_> {
     /// escapes HTML must display values as they are then.
     #[must_use]
     pub const fn is_plain_text(&self) -> bool {
-        self.plain_text
+        matches!(self.format, Format::PlainText)
+    }
+
+    #[cfg(feature = "minijinja")]
+    pub(crate) const fn format(&self) -> Format {
+        self.format
     }
 
     /// The finder for the templates this one refers to, such as its layout.
@@ -216,7 +224,7 @@ impl fmt::Debug for Template<'_> {
 #[non_exhaustive]
 pub struct DataLayers<'a> {
     /// The data the application shares with every view.
-    pub shared: &'a Arc<Map<String, Value>>,
+    pub shared: &'a Map<String, Value>,
     /// The data shared with the views of this request.
     pub request: &'a Map<String, Value>,
     /// The view's own data.
@@ -270,12 +278,6 @@ impl TemplateError {
     pub fn caused_by(mut self, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         self.source = Some(source.into());
         self
-    }
-
-    /// The message, without the location.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.message
     }
 
     /// The template's file.

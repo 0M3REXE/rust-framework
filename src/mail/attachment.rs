@@ -21,7 +21,7 @@ pub(super) const LIMIT: u64 = 25 * 1024 * 1024;
 /// # fn render_pdf() -> Vec<u8> { Vec::new() }
 /// let message = Message::new()
 ///     .attach(Attachment::from_bytes(render_pdf(), "Invoice.pdf"))
-///     .attach(Attachment::from_storage("exports/orders.csv").disk("s3"))
+///     .attach(Attachment::from_storage_disk("s3", "exports/orders.csv"))
 ///     .attach(Attachment::from_path("resources/terms.pdf"))
 ///     .attach(Attachment::from_url("https://cdn.example.com/brochure.pdf"));
 /// ```
@@ -103,12 +103,21 @@ impl Attachment {
         Self::new(Source::Bytes { data: contents.into() }).name(name)
     }
 
-    /// Attach a file on a storage disk, by its path on the disk. Uses the default disk unless
-    /// [`disk`](Self::disk) names another. The file is read when the email is sent, so it must still
-    /// exist then, and a queue worker must be able to reach the disk.
+    /// Attach a file on the default storage disk, by its path on the disk. The file is read when
+    /// the email is sent, so it must still exist then, and a queue worker must be able to reach the
+    /// disk.
     pub fn from_storage(path: impl Into<String>) -> Self {
         Self::new(Source::Storage {
             disk: None,
+            path: path.into(),
+        })
+    }
+
+    /// Attach a file on the named storage disk, by its path on the disk, as
+    /// [`from_storage`](Self::from_storage) does for the default disk.
+    pub fn from_storage_disk(disk: impl Into<String>, path: impl Into<String>) -> Self {
+        Self::new(Source::Storage {
+            disk: Some(disk.into()),
             path: path.into(),
         })
     }
@@ -167,15 +176,6 @@ impl Attachment {
             content_type: None,
             content_id: None,
         }
-    }
-
-    /// Read a storage attachment from this disk, rather than the default disk.
-    #[must_use]
-    pub fn disk(mut self, name: impl Into<String>) -> Self {
-        if let Source::Storage { disk, .. } = &mut self.source {
-            *disk = Some(name.into());
-        }
-        self
     }
 
     /// The file name the recipient sees. Defaults to the last segment of the attachment's path or URL.
@@ -309,7 +309,7 @@ impl Attachment {
                 url.scheme() == "https" && url.has_host() && url.username().is_empty() && url.password().is_none()
             });
             if !secure {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!(
                         "the attachment URL `{}` must use HTTPS and can't include credentials",

@@ -5,7 +5,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -53,6 +53,7 @@ impl UserProvider for Users {
 }
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct Registration {
     #[validate(required, email, unique("users"))]
     email: String,
@@ -68,58 +69,32 @@ struct Registration {
     team_slug: Option<String>,
 }
 
-impl ValidatesRequest for Registration {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
 }
 
-impl ValidatesRequest for Profile {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct EditUser {
     #[validate(required, unique("users", "email", ignore = route("user")))]
     email: String,
 }
 
-impl ValidatesRequest for EditUser {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct EditTeam {
     #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
     name: String,
 }
 
-impl ValidatesRequest for EditTeam {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct RenameTeam {
     #[validate(required, max_length = 10)]
     name: String,
-}
-
-impl ValidatesRequest for RenameTeam {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {
@@ -206,7 +181,7 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         json!({
             "email": ["The email has already been taken."],
             "team_id": ["The selected team id is invalid."],
-            "tag_ids.1": ["The selected tag ids.1 is invalid."],
+            "tag_ids.1": ["The selected tag_ids.1 is invalid."],
         })
     );
 
@@ -278,6 +253,11 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid(&["name"]);
+    app.put("/teams/omega%00")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["name"]);
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))
@@ -338,8 +318,16 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn database_rules_bind_form_text_as_the_fields_type_on_postgres() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL").expect("OMEGA_TEST_POSTGRES_URL");
+    // A schema of its own, because other tests on the database make `users` and `teams` tables too...
+    let app = application(ConnectionConfig::new(url).initialize("SET search_path TO omega_validation"));
+    app.scope(async || {
+        db::query!("CREATE SCHEMA IF NOT EXISTS omega_validation")
+            .statement()
+            .await
+    })
+    .await?;
 
-    check_database_rules(application(ConnectionConfig::new(url))).await
+    check_database_rules(app).await
 }
 
 #[tokio::test]

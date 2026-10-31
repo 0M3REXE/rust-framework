@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use super::app::App;
 use super::queue::AwsCredentials;
-use super::{App, DriverSettings, Env};
+use super::{DriverSettings, Env};
 use crate::mail::Address;
 use crate::time::ExactDuration;
 
@@ -17,6 +18,7 @@ use crate::time::ExactDuration;
 /// | `from` | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `hello@example.com`, the app's name |
 /// | `queue_connection` | `MAIL_QUEUE_CONNECTION` | The default queue connection |
 /// | `queue` | `MAIL_QUEUE` | The connection's default queue |
+/// | `logo` | `MAIL_LOGO_URL` | None, so the header shows the app's name |
 /// | `mailers` | | `resend`, `ses`, `log`, and `failover` over `resend` then `ses` |
 ///
 /// The `resend` mailer reads `RESEND_KEY`. The `ses` mailer reads the AWS variables that
@@ -44,6 +46,9 @@ pub struct Mail {
     pub queue_connection: Option<String>,
     /// The queue for queued email, or `None` for the connection's default queue.
     pub queue: Option<String>,
+    /// The URL of the image that `laravel::mail.message` shows in its header, or `None` to show
+    /// the app's name. Mail clients load it from the URL, so it must be public.
+    pub logo: Option<String>,
     /// Mailer definitions, keyed by application-defined names.
     pub mailers: BTreeMap<String, MailerConfig>,
 }
@@ -55,6 +60,7 @@ impl Default for Mail {
             from: Address::new("hello@example.com").with_name(App::default().name),
             queue_connection: None,
             queue: None,
+            logo: None,
             mailers: BTreeMap::new(),
         };
         mail.add_mailer("resend", Resend::new(""))
@@ -87,6 +93,7 @@ impl Mail {
             from,
             queue_connection: env.get("MAIL_QUEUE_CONNECTION"),
             queue: env.get("MAIL_QUEUE"),
+            logo: env.get("MAIL_LOGO_URL"),
             ..mail
         };
         mail.add_mailer("resend", Resend::from_env(env))

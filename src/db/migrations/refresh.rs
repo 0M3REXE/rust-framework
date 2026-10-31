@@ -16,7 +16,7 @@
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::database::drop_all_tables;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
@@ -27,26 +27,22 @@ use crate::db::pools::Mode;
 use crate::db::{AnyConnection, Backend, DatabaseManager, Entry};
 use crate::{Error, Result};
 
-/// What the application refreshes: its migrations, the connection they run on, and the slot that
-/// connection borrowed.
+/// Registered by [`ApplicationBuilder::refresh_database`], so the database provider refreshes the
+/// database when the application boots.
+///
+/// [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
+pub(crate) struct RefreshDatabase;
+
+/// The connection a test refreshes, and the slot it borrowed. An in-memory database has no slot.
 pub(in crate::db) struct Refresh {
-    migrations: Migrations,
     connection: String,
-    slot: OnceLock<Slot>,
+    slot: Option<Slot>,
 }
 
 impl Refresh {
-    pub(in crate::db) const fn new(migrations: Migrations, connection: String) -> Self {
-        Self {
-            migrations,
-            connection,
-            slot: OnceLock::new(),
-        }
-    }
-
-    /// How the connection named `name` connects. Other connections and an in-memory database
-    /// keep their configured database. Every connection runs in the test's transaction, except the
-    /// refreshed one until it has a slot.
+    /// How the connection named `name` connects. Every connection runs in the test's transaction,
+    /// except an in-memory database, which each pool has its own of, so the test's queries and the
+    /// ones outside its transaction must share one connection.
     pub(in crate::db) fn mode(&self, name: &str) -> Mode {
         if name != self.connection {
             return Mode::Test {
@@ -54,54 +50,45 @@ impl Refresh {
                 pinned: true,
             };
         }
-        let database = self.slot.get().map(|slot| Arc::clone(&slot.source));
         Mode::Test {
-            pinned: database.is_some(),
-            database,
+            database: self.slot.as_ref().map(|slot| Arc::clone(&slot.source)),
+            pinned: self.slot.is_some(),
         }
     }
 }
 
-/// Prepare the refreshed connection's database for a test, when the application boots: borrow a
-/// slot, and claim it, rebuilding it first when it needs that.
-pub(in crate::db) async fn prepare(manager: &DatabaseManager) -> Result<()> {
-    let Some(refresh) = manager.refresh.get() else {
-        return Ok(());
-    };
-    let entry = manager.entry(&refresh.connection)?;
-    let connection = AnyConnection::new(Arc::clone(&entry))?;
-    if is_in_memory(&entry) {
-        // Each test's pool has its own in-memory database, which starts empty.
-        return migrate(&connection, &refresh.migrations).await;
-    }
-
+/// Refresh the default connection's database for a test: borrow a slot, switch every connection
+/// to the test's pools, and claim the slot, rebuilding it first when it needs that.
+pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migrations) -> Result<()> {
+    let name = manager.default_connection_name();
+    let entry = manager.entry(&name)?;
     let slot = Slot::lease(&entry)?;
-    let database = Arc::clone(&slot.source);
-    let _ = refresh.slot.set(slot);
-    let pinned = refresh.mode(&entry.name);
-    let fingerprint = refresh.migrations.fingerprint();
+    let refresh = manager.refresh.get_or_init(|| Refresh { connection: name, slot });
+    manager.reconnect_for_tests();
 
-    entry.connect_with(pinned.clone());
+    let connection = AnyConnection::new(Arc::clone(&entry))?;
+    let Some(slot) = &refresh.slot else {
+        return migrate(&connection, migrations).await;
+    };
+    let fingerprint = migrations.fingerprint();
     if claim(&connection, &fingerprint).await? {
         return Ok(());
     }
 
-    // Rebuild outside the test's transaction, after the claim's has rolled back.
-    entry
-        .connect_with(Mode::Test {
-            database: Some(database),
-            pinned: false,
-        })
-        .close()
-        .await;
-    let rebuilt = rebuild(&connection, &refresh.migrations, &fingerprint).await;
-    entry.connect_with(pinned).close().await;
+    // Rebuild outside the test's transaction, once the claim's has rolled back.
+    let unpinned = Mode::Test {
+        database: Some(Arc::clone(&slot.source)),
+        pinned: false,
+    };
+    entry.connect_with(unpinned).close().await;
+    let rebuilt = rebuild(manager, &connection, migrations, &fingerprint).await;
+    entry.connect_with(refresh.mode(&entry.name)).close().await;
     rebuilt?;
 
     if claim(&connection, &fingerprint).await? {
         return Ok(());
     }
-    Err(Error::msg(
+    Err(crate::abort_with(
         500,
         format!(
             "database connection `{}` couldn't claim its rebuilt test database",
@@ -134,9 +121,14 @@ async fn claim(connection: &AnyConnection, fingerprint: &str) -> Result<bool> {
 }
 
 /// Rebuild the slot's database from the migrations, creating it if it doesn't exist.
-async fn rebuild(connection: &AnyConnection, migrations: &Migrations, fingerprint: &str) -> Result<()> {
+async fn rebuild(
+    manager: &DatabaseManager,
+    connection: &AnyConnection,
+    migrations: &Migrations,
+    fingerprint: &str,
+) -> Result<()> {
     if let Err(error) = connection.query("SELECT 1").statement().await {
-        create_missing_database(connection, error).await?;
+        create_missing_database(manager, connection, error).await?;
     }
     drop_all_tables(connection).await?;
     migrate(connection, migrations).await?;
@@ -154,26 +146,28 @@ async fn rebuild(connection: &AnyConnection, migrations: &Migrations, fingerprin
 }
 
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-async fn create_missing_database(connection: &AnyConnection, error: Error) -> Result<()> {
+async fn create_missing_database(manager: &DatabaseManager, connection: &AnyConnection, error: Error) -> Result<()> {
     match MissingDatabase::from_error(connection, &error)? {
-        Some(missing) => missing.create(connection).await,
+        Some(missing) => missing.create(manager).await,
         None => Err(error),
     }
 }
 
 #[cfg(not(any(feature = "database-postgres", feature = "database-mysql")))]
 #[expect(clippy::unused_async, reason = "it matches the PostgreSQL and MySQL version")]
-async fn create_missing_database(_: &AnyConnection, error: Error) -> Result<()> {
+async fn create_missing_database(_: &DatabaseManager, _: &AnyConnection, error: Error) -> Result<()> {
     Err(error)
 }
 
+/// Run every migration on an empty database, in one batch.
 async fn migrate(connection: &AnyConnection, migrations: &Migrations) -> Result<()> {
-    let migrator = Migrator::new(connection.clone(), migrations);
+    let migrator = Migrator {
+        connection: connection.clone(),
+        migrations,
+    };
     migrator.create_table().await?;
-    let ran = migrator.ran().await?;
-    let batch = ran.iter().map(|ran| ran.batch).max().unwrap_or(0) + 1;
-    for migration in migrator.pending(&ran) {
-        migrator.run(migration, batch).await?;
+    for migration in migrator.pending(&[]) {
+        migrator.run(migration, 1).await?;
     }
     Ok(())
 }
@@ -186,7 +180,11 @@ struct Slot {
 
 impl Slot {
     /// Take the lowest-numbered slot no other test holds, which may be one that doesn't exist yet.
-    fn lease(entry: &Entry) -> Result<Self> {
+    /// An in-memory database needs none.
+    fn lease(entry: &Entry) -> Result<Option<Self>> {
+        if is_in_memory(entry) {
+            return Ok(None);
+        }
         let database = Database::of(entry)?;
         let directory = std::env::temp_dir().join("laravel-omega-test-databases");
         std::fs::create_dir_all(&directory)?;
@@ -200,10 +198,10 @@ impl Slot {
                 .open(&path)?;
             match file.try_lock() {
                 Ok(()) => {
-                    return Ok(Self {
+                    return Ok(Some(Self {
                         source: Arc::new(database.slot(number)),
                         _lock: file,
-                    });
+                    }));
                 }
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(error)) => return Err(error.into()),
@@ -227,7 +225,7 @@ impl Database {
     fn of(entry: &Entry) -> Result<Self> {
         let source = entry.writer_source();
         let unnamed = || {
-            Error::msg(
+            crate::abort_with(
                 500,
                 format!(
                     "database connection `{}` doesn't name a database to test with",

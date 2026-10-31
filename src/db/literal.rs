@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::{Error, Result};
+use crate::Result;
 
 use super::{Backend, Connection, Driver};
 
@@ -95,16 +95,17 @@ impl<DB: Backend> Connection<DB> {
             Literal::Unsigned(value) => value.to_string(),
             Literal::Float(value) if value.is_finite() && value.is_sign_negative() => format!("({value})"),
             Literal::Float(value) if value.is_finite() => value.to_string(),
-            Literal::Float(_) => return Err(Error::msg(500, "can't escape a non-finite database literal")),
+            Literal::Float(_) => return Err(crate::abort_with(500, "can't escape a non-finite database literal")),
             Literal::Text(value) => {
                 if value.contains('\0') {
-                    return Err(Error::msg(
+                    return Err(crate::abort_with(
                         500,
                         "can't escape NUL-containing text; bind or escape binary bytes",
                     ));
                 }
                 match DB::DRIVER {
-                    Driver::MySql => format!("CONVERT(X'{}' USING utf8mb4)", hex::encode(value.as_bytes())),
+                    // An introducer, unlike `CONVERT`, takes the collation of the column it's compared with...
+                    Driver::MySql => format!("_utf8mb4 X'{}'", hex::encode(value.as_bytes())),
                     Driver::Postgres => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
                     Driver::Sqlite => format!("'{}'", value.replace('\'', "''")),
                 }

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::{Dispatcher, Event, Payload};
 use crate::context::Context;
+use crate::testing::{FakeGuard, FakeStack};
 
 /// Record this application's events without running their listeners.
 ///
@@ -36,18 +37,9 @@ pub fn fake() -> EventFake {
     const HELPER: &str = "laravel::event::fake()";
     let context = Context::expect(HELPER);
     let dispatcher = Dispatcher::of(context.services());
-    let recording = Arc::new(Recording::default());
-
-    dispatcher
-        .fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
 
     EventFake {
-        fakes: Arc::clone(&dispatcher.fakes),
-        recording,
+        recording: dispatcher.fakes.push(),
     }
 }
 
@@ -58,8 +50,7 @@ pub fn fake() -> EventFake {
 /// Event payloads need no `Clone`, `Debug` or serialization implementation.
 #[must_use = "bind the event fake to a name, as in `let events = event::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
 pub struct EventFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl EventFake {
@@ -242,16 +233,6 @@ impl EventFake {
     }
 }
 
-impl Drop for EventFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
-    }
-}
-
 impl fmt::Debug for EventFake {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EventFake")
@@ -260,8 +241,7 @@ impl fmt::Debug for EventFake {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(super) type Fakes = FakeStack<Recording>;
 
 impl Fakes {
     pub(super) fn intercept<E: Send + Sync + 'static>(&self, event: E) -> Result<(), E> {
@@ -276,14 +256,10 @@ impl Fakes {
         state.events.push((type_name::<E>(), Arc::new(event)));
         Ok(())
     }
-
-    fn active(&self) -> Option<Arc<Recording>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
-    }
 }
 
 #[derive(Default)]
-struct Recording(Mutex<State>);
+pub(super) struct Recording(Mutex<State>);
 
 impl Recording {
     fn state(&self) -> MutexGuard<'_, State> {

@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 use crate::http::Request;
 
-mod invalid_input;
+pub(crate) mod invalid_input;
 #[doc(inline)]
 pub use crate::__invalid as invalid;
 pub use invalid_input::InvalidInput;
@@ -60,13 +60,12 @@ pub use numeric::Number;
 mod presence;
 mod rules;
 mod text;
-use messages::{Message, Presentation};
+pub use messages::Message;
+use messages::Presentation;
 /// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a pattern
 /// yourself to pass to `Rule::from`, and naming its errors.
 pub use regex;
-#[doc(hidden)]
-pub use rules::{__PasswordType, __StringType};
-pub use rules::{CustomRule, Rule};
+pub use rules::Rule;
 
 mod rule_error;
 pub use rule_error::RuleError;
@@ -203,6 +202,8 @@ impl<T: Validate> Validate for Box<T> {
 ///
 /// [`Valid`], [`ValidRequest`], [`Request::validate`], and [`Request::validate_with`] require it.
 /// For an input that anyone may submit, `#[validate(public)]` on the derived type implements it.
+/// `#[validate(authorize(PostPolicy::update, route("post")))]` implements it with a
+/// [policy](crate::auth::policy) method, given the records that route parameters name.
 /// `authorize` runs first, and `false` rejects the request with a `403`. `rules` receives the
 /// declared rules and returns the rules to validate with. Without `rules`, the declared rules apply.
 ///
@@ -247,7 +248,7 @@ impl<T: Validate> Validate for Box<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't say who may submit it",
     label = "`{Self}` doesn't implement `ValidatesRequest`",
-    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(public)]` to let anyone submit it"
+    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(authorize(PostPolicy::update))]` to check a policy, or `#[validate(public)]` to let anyone submit it"
 )]
 pub trait ValidatesRequest: Validate {
     /// Whether the request may submit this input, checked before validation.
@@ -286,11 +287,12 @@ pub struct Field<'a> {
     rules: &'a Rules,
     presentation: &'a Presentation,
     request: Option<&'a Request>,
+    message_key: Option<&'a str>,
 }
 
 impl<'a> Field<'a> {
     /// The friendly label, or the submitted path in words: `lastName` and `last_name` are both
-    /// `last name`.
+    /// `last name`. Indexed paths keep their spelling, such as `members.0.firstName`.
     #[must_use]
     pub fn label(&self) -> String {
         self.presentation
@@ -299,14 +301,41 @@ impl<'a> Field<'a> {
             .unwrap_or_else(|| messages::display_name(self.name))
     }
 
-    fn other_label(&self, name: &str) -> String {
+    /// The friendly label of another field, relative to the object declaring this rule.
+    /// Declared serde aliases resolve to the same label. Without a label, the qualified
+    /// field path is displayed using the same conventions as [`Self::label`].
+    pub fn other_label(&self, name: &str) -> String {
         self.rules
             .label_for(name)
             .unwrap_or_else(|| messages::display_name(&self.qualify(name)))
     }
 
+    /// Reject this field with a message template.
+    ///
+    /// Named custom rules use their field's message override when present. Field labels
+    /// and list positions are filled in automatically. Use [`Message`] for additional
+    /// placeholders. Unknown placeholders and replacement values remain literal.
+    ///
+    /// ```
+    /// use laravel::validation::{Field, RuleError, ValidationRule};
+    /// struct Slug;
+    /// impl ValidationRule for Slug {
+    ///     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+    ///         Err(field.reject("The :attribute field must be a slug."))
+    ///     }
+    /// }
+    /// ```
+    pub fn reject(&self, message: impl Into<Message>) -> RuleError {
+        let overridden = self.message_key.and_then(|key| self.presentation.messages.get(key));
+        RuleError::invalid(
+            message
+                .into()
+                .render(self.name, self.presentation, overridden.map(String::as_str)),
+        )
+    }
+
     fn message(&self, message: &Message) -> String {
-        message.render(self.name, self.presentation)
+        message.render(self.name, self.presentation, None)
     }
 
     /// Read another submitted field relative to the object declaring this rule.
@@ -341,7 +370,7 @@ impl<'a> Field<'a> {
     /// The request being validated, for rules that read the logged-in user or the route.
     fn request(&self, rule: &str) -> crate::Result<&'a Request> {
         self.request.ok_or_else(|| {
-            crate::Error::msg(
+            crate::abort_with(
                 500,
                 format!("the `{rule}` rule needs the request: validate with `Valid` or `request.validate()`"),
             )
@@ -362,7 +391,7 @@ impl<'a> Field<'a> {
 ///     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
 ///         match field.value.and_then(|value| value.as_str()) {
 ///             Some(value) if value.chars().all(|c| c.is_ascii_lowercase() || c == '-') => Ok(()),
-///             _ => Err(RuleError::invalid(format!("The {} field must be a slug.", field.label()))),
+///             _ => Err(field.reject("The :attribute field must be a slug.")),
 ///         }
 ///     }
 /// }
@@ -383,7 +412,7 @@ pub trait ValidationRule: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Return [`RuleError::invalid`] for a field message. Other errors can use
+    /// Return [`Field::reject`] for a message template or [`RuleError::invalid`] for literal text. Other errors can use
     /// `?` and abort validation through the normal exception handler.
     fn validate(&self, field: &Field<'_>) -> impl Future<Output = Result<(), RuleError>> + Send;
 
@@ -419,6 +448,12 @@ struct Definition {
 impl Definition {
     fn names<'a>(&'a self, declared: &'a str) -> impl Iterator<Item = &'a str> {
         std::iter::once(declared).chain(self.aliases.iter().map(String::as_str))
+    }
+
+    /// The first of the declared name and its aliases that `object` has, with its value.
+    fn submitted<'a, 'v>(&'a self, declared: &'a str, object: &'v Map<String, Value>) -> Option<(&'a str, &'v Value)> {
+        self.names(declared)
+            .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
     }
 
     fn each(&self) -> Option<&Each> {
@@ -539,7 +574,7 @@ impl Rules {
         self
     }
 
-    /// Override a built-in rule or decoding message for one field.
+    /// Override a built-in rule, decoding message, or named custom rule for one field.
     /// Placeholders include `:attribute`, `:min`, `:max`, `:other`, and `:values`.
     #[must_use]
     pub fn message(mut self, name: impl Into<String>, rule: impl Into<String>, message: impl Into<String>) -> Self {
@@ -559,7 +594,7 @@ impl Rules {
         self
     }
 
-    /// Override a built-in message for each list entry. `:index` is zero based,
+    /// Override a built-in or named custom rule's message for each list entry. `:index` is zero based,
     /// and `:position` is one based. Both use the first numeric segment of the input path.
     ///
     /// ```
@@ -710,16 +745,11 @@ impl Rules {
     /// Unlike [`Request::validate`], field errors don't capture old input
     /// for a form redirect.
     pub async fn validate(&self, input: &Map<String, Value>) -> Result<(), ValidationError> {
-        let errors = self
-            .validate_input(input, None)
+        self.validate_input(input, None)
             .await
             .map_err(ValidationError::Failed)?
-            .errors;
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(ValidationError::Invalid(errors))
-        }
+            .finish(Ok(()))
+            .map_err(ValidationError::Invalid)
     }
 
     pub(crate) async fn validate_input(
@@ -742,16 +772,15 @@ impl Rules {
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
             if definition.has_item_settings() && definition.each().is_none() {
-                return Err(crate::Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!("the `{declared_name}` field has list entry settings but no `each` or `each_value` rules"),
                 ));
             }
 
             let (name, value) = definition
-                .names(declared_name)
-                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, Some(value))))
-                .unwrap_or((declared_name, None));
+                .submitted(declared_name, object)
+                .map_or((declared_name.as_str(), None), |(name, value)| (name, Some(value)));
             let path = child_path(prefix, name);
             if name != declared_name {
                 validation
@@ -768,6 +797,7 @@ impl Rules {
                 rules: self,
                 presentation: &definition.presentation,
                 request,
+                message_key: None,
             };
             if !validate_rules(&definition.rules, definition.nullable, &field, validation).await? {
                 continue;
@@ -809,7 +839,7 @@ impl Rules {
                             _ => add_error(
                                 &mut validation.errors,
                                 &path,
-                                shape_message(value).render(&path, &definition.item_presentation),
+                                shape_message(value).render(&path, &definition.item_presentation, None),
                             ),
                         }
                     }
@@ -827,6 +857,7 @@ impl Rules {
                             rules: self,
                             presentation: &definition.item_presentation,
                             request,
+                            message_key: None,
                         };
                         validate_rules(rules, definition.nullable_items, &item, validation).await?;
                     }
@@ -846,10 +877,7 @@ impl Rules {
 
     fn collect_password_paths(&self, object: &Map<String, Value>, prefix: &str, paths: &mut Vec<String>) {
         for (declared_name, definition) in &self.0 {
-            let Some((name, value)) = definition
-                .names(declared_name)
-                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
-            else {
+            let Some((name, value)) = definition.submitted(declared_name, object) else {
                 continue;
             };
             let path = child_path(prefix, name);
@@ -918,8 +946,8 @@ impl Rules {
 
 #[derive(Default)]
 pub(crate) struct Validation {
-    pub errors: InvalidInput,
-    pub stopped: Vec<String>,
+    errors: InvalidInput,
+    stopped: Vec<String>,
     presentations: IndexMap<String, Presentation>,
     submitted_paths: IndexMap<String, String>,
 }
@@ -937,11 +965,44 @@ impl Validation {
         } else {
             self.submitted_path(&path.join("."))
         };
-        message.render(&path, self.presentations.get(&path).unwrap_or(&Presentation::default()))
+        message.render(
+            &path,
+            self.presentations.get(&path).unwrap_or(&Presentation::default()),
+            None,
+        )
+    }
+
+    /// The decoded input, or the rule errors joined by decoding errors for fields without rule
+    /// errors and outside a field whose rules stopped.
+    pub(crate) fn finish<T>(mut self, decoded: Result<T, InvalidInput>) -> Result<T, InvalidInput> {
+        let mut errors = std::mem::take(&mut self.errors);
+        if let Err(invalid) = &decoded {
+            for (field, messages) in invalid.errors() {
+                let field = self.submitted_path(field);
+                let has_rule_errors = errors.errors().contains_key(&field);
+                let has_stopped_parent = self
+                    .stopped
+                    .iter()
+                    .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
+
+                if has_rule_errors || has_stopped_parent {
+                    continue;
+                }
+                for message in messages {
+                    errors.add(&field, message);
+                }
+            }
+        }
+
+        match decoded {
+            Ok(input) if errors.is_empty() => Ok(input),
+            Err(invalid) if errors.is_empty() => Err(invalid),
+            _ => Err(errors),
+        }
     }
 
     // Serde can name the declared field when rejecting a recovery placeholder for an alias...
-    pub(crate) fn submitted_path(&self, path: &str) -> String {
+    fn submitted_path(&self, path: &str) -> String {
         let mut submitted = String::new();
         for segment in path.split('.') {
             if !submitted.is_empty() {
@@ -981,7 +1042,7 @@ fn list_entries(value: &Value) -> Option<Vec<(String, &Value)>> {
 }
 
 fn shape_message(value: &Value) -> Message {
-    Message::new(if value.is_null() { "required" } else { "array" })
+    Message::rule(if value.is_null() { "required" } else { "array" })
 }
 
 async fn validate_rules(
@@ -1113,18 +1174,3 @@ where
 
 /// The input fields that hold passwords, which are never flashed or shown.
 pub(crate) const PASSWORD_FIELDS: [&str; 3] = ["password", "password_confirmation", "current_password"];
-
-/// The input to flash as old input: everything except the password fields
-/// and the application's [`dont_flash`](crate::exceptions::Exceptions::dont_flash) fields.
-pub(crate) fn old_input(input: &Map<String, Value>) -> Map<String, Value> {
-    let mut input = input.clone();
-    for name in PASSWORD_FIELDS {
-        input.remove(name);
-    }
-    if let Some(context) = crate::context::Context::current() {
-        for path in context.exceptions().dont_flash() {
-            crate::http::input::forget(&mut input, path);
-        }
-    }
-    input
-}

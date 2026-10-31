@@ -25,7 +25,7 @@ pub struct OpenTelemetry {
     #[env(with = traces_endpoint)]
     pub endpoint: Option<String>,
     /// The service name to export traces under. `None` uses the application's
-    /// [name](super::App::name).
+    /// [name](super::app::App::name).
     #[env("OTEL_SERVICE_NAME")]
     pub service_name: Option<String>,
 }

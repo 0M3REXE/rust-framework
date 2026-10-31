@@ -9,8 +9,9 @@ use laravel::config::session::Driver;
 use laravel::config::{Config, Env};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client::Attachment;
-use laravel::http::middleware::{LimitBody, Middleware, Next, PreventRequestForgery, TrimStrings};
+use laravel::http::middleware::{LimitBody, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, Json, Redirect, Request, Response, header};
+use laravel::http::{Middleware, Next};
 use laravel::routing::Router;
 use laravel::session::{Identity, MemoryStore, Session, SessionStore, Write};
 use laravel::testing::MakesHttpRequests;
@@ -124,6 +125,11 @@ fn routes(route: &mut Router) {
     });
     route.get("/forget", || async { Response::new("deleted").without_cookie("theme") });
     route.post("/echo", echo);
+    route.post("/merge-then-validate", |mut request: Request| async move {
+        request.merge(json!({ "nickname": "merged" })).await?;
+        let _: Remember = request.validate().await?;
+        Ok::<_, laravel::Error>("valid")
+    });
     route.get("/query", |request: Request| async move {
         Json(json!({ "name": request.query("name") }))
     });
@@ -530,6 +536,19 @@ async fn redirects_flash_data_to_the_next_request(#[case] driver: Driver) {
 }
 
 #[tokio::test]
+async fn input_a_handler_merges_is_flashed_when_validation_fails() {
+    app(Driver::Memory)
+        .post("/merge-then-validate")
+        .header("referer", "/form")
+        .form([("email", "taylor@laravel.com"), ("password", "secret")])
+        .await
+        .assert_redirect_to("/form")
+        .assert_session_has("_old_input.email", "taylor@laravel.com")
+        .assert_session_has("_old_input.nickname", "merged")
+        .assert_session_missing("_old_input.password");
+}
+
+#[tokio::test]
 async fn redirects_flash_nothing_without_a_session() {
     let app = Application::configure()
         .replace_env(Env::default())
@@ -714,20 +733,14 @@ async fn sessions_continue_from_a_session_cookie_given_as_plain_text(#[case] dri
         .assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
 }
 
+#[rstest]
+#[case::error("/cookie-then-fail", 422)]
+#[case::panic("/cookie-then-panic", 500)]
 #[tokio::test]
-async fn cookies_on_discarded_responses_arent_sent_with_errors() {
-    let response = app(Driver::Memory).get("/cookie-then-fail").await;
+async fn cookies_on_discarded_responses_arent_sent(#[case] uri: &str, #[case] status: u16) {
+    let response = app(Driver::Memory).get(uri).await;
 
-    response.assert_unprocessable();
-    assert!(response.cookie("theme").is_none());
-}
-
-#[tokio::test]
-async fn cookies_on_discarded_responses_arent_sent_after_a_panic() {
-    let app = app(Driver::Memory);
-    let response = app.get("/cookie-then-panic").await;
-
-    response.assert_server_error();
+    response.assert_status(status);
     assert!(response.cookie("theme").is_none());
 }
 
@@ -1080,20 +1093,12 @@ fn origin_only_app() -> Application {
 }
 
 #[tokio::test]
-async fn origin_only_protection_rejects_cross_site_requests_outright() {
-    cross_site(&origin_only_app()).await.assert_forbidden();
-}
+async fn origin_only_protection_rejects_cross_site_requests_and_sets_no_token() {
+    let app = origin_only_app();
 
-#[tokio::test]
-async fn origin_only_protection_allows_same_origin_requests() {
-    origin_only_app().post("/echo").await.assert_ok();
-}
-
-#[tokio::test]
-async fn origin_only_protection_sets_no_token_cookie() {
-    let page = origin_only_app().get("/show").await;
-
-    assert!(page.cookie("XSRF-TOKEN").is_none());
+    cross_site(&app).await.assert_forbidden();
+    app.post("/echo").await.assert_ok();
+    assert!(app.get("/show").await.cookie("XSRF-TOKEN").is_none());
 }
 
 #[tokio::test]

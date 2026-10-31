@@ -8,7 +8,6 @@ use serde::Serialize;
 
 use super::response_headers::{HeaderTarget, header_methods};
 use super::status::IntoStatusCode;
-use crate::error::Error;
 use crate::session::Flash;
 
 /// An HTTP response: anything a handler returns becomes one, and middleware
@@ -64,17 +63,10 @@ impl Response {
     /// lead to another page without being a redirect. Like a redirect's, it
     /// needs the `web` group's session.
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
-        let key = key.into();
-
-        match serde_json::to_value(value) {
-            Ok(value) => match self.0.extensions_mut().get_mut::<Flash>() {
-                Some(flash) => flash.0.push((key, value)),
-                None => {
-                    self.0.extensions_mut().insert(Flash(vec![(key, value)]));
-                }
-            },
-            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a response"),
-        }
+        self.0
+            .extensions_mut()
+            .get_or_insert_default::<Flash>()
+            .push(key, value);
         self
     }
 }
@@ -85,7 +77,7 @@ impl HeaderTarget for Response {
     }
 
     fn fail(&mut self, failure: String) {
-        self.0 = Error::msg(500, failure).into_response();
+        self.0 = crate::abort_with(500, failure).into_response();
     }
 }
 
@@ -106,18 +98,6 @@ impl DerefMut for Response {
 impl IntoResponse for Response {
     fn into_response(self) -> axum::response::Response {
         self.0
-    }
-}
-
-impl From<http::Response<Body>> for Response {
-    fn from(response: http::Response<Body>) -> Self {
-        Self(response)
-    }
-}
-
-impl From<Response> for http::Response<Body> {
-    fn from(response: Response) -> Self {
-        response.0
     }
 }
 

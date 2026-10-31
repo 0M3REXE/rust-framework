@@ -73,13 +73,13 @@ impl RetryBatch {
 #[command(name = "queue:prune-batches")]
 struct PruneBatches {
     /// Delete finished batches that finished more than this many hours ago.
-    #[arg(long, default_value_t = 24)]
+    #[arg(long, default_value_t = 24, value_name = "HOURS")]
     hours: u32,
     /// Also delete unfinished batches created more than this many hours ago.
-    #[arg(long)]
+    #[arg(long, value_name = "HOURS")]
     unfinished: Option<u32>,
     /// Also delete cancelled batches created more than this many hours ago.
-    #[arg(long)]
+    #[arg(long, value_name = "HOURS")]
     cancelled: Option<u32>,
 }
 
@@ -99,10 +99,11 @@ impl PruneBatches {
             };
             let before = unix_now().saturating_sub(i64::from(hours) * 3600);
             let deleted = store.prune(prune, before).await?;
-            console.success(match deleted {
-                1 => format!("Deleted 1 {kind} batch."),
-                deleted => format!("Deleted {deleted} {kind} batches."),
-            });
+            match deleted {
+                0 => console.info(format!("No {kind} batches found.")),
+                1 => console.success(format!("1 {kind} batch deleted.")),
+                deleted => console.success(format!("{deleted} {kind} batches deleted.")),
+            }
         }
 
         Ok(())

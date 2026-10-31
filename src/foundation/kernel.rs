@@ -8,7 +8,8 @@ use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, Method, StatusCode, header};
 use tracing::Instrument;
 
-use crate::context::{Context, InContext, RequestState, Shared};
+use super::logging::REQUEST_TARGET;
+use crate::context::{App, Context, InContext, RequestState};
 use crate::exceptions::{RecordReports, ResponseBoundary};
 use crate::http::RequestId;
 use crate::http::middleware::TrustProxies;
@@ -17,7 +18,7 @@ use crate::http::request_id;
 use crate::session::Flash;
 
 pub(super) struct Kernel {
-    pub(super) app: Arc<Shared>,
+    pub(super) app: Arc<App>,
     pub(super) proxies: TrustProxies,
     pub(super) health: Option<String>,
 }
@@ -38,7 +39,7 @@ pub(super) fn wrap(router: axum::Router, kernel: Kernel, boundary: ResponseBound
         ))
 }
 
-async fn with_services(mut request: axum::extract::Request, next: Next, app: Arc<Shared>) -> Response {
+async fn with_services(mut request: axum::extract::Request, next: Next, app: Arc<App>) -> Response {
     match app.boot.run().await {
         Ok(()) => {
             request.extensions_mut().insert(app.services.clone());
@@ -65,7 +66,7 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     let root = root(request.headers(), request.uri());
 
     let span = tracing::info_span!(
-        target: "laravel::request",
+        target: REQUEST_TARGET,
         "request",
         id = %id,
         method = %method,
@@ -133,7 +134,7 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     if response.extensions_mut().remove::<Flash>().is_some() {
         tracing::warn!(
-            target: "laravel::request",
+            target: REQUEST_TARGET,
             "data flashed with a redirect was dropped, since the route has no session; \
              flash data needs the `web` middleware group"
         );
@@ -147,11 +148,12 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     let elapsed = started.elapsed();
     let duration_ms = crate::foundation::logging::duration_ms(elapsed);
+    let elapsed = crate::console::theme::elapsed(elapsed);
 
     if is_health_check || is_reload_stream {
-        tracing::debug!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
+        tracing::debug!(target: REQUEST_TARGET, status, duration_ms, "{method} {path} {status} {elapsed}");
     } else {
-        tracing::info!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
+        tracing::info!(target: REQUEST_TARGET, status, duration_ms, "{method} {path} {status} {elapsed}");
     }
 
     response.map(|body| InContext::wrap(body, context, span.clone()))
@@ -196,11 +198,11 @@ async fn trim_trailing_slashes(request: &mut axum::extract::Request, config: &cr
     }
 }
 
-async fn health(app: &Shared) -> Response {
+async fn health(app: &App) -> Response {
     match app.boot.run().await {
         Ok(()) => Html(HEALTHY).into_response(),
         Err(error) => {
-            tracing::error!(target: "laravel::request", %error, "the health check failed: the application can't boot");
+            tracing::error!(target: REQUEST_TARGET, %error, "the health check failed: the application can't boot");
             (StatusCode::SERVICE_UNAVAILABLE, Html(UNHEALTHY)).into_response()
         }
     }

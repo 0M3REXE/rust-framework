@@ -4,7 +4,7 @@ use std::fmt;
 use serde_json::Value;
 
 use super::{Address, Attachment, Email, Recipients, TransportOption};
-use crate::view::{Html, View};
+use crate::view::{Format, Html, View};
 use crate::{Error, Result};
 
 /// An email the application sends: a struct that builds a [`Message`].
@@ -22,7 +22,7 @@ use crate::{Error, Result};
 ///     fn build(self) -> laravel::Result<Message> {
 ///         Ok(Message::new()
 ///             .subject(format!("Order #{} has shipped", self.order_id))
-///             .html(view("mail.order-shipped", data! {
+///             .view(view("mail.order-shipped", data! {
 ///                 order_id => self.order_id,
 ///                 tracking_url => self.tracking_url,
 ///             })))
@@ -31,7 +31,8 @@ use crate::{Error, Result};
 /// ```
 ///
 /// `build` runs once, when the email is sent or queued, in the context of the code that sent it.
-/// [`Message`] implements `Mailable` too, for email that needs no struct of its own.
+/// [`Message`] implements `Mailable` too, for email that needs no struct of its own. To pass a
+/// struct's fields to a view without writing `build`, derive [`Mailable`](macro@super::Mailable).
 pub trait Mailable: Send + 'static {
     /// The message to send.
     ///
@@ -61,7 +62,7 @@ impl Mailable for Message {
 /// let message = Message::new()
 ///     .subject("Your invoice")
 ///     .reply_to("billing@example.com")
-///     .html(view("mail.invoice", data! { total => "$42.00" }))
+///     .view(view("mail.invoice", data! { total => "$42.00" }))
 ///     .text("Your invoice is attached.")
 ///     .attach(Attachment::from_storage("invoices/42.pdf"))
 ///     .tag("category", "invoice");
@@ -139,9 +140,36 @@ impl Message {
         self
     }
 
-    /// The plain text body: a string, or a [`View`].
+    /// The plain text body: a string, or a [`View`]. Replaces the text body that
+    /// [`view`](Self::view) generates.
     pub fn text(mut self, body: impl Into<Body>) -> Self {
         self.text = Some(body.into());
+        self
+    }
+
+    /// The HTML body, and a plain text body generated from the same view.
+    ///
+    /// The view renders twice. The first render is the HTML body. In the second, the template
+    /// global `mail_text` is true, so the components in `laravel::mail.components` give simpler
+    /// markup. The email converts that render to text: paragraphs separated by blank lines, links
+    /// as `text: url`, headings underlined, and data tables as rows. A text body from
+    /// [`text`](Self::text) wins, whether you call it before or after this method.
+    ///
+    /// ```no_run
+    /// use laravel::mail::Message;
+    /// use laravel::view::{data, view};
+    ///
+    /// # fn example(url: String) {
+    /// let message = Message::new()
+    ///     .subject("Your order shipped")
+    ///     .view(view("mail.order-shipped", data! { url }));
+    /// # }
+    /// ```
+    pub fn view(mut self, view: View) -> Self {
+        if self.text.as_ref().is_none_or(Body::is_generated) {
+            self.text = Some(Body(BodyKind::TextVersion(Box::new(view.clone()))));
+        }
+        self.html = Some(view.into());
         self
     }
 
@@ -277,20 +305,29 @@ pub struct Body(BodyKind);
 enum BodyKind {
     View(Box<View>),
     Text(String),
+    /// A text body converted from the view's text render, set by [`Message::view`].
+    TextVersion(Box<View>),
 }
 
 impl Body {
+    const fn is_generated(&self) -> bool {
+        matches!(self.0, BodyKind::TextVersion(_))
+    }
+
     fn render(self) -> Result<String> {
         match self.0 {
-            BodyKind::View(view) => Ok(view.render_without_request()?.into_string()),
+            BodyKind::View(view) | BodyKind::TextVersion(view) => Ok(view.render_for_mail(Format::Html)?.into_string()),
             BodyKind::Text(text) => Ok(text),
         }
     }
 
     fn render_text(self) -> Result<String> {
         match self.0 {
-            BodyKind::View(view) => view.render_text_without_request(),
+            BodyKind::View(view) => view.render_for_mail(Format::PlainText).map(Html::into_string),
             BodyKind::Text(text) => Ok(text),
+            BodyKind::TextVersion(view) => Ok(super::text::from_html(
+                view.render_for_mail(Format::TextVersion)?.as_str(),
+            )),
         }
     }
 }
@@ -299,6 +336,7 @@ impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             BodyKind::View(view) => f.debug_tuple("Body").field(&view.name()).finish(),
+            BodyKind::TextVersion(view) => f.debug_tuple("TextVersion").field(&view.name()).finish(),
             BodyKind::Text(text) => f.debug_tuple("Body").field(&text.len()).finish(),
         }
     }
@@ -366,7 +404,7 @@ fn check_headers(headers: &[(String, String)]) -> Result<()> {
     for (name, value) in headers {
         let valid_name = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_graphic() && byte != b':');
         if !valid_name {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "the header name `{}` must be printable ASCII without spaces or colons",
@@ -375,7 +413,7 @@ fn check_headers(headers: &[(String, String)]) -> Result<()> {
             ));
         }
         if RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("the `{name}` header comes from the message's own fields, so it can't be set as a header"),
             ));
@@ -407,7 +445,7 @@ fn check_attachments(attachments: &[Attachment]) -> Result<()> {
         if let Some(content_id) = attachment.content_id()
             && !content_ids.insert(content_id)
         {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("the content ID `{content_id}` is used by more than one inline image"),
             ));

@@ -7,6 +7,7 @@ use futures_util::future::BoxFuture;
 
 use super::Attempt;
 use crate::Result;
+use crate::exceptions::panic;
 
 /// Code that runs around a job's `handle`, such as a check that decides whether the job runs now.
 ///
@@ -54,7 +55,7 @@ impl Next {
     /// Returns the error from the rest of the middleware or `handle`. A panic in them becomes an
     /// error too.
     pub async fn run(self) -> Result<()> {
-        super::catch(self.0).await
+        panic::catch(self.0).await
     }
 }
 

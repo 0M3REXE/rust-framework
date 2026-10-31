@@ -103,7 +103,7 @@ async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
             routing.api(move |route| {
                 route.get("/file", move || {
                     let disk = disk.clone();
-                    async move { disk.response("copied.bin").await }
+                    async move { disk.response("copied.bin") }
                 });
             });
         })

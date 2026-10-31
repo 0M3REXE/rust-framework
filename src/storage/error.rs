@@ -121,17 +121,17 @@ pub(crate) fn too_large(limit: u64) -> Error {
 
 #[track_caller]
 pub(crate) fn unknown_disk(name: &str) -> Error {
-    Error::msg(500, format!("disk `{}` isn't defined", name.escape_debug()))
+    crate::abort_with(500, format!("disk `{}` isn't defined", name.escape_debug()))
 }
 
 #[track_caller]
 pub(crate) fn config(reason: impl fmt::Display) -> Error {
-    Error::msg(500, format!("the disk configuration is invalid: {reason}"))
+    crate::abort_with(500, format!("the disk configuration is invalid: {reason}"))
 }
 
 #[track_caller]
 pub(crate) fn unsupported(operation: impl fmt::Display) -> Error {
-    Error::msg(500, format!("unsupported storage operation: {operation}"))
+    crate::abort_with(500, format!("unsupported storage operation: {operation}"))
 }
 
 /// An I/O error on a file, as [`NotFound`] when the file doesn't exist...

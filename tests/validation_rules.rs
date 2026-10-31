@@ -6,9 +6,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{
-    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
-};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -68,6 +66,7 @@ struct Item {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Order {
     #[serde(alias = "products")]
     #[validate(required, each)]
@@ -76,12 +75,6 @@ struct Order {
     tags: Vec<String>,
     #[validate(package::StartsWith::new().prefix("order-"))]
     reference: String,
-}
-
-impl ValidatesRequest for Order {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 async fn store(Valid(order): Valid<Order>) -> Json<Order> {
@@ -162,6 +155,7 @@ async fn lists_accept_json_and_sparse_form_keys_with_aliases() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Optional {
     #[validate(each)]
     items: Option<Vec<Option<Item>>>,
@@ -169,12 +163,6 @@ struct Optional {
     required_tags: Option<Vec<Option<String>>>,
     #[validate(each(max_length = 2, package::Slug))]
     tags: Option<Vec<Option<String>>>,
-}
-
-impl ValidatesRequest for Optional {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -201,9 +189,9 @@ async fn nullable_lists_and_entries_preserve_required_semantics() {
         .assert_invalid(&["required_tags.0", "required_tags.1", "required_tags.2", "tags.1"])
         .assert_valid(&["tags.0"])
         .assert_json(json!({"errors": {
-            "required_tags.0": ["The required tags.0 field is required."],
-            "required_tags.1": ["The required tags.1 field is required."],
-            "required_tags.2": ["The required tags.2 field must not be greater than 2 characters."],
+            "required_tags.0": ["The required_tags.0 field is required."],
+            "required_tags.1": ["The required_tags.1 field is required."],
+            "required_tags.2": ["The required_tags.2 field must not be greater than 2 characters."],
             "tags.1": ["The tags.1 field must not be greater than 2 characters.", "The tags.1 field must be a slug."]
         }}));
 }
@@ -313,16 +301,11 @@ struct MatchingItem {
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct MatchingBatch {
     #[validate(each)]
     items: Vec<MatchingItem>,
-}
-
-impl ValidatesRequest for MatchingBatch {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]

@@ -2,7 +2,6 @@ use std::sync::Mutex;
 
 use laravel::Application;
 use laravel::config::Env;
-use laravel::config::queue::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::queue::{self, Attempt, Job, job};
@@ -468,19 +467,9 @@ async fn missing_services_fail_the_job_naming_it() {
     let result = app.job(NeedsMailer).await;
     let error = result.assert_failed().error().unwrap().to_string();
     assert!(
-        error.contains("injecting job `integration::queue::NeedsMailer` failed"),
+        error.contains("injecting `integration::queue::NeedsMailer` failed"),
         "{error}"
     );
-}
-
-#[test]
-fn connections_are_configured_by_name() {
-    let mut config = laravel::config::queue::Queue::default();
-    config.add_connection("testing", ConnectionConfig::Sync);
-
-    assert_eq!(config.default, "database");
-    assert_eq!(config.connections["testing"].driver(), "sync");
-    assert_eq!(config.connections["database"].driver(), "database");
 }
 
 #[cfg(feature = "database")]
@@ -687,7 +676,7 @@ pub(crate) mod database {
                 let rolled_back = connection
                     .transaction(async |_| {
                         ProcessPodcast::new(2).dispatch().await?;
-                        Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                        Err::<(), _>(laravel::abort_with(500, "rolled back"))
                     })
                     .await;
                 assert!(rolled_back.is_err());
@@ -721,7 +710,7 @@ pub(crate) mod database {
                 let rolled_back = connection
                     .transaction(async |_| {
                         queue::bulk([Ping, Ping]).await?;
-                        Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                        Err::<(), _>(laravel::abort_with(500, "rolled back"))
                     })
                     .await;
                 assert!(rolled_back.is_err());

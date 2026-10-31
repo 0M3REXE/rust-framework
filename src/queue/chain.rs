@@ -9,12 +9,12 @@ use serde_json::Value;
 
 use super::batch::{BatchId, BatchSpec};
 use super::callback::{ChainCatch, EncodedCallback, Point};
-use super::dispatch::{Delay, send};
-use super::job::Registered;
+use super::dispatch::{own_queue, send};
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// A job encoded for its payload: its ID, name and data. The ID is chosen when the job is
@@ -33,10 +33,10 @@ impl EncodedJob {
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let data = serde_json::to_value(job)
-            .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
+            .map_err(|error| crate::abort_with(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
 
         Ok(Self {
-            id: JobId::generate()?,
+            id: JobId::generate(),
             job: J::NAME.to_owned(),
             data,
             debounce_id,
@@ -258,21 +258,9 @@ impl Chain {
     }
 
     pub(crate) fn route(&self, manager: &QueueManager, job: &str) -> Result<(String, String)> {
-        let connection = self
-            .connection
-            .clone()
-            .unwrap_or_else(|| manager.default_connection().to_owned());
-        let queue = match &self.queue {
-            Some(queue) => queue.clone(),
-            None => {
-                let own = Registered::find(job)
-                    .ok()
-                    .and_then(|registered| registered.options().queue);
-                manager.default_queue(own, &connection)?
-            }
-        };
+        let queue = self.queue.as_deref().or_else(|| own_queue(job));
 
-        Ok((connection, queue))
+        manager.route(self.connection.as_deref(), queue)
     }
 }
 
@@ -316,7 +304,7 @@ pub enum ChainDispatched {
 #[must_use = "a chain is dispatched only when it's awaited"]
 pub struct PendingChain {
     chain: Result<Chain>,
-    delay: Option<Delay>,
+    delay: Option<Moment>,
     caller: &'static Location<'static>,
 }
 
@@ -362,7 +350,7 @@ impl PendingChain {
     /// Keep the chain's first job from running for a while, as `10.minutes()`, or until a time.
     /// A chain starting with a batch can't have a delay.
     /// The jobs after it run as soon as the job before them finishes.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
         self
     }
@@ -380,10 +368,10 @@ impl PendingChain {
     pub(super) fn into_chain(self) -> Result<Chain> {
         let chain = self.chain?;
         if chain.jobs.is_empty() {
-            return Err(Error::msg(500, "the chain has no jobs to dispatch"));
+            return Err(crate::abort_with(500, "the chain has no jobs to dispatch"));
         }
         if self.delay.is_some() {
-            return Err(Error::msg(500, "a chain in a batch can't have a delay"));
+            return Err(crate::abort_with(500, "a chain in a batch can't have a delay"));
         }
 
         Ok(chain)
@@ -394,7 +382,7 @@ impl PendingChain {
         let context = Context::expect_for("laravel::queue::chain()", self.caller);
         let delay = self.delay.map(|delay| delay.remaining());
         if rest.jobs.is_empty() {
-            return Err(Error::msg(500, "the chain has no jobs to dispatch"));
+            return Err(crate::abort_with(500, "the chain has no jobs to dispatch"));
         }
         let first = rest.jobs.remove(0);
 
@@ -405,7 +393,10 @@ impl PendingChain {
                 .map(ChainDispatched::Job),
             Link::Batch { batch } => {
                 if delay.is_some() {
-                    return Err(Error::msg(500, "a chain starting with a batch can't have a delay"));
+                    return Err(crate::abort_with(
+                        500,
+                        "a chain starting with a batch can't have a delay",
+                    ));
                 }
 
                 batch

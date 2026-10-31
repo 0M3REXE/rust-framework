@@ -31,7 +31,7 @@
 //! connections. Both work wherever the application's other helpers do, and [`fake`] answers both
 //! in tests.
 
-pub(crate) mod attachment;
+mod attachment;
 mod body;
 mod error;
 mod fake;
@@ -46,6 +46,7 @@ mod template;
 use http::Method;
 
 pub use self::attachment::Attachment;
+pub(crate) use self::error::is_permanent_status;
 pub use self::error::{ConnectionError, DecodeError, Error, InvalidRequest};
 pub(crate) use self::fake::Fakes;
 pub use self::fake::{FakeHandler, FakeResponse, HttpFake, Sequence, failed_connection, fake, response, sequence};

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use super::{App, Env, Section, UnknownValue};
+use super::app::App;
+use super::{Env, Section, UnknownValue};
 use crate::cookie::SameSite;
 use crate::time::ExactDuration;
 
@@ -23,7 +24,7 @@ pub struct Session {
     #[env("SESSION_ENCRYPT", default = false)]
     pub encrypt: bool,
     /// Where the `file` driver keeps sessions, in the application's
-    /// [base path](super::App::base_path) unless absolute.
+    /// [base path](super::app::App::base_path) unless absolute.
     #[section(default = "storage/framework/sessions")]
     pub files: PathBuf,
     /// The database connection the `database` driver uses, or the Redis connection the `redis` driver uses.

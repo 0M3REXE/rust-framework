@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
 use http::StatusCode;
@@ -9,7 +9,8 @@ use super::table::Destination;
 use super::url::RouteParams;
 use crate::config::app::App;
 use crate::context::Context;
-use crate::error::{Error, Result};
+use crate::error::Result;
+use crate::time::Moment;
 use crate::url::InvalidSignature;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -47,20 +48,21 @@ where
 {
     sign_route(
         &Context::expect("laravel::url::signed_route()"),
-        handler,
+        HandlerId::of(handler),
         parameters,
         None,
     )
 }
 
-/// A signed URL that stops working after a while, given as a [`Duration`]
-/// from now or as the [`SystemTime`] it expires at.
+/// A signed URL that stops working after a while, given as a [`Moment`]: a span from now, such
+/// as `30.minutes()`, or the time it expires at.
 ///
 /// ```no_run
-/// # use std::time::Duration;
 /// # mod invoices { pub async fn download() {} }
+/// use laravel::time::ToSpan;
+///
 /// # fn handler() -> laravel::Result<()> {
-/// let url = laravel::url::temporary_signed_route(invoices::download, Duration::from_secs(30 * 60), 1)?;
+/// let url = laravel::url::temporary_signed_route(invoices::download, 30.minutes(), 1)?;
 /// # Ok(())
 /// # }
 /// ```
@@ -75,76 +77,33 @@ where
 #[track_caller]
 pub fn temporary_signed_route<H, T>(
     handler: H,
-    expiration: impl Expiration,
+    expiration: impl Into<Moment>,
     parameters: impl RouteParams,
 ) -> Result<String>
 where
     H: RouteHandler<T>,
 {
+    temporary_signed_route_to(HandlerId::of(handler), expiration, parameters)
+}
+
+/// A [temporary signed URL](temporary_signed_route) for the handler with this ID, for framework
+/// code that finds the handler at runtime, such as a page marked `#[auth::page(..)]`.
+#[track_caller]
+pub(crate) fn temporary_signed_route_to(
+    handler: HandlerId,
+    expiration: impl Into<Moment>,
+    parameters: impl RouteParams,
+) -> Result<String> {
     let context = Context::expect("laravel::url::temporary_signed_route()");
-    sign_route(&context, handler, parameters, Some(expiration.expires_at()))
+    sign_route(&context, handler, parameters, Some(expiration.into().time()))
 }
 
-/// When a [temporary signed URL](temporary_signed_route) expires.
-pub trait Expiration {
-    /// The time the URL expires.
-    fn expires_at(self) -> SystemTime;
-}
-
-/// That long from now.
-impl Expiration for Duration {
-    fn expires_at(self) -> SystemTime {
-        crate::clock::system_now()
-            .checked_add(self)
-            .unwrap_or_else(|| jiff::Timestamp::MAX.into())
-    }
-}
-
-impl Expiration for SystemTime {
-    fn expires_at(self) -> SystemTime {
-        self
-    }
-}
-
-/// That long from now, such as `30.minutes()` or `1.day()`, with
-/// [`ToSpan`](crate::time::ToSpan) in scope. Calendar units count in
-/// UTC.
-impl Expiration for jiff::Span {
-    fn expires_at(self) -> SystemTime {
-        crate::now()
-            .checked_add(self)
-            .map_or(jiff::Timestamp::MAX, |expires| expires.timestamp())
-            .into()
-    }
-}
-
-impl Expiration for jiff::Timestamp {
-    fn expires_at(self) -> SystemTime {
-        self.into()
-    }
-}
-
-impl Expiration for jiff::Zoned {
-    fn expires_at(self) -> SystemTime {
-        self.timestamp().into()
-    }
-}
-
-impl Expiration for &jiff::Zoned {
-    fn expires_at(self) -> SystemTime {
-        self.timestamp().into()
-    }
-}
-
-fn sign_route<H, T>(
+fn sign_route(
     context: &Context,
-    handler: H,
+    handler: HandlerId,
     parameters: impl RouteParams,
     expires: Option<SystemTime>,
-) -> Result<String>
-where
-    H: RouteHandler<T>,
-{
+) -> Result<String> {
     let mut params = parameters.into_params();
 
     if let Some((name, _)) = params
@@ -152,7 +111,7 @@ where
         .iter()
         .find(|(name, _)| [SIGNATURE, EXPIRES].contains(&name.as_str()))
     {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("`{name}` is reserved in signed URLs: give the parameter another name"),
         ));
@@ -164,9 +123,7 @@ where
             .push((EXPIRES.to_owned(), unix_seconds(expires).to_string()));
     }
 
-    let Destination { root, path } = context
-        .routes()
-        .destination(HandlerId::of(handler), params, context.root())?;
+    let Destination { root, path } = context.routes().destination(handler, params, context.root())?;
     sign_path(&context.config().app, &root, &path)
 }
 
@@ -176,7 +133,7 @@ pub(crate) fn sign_path(app: &App, root: &str, path: &str) -> Result<String> {
         .map_or((path, None), |(path, query)| (path, Some(query)));
 
     let key = signing_key(app).ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             StatusCode::INTERNAL_SERVER_ERROR,
             "URLs can't be signed without an `APP_KEY`: run `cargo run -- key:generate`",
         )
@@ -311,6 +268,8 @@ fn unix_seconds(time: SystemTime) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     const KEY: &str = "base64:2fl+Ktvkfl+Fuz4Qp/A75G2RTiWVA/ZoKZvp6fiiM10=";

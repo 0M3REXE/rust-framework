@@ -4,7 +4,9 @@
 pub(crate) mod assets;
 mod dispatch;
 mod domain;
+mod files;
 mod handler;
+mod model;
 mod params;
 mod params_de;
 mod pattern;
@@ -15,17 +17,19 @@ pub(crate) mod signed;
 pub(crate) mod table;
 pub(crate) mod url;
 
+pub use self::files::Routing;
 pub(crate) use self::handler::HandlerId;
 pub use self::handler::{__debug, Handler, RouteHandler};
+pub(crate) use self::model::find as find_model;
+pub use self::model::{Bound, RouteModel};
 pub use self::params::Params;
-pub(crate) use self::params::{CapturedParams, parse as parse_params};
+pub(crate) use self::params::parse as parse_params;
 #[doc(hidden)]
 pub use self::resource::{__AddAction, __Missing, __Probe, __SkipAction};
 pub use self::resource::{Action, Actions, Resource, ResourceRoutes};
-pub(crate) use self::router::join;
 pub use self::router::{Route, RouteGroup, Router};
+pub(crate) use self::table::Group;
 pub use self::table::{CurrentRoute, RouteInfo, RouteTable};
-pub(crate) use self::table::{Group, RouteFiles};
 
 /// Register a module of handlers as a resource: `resource!(photos)`. The macro registers the
 /// routes on the variable named `route`, such as the routes function's argument.

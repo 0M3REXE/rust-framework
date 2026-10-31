@@ -1,24 +1,24 @@
-use std::panic::AssertUnwindSafe;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
 use comfy_table::Cell;
-use futures_util::FutureExt;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use jiff::{Timestamp, Unit, Zoned};
 use serde::Serialize;
-use tokio::sync::{OnceCell, mpsc};
+use tokio::sync::OnceCell;
 use tokio::time::Instant;
 use tracing::Instrument;
 
 use super::events::{ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting};
 use super::{Schedule, Task, TaskResult};
 use crate::cache::Lock;
+use crate::console::theme::elapsed;
 use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
 use crate::context::Context;
 use crate::event;
+use crate::exceptions::panic;
 use crate::{Application, Result};
 
 pub fn register(commands: &mut Commands) {
@@ -28,7 +28,11 @@ pub fn register(commands: &mut Commands) {
 /// Run due scheduled tasks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:run")]
-struct Run;
+struct Run {
+    /// Say nothing when no task is due, as `schedule:work` runs it every minute.
+    #[arg(long, hide = true)]
+    silent_when_idle: bool,
+}
 
 #[crate::console::command]
 impl Run {
@@ -43,16 +47,14 @@ impl Run {
             .enumerate()
             .filter_map(|(index, task)| task.is_due(now, app.config()).then_some(index))
             .collect();
-        if due.is_empty() {
-            console.info("No scheduled tasks are ready to run.");
+        if due.is_empty() && !self.silent_when_idle {
+            console.info("No scheduled tasks are due.");
         }
 
-        let (output, mut messages) = mpsc::channel(32);
         let invocation = Invocation {
             app: app.clone(),
             schedule: schedule.clone(),
             elections: schedule.tasks.iter().map(|_| OnceCell::new()).collect(),
-            output,
             minute: now,
             captured: console.is_captured(),
         };
@@ -72,11 +74,6 @@ impl Run {
             let finished =
                 *stop.borrow() || output_error.is_some() || (initial == due.len() && (!has_repeats || now >= deadline));
             if finished && running.is_empty() {
-                while let Ok(message) = messages.try_recv() {
-                    if let Err(error) = write_progress(message, console) {
-                        output_error.get_or_insert(error);
-                    }
-                }
                 break;
             }
             let candidate = if finished || blocking.is_some() {
@@ -103,25 +100,29 @@ impl Run {
             tokio::select! {
                 biased;
                 Ok(()) = stop.changed() => {}
-                Some(message) = messages.recv() => {
-                    if let Err(error) = write_progress(message, console) {
-                        output_error.get_or_insert(error);
-                    }
-                }
                 Some(completion) = running.next(), if !running.is_empty() => {
-                    let (index, result): (usize, Result<bool>) = completion;
+                    let (index, result): (usize, Result<(Option<Progress>, bool)>) = completion;
                     active[index] = false;
                     if blocking == Some(index) { blocking = None; }
-                    match result {
-                        Ok(task_failed) => failed |= task_failed,
+                    let progress = match result {
+                        Ok((progress, task_failed)) => {
+                            failed |= task_failed;
+                            progress
+                        }
                         Err(error) => {
                             failed = true;
-                            let message = Progress::Error(format!("task `{}` failed: {error}", schedule.tasks[index].description));
-                            Context::expect("scheduled execution failure").report(error);
-                            if let Err(error) = write_progress(message, console) {
-                                output_error.get_or_insert(error);
-                            }
+                            Context::expect("scheduled execution failure").report_rendered(&error);
+                            Some(Progress::Failed {
+                                name: schedule.tasks[index].description.clone(),
+                                duration: None,
+                                error: Some(error.to_string()),
+                            })
                         }
+                    };
+                    if let Some(progress) = progress
+                        && let Err(error) = write_progress(progress, console)
+                    {
+                        output_error.get_or_insert(error);
                     }
                 }
                 () = std::future::ready(()), if candidate.is_some() => {
@@ -141,7 +142,7 @@ impl Run {
                     active[index] = true;
                     if task.sequential { blocking = Some(index); }
                     let invocation = invocation.clone();
-                    let handle = crate::task::spawn(async move { catch(invocation.attempt(index)).await });
+                    let handle = crate::task::spawn(async move { panic::catch(invocation.attempt(index)).await });
                     running.push(async move { (index, handle.await.map_err(crate::Error::from).and_then(|result| result)) });
                 }
                 () = tokio::time::sleep_until(next), if !finished && blocking.is_none() && initial == due.len() => {}
@@ -156,14 +157,35 @@ impl Run {
 }
 
 enum Progress {
-    Info(String),
-    Error(String),
+    Finished {
+        name: String,
+        duration: Duration,
+    },
+    Failed {
+        name: String,
+        duration: Option<Duration>,
+        error: Option<String>,
+    },
 }
 
 fn write_progress(message: Progress, console: &mut Console) -> Result<()> {
     match message {
-        Progress::Info(message) => console.info(message),
-        Progress::Error(message) => console.error(message),
+        Progress::Finished { name, duration } => {
+            let duration = console.muted(&elapsed(duration));
+            console.success(format!("{name}  {duration}"));
+        }
+        Progress::Failed { name, duration, error } => {
+            let mut line = format!("{name} failed");
+            if let Some(duration) = duration {
+                line.push_str("  ");
+                line.push_str(&console.muted(&elapsed(duration)));
+            }
+            if let Some(error) = error {
+                line.push('\n');
+                line.push_str(&error);
+            }
+            console.error(line);
+        }
     }
 
     Ok(console.ensure_written()?)
@@ -174,7 +196,6 @@ struct Invocation {
     app: Application,
     schedule: Inject<Schedule>,
     elections: Arc<[OnceCell<bool>]>,
-    output: mpsc::Sender<Progress>,
     minute: Timestamp,
     captured: bool,
 }
@@ -185,15 +206,18 @@ enum Admission {
 }
 
 impl Invocation {
-    async fn attempt(self, index: usize) -> Result<bool> {
+    /// Run one task, returning its progress line and whether the task or a listener failed.
+    async fn attempt(self, index: usize) -> Result<(Option<Progress>, bool)> {
         let task = &self.schedule.tasks[index];
         let span = tracing::info_span!(target: crate::foundation::logging::SCHEDULE_TARGET, "scheduled_task", task = %task.description, otel.name = %task.description);
         self.app
             .scope(async || {
                 crate::context::add("scheduled_task", &task.description);
-                let overlap = match catch(self.admit(index)).await {
+                let overlap = match panic::catch(self.admit(index)).await {
                     Ok(Admission::Admitted(overlap)) => overlap,
-                    Ok(Admission::Skipped) => return Ok(emit(ScheduledTaskSkipped { task: task.info() }).await),
+                    Ok(Admission::Skipped) => {
+                        return Ok((None, emit(ScheduledTaskSkipped { task: task.info() }).await));
+                    }
                     Err(error) => {
                         let result = TaskResult {
                             task: task.info(),
@@ -202,15 +226,11 @@ impl Invocation {
                             duration: crate::time::ExactDuration::default(),
                             output: None,
                         };
-                        Context::expect("scheduled filter failure").report(error);
-                        self.fail(result).await?;
-                        return Ok(true);
+                        Context::expect("scheduled filter failure").report_rendered(&error);
+                        return Ok((Some(fail(result).await), true));
                     }
                 };
-                let outcome = catch(async {
-                    self.output
-                        .send(Progress::Info(format!("Running `{}`.", task.description)))
-                        .await?;
+                let outcome = panic::catch(async {
                     let failed = emit(ScheduledTaskStarting { task: task.info() }).await;
                     Ok((failed, task.execute(&self.app, self.captured).await))
                 })
@@ -221,11 +241,15 @@ impl Invocation {
                     result.error.get_or_insert(error);
                 }
                 failed |= emit(ScheduledTaskFinished { result: result.clone() }).await;
-                if !result.succeeded() {
-                    self.fail(result).await?;
-                    failed = true;
+                if result.succeeded() {
+                    let progress = Progress::Finished {
+                        name: result.task.name.clone(),
+                        duration: result.duration.into(),
+                    };
+                    Ok((Some(progress), failed))
+                } else {
+                    Ok((Some(fail(result).await), true))
                 }
-                Ok(failed)
             })
             .instrument(span)
             .await
@@ -260,23 +284,23 @@ impl Invocation {
         }
         Ok(Admission::Admitted(overlap))
     }
+}
 
-    async fn fail(&self, result: TaskResult) -> Result<()> {
-        let message = match &result.error {
-            Some(error) => format!("task `{}` failed: {error}", result.task.name),
-            None => format!("task `{}` failed", result.task.name),
-        };
-        self.output.send(Progress::Error(message)).await?;
-        emit(ScheduledTaskFailed { result }).await;
-        Ok(())
-    }
+async fn fail(result: TaskResult) -> Progress {
+    let progress = Progress::Failed {
+        name: result.task.name.clone(),
+        duration: Some(result.duration.into()),
+        error: result.error.as_ref().map(ToString::to_string),
+    };
+    emit(ScheduledTaskFailed { result }).await;
+    progress
 }
 
 async fn release(overlap: Option<Lock>) -> Result<()> {
     let Some(lock) = overlap else {
         return Ok(());
     };
-    catch(lock.release()).await.map(drop).inspect_err(|error| {
+    panic::catch(lock.release()).await.map(drop).inspect_err(|error| {
         Context::expect("scheduled overlap lock release").report(error.clone());
     })
 }
@@ -371,7 +395,7 @@ struct JsonListing<'a> {
 impl<'a> JsonListing<'a> {
     fn new(task: &'a Task, now: Timestamp, has_mutex: bool) -> Result<Self> {
         let next = task.next_run(now).ok_or_else(|| {
-            crate::Error::msg(
+            crate::abort_with(
                 500,
                 format!(
                     "scheduled task `{}` has no occurrence within four years",
@@ -434,18 +458,18 @@ impl ClearCache {
                 && lock.is_locked().await?
             {
                 lock.force_release().await?;
-                console.success(format!("Overlap lock cleared `{}`.", task.description));
+                console.success(format!("Overlap lock cleared for `{}`.", task.description));
                 cleared = true;
             }
         }
         if !cleared {
-            console.info("No scheduled overlap locks were found.");
+            console.info("No overlap locks found.");
         }
         Ok(())
     }
 }
 
-/// Run the scheduler every minute until interrupted.
+/// Run the scheduler every minute.
 #[derive(clap::Parser)]
 #[command(name = "schedule:work")]
 struct Work;
@@ -458,7 +482,7 @@ impl Work {
             return Ok(1);
         }
         let mut stop = trap_stop(&self)?;
-        console.info("Running the scheduler every minute. Press Ctrl+C to stop.");
+        console.info("Running scheduled tasks every minute. Press Ctrl+C to stop.");
         let mut runs = FuturesUnordered::new();
         let timer = tokio::time::sleep(until_next_minute());
         tokio::pin!(timer);
@@ -498,6 +522,7 @@ fn spawn_run(app: &Application, quiet: bool) -> std::io::Result<tokio::process::
     command
         .arg("schedule:run")
         .arg("--no-interaction")
+        .arg("--silent-when-idle")
         .current_dir(&app.config().app.base_path)
         .stdin(Stdio::null())
         .kill_on_drop(true);
@@ -517,18 +542,8 @@ fn remaining_minute(now: Timestamp) -> Duration {
     Duration::from_nanos((60_000_000_000 - nanos) as u64)
 }
 
-pub(super) async fn catch<F, T>(future: F) -> Result<T>
-where
-    F: Future<Output = Result<T>>,
-{
-    AssertUnwindSafe(future)
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)))
-}
-
 async fn emit<E: Send + Sync + 'static>(event: E) -> bool {
-    let Err(error) = catch(event::dispatch(event)).await else {
+    let Err(error) = panic::catch(event::dispatch(event)).await else {
         return false;
     };
     Context::expect("scheduler event failure").report(error);

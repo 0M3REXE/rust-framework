@@ -72,15 +72,18 @@ pub mod http;
 #[cfg(feature = "inertia")]
 pub mod inertia;
 pub mod mail;
+pub mod notification;
 pub mod numeric;
 pub mod prelude;
 pub mod process;
 pub mod queue;
+pub mod rate_limit;
 #[cfg(feature = "redis")]
 pub mod redis;
 pub mod routing;
 pub mod schedule;
 pub mod session;
+pub mod sms;
 pub mod storage;
 pub mod str;
 pub mod stream;
@@ -94,6 +97,8 @@ pub mod validation;
 pub mod view;
 
 pub use axum;
+#[doc(hidden)]
+pub use inventory as __inventory;
 /// Embed a directory's files in the binary, relative to the crate's
 /// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
 pub use laravel_omega_macros::embed;
@@ -142,12 +147,16 @@ pub use laravel_omega_macros::embed;
 /// ```
 pub use laravel_omega_macros::test;
 
+/// Make a notification from the impl holding its `mail` and `sms` methods. Importing
+/// `laravel::notification` brings in both this attribute and the module. See
+/// [`notification`](mod@notification).
+pub use laravel_omega_macros::notification;
+
 pub use crate::clock::now;
 pub use crate::config::config;
 pub use crate::container::resolve;
 pub use crate::context::{once, once_for};
-pub use crate::error::{Error, HttpError, OrAbort, Result, abort, abort_if, abort_unless, abort_with};
-pub use crate::exceptions::report;
+pub use crate::error::{Error, OrAbort, Result, abort, abort_if, abort_unless, abort_with, report};
 pub use crate::foundation::Application;
 pub use crate::view::view;
 /// Remember an async function's result for the rest of the [context](crate::context::Context),

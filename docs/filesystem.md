@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega stores files on named local and S3-compatible disks. `laravel::storage` uses the default disk. `storage::disk` selects a configured disk:
+Laravel Omega stores files on named local and S3-compatible disks behind one API, so your code reads and writes files the same way wherever they live. `laravel::storage` uses the default disk. `storage::disk` selects a configured disk:
 
 ```rust
 use laravel::storage;
@@ -23,11 +23,9 @@ let contents = storage::get("reports/monthly.csv").await?;
 let disk = storage::disk("documents")?;
 ```
 
-`put` takes bytes or text, owned or borrowed, such as a `String` you built or `&csv` when you still need it afterwards. It copies borrowed contents.
+The URL, download, and directory helpers also use the default disk, `config.filesystems.default`. For example, `storage::temporary_url(...)` uses the same disk as `storage::get(...)`.
 
-URL, download, and directory helpers also use `config.filesystems.default`. For example, `storage::temporary_url(...)` uses the same disk as `storage::get(...)`. `storage::disk("name")?` still selects a disk explicitly.
-
-Operations return `laravel::Result`. Reading a missing file fails with `storage::NotFound`, and a path that can't name a file, such as one with a `..` segment, fails with `storage::InvalidPath`. Returned from a handler, both are reported server errors, since a file the application expects is usually one it stored itself. When the request names the file, match the error with `is` and respond as you choose:
+Operations return `laravel::Result`. Reading a missing file fails with `storage::NotFound`, and a path that can't name a file, such as one with a `..` segment, fails with `storage::InvalidPath`. Returned from a handler, both are reported server errors. When the request names the file, match the error with `is` and respond as you choose:
 
 ```rust
 use laravel::routing::Params;
@@ -41,7 +39,7 @@ async fn report(Params(name): Params<String>) -> laravel::Result<bytes::Bytes> {
 }
 ```
 
-`error.downcast_ref::<NotFound>()` gives you the missing file's `path()`. File responses from `response` and `download` are the exception: they send the file the client asked for, so a missing file is a `404`. Other failures, such as a disk that isn't configured or an unreachable bucket, are server errors too.
+`error.downcast_ref::<NotFound>()` gives you the missing file's `path()`. File responses from `response` and `download` are the exception: a missing file is a `404`. Other failures, such as a disk that isn't configured or an unreachable bucket, are server errors.
 
 `exists` returns `false` for a missing file, but returns an error for permission or connection failures.
 
@@ -59,7 +57,7 @@ Storage operations run in an application context, including when you use an inje
 | `local` | `storage/app/private` | `/storage/private/local` | Signed URLs |
 | `public` | `storage/app/public` | `/storage` | Public downloads |
 
-Relative local roots resolve against the application base path. A mount is the URL path where Omega serves a disk's files. A new local disk has no mount unless its configuration includes `.mount(...)`:
+Relative local roots resolve against the application base path. A mount is the URL path where Laravel Omega serves a disk's files. A new local disk has no mount unless its configuration includes `.mount(...)`:
 
 ```rust
 use laravel::config::filesystems::LocalDisk;
@@ -75,18 +73,16 @@ config.filesystems.add_disk(
 );
 ```
 
-Each mount must have a unique path other than `/`. The longest matching mount wins. For example, `/storage/private/local/invoice.pdf` belongs to the private disk, not the public disk mounted at `/storage`.
+Each mount must have a unique path other than `/`. The longest matching mount wins, so `/storage/private/local/invoice.pdf` belongs to the private disk, not the public disk mounted at `/storage`. URL generation returns an error if a file's URL would point into another disk's mount. Application routes take precedence over disk mounts. No symbolic link is required.
 
-URL generation returns an error if a file's URL would point into another disk's mount. Explicit application routes take precedence over disk mounts. No symbolic link is required.
+Disk paths are relative to the disk's root, such as `reports/annual.pdf`, not paths on the host filesystem. Laravel Omega rejects absolute paths, `..` segments, and backslashes. Local operations can't follow symbolic links outside the configured root. The `.omega-storage-` filename prefix is reserved for temporary files used during writes.
 
-Disk paths are relative to the disk's root, such as `reports/annual.pdf`. They are not paths on the host filesystem. Omega rejects absolute paths, `..` segments, and backslashes. Local operations cannot follow symbolic links outside the configured root. The `.omega-storage-` filename prefix is reserved for temporary files used during writes.
-
-`storage::build` creates a disk without adding it to the named configuration. These local disks cannot generate file URLs, but application handlers can return their [download responses](#urls-and-http-responses).
+`storage::build` creates a disk without adding it to the named configuration. These local disks can't generate file URLs, but application handlers can return their [download responses](#urls-and-http-responses).
 
 <a name="s3-compatible-disks"></a>
 ### S3-compatible disks
 
-S3 disks require the `s3` Cargo feature, a bucket, and a signing region. The endpoint is optional for AWS S3. Other S3-compatible services use their own endpoint:
+S3 disks require the `s3` Cargo feature, a bucket, and a signing region. AWS S3 doesn't need an endpoint. Other S3-compatible services use their own:
 
 ```rust
 use laravel::config::filesystems::S3Disk;
@@ -98,16 +94,16 @@ disk.public_url = Some("https://cdn.example.com/documents".into());
 config.filesystems.add_disk("s3", disk);
 ```
 
-Without explicit credentials, the AWS SDK finds credentials through its default provider chain. `S3Credentials` accepts an access key, a secret key, and an optional session token. Configuration debug output hides these credentials. Looking up a disk does not open a network connection.
+Without explicit credentials, the AWS SDK finds credentials through its default provider chain. `S3Credentials` accepts an access key, a secret key, and an optional session token. Looking up a disk doesn't open a network connection.
 
 `S3Disk::from_env` reads `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT`, `AWS_URL`, `AWS_USE_PATH_STYLE_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. The default signing region is `us-east-1`. Looking up this disk requires a nonempty bucket name.
 
-Bucket policies and CDN configuration control public access. Omega does not send object access control lists, or ACLs, and has no per-file visibility methods. Generating a public URL does not make a private file public.
+Bucket policies and CDN configuration control public access. Laravel Omega doesn't send object access control lists, or ACLs, and has no per-file visibility methods. Generating a public URL doesn't make a private file public.
 
 <a name="reads-writes-and-metadata"></a>
 ## Reads, writes, and metadata
 
-`put` writes bytes or a string. `get` reads a file into memory and returns its bytes. `json::<T>` reads and deserializes a JSON file.
+`put` writes bytes or text, owned or borrowed, such as a `String` or `&csv`. `get` reads a file into memory and returns its bytes. `json::<T>` reads and deserializes a JSON file.
 
 By default, `get` and `json` fail with `storage::TooLarge` for files larger than 8 MiB. `get_with_limit` accepts a different limit for one read. `read_stream` and `write_stream` transfer files without holding the whole file in memory:
 
@@ -118,19 +114,17 @@ let file = source.read_stream("export.csv").await?;
 destination.write_stream("export.csv", file.stream).await?;
 ```
 
-A stream can return an error after the read or write has started. Local writes replace the destination only after all bytes have been written successfully.
+A stream can return an error after the read or write has started. Local writes replace the destination only after all bytes are written. On Unix, local writes create files with mode `0644` on public disks and `0600` on other disks.
 
-On Unix, local writes publish files with mode `0644` on public disks, so a web server running as another user can read them. On other disks, files get mode `0600`.
+Once a local operation starts, cancelling the request can't stop it. For example, a directory deletion can finish after the caller stops waiting.
 
-Local storage uses `laravel::task::spawn_blocking` for synchronous filesystem work, preserving the application context and tracing span. Once a blocking operation starts, cancelling the request cannot stop that operation. For example, a directory deletion can finish after the caller stops waiting.
+S3 writes upload large files in 8 MiB parts, with at most 10,000 parts per file, which limits a streaming upload to about 78 GiB. Laravel Omega tries to abort failed uploads, but a process crash can leave unfinished uploads in the bucket. A bucket lifecycle rule can remove them.
 
-S3 writes upload large files in 8 MiB parts, with at most 10,000 parts per file. That limits a streaming upload to about 78 GiB. Omega tries to abort failed uploads, but a process crash can leave unfinished uploads in the bucket. A bucket lifecycle rule can remove those unfinished uploads automatically.
+`metadata` returns the file's size, its content type if known, and its modification time if available. `size`, `mime_type`, and `last_modified` return those values individually. Don't trust a MIME type as proof that the contents are valid or safe.
 
-`metadata` returns the file's size, its content type if known, and its modification time if available. `size`, `mime_type`, and `last_modified` return those values individually. A MIME type does not prove that the contents are valid or safe.
+`files` and `directories` list a directory's immediate children. `all_files` and `all_directories` also include its subdirectories. Each returns a stream of names that can fail while you read it. On S3, directories are shared path prefixes.
 
-`files` and `directories` list a directory's immediate children. `all_files` and `all_directories` also include its subdirectories. Each method returns a stream of names that can return an error while being read. S3 listings fetch one page at a time. S3 represents directories as shared path prefixes, not directories on a filesystem.
-
-The default-disk listing helpers return `Result<EntryStream>`. The first `?` checks disk configuration. Reading the stream can return a separate listing error:
+The default-disk listing helpers return `Result<EntryStream>`. The first `?` checks disk configuration, and reading the stream can return a separate listing error:
 
 ```rust
 use laravel::stream::TryStreamExt;
@@ -151,7 +145,7 @@ let path = avatar.store("avatars").disk("public").await?;
 let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
-`store` generates a filename and adds an extension when Omega recognizes the file's contents. `store_as` uses your filename. Both return a path relative to the disk's root. Neither uses the browser's filename automatically. `Disk::put_file` and `put_file_as` provide the same operations on a disk handle.
+`store` generates a filename and adds an extension when Laravel Omega recognizes the file's contents. `store_as` uses your filename. Both return a path relative to the disk's root. Neither uses the browser's filename automatically. `Disk::put_file` and `put_file_as` do the same on a disk handle.
 
 <a name="copying-and-moving"></a>
 ## Copying and moving
@@ -168,9 +162,9 @@ source.move_to_disk(&destination, "reports/annual.pdf")
 	.await?;
 ```
 
-Moving a file within a local disk renames the file and keeps its metadata. Other transfers copy the file's bytes but may not preserve all of its metadata. Compatible S3 disks ask the storage service to copy the file directly when possible. Other transfers stream through the application.
+Moving a file within a local disk renames it and keeps its metadata. Other transfers copy the file's bytes but may not preserve all of its metadata.
 
-A move between buckets copies the file first, then deletes the original. If the copy fails, Omega leaves the original in place. If the copy succeeds but deletion fails, both copies remain.
+A move between buckets copies the file first, then deletes the original. If the copy fails, the original stays in place. If the copy succeeds but deletion fails, both copies remain.
 
 <a name="read-through-disks"></a>
 ## Read-through disks
@@ -183,9 +177,7 @@ use laravel::config::filesystems::ReadThroughDisk;
 config.filesystems.add_disk("assets", ReadThroughDisk::new("s3", "legacy"));
 ```
 
-By default, reading a fallback file also copies it to the primary. This is called promotion. If the file exists on the primary but cannot be read, the read returns an error rather than trying the fallback.
-
-During promotion, Omega first saves the fallback contents to a temporary file, then copies them to the primary. `read_stream` waits for this work to finish before returning its stream. The temporary file avoids holding the entire contents in memory.
+By default, reading a fallback file also copies it to the primary. This is called promotion. If the file exists on the primary but can't be read, the read returns an error rather than trying the fallback. `read_stream` waits for promotion to finish before returning its stream.
 
 If copying to the primary fails, the read still returns the fallback contents by default. `.throw_on_promotion_failure()` makes that failure an error. `.without_promotion()` disables the copy entirely. The disk keeps this choice in its `promotion` field, a `laravel::config::filesystems::Promotion`. `ReadThroughDisk::new` sets `Promotion::BestEffort`, `throw_on_promotion_failure` sets `Promotion::Required`, and `without_promotion` sets `Promotion::Disabled`.
 
@@ -198,24 +190,20 @@ If copying to the primary fails, the read still returns the fallback contents by
 | Temporary upload URL | Primary |
 | Delete a file or directory | Fallback first, then primary |
 
-Listings include only the primary disk. Deleting from both disks prevents an old fallback file from reappearing on the next read. If an operation fails after changing one disk, Omega does not undo that change.
+Deleting from both disks prevents an old fallback file from reappearing on the next read. If an operation fails after changing one disk, Laravel Omega doesn't undo that change.
 
-`copy` writes the new file to the primary without promoting the original path. `move_to` moves the primary file if it exists. Otherwise, it copies the fallback file to the new primary path. It then deletes the original fallback file if present.
-
-Transfers to another disk read through the source disk normally, including promotion.
+`copy` writes the new file to the primary without promoting the original path. `move_to` moves the primary file if it exists, otherwise copies the fallback file to the new primary path, then deletes the original fallback file if present. Transfers to another disk read through the source disk, including promotion.
 
 <a name="urls-and-http-responses"></a>
 ## URLs and HTTP responses
 
-`url` returns a public file URL. It is async because a read-through disk may need to check which disk has the file:
+`url` returns a public file URL. It's async because a read-through disk may need to check which disk has the file:
 
 ```rust
 let url = storage::disk("public")?.url("avatars/photo.png").await?;
 ```
 
-`storage::url(path).await?` uses the configured default disk, which must support public URLs. `storage::temporary_url`, `temporary_upload_url`, `download`, and `response` also have default-disk helpers with the same arguments as their `Disk` methods.
-
-For the default public disk, this returns an application URL such as `https://example.com/storage/avatars/photo.png`. Omega serves the file through its mount and URL-encodes the filename.
+For the default public disk, this returns an application URL such as `https://example.com/storage/avatars/photo.png`, served through the disk's mount. `storage::url(path).await?` uses the default disk, which must support public URLs. `storage::temporary_url`, `temporary_upload_url`, `download`, and `response` also have default-disk helpers with the same arguments as their `Disk` methods.
 
 Private files use temporary URLs:
 
@@ -225,22 +213,20 @@ let url = disk.temporary_url("invoice.pdf", 5.minutes()).await?;
 let upload = disk.temporary_upload_url("incoming/file.bin", 5.minutes()).await?;
 ```
 
-Local temporary URLs contain an expiry time, an operation, and a signature made with the application key. A download URL cannot be used to upload a file, or the reverse.
+Local temporary URLs are signed with the application key. A download URL can't be used to upload a file, or the reverse.
 
-Anyone with the URL can use it until it expires. The application is responsible for checking the user's permission before issuing it. Upload requests must use the returned method and headers unchanged. Local PUT requests stream to disk, so the global [`LimitUploads`](middleware.md#body-size) limit applies to them whatever their content type. That limit is 16 MB by default. Local PUT requests replace the destination only after the write succeeds.
+Anyone with the URL can use it until it expires, so check the user's permission before you issue it. Upload requests must use the returned method and headers unchanged. Local PUT requests stream to disk, so the global [`LimitUploads`](middleware.md#body-size) limit, 16 MB by default, applies to them whatever their content type. Local PUT requests replace the destination only after the write succeeds.
 
-S3 temporary URLs send the browser directly to the S3 endpoint, which must be reachable by the browser. Replacing the hostname with a CDN hostname invalidates the signature.
+S3 temporary URLs send the browser directly to the S3 endpoint, which the browser must be able to reach. Replacing the hostname with a CDN hostname invalidates the signature.
 
-An application handler can check permission on every download before returning `disk.download("invoice.pdf").await?`. The response supports `.name("Invoice.pdf")` and `.content_type("application/pdf")`. `disk.response(...)` sends the file inline instead of as a download.
+To check permission on every download, return `disk.download("invoice.pdf")?` from a handler. The response supports `.name("Invoice.pdf")` and `.content_type("application/pdf")`. `disk.response(...)` sends the file inline instead of as a download.
 
-These responses support HEAD requests and requests for a single range of bytes. Browsers use byte ranges for actions such as seeking in a video. Local disks seek to the requested position. S3 disks request only the selected bytes, after checking the object's size and ETag. If the object changes before S3 reads it, the request fails rather than returning bytes with incorrect range headers.
-
-Read-through disks still read and discard the bytes before the requested range. When promotion is enabled, they copy the complete file to the primary disk, even for a range request.
+These responses support HEAD requests and requests for a single range of bytes. On S3, if the object changes between the size check and the read, the request fails rather than returning bytes with incorrect range headers. Read-through disks read and discard the bytes before the requested range. When promotion is enabled, they copy the complete file to the primary disk, even for a range request.
 
 <a name="testing"></a>
 ## Testing
 
-`storage::fake` replaces a named disk with an isolated temporary local directory, even when the configured disk uses S3. Fakes must be installed before any disk handles are resolved:
+`storage::fake` replaces a named disk with an isolated temporary local directory, even when the configured disk uses S3. Install fakes before anything resolves a disk handle. Installing one later returns an error, so existing handles can't keep writing to real storage:
 
 ```rust
 let disk = storage::fake("public")?;
@@ -250,6 +236,6 @@ disk.assert_contents("report.txt", "expected contents").await;
 disk.assert_missing("removed.txt").await;
 ```
 
-A fake of a disk without a mount, such as an S3 disk, still generates URLs. `url` returns an application URL under the disk's name, such as `https://example.com/s3/avatars/photo.png`. Temporary URLs add `expires` and `operation` parameters but no signature. The application does not serve any of these URLs.
+A fake of a disk without a mount, such as an S3 disk, still generates URLs. `url` returns an application URL under the disk's name, such as `https://example.com/s3/avatars/photo.png`. Temporary URLs add `expires` and `operation` parameters but no signature. The application doesn't serve any of these URLs.
 
-Each fake belongs to one application. Separate test applications do not share files. Installing a fake after disk resolution returns an error, so existing handles cannot accidentally keep writing to real storage.
+Each fake belongs to one application, so separate test applications don't share files.

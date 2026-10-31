@@ -50,10 +50,10 @@ mod value;
 
 use std::sync::Arc;
 
+use crate::Result;
 use crate::config::database::ConnectionConfig;
-use crate::{Error, Result};
 
-use super::{Backend, Connection, DatabaseManager, Entry, Literal, QueryInfo, sqlx};
+use super::{Backend, Connection, Entry, Literal, QueryInfo, sqlx};
 
 pub use json::JsonElement;
 pub use query::{AnyQuery, AnyQueryResult, AnyResultSet};
@@ -124,7 +124,7 @@ impl AnyConnection {
             return Connection::<sqlx::Sqlite>::new(entry).map(Into::into);
         }
 
-        Err(Error::msg(
+        Err(crate::abort_with(
             500,
             format!(
                 "database connection `{}` uses an unsupported or disabled driver",
@@ -133,22 +133,17 @@ impl AnyConnection {
         ))
     }
 
-    /// A connection to another database on the same server, such as the server's maintenance
-    /// database, outside the manager.
-    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-    pub(crate) fn sibling(&self, config: ConnectionConfig) -> Result<Self> {
-        dispatch!(self, AnyConnection, connection => Self::new(connection.entry.sibling(config)))
+    /// A handle whose queries don't join an open transaction on this connection.
+    /// See [`Connection::outside_transaction`].
+    #[must_use]
+    pub fn outside_transaction(self) -> Self {
+        dispatch!(self, AnyConnection, connection => connection.outside_transaction().into())
     }
 
-    /// Where writes go: a test's database, the writer's URL, or the connection's source.
+    /// Where writes go: a test's own database, the writer's URL, or the connection's source.
     #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
     pub(crate) fn writer_source(&self) -> crate::config::database::Source {
         dispatch!(self, AnyConnection, connection => connection.entry.writer_source())
-    }
-
-    /// A handle whose queries run on the pool even inside a transaction of this connection.
-    pub(crate) fn detached(self) -> Self {
-        dispatch!(self, AnyConnection, connection => connection.detached().into())
     }
 
     /// The logical connection name, without opening the database.
@@ -187,7 +182,7 @@ impl AnyConnection {
     /// # Errors
     /// Fails if the selected driver does not match `DB`.
     pub fn typed<DB: Backend>(&self) -> Result<Connection<DB>> {
-        dispatch!(self, AnyConnection, connection => Connection::new(Arc::clone(&connection.entry)))
+        dispatch!(self, AnyConnection, connection => connection.retyped())
     }
 
     /// Prepare SQL with this connection's native positional placeholders.
@@ -226,20 +221,8 @@ impl AnyConnection {
     where
         F: AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T> + Clone,
     {
-        super::transaction::run(
-            attempts,
-            || self.begin(),
-            callback,
-            |error| match self {
-                #[cfg(feature = "database-postgres")]
-                Self::Postgres(_) => sqlx::Postgres::retryable(error),
-                #[cfg(feature = "database-mysql")]
-                Self::MySql(_) => sqlx::MySql::retryable(error),
-                #[cfg(feature = "database-sqlite")]
-                Self::Sqlite(_) => sqlx::Sqlite::retryable(error),
-            },
-        )
-        .await
+        let (attempts, retryable) = dispatch!(self, AnyConnection, connection => connection.retry_policy(attempts));
+        super::transaction::run(attempts, || self.begin(), callback, retryable).await
     }
 
     /// Force reads onto the writer in the current application scope.
@@ -306,40 +289,5 @@ impl AnyConnection {
     /// Guard transaction startup and savepoint creation before they execute.
     pub fn before_starting_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         dispatch!(self, AnyConnection, connection => connection.before_starting_transaction(callback));
-    }
-}
-
-impl DatabaseManager {
-    /// Resolve the effective default without opening any physical connection.
-    ///
-    /// # Errors
-    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
-    #[track_caller]
-    pub fn default_connection(&self) -> Result<AnyConnection> {
-        AnyConnection::new(self.default_entry()?)
-    }
-
-    /// Resolve a named connection from one registry snapshot, without opening it.
-    ///
-    /// # Errors
-    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
-    #[track_caller]
-    pub fn connection(&self, name: &str) -> Result<AnyConnection> {
-        AnyConnection::new(self.entry(name)?)
-    }
-
-    /// Create an unregistered lazy connection. Keep its handle to reuse its pools.
-    ///
-    /// # Errors
-    /// Fails if the definition uses an unsupported or disabled driver.
-    pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
-        AnyConnection::new(Entry::new(
-            "on-demand".into(),
-            config,
-            self.base_path.clone(),
-            Arc::clone(&self.diagnostics),
-            Arc::clone(&self.lifecycle),
-            super::pools::Mode::Configured,
-        ))
     }
 }

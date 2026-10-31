@@ -260,6 +260,7 @@ async fn parameters_that_dont_parse_are_not_found() {
 async fn redirect_routes_fill_in_their_parameters() {
     let app = app(false, &Trace::default());
 
+    app.get("/old").await.assert_redirect_to("/");
     app.get("/posts/a%20b/comments/7")
         .await
         .assert_status(301)
@@ -301,13 +302,6 @@ async fn routes_api_requests_under_the_api_prefix() {
         .await
         .assert_ok()
         .assert_json(json!({ "ok": true }));
-}
-
-#[tokio::test]
-async fn routes_redirects() {
-    let app = app(false, &Trace::default());
-
-    app.get("/old").await.assert_redirect_to("/");
 }
 
 #[tokio::test]
@@ -370,16 +364,10 @@ async fn api_routes_dont_get_the_web_group() {
 }
 
 #[tokio::test]
-async fn middleware_can_short_circuit() {
+async fn middleware_can_short_circuit_or_pass_requests_on() {
     let app = app(false, &Trace::default());
 
     app.get("/admin").await.assert_forbidden();
-}
-
-#[tokio::test]
-async fn middleware_can_pass_requests_on() {
-    let app = app(false, &Trace::default());
-
     app.get("/admin").header("x-allowed", "1").await.assert_ok();
 }
 
@@ -605,7 +593,7 @@ fn unroutable_methods_are_rejected() {
         .replace_env(Env::default())
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
-                route.on(&[Method::from_bytes(b"PURGE").unwrap()], "/cache", home);
+                route.on(&[Method::GET, Method::from_bytes(b"PURGE").unwrap()], "/cache", home);
             });
         })
         .create();
@@ -675,20 +663,6 @@ async fn middleware_groups_are_values() {
 
     app.get("/").await.assert_ok();
     assert_eq!(trace.take(), ["first (/)", "second (/)"]);
-}
-
-#[tokio::test]
-async fn handlers_can_return_any_response() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/created", || async { (StatusCode::CREATED, "made").into_response() });
-            });
-        })
-        .create();
-
-    app.get("/created").await.assert_created().assert_see("made");
 }
 
 struct Billing;
@@ -768,6 +742,34 @@ async fn into_response_returns_a_laravel_response() {
         .assert_status(202)
         .assert_header("x-queue", "imports")
         .assert_see("Queued");
+}
+
+#[tokio::test]
+async fn tuples_wrap_an_application_response_type() {
+    struct Report(&'static str);
+
+    impl IntoResponse for Report {
+        fn into_response(self) -> Response {
+            Json(json!({ "report": self.0 })).into_response()
+        }
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.post("/reports", || async {
+                    (StatusCode::ACCEPTED, [("x-report", "monthly")], Report("monthly"))
+                });
+            });
+        })
+        .create();
+
+    app.post("/reports")
+        .await
+        .assert_status(202)
+        .assert_header("x-report", "monthly")
+        .assert_json(json!({ "report": "monthly" }));
 }
 
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
@@ -855,4 +857,46 @@ async fn json_that_cant_be_serialized_is_a_reported_failure() {
         .assert_server_error()
         .assert_reported::<serde_json::Error>()
         .assert_json(json!({ "message": "Server Error" }));
+}
+
+#[tokio::test]
+async fn the_timeout_closest_to_the_route_wins() {
+    use laravel::http::middleware::{TimedOut, Timeout};
+    use std::time::Duration;
+
+    let slow = || async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        "done"
+    };
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(move |routing, _| {
+            routing.routes(move |route: &mut Router| {
+                route.get("/global", slow);
+                route
+                    .get("/route", slow)
+                    .middleware(Timeout::after(Duration::from_secs(5)));
+            });
+            routing.api(move |route: &mut Router| {
+                route.get("/group", slow);
+                route
+                    .get("/group-route", slow)
+                    .middleware(Timeout::after(Duration::from_millis(50)));
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.append(Timeout::after(Duration::from_millis(50)));
+            middleware.api(|group| {
+                group.append(Timeout::after(Duration::from_secs(5)));
+            });
+        })
+        .create();
+
+    app.get("/global")
+        .await
+        .assert_status(503)
+        .assert_reported::<TimedOut>();
+    app.get("/route").await.assert_ok().assert_see("done");
+    app.get("/api/group").await.assert_ok().assert_see("done");
+    app.get("/api/group-route").await.assert_status(503);
 }

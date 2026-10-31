@@ -2,9 +2,9 @@
 
 use http::Method;
 
-use super::{Middleware, Next};
 use crate::error::Result;
-use crate::http::upload;
+use crate::http::request::BodyKind;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response, header};
 
 /// Lets HTML forms, which can only send `GET` and `POST`, send `PUT`,
@@ -50,20 +50,11 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
         return Ok(spoofable(method));
     }
 
-    let media_type = request.media_type().to_ascii_lowercase();
-
-    if media_type == "multipart/form-data" && !request.is_loaded() {
-        let content_type = request.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
-        let (method, body) = upload::peek_field(request.take_body(), &content_type, "_method").await;
-        request.set_body(body);
-
-        return Ok(method
-            .as_deref()
-            .or_else(|| request.string("_method"))
-            .and_then(spoofable));
+    if let Some(method) = request.peek_field("_method").await {
+        return Ok(spoofable(&method));
     }
 
-    if media_type == "application/x-www-form-urlencoded" && is_within_limit(request) {
+    if request.body_kind() == BodyKind::Form && is_within_limit(request) {
         request.load_input().await?;
     }
 

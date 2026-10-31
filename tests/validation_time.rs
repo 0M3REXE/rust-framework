@@ -4,20 +4,14 @@ use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::{Timestamp, civil::Date};
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::support::Invalid;
-
-async fn errors(rules: Rules, input: Value) -> Value {
-    match rules.validate(input.as_object().unwrap()).await {
-        Ok(()) => json!({}),
-        Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
-    }
-}
+use crate::validation::errors;
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Appointment {
     #[validate(required, timezone)]
     timezone: String,
@@ -32,13 +26,8 @@ struct Appointment {
     reminder: Option<String>,
 }
 
-impl ValidatesRequest for Appointment {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Schedule {
     #[validate]
     appointments: Vec<Appointment>,
@@ -46,12 +35,6 @@ struct Schedule {
     zones: Vec<String>,
     #[validate(each(date_format("%Y-%m-%d")))]
     dates: Vec<String>,
-}
-
-impl ValidatesRequest for Schedule {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {
@@ -128,7 +111,7 @@ async fn nested_references_and_each_rules_keep_their_scopes() {
     assert_eq!(
         response.json()["errors"],
         json!({
-        "appointments.1.confirmed_at": ["The appointments.1.confirmed at field must be a date equal to start time."],
+        "appointments.1.confirmed_at": ["The appointments.1.confirmed_at field must be a date equal to start time."],
             "zones.1": ["Zone 2 is invalid."],
             "dates.1": ["The dates.1 field must match the format %Y-%m-%d."]
         })

@@ -1,4 +1,4 @@
-use axum::response::{IntoResponse, Response};
+use crate::http::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
 use serde_json::Value;
@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::IntoStatusCode;
 use super::response_headers::PendingHeaders;
 use crate::context::Context;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::routing::RouteHandler;
 use crate::session::Flash;
 use crate::url::{RouteParams, route};
@@ -28,19 +28,19 @@ use crate::validation::InvalidInput;
 pub struct Redirect {
     target: Result<String>,
     status: StatusCode,
-    flash: Vec<(String, Value)>,
+    flash: Flash,
     headers: PendingHeaders,
 }
 
 impl Redirect {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Redirect to a path or URL.
     pub fn to(uri: impl Into<String>) -> Self {
         Self {
             target: Ok(uri.into()),
             status: StatusCode::FOUND,
-            flash: Vec::new(),
+            flash: Flash::default(),
             headers: PendingHeaders::default(),
         }
     }
@@ -144,12 +144,7 @@ impl Redirect {
     /// serialized as JSON is logged as an error and not flashed, as with
     /// [`Session::flash`](crate::session::Session::flash).
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
-        let key = key.into();
-
-        match serde_json::to_value(value) {
-            Ok(value) => self.flash.push((key, value)),
-            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a redirect"),
-        }
+        self.flash.push(key, value);
         self
     }
 
@@ -163,7 +158,7 @@ impl Redirect {
         let errors = errors.borrow();
         let messages = serde_json::json!(errors.errors());
 
-        if let Some((_, Value::Object(forms))) = self.flash.iter_mut().find(|(key, _)| key == "errors") {
+        if let Some((_, Value::Object(forms))) = self.flash.0.iter_mut().find(|(key, _)| key == "errors") {
             forms.insert(errors.form().to_owned(), messages);
             return self;
         }
@@ -173,18 +168,21 @@ impl Redirect {
     /// Flash old form input, excluding password fields and the fields given to
     /// [`Exceptions::dont_flash`](crate::exceptions::Exceptions::dont_flash).
     pub fn with_input(self, input: &serde_json::Map<String, Value>) -> Self {
-        self.with("_old_input", crate::validation::old_input(input))
+        let mut input = input.clone();
+        for name in crate::validation::PASSWORD_FIELDS {
+            input.remove(name);
+        }
+        if let Some(context) = crate::context::Context::current() {
+            for path in context.exceptions().dont_flash() {
+                crate::http::input::forget(&mut input, path);
+            }
+        }
+        self.with("_old_input", input)
     }
 
     /// Respond with `301 Moved Permanently`.
     pub fn permanent(self) -> Self {
         self.status(StatusCode::MOVED_PERMANENTLY)
-    }
-
-    /// The URL being redirected to, or `None` when a route's URL couldn't be built.
-    #[must_use]
-    pub fn target(&self) -> Option<&str> {
-        self.target.as_deref().ok()
     }
 }
 
@@ -199,12 +197,12 @@ impl IntoResponse for Redirect {
                 let mut response = self
                     .headers
                     .finish((self.status, [(header::LOCATION, location)]).into_response());
-                if !self.flash.is_empty() {
-                    response.extensions_mut().insert(Flash(self.flash));
+                if !self.flash.0.is_empty() {
+                    response.extensions_mut().insert(self.flash);
                 }
                 response
             }
-            Err(_) => Error::msg(
+            Err(_) => crate::abort_with(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("can't redirect to `{target}`: it isn't a valid header value"),
             )
@@ -212,5 +210,3 @@ impl IntoResponse for Redirect {
         }
     }
 }
-
-crate::http::response_headers::pending_headers!(Redirect);

@@ -2,20 +2,19 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use http::Method;
+use http::{Method, StatusCode};
 
-use super::{AuthCache, ErasedGuard, INTENDED, Redirects, Registry, RequestGuard, RequestUser};
-use crate::container::Services;
+use super::{AuthCache, ErasedGuard, INTENDED, Registry, RequestGuard, RequestUser};
 use crate::error::{Error, Result};
-use crate::http::middleware::{Middleware, Next};
+use crate::http::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
 use crate::routing::url::route_to;
 
 /// Lets only users that the session guard logged in through.
 ///
-/// It sends a guest to the guard's [`redirect_guests_to`](super::SessionGuard::redirect_guests_to)
-/// route. For a `GET` request, the session remembers the page for [`Redirect::intended`]. A
-/// request that expects JSON, or a guard without that route, gets a `401` instead.
+/// It sends a guest to the handler marked [`#[auth::page(login)]`](macro@super::page). For a `GET`
+/// request, the session remembers the page for [`Redirect::intended`]. A request that expects
+/// JSON, or an application without a login page, gets a `401` instead.
 ///
 /// ```no_run
 /// # use laravel::routing::Router;
@@ -31,47 +30,61 @@ pub struct Authenticate;
 
 impl Middleware for Authenticate {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let guard = session_guard(&request).await?;
+        let registry = registry(&request).await?;
 
-        if guard.authenticated(&request).await? {
+        if registry.guard()?.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 
-        Err(reject_guest(&request, guard.redirects())?)
+        Err(unauthenticated())
     }
 }
 
-/// A guest on a route for logged-in users. The exception handler renders it as a redirect to the
-/// login page, or as a `401` without one.
+/// A guest where a logged-in user is needed. The exception handler sends a browser to the login
+/// page, remembering a `GET` request's page for [`Redirect::intended`]. A request that expects
+/// JSON, or an application without a login page, gets a `401`.
 #[derive(Debug, thiserror::Error)]
 #[error("Unauthenticated.")]
-pub(crate) struct Unauthenticated {
-    /// The login page's URL, for a guest that a browser sent.
-    pub(crate) login: Option<String>,
+struct Unauthenticated;
+
+/// The error that rejects a guest.
+#[track_caller]
+pub(crate) fn unauthenticated() -> Error {
+    Error::new(401, Unauthenticated)
 }
 
-/// The error that rejects a guest: a redirect to the login route, remembering the page they
-/// wanted, or a `401`. Fails when the page can't be remembered or the route has no URL.
-pub(super) fn reject_guest(request: &Request, redirects: Redirects) -> Result<Error> {
-    let login = redirects.guests.filter(|_| !request.expects_json());
-    let Some(login) = login else {
-        return Ok(Error::new(401, Unauthenticated { login: None }));
+/// The built-in rendering of a rejected guest that a browser sent: a redirect to the login page.
+pub(crate) fn redirect_guest(
+    error: &Error,
+    request: &Request,
+    _status: StatusCode,
+) -> Option<axum::response::Response> {
+    error.downcast_ref::<Unauthenticated>()?;
+    if request.expects_json() {
+        return None;
+    }
+    let login = super::services(&request.parts().extensions)
+        .ok()?
+        .built::<Registry>()?
+        .pages
+        .login?;
+
+    let redirect = || -> Result<Redirect> {
+        if *request.method() == Method::GET {
+            request.session()?.put(INTENDED, request.full_url());
+        }
+
+        Ok(Redirect::to(route_to(login.handler, ())?))
     };
 
-    if *request.method() == Method::GET {
-        request.session()?.put(INTENDED, request.full_url());
-    }
-
-    let login = route_to(login, ())?;
-
-    Ok(Error::new(401, Unauthenticated { login: Some(login) }))
+    Some(crate::http::IntoResponse::into_response(redirect()).into_http())
 }
 
 impl Authenticate {
     /// Lets through only requests that a [`RequestGuard`] authenticates, such as by an API key.
-    /// Others get a `401`. The middleware resolves the guard from the container, so register it
-    /// as a service, such as by deriving `Service`. On these routes, [`Auth`] returns the user the
-    /// guard found.
+    /// Others get what [`Authenticate`] gives a guest. The middleware resolves the guard from the
+    /// container, so register it as a service, such as by deriving `Service`. On these routes,
+    /// [`Auth`](super::Auth) returns the user the guard found.
     ///
     /// ```no_run
     /// # use laravel::auth::{Authenticatable, RequestGuard};
@@ -115,37 +128,37 @@ impl<G> fmt::Debug for AuthenticateVia<G> {
 impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         if request.extension::<RequestUser<G::User>>().is_none() {
-            let guard = services(&request)?.resolve::<G>().await?;
+            let guard = super::services(&request.parts().extensions)?.resolve::<G>().await?;
             let Some(user) = guard.user(&request).await? else {
-                return Err(crate::abort_with(401, "Unauthenticated."));
+                return Err(unauthenticated());
             };
 
             if let Some(cache) = request.extension::<AuthCache>() {
                 cache.forget::<G::User>();
             }
-            request.extensions_mut().insert(RequestUser(user));
+            RequestUser::insert(request.extensions_mut(), user);
         }
 
         Ok(next.run(request).await)
     }
 }
 
-/// Sends users that the session guard logged in to its
-/// [`redirect_users_to`](super::SessionGuard::redirect_users_to) route, or else the home page.
-/// Use it for pages only guests need, such as the login page.
+/// Sends users that the session guard logged in to the handler marked
+/// [`#[auth::page(home)]`](macro@super::page), or else to `/`. Use it for pages only guests need,
+/// such as the login page.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RedirectIfAuthenticated;
 
 impl Middleware for RedirectIfAuthenticated {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let guard = session_guard(&request).await?;
+        let registry = registry(&request).await?;
 
-        if !guard.authenticated(&request).await? {
+        if !registry.guard()?.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 
-        let home = match guard.redirects().users {
-            Some(home) => route_to(home, ())?,
+        let home = match registry.pages.home {
+            Some(home) => route_to(home.handler, ())?,
             None => crate::url::to("/"),
         };
 
@@ -153,12 +166,53 @@ impl Middleware for RedirectIfAuthenticated {
     }
 }
 
-pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
-    Ok(Arc::clone(services(request)?.resolve::<Registry>().await?.guard()?))
+/// Lets only users who have verified their email address through. Users whose type doesn't
+/// derive [`MustVerifyEmail`](trait@super::MustVerifyEmail) always get through.
+///
+/// It sends a user who hasn't verified their email to the handler marked
+/// [`#[auth::page(verification_notice)]`](macro@super::page). For a `GET` request, the session
+/// remembers the page for [`Redirect::intended`]. A request that expects JSON, or an application
+/// without a notice page, gets a `403` instead. A guest gets what [`Authenticate`] gives them.
+///
+/// ```no_run
+/// # use laravel::routing::Router;
+/// # async fn show() {}
+/// use laravel::auth::{Authenticate, EnsureEmailIsVerified};
+///
+/// # fn routes(route: &mut Router) {
+/// route.get("/billing", show).middleware(Authenticate).middleware(EnsureEmailIsVerified);
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnsureEmailIsVerified;
+
+impl Middleware for EnsureEmailIsVerified {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
+        let registry = registry(&request).await?;
+
+        let notice = match registry.guard()?.email_verified(&request).await? {
+            Some(true) => return Ok(next.run(request).await),
+            None => return Err(unauthenticated()),
+            Some(false) => registry.pages.verification_notice.filter(|_| !request.expects_json()),
+        };
+        let Some(notice) = notice else {
+            return Err(crate::abort_with(403, "Your email address is not verified."));
+        };
+
+        if *request.method() == Method::GET {
+            request.session()?.put(INTENDED, request.full_url());
+        }
+
+        Ok(Response::new(Redirect::to(route_to(notice.handler, ())?)))
+    }
 }
 
-fn services(request: &Request) -> Result<&Services> {
-    request
-        .extension::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))
+pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
+    Ok(Arc::clone(registry(request).await?.guard()?))
+}
+
+async fn registry(request: &Request) -> Result<Arc<Registry>> {
+    super::services(&request.parts().extensions)?
+        .resolve::<Registry>()
+        .await
 }

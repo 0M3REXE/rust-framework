@@ -35,7 +35,7 @@ use crate::clock::Clock;
 use crate::config::Config;
 use crate::console::{Commands, clap};
 use crate::container::{BuildScope, Services};
-use crate::crypt::{AppEncrypter, Encrypter};
+use crate::crypt::{Encrypter, KeyError};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
 use crate::foundation::{Background, Boot, Shutdown};
@@ -76,13 +76,13 @@ pub struct Context {
     state: Arc<State>,
     building: Option<BuildScope>,
     #[cfg(feature = "database")]
-    transaction: Option<Arc<crate::db::callbacks::Frame>>,
+    transaction: Option<crate::db::callbacks::Scope>,
     #[cfg(feature = "database")]
     database_defaults: crate::db::defaults::Defaults,
 }
 
 struct State {
-    app: Arc<Shared>,
+    app: Arc<App>,
     console_definition: OnceLock<clap::Command>,
     command_span: OnceLock<tracing::Span>,
     command_signals: OnceLock<crate::console::signals::Callbacks>,
@@ -95,12 +95,13 @@ struct State {
     request: Option<RequestState>,
 }
 
+/// The application-wide half of the context, which every request and command of one application shares.
 #[derive(Debug)]
-pub(crate) struct Shared {
+pub(crate) struct App {
     pub(crate) commands: Commands,
     pub(crate) routes: Arc<RouteTable>,
     pub(crate) config: Arc<Config>,
-    pub(crate) encrypter: AppEncrypter,
+    pub(crate) encrypter: Result<Encrypter, KeyError>,
     pub(crate) services: Services,
     pub(crate) boot: Arc<Boot>,
     pub(crate) views: Views,
@@ -111,6 +112,9 @@ pub(crate) struct Shared {
     pub(crate) process_fakes: Arc<crate::process::Fakes>,
     pub(crate) http_client_fakes: Arc<crate::http::client::Fakes>,
     pub(crate) broadcast_fakes: Arc<crate::broadcast::Fakes>,
+    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from
+    /// serving requests but not from running console commands.
+    pub(crate) auth_problems: Vec<String>,
 }
 
 pub(crate) struct RequestState {
@@ -151,7 +155,7 @@ impl RequestState {
 }
 
 impl Context {
-    pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
+    pub(crate) fn new(app: Arc<App>, request: Option<RequestState>) -> Self {
         Self {
             state: Arc::new(State {
                 app,
@@ -174,7 +178,7 @@ impl Context {
         }
     }
 
-    pub(crate) fn building(app: Arc<Shared>, scope: BuildScope) -> Self {
+    pub(crate) fn building(app: Arc<App>, scope: BuildScope) -> Self {
         Self {
             building: Some(scope),
             ..Self::new(app, None)
@@ -199,7 +203,7 @@ impl Context {
         let context = CURRENT.try_with(Self::clone).ok();
         #[cfg(feature = "database")]
         let context = context.map(|mut context| {
-            context.transaction = crate::db::callbacks::current();
+            context.transaction = crate::db::callbacks::captured();
             context.database_defaults = crate::db::defaults::current();
             context
         });
@@ -238,7 +242,7 @@ impl Context {
         #[cfg(feature = "database")]
         return crate::db::defaults::scope(
             self.database_defaults.clone(),
-            crate::db::callbacks::scope(self.transaction.clone(), CURRENT.scope(self, future)),
+            crate::db::callbacks::restore(self.transaction.clone(), CURRENT.scope(self, future)),
         );
         #[cfg(not(feature = "database"))]
         CURRENT.scope(self, future)
@@ -247,7 +251,7 @@ impl Context {
     pub(crate) fn sync_scope<R>(self, function: impl FnOnce() -> R) -> R {
         #[cfg(feature = "database")]
         return crate::db::defaults::sync_scope(self.database_defaults.clone(), || {
-            crate::db::callbacks::sync_scope(self.transaction.clone(), || CURRENT.sync_scope(self, function))
+            crate::db::callbacks::sync_restore(self.transaction.clone(), || CURRENT.sync_scope(self, function))
         });
         #[cfg(not(feature = "database"))]
         CURRENT.sync_scope(self, function)
@@ -265,6 +269,11 @@ impl Context {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(Arc::new(error));
         }
+    }
+
+    /// Report an error the console has already shown, so console log channels skip it.
+    pub(crate) fn report_rendered(&self, error: &crate::Error) {
+        self.state.app.exceptions.report_for_console(error);
     }
 
     pub(crate) fn exceptions(&self) -> &ExceptionHandler {
@@ -440,7 +449,7 @@ impl Context {
     }
 
     pub(crate) fn encrypter(&self) -> Result<&Encrypter> {
-        Ok(self.state.app.encrypter.get()?)
+        Ok(self.state.app.encrypter.as_ref().map_err(Clone::clone)?)
     }
 
     pub(crate) fn services(&self) -> &Services {
@@ -468,14 +477,14 @@ impl Context {
 }
 
 #[cfg(test)]
-impl Shared {
+impl App {
     pub(crate) fn empty() -> Arc<Self> {
         let config = Arc::new(Config::default());
 
         Arc::new_cyclic(|shared| Self {
             commands: Commands::default(),
             routes: Arc::default(),
-            encrypter: AppEncrypter::new(Err(crate::crypt::KeyError::Missing)),
+            encrypter: Err(KeyError::Missing),
             services: Services::new(std::sync::Weak::clone(shared), Arc::clone(&config), Vec::new()),
             boot: Arc::new(Boot::new(
                 std::sync::Weak::clone(shared),
@@ -490,6 +499,7 @@ impl Shared {
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
             broadcast_fakes: Arc::default(),
+            auth_problems: Vec::new(),
             config,
         })
     }

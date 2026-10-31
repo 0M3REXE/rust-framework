@@ -2,11 +2,13 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{FnArg, Ident, Item, ItemFn, LitStr, Type};
+use syn::{FnArg, Ident, Item, ItemFn, LitStr};
+
+use crate::syntax::{is_mut_reference_to, is_reference_to};
 
 /// Include each `.rs` file in the directory as a module, and wrap its `migrate` in a step whose
 /// kind follows the function's parameter.
-pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
+pub(crate) fn expand(literal: LitStr) -> syn::Result<TokenStream> {
     let error = |message: String| syn::Error::new(literal.span(), message);
     let manifest = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| error("`CARGO_MANIFEST_DIR` isn't set".into()))?;
     let files = files(&Path::new(&manifest).join(literal.value())).map_err(error)?;
@@ -118,20 +120,9 @@ fn step(name: &str, function: &ItemFn, module: &Ident) -> syn::Result<(TokenStre
         (1, Some(FnArg::Typed(parameter))) => Some(&*parameter.ty),
         _ => None,
     };
-    let handle = match parameter {
-        Some(Type::Reference(reference)) => match &*reference.elem {
-            Type::Path(path) => path
-                .path
-                .segments
-                .last()
-                .map(|segment| (segment.ident.to_string(), reference.mutability.is_some())),
-            _ => None,
-        },
-        _ => None,
-    };
-    let transaction = match handle.as_ref().map(|(name, mutable)| (name.as_str(), *mutable)) {
-        Some(("AnyTransaction", true)) => true,
-        Some(("AnyConnection", false)) => false,
+    let transaction = match parameter {
+        Some(ty) if is_mut_reference_to(ty, "AnyTransaction") => true,
+        Some(ty) if is_reference_to(ty, "AnyConnection") => false,
         _ => {
             return Err(syn::Error::new(
                 Span::call_site(),

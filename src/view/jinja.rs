@@ -8,36 +8,12 @@ use std::sync::{Arc, PoisonError, RwLock, Weak};
 use minijinja::value::{Kwargs, Rest, ValueKind, merge_maps};
 use minijinja::{AutoEscape, Environment, ErrorKind, Output, State, UndefinedBehavior, Value};
 
-use super::{Engine, Html, Template, TemplateError, ViewFinder};
+use super::{Engine, Format, Html, Template, TemplateError, ViewFinder};
 use crate::context::Context;
 use crate::error::Result;
 use crate::html::escape_into;
 
-const HELPERS: &[&str] = &[
-    "attributes",
-    "vite",
-    "vite_react_refresh",
-    "url",
-    "route",
-    "vendor_asset",
-    "csrf_token",
-    "csrf_field",
-    "session",
-    "old",
-];
-
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
-
-/// The application's and its packages' configuration of the engine, from
-/// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
-#[derive(Clone, Default)]
-pub struct Configures(pub(crate) Arc<[Configure]>);
-
-impl fmt::Debug for Configures {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} configure callbacks", self.0.len())
-    }
-}
 
 /// Renders views in Jinja's syntax with `MiniJinja`. It is Laravel Omega's
 /// default engine, for `.html` files.
@@ -56,7 +32,7 @@ pub struct MiniJinja {
     environments: RwLock<Vec<Cached>>,
 }
 
-type Cached = (Weak<ViewFinder>, String, bool, Arc<Prepared>);
+type Cached = (Weak<ViewFinder>, String, Format, Arc<Prepared>);
 
 struct Prepared {
     environment: Environment<'static>,
@@ -89,10 +65,8 @@ impl MiniJinja {
         let find = |environments: &[Cached]| {
             environments
                 .iter()
-                .find(|(app, kind, plain_text, _)| {
-                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder))
-                        && kind == extension
-                        && *plain_text == template.is_plain_text()
+                .find(|(app, kind, format, _)| {
+                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder)) && kind == extension && *format == template.format()
                 })
                 .map(|(_, _, _, prepared)| Arc::clone(prepared))
         };
@@ -114,7 +88,7 @@ impl MiniJinja {
         environments.push((
             Arc::downgrade(finder),
             extension.to_owned(),
-            template.is_plain_text(),
+            template.format(),
             Arc::clone(&prepared),
         ));
         drop(environments);
@@ -141,6 +115,11 @@ impl MiniJinja {
         environment.set_formatter(format);
 
         environment.set_undefined_behavior(UndefinedBehavior::SemiStrict);
+
+        environment.add_global("app_name", template.config().app.name.clone());
+        environment.add_global("app_url", template.config().app.url.clone());
+        environment.add_global("mail_logo", Value::from(template.config().mail.logo.clone()));
+        environment.add_global("mail_text", template.format() == Format::TextVersion);
 
         environment.add_filter("date", dates::date);
         environment.add_filter("for_humans", dates::for_humans);
@@ -208,7 +187,7 @@ impl MiniJinja {
                 )
         });
 
-        for configure in template.minijinja.0.iter() {
+        for configure in template.minijinja {
             configure(&mut environment);
         }
 
@@ -239,7 +218,7 @@ impl Engine for MiniJinja {
             Value::from(markup),
         ]);
 
-        let failed = |error: minijinja::Error| template_error(error, template);
+        let failed = |error: minijinja::Error| template_error(error, template, &prepared.environment);
         let compiled = prepared.environment.get_template(template.name()).map_err(failed)?;
         let markup = match template.block() {
             #[expect(
@@ -377,8 +356,8 @@ fn escape_filter(value: &Value) -> Result<Value, minijinja::Error> {
     Ok(Value::from_safe_string(escaped))
 }
 
-fn template_error(error: minijinja::Error, template: &Template<'_>) -> crate::Error {
-    let message = match hidden_helpers(&error, template).as_slice() {
+fn template_error(error: minijinja::Error, template: &Template<'_>, environment: &Environment<'_>) -> crate::Error {
+    let message = match hidden_helpers(&error, template, environment).as_slice() {
         [] => match error.detail() {
             Some(detail) => format!("{}: {detail}", error.kind()),
             None => error.kind().to_string(),
@@ -419,7 +398,11 @@ fn template_error(error: minijinja::Error, template: &Template<'_>) -> crate::Er
     located.into()
 }
 
-fn hidden_helpers(error: &minijinja::Error, template: &Template<'_>) -> Vec<&'static str> {
+fn hidden_helpers<'e>(
+    error: &minijinja::Error,
+    template: &Template<'_>,
+    environment: &'e Environment<'_>,
+) -> Vec<&'e str> {
     let not_callable = error.kind() == ErrorKind::InvalidOperation
         && error.detail().is_some_and(|detail| detail.ends_with("is not callable"));
     if !not_callable {
@@ -427,16 +410,19 @@ fn hidden_helpers(error: &minijinja::Error, template: &Template<'_>) -> Vec<&'st
     }
 
     let layers = template.data_layers();
-    HELPERS
-        .iter()
-        .copied()
+    let mut hidden: Vec<&str> = environment
+        .globals()
+        .filter(|(_, value)| value.kind() == ValueKind::Plain)
+        .map(|(name, _)| name)
         .filter(|name| {
-            [&**layers.shared, layers.request, layers.view]
+            [layers.shared, layers.request, layers.view]
                 .iter()
                 .any(|layer| layer.contains_key(*name))
                 || layers.markup.iter().any(|(markup, _)| markup == name)
         })
-        .collect()
+        .collect();
+    hidden.sort_unstable();
+    hidden
 }
 
 fn helper_error(error: &crate::Error) -> minijinja::Error {

@@ -14,10 +14,10 @@ const RESERVED: &AsciiSet = &CONTROLS
     .add(b'|')
     .add(b'}');
 
-pub(super) fn expand(url: &str, parameters: &[(String, String)]) -> Result<String, String> {
-    if parameters.is_empty() {
+pub(super) fn expand(url: &str, parameters: Option<&[(String, String)]>) -> Result<String, String> {
+    let Some(parameters) = parameters else {
         return Ok(url.to_owned());
-    }
+    };
 
     let mut expanded = String::with_capacity(url.len());
     let mut rest = url;
@@ -71,7 +71,7 @@ mod tests {
     fn values_are_encoded_as_one_path_segment() {
         let url = expand(
             "https://example.com/users/{login}/posts",
-            &parameters(&[("login", "../admin?x=1 #y")]),
+            Some(parameters(&[("login", "../admin?x=1 #y")]).as_slice()),
         );
 
         assert_eq!(
@@ -84,7 +84,7 @@ mod tests {
     fn reserved_placeholders_keep_url_characters() {
         let url = expand(
             "{+endpoint}/{page}",
-            &parameters(&[("endpoint", "https://laravel.com/docs"), ("page", "13.x")]),
+            Some(parameters(&[("endpoint", "https://laravel.com/docs"), ("page", "13.x")]).as_slice()),
         );
 
         assert_eq!(url.unwrap(), "https://laravel.com/docs/13.x");
@@ -92,23 +92,23 @@ mod tests {
 
     #[test]
     fn later_values_win_and_unknown_or_dot_values_fail() {
-        let later = expand("/{a}", &parameters(&[("a", "1"), ("a", "2")]));
+        let later = expand("/{a}", Some(parameters(&[("a", "1"), ("a", "2")]).as_slice()));
         assert_eq!(later.unwrap(), "/2");
 
-        let missing = expand("/{a}/{b}", &parameters(&[("a", "1")])).unwrap_err();
+        let missing = expand("/{a}/{b}", Some(parameters(&[("a", "1")]).as_slice())).unwrap_err();
         assert!(missing.contains("`{b}` placeholder without a value"), "{missing}");
 
         for value in [".", "..", ""] {
-            let error = expand("/users/{login}", &parameters(&[("login", value)])).unwrap_err();
+            let error = expand("/users/{login}", Some(parameters(&[("login", value)]).as_slice())).unwrap_err();
             assert!(error.contains("`login` can't be"), "{error}");
         }
     }
 
     #[test]
     fn urls_are_left_alone_without_parameters() {
-        assert_eq!(expand("/search/{literal}", &[]).unwrap(), "/search/{literal}");
+        assert_eq!(expand("/search/{literal}", None).unwrap(), "/search/{literal}");
         assert_eq!(
-            expand("/unclosed/{a", &parameters(&[("a", "1")])).unwrap(),
+            expand("/unclosed/{a", Some(parameters(&[("a", "1")]).as_slice())).unwrap(),
             "/unclosed/{a"
         );
     }

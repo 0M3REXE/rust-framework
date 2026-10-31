@@ -1,7 +1,7 @@
 //! Validation of absolute signed URLs.
 
-use super::{Middleware, Next};
 use crate::error::{Error, Result};
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Rejects requests whose URL isn't [signed](crate::url::signed_route), or whose

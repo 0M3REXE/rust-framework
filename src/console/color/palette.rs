@@ -2,7 +2,7 @@
 //! Source: <https://raw.githubusercontent.com/tailwindlabs/tailwindcss/v4.3.3/packages/tailwindcss/theme.css>
 //! OKLCH values are converted to 8-bit sRGB with out-of-gamut channels clipped.
 
-pub(super) fn rgb(name: &str) -> Option<[u8; 3]> {
+pub(crate) fn rgb(name: &str) -> Option<[u8; 3]> {
     let (family, shade) = name.rsplit_once('-')?;
     let shade = match shade {
         "50" => 0,

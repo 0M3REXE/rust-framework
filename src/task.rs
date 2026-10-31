@@ -7,15 +7,13 @@
 
 pub(crate) mod ticks;
 
-use std::panic::AssertUnwindSafe;
-
-use futures_util::FutureExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 use crate::Result;
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::foundation::Background;
 
 pub use self::ticks::{Tick, Ticks};
@@ -112,18 +110,30 @@ where
 #[track_caller]
 pub fn background(future: impl Future<Output = Result<()>> + Send + 'static) -> Result<()> {
     let context = Context::expect("laravel::task::background()");
-    let runtime = Handle::try_current()
-        .map_err(|error| crate::Error::msg(500, format!("background tasks require a Tokio runtime: {error}")))?;
-    let work = context.background().ok_or_else(|| {
-        crate::Error::msg(
-            503,
-            "background tasks can't start while the application is shutting down",
-        )
-    })?;
+    let (runtime, work) = admit(&context, Context::background, "background tasks")?;
 
     run_background(context, &runtime, work, future);
 
     Ok(())
+}
+
+/// Find the runtime and admit background work with `admission`: `Context::background` for work
+/// that starts now, or `Context::committed_work` for work held until its transaction commits.
+pub(crate) fn admit(
+    context: &Context,
+    admission: fn(&Context) -> Option<Background>,
+    work: &str,
+) -> Result<(Handle, Background)> {
+    let runtime = Handle::try_current()
+        .map_err(|error| crate::abort_with(500, format!("{work} can't run without a Tokio runtime: {error}")))?;
+    let admitted = admission(context).ok_or_else(|| {
+        crate::abort_with(
+            503,
+            format!("{work} can't start while the application is shutting down"),
+        )
+    })?;
+
+    Ok((runtime, admitted))
 }
 
 pub(crate) fn run_background(
@@ -145,9 +155,8 @@ pub(crate) fn run_background(
                 let result = tokio::select! {
                     biased;
                     () = cut_off => return,
-                    result = AssertUnwindSafe(future).catch_unwind() => result,
+                    result = panic::catch(future) => result,
                 };
-                let result = result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)));
 
                 if let Err(error) = result {
                     context.report(error);

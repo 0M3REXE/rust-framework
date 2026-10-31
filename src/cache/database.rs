@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::store::{LockStore, Store, add_to_integer};
+use super::store::{Store, add_to_integer};
 use crate::config::cache::DatabaseStore as DatabaseStoreConfig;
 use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 pub(super) struct DatabaseStore {
     database: Arc<DatabaseManager>,
@@ -27,7 +27,7 @@ impl DatabaseStore {
     pub(super) fn new(database: Arc<DatabaseManager>, config: &DatabaseStoreConfig) -> Result<Arc<Self>> {
         for table in [&config.table, &config.lock_table] {
             if !crate::db::template::is_identifier_path(table) {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!(
                         "the cache table `{table}` must be letters, digits and underscores, optionally schema-qualified"
@@ -49,34 +49,31 @@ impl DatabaseStore {
     }
 
     fn connection(&self) -> Result<AnyConnection> {
-        self.connection
-            .as_ref()
-            .map_or_else(
-                || self.database.default_connection(),
-                |name| self.database.connection(name),
-            )
-            .map(AnyConnection::detached)
+        self.connection.as_ref().map_or_else(
+            || self.database.default_connection(),
+            |name| self.database.connection(name),
+        )
     }
 
+    /// Locks stay outside any open transaction, so other connections see a lock while it's held. On
+    /// SQLite, which allows one writer, a lock outside would wait for a transaction that has written, so
+    /// it joins the transaction there. Other processes can't write until the transaction ends anyway.
     fn lock_connection(&self) -> Result<AnyConnection> {
-        self.lock_connection.as_ref().map_or_else(
-            || self.connection(),
-            |name| self.database.connection(name).map(AnyConnection::detached),
-        )
+        let connection = self
+            .lock_connection
+            .as_ref()
+            .map_or_else(|| self.connection(), |name| self.database.connection(name))?;
+        Ok(match connection.driver() {
+            Driver::Sqlite => connection,
+            _ => connection.outside_transaction(),
+        })
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {
         crate::db::template::prepare(
             connection,
             template,
-            &[
-                ("table", &self.table),
-                ("locks", &self.lock_table),
-                ("key", "key"),
-                ("value", "value"),
-                ("owner", "owner"),
-                ("expiration", "expiration"),
-            ],
+            &[("table", &self.table), ("locks", &self.lock_table)],
         )
     }
 
@@ -112,7 +109,7 @@ impl DatabaseStore {
 
     async fn prune_once_per_interval(&self, interval: Duration) -> Result<()> {
         let name = format!("laravel:cache:prune:{}", self.table);
-        if !LockStore::acquire_lock(self, &name, &super::lock::owner_token(), interval).await? {
+        if !self.acquire_lock(&name, &super::lock::owner_token(), interval).await? {
             return Ok(());
         }
 
@@ -198,10 +195,16 @@ impl Store for DatabaseStore {
 
     async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let connection = self.connection()?;
+        // A locking read sees the latest committed value inside a transaction, where a snapshot read
+        // would keep returning the value the update below no longer matches...
+        let select = match connection.driver() {
+            Driver::Sqlite => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?",
+            _ => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ? FOR UPDATE",
+        };
 
         loop {
             let row = self
-                .query(&connection, "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?")
+                .query(&connection, select)
                 .bind(key)
                 .use_write_connection()
                 .select_one()
@@ -260,6 +263,28 @@ impl Store for DatabaseStore {
         self.query(&connection, "DELETE FROM {table}").delete().await?;
 
         Ok(())
+    }
+
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        let Some(current) = current else {
+            return self.add(key, new, ttl).await;
+        };
+
+        let connection = self.connection()?;
+        let swapped = self
+            .query(
+                &connection,
+                "UPDATE {table} SET {value} = ?, {expiration} = ? WHERE {key} = ? AND {value} = ? AND {expiration} > ?",
+            )
+            .bind(new)
+            .bind(expiration(ttl))
+            .bind(key)
+            .bind(current)
+            .bind(now())
+            .update()
+            .await?;
+
+        Ok(swapped > 0)
     }
 
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
@@ -345,12 +370,6 @@ impl Store for DatabaseStore {
         self.prune_expired().await
     }
 
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for DatabaseStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         self.prune_when_due();
         let connection = self.lock_connection()?;

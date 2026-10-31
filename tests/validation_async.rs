@@ -6,9 +6,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{
-    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
-};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -50,6 +48,7 @@ impl ValidationRule for Available {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct User {
     tenant: String,
     #[serde(alias = "handle")]
@@ -58,25 +57,14 @@ struct User {
     age: u32,
 }
 
-impl ValidatesRequest for User {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Batch {
     #[validate]
     owner: User,
     #[serde(alias = "people")]
     #[validate]
     users: Vec<User>,
-}
-
-impl ValidatesRequest for Batch {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app(unavailable: bool) -> (Application, Calls) {
@@ -247,6 +235,7 @@ async fn operational_failure_aborts_validation_and_keeps_the_service_error() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct BailUser {
     tenant: String,
     #[validate(required, max_length = 5, Available, bail, messages(max_length = "Too long."))]
@@ -255,12 +244,6 @@ struct BailUser {
     optional: Option<String>,
     #[validate(Available)]
     other: String,
-}
-
-impl ValidatesRequest for BailUser {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -287,6 +270,7 @@ async fn bail_applies_before_its_position_and_only_stops_its_own_field() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct BailLists {
     tenant: String,
@@ -295,12 +279,6 @@ struct BailLists {
     users: Vec<User>,
     #[validate(each(max_length = 5, Available, bail))]
     names: Vec<String>,
-}
-
-impl ValidatesRequest for BailLists {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]

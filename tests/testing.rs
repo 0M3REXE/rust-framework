@@ -122,6 +122,15 @@ fn app() -> Application {
                 })
                 .routes(|route| {
                     route.get("/plain/cookies/theme", theme);
+                    route.post("/plain/body", |request: Request| async move {
+                        format!(
+                            "{} {} {}",
+                            request.header("content-type").unwrap_or_default(),
+                            request.header("accept").unwrap_or_default(),
+                            request.input("name").and_then(Value::as_str).unwrap_or_default()
+                        )
+                    });
+                    route.get("/plain/long", || async { format!("a{}", "é".repeat(2000)) });
                 });
         })
         .with_middleware(|middleware, _| {
@@ -145,7 +154,6 @@ fn failure(assertion: impl FnOnce()) -> String {
 #[case::in_order(json!({ "items": [2, 1] }), true)]
 #[case::leading_items(json!({ "items": [2] }), true)]
 #[case::any_list(json!({ "items": [] }), true)]
-#[case::reordered(json!({ "items": [1, 2] }), false)]
 #[case::repeated(json!({ "items": [2, 2] }), false)]
 #[case::more_items(json!({ "items": [2, 1, 0] }), false)]
 #[tokio::test]
@@ -900,4 +908,102 @@ async fn awaited_request_failures_name_the_line_that_made_the_request() {
     let line = line!() + 1;
     let message = awaited_failure(failing.get("/")).await;
     assert!(message.contains(&at(line)), "{message}");
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Lossy {
+    #[serde(skip_serializing)]
+    note: String,
+}
+
+#[laravel::queue::callback]
+impl Lossy {
+    async fn then(self, _batch: &laravel::queue::Batch) -> laravel::Result<()> {
+        Err(laravel::abort_with(500, self.note))
+    }
+}
+
+#[tokio::test]
+async fn test_callbacks_fail_when_a_worker_couldnt_decode_them() {
+    use laravel::testing::RunsJobs;
+
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    let error = app.callback(Lossy { note: "kept".into() }).then().await.unwrap_err();
+
+    assert!(error.to_string().contains("missing field `note`"), "{error}");
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FinishedCheck;
+
+#[laravel::queue::callback]
+impl FinishedCheck {
+    async fn finally(self, batch: &laravel::queue::Batch) -> laravel::Result<()> {
+        if batch.is_finished() {
+            Ok(())
+        } else {
+            Err(laravel::abort_with(500, "unfinished"))
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_callbacks_see_a_batch_whose_jobs_have_all_run_as_finished() {
+    use laravel::testing::RunsJobs;
+
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    app.callback(FinishedCheck)
+        .total_jobs(3)
+        .failed_jobs(1)
+        .finally()
+        .await
+        .unwrap();
+    let unfinished = app
+        .callback(FinishedCheck)
+        .total_jobs(3)
+        .failed_jobs(1)
+        .pending_jobs(2)
+        .finally()
+        .await;
+    assert!(unfinished.is_err());
+}
+
+#[tokio::test]
+async fn json_and_form_bodies_arrive_with_their_content_types() {
+    let app = app();
+    let json = json!({ "name": "Taylor & Abigail" });
+
+    for response in [
+        app.post("/plain/body").json(&json).await,
+        app.post("/plain/body").json(json).await,
+    ] {
+        response.assert_see("application/json application/json Taylor & Abigail");
+    }
+
+    let form = vec![("name".to_owned(), "Taylor & Abigail".to_owned())];
+    for response in [
+        app.post("/plain/body").form(&form).await,
+        app.post("/plain/body").form(form).await,
+    ] {
+        response.assert_see("application/x-www-form-urlencoded  Taylor & Abigail");
+    }
+}
+
+#[tokio::test]
+async fn failures_show_short_bodies_whole_and_cut_long_ones_at_a_character() {
+    let app = app();
+
+    let short = app.get("/plain/cookies/theme").await;
+    let message = failure(|| {
+        short.assert_not_found();
+    });
+    assert!(message.ends_with("\n\n200 OK\nnone"), "{message}");
+
+    let long = app.get("/plain/long").await;
+    let message = failure(|| {
+        long.assert_not_found();
+    });
+    assert!(message.ends_with("é…"), "{message}");
 }

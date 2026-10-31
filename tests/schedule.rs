@@ -14,14 +14,7 @@ use laravel::schedule::events::{
 use laravel::testing::MakesConsoleRequests;
 use laravel::time::Timestamp;
 
-#[derive(Default)]
-struct Records(Mutex<Vec<String>>);
-
-impl Records {
-    fn add(&self, value: impl Into<String>) {
-        self.0.lock().unwrap().push(value.into());
-    }
-}
+use crate::queue::Records;
 
 fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -36,7 +29,7 @@ fn at(app: &Application, time: &str) {
 }
 
 async fn records(app: &Application) -> Vec<String> {
-    app.resolve::<Records>().await.0.lock().unwrap().clone()
+    app.resolve::<Records>().await.all()
 }
 
 fn coordinated(store: laravel::cache::MemoryStore) -> ApplicationBuilder {
@@ -96,7 +89,7 @@ async fn overlap_locks_cover_completion_hooks_across_minutes_and_release_after_p
             let release = Arc::clone(&release);
             move |schedule, _| {
                 schedule
-                    .call(|records: Inject<Records>| async move { records.add("body") })
+                    .call(|records: Inject<Records>| async move { records.push("body") })
                     .name("sync")
                     .without_overlapping()
                     .after(move |_: Event<TaskResult>| {
@@ -114,15 +107,15 @@ async fn overlap_locks_cover_completion_hooks_across_minutes_and_release_after_p
     let contender = coordinated(store)
         .with_schedule(|schedule, _| {
             schedule
-                .call(|records: Inject<Records>| async move { records.add("body") })
+                .call(|records: Inject<Records>| async move { records.push("body") })
                 .name("sync")
                 .without_overlapping()
-                .before(|records: Inject<Records>| async move { records.add("before") })
-                .after(|_: Event<TaskResult>, records: Inject<Records>| async move { records.add("after") });
+                .before(|records: Inject<Records>| async move { records.push("before") })
+                .after(|_: Event<TaskResult>, records: Inject<Records>| async move { records.push("after") });
         })
         .with_events(|events, _| {
             events.listen(|_: Event<ScheduledTaskSkipped>, records: Inject<Records>| async move {
-                records.add("skip");
+                records.push("skip");
             });
         })
         .create();
@@ -177,7 +170,7 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
             coordinated(store.clone())
                 .with_schedule(move |schedule, _| {
                     schedule
-                        .call(|records: Inject<Records>| async move { records.add("body") })
+                        .call(|records: Inject<Records>| async move { records.push("body") })
                         .name("sync")
                         .without_overlapping()
                         .on_one_runner()
@@ -213,7 +206,7 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
     let cleared = apps[1].command("schedule:clear-cache").await;
     cleared.assert_successful();
     assert_eq!(cleared.output(), "");
-    assert_eq!(cleared.error_output(), "Overlap lock cleared `sync`.\n");
+    assert_eq!(cleared.error_output(), "Overlap lock cleared for `sync`.\n");
     let second = tokio::spawn({
         let app = apps[1].clone();
         async move { app.command("schedule:run").await }
@@ -243,7 +236,7 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
         .command("schedule:clear-cache")
         .await
         .assert_successful()
-        .assert_error_output_contains("No scheduled overlap locks");
+        .assert_error_output_contains("No overlap locks found.");
     apps[1].command("schedule:run").await.assert_successful();
     assert_eq!(
         records(&apps[1]).await,
@@ -287,7 +280,7 @@ async fn overlap_leases_expire_at_the_default_or_explicit_duration() {
             .create();
         let contender = coordinated(store)
             .with_schedule(move |schedule, _| {
-                let task = schedule.call(|records: Inject<Records>| async move { records.add("body") });
+                let task = schedule.call(|records: Inject<Records>| async move { records.push("body") });
                 task.name("sync").without_overlapping();
                 if let Some(duration) = duration {
                     task.without_overlapping_for(duration);
@@ -326,8 +319,8 @@ async fn one_server_elects_one_invocation_per_minute_and_keeps_claims_after_fail
         .with_schedule(|schedule, _| {
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("first");
-                    Err(laravel::Error::msg(500, "task failed"))
+                    records.push("first");
+                    Err(laravel::abort_with(500, "task failed"))
                 })
                 .name("report")
                 .on_one_runner();
@@ -336,13 +329,13 @@ async fn one_server_elects_one_invocation_per_minute_and_keeps_claims_after_fail
     let second = coordinated(store)
         .with_schedule(|schedule, _| {
             schedule
-                .call(|records: Inject<Records>| async move { records.add("second") })
+                .call(|records: Inject<Records>| async move { records.push("second") })
                 .on_one_runner()
                 .name("report");
         })
         .with_events(|events, _| {
             events.listen(|_: Event<ScheduledTaskSkipped>, records: Inject<Records>| async move {
-                records.add("skipped");
+                records.push("skipped");
             });
         })
         .create();
@@ -373,7 +366,7 @@ async fn one_server_concurrent_invocations_keep_all_repeats_on_the_winner() {
             coordinated(store.clone())
                 .with_schedule(|schedule, _| {
                     schedule
-                        .call(|records: Inject<Records>| async move { records.add("tick") })
+                        .call(|records: Inject<Records>| async move { records.push("tick") })
                         .name("heartbeat")
                         .every_second()
                         .on_one_runner();
@@ -413,7 +406,7 @@ async fn one_server_filters_do_not_claim_a_minute_and_cache_failures_fail_closed
     let winner = coordinated(store)
         .with_schedule(|schedule, _| {
             schedule
-                .call(|records: Inject<Records>| async move { records.add("winner") })
+                .call(|records: Inject<Records>| async move { records.push("winner") })
                 .name("report")
                 .on_one_runner();
         })
@@ -428,14 +421,14 @@ async fn one_server_filters_do_not_claim_a_minute_and_cache_failures_fail_closed
         .with_schedule(|schedule, _| {
             schedule.use_cache("missing");
             schedule
-                .call(|records: Inject<Records>| async move { records.add("must-not-run") })
+                .call(|records: Inject<Records>| async move { records.push("must-not-run") })
                 .name("report")
                 .on_one_runner();
-            schedule.call(|records: Inject<Records>| async move { records.add("unprotected") });
+            schedule.call(|records: Inject<Records>| async move { records.push("unprotected") });
         })
         .with_events(|events, _| {
             events.listen(|_: Event<ScheduledTaskFailed>, records: Inject<Records>| async move {
-                records.add("failed");
+                records.push("failed");
             });
         })
         .create();
@@ -462,6 +455,57 @@ fn one_server_callbacks_require_nonempty_explicit_names() {
         assert!(matches!(error, StartupError::Schedule(_)));
         assert!(error.to_string().contains("nonempty explicit name"));
     }
+}
+
+#[test]
+fn callbacks_that_inject_an_unregistered_service_fail_startup() {
+    struct Reports;
+    let schedules: [fn(&mut laravel::schedule::Schedule); 4] = [
+        |schedule| {
+            schedule.call(|_: Inject<Reports>| async {}).name("nightly");
+        },
+        |schedule| {
+            schedule
+                .call(|| async {})
+                .before(|_: Inject<Reports>| async {})
+                .name("nightly");
+        },
+        |schedule| {
+            schedule
+                .call(|| async {})
+                .when(|_: Inject<Reports>| async { true })
+                .name("nightly");
+        },
+        |schedule| {
+            schedule
+                .call(|| async {})
+                .skip(|_: Inject<Reports>| async { false })
+                .name("nightly");
+        },
+    ];
+    for define in schedules {
+        let error = configure()
+            .with_schedule(move |schedule, _| define(schedule))
+            .try_create()
+            .unwrap_err();
+        assert!(matches!(error, StartupError::Schedule(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("::Reports` service, which the scheduled task `nightly` needs"),
+            "{error}"
+        );
+    }
+
+    configure()
+        .with_schedule(|schedule, _| {
+            schedule.call(|_: Inject<Reports>| async {}).name("nightly");
+        })
+        .with_services(|app| {
+            app.instance(Reports);
+        })
+        .try_create()
+        .expect("a registered service satisfies the task");
 }
 
 #[cfg(feature = "database-sqlite")]
@@ -502,12 +546,12 @@ async fn one_server_uses_shared_database_locks_and_distinguishes_process_definit
                         }
                         task.on_one_runner()
                             .after(move |_: Event<TaskResult>, records: Inject<Records>| async move {
-                                records.add(label);
+                                records.push(label);
                             });
                     }
                     schedule.shell("echo done").on_one_runner().after(
                         |_: Event<TaskResult>, records: Inject<Records>| async move {
-                            records.add("shell");
+                            records.push("shell");
                         },
                     );
                 })
@@ -572,7 +616,7 @@ async fn overlap_backend_failures_fail_closed_and_release_errors_fail_the_invoca
             schedule.use_cache("locks");
             schedule
                 .call(|db: Inject<DatabaseManager>, records: Inject<Records>| async move {
-                    records.add("body");
+                    records.push("body");
                     db.connection("locks")?
                         .query("DROP TABLE cache_locks")
                         .statement()
@@ -586,7 +630,7 @@ async fn overlap_backend_failures_fail_closed_and_release_errors_fail_the_invoca
             events.listen(
                 |event: Event<ScheduledTaskFailed>, records: Inject<Records>| async move {
                     assert!(event.result.error.is_some());
-                    records.add("failed");
+                    records.push("failed");
                 },
             );
         })
@@ -618,7 +662,7 @@ impl ServiceProvider for Package {
         assert_eq!(app.config().app.name, "Configured");
         app.schedule()
             .call(|records: Inject<Records>| async move {
-                records.add(format!("package:{}", laravel::config().app.name));
+                records.push(format!("package:{}", laravel::config().app.name));
             })
             .name("package")
             .sequential();
@@ -639,7 +683,7 @@ async fn provider_and_application_tasks_use_final_config_and_execute_in_registra
             schedule
                 .call(|records: Inject<Records>| async move {
                     tokio::task::yield_now().await;
-                    records.add("application");
+                    records.push("application");
                 })
                 .name("application");
         })
@@ -681,7 +725,7 @@ async fn restricted_day_fields_use_union_even_with_wildcard_steps() {
         .with_schedule(|schedule, _| {
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("union");
+                    records.push("union");
                 })
                 .name("union")
                 .cron("0 12 */2 * MON");
@@ -727,7 +771,7 @@ async fn tasks_have_fresh_contexts_and_once_memos() {
                         let value = number().await;
                         assert_eq!(value, number().await);
                         laravel::context::add("task-only", "first");
-                        records.add(value.to_string());
+                        records.push(value.to_string());
                         barrier.wait().await;
                     },
                 )
@@ -739,7 +783,7 @@ async fn tasks_have_fresh_contexts_and_once_memos() {
                         assert!(!laravel::context::has("task-only"));
                         let task = laravel::context::get::<String>("scheduled_task");
                         assert_eq!(task.as_deref(), Some("second"));
-                        records.add(number().await.to_string());
+                        records.push(number().await.to_string());
                     },
                 )
                 .name("second");
@@ -769,14 +813,14 @@ async fn due_selection_and_time_windows_keep_the_starting_minute_after_a_task_cr
                 .sequential();
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("snapshot");
+                    records.push("snapshot");
                 })
                 .name("snapshot")
                 .daily_at("09:00")
                 .between("09:00", "09:00");
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("not-due-at-start");
+                    records.push("not-due-at-start");
                 })
                 .name("later")
                 .daily_at("09:01");
@@ -794,7 +838,7 @@ async fn filters_use_utc_inclusive_overnight_windows_and_injected_services() {
         .with_schedule(|schedule, _| {
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("night");
+                    records.push("night");
                 })
                 .name("night")
                 .between("23:00", "04:00")
@@ -802,23 +846,23 @@ async fn filters_use_utc_inclusive_overnight_windows_and_injected_services() {
                 .skip(|| async { false });
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("day");
+                    records.push("day");
                 })
                 .name("day")
                 .unless_between("23:00", "04:00");
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("excluded");
+                    records.push("excluded");
                 })
                 .environments(["staging"]);
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("false");
+                    records.push("false");
                 })
                 .when(|| async { false });
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("skip");
+                    records.push("skip");
                 })
                 .skip(|| async { true });
         })
@@ -852,40 +896,40 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 .sequential()
                 .after(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert!(!result.succeeded());
-                    records.add("after-panic");
+                    records.push("after-panic");
                 })
                 .on_failure(|_: Event<TaskResult>, records: Inject<Records>| async move {
-                    records.add("failed-panic");
+                    records.push("failed-panic");
                 });
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("must-not-run");
+                    records.push("must-not-run");
                 })
                 .name("before-error")
                 .without_overlapping()
                 .sequential()
-                .before(|| async { Err(laravel::Error::msg(500, "before failed")) })
+                .before(|| async { Err(laravel::abort_with(500, "before failed")) })
                 .after(|_: Event<TaskResult>, records: Inject<Records>| async move {
-                    records.add("after-before");
+                    records.push("after-before");
                 });
             schedule
                 .call(|| async {})
                 .name("hook-error")
                 .without_overlapping()
                 .sequential()
-                .after(|_: Event<TaskResult>| async { Err(laravel::Error::msg(500, "after failed")) })
+                .after(|_: Event<TaskResult>| async { Err(laravel::abort_with(500, "after failed")) })
                 .on_success(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert!(result.succeeded());
-                    records.add("success-after-hook-error");
+                    records.push("success-after-hook-error");
                 });
             schedule
                 .call(|| async {})
                 .name("filter-error")
                 .sequential()
-                .when(|| async { Err(laravel::Error::msg(500, "filter failed")) });
+                .when(|| async { Err(laravel::abort_with(500, "filter failed")) });
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("last");
+                    records.push("last");
                 })
                 .name("last");
         })
@@ -922,7 +966,7 @@ async fn lifecycle_events_observe_execution_and_listener_failures_do_not_prevent
         .with_schedule(|schedule, _| {
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("body");
+                    records.push("body");
                 })
                 .name("success")
                 .sequential();
@@ -932,32 +976,32 @@ async fn lifecycle_events_observe_execution_and_listener_failures_do_not_prevent
                 .sequential()
                 .when(|| async { false });
             schedule
-                .call(|| async { Err(laravel::Error::msg(500, "failed")) })
+                .call(|| async { Err(laravel::abort_with(500, "failed")) })
                 .name("failure");
         })
         .with_events(|events, _| {
             events.listen(
                 |event: Event<ScheduledTaskStarting>, records: Inject<Records>| async move {
-                    records.add(format!("start:{}", event.task.name));
+                    records.push(format!("start:{}", event.task.name));
                     if event.task.name == "success" {
-                        return Err(laravel::Error::msg(500, "observer failed"));
+                        return Err(laravel::abort_with(500, "observer failed"));
                     }
                     Ok(())
                 },
             );
             events.listen(
                 |event: Event<ScheduledTaskFinished>, records: Inject<Records>| async move {
-                    records.add(format!("finish:{}", event.result.task.name));
+                    records.push(format!("finish:{}", event.result.task.name));
                 },
             );
             events.listen(
                 |event: Event<ScheduledTaskSkipped>, records: Inject<Records>| async move {
-                    records.add(format!("skip:{}", event.task.name));
+                    records.push(format!("skip:{}", event.task.name));
                 },
             );
             events.listen(
                 |event: Event<ScheduledTaskFailed>, records: Inject<Records>| async move {
-                    records.add(format!("fail:{}", event.result.task.name));
+                    records.push(format!("fail:{}", event.result.task.name));
                 },
             );
         })
@@ -1055,11 +1099,11 @@ async fn external_processes_use_base_path_merge_output_and_report_nonzero_exit_c
                 .append_output_to("out.txt")
                 .on_failure(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert_eq!(result.exit_code, Some(7));
-                    records.add("exit-7");
+                    records.push("exit-7");
                 });
             schedule.exec("omega-missing-program").name("missing");
             schedule.call(|records: Inject<Records>| async move {
-                records.add("last");
+                records.push("last");
             });
         })
         .create();
@@ -1086,13 +1130,13 @@ async fn definitions_and_listings_stay_in_utc_across_local_dst_transitions() {
         .with_schedule(|schedule, _| {
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("fall");
+                    records.push("fall");
                 })
                 .name("fall")
                 .daily_at("01:30");
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("spring");
+                    records.push("spring");
                 })
                 .name("spring")
                 .daily_at("02:30");
@@ -1187,7 +1231,7 @@ async fn json_listing_matches_classic_fixtures_without_evaluating_tasks_or_filte
         let seconds = fixture["repeat_seconds"].as_u64();
         let app = configure()
             .with_schedule(move |schedule, _| {
-                let task = schedule.call(|| async { Err(laravel::Error::msg(500, "must not execute")) });
+                let task = schedule.call(|| async { Err(laravel::abort_with(500, "must not execute")) });
                 match seconds {
                     Some(1) => task.every_second(),
                     Some(2) => task.every_two_seconds(),
@@ -1202,7 +1246,7 @@ async fn json_listing_matches_classic_fixtures_without_evaluating_tasks_or_filte
                 .name("probe")
                 .cron(expression)
                 .environments(["production", "staging"])
-                .when(|| async { Err(laravel::Error::msg(500, "must not evaluate")) });
+                .when(|| async { Err(laravel::abort_with(500, "must not evaluate")) });
             })
             .create();
         at(&app, fixture["now"].as_str().unwrap());
@@ -1308,7 +1352,7 @@ async fn sub_minute_tasks_start_immediately_repeat_in_order_and_reset_each_invoc
         .with_schedule(move |schedule, _| {
             for (name, seconds) in [("five", 5), ("ten", 10)] {
                 let task = schedule.call(move |records: Inject<Records>| async move {
-                    records.add(format!("{name}:{}", started.elapsed().as_secs()));
+                    records.push(format!("{name}:{}", started.elapsed().as_secs()));
                 });
                 if seconds == 5 {
                     task.every_five_seconds();
@@ -1318,7 +1362,7 @@ async fn sub_minute_tasks_start_immediately_repeat_in_order_and_reset_each_invoc
                 task.name(name).without_overlapping().mondays().sequential();
             }
             schedule.call(|records: Inject<Records>| async move {
-                records.add("minute");
+                records.push("minute");
             });
         })
         .create();
@@ -1330,12 +1374,12 @@ async fn sub_minute_tasks_start_immediately_repeat_in_order_and_reset_each_invoc
     );
     assert_eq!(started.elapsed().as_secs(), 16);
 
-    app.resolve::<Records>().await.0.lock().unwrap().clear();
+    app.resolve::<Records>().await.clear();
     at(&app, "2026-10-05T12:00:59.900Z");
     app.command("schedule:run").await.assert_successful();
     assert_eq!(records(&app).await, ["five:16", "ten:16", "minute"]);
 
-    app.resolve::<Records>().await.0.lock().unwrap().clear();
+    app.resolve::<Records>().await.clear();
     at(&app, "2026-10-06T12:00:00Z");
     let before = tokio::time::Instant::now();
     app.command("schedule:run").await.assert_successful();
@@ -1354,7 +1398,7 @@ async fn slow_repeats_skip_missed_ticks_and_drain_hooks_without_admitting_after_
                     let first = Arc::clone(&first);
                     async move {
                         let elapsed = started.elapsed().as_secs();
-                        records.add(format!("slow:{elapsed}"));
+                        records.push(format!("slow:{elapsed}"));
                         let seconds = if first.fetch_add(1, Ordering::SeqCst) == 0 {
                             5
                         } else if elapsed == 9 {
@@ -1368,11 +1412,11 @@ async fn slow_repeats_skip_missed_ticks_and_drain_hooks_without_admitting_after_
                 .every_two_seconds()
                 .sequential()
                 .after(move |_: Event<TaskResult>, records: Inject<Records>| async move {
-                    records.add(format!("after:{}", started.elapsed().as_secs()));
+                    records.push(format!("after:{}", started.elapsed().as_secs()));
                 });
             schedule
                 .call(move |records: Inject<Records>| async move {
-                    records.add(format!("fast:{}", started.elapsed().as_secs()));
+                    records.push(format!("fast:{}", started.elapsed().as_secs()));
                 })
                 .every_second();
         })
@@ -1397,17 +1441,17 @@ async fn repeat_filters_recheck_injected_services_and_continue_after_skips_and_e
         .with_schedule(move |schedule, _| {
             schedule
                 .call(|records: Inject<Records>| async move {
-                    records.add("ran");
+                    records.push("ran");
                 })
                 .every_two_seconds()
                 .when(move |records: Inject<Records>| {
                     let attempt = checks.fetch_add(1, Ordering::SeqCst);
                     async move {
                         assert_eq!(laravel::config().app.name, "Scheduler");
-                        records.add(format!("check:{attempt}"));
+                        records.push(format!("check:{attempt}"));
                         match attempt {
                             0 => Ok(false),
-                            1 => Err(laravel::Error::msg(500, "filter failed")),
+                            1 => Err(laravel::abort_with(500, "filter failed")),
                             _ => Ok(true),
                         }
                     }
@@ -1417,7 +1461,7 @@ async fn repeat_filters_recheck_injected_services_and_continue_after_skips_and_e
                     async move { attempt == 3 }
                 })
                 .on_success(|_: Event<TaskResult>, records: Inject<Records>| async move {
-                    records.add("success");
+                    records.push("success");
                 });
         })
         .create();
@@ -1438,9 +1482,9 @@ async fn task_failures_allow_later_repeats_but_no_attempt_starts_at_the_minute_b
                 .call(move |records: Inject<Records>| {
                     let attempt = calls.fetch_add(1, Ordering::SeqCst);
                     async move {
-                        records.add(format!("attempt:{attempt}"));
+                        records.push(format!("attempt:{attempt}"));
                         if attempt == 0 {
-                            Err(laravel::Error::msg(500, "first attempt failed"))
+                            Err(laravel::abort_with(500, "first attempt failed"))
                         } else {
                             Ok(())
                         }
@@ -1448,10 +1492,10 @@ async fn task_failures_allow_later_repeats_but_no_attempt_starts_at_the_minute_b
                 })
                 .every_two_seconds()
                 .on_failure(|_: Event<TaskResult>, records: Inject<Records>| async move {
-                    records.add("failure");
+                    records.push("failure");
                 })
                 .on_success(|_: Event<TaskResult>, records: Inject<Records>| async move {
-                    records.add("success");
+                    records.push("success");
                 });
         })
         .create();
@@ -1473,26 +1517,26 @@ async fn sequential_tasks_block_later_admission_through_hooks_without_waiting_fo
                     move |gate: Inject<tokio::sync::Notify>, records: Inject<Records>| async move {
                         gate.notified().await;
                         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                        records.add(format!("prior:{}", started.elapsed().as_secs()));
+                        records.push(format!("prior:{}", started.elapsed().as_secs()));
                     },
                 )
                 .after(move |_: Event<TaskResult>, records: Inject<Records>| async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    records.add(format!("prior-hook:{}", started.elapsed().as_secs()));
+                    records.push(format!("prior-hook:{}", started.elapsed().as_secs()));
                 });
             schedule
                 .call(move |records: Inject<Records>| async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    records.add(format!("blocking:{}", started.elapsed().as_secs()));
+                    records.push(format!("blocking:{}", started.elapsed().as_secs()));
                 })
                 .sequential()
                 .after(move |_: Event<TaskResult>, records: Inject<Records>| async move {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    records.add(format!("blocking-hook:{}", started.elapsed().as_secs()));
+                    records.push(format!("blocking-hook:{}", started.elapsed().as_secs()));
                 });
             schedule.call(
                 move |gate: Inject<tokio::sync::Notify>, records: Inject<Records>| async move {
-                    records.add(format!("later:{}", started.elapsed().as_secs()));
+                    records.push(format!("later:{}", started.elapsed().as_secs()));
                     gate.notify_one();
                 },
             );
@@ -1521,7 +1565,7 @@ async fn concurrent_repeats_skip_occupied_ticks_through_hooks_and_drain_beyond_t
                     let executing = Arc::clone(&executing);
                     async move {
                         assert_eq!(executing.fetch_add(1, Ordering::SeqCst), 0);
-                        records.add(format!("slow:{}", started.elapsed().as_secs()));
+                        records.push(format!("slow:{}", started.elapsed().as_secs()));
                         tokio::time::sleep(std::time::Duration::from_millis(2250)).await;
                     }
                 })
@@ -1530,13 +1574,13 @@ async fn concurrent_repeats_skip_occupied_ticks_through_hooks_and_drain_beyond_t
                     let finishing = Arc::clone(&finishing);
                     async move {
                         tokio::time::sleep(std::time::Duration::from_millis(2250)).await;
-                        records.add(format!("hook:{}", started.elapsed().as_secs()));
+                        records.push(format!("hook:{}", started.elapsed().as_secs()));
                         assert_eq!(finishing.fetch_sub(1, Ordering::SeqCst), 1);
                     }
                 });
             schedule
                 .call(move |records: Inject<Records>| async move {
-                    records.add(format!("fast:{}", started.elapsed().as_secs()));
+                    records.push(format!("fast:{}", started.elapsed().as_secs()));
                 })
                 .every_second();
         })
@@ -1571,14 +1615,14 @@ async fn slow_sequential_repeats_admit_later_due_definitions_before_starting_aga
         .with_schedule(move |schedule, _| {
             schedule
                 .call(move |records: Inject<Records>| async move {
-                    records.add(format!("slow:{}", started.elapsed().as_secs()));
+                    records.push(format!("slow:{}", started.elapsed().as_secs()));
                     tokio::time::sleep(std::time::Duration::from_millis(2250)).await;
                 })
                 .every_second()
                 .sequential();
             schedule
                 .call(move |records: Inject<Records>| async move {
-                    records.add(format!("fast:{}", started.elapsed().as_secs()));
+                    records.push(format!("fast:{}", started.elapsed().as_secs()));
                 })
                 .every_second();
         })
@@ -1602,17 +1646,17 @@ async fn interrupts_stop_admitting_repeats_and_drain_active_attempts_through_hoo
             schedule
                 .call(move |records: Inject<Records>| async move {
                     tokio::time::sleep(Duration::from_secs(3)).await;
-                    records.add(format!("slow:{}", started.elapsed().as_secs()));
+                    records.push(format!("slow:{}", started.elapsed().as_secs()));
                 })
                 .every_second()
                 .after(move |result: Event<TaskResult>, records: Inject<Records>| async move {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     let duration = result.duration.as_secs();
-                    records.add(format!("hook:{}:{duration}", started.elapsed().as_secs()));
+                    records.push(format!("hook:{}:{duration}", started.elapsed().as_secs()));
                 });
             schedule
                 .call(move |records: Inject<Records>| async move {
-                    records.add(format!("fast:{}", started.elapsed().as_secs()));
+                    records.push(format!("fast:{}", started.elapsed().as_secs()));
                 })
                 .every_second();
         })
@@ -1632,7 +1676,7 @@ async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppress
         .with_schedule(|schedule, _| {
             for index in 0..80 {
                 schedule
-                    .call(move || async move { Err(laravel::Error::msg(500, format!("failure-{index}"))) })
+                    .call(move || async move { Err(laravel::abort_with(500, format!("failure-{index}"))) })
                     .name(format!("task-{index}"));
             }
         })
@@ -1643,7 +1687,8 @@ async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppress
     result.assert_exit_code(1);
     assert!(!result.error_output().contains("Running `"));
     for index in 0..80 {
-        result.assert_error_output_contains(&format!("task `task-{index}` failed: failure-{index}"));
+        result.assert_error_output_contains(&format!("task-{index} failed  "));
+        result.assert_error_output_contains(&format!("\nfailure-{index}"));
     }
 }
 

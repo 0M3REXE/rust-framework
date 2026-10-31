@@ -1,5 +1,6 @@
 # Broadcasting
 
+- [Introduction](#introduction)
 - [Configuration](#configuration)
 - [Broadcasting events](#broadcasting-events)
 - [Custom broadcasts](#custom-broadcasts)
@@ -7,23 +8,27 @@
 - [Dispatch options](#dispatch-options)
 - [Delivery and transactions](#delivery-and-transactions)
 - [Authorizing subscriptions](#authorizing-subscriptions)
+    - [Callback parameters and matching](#callback-parameters-and-matching)
+    - [Authorization requests](#authorization-requests)
+    - [Custom endpoints](#custom-endpoints)
 - [Testing](#testing)
 - [Current scope](#current-scope)
 
-Broadcasting sends [events](events.md) to browsers connected to a Reverb server. Your application publishes events over HTTP and authorizes private and presence subscriptions. Reverb manages the WebSocket connections and presence membership.
+<a name="introduction"></a>
+## Introduction
+
+Broadcasting sends your [events](events.md) to browsers connected to a Reverb server, so pages update live without polling. Your application publishes events over HTTP and authorizes private and presence subscriptions. Reverb manages the WebSocket connections and presence membership.
 
 <a name="configuration"></a>
 ## Configuration
 
 Select a connection with `BROADCAST_CONNECTION`:
 
-- `log` writes the event name, channels, public payload, and excluded socket to the application log at info level. The skeleton uses this default for local development.
-- `discard` discards delivery without logging or contacting a server. Missing or empty environment values also select this connection.
+- `log` writes the event name, channels, public payload, and excluded socket to the application log at info level. The skeleton uses it for local development. Restrict access to those logs as you would to queue storage.
+- `discard` drops delivery without logging or contacting a server. A missing or empty value also selects it.
 - `reverb` publishes to a Reverb server.
 
-Log and discard broadcasts use the same queue and transaction rules as Reverb broadcasts. Local listeners still run. Neither connection issues subscription grants. Authorization requests return 403.
-
-The log connection records public payloads, which may contain application data. Restrict access to those logs as you would to queue storage.
+Log and discard broadcasts follow the same queue and transaction rules as Reverb broadcasts, and local listeners still run. Neither connection issues subscription grants, so authorization requests return 403.
 
 To publish to Reverb, configure the same application credentials that your Reverb server uses:
 
@@ -37,9 +42,9 @@ REVERB_PORT=8080
 REVERB_SCHEME=http
 ```
 
-Keep `REVERB_APP_SECRET` on the server. The browser needs the application key, not the secret. Use `https` when publishing over an untrusted network.
+Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key. Use `https` when publishing over an untrusted network.
 
-Use `config.broadcast` to define named connections, select a default connection, and choose a delivery queue:
+Use `config.broadcast` to define named connections, select the default connection, and choose a delivery queue:
 
 ```rust
 use laravel::config::broadcast::Reverb;
@@ -56,11 +61,9 @@ pub fn configure(config: &mut Config, env: &Env) {
 }
 ```
 
-`BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the same queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue. Select the `discard` connection to disable delivery.
+`BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue.
 
-The default Reverb endpoint is `http://localhost:8080`, with a ten-second request timeout. An endpoint must be an HTTP or HTTPS origin without a path, query, fragment, or credentials.
-
-Laravel Omega validates the default connection's settings at startup without contacting Reverb. If Reverb is unreachable, delivery fails but application startup does not.
+The default Reverb endpoint is `http://localhost:8080`, with a ten-second request timeout. An endpoint must be an HTTP or HTTPS origin without a path, query, fragment, or credentials. Laravel Omega validates the default connection's settings at startup without contacting Reverb, so an unreachable Reverb server fails delivery, not startup.
 
 <a name="broadcasting-events"></a>
 ## Broadcasting events
@@ -89,9 +92,9 @@ OrderShipped {
 }.dispatch().await?;
 ```
 
-This publishes `OrderShipped` to `private-orders.42` with `order_id` and `tracking_number` in the payload. The payload excludes the private `internal_note` field. Local event listeners still run, even when the event has no browser subscribers.
+This publishes `OrderShipped` to `private-orders.42` with `order_id` and `tracking_number` in the payload. Local event listeners still run.
 
-Only unrestricted `pub` fields enter the default payload. Private fields, `pub(crate)` fields, and `pub(super)` fields do not. Each included field must implement `serde::Serialize`. The event itself needs no `Serialize`, `Deserialize`, or `Clone` implementation.
+Only unrestricted `pub` fields enter the default payload. Private, `pub(crate)`, and `pub(super)` fields don't. Each included field must implement `serde::Serialize`. The event itself needs no `Serialize`, `Deserialize`, or `Clone` implementation.
 
 Use field attributes to skip or rename a public field:
 
@@ -123,7 +126,7 @@ pub struct OrderShipped {
 }
 ```
 
-`name` overrides the default struct name. Event names are exact, without a module namespace. An Echo client listens to this custom name with a leading dot:
+`name` replaces the default, the struct name. Event names are exact, without a module namespace. An Echo client listens to a custom name with a leading dot:
 
 ```javascript
 Echo.channel('shipping').listen('.order.shipped', event => {
@@ -131,7 +134,7 @@ Echo.channel('shipping').listen('.order.shipped', event => {
 });
 ```
 
-Broadcast events must be structs with named fields or unit structs, without generic parameters. Ordinary events still support generics. The attribute parser accepts `{{` and `}}` as literal braces, but channel names containing braces fail validation before delivery.
+Broadcast events must be structs with named fields or unit structs, without generic parameters. The attribute accepts `{{` and `}}` as literal braces, but channel names containing braces fail validation before delivery.
 
 <a name="custom-broadcasts"></a>
 ## Custom broadcasts
@@ -166,11 +169,9 @@ impl Broadcast for OrderUpdated {
 }
 ```
 
-An empty channel list skips delivery. `broadcast_when` defaults to `true`. Return `false` to skip broadcasting without suppressing local listeners.
+An empty channel list skips delivery. `broadcast_when` defaults to `true`. Return `false` to skip broadcasting while local listeners still run.
 
-The derive supplies the defaults for `broadcast_as` and `broadcast_with`: the struct name and its public fields. A custom `broadcast_with` must return a JSON object.
-
-A custom payload does not remove the default payload's serialization requirements. Mark a nonserializable public field with `#[event(skip)]` or make it private.
+The derive supplies the defaults for `broadcast_as` and `broadcast_with`, the struct name and its public fields. A custom `broadcast_with` must return a JSON object. Public fields must still implement `Serialize`, so mark a nonserializable public field with `#[event(skip)]` or make it private.
 
 <a name="one-off-broadcasts"></a>
 ## One-off broadcasts
@@ -189,11 +190,11 @@ broadcast::private(format!("exports.{export_id}"))
 
 Use `broadcast::public`, `broadcast::private`, or `broadcast::presence` with the channel name, without a `private-` or `presence-` prefix. The event name is exact. Echo listens to this example with `.listen('.export.progress', ...)`.
 
-`send` queues a delivery job using the same connection, retry, and transaction rules as event broadcasts. `send_now` publishes immediately, without a queue or commit deferral. Both methods accept a serializable payload that produces a JSON object, including a borrowed struct. They serialize the payload when awaited, before any delivery deferral. Invalid channel names, event names, sockets, or payloads return errors without sending a message.
+`send` queues a delivery job with the same connection, retry, and transaction rules as event broadcasts. `send_now` publishes immediately, without a queue or commit deferral. Both take any serializable payload that produces a JSON object, including a borrowed struct, and serialize it when awaited. Invalid channel names, event names, sockets, or payloads return errors without sending a message.
 
-Set `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue` after `send` or `send_now`. Repeated options use the last value; `except_socket` overrides an earlier `to_others`, and vice versa. Queue options have no effect on `send_now`. Dropping a builder or an unpolled send future does nothing.
+Set `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue` after `send` or `send_now`. A repeated option uses the last value, and `except_socket` and `to_others` override each other. Queue options have no effect on `send_now`. Nothing is sent until you await the builder.
 
-One-offs do not dispatch an application event, so local listeners and `event::fake()` do not see them. `broadcast::fake()` records them alongside typed event broadcasts.
+One-offs don't dispatch an application event, so local listeners and `event::fake()` don't see them. `broadcast::fake()` records them alongside typed event broadcasts.
 
 <a name="dispatch-options"></a>
 ## Dispatch options
@@ -211,18 +212,16 @@ broadcast::event(order_shipped)
 	.await?;
 ```
 
-`via` selects a broadcast connection. `on_connection` selects a queue connection, and `on_queue` selects a queue. Both `broadcast::event` and `dispatch` run local listeners once. Dropping an unawaited builder does nothing.
+`via` selects a broadcast connection, `on_connection` a queue connection, and `on_queue` a queue. Both `broadcast::event` and `dispatch` run local listeners once. Nothing is dispatched until you await the builder.
 
-`to_others` reads the request's `X-Socket-ID` when you await dispatch, before any transaction deferral. The delivery job stores the ID separately from the public payload. Reverb excludes that socket, not the user's other connections. Without the header, Reverb excludes no sockets. A supplied ID must have the form `digits.digits`.
-
-Outside HTTP, set the excluded socket explicitly with `.except_socket("123.456")` before awaiting the builder. A malformed ID fails when awaited.
+`to_others` reads the request's `X-Socket-ID` header when you await dispatch. Reverb excludes that socket, not the user's other connections. Without the header, Reverb excludes no sockets. The ID must have the form `digits.digits`. Outside HTTP, set the socket with `.except_socket("123.456")`. A malformed ID fails when awaited.
 
 <a name="delivery-and-transactions"></a>
 ## Delivery and transactions
 
-Broadcast preparation and queueing run before ordinary event listeners. Preparation or enqueueing errors stop dispatch. A later listener failure does not undo a broadcast job already accepted by the queue.
+Broadcast preparation and queueing run before ordinary event listeners. An error in either stops dispatch. A later listener failure doesn't undo a broadcast job the queue already accepted.
 
-When the event executes, the dispatcher evaluates its condition, channels, name, and public payload once. It stores the result in a delivery job. The worker uses those stored values on every attempt, without deserializing the original event or calling its methods again. Credentials come from the worker's current configuration, not from the stored job.
+The dispatcher evaluates the event's condition, channels, name, and public payload once, at dispatch, and stores them in a delivery job. Every attempt uses those stored values. Credentials come from the worker's current configuration.
 
 Start a [queue worker](queues.md#running-the-worker) for the connection and queue receiving the delivery jobs:
 
@@ -232,7 +231,7 @@ cargo run -- queue:work redis --queue=broadcasts
 
 Delivery jobs allow three attempts, with one-second and five-second backoffs. Reverb requests have no additional HTTP retry loop. The `sync` queue connection publishes in the dispatching process, without worker retries.
 
-Like other queued jobs, a delivery job waits for the current database transaction to commit. A rollback discards the job. The job already contains its public payload while it waits for commit. To delay the whole event, including payload preparation and local listeners, add `after_commit`:
+Like other queued jobs, a delivery job waits for the current database transaction to commit, and a rollback discards it. The job's payload is prepared before the commit. To delay the whole event, including payload preparation and local listeners, add `after_commit`:
 
 ```rust
 #[derive(Event)]
@@ -244,15 +243,13 @@ pub struct OrderShipped {
 
 To bypass the queue, replace `broadcast` with `broadcast_now`. Immediate broadcasting does not wait for a transaction unless the whole event has `after_commit`. An immediate publish error is returned from dispatch.
 
-`dispatch_background` follows the [background-event lifecycle](events.md#background-dispatch). Laravel Omega reports errors rather than returning them, and shutdown can cancel the task. Inside a transaction, queued background broadcasts begin after commit. A rollback discards them. Background events are not durable until their delivery jobs reach the queue.
+`dispatch_background` follows the [background-event lifecycle](events.md#background-dispatch). Laravel Omega reports errors rather than returning them, and shutdown can cancel the task. Inside a transaction, queued background broadcasts begin after commit, and a rollback discards them. A background event isn't durable until its delivery job reaches the queue.
 
-The database commit and queue submission are separate operations. A process failure between them can lose a broadcast. If a request times out after Reverb accepts it, a retry can deliver the event twice.
+A process failure between the database commit and queue submission can lose a broadcast. If a request times out after Reverb accepts it, a retry can deliver the event twice. Publishing to more than 100 channels uses several requests, so if a later request fails, earlier channels may already have received the event. Concurrent workers can deliver events out of order. If subscribers need to reject stale updates, include an application revision in the payload.
 
-Publishing to more than 100 channels uses multiple requests. If a later request fails, earlier channels may already have received the event. Concurrent workers can deliver events out of order. Include an application revision in the payload when subscribers need to reject stale updates.
+Channel names allow ASCII letters, digits, and `_ - = @ , . ;`. The complete name, including the `private-` or `presence-` prefix, must not exceed 200 bytes. Event names allow up to 200 bytes and can't start with the reserved `pusher:` prefix. Reverb enforces its configured message-size limit.
 
-Channel names allow ASCII letters, digits, and `_ - = @ , . ;`. The complete name, including the `private-` or `presence-` prefix, must not exceed 200 bytes. Event names allow up to 200 bytes and cannot start with the reserved `pusher:` prefix. Reverb enforces its configured message-size limit.
-
-Delivery jobs and failed jobs store the public payload. Restrict access to queue storage to protect that data.
+Delivery jobs and failed jobs store the public payload, so restrict access to queue storage.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
@@ -294,9 +291,7 @@ async fn authorize_order(
 }
 ```
 
-`Orders` and `Rooms` are application types. [`Auth`](authentication.md) returns the user who logged in with the session. Registering a channel does not authenticate anyone. `true` or `Ok(true)` grants access even to a guest. Never use a submitted user ID as proof of identity.
-
-Presence member information is visible to other subscribers. Return only information those subscribers may read.
+`Orders` and `Rooms` are application types. [`Auth`](authentication.md) returns the user who logged in with the session. Registering a channel doesn't authenticate anyone, so `true` or `Ok(true)` grants access even to a guest. Never use a submitted user ID as proof of identity. Other subscribers see presence member information, so return only what they may read.
 
 Wire the file into application routing:
 
@@ -306,17 +301,18 @@ Wire the file into application routing:
 })
 ```
 
-This installs `POST /broadcasting/auth` in the `web` group, with sessions and CSRF protection. Authorization requests preserve session flash data intended for the next navigation.
+This installs `POST /broadcasting/auth` in the `web` group, with sessions and CSRF protection. Authorization requests keep session flash data for the next navigation.
 
-The skeleton already registers this file with an `example-channel` callback that returns `true`. Replace that example with your application's access checks. Unregistered channels are denied.
+The skeleton already registers this file with an `example-channel` callback that returns `true`. Replace it with your application's access checks. Unregistered channels are denied.
 
+<a name="callback-parameters-and-matching"></a>
 ### Callback parameters and matching
 
-Channel callbacks accept the same extractors as HTTP handlers, including `Inject<T>`, `Section<T>`, and `Request`. `Params<T>` reads channel captures rather than the HTTP endpoint's parameters. Scalar, tuple, and deserializable struct parameters work as they do in [routing](routing.md#route-parameters). A body-reading extractor such as `Request` must be last. The request retains its original URI, middleware extensions, session, and input.
+Channel callbacks accept the same extractors as HTTP handlers, including `Inject<T>`, `Section<T>`, and `Request`. `Params<T>` reads channel captures, not the HTTP endpoint's parameters, and supports scalar, tuple, and deserializable struct parameters as in [routing](routing.md#route-parameters). A body-reading extractor such as `Request` must be last. The request keeps its original URI, middleware extensions, session, and input.
 
-Patterns use names without the `private-` or `presence-` prefix. Matching is case-sensitive and covers the whole name. A `{parameter}` occupies one nonempty dot-separated segment. Literal text has no wildcard or regular-expression behavior.
+Patterns use names without the `private-` or `presence-` prefix. Matching is case-sensitive and covers the whole name. A `{parameter}` matches one nonempty dot-separated segment. Literal text has no wildcard or regular-expression behavior.
 
-The first matching registration decides access. Private handlers return `bool` or `laravel::Result<bool>`. Presence handlers return `Option<Member>` or `laravel::Result<Option<Member>>`. Use a plain return when the decision cannot fail:
+The first matching registration decides access. Private handlers return `bool` or `laravel::Result<bool>`. Presence handlers return `Option<Member>` or `laravel::Result<Option<Member>>`. Use a plain return when the decision can't fail:
 
 ```rust
 channel.private("example-channel", async || true);
@@ -325,16 +321,18 @@ channel.private("orders.{order}", async |Params(order): Params<u64>| {
 });
 ```
 
-`false` and `None` deny with 403, without trying later registrations. Unknown channels, unsupported channel kinds, and encrypted channels also return 403. Callback and extractor errors follow normal HTTP error handling. Fallible callbacks can continue to use `?`, including for `Member::new`.
+`false` and `None` deny with 403, without trying later registrations. Unknown channels, unsupported channel kinds, and encrypted channels also return 403. Callback and extractor errors follow normal HTTP error handling.
 
+<a name="authorization-requests"></a>
 ### Authorization requests
 
-The endpoint accepts `socket_id` and `channel_name` strings as form fields or JSON. Malformed supported channel names and socket IDs return 400 before any callback runs.
+The endpoint accepts `socket_id` and `channel_name` strings as form fields or JSON. A malformed channel name or socket ID returns 400 before any callback runs.
 
-A private handler can authorize only private subscriptions. A presence handler can authorize only presence subscriptions. The server constructs and signs the response. Submitted member data and connection selectors cannot change it. Responses use `Cache-Control: no-store, private`.
+A private handler authorizes only private subscriptions, and a presence handler only presence subscriptions. The server builds and signs the response, so submitted member data and connection selectors can't change it. Responses use `Cache-Control: no-store, private`.
 
-Echo uses `/broadcasting/auth` by default. Same-origin browser requests pass the existing origin check. Otherwise, configure Echo's `auth.headers` with the current `X-CSRF-TOKEN`, or use another [supported CSRF mechanism](csrf.md#sending-the-token). CSRF protection is not an access check.
+Echo uses `/broadcasting/auth` by default. Same-origin browser requests pass the origin check. Otherwise, configure Echo's `auth.headers` with the current `X-CSRF-TOKEN`, or use another [supported CSRF mechanism](csrf.md#sending-the-token). CSRF protection isn't an access check.
 
+<a name="custom-endpoints"></a>
 ### Custom endpoints
 
 For a custom path, middleware, or broadcast connection, use `Channels` as an ordinary POST handler instead of calling `routing.channels`:
@@ -346,9 +344,9 @@ routes::channels::routes(&mut channels);
 route.post("/realtime/auth", channels).middleware(Authenticate);
 ```
 
-Place this route in the appropriate web or API route file. For cookie-based endpoints, keep the web group's CSRF protection. For bearer-token endpoints, verify credentials through application middleware or callbacks.
+For cookie-based endpoints, keep the web group's CSRF protection. For bearer-token endpoints, verify credentials in application middleware or callbacks.
 
-The default signing connection is `config.broadcast.default`. Use `via` to select another connection on the server. This connection must use the credentials for the browser's Reverb application.
+The endpoint signs with `config.broadcast.default` unless `via` selects another connection. That connection must use the credentials of the browser's Reverb application.
 
 <a name="testing"></a>
 ## Testing
@@ -384,15 +382,11 @@ assert_eq!(records[0].payload, json!({"percent": 75}));
 
 Named queries include both typed events and one-offs. Type-based assertions match only typed events, even when a one-off uses the same wire name. `assert_nothing_broadcasted` checks both kinds.
 
-Keep the fake handle alive while exercising the application. Dropping a nested fake restores the enclosing fake. Requests and scopes within one application share the recording. Separate applications do not. The fake records queued broadcasts at transaction commit and immediate broadcasts during dispatch.
+Keep the fake handle alive while exercising the application. Dropping a nested fake restores the enclosing fake. Requests and scopes within one application share the recording, and separate applications don't. The fake records queued broadcasts at transaction commit and immediate broadcasts during dispatch.
 
-An [event fake](events.md#testing-events) suppresses a typed event's broadcasting and local listeners, but does not intercept one-offs. A [queue fake](queues.md#faking-the-queue) prevents queued delivery, but does not intercept `broadcast_now` or `send_now`. Use the [HTTP fake](http-client.md#testing) to inspect signed Reverb requests while exercising the real broadcast and queue paths.
+An [event fake](events.md#testing-events) suppresses a typed event's broadcasting and local listeners, but not one-offs. A [queue fake](queues.md#faking-the-queue) prevents queued delivery, but not `broadcast_now` or `send_now`. To inspect the signed Reverb requests through the real broadcast and queue paths, use the [HTTP fake](http-client.md#testing).
 
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega supports Reverb publishing to public, private, and presence channels, with subscription authorization for private and presence channels. Your application supplies identity and access checks.
-
-The log and discard connections support local development and applications that do not need browser delivery.
-
-Laravel Omega does not provide a WebSocket server, native Pusher or Ably configuration, a Redis broadcasting bridge, encrypted channels, or model rehydration.
+Laravel Omega publishes to Reverb on public, private, and presence channels and authorizes private and presence subscriptions. Your application supplies identity and access checks. Laravel Omega doesn't provide a WebSocket server, native Pusher or Ably configuration, a Redis broadcasting bridge, encrypted channels, or model rehydration.

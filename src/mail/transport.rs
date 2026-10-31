@@ -1,14 +1,13 @@
 use std::future::Future;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, Shared};
+use futures_util::future::BoxFuture;
 use tracing::Instrument;
 
 use super::drivers::{Factory, MailerDefinition};
 use super::{Email, SentMessage};
 use crate::Result;
-use crate::container::{self, Container};
+use crate::container::{self, Container, Lazy};
 use crate::context::Context;
 use crate::foundation::logging::MAIL_TARGET;
 
@@ -45,12 +44,6 @@ pub trait Transport: Send + Sync + 'static {
     fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send;
 }
 
-impl<T: Transport> Transport for Arc<T> {
-    fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send {
-        T::send(self, email)
-    }
-}
-
 pub(super) trait ErasedTransport: Send + Sync + 'static {
     fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>>;
 }
@@ -67,6 +60,15 @@ pub(super) struct Mailer {
     pub(super) name: Arc<str>,
     pub(super) driver: Arc<str>,
     pub(super) transport: Arc<dyn ErasedTransport>,
+}
+
+impl std::fmt::Debug for Mailer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mailer")
+            .field("name", &self.name)
+            .field("driver", &self.driver)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Mailer {
@@ -164,6 +166,21 @@ impl Transport for LogTransport {
     }
 }
 
+/// Refuses each email, for an SES mailer in a build without the `ses` feature, so a failover
+/// mailer moves on to its next mailer.
+#[cfg(not(feature = "ses"))]
+pub(super) struct SesUnavailable(pub(super) String);
+
+#[cfg(not(feature = "ses"))]
+impl Transport for SesUnavailable {
+    async fn send(&self, _: &Email) -> Result<SentMessage> {
+        Err(crate::Error::new(
+            500,
+            super::Rejected(format!("mailer `{}` needs the `ses` feature", self.0)),
+        ))
+    }
+}
+
 /// Tries each mailer in order and returns the first success, or the last error.
 pub(super) struct FailoverTransport {
     name: String,
@@ -209,10 +226,8 @@ pub(super) struct LazyTransport {
     factory: Factory,
     services: Container,
     work: Arc<str>,
-    creation: Mutex<Option<Creation>>,
+    transport: Lazy<Arc<dyn ErasedTransport>>,
 }
-
-type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedTransport>>>>;
 
 impl LazyTransport {
     pub(super) fn new(definition: MailerDefinition, factory: Factory, services: Container) -> Self {
@@ -221,33 +236,20 @@ impl LazyTransport {
             definition,
             factory,
             services,
-            creation: Mutex::new(None),
+            transport: Lazy::default(),
         }
     }
 
     async fn transport(&self) -> Result<Arc<dyn ErasedTransport>> {
-        if let Some(Ok(transport)) = self.creation().as_ref().and_then(Shared::peek) {
-            return Ok(Arc::clone(transport));
+        if let Some(transport) = self.transport.get() {
+            return Ok(transport);
         }
 
         let _waiting = container::wait_for_work(&Context::expect("laravel::mail"), &self.work)?;
-        let (creation, failed) = {
-            let mut creation = self.creation();
-            match &*creation {
-                Some(attempt) if !matches!(attempt.peek(), Some(Err(_))) => (attempt.clone(), None),
-                _ => {
-                    let attempt = self.create();
-                    (attempt.clone(), creation.replace(attempt))
-                }
-            }
-        };
-        // Drop a failed attempt after the lock, since its error can wrap an application error...
-        drop(failed);
-
-        creation.await
+        self.transport.get_or_try_init(|| self.create()).await
     }
 
-    fn create(&self) -> Creation {
+    fn create(&self) -> impl Future<Output = Result<Arc<dyn ErasedTransport>>> + Send + 'static {
         let (factory, definition) = (Arc::clone(&self.factory), self.definition.clone());
         let name = definition.name().to_owned();
         let create = self
@@ -259,12 +261,6 @@ impl LazyTransport {
                 .await
                 .map_err(|error| error.context(format!("failed to create mailer `{name}`")))
         }
-        .boxed()
-        .shared()
-    }
-
-    fn creation(&self) -> MutexGuard<'_, Option<Creation>> {
-        self.creation.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

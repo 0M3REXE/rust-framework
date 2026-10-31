@@ -99,16 +99,6 @@ impl Error {
         }
     }
 
-    /// An error with a message, responding with the given status.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the number isn't a status code.
-    #[track_caller]
-    pub fn msg(status: impl IntoStatusCode, message: impl Into<String>) -> Self {
-        Self::new(status, Message(message.into()))
-    }
-
     /// Send a header with the error's response, such as `Retry-After` with
     /// a `429`, or `WWW-Authenticate` with a `401`:
     ///
@@ -155,12 +145,14 @@ impl Error {
     }
 
     /// The status the error was given, such as by [`abort`] or [`Error::new`],
-    /// or else a `500`. If the application maps the error's type to a status,
-    /// that status applies when the error is rendered. The response then has
-    /// the mapped status, not this one.
+    /// or else its type's [`#[status(..)]`](crate::exceptions::Status), or else a `500`.
+    /// If the application maps the error's type to a status, that status applies
+    /// when the error is rendered. The response then has the mapped status, not this one.
     #[must_use]
     pub fn status(&self) -> StatusCode {
-        self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+        self.status
+            .or_else(|| crate::exceptions::derived_status(self))
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
     pub(crate) const fn given_status(&self) -> Option<StatusCode> {
@@ -345,38 +337,10 @@ impl fmt::Debug for Error {
     }
 }
 
-/// The cause inside an [`Error`] created by an abort helper: an HTTP status
-/// and optional message.
-#[derive(Debug)]
-pub struct HttpError {
-    status: StatusCode,
-    message: Option<String>,
-}
-
-impl HttpError {
-    /// The status code.
-    #[must_use]
-    pub const fn status(&self) -> StatusCode {
-        self.status
-    }
-
-    /// The custom message, if any.
-    #[must_use]
-    pub fn message(&self) -> Option<&str> {
-        self.message.as_deref()
-    }
-}
-
-impl fmt::Display for HttpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.message {
-            Some(message) => f.write_str(message),
-            None => f.write_str(self.status.canonical_reason().unwrap_or("Error")),
-        }
-    }
-}
-
-impl StdError for HttpError {}
+/// The cause inside an [`Error`] created by an abort helper: its message, or else its status's reason.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct HttpError(String);
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
@@ -507,7 +471,9 @@ pub fn abort_unless(condition: bool, status: impl IntoStatusCode) -> Result<()> 
 
 #[track_caller]
 fn http_error(status: StatusCode, message: Option<String>) -> Error {
-    Error::new(status, HttpError { status, message })
+    let message = message.unwrap_or_else(|| status.canonical_reason().unwrap_or("Error").to_owned());
+
+    Error::new(status, HttpError(message))
 }
 
 /// Turn a missing value into an HTTP error.
@@ -547,57 +513,54 @@ impl<T> OrAbort<T> for Option<T> {
     }
 }
 
+/// Report a failure and carry on, for an error that the application can
+/// recover from but someone should know about.
+///
+/// ```no_run
+/// # struct Product;
+/// # async fn fetch_recommendations() -> anyhow::Result<Vec<Product>> { Ok(vec![]) }
+/// async fn recommendations() -> Vec<Product> {
+///     fetch_recommendations().await.unwrap_or_else(|error| {
+///         laravel::report(error);
+///         Vec::new()
+///     })
+/// }
+/// ```
+///
+/// `report` treats the error as it treats a failed request's error. It logs
+/// the error with the request's fields and [context](crate::context::add),
+/// and passes it to the [reporters](crate::exceptions::Exceptions::report_all). It skips
+/// expected outcomes, such as a `404`, and types that the application
+/// [doesn't report](crate::exceptions::Exceptions::dont_report). Outside the application, such
+/// as in a task spawned without its [`Context`](crate::context::Context),
+/// `report` only logs the error.
+#[track_caller]
+pub fn report(error: impl Into<Error>) {
+    let error = error.into();
+
+    match crate::context::Context::current() {
+        Some(context) => context.report(error),
+        None => crate::exceptions::log(&error, false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn io_error() -> Error {
-        std::io::Error::other("disk full").into()
-    }
-
     #[test]
-    fn any_error_converts_into_a_server_error() {
-        assert_eq!(io_error().status(), StatusCode::INTERNAL_SERVER_ERROR);
-    }
+    fn any_error_converts_into_a_server_error_that_keeps_its_message_and_type() {
+        let error: Error = std::io::Error::other("disk full").into();
 
-    #[test]
-    fn converted_errors_keep_their_message() {
-        assert_eq!(io_error().to_string(), "disk full");
-    }
-
-    #[test]
-    fn converted_errors_keep_their_type() {
-        assert_eq!(io_error().type_name(), type_name::<std::io::Error>());
-    }
-
-    #[test]
-    fn converted_errors_can_be_downcast() {
-        assert!(io_error().is::<std::io::Error>());
-    }
-
-    #[test]
-    fn converted_errors_are_not_http_errors() {
-        assert!(!io_error().is::<HttpError>());
-    }
-
-    #[test]
-    fn abort_responds_with_the_status() {
-        assert_eq!(abort(404).status(), StatusCode::NOT_FOUND);
-    }
-
-    #[test]
-    fn abort_is_an_http_error() {
-        assert!(abort(404).is::<HttpError>());
+        assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.to_string(), "disk full");
+        assert_eq!(error.type_name(), type_name::<std::io::Error>());
+        assert!(error.is::<std::io::Error>());
     }
 
     #[test]
     fn abort_without_a_message_says_the_status_reason() {
         assert_eq!(abort(404).to_string(), "Not Found");
-    }
-
-    #[test]
-    fn abort_with_says_the_message() {
-        assert_eq!(abort_with(403, "Nope").to_string(), "Nope");
     }
 
     fn authorize(authorized: bool) -> Result<&'static str> {
@@ -664,11 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn abort_takes_status_codes_too() {
-        assert_eq!(abort(StatusCode::CONFLICT).status(), StatusCode::CONFLICT);
-    }
-
-    #[test]
     #[should_panic(expected = "`42` isn't an HTTP status code")]
     fn abort_if_checks_the_status_even_when_it_passes() {
         let _ = abort_if(false, 42);
@@ -686,7 +644,7 @@ mod tests {
             (read().unwrap_err(), line - 4),
             (abort(404), line + 3),
             (None::<u8>.or_abort(404).unwrap_err(), line + 4),
-            (Error::msg(500, "broken"), line + 5),
+            (crate::abort_with(500, "broken"), line + 5),
         ];
 
         for (error, line) in errors {

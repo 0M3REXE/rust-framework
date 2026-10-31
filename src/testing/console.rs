@@ -4,7 +4,7 @@ use std::panic::Location;
 use std::pin::Pin;
 
 use crate::Application;
-use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt, Signal};
+use crate::console::{Answer, ChoiceAnswer, Console, ExpectedPrompt, Signal};
 
 /// Invoke registered commands in-process, without installing logging, handling
 /// process signals or exporting `.env` into the process environment.
@@ -38,6 +38,10 @@ use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt
 pub trait MakesConsoleRequests {
     /// Run a command line. The method parses quotes and escapes without shell execution,
     /// environment expansion or command substitution.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the command line has an unmatched quote or escape.
     #[track_caller]
     fn command(&self, command: &str) -> TestCommand;
 
@@ -53,11 +57,11 @@ pub trait MakesConsoleRequests {
 impl MakesConsoleRequests for Application {
     #[track_caller]
     fn command(&self, command: &str) -> TestCommand {
-        let arguments = shlex::split(command)
-            .map(|arguments| arguments.into_iter().map(OsString::from).collect())
-            .ok_or_else(|| "the command line contains an unmatched quote or escape".to_owned());
+        let Some(arguments) = shlex::split(command) else {
+            panic!("`{command}` has an unmatched quote or escape");
+        };
 
-        TestCommand::new(self, arguments)
+        TestCommand::new(self, arguments.into_iter().map(OsString::from).collect())
     }
 
     #[track_caller]
@@ -66,7 +70,7 @@ impl MakesConsoleRequests for Application {
         I: IntoIterator<Item = S>,
         S: Into<OsString>,
     {
-        TestCommand::new(self, Ok(arguments.into_iter().map(Into::into).collect()))
+        TestCommand::new(self, arguments.into_iter().map(Into::into).collect())
     }
 }
 
@@ -75,7 +79,7 @@ impl MakesConsoleRequests for Application {
 #[must_use = "a test command does nothing unless awaited"]
 pub struct TestCommand {
     application: Application,
-    arguments: Result<Vec<OsString>, String>,
+    arguments: Vec<OsString>,
     prompts: Vec<ExpectedPrompt>,
     signals: Vec<Signal>,
     location: &'static Location<'static>,
@@ -83,7 +87,7 @@ pub struct TestCommand {
 
 impl TestCommand {
     #[track_caller]
-    fn new(application: &Application, arguments: Result<Vec<OsString>, String>) -> Self {
+    fn new(application: &Application, arguments: Vec<OsString>) -> Self {
         Self {
             application: application.clone(),
             arguments,
@@ -99,7 +103,6 @@ impl TestCommand {
     pub fn expects_question(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Text,
             answer: Answer::Text(answer.into()),
         });
         self
@@ -111,7 +114,6 @@ impl TestCommand {
     pub fn expects_confirmation(mut self, question: impl Into<String>, answer: bool) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Confirmation,
             answer: Answer::Confirmation(answer),
         });
         self
@@ -135,7 +137,6 @@ impl TestCommand {
     pub fn expects_choice<T: Send + 'static>(mut self, question: impl Into<String>, answer: T) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Choice,
             answer: Answer::Choice(ChoiceAnswer::new(answer)),
         });
         self
@@ -161,7 +162,6 @@ impl TestCommand {
     {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Multiselect,
             answer: Answer::Multiple(ChoiceAnswer::new(answers.into_iter().collect::<Vec<S>>())),
         });
         self
@@ -180,7 +180,6 @@ impl TestCommand {
     pub fn expects_password(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Password,
             answer: Answer::Secret(answer.into()),
         });
         self

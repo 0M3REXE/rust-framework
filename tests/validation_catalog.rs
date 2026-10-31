@@ -1,4 +1,4 @@
-use laravel::validation::{Rule, Rules, ValidatesRequest};
+use laravel::validation::{Rule, Rules};
 use serde_json::{Value, json};
 
 fn fixture_rule(name: &str, args: &Value) -> Rule {
@@ -125,6 +125,7 @@ use serde::{Deserialize, Serialize};
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Signup {
     #[validate(required, ascii, alpha_dash, lowercase, min_length = 3, max_length = 20)]
     username: String,
@@ -149,12 +150,6 @@ struct Signup {
     tags: Option<Vec<String>>,
     #[validate(missing)]
     admin: Option<Value>,
-}
-
-impl ValidatesRequest for Signup {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {
@@ -228,15 +223,10 @@ struct Shipment {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Shipments {
     #[validate]
     shipments: Vec<Shipment>,
-}
-
-impl ValidatesRequest for Shipments {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -253,10 +243,10 @@ async fn references_resolve_aliases_in_each_sparse_entry_and_use_labels() {
     assert_eq!(
         response.json()["errors"],
         json!({
-            "shipments.7.insurance_code":["The shipments.7.insurance code field is required when shipments.7.insured is accepted."],
+            "shipments.7.insurance_code":["The shipments.7.insurance_code field is required when shipments.7.insured is accepted."],
             "shipments.7.address":["The shipping address field is required unless delivery method is in pickup."],
-            "shipments.7.internal_note":["The shipments.7.internal note field must be missing when shipments.7.instructions is present."],
-            "shipments.9.repeated_address":["The shipments.9.repeated address field must match shipping address."]
+            "shipments.7.internal_note":["The shipments.7.internal_note field must be missing when shipments.7.instructions is present."],
+            "shipments.9.repeated_address":["The shipments.9.repeated_address field must match shipping address."]
         })
     );
 }

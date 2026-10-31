@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::config::database::{ConnectionConfig, Source};
 use crate::db::sqlx::{self, AssertSqlSafe};
-use crate::db::{AnyConnection, Backend, Driver};
+use crate::db::{AnyConnection, Backend, DatabaseManager, Driver};
 use crate::{Error, Result};
 
 /// A connection whose PostgreSQL or MySQL database doesn't exist, and the way to create it.
@@ -37,7 +37,7 @@ impl MissingDatabase {
             return Ok(None);
         }
 
-        // The writer's URL, or a test's database, replaces the source. The writer's hosts stay.
+        // The writer's URL, or a test's own database, replaces the source. The writer's hosts stay.
         let source = connection.writer_source();
         let mut server = connection.configuration().clone();
         if let Some(write) = server.write.as_mut() {
@@ -72,24 +72,21 @@ impl MissingDatabase {
         }))
     }
 
-    /// Create the database through a connection to its server, beside `connection`.
-    pub(super) async fn create(self, connection: &AnyConnection) -> Result<()> {
+    /// Create the database on its server.
+    pub(super) async fn create(self, manager: &DatabaseManager) -> Result<()> {
         let sql = match self.driver {
             Driver::Postgres => format!("CREATE DATABASE \"{}\"", self.name.replace('"', "\"\"")),
             Driver::MySql => format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``")),
             Driver::Sqlite => unreachable!("only PostgreSQL and MySQL databases are created"),
         };
-        create(connection.sibling(self.server)?, sql).await
+        let server = manager.connect(self.server)?;
+        let created = server.query(AssertSqlSafe(sql)).statement().await.map(drop);
+        server.close().await;
+        created
     }
-}
-
-async fn create(server: AnyConnection, sql: String) -> Result<()> {
-    let created = server.query(AssertSqlSafe(sql)).statement().await.map(drop);
-    server.close().await;
-    created
 }
 
 fn database_name(name: Option<&str>) -> Result<String> {
     name.map(str::to_owned)
-        .ok_or_else(|| Error::msg(500, "the database connection doesn't name a database to create"))
+        .ok_or_else(|| crate::abort_with(500, "the database connection doesn't name a database to create"))
 }

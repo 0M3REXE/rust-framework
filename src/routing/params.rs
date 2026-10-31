@@ -38,9 +38,6 @@ use crate::error::{Error, abort};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Params<T>(pub T);
 
-#[derive(Clone)]
-pub(crate) struct CapturedParams(pub Vec<(String, String)>);
-
 impl<T, S> FromRequestParts<S> for Params<T>
 where
     T: DeserializeOwned + Send,
@@ -49,19 +46,18 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let params = if let Some(captures) = parts.extensions.get::<CapturedParams>() {
-            captures.0.as_slice()
-        } else if let Some(route) = parts.extensions.get::<CurrentRoute>() {
-            route.params()
-        } else {
-            return Err(Error::msg(500, "`Params` can only be extracted for a route's handler"));
-        };
+        let params = params_of(parts)
+            .ok_or_else(|| crate::abort_with(500, "`Params` can only be extracted for a route's handler"))?;
 
         parse(params, |error| {
             format!("the route's parameters don't fit the handler's `Params`: {error}")
         })
         .map(Self)
     }
+}
+
+pub(crate) fn params_of(parts: &Parts) -> Option<&[(String, String)]> {
+    parts.extensions.get::<CurrentRoute>().map(CurrentRoute::params)
 }
 
 /// Parse route parameters into `T`. A value that doesn't parse is a `404`. Parameters that don't
@@ -74,7 +70,7 @@ pub(crate) fn parse<T: DeserializeOwned>(
     let caller = std::panic::Location::caller();
     T::deserialize(Parameters(params)).map_err(|error| {
         if error.programmer_error {
-            Error::msg(500, describe(&error)).at(caller)
+            crate::abort_with(500, describe(&error)).at(caller)
         } else {
             abort(404)
         }

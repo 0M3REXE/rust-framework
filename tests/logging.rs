@@ -104,6 +104,15 @@ fn app(env: Env) -> Application {
         .create()
 }
 
+fn daily_log(root: &std::path::Path) -> String {
+    let file = std::fs::read_dir(root.join("storage/logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "log"))
+        .expect("a log file");
+    std::fs::read_to_string(file).unwrap()
+}
+
 #[tokio::test]
 async fn responses_carry_their_request_id() {
     let response = app(Env::default()).get("/users/1").await;
@@ -229,12 +238,7 @@ async fn the_logger_writes_to_every_channel_and_layer() {
     }
     drop(guard);
 
-    let file = std::fs::read_dir(root.join("storage/logs"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-        .expect("a log file");
-    let file = std::fs::read_to_string(file).unwrap();
+    let file = daily_log(&root);
     assert!(file.contains("a warning"));
     assert!(!file.contains("an info line"), "the daily channel only takes warnings");
 
@@ -394,27 +398,27 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             .unwrap();
         let missing = stderr.lines().find(|line| line.contains("/missing")).unwrap();
         if environment == "local" {
-            assert!(request.starts_with("GET      /users/7  200  "), "{request}");
-            assert!(missing.starts_with("GET      /missing  404  "), "{missing}");
+            assert!(request.starts_with("GET     /users/7  200  "), "{request}");
+            assert!(missing.starts_with("GET     /missing  404  "), "{missing}");
             let options = stderr.lines().find(|line| line.starts_with("OPTIONS")).unwrap();
-            assert!(options.starts_with("OPTIONS  /ready  200  "), "{options}");
+            assert!(options.starts_with("OPTIONS /ready  200  "), "{options}");
             for line in [request, missing, options] {
-                assert_eq!(line.find('/'), Some(9), "{line}");
+                assert_eq!(line.find('/'), Some(8), "{line}");
                 assert!(!line.contains("laravel::request"), "{line}");
                 assert!(!line.contains("status="), "{line}");
                 assert!(!line.contains("duration_ms="), "{line}");
                 assert!(!line.contains("tenant="), "{line}");
             }
             if ansi {
-                assert!(raw.contains("\x1b[36mGET    \x1b[0m"), "{raw:?}");
-                for (status, color) in [(200, 41), (302, 75), (404, 220), (500, 203)] {
+                assert!(raw.contains("\x1b[38;5;117mGET    \x1b[0m"), "{raw:?}");
+                for (status, color) in [(200, 42), (302, 75), (404, 214), (500, 204)] {
                     assert!(raw.contains(&format!("\x1b[38;5;{color}m{status}\x1b[0m")), "{raw:?}");
                 }
                 let request = raw
                     .lines()
                     .find(|line| line.contains("/users/7  ") && line.starts_with('\x1b'))
                     .unwrap();
-                assert!(request.contains("\x1b[2m"), "{request:?}");
+                assert!(request.contains("\x1b[38;5;243m"), "{request:?}");
                 assert!(request.ends_with("\x1b[0m"), "{request:?}");
             }
         } else {
@@ -455,12 +459,7 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             .unwrap();
         assert_eq!(warning["context"]["tenant"], "acme");
 
-        let file = std::fs::read_dir(root.join("storage/logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-            .unwrap();
-        let file = std::fs::read_to_string(file).unwrap();
+        let file = daily_log(&root);
         let request = file.lines().find(|line| line.contains("GET /users/7 200 ")).unwrap();
         assert!(request.contains("laravel::request:"), "{request}");
         assert!(request.contains("status=200"), "{request}");
@@ -541,12 +540,7 @@ fn piped_logs_respect_color_overrides() {
                 );
             }
         }
-        let file = std::fs::read_dir(root.join("storage/logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-            .unwrap();
-        let file = std::fs::read_to_string(file).unwrap();
+        let file = daily_log(&root);
         assert!(file.contains("color probe"));
         assert!(!file.contains('\x1b'), "file logs must never contain ANSI colors");
     }
@@ -629,12 +623,7 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
             assert!(output.contains("reporter diagnostic"), "{output}");
             assert!(output.contains("separate reported failure"), "{output}");
         }
-        let file = std::fs::read_dir(root.join("storage/logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-            .unwrap();
-        let output = std::fs::read_to_string(file).unwrap();
+        let output = daily_log(&root);
         assert_eq!(output.matches("missing-store").count(), 3, "{output}");
         assert!(output.contains("separate reported failure"), "{output}");
     }
@@ -692,4 +681,47 @@ fn a_log_check_every_channel_rejects_keeps_the_next_line() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("the line after the check"), "{stderr}");
     assert!(stderr.contains("dependency: a log record"), "{stderr}");
+}
+
+/// An application that installs its own `log` logger in `main` still gets the framework's tracing logs.
+#[test]
+fn a_log_logger_installed_first_keeps_the_application_logs() {
+    struct Silent;
+
+    impl log::Log for Silent {
+        fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, _: &log::Record<'_>) {}
+
+        fn flush(&self) {}
+    }
+
+    if std::env::var_os("OMEGA_TEST_LOG_LOGGER_FIRST").is_some() {
+        log::set_logger(&Silent).unwrap();
+        let app = Application::configure()
+            .replace_env(Env::default())
+            .with_config(|config, _| config.logging.channels = vec![LogChannel::stderr()])
+            .create();
+        let guard = app
+            .init_logging()
+            .expect("installs the tracing logger beside the `log` logger");
+        tracing::warn!("a line after the `log` logger");
+        drop(guard);
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "logging::a_log_logger_installed_first_keeps_the_application_logs",
+            "--nocapture",
+        ])
+        .env("OMEGA_TEST_LOG_LOGGER_FIRST", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("a line after the `log` logger"), "{stderr}");
 }

@@ -7,17 +7,17 @@ use crate::http::UploadedFile;
 const IMAGES: [&str; 5] = ["jpg", "png", "gif", "bmp", "webp"];
 
 pub(super) fn file(field: &Field<'_>) -> crate::Result<Option<Message>> {
-    every(field, "file", Message::new("file"), |_| true)
+    every(field, "file", Message::rule("file"), |_| true)
 }
 
 pub(super) fn image(field: &Field<'_>) -> crate::Result<Option<Message>> {
-    every(field, "image", Message::new("image"), |file| {
+    every(field, "image", Message::rule("image"), |file| {
         file.extension().is_some_and(|extension| IMAGES.contains(&extension))
     })
 }
 
 pub(super) fn mimes(field: &Field<'_>, extensions: &[String]) -> crate::Result<Option<Message>> {
-    let failure = Message::new("mimes").with("values", extensions.join(", "));
+    let failure = Message::rule("mimes").with("values", extensions.join(", "));
     every(field, "mimes", failure, |file| {
         file.extension().is_some_and(|detected| {
             extensions
@@ -28,7 +28,7 @@ pub(super) fn mimes(field: &Field<'_>, extensions: &[String]) -> crate::Result<O
 }
 
 pub(super) fn mime_types(field: &Field<'_>, types: &[String]) -> crate::Result<Option<Message>> {
-    let failure = Message::new("mime_types").with("values", types.join(", "));
+    let failure = Message::rule("mime_types").with("values", types.join(", "));
     every(field, "mime_types", failure, |file| {
         file.content_type().is_some_and(|detected| {
             types.iter().any(|kind| match kind.strip_suffix("/*") {
@@ -40,7 +40,7 @@ pub(super) fn mime_types(field: &Field<'_>, types: &[String]) -> crate::Result<O
 }
 
 pub(super) fn extensions(field: &Field<'_>, extensions: &[String]) -> crate::Result<Option<Message>> {
-    let failure = Message::new("extensions").with("values", extensions.join(", "));
+    let failure = Message::rule("extensions").with("values", extensions.join(", "));
     every(field, "extensions", failure, |file| {
         file.client_extension().is_some_and(|client| {
             extensions
@@ -51,12 +51,12 @@ pub(super) fn extensions(field: &Field<'_>, extensions: &[String]) -> crate::Res
 }
 
 pub(super) fn min_kilobytes(field: &Field<'_>, min: usize) -> crate::Result<Option<Message>> {
-    let failure = Message::new("min_kilobytes").with("min", min.to_string());
+    let failure = Message::rule("min_kilobytes").with("min", min.to_string());
     every(field, "min_kilobytes", failure, |file| file.size() >= kilobytes(min))
 }
 
 pub(super) fn max_kilobytes(field: &Field<'_>, max: usize) -> crate::Result<Option<Message>> {
-    let failure = Message::new("max_kilobytes").with("max", max.to_string());
+    let failure = Message::rule("max_kilobytes").with("max", max.to_string());
     every(field, "max_kilobytes", failure, |file| file.size() <= kilobytes(max))
 }
 

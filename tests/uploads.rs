@@ -58,6 +58,16 @@ struct Import {
     photos: Vec<UploadedFile>,
 }
 
+#[derive(serde::Deserialize, Validate)]
+#[validate(public)]
+struct AvatarChoice {
+    avatar: Option<UploadedFile>,
+    #[validate(required_without("avatar"))]
+    avatar_url: Option<String>,
+    #[validate(prohibited)]
+    attachment: Option<UploadedFile>,
+}
+
 fn png(size: usize) -> Vec<u8> {
     [PNG, &vec![0; size - PNG.len()]].concat()
 }
@@ -83,6 +93,11 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
                     let photos: Vec<_> = import.photos.iter().map(|photo| photo.client_name()).collect();
                     let contacts = import.contacts.as_ref().map(|contacts| contacts.client_name());
                     format!("{} {}", photos.join(" "), contacts.unwrap_or("no contacts"))
+                });
+                route.post("/avatar-choice", async |Valid(choice): Valid<AvatarChoice>| {
+                    let avatar = choice.avatar.as_ref().map(UploadedFile::client_name);
+                    let attachment = choice.attachment.as_ref().map(UploadedFile::client_name);
+                    format!("{avatar:?} {:?} {attachment:?}", choice.avatar_url)
                 });
                 route.post("/avatar", |request: Request| async move {
                     Json(json!({
@@ -468,6 +483,29 @@ async fn file_rules_check_every_file_of_a_list_and_skip_a_missing_optional_file(
         .assert_invalid_messages(&[(
             "contacts",
             "The contacts field must have one of the following extensions: csv.",
+        )]);
+}
+
+#[tokio::test]
+async fn presence_rules_count_an_upload_as_a_submitted_value() {
+    let app = app();
+
+    app.post("/avatar-choice")
+        .attach("avatar", Attachment::from_data(PNG, "me.png"))
+        .await
+        .assert_ok()
+        .assert_see("Some(\"me.png\") None None");
+    app.post("/avatar-choice")
+        .form([("avatar_url", "https://example.com/me.png")])
+        .attach("attachment", Attachment::from_data(PNG, "extra.png"))
+        .await
+        .assert_invalid_messages(&[("attachment", "The attachment field is prohibited.")]);
+    app.post("/avatar-choice")
+        .form([("note", "none")])
+        .await
+        .assert_invalid_messages(&[(
+            "avatar_url",
+            "The avatar url field is required when avatar is not present.",
         )]);
 }
 

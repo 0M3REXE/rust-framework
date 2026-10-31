@@ -114,7 +114,7 @@ impl Unique {
                 .transpose()?,
             Some(Ignore::Route(parameter)) => {
                 let id = field.request("unique")?.route(parameter).ok_or_else(|| {
-                    crate::Error::msg(
+                    crate::abort_with(
                         500,
                         format!("the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"),
                     )
@@ -128,7 +128,7 @@ impl Unique {
             .find(value, ignored.map(|ignored| (self.ignore_column.as_str(), ignored)))
             .await?;
 
-        Ok(taken.then(|| Message::new("unique")))
+        Ok(taken.then(|| Message::rule("unique")))
     }
 }
 
@@ -149,7 +149,7 @@ impl Exists {
 
         let found = self.0.find(value, None).await?;
 
-        Ok((!found).then(|| Message::new("exists")))
+        Ok((!found).then(|| Message::rule("exists")))
     }
 }
 
@@ -174,7 +174,7 @@ impl Lookup {
         let ignore_column = ignored.as_ref().map(|(column, _)| *column);
         for identifier in [self.table.as_str(), &self.column].into_iter().chain(ignore_column) {
             if !is_identifier_path(identifier) {
-                return Err(crate::Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!("`{identifier}` isn't a table or column name for a database validation rule"),
                 ));
@@ -186,20 +186,22 @@ impl Lookup {
             return Ok(false);
         }
         let mut template = String::from("SELECT 1 FROM {table} WHERE {column} = ?");
-        let ignored = ignored.map(|(_, ignored)| {
-            let (key, id) = match (ignored, connection.driver()) {
+        let ignored = ignored
+            .map(|(_, ignored)| match (ignored, connection.driver()) {
                 (Ignored::Text(id), Driver::MySql) => ("CAST({ignore} AS CHAR)", db::Value::Text(Some(id.into()))),
                 (Ignored::Text(id), _) => ("CAST({ignore} AS TEXT)", db::Value::Text(Some(id.into()))),
                 (Ignored::Value(id), _) => ("{ignore}", id),
-            };
-            let (before, after) = match connection.driver() {
-                Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
-                Driver::Sqlite => (" AND ", " IS NOT ?"),
-                Driver::MySql => (" AND NOT (", " <=> ?)"),
-            };
-            template.extend([before, key, after]);
-            id
-        });
+            })
+            .filter(|(_, id)| holds(connection.driver(), id))
+            .map(|(key, id)| {
+                let (before, after) = match connection.driver() {
+                    Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
+                    Driver::Sqlite => (" AND ", " IS NOT ?"),
+                    Driver::MySql => (" AND NOT (", " <=> ?)"),
+                };
+                template.extend([before, key, after]);
+                id
+            });
         template.push_str(" LIMIT 1");
 
         let identifiers = [
@@ -217,7 +219,8 @@ impl Lookup {
 }
 
 /// Whether the driver can bind the value. One it can't, such as an unsigned integer above
-/// `i64::MAX` on PostgreSQL, isn't in any column, so the lookup skips the query instead of failing.
+/// `i64::MAX` on PostgreSQL, isn't in any column, so the lookup skips the query instead of failing,
+/// and an ignored ID it can't bind skips no row.
 fn holds(driver: Driver, value: &db::Value<'_>) -> bool {
     match (value, driver) {
         (db::Value::UnsignedInteger(Some(value)), Driver::Postgres | Driver::Sqlite) => i64::try_from(*value).is_ok(),
@@ -230,7 +233,7 @@ fn id_text(id: &Value) -> crate::Result<String> {
     match id {
         Value::String(id) => Ok(id.clone()),
         Value::Number(id) => Ok(id.to_string()),
-        _ => Err(crate::Error::msg(
+        _ => Err(crate::abort_with(
             500,
             "the `unique` rule ignores the user's row by ID, so the ID must serialize as a number or string",
         )),

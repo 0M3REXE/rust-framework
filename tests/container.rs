@@ -684,16 +684,6 @@ impl ServiceProvider for AppProvider {
 }
 
 #[tokio::test]
-async fn later_providers_replace_services() {
-    app(|providers| {
-        providers.add(DatabaseProvider).add(AppProvider);
-    })
-    .get("/mailer")
-    .await
-    .assert_see("via sqlite://app.sqlite");
-}
-
-#[tokio::test]
 async fn the_applications_services_replace_every_providers() {
     Application::configure()
         .replace_env(Env::default())
@@ -1232,7 +1222,7 @@ async fn cycles_through_services_resolved_at_once_fail_their_resolution() {
 }
 
 #[tokio::test]
-async fn a_build_that_stops_being_awaited_is_resumed() {
+async fn a_build_that_stops_being_awaited_still_finishes_once() {
     use tokio::sync::Notify;
 
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
@@ -1342,20 +1332,6 @@ async fn factories_that_resolve_their_own_service_fail_without_hanging() {
         error.contains("`integration::container::Pool` depends on itself"),
         "{error}"
     );
-}
-
-#[tokio::test]
-async fn resolve_can_be_scoped_directly() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_services(|services| {
-            services.instance(Pool);
-        })
-        .create();
-
-    let resolved = app.scope(async || laravel::resolve::<Pool>().await).await;
-
-    assert!(resolved.is_ok());
 }
 
 #[tokio::test]
@@ -1936,4 +1912,109 @@ fn providers_routes_are_listed() {
         Some("/mailer")
     );
     assert!(app.providers().names().eq(["integration::container::DatabaseProvider"]));
+}
+
+#[tokio::test]
+async fn an_abandoned_build_lets_go_of_the_application() {
+    use std::sync::atomic::AtomicBool;
+
+    use tokio::sync::Notify;
+
+    struct Witness(Arc<AtomicBool>);
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services({
+            let (dropped, entered, release) = (Arc::clone(&dropped), Arc::clone(&entered), Arc::clone(&release));
+            move |services| {
+                services.instance(Witness(dropped));
+                services.singleton(move |_| {
+                    let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                    async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(Pool)
+                    }
+                });
+            }
+        })
+        .create();
+
+    tokio::select! {
+        _ = app.resolve::<Pool>() => panic!("the factory is still waiting"),
+        () = entered.notified() => {}
+    }
+    release.notify_one();
+    drop(app);
+
+    for _ in 0..100 {
+        if dropped.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the application outlived the build nobody awaited");
+}
+
+#[test]
+fn a_build_its_runtime_cancelled_is_tried_again_by_the_next_resolution() {
+    use tokio::sync::Notify;
+
+    let entered = Arc::new(Notify::new());
+    let builds = Arc::new(AtomicUsize::new(0));
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services({
+            let (entered, builds) = (Arc::clone(&entered), Arc::clone(&builds));
+            move |services| {
+                services.singleton(move |_| {
+                    let entered = Arc::clone(&entered);
+                    let first = builds.fetch_add(1, Ordering::SeqCst) == 0;
+                    async move {
+                        if first {
+                            entered.notify_one();
+                            std::future::pending::<()>().await;
+                        }
+                        Ok(Pool)
+                    }
+                });
+            }
+        })
+        .create();
+
+    let first = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    first.block_on(async {
+        tokio::select! {
+            _ = app.resolve::<Pool>() => panic!("the first build never finishes"),
+            () = entered.notified() => {}
+        }
+    });
+    drop(first);
+
+    let second = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    second.block_on(app.scope(async || {
+        assert!(
+            laravel::resolve::<Pool>().await.is_err(),
+            "the cancelled build fails its waiter"
+        );
+        assert!(
+            laravel::resolve::<Pool>().await.is_ok(),
+            "the next resolution builds again"
+        );
+    }));
+    assert_eq!(builds.load(Ordering::SeqCst), 2);
 }

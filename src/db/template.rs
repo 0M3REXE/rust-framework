@@ -4,17 +4,32 @@ use super::sqlx::AssertSqlSafe;
 use super::{AnyConnection, AnyQuery, Driver};
 
 /// Prepare SQL written with `{name}` identifiers and `?` placeholders for the connection's
-/// driver. The function replaces each name with its quoted identifier and numbers placeholders on
-/// PostgreSQL. Check identifiers with [`is_identifier_path`] first.
+/// driver. The function replaces each name with its quoted identifier, or quotes the name itself
+/// when `identifiers` doesn't map it, and numbers placeholders on PostgreSQL. Check identifiers
+/// with [`is_identifier_path`] first.
 pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &[(&str, &str)]) -> AnyQuery<'static> {
     connection.query(AssertSqlSafe(render(connection.driver(), template, identifiers)))
 }
 
 pub(crate) fn render(driver: Driver, template: &str, identifiers: &[(&str, &str)]) -> String {
-    let mut sql = template.to_owned();
-    for (name, identifier) in identifiers {
-        sql = sql.replace(&format!("{{{name}}}"), &quote(driver, identifier));
+    let mut sql = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        sql.push_str(&rest[..start]);
+        rest = &rest[start + 1..];
+        match rest.split_once('}') {
+            Some((name, after)) if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+                let identifier = identifiers
+                    .iter()
+                    .find_map(|&(mapped, identifier)| (mapped == name).then_some(identifier))
+                    .unwrap_or(name);
+                sql.push_str(&quote(driver, identifier));
+                rest = after;
+            }
+            _ => sql.push('{'),
+        }
     }
+    sql.push_str(rest);
     if driver == Driver::Postgres {
         sql = numbered_placeholders(&sql);
     }
@@ -76,10 +91,17 @@ mod tests {
     }
 
     #[test]
-    fn postgres_placeholders_are_numbered() {
+    fn names_are_quoted_and_postgres_placeholders_are_numbered() {
+        let template = "SELECT {payload} FROM {table} WHERE {id} = ? AND data = '{}' AND attempts < ?";
+        let identifiers = [("table", "app.jobs"), ("id", "job_id")];
+
         assert_eq!(
-            numbered_placeholders("WHERE key = ? AND expiration <= ?"),
-            "WHERE key = $1 AND expiration <= $2"
+            render(Driver::MySql, template, &identifiers),
+            "SELECT `payload` FROM `app`.`jobs` WHERE `job_id` = ? AND data = '{}' AND attempts < ?"
+        );
+        assert_eq!(
+            render(Driver::Postgres, template, &identifiers),
+            r#"SELECT "payload" FROM "app"."jobs" WHERE "job_id" = $1 AND data = '{}' AND attempts < $2"#
         );
     }
 }

@@ -13,7 +13,7 @@
 //!     fn build(self) -> laravel::Result<Message> {
 //!         Ok(Message::new()
 //!             .subject(format!("Order #{} has shipped", self.order_id))
-//!             .html(view("mail.order-shipped", data! { order_id => self.order_id })))
+//!             .view(view("mail.order-shipped", data! { order_id => self.order_id })))
 //!     }
 //! }
 //!
@@ -38,16 +38,17 @@ mod pending;
 pub mod resend;
 #[cfg(feature = "ses")]
 mod ses;
+mod text;
 mod transport;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
+use crate::Result;
 use crate::config::mail::{Mail as MailConfig, MailerConfig};
 use crate::container::{Container, Inject};
 use crate::context::Context;
-use crate::{Error, Result};
 
 pub use self::address::{Address, Recipients};
 pub use self::attachment::Attachment;
@@ -56,8 +57,57 @@ pub use self::drivers::{Drivers, MailerDefinition};
 pub use self::email::{Email, SentMessage, TransportOption};
 pub use self::fake::{MailFake, QueuedEmail, fake};
 pub use self::message::{Body, Mailable, Message};
+
 pub use self::pending::{PendingMail, PendingQueue, PendingSend};
+pub(crate) use self::pending::{Rendered, queue_placement};
 pub use self::transport::Transport;
+/// Implement [`Mailable`] for a struct whose fields are its view's data.
+///
+/// ```no_run
+/// use laravel::mail::{self, Attachment, Mailable};
+///
+/// #[derive(Mailable)]
+/// #[mail(subject = "Order #{order_id} has shipped")]
+/// pub struct OrderShipped {
+///     pub order_id: u64,
+///     pub tracking_url: String,
+///     #[mail(attach)]
+///     pub invoice: Attachment,
+/// }
+///
+/// # async fn example(invoice: Attachment) -> laravel::Result<()> {
+/// let tracking_url = "https://acme.test/track/42".to_owned();
+///
+/// mail::to("taylor@laravel.com")
+///     .queue(OrderShipped { order_id: 42, tracking_url, invoice })
+///     .await?;
+/// # Ok(()) }
+/// ```
+///
+/// The message's view is `mail.order-shipped`, named after the struct in kebab case. The view
+/// receives each field under its name, as `{{ order_id }}` and `{{ tracking_url }}`, so every field
+/// type must implement `Serialize`. The derive passes the view to [`Message::view`], which renders
+/// the HTML body and generates the text body.
+///
+/// These options go on the struct, in `#[mail(..)]`:
+///
+/// | Option | Sets | Default |
+/// | --- | --- | --- |
+/// | `view = "mail.shipped"` | The view | `mail.` and the struct's name in kebab case |
+/// | `text = "mail.shipped-text"` | A view for the text body. Without `view`, the message has no HTML body | Text generated from the view |
+/// | `subject = "Order #{order_id}"` | The subject. Each `{field}` placeholder shows that field with `Display`, and accepts format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
+///
+/// These options go on a field:
+///
+/// | Option | Adds the field as | The view receives it |
+/// | --- | --- | --- |
+/// | `#[mail(to)]`, `cc`, `bcc`, `reply_to` | Recipients, such as a `User` with `From<&User> for Address` | Yes |
+/// | `#[mail(attach)]` | An [`Attachment`] | No |
+///
+/// A send adds the recipients it names, as in `mail::to(&user)`, to the recipients from the fields.
+/// Compute values such as URLs in a constructor, which runs in the sender's context as `build`
+/// does. For tags, headers, or other message fields, implement [`Mailable`] yourself.
+pub use laravel_omega_macros::Mailable;
 
 use self::transport::{ErasedTransport, FailoverTransport, LazyTransport, LogTransport, Mailer};
 
@@ -159,16 +209,10 @@ impl fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
-/// Whether a provider's HTTP status refuses the email for good: a 4xx other than a timeout, a
-/// conflict, or a rate limit.
-fn permanent(status: u16) -> bool {
-    (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
-}
-
 /// Reject text that would break a header onto another line...
 fn check_line(value: &str, what: &str) -> Result<()> {
     if value.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!(
                 "{what} `{}` can't contain line breaks or control characters",
@@ -188,7 +232,7 @@ fn check_token(value: &str, what: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
     if !valid {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!(
                 "{what} `{}` must be 1 to 256 ASCII letters, digits, `_`, or `-`",
@@ -200,39 +244,30 @@ fn check_token(value: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
-/// The application's mailers, by name. A mailer's transport is created on its first send.
+/// The application's mailers, by name, built at startup. A custom driver's factory runs on its
+/// mailer's first send.
 pub(crate) struct MailManager {
     default: String,
-    mailers: Mutex<BTreeMap<String, Slot>>,
-    drivers: Factories,
-    services: Container,
+    mailers: BTreeMap<String, Mailer>,
     fakes: Arc<fake::Fakes>,
 }
 
-enum Slot {
-    Defined(MailerConfig),
-    Created(Mailer),
-}
-
 impl MailManager {
-    pub(crate) fn new(config: &MailConfig, drivers: Factories, services: Container) -> Self {
-        let mailers = config
-            .mailers
-            .iter()
-            .map(|(name, mailer)| (name.clone(), Slot::Defined(mailer.clone())))
-            .collect();
+    pub(crate) fn new(config: &MailConfig, drivers: &Factories, services: &Container) -> Self {
+        let mut mailers = BTreeMap::new();
+        for name in config.mailers.keys() {
+            build(name, config, drivers, services, &mut mailers);
+        }
 
         Self {
             default: config.default.clone(),
-            mailers: Mutex::new(mailers),
-            drivers,
-            services,
+            mailers,
             fakes: Arc::default(),
         }
     }
 
     fn of(context: &Context) -> Inject<Self> {
-        Inject::new(
+        Inject::from(
             context
                 .services()
                 .built()
@@ -240,83 +275,64 @@ impl MailManager {
         )
     }
 
-    fn mailer(&self, name: &str) -> Result<Mailer> {
-        let config = match self.mailers.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
-            None => return Err(Error::msg(500, format!("mailer `{name}` isn't defined"))),
-            Some(Slot::Created(mailer)) => return Ok(mailer.clone()),
-            Some(Slot::Defined(config)) => config.clone(),
-        };
-
-        // Create outside the lock, since a failover mailer resolves the mailers it uses...
-        let created = Mailer {
-            name: name.into(),
-            driver: config.driver().to_ascii_lowercase().into(),
-            transport: self.create(name, &config)?,
-        };
-
-        let mut mailers = self.mailers.lock().unwrap_or_else(PoisonError::into_inner);
-        let slot = mailers.entry(name.to_owned()).or_insert(Slot::Defined(config));
-        if let Slot::Defined(_) = slot {
-            *slot = Slot::Created(created);
-        }
-        let Slot::Created(mailer) = slot else {
-            unreachable!("the mailer was just created");
-        };
-        let mailer = mailer.clone();
-        drop(mailers);
-
-        Ok(mailer)
+    fn mailer(&self, name: &str) -> Result<&Mailer> {
+        self.mailers
+            .get(name)
+            .ok_or_else(|| crate::abort_with(500, format!("mailer `{name}` isn't defined")))
     }
+}
 
-    fn create(&self, name: &str, config: &MailerConfig) -> Result<Arc<dyn ErasedTransport>> {
-        if let Some(factory) = self.drivers.0.get(&config.driver().to_ascii_lowercase()) {
-            let definition = MailerDefinition::new(name, config.clone());
-            return Ok(Arc::new(LazyTransport::new(
-                definition,
-                Arc::clone(factory),
-                self.services.clone(),
-            )));
-        }
-
-        match config {
-            MailerConfig::Resend(settings) => Ok(Arc::new(resend::ResendTransport::new(settings.clone()))),
+/// Build the named mailer and, first, the mailers it fails over to. Startup has checked that
+/// every driver is registered and every failover mailer is defined, without cycles.
+fn build(
+    name: &str,
+    config: &MailConfig,
+    drivers: &Factories,
+    services: &Container,
+    mailers: &mut BTreeMap<String, Mailer>,
+) -> Mailer {
+    if let Some(mailer) = mailers.get(name) {
+        return mailer.clone();
+    }
+    let settings = &config.mailers[name];
+    let driver = settings.driver().to_ascii_lowercase();
+    let transport: Arc<dyn ErasedTransport> = if let Some(factory) = drivers.0.get(&driver) {
+        let definition = MailerDefinition::new(name, settings.clone());
+        Arc::new(LazyTransport::new(definition, Arc::clone(factory), services.clone()))
+    } else {
+        match settings {
+            MailerConfig::Resend(settings) => Arc::new(resend::ResendTransport::new(settings.clone())),
             #[cfg(feature = "ses")]
-            MailerConfig::Ses(settings) => Ok(Arc::new(ses::SesTransport::new(settings.clone()))),
+            MailerConfig::Ses(settings) => Arc::new(ses::SesTransport::new(settings.clone())),
             #[cfg(not(feature = "ses"))]
-            MailerConfig::Ses(_) => Err(Error::msg(500, format!("mailer `{name}` needs the `ses` feature"))),
-            MailerConfig::Log => Ok(Arc::new(LogTransport)),
+            MailerConfig::Ses(_) => Arc::new(transport::SesUnavailable(name.to_owned())),
+            MailerConfig::Log => Arc::new(LogTransport),
             MailerConfig::Failover(failover) => {
-                let mailers = failover
+                let members = failover
                     .mailers
                     .iter()
-                    .map(|mailer| self.mailer(mailer))
-                    .collect::<Result<_>>()?;
-
-                Ok(Arc::new(FailoverTransport::new(name, mailers)))
+                    .map(|member| build(member, config, drivers, services, mailers))
+                    .collect();
+                Arc::new(FailoverTransport::new(name, members))
             }
-            MailerConfig::Custom(mailer) => Err(Error::msg(
-                500,
-                format!(
-                    "mailer `{name}` uses driver `{}`, which isn't registered",
-                    mailer.driver
-                ),
-            )),
+            MailerConfig::Custom(_) => unreachable!("startup rejects mailers whose driver isn't registered"),
         }
-    }
+    };
+    let mailer = Mailer {
+        name: name.into(),
+        driver: driver.into(),
+        transport,
+    };
+    mailers.insert(name.to_owned(), mailer.clone());
+
+    mailer
 }
 
 impl fmt::Debug for MailManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<String> = self
-            .mailers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .keys()
-            .cloned()
-            .collect();
         f.debug_struct("MailManager")
             .field("default", &self.default)
-            .field("mailers", &names)
+            .field("mailers", &self.mailers.keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }

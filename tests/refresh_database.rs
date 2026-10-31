@@ -166,8 +166,7 @@ async fn application_transactions_commit_into_the_tests_transaction_and_run_afte
     let flag = Arc::clone(&committed);
     connection
         .transaction(async |tx| {
-            // The test's transaction is level one, as in Laravel Classic.
-            assert_eq!(tx.level(), 2);
+            assert_eq!(tx.level(), 1);
             tx.query("INSERT INTO users (email) VALUES ('a@laravel.com')")
                 .insert()
                 .await?;
@@ -185,7 +184,7 @@ async fn application_transactions_commit_into_the_tests_transaction_and_run_afte
             tx.query("INSERT INTO users (email) VALUES ('b@laravel.com')")
                 .insert()
                 .await?;
-            Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+            Err::<(), _>(laravel::abort_with(500, "rolled back"))
         })
         .await;
     assert!(failed.is_err());

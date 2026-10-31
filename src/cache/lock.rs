@@ -2,8 +2,7 @@ use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use jiff::ZonedArithmetic;
 
@@ -132,11 +131,13 @@ impl Lock {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
     {
+        let (guard, callback) = self.release_on_drop(callback);
         if !self.acquire().await? {
+            guard.disarm();
             return Ok(None);
         }
 
-        self.run_and_release(callback).await.map(Some)
+        self.run_and_release(guard, callback).await.map(Some)
     }
 
     /// Wait up to `wait` for the lock, trying again every [`between_attempts`](Self::between_attempts).
@@ -234,16 +235,35 @@ impl Lock {
         self.store.as_ref()
     }
 
-    async fn run_and_release<T, F, Fut>(&self, callback: F) -> Result<T>
+    /// Arm the release for a caller that stops waiting, before it takes the lock, because the store
+    /// can take the lock before the caller stops waiting for its answer. Releasing a lock this owner
+    /// never took does nothing. Returns the callback's future, which isn't run until awaited.
+    fn release_on_drop<T, F, Fut>(&self, callback: F) -> (ReleaseOnDrop<'_>, impl Future<Output = Result<T>>)
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
     {
+        // A commit the callback began can outlive it, so a release after the caller stops waiting
+        // waits for that commit...
+        #[cfg(feature = "database")]
+        let (commits, callback) = crate::db::callbacks::Commits::track(async move { callback().await });
+        #[cfg(not(feature = "database"))]
+        let callback = async move { callback().await };
         let guard = ReleaseOnDrop {
             lock: Some(self),
             context: super::repository::context(),
+            #[cfg(feature = "database")]
+            commits,
         };
-        let result = callback().await;
+        (guard, callback)
+    }
+
+    async fn run_and_release<T>(
+        &self,
+        guard: ReleaseOnDrop<'_>,
+        callback: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let result = callback.await;
         let released = self.release().await;
         guard.disarm();
 
@@ -255,7 +275,7 @@ impl Lock {
 
     fn positive_ttl(&self, ttl: Duration) -> Result<Duration> {
         if ttl.is_zero() {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("the cache lock `{}` needs a duration longer than zero", self.name),
             ));
@@ -270,6 +290,9 @@ impl Lock {
 struct ReleaseOnDrop<'a> {
     lock: Option<&'a Lock>,
     context: Context,
+    /// Commits the callback began, which the release waits for.
+    #[cfg(feature = "database")]
+    commits: Arc<crate::db::callbacks::Commits>,
 }
 
 impl ReleaseOnDrop<'_> {
@@ -285,8 +308,14 @@ impl Drop for ReleaseOnDrop<'_> {
         };
 
         // The future was dropped mid-callback, so release in the background, under its context...
+        #[cfg(feature = "database")]
+        let commits = Arc::clone(&self.commits);
         self.context.clone().sync_scope(|| {
-            let _ = crate::task::background(async move { lock.release().await.map(drop) });
+            let _ = crate::task::background(async move {
+                #[cfg(feature = "database")]
+                commits.finished().await;
+                lock.release().await.map(drop)
+            });
         });
     }
 }
@@ -324,9 +353,10 @@ impl Block<'_> {
         Fut: Future<Output = Result<T>>,
     {
         let lock = self.lock;
+        let (guard, callback) = lock.release_on_drop(callback);
         self.await?;
 
-        lock.run_and_release(callback).await
+        lock.run_and_release(guard, callback).await
     }
 
     async fn acquire(self) -> Result<()> {
@@ -394,16 +424,5 @@ impl fmt::Display for LockTimeout {
 impl std::error::Error for LockTimeout {}
 
 pub(super) fn owner_token() -> String {
-    let mut bytes = [0_u8; 16];
-    if getrandom::fill(&mut bytes).is_err() {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let unique = (nanos << 32) ^ u128::from(std::process::id()) ^ u128::from(NEXT.fetch_add(1, Ordering::Relaxed));
-        bytes = unique.to_le_bytes();
-    }
-
-    hex::encode(bytes)
+    crate::str::random(32)
 }

@@ -19,7 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Migrations are like version control for your database. Each migration is a Rust file that changes your schema with SQL, and every copy of your application applies the same changes in the same order. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` only runs the ones a database hasn't seen. Migrations only run forward. To undo a change, you add a new migration.
+Migrations are like version control for your database, so every copy of your application ends up with the same schema. Each migration is a Rust file that changes your schema with SQL. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` runs only the ones a database hasn't seen.
 
 Migrations compile into your application's binary. A deployed server runs `./app migrate --force` without your source files.
 
@@ -49,14 +49,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Migrations use the same [query API](database.md#running-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `migrate` runs inside your application, so `config()` and the container work too.
+Migrations use the same [query API](database.md#raw-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `migrate` runs inside your application, so `config()` and the container work too.
 
 A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel Omega writes the migration's row in the `migrations` table in the same transaction. If any statement fails, PostgreSQL and SQLite keep neither the schema changes nor the row, so you can fix the migration and run it again.
 
 > [!WARNING]
 > On MySQL, a DDL statement such as `CREATE TABLE` commits everything before it and ends the transaction, so every statement after it commits as it runs. A failed migration can leave those changes behind. Only a migration without DDL rolls back as a whole.
 
-Queries join the transaction only when they run through `tx`. A query on the same connection that doesn't go through `tx`, such as a connection-free `db::query!` or one in a service you call, returns an error, as it does in any [transaction](database.md#transactions). Pass `tx` to the code you call.
+Every query on the migration's connection runs in its transaction, including a connection-free `db::query!` or one in a service you call, as in any [transaction](database.md#transactions).
 
 <a name="creating-a-migration"></a>
 ### Creating a migration
@@ -81,7 +81,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction
 
-Some statements can't run in a transaction, such as PostgreSQL's `CREATE INDEX CONCURRENTLY`. Others shouldn't, such as a backfill of millions of rows that should commit in chunks. To run a migration without a transaction, take `&AnyConnection` instead:
+Some statements can't run in a transaction, such as PostgreSQL's `CREATE INDEX CONCURRENTLY`, and a large backfill may need to commit in chunks. To run a migration without a transaction, take `&AnyConnection` instead:
 
 ```rust
 // database/migrations/2026_10_27_160000_index_posts_slug.rs
@@ -121,7 +121,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 <a name="changing-a-migration-that-has-run"></a>
 ### Changing a migration that has run
 
-Migrations only run forward. There's no `down` function and no command that rolls a migration back. To change or undo what a migration did, add a new migration. For example, to remove a column that an earlier migration added, write a migration that drops it:
+Migrations only run forward. There's no `down` function and no command that rolls a migration back. To change or undo what a migration did, add a new migration, such as one that drops a column an earlier migration added:
 
 ```rust
 // database/migrations/2026_11_02_090000_drop_posts_published_at.rs
@@ -134,9 +134,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Don't edit a migration after another database, such as production, has run it. Laravel Omega records migrations by name, so that database never runs the edited version.
-
-If only your development database has run the migration, you can edit it. Then rebuild the database with [`migrate:fresh`](#dropping-all-tables).
+Don't edit a migration after another database, such as production, has run it. Laravel Omega records migrations by name, so that database never runs the edited version. If only your development database has run the migration, you can edit it, then rebuild the database with [`migrate:fresh`](#dropping-all-tables).
 
 <a name="registering-migrations"></a>
 ## Registering migrations
@@ -153,7 +151,7 @@ Application::configure()
 <a name="rebuilding-after-adding-a-migration"></a>
 ### Rebuilding after adding a migration
 
-Editing a migration rebuilds your application. Adding or deleting one doesn't on its own, because Cargo doesn't watch directories for macros. The skeleton's `build.rs` tells Cargo to watch the migrations directory:
+Editing a migration rebuilds your application, but Cargo doesn't notice an added or deleted one on its own. The skeleton's `build.rs` tells Cargo to watch the migrations directory:
 
 ```rust
 // build.rs
@@ -186,14 +184,12 @@ To run every migration that hasn't run yet, use the `migrate` command:
 cargo run -- migrate
 ```
 
-`migrate` creates the `migrations` table the first time, then runs pending migrations in name order. It records each one with the same batch number, one higher than the previous run's, so `migrate:status` shows which run applied each migration.
-
-If a migration fails, `migrate` stops and prints the database's error, along with the SQL that caused it. The migrations before it stay applied.
+`migrate` creates the `migrations` table the first time, then runs pending migrations in name order. Each run records its migrations with one batch number, one higher than the previous run's. If a migration fails, `migrate` stops and prints the database's error and the SQL that caused it. The migrations before it stay applied.
 
 <a name="creating-a-missing-database"></a>
 ### Creating a missing database
 
-If your PostgreSQL or MySQL connection names a database that doesn't exist yet, as on a new machine, `migrate` warns you and asks whether to create it. The answer defaults to **Yes**:
+If your PostgreSQL or MySQL connection names a database that doesn't exist yet, `migrate` warns you and asks whether to create it. The answer defaults to **Yes**:
 
 ```text
 ▲ The database `laravel` doesn't exist on the `postgres` connection.
@@ -204,7 +200,7 @@ Laravel Omega creates the database with the connection's credentials, so its use
 <a name="dropping-all-tables"></a>
 ### Dropping all tables
 
-`migrate:fresh` drops every table in the database, then runs every migration. Use it to rebuild a development database, such as after you edit a migration:
+`migrate:fresh` drops every table in the database, then runs every migration. Use it to rebuild a development database:
 
 ```shell
 cargo run -- migrate:fresh
@@ -218,18 +214,18 @@ It drops tables that no migration created too, and foreign keys between tables d
 <a name="checking-which-migrations-have-run"></a>
 ### Checking which migrations have run
 
-`migrate:status` lists every migration with the batch it ran in:
+`migrate:status` lists every migration with the batch it ran in and its status:
 
 ```text
-Migration                                  Batch
-2026_09_01_120000_create_audits_table      1, not registered
-2026_10_20_090000_create_teams_table       1
-2026_10_21_110000_add_team_to_users        Pending, out of order
-2026_10_27_143000_create_posts_table       2
-2026_10_28_101500_create_comments_table    Pending
+Migration                                  Batch  Status
+2026_09_01_120000_create_audits_table      1      Ran, not registered
+2026_10_20_090000_create_teams_table       1      Ran
+2026_10_21_110000_add_team_to_users               Pending, out of order
+2026_10_27_143000_create_posts_table       2      Ran
+2026_10_28_101500_create_comments_table           Pending
 ```
 
-`Pending, out of order` marks a pending migration that's older than one that has already run, such as one merged from another branch. `migrate` still runs it. `not registered` marks a recorded migration that your application no longer includes.
+`Pending, out of order` marks a pending migration that's older than one that has already run, such as one merged from another branch, and `migrate` still runs it. `not registered` marks a recorded migration that your application no longer includes.
 
 <a name="choosing-a-connection"></a>
 ### Choosing a connection

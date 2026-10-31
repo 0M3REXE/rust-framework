@@ -129,19 +129,19 @@ pub(super) struct Pools {
     pub(super) writer: Group,
     /// Readers, when the configuration names them. Reads use the writer otherwise.
     pub(super) reader: Option<Group>,
-    /// A connection of their own for detached handles, which a pinned writer's one connection
-    /// can't give them while a transaction holds it.
-    pub(super) detached: Option<Group>,
+    /// A connection of their own for handles outside the transaction, which a pinned writer's one
+    /// connection can't give them while a transaction holds it.
+    pub(super) outside_transaction: Option<Group>,
 }
 
 impl Pools {
     pub(super) fn new(mode: Mode, config: &ConnectionConfig) -> Self {
         let reader = (matches!(mode, Mode::Configured) && config.read.is_some()).then(|| Group::new(mode.clone()));
-        let detached = matches!(mode, Mode::Test { pinned: true, .. }).then(|| Group::new(mode.clone()));
+        let outside_transaction = matches!(mode, Mode::Test { pinned: true, .. }).then(|| Group::new(mode.clone()));
         Self {
             writer: Group::new(mode),
             reader,
-            detached,
+            outside_transaction,
         }
     }
 
@@ -150,9 +150,13 @@ impl Pools {
     }
 
     fn groups(&self) -> impl Iterator<Item = &Group> {
-        [Some(&self.writer), self.reader.as_ref(), self.detached.as_ref()]
-            .into_iter()
-            .flatten()
+        [
+            Some(&self.writer),
+            self.reader.as_ref(),
+            self.outside_transaction.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub(super) fn retire(&self) {
@@ -215,7 +219,7 @@ impl Group {
 
         (&**pools as &dyn Any)
             .downcast_ref::<Vec<Pool<DB>>>()
-            .ok_or_else(|| Error::msg(500, "database pool backend mismatch"))
+            .ok_or_else(|| crate::abort_with(500, "database pool backend mismatch"))
     }
 
     fn preferred(&self, state: Option<&RoutingState>, count: usize) -> Result<usize> {
@@ -318,13 +322,16 @@ fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>, mode: &Mo
         (None, None) => (endpoint, Cow::Borrowed(&config.source)),
     };
     if !DB::accepts(&source) {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!("database endpoint for `{}` doesn't use {}", entry.name, DB::NAME),
         ));
     }
     if config.max_connections == 0 {
-        return Err(Error::msg(500, "database `max_connections` must be greater than zero"));
+        return Err(crate::abort_with(
+            500,
+            "database `max_connections` must be greater than zero",
+        ));
     }
 
     shuffled_hosts(endpoint)?
@@ -428,6 +435,6 @@ fn random_index(count: usize) -> Result<usize> {
         return Ok(0);
     }
     let mut bytes = [0; size_of::<usize>()];
-    getrandom::fill(&mut bytes).map_err(|_| Error::msg(500, "couldn't randomize database hosts"))?;
+    getrandom::fill(&mut bytes).map_err(|_| crate::abort_with(500, "couldn't randomize database hosts"))?;
     Ok(usize::from_ne_bytes(bytes) % count)
 }

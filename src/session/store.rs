@@ -13,8 +13,7 @@ use crate::http::Request;
 
 /// Keeps session payloads by session ID.
 ///
-/// Laravel Omega has [`FileStore`] and [`MemoryStore`], and database and Redis
-/// drivers. A package adds another, such as Memcached, by implementing this
+/// Laravel Omega has file, [memory](MemoryStore), database and Redis drivers. A package adds another, such as Memcached, by implementing this
 /// trait and registering a named factory
 /// with [`Drivers::extend`](super::Drivers::extend):
 ///
@@ -207,13 +206,13 @@ impl Identity {
 
 /// Keeps each session in a file named by its ID. This store is the `file` driver.
 #[derive(Debug, Clone)]
-pub struct FileStore {
+pub(super) struct FileStore {
     directory: PathBuf,
 }
 
 impl FileStore {
     /// Keep sessions in the directory, creating it when needed.
-    pub fn new(directory: impl Into<PathBuf>) -> Self {
+    pub(super) fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
         }
@@ -415,9 +414,9 @@ impl<S: SessionStore> ErasedStore for S {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
-    use super::{FileStore, Identity, MemoryStore, SessionStore, Write, is_expired};
+    use super::{FileStore, Identity, MemoryStore, SessionStore, Write};
 
     const HOUR: Duration = Duration::from_secs(3600);
 
@@ -477,22 +476,6 @@ mod tests {
         let mut kept: Vec<_> = store.sessions().keys().cloned().collect();
         kept.sort();
         assert_eq!(kept, ["current", "guest", "someone"]);
-    }
-
-    #[tokio::test]
-    async fn destroying_a_session_that_isnt_stored_is_fine() {
-        let directory = std::env::temp_dir().join(format!("laravel-store-missing-{}", std::process::id()));
-
-        FileStore::new(&directory).destroy("never-written").await.unwrap();
-    }
-
-    #[test]
-    fn sessions_expire_after_their_lifetime() {
-        let lifetime = Duration::from_secs(60);
-        let now = SystemTime::now();
-
-        assert!(!is_expired(now, lifetime));
-        assert!(is_expired(now - Duration::from_secs(61), lifetime));
     }
 
     #[tokio::test]

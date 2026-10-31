@@ -96,7 +96,7 @@ struct SendReceipt;
 impl SendReceipt {
     async fn handle(self) -> laravel::Result<()> {
         laravel::cache::put("receipt:7", "sending", Duration::from_secs(60)).await?;
-        Err(laravel::Error::msg(500, "The mail server is down"))
+        Err(laravel::abort_with(500, "The mail server is down"))
     }
 }
 
@@ -118,7 +118,8 @@ async fn charge() -> laravel::Result<String> {
         use laravel::db::{self, DatabaseManager};
 
         let connection = DatabaseManager::new(&Database::default(), "/tmp")
-            .connect_for::<db::sqlx::Sqlite>(ConnectionConfig::new("sqlite::memory:"))?;
+            .connect(ConnectionConfig::new("sqlite::memory:"))?
+            .typed::<db::sqlx::Sqlite>()?;
         db::query!(connection, "select 1").select().await?;
     }
     laravel::mail::to("taylor@laravel.com")

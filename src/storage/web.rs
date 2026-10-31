@@ -1,11 +1,12 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::http::{IntoResponse, Response};
 use axum::body::Body;
-use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, stream};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
+use super::disk::{Backend, Store, normalize};
 use super::{ByteStream, Disk, StorageManager, error};
 use crate::config::filesystems::{DiskConfig, Filesystems, LocalDisk};
 use crate::container::Registrar;
@@ -13,7 +14,7 @@ use crate::context::Context;
 use crate::foundation::ServiceProvider;
 use crate::http::file::content_disposition;
 use crate::routing::{signed, url::encode_segment};
-use crate::url::Expiration;
+use crate::time::Moment;
 
 /// A temporary upload's URL and the method and headers the client must send unchanged.
 #[derive(Debug, Clone)]
@@ -58,12 +59,9 @@ impl FileResponse {
         } else {
             None
         };
-        let path = super::disk::normalize(&self.path, false)?;
         let (file, positioned) = match &*self.disk.0 {
-            super::disk::Backend::Local(local) => (local.read_range(&path, range).await, true),
-            #[cfg(feature = "s3")]
-            super::disk::Backend::S3(s3) => (s3.read_range(&path, range).await, true),
-            super::disk::Backend::ReadThrough { .. } => (self.disk.read_stream(&path).await, false),
+            Backend::Store(store) => (store.read_range(&self.path, range).await, true),
+            Backend::ReadThrough { .. } => (self.disk.read_stream(&self.path).await, false),
         };
         // A file response names what the client asked for, so a missing file is the client's 404...
         let file = file.map_err(|error| {
@@ -96,7 +94,7 @@ impl FileResponse {
         let disposition = if self.attachment { "attachment" } else { "inline" };
         response.headers_mut().insert(
             header::CONTENT_DISPOSITION,
-            HeaderValue::try_from(content_disposition(disposition, &self.name))?,
+            content_disposition(disposition, &self.name),
         );
 
         let selected = range.map(|value| byte_range(value, size)).transpose();
@@ -145,81 +143,52 @@ impl Disk {
     /// # Errors
     /// Fails when the disk has no public URL, the path is invalid, or selecting a read-through reader fails.
     pub async fn url(&self, path: &str) -> crate::Result<String> {
-        let encoded = encoded(path)?;
-        let disk = self.read_disk(path).await?;
-        if let Some(name) = disk.fake_without_mount() {
-            return Ok(crate::url::to(&format!("{}/{encoded}", encode_segment(name))));
+        let path = normalize(path, false)?;
+        let store = self.read_store(&path).await?;
+        if let Some(name) = store.fake_without_mount() {
+            return Ok(crate::url::to(&format!("{}/{}", encode_segment(name), encode(&path))));
         }
-        let base = disk
+        let base = store
             .public_url()?
             .ok_or_else(|| error::unsupported("this disk has no public URL"))?;
-        let base = if base.starts_with('/') {
-            disk.require_registered_mount(&format!("{}/{encoded}", base.trim_end_matches('/')))?;
-            format!("{}{}", Context::expect("storage::Disk::url()").root(), base)
-        } else {
-            base
-        };
-        Ok(format!("{}/{encoded}", base.trim_end_matches('/')))
+        let base = base.trim_end_matches('/');
+        let url = format!("{base}/{}", encode(&path));
+        if base.starts_with('/') {
+            require_registered_mount(store, &url)?;
+            return Ok(format!("{}{url}", Context::expect("storage::Disk::url()").root()));
+        }
+        Ok(url)
     }
 
     /// Generate a temporary download URL for a mounted local disk or an S3 object.
     ///
     /// # Errors
     /// Fails when signing, configuration, path validation, or read-through selection fails.
-    pub async fn temporary_url(&self, path: &str, expiration: impl Expiration) -> crate::Result<String> {
-        let disk = self.read_disk(path).await?;
-        Ok(disk.signed_request(path, expiration.expires_at(), false).await?.url)
+    pub async fn temporary_url(&self, path: &str, expiration: impl Into<Moment>) -> crate::Result<String> {
+        let path = normalize(path, false)?;
+        let store = self.read_store(&path).await?;
+        Ok(signed_request(store, &path, expiration.into().time(), false).await?.url)
     }
 
     /// Generate a temporary PUT capability. A read-through disk always uploads to its primary.
     ///
     /// # Errors
     /// Fails when signing, configuration, or path validation fails.
-    pub async fn temporary_upload_url(&self, path: &str, expiration: impl Expiration) -> crate::Result<SignedRequest> {
-        self.write_disk()
-            .signed_request(path, expiration.expires_at(), true)
-            .await
-    }
-
-    async fn signed_request(&self, path: &str, expires: SystemTime, upload: bool) -> crate::Result<SignedRequest> {
-        let encoded = encoded(path)?;
-        let operation = if upload { "upload" } else { "download" };
-        let query = format!(
-            "expires={}&operation={operation}",
-            expires.duration_since(UNIX_EPOCH)?.as_secs()
-        );
-        let url = if let Some(mount) = self.local_mount() {
-            let path = format!("{}/{encoded}", mount.trim_end_matches('/'));
-            self.require_registered_mount(&path)?;
-            let context = Context::expect("storage temporary URLs");
-            signed::sign_path(&context.config().app, context.root(), &format!("{path}?{query}"))?
-        } else if let Some(name) = self.fake_without_mount() {
-            crate::url::to(&format!("{}/{encoded}?{query}", encode_segment(name)))
-        } else {
-            return self.presign(path, expires, upload).await;
-        };
-        Ok(SignedRequest {
-            url,
-            method: if upload { Method::PUT } else { Method::GET },
-            headers: HeaderMap::new(),
-        })
-    }
-
-    fn require_registered_mount(&self, path: &str) -> crate::Result<()> {
-        if !super::manager().owns_mount(self, path) {
-            return Err(error::unsupported(
-                "local URLs require a configured, named disk mount that serves the requested path",
-            ));
-        }
-        Ok(())
+    pub async fn temporary_upload_url(
+        &self,
+        path: &str,
+        expiration: impl Into<Moment>,
+    ) -> crate::Result<SignedRequest> {
+        let path = normalize(path, false)?;
+        signed_request(self.write_store(), &path, expiration.into().time(), true).await
     }
 
     /// Send a stored file as a download, with a filename derived from its key.
     ///
     /// # Errors
     /// Fails for an invalid key. Read errors are finished by the HTTP response boundary.
-    pub async fn download(&self, path: &str) -> crate::Result<FileResponse> {
-        let mut response = self.response(path).await?;
+    pub fn download(&self, path: &str) -> crate::Result<FileResponse> {
+        let mut response = self.response(path)?;
         response.attachment = true;
         Ok(response)
     }
@@ -228,16 +197,52 @@ impl Disk {
     ///
     /// # Errors
     /// Fails for an invalid key. Read errors are finished by the HTTP response boundary.
-    pub async fn response(&self, path: &str) -> crate::Result<FileResponse> {
-        encoded(path)?;
+    pub fn response(&self, path: &str) -> crate::Result<FileResponse> {
+        let path = normalize(path, false)?;
         Ok(FileResponse {
             disk: self.clone(),
-            path: path.to_owned(),
-            name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            name: path.rsplit('/').next().unwrap_or(&path).to_owned(),
+            path,
             attachment: false,
             content_type: None,
         })
     }
+}
+
+async fn signed_request(store: &Store, path: &str, expires: SystemTime, upload: bool) -> crate::Result<SignedRequest> {
+    let operation = if upload { "upload" } else { "download" };
+    let query = format!(
+        "expires={}&operation={operation}",
+        expires.duration_since(UNIX_EPOCH)?.as_secs()
+    );
+    let url = if let Some(mount) = store.local_mount() {
+        let path = format!("{}/{}", mount.trim_end_matches('/'), encode(path));
+        require_registered_mount(store, &path)?;
+        let context = Context::expect("storage temporary URLs");
+        signed::sign_path(&context.config().app, context.root(), &format!("{path}?{query}"))?
+    } else if let Some(name) = store.fake_without_mount() {
+        crate::url::to(&format!("{}/{}?{query}", encode_segment(name), encode(path)))
+    } else {
+        return match store {
+            #[cfg(feature = "s3")]
+            Store::S3(s3) => s3.presign(path, expires, upload).await,
+            Store::Local(_) => Err(error::unsupported("local disks use application-signed URLs")),
+        };
+    };
+    Ok(SignedRequest {
+        url,
+        method: if upload { Method::PUT } else { Method::GET },
+        headers: HeaderMap::new(),
+    })
+}
+
+fn require_registered_mount(store: &Store, path: &str) -> crate::Result<()> {
+    if !super::manager().owns_mount(store, path) {
+        return Err(error::unsupported(
+            "local URLs require a configured, named disk mount that serves the requested path",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) struct StorageServiceProvider;
@@ -342,7 +347,7 @@ async fn serve_file(request: axum::extract::Request, disk: &str, public: bool, t
     let key = percent_encoding::percent_decode_str(tail)
         .decode_utf8()
         .map_err(|_| crate::abort(404))?;
-    encoded(&key).map_err(|_| crate::abort(404))?;
+    let key = normalize(&key, false).map_err(|_| crate::abort(404))?;
     let disk = super::disk(disk)?;
     if upload {
         // The body streams to disk, so it is held to the upload limit whatever its content type...
@@ -355,7 +360,7 @@ async fn serve_file(request: axum::extract::Request, disk: &str, public: bool, t
         disk.write_stream(&key, Box::pin(stream)).await.map_err(upload_error)?;
         Ok(StatusCode::NO_CONTENT.into_response())
     } else {
-        let mut response = disk.response(&key).await?.serve(&method, request.headers()).await?;
+        let mut response = disk.response(&key)?.serve(&method, request.headers()).await?;
         if !public {
             response
                 .headers_mut()
@@ -365,9 +370,8 @@ async fn serve_file(request: axum::extract::Request, disk: &str, public: bool, t
     }
 }
 
-fn encoded(path: &str) -> crate::Result<String> {
-    let path = super::disk::normalize(path, false)?;
-    Ok(path.split('/').map(encode_segment).collect::<Vec<_>>().join("/"))
+fn encode(path: &str) -> String {
+    path.split('/').map(encode_segment).collect::<Vec<_>>().join("/")
 }
 
 fn upload_error(error: crate::Error) -> crate::Error {

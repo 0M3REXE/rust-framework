@@ -107,14 +107,7 @@ where
 /// ```
 #[must_use = "A process does nothing until it's run or started."]
 pub struct Process {
-    arguments: Vec<OsString>,
-    shell: Option<String>,
-    path: Option<PathBuf>,
-    timeout: Option<Duration>,
-    idle_timeout: Option<Duration>,
-    env: BTreeMap<OsString, Option<OsString>>,
-    inherit_env: bool,
-    input: Option<Vec<u8>>,
+    invocation: Invocation,
     quietly: bool,
     on_output: Option<OnOutput>,
 }
@@ -133,15 +126,24 @@ impl Process {
         I: IntoIterator,
         I::Item: Into<OsString>,
     {
+        let arguments: Vec<OsString> = command.into_iter().map(Into::into).collect();
+        let command = display(&arguments);
+        let mut arguments = arguments.into_iter();
+
         Self {
-            arguments: command.into_iter().map(Into::into).collect(),
-            shell: None,
-            path: None,
-            timeout: Some(DEFAULT_TIMEOUT),
-            idle_timeout: None,
-            env: BTreeMap::new(),
-            inherit_env: true,
-            input: None,
+            invocation: Invocation {
+                command,
+                #[cfg(windows)]
+                shell: false,
+                program: arguments.next().unwrap_or_default(),
+                arguments: arguments.collect(),
+                path: PathBuf::new(),
+                timeout: Some(DEFAULT_TIMEOUT),
+                idle_timeout: None,
+                env: BTreeMap::new(),
+                inherit_env: true,
+                input: None,
+            },
             quietly: false,
             on_output: None,
         }
@@ -160,17 +162,21 @@ impl Process {
         let script = script.into();
         let (program, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
 
-        Self {
-            shell: Some(script.clone()),
-            ..Self::new([program, flag, &script])
+        let mut process = Self::new([program, flag, &script]);
+        process.invocation.command = script;
+        #[cfg(windows)]
+        {
+            process.invocation.shell = true;
         }
+
+        process
     }
 
     /// The working directory, relative to the application's base path unless absolute.
     ///
     /// Defaults to the base path.
     pub fn path(mut self, path: impl Into<PathBuf>) -> Self {
-        self.path = Some(path.into());
+        self.invocation.path = path.into();
         self
     }
 
@@ -186,13 +192,13 @@ impl Process {
     /// let process = Process::new(["bash", "import.sh"]).timeout(5.minutes());
     /// ```
     pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
-        self.timeout = limit(timeout);
+        self.invocation.timeout = limit(timeout);
         self
     }
 
     /// Let the process run for as long as it takes.
     pub fn forever(mut self) -> Self {
-        self.timeout = None;
+        self.invocation.timeout = None;
         self
     }
 
@@ -200,7 +206,7 @@ impl Process {
     /// any output, such as `30.seconds()` or a `std::time::Duration`. A zero
     /// idle timeout means no idle timeout.
     pub fn idle_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
-        self.idle_timeout = limit(timeout);
+        self.invocation.idle_timeout = limit(timeout);
         self
     }
 
@@ -209,7 +215,7 @@ impl Process {
     /// The process also inherits the application's environment unless
     /// you call [`without_inheriting_env`](Self::without_inheriting_env).
     pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
-        self.env.insert(name.into(), Some(value.into()));
+        self.invocation.env.insert(name.into(), Some(value.into()));
         self
     }
 
@@ -220,7 +226,7 @@ impl Process {
         K: Into<OsString>,
         V: Into<OsString>,
     {
-        self.env.extend(
+        self.invocation.env.extend(
             variables
                 .into_iter()
                 .map(|(name, value)| (name.into(), Some(value.into()))),
@@ -230,7 +236,7 @@ impl Process {
 
     /// Remove an inherited environment variable from the process.
     pub fn env_remove(mut self, name: impl Into<OsString>) -> Self {
-        self.env.insert(name.into(), None);
+        self.invocation.env.insert(name.into(), None);
         self
     }
 
@@ -247,7 +253,7 @@ impl Process {
     ///     .env("NODE_ENV", "production");
     /// ```
     pub fn without_inheriting_env(mut self) -> Self {
-        self.inherit_env = false;
+        self.invocation.inherit_env = false;
         self
     }
 
@@ -255,7 +261,7 @@ impl Process {
     ///
     /// Without input, standard input is empty.
     pub fn input(mut self, input: impl Into<Vec<u8>>) -> Self {
-        self.input = Some(input.into());
+        self.invocation.input = Some(input.into());
         self
     }
 
@@ -351,9 +357,8 @@ impl Process {
     ///
     /// # Errors
     ///
-    /// Fails when the process can't start or there's no Tokio runtime. While
-    /// [faked](fake), it also fails for a stray process or for a sequence that
-    /// has run out.
+    /// Fails when the process can't start. While [faked](fake), it also fails
+    /// for a stray process or for a sequence that has run out.
     ///
     /// # Panics
     ///
@@ -369,10 +374,8 @@ impl Process {
             return Ok(RunningProcess::faked(invocation.command, result, receiver));
         }
 
-        tokio::runtime::Handle::try_current()
-            .map_err(|error| crate::Error::msg(500, format!("starting a process requires a Tokio runtime: {error}")))?;
         let child = spawn(&invocation)?;
-        let id = child.id().unwrap_or_default();
+        let id = child.id();
 
         let command = invocation.command.clone();
         let (controls, control_receiver) = mpsc::unbounded_channel();
@@ -383,24 +386,11 @@ impl Process {
 
     fn prepare(self, context: &Context, chunks: Option<mpsc::UnboundedSender<Output>>) -> (Invocation, Sink) {
         let base_path = &context.config().app.base_path;
-        let path = self.path.map_or_else(|| base_path.clone(), |path| base_path.join(path));
-        #[cfg(windows)]
-        let shell = self.shell.is_some();
-        let command = self.shell.unwrap_or_else(|| display(&self.arguments));
-        let mut arguments = self.arguments.into_iter();
-
-        let invocation = Invocation {
-            command,
-            #[cfg(windows)]
-            shell,
-            program: arguments.next().unwrap_or_default(),
-            arguments: arguments.collect(),
-            path,
-            timeout: self.timeout,
-            idle_timeout: self.idle_timeout,
-            env: self.env,
-            inherit_env: self.inherit_env,
-            input: self.input,
+        let mut invocation = self.invocation;
+        invocation.path = if invocation.path.as_os_str().is_empty() {
+            base_path.clone()
+        } else {
+            base_path.join(&invocation.path)
         };
 
         (invocation, Sink::new(self.quietly, self.on_output, chunks))
@@ -410,12 +400,7 @@ impl Process {
 impl fmt::Debug for Process {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Process")
-            .field("arguments", &self.arguments)
-            .field("shell", &self.shell)
-            .field("path", &self.path)
-            .field("timeout", &self.timeout)
-            .field("idle_timeout", &self.idle_timeout)
-            .field("inherit_env", &self.inherit_env)
+            .field("invocation", &self.invocation)
             .field("quietly", &self.quietly)
             .finish_non_exhaustive()
     }
@@ -563,7 +548,7 @@ pub enum OutputKind {
 
 fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
     if invocation.program.is_empty() {
-        return Err(crate::Error::msg(500, "a process needs a program to run"));
+        return Err(crate::abort_with(500, "a process needs a program to run"));
     }
 
     let mut command = tokio::process::Command::new(&invocation.program);

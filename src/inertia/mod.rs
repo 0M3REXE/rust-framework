@@ -38,7 +38,7 @@
 //! By convention, first visits render the [view](mod@crate::view) `app`, at
 //! `resources/views/app.html`, as the root view. Assets come from Vite, and
 //! the asset version is a hash of Vite's build manifest. Pages are
-//! server-side rendered when [`config::Inertia::ssr`](crate::config::Inertia::ssr)
+//! server-side rendered when [`config::inertia::Inertia::ssr`](crate::config::inertia::Inertia::ssr)
 //! is on, as with `INERTIA_SSR=true`.
 
 use std::any::{TypeId, type_name};
@@ -239,7 +239,7 @@ pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()>
     let inertia = current("laravel::inertia::flash()")?;
     let key = key.into();
     let value = serde_json::to_value(value).map_err(|error| {
-        Error::msg(
+        crate::abort_with(
             500,
             format!("the Inertia flash data `{key}` can't be serialized: {error}"),
         )
@@ -267,7 +267,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 #[track_caller]
 fn current(helper: &str) -> Result<Inertia> {
     Context::expect(helper).inertia().ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             http::StatusCode::INTERNAL_SERVER_ERROR,
             format!("`{helper}` needs Inertia's middleware: use it in routes of the `web` group, which has it"),
         )
@@ -294,14 +294,9 @@ struct Handle<M>(Arc<M>);
 impl<M: Middleware> crate::http::Middleware for Handle<M> {
     async fn handle(&self, request: Request, next: Next) -> Result<crate::http::Response> {
         let middleware = &self.0;
-        let root_view = AppRootView {
-            middleware: Arc::clone(middleware),
-            title: request.shared_config().app.name.clone(),
-            failure: Arc::default(),
-        };
-        let failure = Arc::clone(&root_view.failure);
+        let failure = Arc::default();
 
-        let layer = InertiaLayer::new(middleware.configure(config(middleware.as_ref(), root_view, &request)))
+        let layer = InertiaLayer::new(middleware.configure(config(middleware, &failure, &request)))
             .session(|parts| parts.extensions.get::<crate::session::Session>().cloned());
         let shared = middleware.share(&request).await?;
         let error_page = middleware.error_page().map(str::to_owned);
@@ -359,7 +354,7 @@ fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
             let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
-            context.exceptions().respond(Arc::new(error), &request)
+            context.exceptions().respond(error, &request)
         }
         _ => error.into_response(),
     }
@@ -482,11 +477,15 @@ fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
     }))
 }
 
-fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Request) -> Config {
+fn config<T: Middleware>(middleware: &Arc<T>, failure: &Arc<Mutex<Option<Error>>>, request: &Request) -> Config {
     let settings = request.shared_config();
     let vite = crate::view::assets(&settings);
 
-    let config = Config::new().root_view(root_view);
+    let config = Config::new().root_view(AppRootView {
+        middleware: Arc::clone(middleware),
+        title: settings.app.name.clone(),
+        failure: Arc::clone(failure),
+    });
 
     let config = match middleware.version() {
         Some(version) => config.version(version),
@@ -521,29 +520,20 @@ impl ::inertia::Session for crate::session::Session {
             return stored;
         }
 
-        let Some(flashed) = Self::pull::<serde_json::Map<String, serde_json::Value>>(self, "errors") else {
+        // Validation flashes its error bags under `errors`, so merge them into Inertia's, by form...
+        type Bags = indexmap::IndexMap<String, ValidationErrors>;
+        let Some(flashed) = Self::pull::<Bags>(self, "errors") else {
             return stored;
         };
 
-        let mut bags = stored.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+        let mut bags: Bags = stored
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
         for (form, errors) in flashed {
-            let (Some(stored), Some(errors)) = (
-                bags.entry(form)
-                    .or_insert_with(|| serde_json::json!({}))
-                    .as_object_mut(),
-                errors.as_object(),
-            ) else {
-                continue;
-            };
-            for (field, messages) in errors {
-                let stored = stored.entry(field).or_insert_with(|| serde_json::json!([]));
-                if let (Some(stored), Some(messages)) = (stored.as_array_mut(), messages.as_array()) {
-                    stored.extend(messages.iter().cloned());
-                }
-            }
+            bags.entry(form).or_default().merge(errors);
         }
 
-        Some(serde_json::Value::Object(bags))
+        serde_json::to_value(bags).ok()
     }
 }
 

@@ -65,7 +65,7 @@ fn the_server_is_configured_from_the_environment() {
         ("SERVER_PORT", "8080"),
         ("SERVER_SHUTDOWN_TIMEOUT", "5"),
     ]);
-    let server = laravel::config::Server::from_env(&env);
+    let server = laravel::config::server::Server::from_env(&env);
 
     assert_eq!(server.host, "0.0.0.0");
     assert_eq!(server.port, 8080);

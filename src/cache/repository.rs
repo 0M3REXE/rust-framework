@@ -205,13 +205,41 @@ impl Repository {
         values: impl IntoIterator<Item = (K, V)>,
         ttl: impl Into<ZonedArithmetic>,
     ) -> Result<()> {
+        let context = context();
         let ttl = exact_duration(ttl);
         let values = values
             .into_iter()
             .map(|(key, value)| Ok((key.as_ref().to_owned(), serde_json::to_string(&value)?)))
             .collect::<Result<Vec<_>>>()?;
+        if ttl.is_zero() {
+            for (key, _) in &values {
+                self.forget(key).await?;
+            }
+            return Ok(());
+        }
 
-        self.put_encoded(values, ttl).await
+        let (keys, prefixed): (Vec<String>, Vec<(String, String)>) = values
+            .into_iter()
+            .map(|(key, value)| {
+                let prefixed = self.key(&key);
+                (key, (prefixed, value))
+            })
+            .unzip();
+        let prefixed_keys: Vec<String> = prefixed.iter().map(|(key, _)| key.clone()).collect();
+
+        let started = Instant::now();
+        self.store
+            .put_many(prefixed, ttl)
+            .instrument(self.span("cache.put", None))
+            .await?;
+        self.forget_memoized(&context, prefixed_keys.iter().map(String::as_str));
+
+        let duration = started.elapsed();
+        for key in &keys {
+            self.written(key, ttl, duration);
+        }
+
+        Ok(())
     }
 
     /// Store a value only when the key has none, and say whether it was stored. Checking
@@ -309,6 +337,27 @@ impl Repository {
         value
     }
 
+    /// Store `new` for `ttl` only when the key's value is `current`, encoded as JSON, atomically.
+    /// See [`Store::compare_and_swap`](super::Store::compare_and_swap).
+    pub(crate) async fn compare_and_swap(
+        &self,
+        key: &str,
+        current: Option<&str>,
+        new: String,
+        ttl: Duration,
+    ) -> Result<bool> {
+        let context = context();
+        let prefixed = self.key(key);
+        let swapped = self
+            .store
+            .compare_and_swap(&prefixed, current, new, ttl)
+            .instrument(self.span("cache.put", Some(key)))
+            .await;
+        self.forget_memoized(&context, [prefixed.as_str()]);
+
+        swapped
+    }
+
     /// Subtract `by` from an integer value atomically. See [`increment`](Self::increment).
     ///
     /// # Errors
@@ -316,7 +365,7 @@ impl Repository {
     /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
     pub async fn decrement(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let Some(by) = by.checked_neg() else {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("decrementing `{key}` by {by} overflows"),
             ));
@@ -656,34 +705,6 @@ impl Repository {
             duration_ms = duration_ms(duration),
             "Cache key written",
         );
-    }
-
-    async fn put_encoded(&self, values: Vec<(String, String)>, ttl: Duration) -> Result<()> {
-        let context = context();
-        if ttl.is_zero() {
-            for (key, _) in &values {
-                self.forget(key).await?;
-            }
-            return Ok(());
-        }
-
-        let keys: Vec<String> = values.iter().map(|(key, _)| key.clone()).collect();
-        let prefixed: Vec<(String, String)> = values.into_iter().map(|(key, value)| (self.key(&key), value)).collect();
-        let prefixed_keys: Vec<String> = prefixed.iter().map(|(key, _)| key.clone()).collect();
-
-        let started = Instant::now();
-        self.store
-            .put_many(prefixed, ttl)
-            .instrument(self.span("cache.put", None))
-            .await?;
-        self.forget_memoized(&context, prefixed_keys.iter().map(String::as_str));
-
-        let duration = started.elapsed();
-        for key in &keys {
-            self.written(key, ttl, duration);
-        }
-
-        Ok(())
     }
 
     async fn put_flexible(&self, key: &str, value: String, stale: Duration) -> Result<()> {

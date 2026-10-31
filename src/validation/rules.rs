@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, future::BoxFuture};
 
 use serde_json::Value;
 
@@ -25,280 +25,154 @@ pub struct Rule(Kind);
 
 #[derive(Clone, Debug)]
 enum Kind {
-    /// Stop this field and its children after its first validation failure.
-    /// Its position in the rule list does not affect when it takes effect.
     Bail,
-    /// Require a present, non-null, nonempty value. Zero and false are valid.
+    Custom(CustomRule),
+
     Required,
-    /// Require a string without coercing other values.
-    String,
-    /// Limit a string's Unicode scalar count, inclusively.
-    MaxLength(usize),
-    /// Require a number greater than or equal to this bound.
-    MinValue(Number),
-    /// Require a number less than or equal to this bound.
-    MaxValue(Number),
-    /// Require a number within an inclusive interval.
-    Between {
-        /// The lower numeric bound.
-        min: Number,
-        /// The upper numeric bound.
-        max: Number,
-    },
-    /// Require exactly this many written decimal places in a numeric value.
-    Decimal(usize),
-    /// Require a number of written decimal places in this inclusive range.
-    DecimalBetween(usize, usize),
-    /// Require an exact multiple of this number. Zero and nonfinite divisors fail validation.
-    MultipleOf(Number),
-    /// Require a number greater than another field, relative to the current object.
-    Gt(String),
-    /// Require a number greater than or equal to another field, relative to the current object.
-    Gte(String),
-    /// Require a number less than another field, relative to the current object.
-    Lt(String),
-    /// Require a number less than or equal to another field, relative to the current object.
-    Lte(String),
-    /// Require a real calendar date in `YYYY-MM-DD`, with a year from 0001 through 9999.
-    Date,
-    /// Require an RFC 3339 timestamp with seconds and an explicit UTC offset.
-    DateTime,
-    /// Require an IANA timezone name in Jiff's database.
-    Timezone,
-    /// Require a date or timestamp equal to another field of the same kind.
-    /// Timestamps compare instants at nanosecond precision, regardless of their written offsets.
-    DateEquals(String),
-    /// Require text matching one of these Jiff strftime formats exactly.
-    /// [`Rule::date_format`] checks the formats before use. This variant doesn't.
-    DateFormat(Vec<String>),
-    /// Require a date or timestamp after another field of the same kind, relative to the current object.
-    After(String),
-    /// Require a date or timestamp on or after another field of the same kind, relative to the current object.
-    AfterOrEqual(String),
-    /// Require a date or timestamp before another field of the same kind, relative to the current object.
-    Before(String),
-    /// Require a date or timestamp on or before another field of the same kind, relative to the current object.
-    BeforeOrEqual(String),
-    /// Require at least this many entries in an array or object.
-    MinItems(usize),
-    /// Allow at most this many entries in an array or object.
-    MaxItems(usize),
-    /// Require a collection with consecutive keys starting at zero, in submitted order.
-    List,
-    /// Allow only the configured literal collection keys.
-    /// Object keys are compared exactly. Array indices use decimal strings.
-    AllowedKeys(Vec<String>),
-    /// Require every configured literal collection key to exist, regardless of its value.
-    RequiredKeys(Vec<String>),
-    /// Require every configured value to appear in an array or object's values.
-    /// The rule compares submitted JSON strictly and ignores object key order.
-    Contains(Vec<Value>),
-    /// Reject any configured value appearing in an array or object's values.
-    /// The rule compares submitted JSON strictly and ignores object key order.
-    DoesntContain(Vec<Value>),
-    /// Require strictly distinct submitted values in a collection.
-    /// Comparison is case-sensitive and does not coerce strings or numbers.
-    Distinct,
-    /// Require an uploaded file.
-    File,
-    /// Require an uploaded JPEG, PNG, GIF, BMP or WebP image, by its content.
-    Image,
-    /// Require an uploaded file whose content is one of these formats, by extension, such as `pdf`.
-    Mimes(Vec<String>),
-    /// Require an uploaded file whose content is one of these MIME types, such as `image/*`.
-    MimeTypes(Vec<String>),
-    /// Require an uploaded file whose name on the user's computer has one of these extensions.
-    Extensions(Vec<String>),
-    /// Require an uploaded file of at least this many kilobytes.
-    MinKilobytes(usize),
-    /// Allow an uploaded file of at most this many kilobytes.
-    MaxKilobytes(usize),
-    /// Require a filled value when another field matches the configured value.
+    Filled,
+    Present,
+    Missing,
+    Prohibited,
+    Accepted,
+    Declined,
+    Prohibits(Vec<String>),
     RequiredIf {
-        /// Another input path, relative to the current object.
         field: String,
-        /// The value that activates this rule.
         value: Value,
     },
-    /// Require a filled value when any of the other fields is filled.
-    RequiredWith(Vec<String>),
-    /// Reject a filled value when another field matches the configured value.
+    AcceptedIf {
+        field: String,
+        value: Value,
+    },
+    DeclinedIf {
+        field: String,
+        value: Value,
+    },
+    PresentIf {
+        field: String,
+        value: Value,
+    },
+    MissingIf {
+        field: String,
+        value: Value,
+    },
     ProhibitedIf {
-        /// Another input path, relative to the current object.
         field: String,
-        /// The value that activates this rule.
         value: Value,
     },
-    /// Require the same submitted value in `<name>_confirmation`.
+    RequiredUnless {
+        field: String,
+        value: Value,
+    },
+    PresentUnless {
+        field: String,
+        value: Value,
+    },
+    MissingUnless {
+        field: String,
+        value: Value,
+    },
+    ProhibitedUnless {
+        field: String,
+        value: Value,
+    },
+    RequiredIfAccepted(String),
+    RequiredIfDeclined(String),
+    ProhibitedIfAccepted(String),
+    ProhibitedIfDeclined(String),
+    RequiredWith(Vec<String>),
+    RequiredWithAll(Vec<String>),
+    RequiredWithout(Vec<String>),
+    RequiredWithoutAll(Vec<String>),
+    PresentWith(Vec<String>),
+    PresentWithAll(Vec<String>),
+    MissingWith(Vec<String>),
+    MissingWithAll(Vec<String>),
+
+    String,
+    StringType,
+    Password,
+    MinLength(usize),
+    MaxLength(usize),
+    Ascii,
+    Alpha,
+    AlphaNum,
+    AlphaDash,
+    Lowercase,
+    Uppercase,
+    Email,
+    UrlSchemes(Vec<String>),
+    HexColor,
+    Ip,
+    Ipv4,
+    Ipv6,
+    MacAddress,
+    Json,
+    Uuid(Option<u8>),
+    Ulid,
+    Regex(regex::Regex),
+    NotRegex(regex::Regex),
+    Base64,
+    Digits(usize),
+    DigitsBetween(usize, usize),
+    MinDigits(usize),
+    MaxDigits(usize),
+    OneOf(Vec<String>),
+    NotOneOf(Vec<String>),
+    StartsWith(Vec<String>),
+    DoesntStartWith(Vec<String>),
+    EndsWith(Vec<String>),
+    DoesntEndWith(Vec<String>),
+    Same(String),
+    Different(String),
     Confirmed,
-    /// Require the logged-in user's password. Guests fail.
     CurrentPassword,
-    /// Require a value that no row of a table has yet.
     #[cfg(feature = "database")]
     Unique(super::Unique),
-    /// Require a value that a row of a table has.
     #[cfg(feature = "database")]
     Exists(super::Exists),
-    /// Require a nonempty value if this field is submitted.
-    Filled,
-    /// Require this field to be submitted, including null or empty values.
-    Present,
-    /// Require this field to be absent.
-    Missing,
-    /// Require an absent or empty value.
-    Prohibited,
-    /// Require yes, on, 1, true, or their accepted string representations.
-    Accepted,
-    /// Require no, off, 0, false, or their declined string representations.
-    Declined,
-    /// Require a string containing only ASCII bytes.
-    Ascii,
-    /// Require a string containing only Unicode letters and combining marks.
-    Alpha,
-    /// Require Unicode letters, marks, numbers, dashes, or underscores.
-    AlphaDash,
-    /// Require Unicode letters, marks, or numbers.
-    AlphaNum,
-    /// Require a lowercase string.
-    Lowercase,
-    /// Require an uppercase string.
-    Uppercase,
-    /// Require a single email address, including international local parts and domains.
-    Email,
-    /// Require an absolute URL with one of these schemes and a host.
-    UrlSchemes(Vec<String>),
-    /// Require a hexadecimal color with 3, 4, 6, or 8 digits after the hash.
-    HexColor,
-    /// Require an IPv4 or IPv6 address.
-    Ip,
-    /// Require an IPv4 address.
-    Ipv4,
-    /// Require an IPv6 address.
-    Ipv6,
-    /// Require a MAC address with colon, hyphen, or dotted group separators.
-    MacAddress,
-    /// Require valid JSON text.
-    Json,
-    /// Require a canonical UUID, including nil and max UUIDs.
-    Uuid,
-    /// Require a canonical UUID of this version, from 1 through 8, or 0 for nil.
-    UuidVersion(u8),
-    /// Require a canonical ULID, case-insensitively.
-    Ulid,
-    /// Require a string or number whose text matches a compiled Rust regex.
-    Regex(regex::Regex),
-    /// Require a string or number whose text does not match a compiled Rust regex.
-    NotRegex(regex::Regex),
-    /// Require a string in canonical padded Base64 encoding.
-    Base64,
-    /// Require at least this many Unicode scalar values in a string.
-    MinLength(usize),
-    /// Require exactly this many ASCII digits.
-    Digits(usize),
-    /// Require at least this many ASCII digits.
-    MinDigits(usize),
-    /// Allow at most this many ASCII digits.
-    MaxDigits(usize),
-    /// Require a nonempty value when all referenced fields are nonempty.
-    RequiredWithAll(Vec<String>),
-    /// Require a nonempty value when any referenced field is empty or absent.
-    RequiredWithout(Vec<String>),
-    /// Require a nonempty value when all referenced fields are empty or absent.
-    RequiredWithoutAll(Vec<String>),
-    /// Require presence when any referenced field is submitted.
-    PresentWith(Vec<String>),
-    /// Require presence when all referenced fields are submitted.
-    PresentWithAll(Vec<String>),
-    /// Require absence when any referenced field is submitted.
-    MissingWith(Vec<String>),
-    /// Require absence when all referenced fields are submitted.
-    MissingWithAll(Vec<String>),
-    /// Require referenced fields to be empty when this field is nonempty.
-    Prohibits(Vec<String>),
-    /// Require one of these prefixes.
-    StartsWith(Vec<String>),
-    /// Require one of these suffixes.
-    EndsWith(Vec<String>),
-    /// Reject these prefixes.
-    DoesntStartWith(Vec<String>),
-    /// Reject these suffixes.
-    DoesntEndWith(Vec<String>),
-    /// Require a scalar whose text representation is one of these choices.
-    OneOf(Vec<String>),
-    /// Reject scalars whose text representation is one of these choices.
-    NotOneOf(Vec<String>),
-    /// Require a nonempty value when another field is accepted.
-    RequiredIfAccepted(String),
-    /// Require a nonempty value when another field is declined.
-    RequiredIfDeclined(String),
-    /// Require an empty value when another field is accepted.
-    ProhibitedIfAccepted(String),
-    /// Require an empty value when another field is declined.
-    ProhibitedIfDeclined(String),
-    /// Require the same submitted value as another field.
-    Same(String),
-    /// Require a different submitted value from another field.
-    Different(String),
-    /// Require acceptance when another field matches.
-    AcceptedIf {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
+
+    MinValue(Number),
+    MaxValue(Number),
+    Between {
+        min: Number,
+        max: Number,
     },
-    /// Require decline when another field matches.
-    DeclinedIf {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require presence when another field matches.
-    PresentIf {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require presence unless another field matches.
-    PresentUnless {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require absence when another field matches.
-    MissingIf {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require absence unless another field matches.
-    MissingUnless {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require a nonempty value unless another field matches.
-    RequiredUnless {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require an empty value unless another field matches.
-    ProhibitedUnless {
-        /// Another input path, relative to the current object.
-        field: String,
-        /// The comparison value.
-        value: Value,
-    },
-    /// Require an inclusive range of ASCII digit counts.
-    DigitsBetween(usize, usize),
-    /// A rule supplied by an application or package.
-    Custom(CustomRule),
+    Gt(String),
+    Gte(String),
+    Lt(String),
+    Lte(String),
+    Decimal(usize),
+    DecimalBetween(usize, usize),
+    MultipleOf(Number),
+
+    Date,
+    DateTime,
+    Timezone,
+    /// [`Rule::date_format`] checks the formats before use. This variant doesn't.
+    DateFormat(Vec<String>),
+    DateEquals(String),
+    After(String),
+    AfterOrEqual(String),
+    Before(String),
+    BeforeOrEqual(String),
+
+    MinItems(usize),
+    MaxItems(usize),
+    List,
+    AllowedKeys(Vec<String>),
+    RequiredKeys(Vec<String>),
+    Contains(Vec<Value>),
+    DoesntContain(Vec<Value>),
+    Distinct,
+
+    File,
+    Image,
+    Mimes(Vec<String>),
+    MimeTypes(Vec<String>),
+    Extensions(Vec<String>),
+    MinKilobytes(usize),
+    MaxKilobytes(usize),
 }
 
 impl Rule {
@@ -540,7 +414,7 @@ impl Rule {
     /// ```
     #[must_use]
     pub fn uuid(version: impl Into<Option<u8>>) -> Self {
-        Self(version.into().map_or(Kind::Uuid, Kind::UuidVersion))
+        Self(Kind::Uuid(version.into()))
     }
 
     /// Compile a Rust regex that must match submitted string or numeric text.
@@ -1076,7 +950,7 @@ impl Rule {
 
     /// Require an uploaded file. The file rules check the request's files under the field's name,
     /// every one of them for a list such as `photos[]`, and an uploaded file counts as a value for
-    /// [`Rule::required`].
+    /// [`Rule::required`] and the other presence rules.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -1243,7 +1117,35 @@ impl Rule {
     /// let rules = Rules::new().field("name", [Rule::bail(), Rule::string(), Rule::custom(Available)]);
     /// ```
     pub fn custom(rule: impl ValidationRule + 'static) -> Self {
-        Self(Kind::Custom(CustomRule(Arc::new(rule))))
+        Self(Kind::Custom(CustomRule {
+            rule: Arc::new(rule),
+            name: None,
+        }))
+    }
+
+    /// Name a custom rule so [`super::Rules::message`] can override its template.
+    ///
+    /// The rule must reject input with [`Field::reject`] to use the override.
+    /// In a derive attribute, write `phone = PhoneNumberRule` to name a rule.
+    /// If the rule wraps another custom rule, the outer name takes precedence.
+    ///
+    /// ```
+    /// use laravel::validation::{Field, Rule, RuleError, Rules, ValidationRule};
+    /// struct Available;
+    /// impl ValidationRule for Available {
+    ///     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+    ///         Err(field.reject("The :attribute is unavailable."))
+    ///     }
+    /// }
+    /// let rules = Rules::new()
+    ///     .field("name", [Rule::custom_named("available", Available)])
+    ///     .message("name", "available", "Choose another :attribute.");
+    /// ```
+    pub fn custom_named(name: &'static str, rule: impl ValidationRule + 'static) -> Self {
+        Self(Kind::Custom(CustomRule {
+            rule: Arc::new(rule),
+            name: Some(name),
+        }))
     }
 
     /// Require a value that no row of `table` has in `column`, such as an email address that no
@@ -1289,14 +1191,31 @@ impl Rule {
         Self(Kind::Exists(super::Exists::new::<T>(table.into(), column.into())))
     }
 
+    /// The type check the derive gives a `String` field without a `string` rule. It leaves null to
+    /// decoding, which reports the non-optional field as required.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __string_type() -> Self {
+        Self(Kind::StringType)
+    }
+
+    /// The check the derive gives a [`Password`](crate::hash::Password) field: a string of at most
+    /// [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), so the password can be hashed. It marks
+    /// the field's input as a password, and leaves null to decoding.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __password() -> Self {
+        Self(Kind::Password)
+    }
+
     pub(super) const fn is_bail(&self) -> bool {
         matches!(self.0, Kind::Bail)
     }
 
     /// Whether this is the check the derive gives a [`Password`](crate::hash::Password) field,
     /// which marks the field's input as a password.
-    pub(super) fn is_password(&self) -> bool {
-        matches!(self, Self(Kind::Custom(rule)) if rule.0.as_any().is::<__PasswordType>())
+    pub(super) const fn is_password(&self) -> bool {
+        matches!(self.0, Kind::Password)
     }
 
     pub(super) fn stops_on_failure(&self) -> bool {
@@ -1314,6 +1233,13 @@ impl ValidationRule for Rule {
     }
 }
 
+#[cfg(feature = "database")]
+impl From<super::Unique> for Rule {
+    fn from(rule: super::Unique) -> Self {
+        Self(Kind::Unique(rule))
+    }
+}
+
 /// Matches the compiled pattern anywhere in the text, as [`Rule::regex`] does, for a [`Regex`]
 /// you built yourself, such as with [`RegexBuilder`](regex::RegexBuilder).
 ///
@@ -1326,13 +1252,6 @@ impl ValidationRule for Rule {
 /// ```
 ///
 /// [`Regex`]: regex::Regex
-#[cfg(feature = "database")]
-impl From<super::Unique> for Rule {
-    fn from(rule: super::Unique) -> Self {
-        Self(Kind::Unique(rule))
-    }
-}
-
 impl From<regex::Regex> for Rule {
     fn from(pattern: regex::Regex) -> Self {
         Self(Kind::Regex(pattern))
@@ -1349,9 +1268,15 @@ impl Kind {
         use super::{collections, dates, files, numeric, presence, text};
         let failure = match self {
             Self::Bail => None,
-            Self::Custom(rule) => return rule.0.validate(field).await,
+            Self::Custom(rule) => {
+                let field = Field {
+                    message_key: field.message_key.or(rule.name),
+                    ..*field
+                };
+                return rule.rule.validate(&field).await;
+            }
 
-            Self::Required => presence::required(field),
+            Self::Required => presence::expect(field, "required", filled),
             Self::Filled => presence::filled_when_present(field),
             Self::Present => presence::expect(field, "present", present),
             Self::Missing => presence::expect(field, "missing", missing),
@@ -1414,7 +1339,9 @@ impl Kind {
                 presence::with_others(field, "missing_with_all", others, all_present, missing)
             }
 
-            Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::new("string")),
+            Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::rule("string")),
+            Self::StringType => text::string_type(field),
+            Self::Password => text::string_type(field).or_else(|| text::password(field)),
             Self::MinLength(min) => text::min_length(field, *min),
             Self::MaxLength(max) => text::max_length(field, *max),
             Self::Ascii => text::string(field, "ascii", str::is_ascii),
@@ -1431,8 +1358,7 @@ impl Kind {
             Self::Ipv6 => text::string(field, "ipv6", text::ipv6),
             Self::MacAddress => text::string(field, "mac_address", text::mac_address),
             Self::Json => text::json(field),
-            Self::Uuid => text::string(field, "uuid", |s| text::valid_uuid(s, None)),
-            Self::UuidVersion(version) => text::string(field, "uuid", |s| text::valid_uuid(s, Some(*version))),
+            Self::Uuid(version) => text::string(field, "uuid", |s| text::valid_uuid(s, *version)),
             Self::Ulid => text::string(field, "ulid", text::ulid),
             Self::Regex(pattern) => text::string_or_number(field, "regex", |s| pattern.is_match(s)),
             Self::NotRegex(pattern) => text::string_or_number(field, "not_regex", |s| !pattern.is_match(s)),
@@ -1450,12 +1376,12 @@ impl Kind {
             Self::Same(other) => text::same(field, other),
             Self::Different(other) => text::different(field, other),
             Self::Confirmed => text::confirmed(field),
-            // Boxed, so the auth and database futures don't nest inside every validation future.
-            Self::CurrentPassword => Box::pin(super::passwords::current_password(field)).await?,
+            // Erase auth and database futures so callers don't inherit their type depth...
+            Self::CurrentPassword => super::passwords::current_password(field).boxed().await?,
             #[cfg(feature = "database")]
-            Self::Unique(rule) => Box::pin(rule.check(field)).await?,
+            Self::Unique(rule) => rule.check(field).boxed().await?,
             #[cfg(feature = "database")]
-            Self::Exists(rule) => Box::pin(rule.check(field)).await?,
+            Self::Exists(rule) => rule.check(field).boxed().await?,
 
             Self::MinValue(min) => numeric::min_value(field, min),
             Self::MaxValue(max) => numeric::max_value(field, max),
@@ -1500,7 +1426,7 @@ impl Kind {
 
     fn implicit(&self) -> bool {
         match self {
-            Self::Custom(rule) => rule.0.implicit(),
+            Self::Custom(rule) => rule.rule.implicit(),
             Self::Required
             | Self::RequiredIf { .. }
             | Self::RequiredWith(_)
@@ -1535,6 +1461,8 @@ impl Kind {
             | Self::Confirmed
             | Self::CurrentPassword
             | Self::String
+            | Self::StringType
+            | Self::Password
             | Self::MinLength(_)
             | Self::MaxLength(_)
             | Self::Ascii
@@ -1551,8 +1479,7 @@ impl Kind {
             | Self::Ipv6
             | Self::MacAddress
             | Self::Json
-            | Self::Uuid
-            | Self::UuidVersion(_)
+            | Self::Uuid(_)
             | Self::Ulid
             | Self::Regex(_)
             | Self::NotRegex(_)
@@ -1609,58 +1536,15 @@ impl Kind {
     }
 }
 
-/// The type check the derive gives a `String` field without a `string` rule. It leaves null to
-/// decoding, which reports the non-optional field as required.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct __StringType;
-
-impl ValidationRule for __StringType {
-    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        match field.value {
-            Some(value) if !value.is_null() && !value.is_string() => Err(RuleError::invalid(
-                field.message(&super::messages::Message::new("string")),
-            )),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// The check the derive gives a [`Password`](crate::hash::Password) field: a string of at most
-/// [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), so the password can be hashed. Like
-/// [`__StringType`], it leaves null to decoding.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct __PasswordType;
-
-impl ValidationRule for __PasswordType {
-    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        ValidationRule::validate(&__StringType, field).await?;
-
-        match field.value.and_then(serde_json::Value::as_str) {
-            Some(password) if password.len() > crate::hash::MAX_PASSWORD_BYTES => Err(RuleError::invalid(
-                field.message(
-                    &super::messages::Message::new("max_bytes")
-                        .with("max", crate::hash::MAX_PASSWORD_BYTES.to_string()),
-                ),
-            )),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// An opaque custom rule, created by [`Rule::custom`].
-///
-/// Create it with the constructor and a [`ValidationRule`] implementation.
-/// `CustomRule` stores the rule behind the built-in rule enum and boxes its
-/// async future.
 #[derive(Clone)]
-pub struct CustomRule(Arc<dyn ErasedRule>);
+struct CustomRule {
+    rule: Arc<dyn ErasedRule>,
+    name: Option<&'static str>,
+}
 
 trait ErasedRule: Send + Sync {
     fn validate<'a>(&'a self, field: &'a Field<'_>) -> BoxFuture<'a, Result<(), RuleError>>;
     fn implicit(&self) -> bool;
-    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 impl<T: ValidationRule + 'static> ErasedRule for T {
@@ -1670,10 +1554,6 @@ impl<T: ValidationRule + 'static> ErasedRule for T {
 
     fn implicit(&self) -> bool {
         ValidationRule::implicit(self)
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
     }
 }
 

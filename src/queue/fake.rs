@@ -2,7 +2,7 @@ use std::any::type_name;
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::batch::{BatchId, BatchSpec};
@@ -11,6 +11,7 @@ use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::context::Context;
+use crate::testing::{FakeGuard, FakeStack};
 use crate::time::ExactDuration;
 
 /// Record this application's dispatched jobs without pushing or running them.
@@ -51,18 +52,9 @@ use crate::time::ExactDuration;
 #[track_caller]
 pub fn fake() -> QueueFake {
     let manager = QueueManager::of(Context::expect("laravel::queue::fake()").services());
-    let recording = Arc::new(Recording::default());
-
-    manager
-        .fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
 
     QueueFake {
-        fakes: Arc::clone(&manager.fakes),
-        recording,
+        recording: manager.fakes.push(),
     }
 }
 
@@ -71,8 +63,7 @@ pub fn fake() -> QueueFake {
 /// The handle is not cloneable: its lifetime determines when the fake is active.
 #[must_use = "bind the queue fake to a name, as in `let queue = queue::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
 pub struct QueueFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl QueueFake {
@@ -276,8 +267,7 @@ impl QueueFake {
             .state()
             .batches
             .iter()
-            .cloned()
-            .map(PushedBatch)
+            .map(|batch| PushedBatch(batch.spec.clone()))
             .collect()
     }
 
@@ -364,16 +354,6 @@ impl QueueFake {
             .iter()
             .map(|record| record.payload.job.clone())
             .collect()
-    }
-}
-
-impl Drop for QueueFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
     }
 }
 
@@ -654,12 +634,11 @@ impl<J> Deref for Pushed<J> {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(super) type Fakes = FakeStack<Recording>;
 
 impl Fakes {
     pub(super) fn record(&self, payload: &Payload, connection: &str, queue: &str, delay: Duration) -> bool {
-        let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
+        let Some(recording) = self.active() else {
             return false;
         };
         let mut state = recording.state();
@@ -677,40 +656,39 @@ impl Fakes {
     }
 
     pub(super) fn record_batch(&self, batch: &BatchSpec) -> bool {
-        let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
+        let Some(recording) = self.active() else {
             return false;
         };
 
-        recording.state().batches.push(batch.clone());
+        recording.state().batches.push(RecordedBatch {
+            spec: batch.clone(),
+            cancelled: false,
+        });
         true
     }
 
     pub(super) fn find_batch(&self, id: BatchId) -> Option<(BatchSpec, bool)> {
-        let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
-
-        recordings.iter().find_map(|recording| {
+        self.recordings().iter().find_map(|recording| {
             let state = recording.state();
-            let batch = state.batches.iter().find(|batch| batch.id == id)?;
-            Some((batch.clone(), state.cancelled.contains(&id)))
+            let batch = state.batches.iter().find(|batch| batch.spec.id == id)?;
+            Some((batch.spec.clone(), batch.cancelled))
         })
     }
 
     pub(super) fn cancel_batch(&self, id: BatchId) -> bool {
-        let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
-
-        recordings.iter().any(|recording| {
+        self.recordings().iter().any(|recording| {
             let mut state = recording.state();
-            let recorded = state.batches.iter().any(|batch| batch.id == id);
-            if recorded {
-                state.cancelled.insert(id);
-            }
-            recorded
+            let Some(batch) = state.batches.iter_mut().find(|batch| batch.spec.id == id) else {
+                return false;
+            };
+            batch.cancelled = true;
+            true
         })
     }
 }
 
 #[derive(Default)]
-struct Recording(Mutex<State>);
+pub(super) struct Recording(Mutex<State>);
 
 impl Recording {
     fn state(&self) -> MutexGuard<'_, State> {
@@ -723,8 +701,12 @@ struct State {
     only: Option<HashSet<&'static str>>,
     except: HashSet<&'static str>,
     records: Vec<Record>,
-    batches: Vec<BatchSpec>,
-    cancelled: HashSet<BatchId>,
+    batches: Vec<RecordedBatch>,
+}
+
+struct RecordedBatch {
+    spec: BatchSpec,
+    cancelled: bool,
 }
 
 impl State {

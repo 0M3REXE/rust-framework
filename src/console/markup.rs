@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-mod palette;
+use super::color::{Code, Colors, palette};
 
 /// Escape literal text for interpolation into [`Console::markup`](super::Console::markup).
 ///
@@ -23,14 +23,6 @@ pub fn escape_markup(text: impl AsRef<str>) -> String {
         escaped.push(character);
     }
     escaped
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Colors {
-    Plain,
-    Ansi,
-    Indexed,
-    Rgb,
 }
 
 #[derive(Clone, Copy)]
@@ -215,70 +207,13 @@ impl Color {
     }
 
     fn write(self, output: &mut String, background: bool, colors: Colors) {
-        let prefix = if background { 48 } else { 38 };
-        let index = match self {
-            Self::Ansi(index) => index,
-            Self::Rgb([red, green, blue]) if matches!(colors, Colors::Rgb) => {
-                let _ = write!(output, "\x1b[{prefix};2;{red};{green};{blue}m");
-                return;
-            }
-            Self::Rgb(rgb) => {
-                let range = if matches!(colors, Colors::Indexed) {
-                    16..=255
-                } else {
-                    0..=15
-                };
-                let index = range
-                    .min_by_key(|index| {
-                        xterm_rgb(*index)
-                            .into_iter()
-                            .zip(rgb)
-                            .map(|(left, right)| (i32::from(left) - i32::from(right)).pow(2))
-                            .sum::<i32>()
-                    })
-                    .expect("the palette range isn't empty");
-                if matches!(colors, Colors::Indexed) {
-                    let _ = write!(output, "\x1b[{prefix};5;{index}m");
-                    return;
-                }
-                index
-            }
-        };
-        let code = if index < 8 { 30 + index } else { 90 + index - 8 } + if background { 10 } else { 0 };
-        let _ = write!(output, "\x1b[{code}m");
+        output.push_str(&self.code(colors).sgr(background));
     }
-}
 
-fn xterm_rgb(index: u8) -> [u8; 3] {
-    const ANSI: [[u8; 3]; 16] = [
-        [0, 0, 0],
-        [128, 0, 0],
-        [0, 128, 0],
-        [128, 128, 0],
-        [0, 0, 128],
-        [128, 0, 128],
-        [0, 128, 128],
-        [192, 192, 192],
-        [128, 128, 128],
-        [255, 0, 0],
-        [0, 255, 0],
-        [255, 255, 0],
-        [0, 0, 255],
-        [255, 0, 255],
-        [0, 255, 255],
-        [255, 255, 255],
-    ];
-    match index {
-        0..=15 => ANSI[index as usize],
-        16..=231 => {
-            let index = index - 16;
-            let levels = [0, 95, 135, 175, 215, 255];
-            [
-                levels[(index / 36) as usize],
-                levels[(index / 6 % 6) as usize],
-                levels[(index % 6) as usize],
-            ]
+    fn code(self, colors: Colors) -> Code {
+        match self {
+            Self::Ansi(index) => Code::Ansi(index),
+            Self::Rgb(rgb) => Code::rgb(rgb, colors),
         }
-        _ => [8 + (index - 232) * 10; 3],
     }
 }

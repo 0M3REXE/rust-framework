@@ -2,7 +2,12 @@
 
 use std::fmt::Display;
 
-use syn::{GenericArgument, PathArguments, Signature, Type};
+use proc_macro2::Span;
+use syn::spanned::Spanned;
+use syn::{
+    Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemImpl, Lit, LitStr, PathArguments,
+    ReturnType, Signature, Type,
+};
 
 /// Fail with `message` at the signature unless the function is async, safe, not `const`, and has
 /// no ABI, generic parameters or variadic arguments.
@@ -61,4 +66,71 @@ pub(crate) fn is_mut_reference_to(ty: &Type, name: &str) -> bool {
 /// Whether the argument is resolved from the container: `Inject<T>` or `Section<T>`.
 pub(crate) fn is_dependency(ty: &Type) -> bool {
     is_named(ty, "Inject") || is_named(ty, "Section")
+}
+
+/// Where errors about the function's result belong: its return type, or its name when it has none.
+pub(crate) fn output_span(signature: &Signature) -> Span {
+    match &signature.output {
+        ReturnType::Type(_, output) => output.span(),
+        ReturnType::Default => signature.ident.span(),
+    }
+}
+
+/// The name of the type an inherent impl without generic parameters is for, or an error naming
+/// the `attribute` that requires one.
+pub(crate) fn inherent_impl<'a>(implementation: &'a ItemImpl, attribute: &str) -> syn::Result<&'a Ident> {
+    if implementation.trait_.is_some()
+        || !implementation.generics.params.is_empty()
+        || implementation.generics.where_clause.is_some()
+    {
+        return Err(syn::Error::new_spanned(
+            implementation,
+            format!("`{attribute}` requires an inherent impl without generic parameters"),
+        ));
+    }
+    match &*implementation.self_ty {
+        Type::Path(path) => Ok(&path.path.segments.last().expect("a type path has a segment").ident),
+        ty => Err(syn::Error::new_spanned(
+            ty,
+            format!("`{attribute}` goes on the impl of a named struct or enum"),
+        )),
+    }
+}
+
+/// The non-empty string literal an `option = ".."` names.
+pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<LitStr> {
+    match value {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(value), ..
+        }) if !value.value().is_empty() => Ok(LitStr::new(&value.value(), value.span())),
+        _ => Err(syn::Error::new_spanned(
+            value,
+            format!("`{option}` is a string, such as `{option} = \"podcasts\"`"),
+        )),
+    }
+}
+
+/// The impl's async method `name`, which must consume `self`.
+pub(crate) fn consuming_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
+    let Some(method) = implementation.items.iter().find_map(|item| match item {
+        ImplItem::Fn(method) if method.sig.ident == name => Some(method),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+
+    let signature = &method.sig;
+    require_async(
+        signature,
+        format!("`{name}` must be a safe async method without generic parameters"),
+    )?;
+    if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
+    {
+        return Err(syn::Error::new_spanned(
+            &signature.inputs,
+            format!("`{name}` must consume `self`"),
+        ));
+    }
+
+    Ok(Some(method))
 }

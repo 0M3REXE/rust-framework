@@ -41,6 +41,7 @@ pub(crate) mod commands;
 #[cfg(feature = "database")]
 mod database;
 mod debounce;
+pub(crate) mod delivery;
 mod dispatch;
 mod driver;
 pub mod events;
@@ -54,32 +55,27 @@ mod redis;
 mod sqs;
 mod worker;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, Shared};
-
-use crate::config::queue::{ConnectionConfig, DatabaseBatches, FailedJobs, Queue as QueueConfig};
-use crate::container::{self, Container, Inject, Services};
+use crate::Result;
+use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
+use crate::container::{self, Container, Inject, Lazy, Services};
 use crate::context::Context;
-use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
-#[doc(hidden)]
-pub use self::batch::BatchSpec;
 pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch, cancel_batch, find_batch};
 #[doc(hidden)]
 pub use self::callback::__CallbackRegistration;
 pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
-#[doc(hidden)]
-pub use self::chain::{Chain, EncodedJob, Iterable, Link};
+pub(crate) use self::callback::{EncodedCallback, Point};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
-pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
+pub(crate) use self::chain::{EncodedJob, Link};
+pub(crate) use self::delivery::Placement;
+pub use self::dispatch::{PendingBulk, PendingDispatch};
 pub use self::driver::{
     ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, Reservation, ReservedJob,
 };
@@ -87,7 +83,6 @@ pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{CallbackList, JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
-pub(crate) use self::job::time_ordered_uuid;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut, ParseIdError};
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place, Ran};
@@ -97,7 +92,7 @@ pub use serde as __serde;
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
 ///
 /// `handle` consumes `self` and may take [`Inject<T>`](crate::container::Inject) services,
-/// [`Section<T>`](crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
+/// [`Section<T>`](struct@crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
 /// order. It returns `()` or `laravel::Result<()>`. An optional async `failed` method runs once
 /// the job has failed for good, with the error as an `&laravel::Error` argument and the same
 /// kinds of arguments as `handle`.
@@ -128,9 +123,9 @@ pub use serde as __serde;
 /// ```no_run
 /// use laravel::container::Inject;
 /// use laravel::queue::{Attempt, job};
-/// # pub struct Mailer;
-/// # impl Mailer { async fn send(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
-/// # impl Mailer { async fn alert(&self, error: &laravel::Error) {} }
+/// # pub struct Invoices;
+/// # impl Invoices { async fn send(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
+/// # impl Invoices { async fn alert(&self, error: &laravel::Error) {} }
 ///
 /// #[derive(serde::Serialize, serde::Deserialize)]
 /// pub struct SendInvoice {
@@ -139,12 +134,12 @@ pub use serde as __serde;
 ///
 /// #[job(name = "invoices.send", tries = 5, backoff = 1.minutes())]
 /// impl SendInvoice {
-///     async fn handle(self, mailer: Inject<Mailer>, attempt: &Attempt) -> laravel::Result<()> {
-///         mailer.send(self.invoice_id).await
+///     async fn handle(self, invoices: Inject<Invoices>, attempt: &Attempt) -> laravel::Result<()> {
+///         invoices.send(self.invoice_id).await
 ///     }
 ///
-///     async fn failed(self, error: &laravel::Error, mailer: Inject<Mailer>) {
-///         mailer.alert(error).await;
+///     async fn failed(self, error: &laravel::Error, invoices: Inject<Invoices>) {
+///         invoices.alert(error).await;
 ///     }
 /// }
 /// ```
@@ -174,7 +169,7 @@ pub use laravel_omega_macros::job;
 ///
 /// The function takes `next: Next` and returns `laravel::Result<()>`, usually from
 /// `next.run().await`, which runs the rest of the job. Before `next`, it may take
-/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](crate::config::Section)
+/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](struct@crate::config::Section)
 /// config sections and an [`&Attempt`](Attempt), in any order. Parameters go after `next`, and
 /// become the struct's fields, so a job passes them when it lists the middleware:
 ///
@@ -222,7 +217,7 @@ pub use laravel_omega_macros::job_middleware as middleware;
 /// good, and `finally` once every job of a batch has run. `then` and `finally` may take the
 /// [`&Batch`](Batch), and `catch` may take the `&Batch` and the job's [`&laravel::Error`](crate::Error).
 /// Each may also take [`Inject<T>`](crate::container::Inject) services and
-/// [`Section<T>`](crate::config::Section) config sections, in any order. A chain calls only
+/// [`Section<T>`](struct@crate::config::Section) config sections, in any order. A chain calls only
 /// `catch` methods that don't take a `&Batch`.
 ///
 /// ```no_run
@@ -292,27 +287,17 @@ pub use laravel_omega_macros::queue_callback as callback;
 ///
 /// Resolve it with [`manager`] or inject it with `Inject<QueueManager>`.
 pub struct QueueManager {
-    default: String,
-    connections: BTreeMap<String, ConnectionConfig>,
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
-    failed: FailedJobs,
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
-    batches: DatabaseBatches,
+    config: QueueConfig,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
-    created: Mutex<HashMap<String, Creation>>,
+    created: Mutex<HashMap<String, Lazy<Arc<dyn ErasedDriver>>>>,
     services: Container,
 }
-
-type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedDriver>>>>;
 
 impl QueueManager {
     pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
         Self {
-            default: config.default.clone(),
-            connections: config.connections.clone(),
-            failed: config.failed.clone(),
-            batches: config.batches.clone(),
+            config: config.clone(),
             fakes: Arc::default(),
             drivers,
             created: Mutex::default(),
@@ -321,7 +306,7 @@ impl QueueManager {
     }
 
     pub(crate) fn of(services: &Services) -> Inject<Self> {
-        Inject::new(
+        Inject::from(
             services
                 .built()
                 .expect("the application registers its queue manager as an instance"),
@@ -331,25 +316,29 @@ impl QueueManager {
     /// The default connection's name, from `config.queue.default`.
     #[must_use]
     pub fn default_connection(&self) -> &str {
-        &self.default
+        &self.config.default
     }
 
     /// The names of every connection, sorted.
     #[must_use]
     pub fn connection_names(&self) -> Vec<String> {
-        self.connections.keys().cloned().collect()
+        self.config.connections.keys().cloned().collect()
     }
 
     fn connection(&self, name: &str) -> Result<&ConnectionConfig> {
-        self.connections
+        self.config
+            .connections
             .get(name)
-            .ok_or_else(|| Error::msg(500, format!("queue connection `{name}` isn't defined")))
+            .ok_or_else(|| crate::abort_with(500, format!("queue connection `{name}` isn't defined")))
     }
 
-    pub(crate) fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
-        let connection = self.connection(connection)?;
+    /// Where a job goes: the chosen connection or the default one, and the chosen queue or the
+    /// connection's.
+    pub(crate) fn route(&self, connection: Option<&str>, queue: Option<&str>) -> Result<(String, String)> {
+        let connection = connection.unwrap_or(&self.config.default);
+        let queue = queue.unwrap_or(self.connection(connection)?.queue());
 
-        Ok(own.unwrap_or_else(|| connection.queue()).to_owned())
+        Ok((connection.to_owned(), queue.to_owned()))
     }
 
     fn messaging_system(&self, connection: &str) -> Option<&str> {
@@ -408,16 +397,10 @@ impl QueueManager {
         self.driver(connection).await?.sizes(queue).await
     }
 
-    pub(crate) async fn worked(&self, connection: &str) -> Result<(Arc<dyn ErasedDriver>, String)> {
-        let driver = self.driver(connection).await?;
-
-        Ok((driver, self.connection(connection)?.queue().to_owned()))
-    }
-
     async fn driver(&self, name: &str) -> Result<Arc<dyn ErasedDriver>> {
         let config = self.connection(name)?;
         if matches!(config, ConnectionConfig::Sync | ConnectionConfig::Discard) {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "queue connection `{name}` uses the `{}` driver, which keeps no jobs to work",
@@ -425,8 +408,8 @@ impl QueueManager {
                 ),
             ));
         }
-        if let Some(Ok(driver)) = self.created().get(name).and_then(Shared::peek) {
-            return Ok(Arc::clone(driver));
+        if let Some(driver) = self.created().get(name).and_then(Lazy::get) {
+            return Ok(driver);
         }
 
         let work = format!("the queue connection `{name}`");
@@ -434,23 +417,16 @@ impl QueueManager {
             Some(context) => container::wait_for_work(&context, &work)?,
             None => None,
         };
-        let (creation, failed) = {
-            let mut created = self.created();
-            match created.get(name) {
-                Some(creation) if !matches!(creation.peek(), Some(Err(_))) => (creation.clone(), None),
-                _ => {
-                    let creation = self.create(name, config, &work);
-                    (creation.clone(), created.insert(name.to_owned(), creation))
-                }
-            }
-        };
-        // Drop a failed attempt after the lock, since its error can wrap an application error...
-        drop(failed);
-
-        creation.await
+        let driver = self.created().entry(name.to_owned()).or_default().clone();
+        driver.get_or_try_init(|| self.create(name, config, &work)).await
     }
 
-    fn create(&self, name: &str, config: &ConnectionConfig, work: &str) -> Creation {
+    fn create(
+        &self,
+        name: &str,
+        config: &ConnectionConfig,
+        work: &str,
+    ) -> impl Future<Output = Result<Arc<dyn ErasedDriver>>> + Send + 'static {
         let factory = self
             .drivers
             .0
@@ -468,19 +444,20 @@ impl QueueManager {
                 .await
                 .map_err(|error| error.context(format!("failed to create queue connection `{name}`")))
         }
-        .boxed()
-        .shared()
     }
 
     #[cfg(all(feature = "sqs", feature = "database"))]
     pub(crate) fn cloud(&self) -> Option<&crate::config::queue::CloudQueue> {
-        self.connections.values().find_map(|connection| match connection {
-            ConnectionConfig::Cloud(cloud) => Some(cloud),
-            _ => None,
-        })
+        self.config
+            .connections
+            .values()
+            .find_map(|connection| match connection {
+                ConnectionConfig::Cloud(cloud) => Some(cloud),
+                _ => None,
+            })
     }
 
-    fn created(&self) -> MutexGuard<'_, HashMap<String, Creation>> {
+    fn created(&self) -> MutexGuard<'_, HashMap<String, Lazy<Arc<dyn ErasedDriver>>>> {
         self.created.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -488,12 +465,12 @@ impl QueueManager {
     fn database(&self) -> Result<Arc<crate::db::DatabaseManager>> {
         self.services
             .built::<crate::db::DatabaseManager>()
-            .ok_or_else(|| Error::msg(500, "the database queue needs the database manager"))
+            .ok_or_else(|| crate::abort_with(500, "the database queue needs the database manager"))
     }
 
     #[cfg(feature = "database")]
     pub(crate) fn failed(&self) -> Result<Option<database::Failed>> {
-        match &self.failed {
+        match &self.config.failed {
             FailedJobs::Database(config) => {
                 let database = self.database()?;
                 Ok(Some(database::Failed::new(&database, config)?))
@@ -504,8 +481,8 @@ impl QueueManager {
 
     #[cfg(not(feature = "database"))]
     pub(crate) fn failed(&self) -> Result<Option<std::convert::Infallible>> {
-        match &self.failed {
-            FailedJobs::Database(_) => Err(Error::msg(
+        match &self.config.failed {
+            FailedJobs::Database(_) => Err(crate::abort_with(
                 500,
                 "failed jobs are kept in a database table, which needs a database driver feature: \
                  `database-sqlite`, `database-postgres` or `database-mysql`; to discard them, set \
@@ -526,11 +503,11 @@ async fn built_in(services: Container, definition: ConnectionDefinition) -> Resu
         ConnectionConfig::Database(config) => {
             let database = services
                 .built::<crate::db::DatabaseManager>()
-                .ok_or_else(|| Error::msg(500, "the database queue needs the database manager"))?;
+                .ok_or_else(|| crate::abort_with(500, "the database queue needs the database manager"))?;
             Ok(Arc::new(database::Jobs::new(database, config)))
         }
         #[cfg(not(feature = "database"))]
-        ConnectionConfig::Database(_) => Err(Error::msg(
+        ConnectionConfig::Database(_) => Err(crate::abort_with(
             500,
             "the database queue needs a database driver feature: `database-sqlite`, `database-postgres` or `database-mysql`",
         )),
@@ -538,24 +515,27 @@ async fn built_in(services: Container, definition: ConnectionDefinition) -> Resu
         ConnectionConfig::Redis(config) => {
             let redis = services
                 .built::<crate::redis::RedisManager>()
-                .ok_or_else(|| Error::msg(500, "the Redis queue needs the Redis manager"))?;
+                .ok_or_else(|| crate::abort_with(500, "the Redis queue needs the Redis manager"))?;
             Ok(Arc::new(redis::RedisDriver::new(redis, config)))
         }
         #[cfg(not(feature = "redis"))]
-        ConnectionConfig::Redis(_) => Err(Error::msg(500, "the `redis` queue driver needs the `redis` feature")),
+        ConnectionConfig::Redis(_) => Err(crate::abort_with(
+            500,
+            "the `redis` queue driver needs the `redis` feature",
+        )),
         #[cfg(feature = "sqs")]
         ConnectionConfig::Sqs(config) => Ok(Arc::new(sqs::SqsDriver(Arc::new(sqs::Sqs::connect(config).await)))),
         #[cfg(feature = "sqs")]
         ConnectionConfig::Cloud(config) => Ok(Arc::new(cloud::CloudDriver::connect(config).await?)),
         #[cfg(not(feature = "sqs"))]
-        ConnectionConfig::Sqs(_) | ConnectionConfig::Cloud(_) => Err(Error::msg(
+        ConnectionConfig::Sqs(_) | ConnectionConfig::Cloud(_) => Err(crate::abort_with(
             500,
             format!(
                 "the `{}` queue driver needs the `sqs` feature",
                 definition.config().driver()
             ),
         )),
-        ConnectionConfig::Sync | ConnectionConfig::Discard | ConnectionConfig::Custom(_) => Err(Error::msg(
+        ConnectionConfig::Sync | ConnectionConfig::Discard | ConnectionConfig::Custom(_) => Err(crate::abort_with(
             500,
             format!(
                 "queue connection `{}` uses the driver `{}`, which isn't registered",
@@ -569,7 +549,7 @@ async fn built_in(services: Container, definition: ConnectionDefinition) -> Resu
 impl fmt::Debug for QueueManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("QueueManager")
-            .field("default", &self.default)
+            .field("default", &self.config.default)
             .field("connections", &self.connection_names())
             .finish_non_exhaustive()
     }
@@ -738,45 +718,3 @@ pub fn batch<Kind>(jobs: impl IntoBatchJobs<Kind>) -> PendingBatch {
 pub fn dispatch_sync<J: Job>(job: J) -> impl Future<Output = Result<()>> + Send {
     dispatch::run_now(job, std::panic::Location::caller())
 }
-
-pub(crate) async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<()> {
-    AssertUnwindSafe(future)
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)))
-}
-
-/// A service or config section a job's methods receive.
-#[doc(hidden)]
-pub trait __Dependency: sealed::Dependency + Sized + Send + 'static {
-    fn resolve(job: &'static str) -> impl Future<Output = Result<Self>> + Send;
-}
-
-impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
-    fn resolve(job: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("queued job injection");
-
-        async move {
-            container::inject_in(&context)
-                .await
-                .map_err(|error| error.for_boot(format!("injecting job `{job}` failed")))
-        }
-    }
-}
-
-impl<T: Send + Sync + 'static> __Dependency for crate::config::Section<T> {
-    fn resolve(_job: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("queued job injection");
-
-        async move { Self::of(context.config()) }
-    }
-}
-
-mod sealed {
-    pub trait Dependency {}
-    impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
-    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
-}
-
-#[doc(hidden)]
-pub use inventory as __inventory;

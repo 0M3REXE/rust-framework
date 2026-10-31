@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tracing::Instrument;
 
-use super::attempt::Requested;
+use super::attempt::{Effects, Requested};
 use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
-use super::job::Registered;
+use super::job::__Registration;
 use super::{Attempt, JobId};
 use crate::context::{Context, Values};
+use crate::exceptions::panic;
 use crate::{Error, Result};
 
 const VERSION: u32 = 1;
@@ -62,7 +63,7 @@ impl Ran {
         }
     }
 
-    fn failed(error: Error) -> Self {
+    pub(crate) fn failed(error: Error) -> Self {
         Self::ended(Outcome::Failed { error, retry: false })
     }
 }
@@ -95,12 +96,13 @@ impl Payload {
     }
 
     pub(crate) fn encode(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(|error| Error::msg(500, format!("a job couldn't be encoded: {error}")))
+        serde_json::to_string(self)
+            .map_err(|error| crate::abort_with(500, format!("a job couldn't be encoded: {error}")))
     }
 
     pub(crate) fn decode(payload: &str) -> Result<Self> {
         serde_json::from_str(payload)
-            .map_err(|error| Error::msg(500, format!("a queued job couldn't be read: {error}")))
+            .map_err(|error| crate::abort_with(500, format!("a queued job couldn't be read: {error}")))
     }
 
     pub(crate) async fn attempt(&self, place: Place<'_>) -> Ran {
@@ -118,7 +120,7 @@ impl Payload {
 
     pub(crate) async fn run(&self, place: Place<'_>) -> Ran {
         if self.version != VERSION {
-            return Ran::failed(Error::msg(
+            return Ran::failed(crate::abort_with(
                 500,
                 format!(
                     "the job `{}` was queued in payload format {}, which this application can't read",
@@ -128,7 +130,7 @@ impl Payload {
         }
 
         self.in_context(async {
-            let registered = match Registered::find(&self.job) {
+            let registered = match __Registration::find(&self.job) {
                 Ok(registered) => registered,
                 Err(error) => return Ran::failed(error),
             };
@@ -137,15 +139,22 @@ impl Payload {
             }
             let attempt = Arc::new(Attempt::new(self, registered.name(), place));
             let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
-                Ok(handle) => super::catch(handle).await,
+                Ok(handle) => panic::catch(handle).await,
                 Err(error) => return Ran::failed(error),
             };
+            let Effects {
+                requested,
+                chain: jobs,
+                batch,
+            } = attempt.take_effects();
             let chain = Chain {
-                jobs: attempt.take_chain(),
-                ..self.chain.clone()
+                jobs,
+                connection: self.chain.connection.clone(),
+                queue: self.chain.queue.clone(),
+                catch: self.chain.catch.clone(),
             };
 
-            let outcome = match (attempt.take_request(), result) {
+            let outcome = match (requested, result) {
                 (Some(Requested::Fail(error)), _) => Outcome::Failed { error, retry: false },
                 (_, Err(error)) => Outcome::Failed { error, retry: true },
                 (Some(Requested::Release(delay)), Ok(())) => Outcome::Released(delay),
@@ -156,7 +165,7 @@ impl Payload {
             Ran {
                 outcome,
                 chain,
-                batch: attempt.take_batch_changes(),
+                batch,
                 context: Some((values.logged.clone(), values.hidden().clone())),
             }
         })
@@ -272,14 +281,14 @@ impl Payload {
             self.chain.call_catch(error, &context).await;
         })
         .await;
-        let Ok(registered) = Registered::find(&self.job) else {
+        let Ok(registered) = __Registration::find(&self.job) else {
             return;
         };
 
         self.in_context_with(values, async {
             let attempt = Attempt::new(self, registered.name(), place);
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
-                Ok(failed) => super::catch(failed).await,
+                Ok(failed) => panic::catch(failed).await,
                 Err(_) => Ok(()),
             };
             if let Err(error) = failed {

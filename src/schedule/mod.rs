@@ -35,6 +35,7 @@ use serde::Serialize;
 use crate::Result;
 use crate::console::Commands;
 use crate::container::{self, Callback, CallbackResult};
+use crate::context::App;
 use crate::event::Event;
 use crate::time::ExactDuration;
 
@@ -92,8 +93,9 @@ impl Schedule {
         H::Output: CallbackResult,
     {
         let description = container::describe::<H>(std::panic::Location::caller());
-
-        self.push(description, Action::Call(container::boxed(callback)))
+        let task = self.push(description, Action::Call(container::boxed(callback)));
+        task.dependencies = H::dependencies();
+        task
     }
 
     /// Schedule a registered application command in a fresh application process.
@@ -139,8 +141,23 @@ impl Schedule {
         self.tasks.last_mut().expect("the task was just registered")
     }
 
-    pub(crate) fn validate(&mut self, commands: &Commands) -> Result<(), String> {
-        for task in &mut self.tasks {
+    pub(crate) fn check_dependencies(app: &App) -> Result<(), String> {
+        let schedule = app
+            .services
+            .built::<Self>()
+            .expect("the application registers its schedule");
+
+        for task in &schedule.tasks {
+            app.services.require(
+                &task.dependencies,
+                &format!("the scheduled task `{}`", task.description),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self, commands: &Commands) -> Result<(), String> {
+        for task in &self.tasks {
             task.validate(commands)
                 .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
         }
@@ -168,8 +185,6 @@ pub struct TaskInfo {
     pub arguments: Vec<String>,
     /// The five-field cron expression.
     pub expression: String,
-    /// The timezone used for calendar matching, always `UTC`.
-    pub timezone: String,
 }
 
 /// Completion information supplied to after, success and failure hooks.

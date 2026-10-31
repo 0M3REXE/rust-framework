@@ -4,7 +4,6 @@
 - [The big ideas](#the-big-ideas)
     - [The compiler is your first test](#the-compiler-is-your-first-test)
     - [Errors are values](#errors-are-values)
-    - [Everything is async](#everything-is-async)
     - [Modules and dependencies are explicit](#nothing-is-discovered-everything-is-declared)
     - [Your application has no service providers](#your-application-has-no-service-providers)
     - [Mistakes stop the application from starting](#mistakes-stop-the-application-from-starting)
@@ -22,8 +21,8 @@
     - [Database connections](#differs-database)
     - [Migrations](#differs-migrations)
     - [Cache](#differs-cache)
-    - [Redis](#differs-redis)
     - [File storage](#differs-storage)
+    - [Redis](#differs-redis)
     - [HTTP client](#differs-http-client)
     - [Routing and URLs](#differs-routing)
     - [Requests and input](#differs-requests)
@@ -32,24 +31,27 @@
     - [Encryption](#differs-encryption)
     - [Authentication](#differs-authentication)
     - [Middleware and proxies](#differs-middleware)
+    - [Rate limiting](#differs-rate-limiting)
     - [Validation](#differs-validation)
     - [Views and templates](#differs-views)
     - [Vite and Inertia](#differs-vite-inertia)
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
     - [Queues](#differs-queues)
-    - [Broadcasting](#differs-broadcasting)
-    - [Mail](#differs-mail)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
+    - [Broadcasting](#differs-broadcasting)
+    - [Mail](#differs-mail)
+    - [Notifications](#differs-notifications)
+    - [SMS](#differs-sms)
 - [What isn't here yet](#what-isnt-here-yet)
 
 <a name="introduction"></a>
 ## Introduction
 
-If you've built applications with Laravel Classic, you already know most of Laravel Omega. Service providers, the service container, middleware, sessions, flash data, `abort(404)`, `once`, and HTTP tests that read like sentences are all here, under names you'll recognize.
+Welcome! If you've built applications with Laravel Classic, you already know most of Laravel Omega. Service providers, the service container, middleware, sessions, flash data, `abort(404)`, `once`, and HTTP tests that read like sentences are all here, under names you'll recognize.
 
-The language is what's different, and Rust changes how a few familiar things work. This page walks you through those changes, translates the Laravel Classic you know, and shows familiar code side by side. It isn't a Rust tutorial, and [The Rust Programming Language](https://doc.rust-lang.org/book/) is a wonderful place to learn the language. This page covers the Rust you'll meet on your first day.
+This page maps the Laravel Classic you know to Laravel Omega and lists the behavior that differs. To learn Rust itself, read [The Rust Programming Language](https://doc.rust-lang.org/book/).
 
 <a name="the-big-ideas"></a>
 ## The big ideas
@@ -57,19 +59,17 @@ The language is what's different, and Rust changes how a few familiar things wor
 <a name="the-compiler-is-your-first-test"></a>
 ### The compiler is your first test
 
-In PHP, many mistakes wait until a line of code runs: a typo in a config key, a route name that no longer exists, a service you forgot to bind. Rust checks your program before it runs, and Laravel Omega uses types instead of strings wherever it can, so the compiler catches these mistakes for you:
+Laravel Omega uses types instead of strings wherever it can, so the compiler catches mistakes that PHP finds only when the line runs:
 
 - **Config values are fields, not dot-notation strings.** `config('app.nmae')` returns `null` without complaint, but `config.app.nmae` doesn't compile.
 - **Routes are identified by their handlers, not by names.** `route('users.show', $user)` becomes `laravel::url::route(users::show, user.id)`, so renaming `users::show` breaks the build instead of your links. Templates use the handler's path: `{{ route("users::show", user) }}`.
 - **Services are found by type.** `Inject<Stripe>` gives you a `Stripe`, never whatever was bound to a string key.
 - **Middleware parameters are typed arguments.** `'role:editor'` becomes `ensure_role(Role::Editor)`, and a typo in the role is a compile error.
 
-You'll spend a little more time getting your code to compile, and a lot less time finding out what's wrong with it later.
-
 <a name="errors-are-values"></a>
 ### Errors are values
 
-PHP throws exceptions, while Rust returns errors. A function that can fail returns a `Result`, which is either `Ok(value)` or `Err(error)`. The `?` operator passes an error up to the caller, much like an exception that bubbles up:
+A function that can fail returns a `Result`, either `Ok(value)` or `Err(error)`. The `?` operator passes an error up to the caller, like an exception that bubbles up:
 
 ```php
 public function show(int $id)
@@ -88,50 +88,37 @@ pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Res
 }
 ```
 
-You can also handle an error where it happens, with `match` or `Result`'s methods. There's no `null` either. A value that might be missing is an `Option`, either `Some(value)` or `None`, and Rust makes you decide what to do about `None` before you use the value.
-
-<a name="everything-is-async"></a>
-### Everything is async
-
-A PHP request runs from top to bottom, blocking while it waits on the database. A Laravel Omega application serves many requests at once on a few threads. Anything that waits, such as a query, an HTTP call, or reading a request's body, is `async`, and you `.await` it:
-
-```rust
-let user = users.find(id).await?;
-```
-
-Code with `.await` still reads from top to bottom, like ordinary sequential code. Your handlers are `async fn`s, and that's most of what you need to know to start.
-
 <a name="nothing-is-discovered-everything-is-declared"></a>
 ### Modules and dependencies are explicit
 
-Laravel Classic finds things for you through package discovery, reflection-based dependency injection, and controllers resolved from strings. Rust has no runtime reflection, so in Laravel Omega you declare these things instead:
+Rust has no runtime reflection, so where Laravel Classic uses package discovery, reflection-based dependency injection, and controllers resolved from strings, Laravel Omega has you declare things:
 
 - You declare your modules with `mod users;`, much like telling Composer's autoloader where a namespace lives.
 - You list your packages' service providers in `src/app.rs`.
 - Handlers take their dependencies as arguments, rather than through a constructor.
 
-It's a little more typing, and it keeps dependencies visible where they're used. Event listeners are the exception. Functions marked `#[listener]` in your `app` crate are [discovered automatically](events.md#discovering-tagged-listeners), while packages opt in explicitly.
+Event listeners are the exception. Functions marked `#[listener]` in your `app` crate are [discovered automatically](events.md#discovering-tagged-listeners), while packages opt in explicitly.
 
 <a name="your-application-has-no-service-providers"></a>
 ### Your application has no service providers
 
-Laravel Classic 11 moved most of an application's setup into `bootstrap/app.php`, but kept `AppServiceProvider` for services. Laravel Omega registers services in `src/app.rs` too, so a new application needs no providers of its own.
+Laravel Omega registers services in `src/app.rs`, alongside the rest of the setup that Laravel Classic keeps in `bootstrap/app.php`, so a new application needs no `AppServiceProvider`.
 
-Providers have three hooks: `config`, `register`, and `boot`. In `register`, the registrar gives a provider services and builders such as `app.routing()` and `app.views()`. Your application uses `with_services`, `with_routing`, `with_views`, and the other builder callbacks instead. These callbacks always run after every package's provider, so your config overrides the packages' defaults. Your `booted` callbacks run once every provider has booted, as they do in Laravel Classic. See [Your application's services](#your-applications-services) for an example.
+Providers have three hooks: `config`, `register`, and `boot`. In `register`, the registrar gives a provider services and builders such as `app.routing()` and `app.views()`. Your application uses `with_services`, `with_routing`, `with_views`, and the other builder callbacks instead. These callbacks always run after every package's provider, so your config overrides the packages' defaults. Your `booted` callbacks run once every provider has booted. See [Your application's services](#your-applications-services) for an example.
 
-Packages still plug in through service providers. When part of your application grows large, you can give it a provider of its own, such as a `BillingServiceProvider`, by moving its setup into `register` and using the registrar's builders. See [Service providers](providers.md#your-application-doesnt-need-one).
+Packages still plug in through service providers. To group a large part of your application, such as billing, give it a provider of its own, such as a `BillingServiceProvider`, and move its setup into `register`. See [Service providers](providers.md#your-application-doesnt-need-one).
 
 <a name="mistakes-stop-the-application-from-starting"></a>
 ### Mistakes stop the application from starting
 
-Laravel Classic checks most things lazily, on the request that needs them. Laravel Omega checks as much as it can at startup, and refuses to start when it finds a mistake such as one of these:
+Laravel Omega checks as much as it can at startup, and refuses to start when it finds a mistake such as one of these:
 
 - an invalid environment variable, such as `APP_DEBUG=maybe`
 - two routes for the same method and URI
 - a session driver or cache store that isn't registered
 - a service that depends on itself or on a service nobody registered
 
-Your tests create the application too, so your test suite catches these mistakes before your users ever could.
+Your tests create the application too, so your test suite catches these mistakes.
 
 <a name="a-little-rust-for-php-developers"></a>
 ## A little Rust for PHP developers
@@ -149,8 +136,6 @@ Your tests create the application too, so your test suite catches these mistakes
 | `dd($value)` | `dbg!(value)` | Prints the value, with its file and line, and keeps going. |
 | Composer | Cargo | `composer require` is `cargo add`, and `composer.json` is `Cargo.toml`. |
 | `php artisan` | `cargo run --` | Your application's binary is its [console](console.md). |
-
-Ownership is the concept that's newest to most PHP developers. Every value in Rust has one owner, and other code can *borrow* it, written `&value`, without taking it. You'll mostly see ownership as `&` in function arguments, and the occasional `.clone()` when two places each need their own copy. The compiler tells you when you need either, and its suggestions are usually right.
 
 <a name="side-by-side"></a>
 ## Side by side
@@ -187,7 +172,7 @@ pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Re
 }
 ```
 
-A controller becomes a module of [handlers](handlers.md), plain functions that take what they need as arguments. `parse` rejects input that doesn't match `NewUser` with a `422`. It checks only the input's shape, not whether `email` is a valid address. For rules like that, and for Laravel Classic's automatic form redirects, extract [`Valid<T>`](validation.md) and declare `#[validate(required, email)]` on the field.
+A controller becomes a module of [handlers](handlers.md), functions that take what they need as arguments. `parse` rejects input that doesn't match `NewUser` with a `422`, but it checks only the input's shape, not whether `email` is a valid address. For rules like that, and for automatic form redirects, extract [`Valid<T>`](validation.md) and declare `#[validate(required, email)]` on the field.
 
 <a name="a-middleware"></a>
 ### A middleware
@@ -213,7 +198,7 @@ pub async fn ensure_user_is_admin(request: Request, next: Next) -> laravel::Resu
 }
 ```
 
-The middleware keeps its shape as a function, with `next.run(request)` in place of `$next($request)`. Parameters come after `next`, as they do after `$next` in Laravel Classic. See [Middleware parameters](middleware.md#middleware-parameters).
+`next.run(request)` replaces `$next($request)`. Parameters come after `next`, as they do after `$next`. See [Middleware parameters](middleware.md#middleware-parameters).
 
 <a name="your-applications-services"></a>
 ### Your application's services
@@ -249,12 +234,12 @@ async fn stripe(services: Section<Services>) -> laravel::Result<Stripe> {
 
 // src/listeners.rs
 #[listener]
-async fn send_receipt(event: Event<PaymentSucceeded>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+async fn send_receipt(event: Event<PaymentSucceeded>) -> laravel::Result<()> {
     // ...
 }
 ```
 
-Instead of an `AppServiceProvider` and `config/services.php`, Laravel Omega finds [config sections](configuration.md#your-own-config-sections), [service functions](container.md#service-functions), and [listeners](events.md#discovering-tagged-listeners) in your application automatically, after every package's provider. You can also register and boot services directly in `src/app.rs`, with `with_services` and `booted`. The types keep the phases apart. `with_services` can't resolve services, because nothing can be built yet. `booted` gets the container for validation and initialization, and the container builds each service it resolves. Configure services in their factories. Packages, and larger applications that want to group their setup, still write [service providers](providers.md) with `register` and `boot` hooks.
+Instead of an `AppServiceProvider` and `config/services.php`, Laravel Omega finds [config sections](configuration.md#your-own-config-sections), [service functions](container.md#service-functions), and [listeners](events.md#discovering-tagged-listeners) in your application automatically, after every package's provider. You can also register and boot services directly in `src/app.rs`, with `with_services` and `booted`. `with_services` can't resolve services, because nothing can be built yet. `booted` gets the container for validation and initialization, and the container builds each service it resolves. Configure services in their factories.
 
 <a name="a-test"></a>
 ### A test
@@ -311,7 +296,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `php artisan key:generate` | `cargo run -- key:generate` |
 | Command `$signature` | A [`#[command("mail:send")]`](console.md#writing-commands) function whose typed arguments are the arguments and options |
 | Command `$description` | A doc comment on the command function |
-| `handle(Mailer $mailer)` | An `Inject<Mailer>` argument of the command function |
+| `handle(DripEmailer $drip)` | An `Inject<DripEmailer>` argument of the command function |
 | Commands in `app/Console/Commands` are discovered | `#[command]` functions in the `app` crate are discovered, and you register command structs with `commands.add::<T>()` |
 | `Artisan::command('mail:send {user}', fn ($user) => ...)` | A `#[command("mail:send")]` function |
 | `Inspiring::quote()` | `inspiring.quote()`, with an `Inject<laravel::foundation::Inspiring>` argument |
@@ -393,8 +378,13 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `auth` and `guest` middleware | `Authenticate` and `RedirectIfAuthenticated` |
 | `Auth::viaRequest('api-key', fn ($request) => ...)` and `auth:api-key` | A service that implements `RequestGuard`, such as `ApiKeys`, and `Authenticate::via::<ApiKeys>()` on the routes |
 | `redirect()->intended(route('dashboard'))` | `Redirect::intended(dashboard::show, ())` |
-| `Password::sendResetLink($credentials)` | `passwords.send_reset_link(&email, async \|user, token\| { .. }).await?`, with a `Passwords<User>` argument |
+| `Password::sendResetLink($credentials)` | `passwords.send_reset_link(&email).await?`, with a `Passwords<User>` argument |
+| The `login` and `password.reset` route names, `redirectGuestsTo`, and `redirectUsersTo` | `#[auth::page(login)]`, `#[auth::page(reset_password)]`, and `#[auth::page(home)]` on the handlers of those pages |
+| The `ResetPassword` notification and `ResetPassword::toMailUsing` | `laravel::auth::ResetPasswordEmail`. To change it, copy its view to `resources/views/vendor/laravel/auth/`. To send a mailable of your own, use `passwords.send_reset_link_with(&email, async \|user, token\| { .. })` |
+| `ResetPassword::createUrlUsing(..)` | `send_reset_link_with`, with a closure that queues `ResetPasswordEmail { url }` with your URL |
 | `Password::reset($credentials, fn ($user, $password) => ...)` | `passwords.reset(&email, &token, &password).await?`, which saves the password itself |
+| The `verified` middleware, and the `verification.notice` and `verification.verify` route names | `EnsureEmailIsVerified`, and `#[auth::page(verification_notice)]` and `#[auth::page(verify_email)]` on the handlers of those pages |
+| `VerifyEmail::toMailUsing` and `VerifyEmail::createUrlUsing` | Copy the `verify-email` view to `resources/views/vendor/laravel/auth/`, or queue a mailable of your own with the link from `verification.url(&user)` |
 | `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
 | `DB::select('select * from users where email = ?', [$email])` | `db::query!("SELECT * FROM users WHERE email = {email}").select().await?` |
@@ -467,7 +457,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 <a name="translation-blade"></a>
 ### Blade templates
 
-Laravel Omega's [templates](templates.md) use Jinja syntax instead of Blade's. Everything you display is escaped for HTML, as with Blade's `{{ }}`. There's no `@php` for arbitrary code, so logic belongs in your handler, and templates display the data it passes.
+Laravel Omega's [templates](templates.md) use Jinja syntax. Everything you display is escaped for HTML, as with Blade's `{{ }}`. There's no `@php`, so put logic in your handler and pass the results to the template.
 
 | Blade | Laravel Omega |
 | --- | --- |
@@ -508,9 +498,7 @@ The [translation table](#the-translation-table) covers `@vite`, `@csrf`, `@error
 <a name="translation-carbon"></a>
 ### Carbon dates
 
-Laravel Omega uses [Jiff](time.md) for dates. Like Carbon, Jiff understands timezones and daylight saving time. A `Zoned` is like a Carbon instance, a `Timestamp` is like a Unix timestamp, and a `civil::Date` is a calendar date without a time, like `Carbon::parse('2026-10-05')->startOfDay()`.
-
-Carbon's dates are mutable unless you use `CarbonImmutable`. Jiff's are always immutable, so each method returns a new date. The `Dates` trait, in the prelude, adds Carbon's everyday methods to `Zoned`, `Timestamp`, and `civil::Date`.
+Laravel Omega uses [Jiff](time.md) for dates. A `Zoned` is like a Carbon instance, a `Timestamp` is like a Unix timestamp, and a `civil::Date` is a calendar date without a time, like `Carbon::parse('2026-10-05')->startOfDay()`. Jiff's dates are always immutable, like `CarbonImmutable`, so each method returns a new date. The `Dates` trait, in the prelude, adds Carbon's everyday methods to `Zoned`, `Timestamp`, and `civil::Date`.
 
 | Carbon | Laravel Omega |
 | --- | --- |
@@ -532,7 +520,7 @@ The translation table covers `now()` and time travel in tests. Formatting and th
 <a name="behavior-that-differs"></a>
 ## Behavior that differs
 
-Laravel Omega aims to feel like Laravel Classic without copying it. Some differences are improvements that Rust makes possible, some follow Rust's way of doing things, and some are features that aren't built yet. The tables below list what to watch for when you move an application over.
+The tables below list what to watch for when you move an application over.
 
 <a name="differs-configuration"></a>
 ### Configuration and the environment
@@ -560,13 +548,15 @@ Laravel Omega aims to feel like Laravel Classic without copying it. Some differe
 <a name="differs-database"></a>
 ### Database connections
 
-Read and write routing, sticky reads, zero-row updates, and sticky state after a rollback work as they do in Laravel Classic, and the [database guide](database.md) explains the API. These differences adapt connections to an async, pooled server:
+Read and write routing, sticky reads, zero-row updates, and sticky state after a rollback work as they do in Laravel Classic, and the [database guide](database.md) explains the API. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | New applications default to SQLite, and every bundled driver is available | New applications default to PostgreSQL. Each driver is a Cargo feature, and none is on by default, so a build skips the drivers an application doesn't use. The skeleton enables `database-postgres`. Add `database-sqlite` or `database-mysql` for the other drivers |
 | Sticky and forced-write flags live on a mutable connection object | They're scoped to one request, command, or application scope, per logical connection, so shared pools never leak them between requests |
-| Queries through a connection join its active transaction automatically | A query joins a transaction by borrowing its `Transaction`. Any other query on that connection in the same scope, including one in a service you call, returns an error instead of running outside the transaction |
+| Queries through a connection join its active transaction automatically | They do too. A query from a `task::spawn` task returns an error instead, and `task::background` work runs outside the transaction |
+| `cursor()` inside a transaction streams through PDO, which buffers MySQL results | On PostgreSQL it fetches 1000 rows at a time, so a callback can query between batches. On MySQL and SQLite it holds the transaction's connection, so other queries fail until it finishes |
+| Cache locks join the open transaction unless `lock_connection` is set | On PostgreSQL and MySQL, cache locks run outside the transaction, so other processes see them straight away. On SQLite they join the transaction, as in Laravel Classic |
 | `statement` marks the connection modified after PDO prepares and binds, before execution | SQLx prepares and executes in one step, so Laravel Omega marks the connection after acquiring it and encoding values. A server preparation failure can enable sticky reads too |
 | Lost-connection handling may replay a query, including a write | Acquiring a connection can fail over, and `.retry_on_lost_connection()` allows one replay of an idempotent, non-streaming query outside transactions. Beginning a root transaction can reconnect once. An ambiguous commit is never replayed |
 | `purge` disconnects the cached connection object | `purge` gives future lookups a new identity, while handles and transactions already held stay usable. The old pools close once those are dropped. Disconnecting and reconnecting retire the identity's pools without canceling checked-out transactions |
@@ -576,7 +566,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | The transaction helper takes an ordinary synchronous callback | The callback is an async closure, `async \|tx\| { ... }`, which borrows the transaction across awaits |
 | `DB::transaction($callback, attempts: 3)` retries the synchronous callback | `transaction_with_attempts(3, callback)` builds a new future for each attempt, retrying the whole callback, and recognizes concurrency errors by driver code rather than by message |
 | After-commit callbacks attach to the manager's last pending transaction | `db::after_commit` attaches to the current task's innermost transaction, so concurrent branches never take each other's callbacks. Manual transactions use `tx.scope` or `tx.after_commit` |
-| A transaction started inside another on the same connection becomes a savepoint | Inside a transaction's closure, `connection.transaction` or `begin` on the same connection returns an error, and `tx.begin()` creates the savepoint. On another connection, it starts a separate transaction with its own callbacks and retries |
+| A transaction started inside another on the same connection becomes a savepoint | It does too, and `transaction_with_attempts` there runs once without retries. On another connection, it starts a separate transaction with its own callbacks and retries |
 | Callback exceptions propagate after commit | A failing callback returns an `AfterCommitError`. The data is already committed, and the transaction is never retried |
 | PDO connection state follows transaction depth | Laravel Omega holds the physical connection and uses SQLx's transaction manager. An InnoDB deadlock invalidates every savepoint, so Laravel Omega discards the connection and returns the deadlock, rather than masking it with savepoint cleanup errors |
 | Connectors apply Laravel Classic's SQL modes, isolation level, timezone, and SQLite pragmas | SQLx's defaults stand unless you configure them, with native SQLx builders and ordered `initialize` SQL that runs on each new physical connection. For example, SQLite foreign keys stay off unless you enable them |
@@ -586,7 +576,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 <a name="differs-migrations"></a>
 ### Migrations
 
-Migrations run in file name order, in batches, and record themselves in a `migrations` table with the same columns as Laravel Classic's. An application ported with the same migration names can take over an existing database. The [migrations guide](migrations.md) explains the API. These differences come from compiling migrations into the binary and from running migrations only forward:
+Migrations run in file name order, in batches, and record themselves in a `migrations` table with the same columns as Laravel Classic's. An application ported with the same migration names can take over an existing database. The [migrations guide](migrations.md) explains the API. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -609,7 +599,7 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 <a name="differs-cache"></a>
 ### Cache
 
-The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACHE_PREFIX`, the `DB_CACHE_*` variables, and the familiar repository methods. These differences follow from Rust's types and a long-running server:
+The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACHE_PREFIX`, the `DB_CACHE_*` variables, and the familiar repository methods. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -661,7 +651,7 @@ Moving a file between buckets copies it first, then deletes the original. If del
 <a name="differs-redis"></a>
 ### Redis
 
-[Redis](redis.md) keeps Laravel Classic's named connections, its `default` and `cache` connections, and the `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` variables. After a lost connection, including a `READONLY` reply from a primary that a failover demoted, safe commands such as `GET` run once more, as they do with PhpRedis. These differences follow from the Rust client and a long-running server:
+[Redis](redis.md) keeps Laravel Classic's named connections, its `default` and `cache` connections, and the `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` variables. After a lost connection, including a `READONLY` reply from a primary that a failover demoted, safe commands such as `GET` run once more, as they do with PhpRedis. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -720,6 +710,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | The fallback route answers `GET` requests only | It answers every method |
 | Routes match in registration order, so an earlier `/users/{user}` hides `/users/create` | The most specific route matches, whatever the order. Static segments beat parameters, and domain routes beat routes on any host |
 | `where` constraints restrict route matching | Not yet. A parameter that doesn't parse into its `Params` type is a `404` |
+| Implicit route model binding resolves `Post $post` from `{post}` | Implement [`RouteModel`](routing.md#records-in-route-parameters) for the type, and take `Bound<Post>`. Each request finds a record once. Scoped bindings and `{post:slug}` aren't built yet |
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Positional parameters without a placeholder are added to the query string | They're an error, since the link would be wrong. Pass query parameters by name |
 | Query strings encode spaces as `%20`, and parameters keep `/` and `@` | Spaces are `+`, and `/` and `@` in a parameter are encoded |
@@ -777,7 +768,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 <a name="differs-encryption"></a>
 ### Encryption
 
-Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel Omega's tests check them against payloads from Laravel Classic's own encrypter. When both applications share an `APP_KEY`, a string that one encrypts decrypts in the other.
+Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both applications share an `APP_KEY`, a string that one encrypts decrypts in the other.
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -791,13 +782,18 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | `session`, `token`, and request guards, with `eloquent` and `database` user providers | One session guard and any number of [request guards](authentication.md#request-guards). The session guard finds users through a [`UserProvider`](authentication.md#your-user-provider) that you implement. There's no `token` guard, and no second session guard for `Auth::guard('admin')`. Give administrators a role instead |
 | `attempt` takes an array of credentials and returns `false` on failure | `attempt` takes the login and the password. On failure, it returns a validation error on `email`. Put conditions that only keep users from logging in, such as the current tenant, in `find_for_login`. Put conditions that also end existing logins, such as a suspended account, in [`find`](authentication.md#your-user-provider) too. [`validate`](authentication.md#handling-a-failed-login-yourself) returns `None` instead, for handling failure yourself |
 | A password change logs out other sessions only with the `AuthenticateSession` middleware, or `logoutOtherDevices` | Every session and remember cookie checks a fingerprint of the password hash, so any new hash logs out the user's other sessions. `update_password` keeps the current one. To [log out other devices](authentication.md#logging-out-other-devices), pass `update_password` the current password. A login that [rehashes the password](hashing.md#determining-if-a-password-needs-to-be-rehashed), such as after you raise `BCRYPT_ROUNDS`, also logs out the user's other devices, once |
-| Gates, policies, the `can` middleware, and `@can` | No gates or policies. Check access in the handler, with a method on your own type, such as `abort_unless(post.is_editable_by(&user), 403)?`, or in an extractor that several handlers share. See [authorization](authentication.md#authorization) |
+| Policies, `$user->can('update', $post)`, and `Gate::authorize` | [Policies](authorization.md) are `impl` blocks marked `#[policy]`. You check one by passing the method, as in `user.can(PostPolicy::update, &post)` or `user.authorize(PostPolicy::update, &post)`, so a misspelled ability doesn't compile. There's no registration or discovery. Extra arguments go in a tuple. `Access` replaces `Illuminate\Auth\Access\Response` |
+| Gates, `Gate::before`, `inspect`, `any`, and `allowIf` | Not built. Put an ability without a model in a policy of its own, such as `AdminPolicy::view_dashboard`, and an administrator bypass in each policy's `before`. Use `abort_unless` for a one-off check |
+| The `can` middleware and `@can` | Check abilities in the handler, or name the policy method on a form type with `#[validate(authorize(PostPolicy::update, route("post")))]`. Pass abilities to templates and Inertia pages as booleans, from `can` |
 | `logout` cycles the remember token only when the user has one, and the controller invalidates the session and regenerates its token | `logout` always gives a new remember token, and invalidates the session itself |
 | The remember cookie is `remember_web_<hash>`, and the session stores the user under `login_web_<hash>` | The remember cookie is `remember_web`, and the session stores the user under `_auth.web`. Their contents differ too, so a Laravel Classic application and a Laravel Omega application don't share logins |
 | Reset tokens live in the `password_reset_tokens` table, or in the cache, as bcrypt hashes | Reset tokens live in the cache's default store, as HMACs keyed with the application key. There's no table. See [resetting passwords](authentication.md#resetting-passwords) |
 | `sendResetLink` reports "We can't find a user with that email address." for an unknown email, and "Please wait before retrying." within the throttle window | `send_reset_link` returns the same result for every email and every request, so the response's content doesn't reveal who has an account |
 | `reset` reports "We can't find a user with that email address." for an unknown email | `reset` reports "This password reset token is invalid." for an unknown email too |
 | The reset callback saves the password and cycles the remember token | `reset` saves the password and deletes the user's stored sessions itself. It doesn't cycle the remember token, because the password fingerprint already logs out old remember cookies |
+| The `MustVerifyEmail` contract and trait on the model, which saves `email_verified_at` itself | `#[derive(MustVerifyEmail)]` on your user type reads the fields and turns verification on, and your provider saves the verification in [`mark_email_as_verified`](authentication.md#setting-up-verification) |
+| The `Registered` event's listener sends the `VerifyEmail` notification | Call [`verification.send_link(&user)`](authentication.md#sending-verification-links) where the user signs up. The email is a `VerificationEmail` mailable, not a notification |
+| The `signed` middleware and `EmailVerificationRequest::fulfill` on the `verification.verify` route | [`verification.verify()`](authentication.md#verifying-the-email) checks the signature itself, so the route needs no `ValidateSignature` |
 | `Login`, `Logout`, `Failed`, `PasswordReset`, and other authentication events | Not yet |
 
 <a name="differs-middleware"></a>
@@ -810,6 +806,32 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | Every proxy is trusted at `*.on-forge.com` and `*.on-vapor.com` | Only on Laravel Cloud, unless you say which proxies to trust |
 | Untrusted `X-Forwarded-*` headers are ignored but readable, and `X-Forwarded-Port` and `-Prefix` shape URLs | They're removed, and only the host and scheme shape URLs |
 | `TrimStrings::except` takes wildcards, and trimming removes invisible characters too | It takes exact paths, and trimming removes only whitespace |
+
+<a name="differs-rate-limiting"></a>
+### Rate limiting
+
+[Rate limiting](rate-limiting.md) keeps the `X-RateLimit-*` and `Retry-After` headers. These differ:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `throttle:60,1` | `.middleware(Throttle::new(Limit::per_minute(60)))` |
+| `RateLimiter::for('api', fn ($request) => ..)` and `throttle:api` | A `#[middleware]` function that builds a `Throttle` and calls its `handle` method |
+| `throttle:60,1,uploads`, with a prefix | `Throttle::new(Limit::per_minute(60)).bucket("uploads")` |
+| `Limit::perMinute(60)->by($request->user()->team_id)` | `Throttle::new(Limit::per_minute(60)).bucket(format!("team:{}", user.team_id)).global()` in a `#[middleware]` function |
+| `GlobalLimit` | `Throttle::new(Limit::per_minute(1_000)).bucket("signups").global()` |
+| `Limit::none()` | Call `next.run(request)` in a `#[middleware]` function |
+| `Limit::response(..)` | A renderer for `TooManyAttempts` in `with_exceptions` |
+| `Limit::after(..)`, which counts only some responses | `rate_limit::check` before your code, then `rate_limit::hit` for the outcomes that count |
+| `RateLimiter::attempt($key, $max, $callback)` | `rate_limit::attempt(key, limit).await??`, then your code |
+| `tooManyAttempts`, `remaining`, and `availableIn` | `rate_limit::check`, which returns a `Quota` with `remaining()` or a `TooManyAttempts` with `retry_after()` |
+| `RateLimiter::clear($key)` | `rate_limit::clear(key, limit)` |
+| A key's window starts at its first attempt, and every attempt becomes available again when the window ends | A token bucket: a client can use all of a limit at once, then gets one attempt back every `span / max` |
+| Concurrent requests can each pass the check before any of them counts, and get past the limit | An attempt is checked and counted in one atomic compare and swap, so concurrent requests can't get past the limit |
+| `ThrottleRequestsWithRedis` | `Throttle` works with the memory, database, and Redis stores, and any store that implements `compare_and_swap` |
+| A user's key is their ID, so users of different types with the same ID share a count | A user's key is their type and ID |
+| A guest's key includes the route's domain | A guest's key is their IP address |
+| `RateLimiter::increment($key, amount: 5)` and `decrement` | Not available |
+| `RateLimited` queue job middleware | Not built yet. A job can match `TooManyAttempts` and call `attempt.release(..)` |
 
 <a name="differs-validation"></a>
 ### Validation
@@ -844,8 +866,8 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | Custom messages and attribute names | `messages(...)` and `label` on each field, with their own settings inside scalar `each(...)`. Typed children keep their own. Error keys keep the submitted names and indices |
 | `unique` and `exists` take a connection-prefixed table, extra `where` clauses, and `ignore($id, $column)` | `unique` and `exists` take a table and a column on the default connection. They bind the value as the field's Rust type. The `unique` attribute can skip the logged-in user's row or a route parameter's row, by `id` or another column. For any other ID, add `Rule::unique::<T>(..).ignore(id)` in the type's [`rules` function](validation.md#adding-rules-from-the-request) or with [`request.validate_with`](validation.md#adding-rules-in-the-handler). For other conditions, write an [async rule](validation.md#async-rules) |
 | `unique` and `exists` without a column use the input key, such as `emailAddress` | They use the field's Rust name, such as `email_address`, even when serde renames the input |
-| A `FormRequest` without `authorize()` allows every request, and `rules()` is synchronous | Every validated type implements `ValidatesRequest`, whose `authorize` is required, or is marked `#[validate(public)]`. A handler that validates a type with neither doesn't compile. Both functions are async and return a `laravel::Result` |
-| `current_password` can name a guard | `current_password` checks the application's one session guard |
+| A `FormRequest` without `authorize()` allows every request, and `rules()` is synchronous | Every validated type implements `ValidatesRequest`, whose `authorize` is required, or is marked `#[validate(public)]` or `#[validate(authorize(..))]`. A handler that validates a type without any of them doesn't compile. Both functions are async and return a `laravel::Result` |
+| `current_password` can name a guard | `current_password` checks the request's user: the one a request guard authenticated, or else the session guard's |
 | A large rule catalog and translations | Built-in shape, text, format, collection, presence, conditional, and file rules, plus your own and packages' `ValidationRule`s. There are no translation catalogs or application-wide message overrides yet |
 
 <a name="differs-views"></a>
@@ -919,7 +941,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-queues"></a>
 ### Queues
 
-[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*`, `REDIS_QUEUE*`, and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `redis`, `sqs`, and `sync` drivers. They differ in these ways:
+[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*`, `REDIS_QUEUE*`, and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `redis`, `sqs`, and `sync` drivers. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -988,7 +1010,6 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Octane's `Octane::tick('name', fn)->seconds(10)->immediate()` runs on Swoole only, every interval | [Ticks](tasks.md#ticks) run on every server: `ticks.every(10.seconds(), callback).name("name").immediately()`. The name is optional. The interval counts from when the previous tick finishes, so ticks never overlap. Callbacks take `Inject<T>` services, and `run_on_shutdown()` runs a tick once more as the server stops |
 | Events can use string names, wildcards, and propagation controls | [Events](events.md) are typed structs with async listeners. `OrderPlaced::dispatch(..)` becomes `OrderPlaced { .. }.dispatch().await`. Tagged listeners in `app` are discovered automatically, other crates opt in, and an error stops dispatch |
 | Events implementing `ShouldDispatchAfterCommit` wait for the transaction, and listeners implementing `ShouldHandleEventsAfterCommit` wait individually | Event types marked [`#[event(after_commit)]`](events.md#database-transactions) hold their whole dispatch until commit. Listeners marked `#[listener(after_commit)]` or registered with `listen_after_commit` wait individually |
-| A listener running inside `DB::transaction` takes part in it, since queries share the connection | A listener has no access to the transaction, so a query on that transaction's connection returns an error. [Hold the listener until commit](events.md#handling-events-after-commit), or do writes that must roll back with the data in the code that holds `tx` |
 | `Process::run('ls -la')` runs a string with a shell, from the current directory, and `Process::fake([...])` runs unmatched commands for real | [Processes](processes.md) are argument lists, run without a shell unless you use `Process::shell`. They start in the base path, and a fake gives unmatched commands empty results. There are no pools, so run processes concurrently with `task::try_join!`. To give a process only the variables you set with `env`, call `without_inheriting_env()` |
 | Listeners implementing `ShouldQueue`, with `viaConnection`, `viaQueue`, `withDelay`, `shouldQueue`, `middleware`, and `failed` | [Queued listeners](events.md#queued-listeners) use `#[listener(queued, connection = .., queue = .., delay = ..)]` and the job options. Listener structs add `should_queue`, `middleware`, `debounce_id`, and `failed` as associated functions taking the event. Events must be serializable. The job waits for the transaction to commit, as every queued dispatch does, so there's no `ShouldQueueAfterCommit`. `queueable` closures, unique listeners, and encrypted listeners aren't available |
 | Event facade fakes stay active until replaced or a scoped callback ends | [Event fakes](events.md#testing-events) belong to one application and last while their handle is alive. Assertions inspect typed payloads |
@@ -1048,19 +1069,55 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | SMTP, Sendmail, Mailgun, Postmark, Resend, SES, and other transports | Resend, SES with the `ses` feature, `log`, and `failover`. A package can add SMTP or another provider with `app.mail().extend(...)` |
-| A mailable defines `envelope`, `content`, `attachments`, and `headers` | A mailable implements `Mailable`, whose one `build` method returns a `Message` |
+| A mailable defines `envelope`, `content`, `attachments`, and `headers` | A mailable derives `Mailable`, and its fields become the view's data, as a mailable's public properties do. `#[mail(..)]` sets the view, the subject, recipients, and attachments. For tags, headers, or other fields, implement `Mailable`, whose one `build` method returns a `Message` |
+| `content` names the view, and the subject defaults to the class name as words | A derived mailable's view defaults to `mail.` and the struct's name in kebab case, such as `mail.order-shipped`. The subject defaults to the struct's name as words, such as `Order Shipped` |
 | `Mail::to($user)->send(new OrderShipped($order))` | `mail::to(&user).send(OrderShipped { order }).await?`, with `From<&User> for Address` |
 | `ShouldQueue` on a mailable, or `Mail::to(...)->queue(...)` | `mail::to(...).queue(...).await?`. Whether to queue is the caller's choice, not the mailable's |
 | A queued mailable serializes itself, and the worker renders it | `queue` renders the email in the caller. The job holds the rendered email, encrypted with the application key. A delayed email shows data as it was when queued. The worker doesn't reload models |
 | Sending after the response uses a queued or after-response job | `send_background` renders the email, then sends it as managed background work, without retries |
-| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage(path).disk(..)`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
+| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage_disk`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
 | `$message->embed($path)` returns a generated content ID | `embed("logo", attachment)` takes the content ID, and the view uses `cid:logo` |
 | `Mail::alwaysTo` | Not supported. Use the `log` mailer in development |
 | `MessageSending` and `MessageSent` events | No mail events. `mail.render` and `mail.send` spans trace each email |
-| Markdown mailables and mail components | Mail views are ordinary views. Laravel Omega doesn't inline CSS or generate a text body |
+| Markdown mailables with `<x-mail::message>`, `<x-mail::button>`, and other components | Views extend `laravel::mail.message` and import macros from `laravel::mail.components`. `Message::view` generates the text body from the same view. There's no Markdown, no CSS inlining, and no themes. The components carry inline styles. To show a logo in the header, set `MAIL_LOGO_URL` |
+| `php artisan vendor:publish --tag=laravel-mail` | Copy a view into `resources/views/vendor/laravel/mail/` |
 | `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable. `assert_queued_where` predicates also read the job's `queue()`, `connection()`, and `delay()` |
+
+<a name="differs-notifications"></a>
+### Notifications
+
+[Notifications](notifications.md) send email, text messages, and messages on package channels. The compiler checks each notification's channels.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `via($notifiable)` returns `['mail', 'vonage']` | A `#[notification]` impl sends each channel it has a method for: `mail`, `sms`, or both. To choose for each notifiable, add a `channels` method that calls `channels.add(Sms)`. It can't query the database, so load preferences before you send |
+| `toMail` returns a `MailMessage` built with `line`, `action`, and other methods, or a `Mailable` that sets its own `to` | `mail` returns any mailable, such as a derived `Mailable` with its own view. The send adds the notifiable's address to the mailable's recipients |
+| `toVonage` returns a `VonageMessage` | `sms` returns the text, or an `sms::Message` to set `from` |
+| The `Notifiable` trait, with `routeNotificationForMail` and `routeNotificationForVonage` | `impl ReceivesMail for User` and `impl ReceivesSms for User`, whose methods return the address and number, or `None` to skip that channel |
+| `$user->notify(new InvoicePaid($invoice))` and `Notification::send($users, ...)` | `notification::to(&user).send(InvoicePaid { invoice }).await?`, and `notification::to(&users)` for several |
+| `ShouldQueue` on a notification, or `sendNow` | `queue` or `send`. Whether to queue is the caller's choice, not the notification's |
+| A queued notification serializes itself, and the worker builds each channel's message | `queue` builds every message in the caller and queues one delivery job for each notifiable and channel |
+| `shouldSend($notifiable, $channel)` runs in the worker | There's no check in the worker. To decide at delivery time, dispatch a job of your own that checks, then sends the notification |
+| `Notification::route('mail', $address)` for on-demand notifications | Send a mailable with `mail::to(address)` or a text with `sms::to(number)` |
+| `Notification::fake()` with `assertSentTo($user, InvoicePaid::class)` | `notification::fake()` with `assert_sent_to::<InvoicePaid>(&user)`. `assert_sent_to_where` predicates read the rendered `mail()` and `sms()` |
+| A custom channel class with `send($notifiable, $notification)`, which calls a `toSlack` method on the notification | A unit struct with `#[notification::channel]` on an `impl` that holds `async fn send(route, message)`. The notification marks the method that builds the message with `#[via(Slack)]`, and the compiler checks that the method exists |
+| `routeNotificationForSlack` on the notifiable | `impl Receives<Slack> for User`, whose `route` method returns the route, or `None` to skip the channel |
+| The `database` and `broadcast` channels | Not built yet |
+
+<a name="differs-sms"></a>
+### SMS
+
+Laravel Classic sends text messages through notification channel packages, such as `laravel/vonage-notification-channel`. Laravel Omega sends them with [`laravel::sms`](sms.md), through Telnyx.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A notification's `toVonage` returns a `VonageMessage` | `sms::to(number).send(text).await?`, or `send(Message::new(text).from(..))` |
+| `routeNotificationForVonage` returns the number | Pass the number to `sms::to`, in E.164 form |
+| `VONAGE_KEY`, `VONAGE_SECRET`, and `VONAGE_SMS_FROM` | `SMS_SENDER=telnyx`, `TELNYX_KEY`, and `SMS_FROM` |
+| `ShouldQueue` on the notification | `sms::to(..).queue(..).await?`. The job holds the checked message, encrypted with the application key |
+| `Notification::fake()` | `sms::fake()` with `assert_sent_where(\|sms\| ...)` |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, password resets, and email verification. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent and a query builder, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

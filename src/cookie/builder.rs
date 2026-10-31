@@ -118,18 +118,19 @@ pub struct Removal(pub(crate) Cookie);
 
 impl From<&str> for Removal {
     fn from(name: &str) -> Self {
-        Self(Cookie::new(name, ""))
+        Self::from(Cookie::new(name, ""))
     }
 }
 
 impl From<String> for Removal {
     fn from(name: String) -> Self {
-        Self(Cookie::new(name, ""))
+        Self::from(Cookie::new(name, ""))
     }
 }
 
 impl From<Cookie> for Removal {
-    fn from(cookie: Cookie) -> Self {
+    fn from(mut cookie: Cookie) -> Self {
+        cookie.0.make_removal();
         Self(cookie)
     }
 }

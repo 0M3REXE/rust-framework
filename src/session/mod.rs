@@ -39,22 +39,29 @@ use serde_json::{Map, Value};
 
 pub use self::drivers::Drivers;
 pub use self::middleware::StartSession;
-pub use self::store::{FileStore, Identity, MemoryStore, SessionStore, Write};
+use self::store::FileStore;
+pub use self::store::{Identity, MemoryStore, SessionStore, Write};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::str::try_random;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Flash(pub(crate) Vec<(String, Value)>);
+
+impl Flash {
+    /// Flash a value for the next request, or log an error when it can't be serialized as JSON.
+    pub(crate) fn push(&mut self, key: impl Into<String>, value: impl Serialize) {
+        let key = key.into();
+
+        match serde_json::to_value(value) {
+            Ok(value) => self.0.push((key, value)),
+            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a response"),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionSeed(pub(crate) Map<String, Value>);
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RecordSession;
-
-#[derive(Debug, Clone)]
-pub(crate) struct SavedSession(pub(crate) Map<String, Value>);
 
 const ID_LENGTH: usize = 40;
 
@@ -90,22 +97,22 @@ pub(crate) fn missing() -> Error {
 struct Store {
     id: String,
     attributes: Map<String, Value>,
-    /// The ID the session started with. Regenerating or invalidating the
-    /// session destroys this ID's stored data, however many new IDs the
-    /// session has had since, because the new IDs were never stored.
-    started_as: String,
-    migrated: bool,
+    /// Whether the store held the session when the request started.
+    origin: Write,
+    /// The ID the session started with, once it has a new one. Its stored data is destroyed, however many
+    /// new IDs the session has had since, because the new IDs were never stored...
+    replaced: Option<String>,
     /// The ID of the user whose other sessions to destroy once this one is saved.
     destroy_others: Option<Value>,
 }
 
 impl Session {
-    pub(crate) fn start(id: String, attributes: Map<String, Value>) -> Result<Self> {
+    pub(crate) fn start(id: String, attributes: Map<String, Value>, origin: Write) -> Result<Self> {
         let mut store = Store {
-            started_as: id.clone(),
             id,
             attributes,
-            migrated: false,
+            origin,
+            replaced: None,
             destroy_others: None,
         };
 
@@ -268,6 +275,8 @@ impl Session {
     /// when a user logs in, to prevent session fixation. `StartSession`
     /// destroys the old ID's stored data, so a cookie holding the old ID
     /// starts an empty session.
+    /// The `cookie` driver stores nothing on the server, so a copy of an
+    /// earlier cookie still works until it expires.
     ///
     /// # Errors
     ///
@@ -280,7 +289,8 @@ impl Session {
     }
 
     /// Remove all data and give the session a new ID, as when a user logs
-    /// out. `StartSession` destroys the old ID's stored data.
+    /// out. `StartSession` destroys the old ID's stored data, except with the
+    /// `cookie` driver, which stores nothing on the server.
     ///
     /// # Errors
     ///
@@ -319,30 +329,37 @@ impl Session {
         store.update_flash("old", |old| *old = new);
         store.update_flash("new", Vec::clear);
 
+        let destroy = store.replaced.take();
         Saved {
             id: store.id.clone(),
             attributes: store.attributes.clone(),
-            destroy: std::mem::take(&mut store.migrated).then(|| store.started_as.clone()),
+            write: if destroy.is_some() { Write::New } else { store.origin },
+            destroy,
             destroy_others: store.destroy_others.take(),
         }
     }
 }
 
+/// A session as `StartSession` stores it once the request is handled.
 pub(crate) struct Saved {
     pub(crate) id: String,
     pub(crate) attributes: Map<String, Value>,
+    /// [`Write::New`] after a new ID, which the store has never seen.
+    pub(crate) write: Write,
+    /// The stored ID to destroy, because the session has a new one.
     pub(crate) destroy: Option<String>,
+    /// The user whose other sessions to destroy.
     pub(crate) destroy_others: Option<Value>,
 }
 
 impl Store {
     fn get(&self, key: &str) -> Option<&Value> {
-        lookup(&self.attributes, key)
+        crate::http::input::get(&self.attributes, key)
     }
 
     fn migrate(&mut self, id: String, token: String) {
-        self.id = id;
-        self.migrated = true;
+        let old = std::mem::replace(&mut self.id, id);
+        self.replaced.get_or_insert(old);
         self.put("_token", Value::String(token));
     }
 
@@ -407,17 +424,6 @@ fn push_unique(keys: &mut Vec<String>, key: &str) {
     }
 }
 
-fn lookup<'a>(attributes: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
-    let mut segments = key.split('.');
-    let mut value = attributes.get(segments.next()?)?;
-
-    for segment in segments {
-        value = value.as_object()?.get(segment)?;
-    }
-
-    Some(value)
-}
-
 fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
     let mut segments = key.split('.');
     let last = segments.next_back().unwrap_or_default();
@@ -464,7 +470,7 @@ fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
 pub fn csrf_token() -> Result<String> {
     let context = crate::context::Context::expect("laravel::session::csrf_token()");
     context.session().map(|session| session.token()).ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             http::StatusCode::INTERNAL_SERVER_ERROR,
             "`csrf_token()` needs a session: use it in routes of the `web` group, which start one",
         )
@@ -498,28 +504,24 @@ mod tests {
     use super::*;
 
     fn session() -> Session {
-        Session::start("a".repeat(ID_LENGTH), Map::new()).unwrap()
+        Session::start("a".repeat(ID_LENGTH), Map::new(), Write::New).unwrap()
     }
 
     fn next_request(session: &Session) -> Session {
         let saved = session.save();
-        Session::start(saved.id, saved.attributes).unwrap()
+        Session::start(saved.id, saved.attributes, Write::Existing).unwrap()
     }
 
     #[test]
-    fn gets_values_by_dot_notation() {
+    fn dot_notation_nests_values_and_reaches_list_items() {
         let session = session();
         session.put("user.name", "Taylor");
+        session.put("cart.items", [1, 2]);
 
         assert_eq!(session.get::<String>("user.name").as_deref(), Some("Taylor"));
-    }
-
-    #[test]
-    fn dot_notation_nests_values() {
-        let session = session();
-        session.put("user.name", "Taylor");
-
         assert_eq!(session.get::<Value>("user"), Some(json!({ "name": "Taylor" })));
+        assert_eq!(session.get::<u64>("cart.items.1"), Some(2));
+        assert!(session.has("cart.items.0"));
     }
 
     #[test]
@@ -549,22 +551,13 @@ mod tests {
     }
 
     #[test]
-    fn flash_data_is_there_on_the_next_request() {
+    fn flash_data_lasts_until_the_next_request() {
         let session = session();
         session.flash("status", "Saved!");
+        let next = next_request(&session);
 
-        assert_eq!(
-            next_request(&session).get::<String>("status").as_deref(),
-            Some("Saved!")
-        );
-    }
-
-    #[test]
-    fn flash_data_is_gone_the_request_after() {
-        let session = session();
-        session.flash("status", "Saved!");
-
-        assert!(!next_request(&next_request(&session)).has("status"));
+        assert_eq!(next.get::<String>("status").as_deref(), Some("Saved!"));
+        assert!(!next_request(&next).has("status"));
     }
 
     #[test]
@@ -578,37 +571,27 @@ mod tests {
     }
 
     #[test]
-    fn starts_with_a_csrf_token() {
-        assert_eq!(session().token().len(), ID_LENGTH);
-    }
-
-    #[test]
     fn regenerating_the_token_changes_it() {
         let session = session();
         let token = session.token();
         session.regenerate_token().unwrap();
 
+        assert_eq!(token.len(), ID_LENGTH);
         assert_ne!(session.token(), token);
     }
 
     #[test]
-    fn regenerating_keeps_the_data() {
+    fn regenerating_changes_the_id_and_token_and_keeps_the_data() {
         let session = session();
         session.put("user", 1);
-        session.regenerate().unwrap();
-
-        assert!(session.has("user"));
-    }
-
-    #[test]
-    fn regenerating_changes_the_id_and_token() {
-        let session = session();
         let (id, token) = (session.id(), session.token());
         session.regenerate().unwrap();
 
         assert_ne!(session.id(), id);
         assert_ne!(session.token(), token);
         assert_eq!(session.id().len(), ID_LENGTH);
+        assert!(session.has("user"));
+        assert_eq!(session.save().destroy, Some(id));
     }
 
     #[test]
@@ -696,20 +679,14 @@ mod tests {
     }
 
     #[test]
-    fn invalidating_changes_the_id() {
+    fn invalidating_destroys_the_session_and_its_data_under_a_new_id() {
         let session = session();
+        session.put("user", 1);
         let old = session.id();
         session.invalidate().unwrap();
 
         assert_ne!(session.id(), old);
-    }
-
-    #[test]
-    fn invalidating_destroys_the_old_session() {
-        let session = session();
-        let old = session.id();
-        session.invalidate().unwrap();
-
+        assert!(!session.has("user"));
         assert_eq!(session.save().destroy, Some(old));
     }
 
@@ -814,23 +791,5 @@ mod tests {
         let session = session();
 
         assert!(!format!("{session:?}").contains(&session.id()));
-    }
-
-    #[test]
-    fn regenerating_destroys_the_old_session() {
-        let session = session();
-        let old = session.id();
-        session.regenerate().unwrap();
-
-        assert_eq!(session.save().destroy, Some(old));
-    }
-
-    #[test]
-    fn invalidating_removes_the_data() {
-        let session = session();
-        session.put("user", 1);
-        session.invalidate().unwrap();
-
-        assert!(!session.has("user"));
     }
 }

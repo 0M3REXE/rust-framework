@@ -3,7 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use laravel::config::database::{ConnectionConfig, Database, Endpoint};
+use laravel::config::Env;
+use laravel::config::database::{ConnectionConfig, Database, Endpoint, Source};
 use laravel::db::sqlx::{self, Row, Sqlite, sqlite::SqliteConnectOptions};
 use laravel::db::{Backend, DatabaseManager, Driver};
 
@@ -13,11 +14,13 @@ fn manager() -> DatabaseManager {
 
 #[tokio::test]
 async fn initialization_runs_on_each_physical_connection_and_replacement() -> laravel::Result<()> {
-    let connection = manager().connect_for::<Sqlite>(
-        ConnectionConfig::sqlite(SqliteConnectOptions::new().in_memory(true))
-            .initialize("CREATE TEMP TABLE session_policy (value INTEGER)")
-            .initialize("INSERT INTO session_policy VALUES (42)"),
-    )?;
+    let connection = manager()
+        .connect(
+            ConnectionConfig::sqlite(SqliteConnectOptions::new().in_memory(true))
+                .initialize("CREATE TEMP TABLE session_policy (value INTEGER)")
+                .initialize("INSERT INTO session_policy VALUES (42)"),
+        )?
+        .typed::<Sqlite>()?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
     let mut first = pool.acquire().await?;
@@ -45,7 +48,7 @@ async fn endpoint_url_replaces_native_options_but_keeps_initialization() -> lara
     let mut config = ConnectionConfig::sqlite(SqliteConnectOptions::new().filename("missing/native.sqlite"))
         .initialize("PRAGMA cache_size = 1234");
     config.write = Some(Endpoint::new("sqlite::memory:"));
-    let connection = manager().connect_for::<Sqlite>(config)?;
+    let connection = manager().connect(config)?.typed::<Sqlite>()?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
     let row = sqlx::query("PRAGMA cache_size").fetch_one(&pool).await?;
@@ -71,7 +74,8 @@ async fn typed_options_select_their_driver() -> laravel::Result<()> {
     #[cfg(feature = "database-postgres")]
     assert!(
         manager
-            .connect_for::<Sqlite>(ConnectionConfig::postgres(Default::default()))
+            .connect(ConnectionConfig::postgres(Default::default()))?
+            .typed::<Sqlite>()
             .is_err()
     );
     Ok(())
@@ -81,7 +85,7 @@ async fn typed_options_select_their_driver() -> laravel::Result<()> {
 async fn failed_initialization_never_leases_a_connection() -> laravel::Result<()> {
     let mut config = ConnectionConfig::new("sqlite::memory:").initialize("SELECT * FROM missing_session_table");
     config.acquire_timeout = Duration::from_millis(100).into();
-    let connection = manager().connect_for::<Sqlite>(config)?;
+    let connection = manager().connect(config)?.typed::<Sqlite>()?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
     assert!(pool.acquire().await.is_err());
@@ -144,7 +148,6 @@ fn mysql_native_options_inherit_everything_except_host() -> laravel::Result<()> 
 #[tokio::test]
 async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
     use laravel::Application;
-    use laravel::config::Env;
     use laravel::db::{self, sqlx::MySql};
 
     let app = Application::configure()
@@ -160,4 +163,24 @@ async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
         Ok(())
     })
     .await
+}
+
+#[test]
+fn database_url_replaces_the_default_connection_s_url_and_keeps_its_settings() {
+    let env = Env::from_iter([("DB_CONNECTION", "primary"), ("DATABASE_URL", "sqlite::memory:")]);
+    let mut database = Database::from_env(&env);
+    let mut primary = ConnectionConfig::new("postgres://primary/app");
+    primary.max_connections = 20;
+    database
+        .add_connection("primary", primary)
+        .add_connection("reporting", ConnectionConfig::new("postgres://reporting/app"))
+        .apply_database_url(&env);
+
+    let url = |name: &str| match &database.connections[name].source {
+        Source::Url(url) => url.clone(),
+        _ => unreachable!("connections here are URLs"),
+    };
+    assert_eq!(url("primary"), "sqlite::memory:");
+    assert_eq!(database.connections["primary"].max_connections, 20);
+    assert_eq!(url("reporting"), "postgres://reporting/app");
 }

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::Batch;
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::{Error, Result};
 
 /// A type a batch or chain calls once it reaches a point, rather than queueing: a serializable
@@ -52,8 +53,9 @@ pub(crate) struct EncodedCallback {
 
 impl EncodedCallback {
     pub(crate) fn new<C: Callback>(callback: C) -> Result<Self> {
-        let data = serde_json::to_value(callback)
-            .map_err(|error| Error::msg(500, format!("the callback `{}` couldn't be encoded: {error}", C::NAME)))?;
+        let data = serde_json::to_value(callback).map_err(|error| {
+            crate::abort_with(500, format!("the callback `{}` couldn't be encoded: {error}", C::NAME))
+        })?;
 
         Ok(Self {
             callback: C::NAME.to_owned(),
@@ -62,9 +64,17 @@ impl EncodedCallback {
     }
 
     pub(crate) async fn call(&self, point: Point<'_>, context: &Context) {
+        if let Err(error) = self.run(point).await {
+            context.report(error);
+        }
+    }
+
+    /// Decode and call the callback at `point`, as [`call`](Self::call) does, without reporting
+    /// its error.
+    pub(crate) async fn run(&self, point: Point<'_>) -> Result<()> {
         let called = match registry().get(self.callback.as_str()) {
             Some(registration) => registration.call(self.data.clone(), point),
-            None => Err(Error::msg(
+            None => Err(crate::abort_with(
                 500,
                 format!(
                     "no callback named `{}` is registered: was it renamed, or removed, after it was dispatched?",
@@ -72,13 +82,9 @@ impl EncodedCallback {
                 ),
             )),
         };
-        let result = match called {
-            Ok(future) => super::catch(future).await,
+        match called {
+            Ok(future) => panic::catch(future).await,
             Err(error) => Err(error),
-        };
-
-        if let Err(error) = result {
-            context.report(error);
         }
     }
 }
@@ -142,7 +148,7 @@ impl __CallbackRegistration {
         };
 
         called.unwrap_or_else(|| {
-            Err(Error::msg(
+            Err(crate::abort_with(
                 500,
                 format!("the callback `{}` has no `{method}` method", self.name),
             ))
@@ -172,7 +178,7 @@ fn finally<C: Finally>(data: Value, batch: &Batch) -> Result<BoxFuture<'_, Resul
 
 fn decode<C: Callback>(data: Value) -> Result<C> {
     serde_json::from_value(data)
-        .map_err(|error| Error::msg(500, format!("the callback `{}` couldn't be decoded: {error}", C::NAME)))
+        .map_err(|error| crate::abort_with(500, format!("the callback `{}` couldn't be decoded: {error}", C::NAME)))
 }
 
 fn registry() -> &'static HashMap<&'static str, &'static __CallbackRegistration> {

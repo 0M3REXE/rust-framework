@@ -8,9 +8,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-use super::{Middleware, Next};
 use crate::error::Result;
-use crate::http::input::each_string;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Trims whitespace from string input, except passwords and the given
@@ -112,6 +111,29 @@ impl Middleware for ConvertEmptyStringsToNull {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         request.transform_input(self.transform());
         Ok(next.run(request).await)
+    }
+}
+
+fn each_string(input: &mut Map<String, Value>, visit: &impl Fn(&str, &mut Value)) {
+    for (key, value) in input.iter_mut() {
+        walk(value, key, visit);
+    }
+}
+
+fn walk(value: &mut Value, path: &str, visit: &impl Fn(&str, &mut Value)) {
+    match value {
+        Value::String(_) => visit(path, value),
+        Value::Array(items) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                walk(item, &format!("{path}.{index}"), visit);
+            }
+        }
+        Value::Object(object) => {
+            for (key, item) in object.iter_mut() {
+                walk(item, &format!("{path}.{key}"), visit);
+            }
+        }
+        _ => {}
     }
 }
 

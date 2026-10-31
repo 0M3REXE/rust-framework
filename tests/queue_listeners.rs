@@ -19,7 +19,7 @@ struct OrderPlaced {
 #[listener(queued, queue = "emails", delay = 10.minutes(), tries = 3)]
 async fn send_receipt(event: Event<OrderPlaced>, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
     if event.order_id == 0 {
-        return Err(laravel::Error::msg(500, "the order has no ID"));
+        return Err(laravel::abort_with(500, "the order has no ID"));
     }
     records.push(format!(
         "receipt for {} on {}/{} as attempt {}",
@@ -46,7 +46,7 @@ impl RewardGiftCard {
 
     async fn handle(event: Event<OrderPlaced>, records: Inject<Records>) -> laravel::Result<()> {
         records.push(format!("gift card for {}", event.order_id));
-        Err(laravel::Error::msg(500, "the gift card service is down"))
+        Err(laravel::abort_with(500, "the gift card service is down"))
     }
 
     async fn failed(event: Event<OrderPlaced>, error: &laravel::Error, records: Inject<Records>) {
@@ -156,6 +156,64 @@ async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
     .assert_failed();
 }
 
+#[derive(Debug, Event, Serialize, Deserialize)]
+struct ShipmentSent {
+    shipment_id: i64,
+}
+
+struct NotifyCarrier {
+    _private: (),
+}
+
+#[listener(queued)]
+impl NotifyCarrier {
+    async fn handle(event: Event<ShipmentSent>, records: Inject<Records>) {
+        records.push(format!("carrier notified of {}", event.shipment_id));
+    }
+}
+
+#[tokio::test]
+async fn queued_listener_structs_with_fields_are_discovered() {
+    let app = configure().create();
+    app.scope(async || ShipmentSent { shipment_id: 3 }.dispatch().await)
+        .await
+        .unwrap();
+
+    assert_eq!(app.resolve::<Records>().await.all(), ["carrier notified of 3"]);
+}
+
+#[tokio::test]
+async fn testing_runs_one_queued_listener_on_the_sync_connection() {
+    let app = configure().create();
+
+    app.listener(
+        send_receipt,
+        OrderPlaced {
+            order_id: 42,
+            total: 5000,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        app.resolve::<Records>().await.all(),
+        ["receipt for 42 on sync/emails as attempt 1"]
+    );
+
+    let error = app
+        .listener(
+            send_receipt,
+            OrderPlaced {
+                order_id: 0,
+                total: 100,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the order has no ID");
+}
+
 #[tokio::test]
 async fn faked_events_queue_no_listeners() {
     let app = configure().create();
@@ -178,16 +236,12 @@ async fn faked_events_queue_no_listeners() {
 }
 
 #[cfg(feature = "database-sqlite")]
-#[tokio::test]
-async fn workers_run_queued_listeners_with_their_hooks() {
+async fn database_application(directory: &crate::support::TempDir) -> Application {
     use laravel::config::database::ConnectionConfig;
     use laravel::db;
-    use laravel::testing::MakesConsoleRequests;
-    use laravel::time::ToSpan;
 
     use crate::queue::database::{create_failed_table, create_table};
 
-    let directory = crate::support::TempDir::new("queued-listeners");
     let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
     let app = configure()
         .with_config(move |config, _| {
@@ -205,7 +259,23 @@ async fn workers_run_queued_listeners_with_their_hooks() {
         connection
             .query(create_failed_table(connection.driver()))
             .statement()
-            .await?;
+            .await
+    })
+    .await
+    .unwrap();
+
+    app
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn workers_run_queued_listeners_with_their_hooks() {
+    use laravel::testing::MakesConsoleRequests;
+    use laravel::time::ToSpan;
+
+    let directory = crate::support::TempDir::new("queued-listeners");
+    let app = database_application(&directory).await;
+    app.scope(async || {
         OrderPlaced {
             order_id: 9,
             total: 6000,
@@ -221,8 +291,7 @@ async fn workers_run_queued_listeners_with_their_hooks() {
     app.command("queue:work --stop-when-empty")
         .await
         .assert_successful()
-        .assert_output_contains("orders.gift-card")
-        .assert_output_contains("FAILED");
+        .assert_error_output_contains("orders.gift-card failed  ");
     assert_eq!(
         records.all(),
         [
@@ -237,8 +306,7 @@ async fn workers_run_queued_listeners_with_their_hooks() {
     app.command("queue:work --queue=emails --stop-when-empty")
         .await
         .assert_successful()
-        .assert_output_contains("integration::queue_listeners::send_receipt")
-        .assert_output_contains("DONE");
+        .assert_error_output_contains("integration::queue_listeners::send_receipt  ");
     assert_eq!(records.all(), ["receipt for 9 on database/emails as attempt 1"]);
 }
 
@@ -264,32 +332,12 @@ impl ReindexProduct {
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
 async fn debounced_listeners_run_only_the_latest_event_per_id() {
-    use laravel::config::database::ConnectionConfig;
-    use laravel::db;
     use laravel::testing::MakesConsoleRequests;
     use laravel::time::ToSpan;
 
-    use crate::queue::database::{create_failed_table, create_table};
-
     let directory = crate::support::TempDir::new("debounced-listeners");
-    let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
-    let app = configure()
-        .with_config(move |config, _| {
-            config.queue.default = "database".into();
-            config.database.default = "primary".into();
-            config
-                .database
-                .connections
-                .insert("primary".into(), ConnectionConfig::new(url));
-        })
-        .create();
+    let app = database_application(&directory).await;
     app.scope(async || {
-        let connection = db::default_connection()?;
-        connection.query(create_table(connection.driver())).statement().await?;
-        connection
-            .query(create_failed_table(connection.driver()))
-            .statement()
-            .await?;
         for (product_id, version) in [(1, 1), (1, 2), (2, 1), (1, 3)] {
             ProductUpdated { product_id, version }.dispatch().await?;
         }
@@ -309,7 +357,7 @@ async fn debounced_listeners_run_only_the_latest_event_per_id() {
 
     app.travel(31.seconds());
     let result = app.command("queue:work --stop-when-empty").await;
-    result.assert_successful().assert_output_contains("DEBOUNCED");
+    result.assert_successful().assert_error_output_contains(" debounced  ");
     let mut reindexed: Vec<_> = app
         .resolve::<Records>()
         .await
@@ -374,7 +422,7 @@ async fn background_dispatch_queues_listeners_once_the_transaction_commits() {
                     total: 100,
                 }
                 .dispatch_background()?;
-                Err::<(), _>(laravel::Error::msg(409, "payment declined"))
+                Err::<(), _>(laravel::abort_with(409, "payment declined"))
             })
             .await;
             assert!(rolled_back.is_err(), "{rolled_back:?}");

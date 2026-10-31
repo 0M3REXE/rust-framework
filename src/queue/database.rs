@@ -155,20 +155,7 @@ impl Table {
     }
 
     fn query(&self, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(
-            &self.connection,
-            template,
-            &[
-                ("table", &*self.table),
-                ("id", "id"),
-                ("queue", "queue"),
-                ("payload", "payload"),
-                ("attempts", "attempts"),
-                ("reserved_at", "reserved_at"),
-                ("available_at", "available_at"),
-                ("created_at", "created_at"),
-            ],
-        )
+        crate::db::template::prepare(&self.connection, template, &[("table", &*self.table)])
     }
 
     async fn reserve(&self, queue: &str) -> Result<Option<Reserved>> {
@@ -329,20 +316,7 @@ impl Failed {
     }
 
     fn query(&self, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(
-            &self.connection,
-            template,
-            &[
-                ("table", &*self.table),
-                ("id", "id"),
-                ("job_id", "job_id"),
-                ("connection", "connection"),
-                ("queue", "queue"),
-                ("payload", "payload"),
-                ("error", "error"),
-                ("failed_at", "failed_at"),
-            ],
-        )
+        crate::db::template::prepare(&self.connection, template, &[("table", &*self.table)])
     }
 
     const COLUMNS: &str = "{job_id}, {connection}, {queue}, {payload}, {error}, {failed_at}";
@@ -414,7 +388,7 @@ fn failed_job(row: &AnyRow) -> Result<FailedJob> {
     Ok(FailedJob {
         id: id
             .parse()
-            .map_err(|error| crate::Error::msg(500, format!("the failed job ID `{id}` isn't a job ID: {error}")))?,
+            .map_err(|error| crate::abort_with(500, format!("the failed job ID `{id}` isn't a job ID: {error}")))?,
         connection: row.try_get(1_usize)?,
         queue: row.try_get(2_usize)?,
         payload: row.try_get(3_usize)?,
@@ -425,7 +399,6 @@ fn failed_job(row: &AnyRow) -> Result<FailedJob> {
 
 fn connection(database: &DatabaseManager, name: Option<&str>) -> Result<AnyConnection> {
     name.map_or_else(|| database.default_connection(), |name| database.connection(name))
-        .map(AnyConnection::detached)
 }
 
 pub(super) fn is_valid_table(table: &str) -> bool {
@@ -463,7 +436,7 @@ mod tests {
     async fn a_renewal_landing_after_a_release_leaves_the_job_released() {
         use crate::config::database::{ConnectionConfig, Database};
 
-        let directory = std::env::temp_dir().join(format!("omega-queue-renew-{}", JobId::generate().unwrap()));
+        let directory = std::env::temp_dir().join(format!("omega-queue-renew-{}", JobId::generate()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut config = Database {
             default: "sqlite".into(),

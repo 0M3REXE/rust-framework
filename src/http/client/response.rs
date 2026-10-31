@@ -26,10 +26,10 @@ use super::error::{DecodeError, redact, summarize};
 /// ```
 #[derive(Clone)]
 pub struct Response {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Bytes,
-    url: Url,
+    pub(super) status: StatusCode,
+    pub(super) headers: HeaderMap,
+    pub(super) body: Bytes,
+    pub(super) url: Url,
 }
 
 impl Response {
@@ -129,10 +129,6 @@ impl Response {
         }
 
         Ok(self)
-    }
-
-    pub(super) fn into_parts(self) -> (StatusCode, HeaderMap, Bytes, Url) {
-        (self.status, self.headers, self.body, self.url)
     }
 
     pub(super) fn redacted_url(&self) -> String {

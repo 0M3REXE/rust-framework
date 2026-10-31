@@ -32,11 +32,15 @@ fn application() -> Application {
         .create()
 }
 
+async fn default_connection(app: &Application) -> laravel::Result<db::Connection<Sqlite>> {
+    app.resolve::<DatabaseManager>().await.default_connection()?.typed()
+}
+
 #[tokio::test]
 async fn raw_queries_bind_values_and_return_rows_counts_and_insert_ids() -> laravel::Result<()> {
     let app = application();
     let manager = app.resolve::<DatabaseManager>().await;
-    let connection = manager.default_connection_for::<Sqlite>()?;
+    let connection = manager.default_connection()?.typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, active BOOLEAN)")
         .statement()
@@ -113,7 +117,7 @@ async fn connection_failures_name_the_connection() -> laravel::Result<()> {
         "archive",
         ConnectionConfig::new("sqlite://missing/dir/archive.sqlite?mode=ro"),
     );
-    let connection = manager.connection_for::<Sqlite>("archive")?;
+    let connection = manager.connection("archive")?.typed::<Sqlite>()?;
 
     let query = connection.query("SELECT 1").select().await.unwrap_err();
     let begin = connection.begin().await.err().unwrap();
@@ -130,8 +134,8 @@ async fn connection_failures_name_the_connection() -> laravel::Result<()> {
 async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() -> laravel::Result<()> {
     let app = application();
     let manager = app.resolve::<DatabaseManager>().await;
-    let primary = manager.default_connection_for::<Sqlite>()?;
-    let another = manager.connection_for::<Sqlite>("primary")?;
+    let primary = manager.default_connection()?.typed::<Sqlite>()?;
+    let another = manager.connection("primary")?.typed::<Sqlite>()?;
     let (first, second) = tokio::join!(primary.pool(), another.pool());
     let physical = first?.acquire().await?;
     assert!(second?.try_acquire().is_none());
@@ -141,18 +145,18 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
         .statement()
         .await?;
     primary.query("INSERT INTO records VALUES (17)").insert().await?;
-    let reporting = manager.connection_for::<Sqlite>("reporting")?;
+    let reporting = manager.connection("reporting")?.typed::<Sqlite>()?;
     assert!(reporting.query("SELECT * FROM records").select().await.is_err());
     let row = another.query("SELECT value FROM records").select_one().await?.unwrap();
     assert_eq!(row.try_get::<i64, _>("value")?, 17);
     let missing_line = line!() + 1;
-    let missing = manager.connection_for::<Sqlite>("missing").unwrap_err();
+    let missing = manager.connection("missing").unwrap_err();
     assert_eq!(missing.to_string(), "database connection `missing` isn't defined");
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), missing_line);
     manager.set_default_connection("missing-default");
     let default_line = line!() + 1;
-    let missing = manager.default_connection_for::<Sqlite>().unwrap_err();
+    let missing = manager.default_connection().unwrap_err();
     assert_eq!(
         missing.to_string(),
         "database connection `missing-default` isn't defined"
@@ -160,17 +164,14 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), default_line);
     manager.set_default_connection("reporting");
-    assert_eq!(manager.default_connection_for::<Sqlite>()?.name(), "reporting");
+    assert_eq!(manager.default_connection()?.typed::<Sqlite>()?.name(), "reporting");
     Ok(())
 }
 
 #[tokio::test]
 async fn transactions_commit_rollback_and_release_the_connection_on_drop() -> laravel::Result<()> {
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     connection
         .query("CREATE TABLE records (value INTEGER)")
         .statement()
@@ -178,19 +179,19 @@ async fn transactions_commit_rollback_and_release_the_connection_on_drop() -> la
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(11_i64)
-        .execute(&mut *transaction)
+        .execute(&mut *transaction.native().await?)
         .await?;
     transaction.commit().await?;
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(29_i64)
-        .execute(&mut *transaction)
+        .execute(&mut *transaction.native().await?)
         .await?;
     transaction.rollback().await?;
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(43_i64)
-        .execute(&mut *transaction)
+        .execute(&mut *transaction.native().await?)
         .await?;
     drop(transaction);
     let rows = tokio::time::timeout(
@@ -229,19 +230,20 @@ async fn definitions_can_be_added_at_boot_and_runtime_without_reconfiguring_the_
         .create();
     app.get("/database").await.assert_ok().assert_see("73");
     let manager = app.resolve::<DatabaseManager>().await;
-    let boot = manager.connection_for::<Sqlite>("boot")?;
+    let boot = manager.connection("boot")?.typed::<Sqlite>()?;
     boot.query("CREATE TABLE records (value INTEGER)").statement().await?;
     manager.add_connection("boot", memory());
     assert!(
         manager
-            .connection_for::<Sqlite>("boot")?
+            .connection("boot")?
+            .typed::<Sqlite>()?
             .query("SELECT * FROM records")
             .select()
             .await
             .is_err()
     );
     assert!(boot.query("SELECT * FROM records").select().await.is_ok());
-    let replacement = manager.connection_for::<Sqlite>("boot")?;
+    let replacement = manager.connection("boot")?.typed::<Sqlite>()?;
     replacement
         .query("CREATE TABLE replacement (value INTEGER)")
         .statement()
@@ -249,7 +251,8 @@ async fn definitions_can_be_added_at_boot_and_runtime_without_reconfiguring_the_
     manager.purge("boot");
     assert!(
         manager
-            .connection_for::<Sqlite>("boot")?
+            .connection("boot")?
+            .typed::<Sqlite>()?
             .query("SELECT * FROM replacement")
             .select()
             .await
@@ -285,8 +288,8 @@ async fn cli_boot_and_pool_lookup_do_not_touch_the_database_and_sqlite_uses_the_
     assert!(!path.exists());
     app.command("route:list --json").await.assert_successful();
     let manager = app.resolve::<DatabaseManager>().await;
-    let connection = manager.default_connection_for::<Sqlite>()?;
-    manager.connection_for::<Sqlite>("unused")?.close().await;
+    let connection = manager.default_connection()?.typed::<Sqlite>()?;
+    manager.connection("unused")?.typed::<Sqlite>()?.close().await;
     assert_eq!(connection.pool().await?.size(), 0);
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     assert!(!path.exists());
@@ -295,7 +298,14 @@ async fn cli_boot_and_pool_lookup_do_not_touch_the_database_and_sqlite_uses_the_
         .statement()
         .await?;
     assert!(path.exists());
-    assert!(manager.connection_for::<Sqlite>("unused")?.acquire().await.is_err());
+    assert!(
+        manager
+            .connection("unused")?
+            .typed::<Sqlite>()?
+            .acquire()
+            .await
+            .is_err()
+    );
     connection.close().await;
     Ok(())
 }
@@ -349,10 +359,7 @@ async fn read_write_application(sticky: bool) -> laravel::Result<(Application, t
             });
         })
         .create();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     sqlx::raw_sql("CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO records VALUES (1, 41)")
         .execute(&connection.pool().await?)
         .await?;
@@ -380,10 +387,7 @@ async fn value(connection: &db::Connection<Sqlite>) -> laravel::Result<i64> {
 #[tokio::test]
 async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantics() -> laravel::Result<()> {
     let (app, _directory) = read_write_application(true).await?;
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     let prepared_before_scope = connection.query("SELECT value FROM records WHERE id = 1");
     assert_eq!(value(&connection).await?, 41);
     app.scope(async || {
@@ -544,7 +548,7 @@ async fn transactions_pin_the_writer_and_savepoints_do_not_commit_the_outer_tran
         let result = connection
             .transaction(async |tx| {
                 tx.query("UPDATE records SET value = 70 WHERE id = 1").update().await?;
-                Err::<(), _>(laravel::Error::msg(409, "cancel transfer"))
+                Err::<(), _>(laravel::abort_with(409, "cancel transfer"))
             })
             .await;
         assert!(result.unwrap_err().to_string().contains("cancel transfer"));
@@ -752,7 +756,7 @@ async fn disconnect_refreshes_both_pools_without_invalidating_active_transaction
         transaction.commit().await?;
         assert_eq!(connection.pool().await?.size(), 0);
         assert_eq!(value(&connection).await?, 61);
-        manager.reconnect("primary")?;
+        manager.disconnect("primary");
         assert!(connection.has_modified_records());
         assert_eq!(connection.pool().await?.size(), 0);
         assert_eq!(value(&connection).await?, 61);
@@ -765,7 +769,7 @@ async fn disconnect_refreshes_both_pools_without_invalidating_active_transaction
         manager.remove_connection("primary");
         assert!(db::default_connection_for::<Sqlite>().is_err());
         assert_eq!(value(&fresh).await?, 7);
-        let on_demand = manager.connect_for::<Sqlite>(memory())?;
+        let on_demand = manager.connect(memory())?.typed::<Sqlite>()?;
         assert_eq!(on_demand.pool().await?.size(), 0);
         assert_eq!(
             on_demand
@@ -852,47 +856,26 @@ fn environment_defines_only_the_named_default_and_debug_redacts_credentials() {
     assert!(Config::default().database.connections.is_empty());
 }
 
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-async fn unreachable_postgres_does_not_prevent_boot_or_cli_commands() -> laravel::Result<()> {
-    use laravel::db::sqlx::Postgres;
-    let app = Application::configure()
-        .replace_env(Env::from_iter([
-            ("DB_CONNECTION", "primary"),
-            ("DATABASE_URL", "postgres://user:password@127.0.0.1:1/app"),
-        ]))
-        .create();
-    app.command("route:list --json").await.assert_successful();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Postgres>()?;
-    assert_eq!(connection.pool().await?.size(), 0);
-    assert!(
-        app.resolve::<DatabaseManager>()
-            .await
-            .default_connection_for::<Sqlite>()
-            .is_err()
-    );
-    connection.close().await;
-    Ok(())
+/// An after-commit callback that appends `value` to `records`.
+fn push(
+    records: &Arc<Mutex<Vec<i64>>>,
+    value: i64,
+) -> impl FnOnce() -> std::future::Ready<laravel::Result<()>> + Send + 'static {
+    let records = Arc::clone(records);
+    move || {
+        records.lock().unwrap().push(value);
+        std::future::ready(Ok(()))
+    }
 }
 
 async fn record_after_commit(records: Arc<Mutex<Vec<i64>>>, value: i64) -> laravel::Result<()> {
-    db::after_commit(move || async move {
-        records.lock().unwrap().push(value);
-        Ok(())
-    })
-    .await
+    db::after_commit(push(&records, value)).await
 }
 
 #[tokio::test]
 async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendants() -> laravel::Result<()> {
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     let records = Arc::new(Mutex::new(Vec::new()));
     connection
         .transaction({
@@ -912,39 +895,15 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
                 child.commit().await?;
 
                 let mut failed = tx.begin().await?;
-                failed
-                    .after_commit({
-                        let records = Arc::clone(&records);
-                        move || async move {
-                            records.lock().unwrap().push(30);
-                            Ok(())
-                        }
-                    })
-                    .await?;
+                failed.after_commit(push(&records, 30)).await?;
                 let grandchild = failed.begin().await?;
-                grandchild
-                    .after_commit({
-                        let records = Arc::clone(&records);
-                        move || async move {
-                            records.lock().unwrap().push(40);
-                            Ok(())
-                        }
-                    })
-                    .await?;
+                grandchild.after_commit(push(&records, 40)).await?;
                 grandchild.commit().await?;
                 record_after_commit(Arc::clone(&records), 31).await?;
                 failed.rollback().await?;
 
                 let sibling = tx.begin().await?;
-                sibling
-                    .after_commit({
-                        let records = Arc::clone(&records);
-                        move || async move {
-                            records.lock().unwrap().push(50);
-                            Ok(())
-                        }
-                    })
-                    .await?;
+                sibling.after_commit(push(&records, 50)).await?;
                 record_after_commit(Arc::clone(&records), 51).await?;
                 sibling.commit().await?;
                 record_after_commit(Arc::clone(&records), 11).await?;
@@ -960,14 +919,9 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
             let records = Arc::clone(&records);
             async move |tx| {
                 let child = tx.begin().await?;
-                child
-                    .after_commit(move || async move {
-                        records.lock().unwrap().push(60);
-                        Ok(())
-                    })
-                    .await?;
+                child.after_commit(push(&records, 60)).await?;
                 child.commit().await?;
-                Err(laravel::Error::msg(400, "Rollback outer transaction"))
+                Err(laravel::abort_with(400, "Rollback outer transaction"))
             }
         })
         .await;
@@ -1043,14 +997,14 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
     let proxy = postgres_proxy::PostgresProxy::new(&url).await?;
     let manager = application().resolve::<DatabaseManager>().await;
-    let observer = manager.connect_for::<Postgres>(ConnectionConfig::new(url))?;
+    let observer = manager.connect(ConnectionConfig::new(url))?.typed::<Postgres>()?;
     observer
         .query("CREATE TABLE omega_canceled_records (value INTEGER)")
         .statement()
         .await?;
     let mut config = ConnectionConfig::new(&proxy.url);
     config.max_connections = 1;
-    let connection = manager.connect_for::<Postgres>(config)?;
+    let connection = manager.connect(config)?.typed::<Postgres>()?;
     connection.query("SELECT 1").select().await?;
     proxy.pause_next.store(true, Ordering::Release);
     let mut begin = Box::pin(connection.begin());
@@ -1079,12 +1033,7 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     tx.query("INSERT INTO omega_canceled_records VALUES (2)")
         .insert()
         .await?;
-    let callbacks = Arc::clone(&records);
-    tx.after_commit(move || async move {
-        callbacks.lock().unwrap().push(2);
-        Ok(())
-    })
-    .await?;
+    tx.after_commit(push(&records, 2)).await?;
     proxy.pause_next.store(true, Ordering::Release);
     let mut begin = Box::pin(tx.begin());
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1126,8 +1075,9 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
 async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
-    let connection =
-        manager.connect_for::<Postgres>(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?;
+    let connection = manager
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?
+        .typed::<Postgres>()?;
     connection
         .query("CREATE TABLE omega_aborted_records (value INTEGER PRIMARY KEY)")
         .unprepared()
@@ -1137,12 +1087,7 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
     tx.query("INSERT INTO omega_aborted_records VALUES (1)")
         .insert()
         .await?;
-    let callbacks = Arc::clone(&records);
-    tx.after_commit(move || async move {
-        callbacks.lock().unwrap().push(1);
-        Ok(())
-    })
-    .await?;
+    tx.after_commit(push(&records, 1)).await?;
     assert!(
         tx.query("INSERT INTO omega_aborted_records VALUES (1)")
             .insert()
@@ -1172,12 +1117,7 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
             .is_err()
     );
     child.rollback().await?;
-    let callbacks = Arc::clone(&records);
-    tx.after_commit(move || async move {
-        callbacks.lock().unwrap().push(2);
-        Ok(())
-    })
-    .await?;
+    tx.after_commit(push(&records, 2)).await?;
     tx.commit().await?;
     assert_eq!(*records.lock().unwrap(), [2]);
     assert_eq!(
@@ -1202,8 +1142,9 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
 async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callbacks() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
-    let connection =
-        manager.connect_for::<Postgres>(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?;
+    let connection = manager
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?
+        .typed::<Postgres>()?;
     connection
         .query(
             "DROP TABLE IF EXISTS omega_retry_records; DROP SEQUENCE IF EXISTS omega_retry_attempt;
@@ -1276,12 +1217,7 @@ async fn released_savepoint_contexts_forward_to_the_parent_and_other_connections
                     savepoint.commit().await?;
                     context.scope(record_after_commit(Arc::clone(&records), 3)).await?;
                     let child = db::connection_for::<Sqlite>("reporting")?.begin().await?;
-                    child
-                        .after_commit(move || async move {
-                            records.lock().unwrap().push(4);
-                            Ok(())
-                        })
-                        .await?;
+                    child.after_commit(push(&records, 4)).await?;
                     Ok(child)
                 }
             })
@@ -1332,42 +1268,51 @@ async fn background_work_begins_its_own_transaction_after_the_one_it_started_in(
 }
 
 #[tokio::test]
-async fn a_query_beside_a_transaction_that_holds_the_only_connection_fails_straight_away() -> laravel::Result<()> {
+async fn a_query_without_tx_joins_the_transaction_that_holds_the_only_connection() -> laravel::Result<()> {
     let app = application();
 
     app.scope(async || {
+        db::query!("CREATE TABLE notes (body TEXT)").statement().await?;
         db::transaction(async |tx| {
-            tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
-            let error = tokio::time::timeout(
+            tx.query("INSERT INTO notes VALUES ('through tx')").insert().await?;
+            let seen = tokio::time::timeout(
                 Duration::from_secs(5),
                 db::query!("SELECT COUNT(*) FROM notes").scalar::<i64>(),
             )
             .await
-            .expect("a query beside the transaction must not wait for the transaction's connection")
-            .expect_err("the query can't get a connection");
-            assert!(
-                error.to_string().contains("run the query through the transaction"),
-                "{error}"
-            );
-
+            .expect("a joined query must not wait for the pool's only connection")?;
+            assert_eq!(seen, Some(1), "the joined query sees the transaction's uncommitted row");
+            db::query!("INSERT INTO notes VALUES ('joined')").insert().await?;
             Ok(())
         })
         .await?;
 
-        assert_eq!(db::query!("SELECT COUNT(*) FROM notes").scalar::<i64>().await?, Some(0));
+        let rolled_back: laravel::Result<()> = db::transaction(async |_| {
+            db::query!("INSERT INTO notes VALUES ('rolled back')").insert().await?;
+            Err(laravel::abort_with(409, "Roll back"))
+        })
+        .await;
+        assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
+
+        let bodies: Vec<String> = db::query!("SELECT body FROM notes ORDER BY rowid")
+            .select()
+            .await?
+            .iter()
+            .map(|row| row.try_get("body"))
+            .collect::<laravel::Result<_>>()?;
+        assert_eq!(bodies, ["through tx", "joined"]);
         Ok(())
     })
     .await
 }
 
-async fn assert_rejects_nested_begin() -> laravel::Result<()> {
+async fn assert_nests_in_a_savepoint() -> laravel::Result<()> {
     let connection = db::default_connection_for::<Sqlite>()?;
-    let error = tokio::time::timeout(Duration::from_secs(5), connection.begin())
+    let savepoint = tokio::time::timeout(Duration::from_secs(5), connection.begin())
         .await
-        .expect("a nested begin on the same connection must not wait for its pool")
-        .expect_err("a nested begin on the same connection fails");
-    assert!(error.to_string().contains("already has a transaction open"));
-    Ok(())
+        .expect("a nested begin on the same connection must not wait for its pool")?;
+    assert_eq!(savepoint.level(), 2);
+    savepoint.rollback().await
 }
 
 #[tokio::test]
@@ -1388,7 +1333,7 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                             async move |tx| {
                                 tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
                                 record_after_commit(Arc::clone(&records), 2).await?;
-                                assert_rejects_nested_begin().await
+                                assert_nests_in_a_savepoint().await
                             }
                         })
                         .await?;
@@ -1401,10 +1346,10 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                         })
                         .await?;
                     assert_eq!(*records.lock().unwrap(), [2, 3]);
-                    assert_rejects_nested_begin().await?;
+                    assert_nests_in_a_savepoint().await?;
 
                     record_after_commit(Arc::clone(&records), 4).await?;
-                    Err(laravel::Error::msg(409, "Roll back the outer transaction"))
+                    Err(laravel::abort_with(409, "Roll back the outer transaction"))
                 }
             })
             .await;
@@ -1443,6 +1388,18 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
     assert!(laravel::context::Context::current().is_none());
     tx.commit().await?;
     assert_eq!(*records.lock().unwrap(), [1]);
+
+    let connection = default_connection(&app).await?;
+    let tx = connection.begin().await?;
+    tx.after_commit(|| {
+        assert!(laravel::context::Context::current().is_none());
+        async {
+            assert!(laravel::context::Context::current().is_none());
+            Ok(())
+        }
+    })
+    .await?;
+    app.scope(async move || tx.commit().await).await?;
     Ok(())
 }
 
@@ -1452,7 +1409,9 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
 async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transaction() -> laravel::Result<()> {
     use laravel::db::sqlx::MySql;
     let manager = application().resolve::<DatabaseManager>().await;
-    let connection = manager.connect_for::<MySql>(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?;
+    let connection = manager
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?
+        .typed::<MySql>()?;
     connection
         .query(
             "DROP TABLE IF EXISTS omega_retry_records;
@@ -1478,7 +1437,6 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
             } else {
                 None
             };
-            let records = Arc::clone(&records);
             record_after_commit(Arc::clone(&records), attempt).await?;
             tx.query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 1")
                 .update()
@@ -1506,12 +1464,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
                 waiting.await?;
             }
             let mut child = tx.begin().await?;
-            child
-                .after_commit(move || async move {
-                    records.lock().unwrap().push(100 + attempt);
-                    Ok(())
-                })
-                .await?;
+            child.after_commit(push(&records, 100 + attempt)).await?;
             child
                 .query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 2")
                 .update()
@@ -1545,10 +1498,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
 #[tokio::test]
 async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() -> laravel::Result<()> {
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     connection
         .query("CREATE TABLE records (value INTEGER)")
         .statement()
@@ -1576,7 +1526,7 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
                         42
                     );
                     record_after_commit(Arc::clone(&records), 1).await?;
-                    Err(laravel::Error::msg(500, "Deferred work failed"))
+                    Err(laravel::abort_with(500, "Deferred work failed"))
                 })
                 .await?;
                 db::after_commit(|| async { panic!("Must stop at first callback failure") }).await?;
@@ -1604,10 +1554,7 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
 async fn failed_commit_cancellation_and_panic_discard_callbacks_and_roll_back() -> laravel::Result<()> {
     use futures_util::FutureExt;
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection_for::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     connection
         .query("CREATE TABLE parents (id INTEGER PRIMARY KEY)")
         .statement()
@@ -1669,8 +1616,8 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
         directory.path().join("retry.sqlite").display()
     ));
     config.max_connections = 1;
-    let connection = manager.connect_for::<Sqlite>(config.clone())?;
-    let blocker = manager.connect_for::<Sqlite>(config)?;
+    let connection = manager.connect(config.clone())?.typed::<Sqlite>()?;
+    let blocker = manager.connect(config)?.typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER)")
         .statement()
@@ -1692,16 +1639,10 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
             async move |tx| {
                 let attempt = attempts.fetch_add(1, Ordering::SeqCst) as i64 + 1;
                 let lock = Arc::clone(&lock);
-                let records = Arc::clone(&records);
                 tx.query("PRAGMA busy_timeout = 0").statement().await?;
                 record_after_commit(Arc::clone(&records), attempt).await?;
                 let child = tx.begin().await?;
-                child
-                    .after_commit(move || async move {
-                        records.lock().unwrap().push(100 + attempt);
-                        Ok(())
-                    })
-                    .await?;
+                child.after_commit(push(&records, 100 + attempt)).await?;
                 child.commit().await?;
                 let result = tx
                     .query("UPDATE records SET value = value + 1 WHERE id = 1")
@@ -1773,13 +1714,17 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
         .transaction({
             let connection = connection.clone();
             async move |_| {
-                let nested = connection.transaction_with_attempts::<(), _>(2, async |_| {
-                    panic!("Nested retries must not execute the body")
+                let runs = AtomicUsize::new(0);
+                let nested = connection.transaction_with_attempts(3, async |tx| {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(tx.level(), 2, "a nested transaction is a savepoint");
+                    Err::<(), _>(laravel::abort_with(409, "Fail the savepoint"))
                 });
                 let nested = tokio::time::timeout(Duration::from_secs(5), nested)
                     .await
                     .expect("a nested retry must not wait for the pool's only connection");
-                assert!(nested.is_err());
+                assert_eq!(nested.unwrap_err().status().as_u16(), 409);
+                assert_eq!(runs.load(Ordering::SeqCst), 1, "only the outermost transaction retries");
                 Ok(())
             }
         })
@@ -1819,7 +1764,7 @@ async fn module_helpers_run_transactions_and_listen_on_the_default_connection() 
                 async move |tx| {
                     db::query!(tx, "INSERT INTO records VALUES (29)").insert().await?;
                     record_after_commit(records, 2).await?;
-                    Err::<(), _>(laravel::Error::msg(409, "roll back"))
+                    Err::<(), _>(laravel::abort_with(409, "roll back"))
                 }
             })
             .await
@@ -1993,12 +1938,11 @@ async fn query_errors_point_at_the_query_in_application_code() -> laravel::Resul
             let location = error.location().expect("the error has a location");
             assert_eq!((location.file(), location.line()), (file!(), line));
 
-            let query = db::query!("SELECT COUNT(*) FROM notes");
+            let query = db::query!("SELECT * FROM also_missing");
             let line = line!() - 1;
-            let error = query.scalar::<i64>().await.expect_err("beside the transaction");
+            let error = query.select().await.expect_err("the joined query's table is missing");
             let location = error.location().expect("the error has a location");
             assert_eq!((location.file(), location.line()), (file!(), line));
-            assert!(error.to_string().contains("`SELECT COUNT(*) FROM notes`"), "{error}");
             Ok(())
         })
         .await

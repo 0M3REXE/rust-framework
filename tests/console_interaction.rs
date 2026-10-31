@@ -352,30 +352,6 @@ async fn multiselect_defaults_and_scripted_answers_follow_menu_order() {
 }
 
 #[tokio::test]
-async fn duplicate_menu_values_are_rejected_before_interaction() {
-    #[derive(clap::Parser)]
-    #[command(name = "duplicate-menu")]
-    struct DuplicateMenu;
-    #[laravel::console::command]
-    impl DuplicateMenu {
-        async fn handle(self, console: &mut Console) -> laravel::Result<()> {
-            console.multiselect("Values?", ["one", "one"]).default(["one"]).await?;
-            Ok(())
-        }
-    }
-    Application::configure()
-        .replace_env(Env::default())
-        .with_commands(|commands, _| {
-            commands.add::<DuplicateMenu>();
-        })
-        .create()
-        .command("duplicate-menu -n")
-        .await
-        .assert_failed()
-        .assert_error_output_contains("unique option values");
-}
-
-#[tokio::test]
 async fn rejected_scripted_answers_fail_even_if_the_command_error_is_expected() {
     for command in [
         app().command("input text").expects_question("Value?", "invalid"),

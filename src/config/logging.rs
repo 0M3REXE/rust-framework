@@ -43,7 +43,7 @@ pub struct Logging {
     /// Where lines are written. Every channel gets every line.
     pub channels: Vec<LogChannel>,
     /// Where the `daily` channel keeps its files, in the application's
-    /// [base path](super::App::base_path) unless absolute.
+    /// [base path](super::app::App::base_path) unless absolute.
     pub path: PathBuf,
     /// How many days of files the `daily` channel keeps, or `0` to keep every day's.
     pub days: usize,

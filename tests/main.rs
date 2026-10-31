@@ -4,6 +4,7 @@
 mod support;
 
 mod authentication;
+mod authorization;
 mod base_path;
 mod boot;
 mod broadcast;
@@ -35,6 +36,8 @@ mod cookies;
 #[cfg(feature = "database-sqlite")]
 mod database;
 #[cfg(feature = "database-sqlite")]
+mod database_joining;
+#[cfg(feature = "database-sqlite")]
 mod database_management;
 #[cfg(feature = "database-sqlite")]
 mod database_neutral;
@@ -60,6 +63,7 @@ mod mail;
 mod middleware_functions;
 #[cfg(feature = "database-sqlite")]
 mod migrations;
+mod notifications;
 mod once_attribute;
 #[cfg(all(feature = "database-sqlite", feature = "database-postgres"))]
 #[path = "fixtures/postgres_proxy.rs"]
@@ -78,6 +82,7 @@ mod queue_middleware;
 mod queue_redis;
 #[cfg(feature = "database")]
 mod queue_worker;
+mod rate_limiting;
 #[cfg(feature = "redis")]
 mod redis;
 #[cfg(feature = "database-sqlite")]
@@ -93,6 +98,7 @@ mod session_database;
 #[cfg(feature = "redis")]
 mod session_redis;
 mod signed;
+mod sms;
 mod sse;
 mod storage;
 mod storage_http;

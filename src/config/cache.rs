@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use jiff::ZonedArithmetic;
 
-use super::{App, DriverSettings, Env};
+use super::app::App;
+use super::{DriverSettings, Env};
 use crate::time::ExactDuration;
 
 /// The cache: any number of named stores, each using a built-in or registered driver.

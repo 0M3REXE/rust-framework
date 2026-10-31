@@ -6,15 +6,13 @@ use axum::extract::{FromRequest, FromRequestParts};
 use axum::handler::Handler;
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
-use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::Sha256;
 
+use crate::Result;
 use crate::config::broadcast::ConnectionConfig;
 use crate::http::Request;
-use crate::routing::CapturedParams;
-use crate::{Error, Result};
+use crate::routing::CurrentRoute;
 
 /// A presence member's server-selected identity and public information.
 /// Other subscribers can read this information.
@@ -33,7 +31,7 @@ impl Member {
     pub fn new(id: impl Into<String>, info: impl Serialize) -> Result<Self> {
         let id = id.into();
         if id.is_empty() {
-            return Err(Error::msg(500, "a presence member requires a nonempty ID"));
+            return Err(crate::abort_with(500, "a presence member requires a nonempty ID"));
         }
         Ok(Self {
             id,
@@ -68,7 +66,7 @@ struct Route {
 
 /// Private and presence channel routes, also usable as an ordinary POST handler.
 ///
-/// Register with [`Routing::channels`](crate::foundation::Routing::channels) to install
+/// Register with [`Routing::channels`](crate::routing::Routing::channels) to install
 /// `POST /broadcasting/auth` in the `web` group. Applications authenticate requests
 /// and make access decisions in their handlers or middleware.
 ///
@@ -212,19 +210,19 @@ impl Channels {
         let socket = request
             .input("socket_id")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a `socket_id` string."))?;
+            .ok_or_else(|| crate::abort_with(400, "Broadcast authorization requires a `socket_id` string."))?;
         super::validate_socket(socket)?;
         let wire = request
             .input("channel_name")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a `channel_name` string."))?;
+            .ok_or_else(|| crate::abort_with(400, "Broadcast authorization requires a `channel_name` string."))?;
         let (kind, logical) = if wire.starts_with("private-encrypted-") {
             return Err(crate::abort(403));
         } else if let Some(name) = wire.strip_prefix("private-") {
-            super::Channel::private(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name."))?;
+            super::Channel::private(name).map_err(|_| crate::abort_with(400, "Invalid broadcast channel name."))?;
             (Kind::Private, name)
         } else if let Some(name) = wire.strip_prefix("presence-") {
-            super::Channel::presence(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name."))?;
+            super::Channel::presence(name).map_err(|_| crate::abort_with(400, "Invalid broadcast channel name."))?;
             (Kind::Presence, name)
         } else {
             return Err(crate::abort(403));
@@ -237,21 +235,21 @@ impl Channels {
             .ok_or_else(|| crate::abort(403))?;
         let config = crate::config();
         let connection = self.connection.as_ref().unwrap_or(&config.broadcast.default);
-        let settings = match config.broadcast.connections.get(connection) {
-            Some(ConnectionConfig::Reverb(settings)) => settings,
-            Some(ConnectionConfig::Log | ConnectionConfig::Discard) => return Err(crate::abort(403)),
-            None => {
-                return Err(Error::msg(
-                    500,
-                    format!("broadcast connection `{connection}` isn't configured"),
-                ));
-            }
+        let settings = match config
+            .broadcast
+            .connection(connection)
+            .map_err(|error| crate::abort_with(500, error))?
+        {
+            ConnectionConfig::Reverb(settings) => settings,
+            ConnectionConfig::Log | ConnectionConfig::Discard => return Err(crate::abort(403)),
         };
-        crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
         let socket = socket.to_owned();
         let wire = wire.to_owned();
         let mut raw = request.into_http();
-        raw.extensions_mut().insert(CapturedParams(captures));
+        raw.extensions_mut()
+            .get_mut::<CurrentRoute>()
+            .expect("channels run as a route's handler")
+            .params = captures;
         let member = match (route.authorize)(raw).await {
             Ok(member) => member,
             Err(response) => return Ok(response),
@@ -264,18 +262,7 @@ impl Channels {
                 }))
             })
             .transpose()?;
-        let mut signed = format!("{socket}:{wire}");
-        if let Some(data) = &channel_data {
-            signed.push(':');
-            signed.push_str(data);
-        }
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(settings.secret.as_bytes()).expect("HMAC accepts keys of any length");
-        mac.update(signed.as_bytes());
-        let mut response = json!({"auth": format!("{}:{}", settings.key, hex::encode(mac.finalize().into_bytes()))});
-        if let Some(data) = channel_data {
-            response["channel_data"] = Value::String(data);
-        }
+        let response = super::reverb::grant(settings, &socket, &wire, channel_data);
         Ok(axum::Json(response).into_response())
     }
 }

@@ -27,7 +27,7 @@ impl Flaky {
     async fn handle(self, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
         records.push(format!("flaky {} ran as attempt {}", self.id, attempt.number()));
         if attempt.number() <= self.failures {
-            return Err(laravel::Error::msg(500, format!("flaky {} broke", self.id)));
+            return Err(laravel::abort_with(500, format!("flaky {} broke", self.id)));
         }
 
         Ok(())
@@ -260,7 +260,12 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
 
     let result = work(&app, "").await;
     result.assert_successful();
-    assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
+    assert_eq!(
+        result.error_output().matches(" retrying  ").count(),
+        2,
+        "{}",
+        result.error_output()
+    );
     assert_eq!(
         state(&app, &queue).await,
         State {
@@ -282,8 +287,12 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
 
     app.travel(1.minutes());
     let result = work(&app, "").await;
-    assert!(result.output().contains(" DONE"), "{}", result.output());
-    assert!(result.output().contains(" FAILED"), "{}", result.output());
+    assert!(
+        crate::support::outcomes(result.error_output()).contains(&"done"),
+        "{}",
+        result.error_output()
+    );
+    assert!(result.error_output().contains(" failed  "), "{}", result.error_output());
     assert_eq!(
         records(&app).await,
         [
@@ -309,7 +318,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
         .await
         .unwrap();
 
-    work(&app, "").await.assert_output_contains(" RELEASED");
+    work(&app, "").await.assert_error_output_contains(" released  ");
     assert_eq!(records(&app).await, ["release ran as attempt 1", "first as attempt 1"]);
     assert_eq!(
         state(&app, &queue).await,
@@ -324,7 +333,10 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
 
     dispatch(&app, Note("second".into())).await;
     app.travel(30.seconds());
-    assert_eq!(work(&app, "--max-jobs=1").await.output().matches(" DONE").count(), 1);
+    assert_eq!(
+        crate::support::outcomes(work(&app, "--max-jobs=1").await.error_output()),
+        ["done"]
+    );
     assert_eq!(
         state(&app, &queue).await.available,
         ["release"],
@@ -348,7 +360,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     app.command("queue:clear")
         .await
         .assert_successful()
-        .assert_error_output_contains("Cleared 2 jobs");
+        .assert_error_output_contains("2 jobs cleared from `redis:");
     assert_eq!(state(&app, &queue).await, empty());
     dispatch(&app, Note("after clearing".into())).await;
     assert_eq!(state(&app, &queue).await.available, ["after clearing"]);
@@ -403,7 +415,12 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
             gate.0.send_replace(2);
         };
         let (second, ()) = tokio::join!(second, settle);
-        second.assert_successful().assert_output_contains("DONE");
+        second.assert_successful();
+        assert!(
+            crate::support::outcomes(second.error_output()).contains(&"done"),
+            "{}",
+            second.error_output()
+        );
     };
 
     let (first, ()) = tokio::join!(first, others);
@@ -610,7 +627,7 @@ async fn each_queue_keeps_its_jobs_on_one_node_of_a_cluster() {
         .unwrap();
 
     let result = work(&app, &format!("--queue={}", queues.join(","))).await;
-    result.assert_successful().assert_output_contains(" RELEASED");
+    result.assert_successful().assert_error_output_contains(" released  ");
     let notes: Vec<_> = records(&app)
         .await
         .into_iter()
@@ -621,5 +638,5 @@ async fn each_queue_keeps_its_jobs_on_one_node_of_a_cluster() {
     app.command(&format!("queue:clear --queue={}", queues[0]))
         .await
         .assert_successful()
-        .assert_error_output_contains("Cleared 1 job");
+        .assert_error_output_contains("1 job cleared from `redis:");
 }

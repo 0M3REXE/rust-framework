@@ -1,13 +1,13 @@
 use std::ffi::OsString;
 use std::net::SocketAddr;
-use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use super::{Application, LoggingError};
 use crate::config::dotenv;
 use crate::console::Console;
-use crate::context::{Context, Shared};
+use crate::context::{App, Context};
+use crate::exceptions::panic;
 use futures_util::{FutureExt, future::FusedFuture};
 
 impl Application {
@@ -32,7 +32,7 @@ impl Application {
     /// It also installs the application's [logger](Self::init_logging). When
     /// a log channel can't be written, such as a `daily` channel whose
     /// directory isn't writable, `run` stops with exit status `1` rather than
-    /// run without logs. If a logger was installed before `run`, `run` keeps it.
+    /// run without logs. If a `tracing` subscriber was installed before `run`, `run` keeps it.
     ///
     /// Once a command finishes, admitted [background work](crate::task::background)
     /// gets up to the `server` section's `shutdown_timeout` to finish before
@@ -50,28 +50,23 @@ impl Application {
     fn run_with(self, program: OsString, arguments: Vec<OsString>) -> ExitCode {
         // Fail before exporting `.env`, which is only safe before any runtime thread starts...
         if tokio::runtime::Handle::try_current().is_ok() {
-            eprintln!(
+            Console::terminal().error(
                 "`Application::run` starts its own async runtime, so call it from a synchronous `fn main`; \
-                 inside a runtime, use `Application::serve`"
+                 inside a runtime, use `Application::serve`",
             );
             return ExitCode::FAILURE;
         }
 
         // Export `.env` for external libraries before the runtime and logging threads can read it...
-        if let Some(contents) = &self.dotenv {
-            // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
-            unsafe { dotenv::export(contents) };
-        }
+        // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
+        unsafe { dotenv::export(&self.dotenv) };
 
         let _logs = match self.init_logging() {
             Ok(logs) => Some(logs),
             Err(LoggingError::AlreadyInstalled) => None,
             Err(error) => {
-                let causes = std::iter::successors(std::error::Error::source(&error), |cause| cause.source());
-                let messages: Vec<_> = std::iter::once(error.to_string())
-                    .chain(causes.map(ToString::to_string))
-                    .collect();
-                eprintln!("{}", messages.join(": "));
+                let error: &(dyn std::error::Error + 'static) = &error;
+                Console::terminal().error(chain(std::iter::successors(Some(error), |cause| cause.source())));
                 return ExitCode::FAILURE;
             }
         };
@@ -79,7 +74,7 @@ impl Application {
         let runtime = match tokio::runtime::Runtime::new() {
             Ok(runtime) => runtime,
             Err(error) => {
-                eprintln!("failed to start the async runtime: {error}");
+                Console::terminal().error(format!("failed to start the async runtime: {error}"));
                 return ExitCode::FAILURE;
             }
         };
@@ -100,7 +95,7 @@ impl Application {
         console: &mut Console,
         interrupted: impl Future<Output = ()>,
     ) -> u8 {
-        let code = self.run_command(program, Ok(arguments), console).await;
+        let code = self.run_command(program, arguments, console).await;
         finish(&self.shared, interrupted).await;
         code
     }
@@ -108,7 +103,7 @@ impl Application {
     pub(crate) async fn run_command(
         &self,
         program: OsString,
-        arguments: Result<Vec<OsString>, String>,
+        mut arguments: Vec<OsString>,
         console: &mut Console,
     ) -> u8 {
         let started = std::time::Instant::now();
@@ -116,23 +111,14 @@ impl Application {
         context
             .clone()
             .scope(async {
-                let result = AssertUnwindSafe(async {
+                let result = panic::catch(async {
                     self.boot().await?;
-                    match arguments {
-                        Ok(mut arguments) => {
-                            default_to_serve(&mut arguments);
-                            let code = self.shared.commands.run(self, program, arguments, console).await?;
-                            console.take_failure().map_or(Ok(code), |error| Err(error.into()))
-                        }
-                        Err(error) => {
-                            console.error(error);
-                            Ok(2)
-                        }
-                    }
+                    default_to_serve(&mut arguments);
+                    let code = self.shared.commands.run(self, program, arguments, console).await?;
+                    console.ensure_written()?;
+                    Ok(code)
                 })
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)));
+                .await;
 
                 let span = context.command_span().entered();
                 let code = match result {
@@ -169,7 +155,7 @@ impl Application {
         }
 
         self.shared.exceptions.report_for_console(error);
-        console.error(chain(error));
+        console.error(chain(error.chain()));
         1
     }
 
@@ -196,6 +182,7 @@ impl Application {
     ) -> std::io::Result<()> {
         let shared = Arc::clone(&self.shared);
         let result = async {
+            self.check_auth_pages().map_err(std::io::Error::other)?;
             self.boot()
                 .await
                 .map_err(|error| std::io::Error::other(error.for_boot("the application failed to boot".to_owned())))?;
@@ -219,10 +206,7 @@ impl Application {
         let shared = Arc::clone(&self.shared);
         let ticks = crate::task::ticks::start(&self.shared);
 
-        console.info(format!(
-            "{} is running at http://{address}.\n\nPress Ctrl+C to stop the server.\n",
-            self.config().app.name
-        ));
+        console.info(format!("Server running at `http://{address}`. Press Ctrl+C to stop."));
 
         let (stopping, stopped) = tokio::sync::oneshot::channel();
         let server = axum::serve(
@@ -232,12 +216,12 @@ impl Application {
         .with_graceful_shutdown(async move {
             shutdown.await;
             shared.shutdown.begin();
-            tracing::info!(target: "laravel::server", "Stopping: finishing requests in progress, for up to {grace:?}");
             let _ = stopping.send(());
         });
 
-        let deadline = async move {
+        let deadline = async {
             if stopped.await.is_ok() {
+                console.info(format!("Stopping. Waiting up to {grace:?} for requests in progress."));
                 tokio::time::sleep(*grace).await;
             } else {
                 std::future::pending::<()>().await;
@@ -254,12 +238,9 @@ impl Application {
                 ticks.finish(&self.shared).await;
                 close_database(&self.shared).await;
                 result
-            } => {
-                tracing::info!(target: "laravel::server", "Stopped");
-                result
-            }
+            } => result,
             () = deadline => {
-                tracing::warn!(target: "laravel::server", "Stopped with work still in progress after {grace:?}");
+                console.warn(format!("Stopped with work still in progress after {grace:?}."));
 
                 // Connections outlive the server future, so cut off requests before allowing connections to close...
                 self.shared.shutdown.cut_off();
@@ -276,7 +257,7 @@ impl Application {
     }
 }
 
-fn close_database(shared: &Shared) -> impl Future<Output = ()> + Send + use<> {
+fn close_database(shared: &App) -> impl Future<Output = ()> + Send + use<> {
     #[cfg(feature = "database")]
     let closing = shared
         .services
@@ -292,7 +273,7 @@ fn close_database(shared: &Shared) -> impl Future<Output = ()> + Send + use<> {
     }
 }
 
-async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
+async fn finish(shared: &App, interrupted: impl Future<Output = ()>) {
     if shared.shutdown.is_stopping() {
         return;
     }
@@ -304,11 +285,11 @@ async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
         biased;
         () = shared.shutdown.background_finished() => true,
         () = tokio::time::sleep_until(deadline) => {
-            tracing::warn!(target: "laravel::console", "Cutting off background work still in progress after {grace:?}");
+            tracing::warn!(target: super::logging::COMMAND_TARGET, "Cutting off background work still in progress after {grace:?}");
             false
         }
         () = interrupted => {
-            tracing::warn!(target: "laravel::console", "Interrupted: cutting off background work still in progress");
+            tracing::warn!(target: super::logging::COMMAND_TARGET, "Interrupted: cutting off background work still in progress");
             false
         }
     };
@@ -375,9 +356,9 @@ pub async fn shutdown_signal() {
 
 /// The error and its causes, joined with `: `. A cause that ends the message already, as a
 /// wrapper that repeats its source's text does, is printed once.
-fn chain(error: &crate::Error) -> String {
+fn chain<'a>(causes: impl Iterator<Item = &'a (dyn std::error::Error + 'static)>) -> String {
     let mut message = String::new();
-    for cause in error.chain() {
+    for cause in causes {
         let cause = cause.to_string();
         if message.ends_with(&cause) {
             continue;
@@ -584,7 +565,7 @@ mod tests {
         let code = app
             .run_command(
                 "app".into(),
-                Ok(vec!["route:list".into(), "--json".into()]),
+                vec!["route:list".into(), "--json".into()],
                 &mut Console::with_closed_stdout(),
             )
             .await;
@@ -709,7 +690,7 @@ mod tests {
 
         let code = tokio::time::timeout(
             Duration::from_secs(5),
-            app.run_command("app".into(), Ok(vec!["work".into()]), &mut Console::captured()),
+            app.run_command("app".into(), vec!["work".into()], &mut Console::captured()),
         )
         .await
         .expect("nested commands do not wait for background work");
@@ -739,7 +720,7 @@ mod tests {
                 })
                 .create();
             let manager = app.resolve::<DatabaseManager>().await;
-            let connection = manager.default_connection_for::<Sqlite>()?;
+            let connection = manager.default_connection()?.typed::<Sqlite>()?;
             let pool = connection.pool().await?;
             let lease = if held_lease { Some(pool.acquire().await?) } else { None };
             let entered = Arc::new(Notify::new());
@@ -818,7 +799,8 @@ mod tests {
             async move {
                 let connection = crate::resolve::<DatabaseManager>()
                     .await?
-                    .default_connection_for::<Sqlite>()?;
+                    .default_connection()?
+                    .typed::<Sqlite>()?;
                 let mut tx = connection.begin().await?;
                 entered.notify_one();
                 release.notified().await;
@@ -840,7 +822,8 @@ mod tests {
         let pool = app
             .resolve::<DatabaseManager>()
             .await
-            .default_connection_for::<Sqlite>()?
+            .default_connection()?
+            .typed::<Sqlite>()?
             .pool()
             .await?;
 
@@ -1009,7 +992,7 @@ mod tests {
                         .every(20.milliseconds(), |ticked: Inject<Ticked>| async move {
                             crate::context::add("job", "count");
                             ticked.0.fetch_add(1, Ordering::SeqCst);
-                            Err::<(), _>(crate::Error::msg(500, "tick error"))
+                            Err::<(), _>(crate::abort_with(500, "tick error"))
                         })
                         .immediately();
                     ticks

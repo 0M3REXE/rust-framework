@@ -150,7 +150,7 @@ async fn background_outlives_the_handler_and_reports_failures_with_context() {
                                     release.notified().await;
                                     assert!(Context::current().unwrap().is_request());
                                     assert!(!panic, "background panic");
-                                    Err(laravel::Error::msg(500, "background error"))
+                                    Err(laravel::abort_with(500, "background error"))
                                 })?;
                                 Ok::<_, laravel::Error>("scheduled")
                             }
@@ -159,7 +159,7 @@ async fn background_outlives_the_handler_and_reports_failures_with_context() {
                 }
             })
             .create();
-        tokio::time::timeout(Duration::from_secs(5), app.get("/background").send())
+        tokio::time::timeout(Duration::from_secs(5), app.get("/background"))
             .await
             .unwrap()
             .assert_see("scheduled");
@@ -248,7 +248,7 @@ async fn tests_run_a_named_tick_with_its_services_and_get_its_errors_and_panics(
         .with_ticks(|ticks, _| {
             ticks
                 .every(1.minute(), || async {
-                    Err::<(), _>(laravel::Error::msg(500, "tick error"))
+                    Err::<(), _>(laravel::abort_with(500, "tick error"))
                 })
                 .name("fail");
             ticks

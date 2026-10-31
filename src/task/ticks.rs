@@ -1,16 +1,15 @@
 use std::fmt;
-use std::panic::{AssertUnwindSafe, Location};
+use std::panic::Location;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::FutureExt;
 use jiff::ZonedArithmetic;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 use crate::Result;
 use crate::container::{self, BoxedCall, Callback, CallbackResult, Requirement};
-use crate::context::{Context, Shared};
+use crate::context::{App, Context};
 use crate::exceptions::panic;
 
 /// The ticks the application runs while it serves: callbacks that repeat
@@ -170,14 +169,14 @@ impl Tick {
             .saturating_sub(self.jitter)
     }
 
-    async fn run(&self, app: &Arc<Shared>) -> Result<()> {
+    async fn run(&self, app: &Arc<App>) -> Result<()> {
         Context::new(Arc::clone(app), None)
             .scope(self.invoke())
             .instrument(self.span())
             .await
     }
 
-    async fn run_and_report(&self, app: &Arc<Shared>) {
+    async fn run_and_report(&self, app: &Arc<App>) {
         let context = Context::new(Arc::clone(app), None);
 
         context
@@ -192,10 +191,7 @@ impl Tick {
     }
 
     async fn invoke(&self) -> Result<()> {
-        AssertUnwindSafe((self.call)())
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+        panic::catch((self.call)()).await
     }
 
     fn span(&self) -> tracing::Span {
@@ -221,19 +217,15 @@ impl fmt::Debug for Tick {
     }
 }
 
-pub(crate) fn check_dependencies(app: &Shared) -> Result<(), String> {
+pub(crate) fn check_dependencies(app: &App) -> Result<(), String> {
     let ticks = app
         .services
         .built::<Ticks>()
         .expect("the application registers its ticks");
 
     for tick in &ticks.ticks {
-        for requirement in &tick.dependencies {
-            if !app.services.is_registered(requirement.type_id) {
-                let needed_by = format!(", which the tick `{}` needs", tick.label());
-                return Err(container::unregistered(requirement.name, &needed_by).to_string());
-            }
-        }
+        app.services
+            .require(&tick.dependencies, &format!("the tick `{}`", tick.label()))?;
     }
     Ok(())
 }
@@ -243,7 +235,7 @@ pub(crate) struct Running {
     loops: Vec<JoinHandle<()>>,
 }
 
-pub(crate) fn start(app: &Arc<Shared>) -> Running {
+pub(crate) fn start(app: &Arc<App>) -> Running {
     let ticks = app
         .services
         .built::<Ticks>()
@@ -256,7 +248,7 @@ pub(crate) fn start(app: &Arc<Shared>) -> Running {
 }
 
 impl Running {
-    pub(crate) async fn finish(self, app: &Arc<Shared>) {
+    pub(crate) async fn finish(self, app: &Arc<App>) {
         let last = self.ticks.ticks.iter().filter(|tick| tick.run_on_shutdown);
         futures_util::future::join_all(last.map(|tick| tick.run_and_report(app))).await;
     }
@@ -270,7 +262,7 @@ impl Drop for Running {
     }
 }
 
-async fn repeat(ticks: Arc<Ticks>, index: usize, app: Arc<Shared>) {
+async fn repeat(ticks: Arc<Ticks>, index: usize, app: Arc<App>) {
     let tick = &ticks.ticks[index];
     let stopping = app.shutdown.begun();
     tokio::pin!(stopping);
@@ -296,7 +288,7 @@ async fn repeat(ticks: Arc<Ticks>, index: usize, app: Arc<Shared>) {
     }
 }
 
-pub(crate) async fn run_named(app: &Arc<Shared>, name: &str) -> Option<Result<()>> {
+pub(crate) async fn run_named(app: &Arc<App>, name: &str) -> Option<Result<()>> {
     let ticks = app
         .services
         .built::<Ticks>()

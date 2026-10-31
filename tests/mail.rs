@@ -17,6 +17,7 @@ use laravel::mail::{
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{data, view};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::support::TempDir;
@@ -42,6 +43,7 @@ impl Mailable for Welcome {
     }
 }
 
+#[derive(Serialize)]
 struct User {
     email: String,
     name: String,
@@ -63,12 +65,29 @@ fn views() -> TempDir {
             ),
             ("resources/views/mail/topic.html", "<p>{{ topic }}</p>"),
             (
+                "resources/views/mail/order-confirmed.html",
+                "<p>Hi {{ customer.name }}, order #{{ order.id }} totals {{ order.total }}.</p>",
+            ),
+            (
                 "resources/views/mail/topic-text.html",
                 "{% extends \"mail.layout-text\" %}{% block body %}{{ topic }}{% endblock %}",
             ),
             (
                 "resources/views/mail/layout-text.html",
                 "Acme & Co: {% block body %}{% endblock %}",
+            ),
+            (
+                "resources/views/mail/delivered.html",
+                r#"{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+{% block content %}
+<h1>Your order shipped</h1>
+<p>Hi {{ name }}, order #42 is on its way.</p>
+{% call mail.panel() %}Arriving Friday{% endcall %}
+{{ mail.button("Track your order", url) }}
+{% call mail.table() %}<table><tr><th>Item</th><th>Price</th></tr><tr><td>Mug</td><td>$12</td></tr></table>{% endcall %}
+{% endblock %}
+{% block subcopy %}{% call mail.subcopy() %}Trouble with the button? Paste {{ url }} into your browser.{% endcall %}{% endblock %}"#,
             ),
         ],
     )
@@ -133,6 +152,106 @@ async fn the_fake_records_rendered_email_with_merged_recipients_and_the_configur
         assert!(mail.sent::<Welcome>().is_empty());
         assert!(mail.queued::<Welcome>()[0].has_to("admin@example.com"));
         mail.assert_not_sent::<Message>();
+    })
+    .await;
+}
+
+#[derive(Serialize)]
+struct Order {
+    id: u64,
+    total: f64,
+}
+
+#[derive(Mailable)]
+struct OrderConfirmed {
+    #[mail(to)]
+    customer: User,
+    order: Order,
+    #[mail(attach)]
+    receipt: Attachment,
+}
+
+#[tokio::test]
+async fn derived_mailables_pass_their_fields_to_the_view_named_after_the_struct() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let mail = laravel::mail::fake();
+        let confirmed = || OrderConfirmed {
+            customer: User {
+                email: "taylor@laravel.com".into(),
+                name: "Taylor <Otwell>".into(),
+            },
+            order: Order { id: 42, total: 9.5 },
+            receipt: Attachment::from_bytes("paid", "receipt.pdf"),
+        };
+
+        mail::queue(confirmed()).await.unwrap();
+        mail::to("ops@acme.test").send(confirmed()).await.unwrap();
+
+        let queued = &mail.queued::<OrderConfirmed>()[0];
+        assert_eq!(queued.subject(), "Order Confirmed");
+        assert_eq!(
+            queued.to().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [r#""Taylor <Otwell>" <taylor@laravel.com>"#]
+        );
+        assert_eq!(
+            queued.html(),
+            Some("<p>Hi Taylor &lt;Otwell&gt;, order #42 totals 9.5.</p>")
+        );
+        assert_eq!(queued.text(), Some("Hi Taylor <Otwell>, order #42 totals 9.5."));
+        assert_eq!(queued.attachments()[0].file_name(), "receipt.pdf");
+        mail.assert_sent_where::<OrderConfirmed>(|email| {
+            email.has_to("taylor@laravel.com") && email.has_to("ops@acme.test") && email.attachments().len() == 1
+        });
+    })
+    .await;
+}
+
+#[derive(Mailable)]
+#[mail(
+    view = "mail.topic",
+    text = "mail.topic-text",
+    subject = "{{{topic}}} costs ${price:.2}"
+)]
+struct Announcement {
+    topic: String,
+    price: f64,
+    #[mail(bcc)]
+    audit: String,
+}
+
+#[derive(Mailable)]
+#[mail(text = "mail.topic-text")]
+struct Deployed {
+    topic: String,
+}
+
+#[derive(Mailable)]
+struct Ping;
+
+#[tokio::test]
+async fn derived_mailables_take_their_views_and_subject_from_their_options() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let announcement = mail::render(Announcement {
+            topic: "Q&A".into(),
+            price: 9.5,
+            audit: "audit@acme.test".into(),
+        })
+        .unwrap();
+        assert_eq!(announcement.subject(), "{Q&A} costs $9.50");
+        assert_eq!(announcement.html(), Some("<p>Q&amp;A</p>"));
+        assert_eq!(announcement.text(), Some("Acme & Co: Q&A"));
+        assert!(announcement.has_bcc("audit@acme.test"));
+
+        let deployed = mail::render(Deployed { topic: "v2".into() }).unwrap();
+        assert_eq!(deployed.subject(), "Deployed");
+        assert_eq!((deployed.html(), deployed.text()), (None, Some("Acme & Co: v2")));
+
+        let error = mail::render(Ping).unwrap_err().to_string();
+        assert!(error.contains("mail.ping"), "{error}");
     })
     .await;
 }
@@ -233,6 +352,109 @@ async fn text_bodies_render_their_views_without_escaping_html() {
 }
 
 #[tokio::test]
+async fn views_render_the_html_body_and_generate_the_text_body() {
+    let root = views();
+    let app = configure(&root).with_env("APP_URL", "https://acme.test").create();
+    app.scope(async || {
+        let delivered = || {
+            view(
+                "mail.delivered",
+                data! { name => "Q&A <b>Ann</b>", url => "https://acme.test/track?a=1&b=2" },
+            )
+        };
+
+        let email = mail::render(Message::new().view(delivered())).unwrap();
+
+        assert_eq!(
+            email.text(),
+            Some(
+                "Acme: https://acme.test\n\n\
+                 Your order shipped\n==================\n\n\
+                 Hi Q&A <b>Ann</b>, order #42 is on its way.\n\n\
+                 \x20   Arriving Friday\n\n\
+                 Track your order: https://acme.test/track?a=1&b=2\n\n\
+                 Item | Price\nMug | $12\n\n\
+                 Trouble with the button? Paste https://acme.test/track?a=1&b=2 into your browser.\n\n\
+                 © Acme. All rights reserved."
+            )
+        );
+        let html = email.html().unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+        assert!(
+            html.contains(r#"<a href="https://acme.test/track?a=1&amp;b=2" class="button button-primary""#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"class="panel-content""#) && html.contains(">Arriving Friday</td>"),
+            "{html}"
+        );
+        assert!(html.contains("Hi Q&amp;A &lt;b&gt;Ann&lt;/b&gt;"), "{html}");
+
+        for message in [
+            Message::new().text("Mine").view(delivered()),
+            Message::new().view(delivered()).text("Mine"),
+        ] {
+            assert_eq!(mail::render(message).unwrap().text(), Some("Mine"));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_mail_header_shows_the_configured_logo() {
+    let root = views();
+    let app = configure(&root)
+        .with_envs([
+            ("APP_URL", "https://acme.test"),
+            ("MAIL_LOGO_URL", "https://acme.test/logo.png"),
+        ])
+        .create();
+    app.scope(async || {
+        let email = mail::render(Message::new().view(view(
+            "mail.delivered",
+            data! { name => "Ann", url => "https://acme.test" },
+        )))
+        .unwrap();
+
+        let html = email.html().unwrap();
+        assert!(
+            html.contains(r#"<img src="https://acme.test/logo.png" alt="Acme""#),
+            "{html}"
+        );
+        assert!(
+            email.text().unwrap().starts_with("Acme: https://acme.test\n\n"),
+            "{:?}",
+            email.text()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn applications_override_mail_components_in_their_vendor_views() {
+    let root = views();
+    std::fs::create_dir_all(root.join("resources/views/vendor/laravel/mail")).unwrap();
+    std::fs::write(
+        root.join("resources/views/vendor/laravel/mail/components.html"),
+        r#"{% macro button(label, url) %}{% if mail_text %}<p>{{ label }} at {{ url }}</p>{% else %}<a class="mine" href="{{ url }}">{{ label }}</a>{% endif %}{% endmacro %}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("resources/views/mail/button.html"),
+        r#"{% import "laravel::mail.components" as mail %}{{ mail.button("Go", "https://acme.test") }}"#,
+    )
+    .unwrap();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let email = mail::render(Message::new().view(view("mail.button", ()))).unwrap();
+
+        assert_eq!(email.html(), Some(r#"<a class="mine" href="https://acme.test">Go</a>"#));
+        assert_eq!(email.text(), Some("Go at https://acme.test"));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn invalid_messages_fail_before_any_transport_runs() {
     let root = views();
     let app = configure(&root).create();
@@ -319,11 +541,7 @@ async fn resend_receives_every_field_with_the_email_id_as_its_idempotency_key() 
                     .text("Thanks!")
                     .header("List-Unsubscribe", "<https://acme.test/unsubscribe>")
                     .tag("category", "invoice")
-                    .attach(
-                        Attachment::from_storage("invoices/42.pdf")
-                            .disk("local")
-                            .name("Invoice.pdf"),
-                    )
+                    .attach(Attachment::from_storage_disk("local", "invoices/42.pdf").name("Invoice.pdf"))
                     .attach(Attachment::from_url("https://cdn.acme.test/terms.pdf"))
                     .embed("logo", Attachment::from_path("resources/logo.png")),
             )
@@ -666,6 +884,32 @@ fn startup_rejects_invalid_mailers() {
     }
 }
 
+#[cfg(not(feature = "ses"))]
+#[tokio::test]
+async fn failover_skips_ses_mailers_without_the_ses_feature() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.mail.add_mailer("backup", MailerConfig::failover(["ses", "log"]));
+            config.mail.default = "backup".into();
+        })
+        .create();
+
+    app.scope(async || {
+        mail::to("taylor@laravel.com")
+            .send(Message::new().text("Hi"))
+            .await
+            .expect("the log mailer sends after SES fails");
+        let error = mail::mailer("ses")
+            .to("taylor@laravel.com")
+            .send(Message::new().text("Hi"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("needs the `ses` feature"), "{error}");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn uploads_attach_their_detected_content_type_and_client_name() {
     let root = views();
@@ -929,7 +1173,7 @@ async fn queued_and_background_email_waits_for_the_commit_and_rollbacks_discard_
                 if commit {
                     Ok(())
                 } else {
-                    Err(laravel::Error::msg(409, "Roll back"))
+                    Err(laravel::abort_with(409, "Roll back"))
                 }
             })
             .await;

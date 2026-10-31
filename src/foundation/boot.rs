@@ -1,5 +1,4 @@
 use std::fmt;
-use std::panic::AssertUnwindSafe;
 use std::sync::Weak;
 
 use futures_util::FutureExt;
@@ -21,20 +20,10 @@ pub struct Boot {
     boot: Shared<BoxFuture<'static, Result<()>>>,
 }
 
-struct Pending {
-    app: Weak<context::Shared>,
-    providers: Providers,
-    booted: Vec<Booted>,
-}
-
 impl Boot {
-    pub(crate) fn new(app: Weak<context::Shared>, providers: Providers, booted: Vec<Booted>) -> Self {
-        let pending = Pending { app, providers, booted };
-
-        let boot = AssertUnwindSafe(pending.boot()).catch_unwind().map(|booted| {
-            booted.unwrap_or_else(|panic| {
-                Err(panic::into_error(&*panic).for_boot("booting the application failed".to_owned()))
-            })
+    pub(crate) fn new(app: Weak<context::App>, providers: Providers, booted: Vec<Booted>) -> Self {
+        let boot = panic::catch(boot(app, providers, booted).map(Ok)).map(|caught| {
+            caught.unwrap_or_else(|error| Err(error.for_boot("booting the application failed".to_owned())))
         });
 
         Self {
@@ -42,58 +31,48 @@ impl Boot {
         }
     }
 
-    pub(crate) fn is_booted(&self) -> bool {
-        matches!(self.boot.peek(), Some(Ok(())))
-    }
-
     pub(crate) async fn run(&self) -> Result<()> {
         self.boot.clone().await
     }
 }
 
-impl Pending {
-    async fn boot(self) -> Result<()> {
-        let app = self
-            .app
-            .upgrade()
-            .ok_or_else(|| boot_error("the application was dropped before it booted"))?;
-        let container = app.services.container();
+async fn boot(app: Weak<context::App>, providers: Providers, booted: Vec<Booted>) -> Result<()> {
+    let app = app
+        .upgrade()
+        .ok_or_else(|| boot_error("the application was dropped before it booted"))?;
+    let container = app.services.container();
 
-        Context::new(app, None).scope(self.run_hooks(container)).await
-    }
+    Context::new(app, None)
+        .scope(async move {
+            for provider in providers.iter() {
+                run_hook(|| provider.provider.boot(&container))
+                    .await
+                    .map_err(|error| error.for_boot(format!("booting `{}` failed", provider.name)))?;
+            }
 
-    async fn run_hooks(self, container: Container) -> Result<()> {
-        for provider in self.providers.iter() {
-            run_hook(|| provider.provider.boot(&container))
+            for booted in booted {
+                run_hook(|| booted(container.clone()))
+                    .await
+                    .map_err(|error| error.for_boot("booting the application failed".to_owned()))?;
+            }
+
+            container
+                .resolve::<CacheManager>()
                 .await
-                .map_err(|error| error.for_boot(format!("booting `{}` failed", provider.name)))?;
-        }
-
-        for booted in self.booted {
-            run_hook(|| booted(container.clone()))
-                .await
-                .map_err(|error| error.for_boot("booting the application failed".to_owned()))?;
-        }
-
-        container
-            .resolve::<CacheManager>()
-            .await
-            .and_then(|cache| cache.check_default_store())
-            .map_err(|error| error.for_boot("booting the application failed".to_owned()))
-    }
+                .and_then(|cache| cache.check_default_store())
+                .map_err(|error| error.for_boot("booting the application failed".to_owned()))
+        })
+        .await
 }
 
 async fn run_hook<'a>(hook: impl FnOnce() -> BoxFuture<'a, Result<()>>) -> Result<()> {
-    AssertUnwindSafe(async move { hook().await })
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+    panic::catch(async move { hook().await }).await
 }
 
 impl fmt::Debug for Boot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Boot")
-            .field("booted", &self.is_booted())
+            .field("booted", &matches!(self.boot.peek(), Some(Ok(()))))
             .finish_non_exhaustive()
     }
 }

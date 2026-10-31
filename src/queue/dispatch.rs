@@ -3,16 +3,17 @@ use std::panic::Location;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
-use super::chain::{Chain, EncodedJob, IntoJobs, Link};
+use super::chain::{EncodedJob, IntoJobs, Link};
 use super::debounce;
+use super::job::__Registration;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
+use crate::Result;
 use crate::config::queue::ConnectionConfig;
 use crate::container::Inject;
 use crate::context::Context;
-use crate::{Error, Result};
+use crate::time::Moment;
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
 ///
@@ -43,7 +44,7 @@ pub struct PendingDispatch<J> {
     job: J,
     connection: Option<String>,
     queue: Option<String>,
-    delay: Option<Delay>,
+    delay: Option<Moment>,
     group: Option<String>,
     deduplication_id: Option<String>,
     caller: &'static Location<'static>,
@@ -76,9 +77,9 @@ impl<J: Job> PendingDispatch<J> {
     }
 
     /// Keep the job from running for a while, as `10.minutes()`, or until a time, as a
-    /// [`Timestamp`]. The `sync` connection runs the job straight away regardless, and an SQS FIFO
+    /// [`Timestamp`](crate::time::Timestamp). The `sync` connection runs the job straight away regardless, and an SQS FIFO
     /// queue refuses a delayed job.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
         self
     }
@@ -100,13 +101,8 @@ impl<J: Job> PendingDispatch<J> {
     async fn send(self) -> Result<JobId> {
         let context = Context::expect_for("laravel::queue::dispatch()", self.caller);
         let manager = QueueManager::of(context.services());
-        let connection = self
-            .connection
-            .unwrap_or_else(|| manager.default_connection().to_owned());
-        let queue = match self.queue {
-            Some(queue) => queue,
-            None => manager.default_queue(J::options().queue, &connection)?,
-        };
+        let (connection, queue) =
+            manager.route(self.connection.as_deref(), self.queue.as_deref().or(J::options().queue))?;
         let delay = self.delay.map(|delay| delay.remaining());
         let mut payload = Payload::new(EncodedJob::new(self.job)?, &context.values());
         payload.group = self.group;
@@ -118,15 +114,14 @@ impl<J: Job> PendingDispatch<J> {
     }
 }
 
-pub(super) fn send(
+pub(super) async fn send(
     manager: Inject<QueueManager>,
-    payload: Payload,
+    mut payload: Payload,
     connection: String,
     queue: String,
     delay: Option<Duration>,
-) -> BoxFuture<'static, Result<()>> {
+) -> Result<()> {
     let push = move || async move {
-        let mut payload = payload;
         let (delay, claim) = debounce::claim(&mut payload, delay).await?;
         if manager.fakes.record(&payload, &connection, &queue, delay) {
             return Ok(());
@@ -141,9 +136,9 @@ pub(super) fn send(
         pushed
     };
     #[cfg(feature = "database")]
-    return Box::pin(crate::db::after_commit(push));
+    return crate::db::after_commit(push).await;
     #[cfg(not(feature = "database"))]
-    Box::pin(push())
+    push().await
 }
 
 impl<J: Job> IntoFuture for PendingDispatch<J> {
@@ -212,21 +207,17 @@ impl PendingBulk {
             .into_iter()
             .map(|link| match link {
                 Link::Job(job) => Ok(job),
-                Link::Batch { .. } => Err(Error::msg(500, "bulk dispatches take jobs, not batches")),
+                Link::Batch { .. } => Err(crate::abort_with(500, "bulk dispatches take jobs, not batches")),
             })
             .collect::<Result<Vec<_>>>()?;
         let context = Context::expect_for("laravel::queue::bulk()", self.caller);
         let manager = QueueManager::of(context.services());
-        let route = Chain {
-            connection: self.connection,
-            queue: self.queue,
-            ..Chain::default()
-        };
         let values = context.values();
         let mut ids = Vec::with_capacity(jobs.len());
         let mut payloads = Vec::with_capacity(jobs.len());
         for job in jobs {
-            let (connection, queue) = route.route(&manager, &job.job)?;
+            let queue = self.queue.as_deref().or_else(|| own_queue(&job.job));
+            let (connection, queue) = manager.route(self.connection.as_deref(), queue)?;
             let payload = Payload::new(job, &values);
             ids.push(payload.id);
             payloads.push((payload, connection, queue));
@@ -283,6 +274,11 @@ async fn flush(manager: &QueueManager, target: Option<(String, String)>, group: 
     }
 }
 
+/// The queue a job's options choose, found by the job's registered name.
+pub(super) fn own_queue(job: &str) -> Option<&'static str> {
+    __Registration::find(job).ok()?.options().queue
+}
+
 pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) -> Result<()> {
     let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
     let manager = QueueManager::of(context.services());
@@ -294,67 +290,4 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
     }
 
     payload.run_once("sync", queue).await
-}
-
-/// How long a dispatched job waits before it may run: for a while, or until a time.
-///
-/// Spans such as `10.minutes()`, durations and timestamps convert into one. The queue and mail
-/// fakes report the delay a job was pushed with as an
-/// [`ExactDuration`](crate::time::ExactDuration), which compares with spans.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Delay(Kind);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind {
-    For(Duration),
-    Until(Timestamp),
-}
-
-impl Delay {
-    pub(crate) fn remaining(&self) -> Duration {
-        match &self.0 {
-            Kind::For(duration) => *duration,
-            Kind::Until(time) => {
-                let now = Timestamp::try_from(crate::clock::system_now()).unwrap_or(Timestamp::UNIX_EPOCH);
-
-                Duration::try_from(time.duration_since(now)).unwrap_or(Duration::ZERO)
-            }
-        }
-    }
-}
-
-impl From<Span> for Delay {
-    fn from(span: Span) -> Self {
-        Self(Kind::For(crate::clock::exact_duration(span)))
-    }
-}
-
-impl From<SignedDuration> for Delay {
-    fn from(duration: SignedDuration) -> Self {
-        Self(Kind::For(Duration::try_from(duration).unwrap_or(Duration::ZERO)))
-    }
-}
-
-impl From<Duration> for Delay {
-    fn from(duration: Duration) -> Self {
-        Self(Kind::For(duration))
-    }
-}
-
-impl From<Timestamp> for Delay {
-    fn from(time: Timestamp) -> Self {
-        Self(Kind::Until(time))
-    }
-}
-
-impl From<Zoned> for Delay {
-    fn from(time: Zoned) -> Self {
-        Self(Kind::Until(time.timestamp()))
-    }
-}
-
-impl From<&Zoned> for Delay {
-    fn from(time: &Zoned) -> Self {
-        Self(Kind::Until(time.timestamp()))
-    }
 }

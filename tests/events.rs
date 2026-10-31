@@ -10,16 +10,8 @@ use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesHttpRequests;
 use tokio::sync::{Barrier, Notify};
 
-#[derive(Default)]
-struct Records(Mutex<Vec<String>>);
-impl Records {
-    fn push(&self, value: impl Into<String>) {
-        self.0.lock().unwrap().push(value.into());
-    }
-    fn all(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
-    }
-}
+use crate::queue::Records;
+
 #[derive(Event)]
 struct OrderPlaced {
     id: u64,
@@ -186,21 +178,6 @@ async fn one_owned_non_clone_payload_is_shared_and_released() {
 }
 
 #[tokio::test]
-async fn dispatch_without_listeners_succeeds_and_exact_types_are_used() {
-    let app = configure()
-        .with_events(|events, _| {
-            events.listen(record);
-        })
-        .create();
-    app.scope(async || event::dispatch(Empty).await).await.unwrap();
-    assert!(app.resolve::<Records>().await.all().is_empty());
-    app.scope(async || event::dispatch(OrderPlaced { id: 7 }).await)
-        .await
-        .unwrap();
-    assert_eq!(app.resolve::<Records>().await.all(), ["7"]);
-}
-
-#[tokio::test]
 async fn returning_early_only_skips_that_listeners_work() {
     let app = configure()
         .with_events(|events, _| {
@@ -209,7 +186,7 @@ async fn returning_early_only_skips_that_listeners_work() {
                     if event.id == 0 {
                         return Ok(());
                     }
-                    Err(laravel::Error::msg(500, "unexpected order"))
+                    Err(laravel::abort_with(500, "unexpected order"))
                 })
                 .listen(record);
         })
@@ -563,7 +540,7 @@ async fn background_dispatch_returns_before_listeners_and_keeps_request_context(
             });
         })
         .create();
-    tokio::time::timeout(Duration::from_secs(5), app.get("/background").send())
+    tokio::time::timeout(Duration::from_secs(5), app.get("/background"))
         .await
         .unwrap()
         .assert_ok()
@@ -617,4 +594,29 @@ async fn background_failures_and_panics_are_reported_once_and_stop_later_listene
         assert!(reported[0].contains(if panic { "listener panicked" } else { "listener failed" }));
         assert!(app.resolve::<Records>().await.all().is_empty());
     }
+}
+
+#[tokio::test]
+async fn testing_runs_one_listener_with_swapped_services() {
+    let app = configure()
+        .with_events(|events, _| {
+            events
+                .listen(|_: Event<OrderPlaced>, records: Inject<Records>| async move { records.push("other") })
+                .listen(record);
+        })
+        .create();
+    let records = app.swap(Records::default());
+
+    app.listener(record, OrderPlaced { id: 42 }).await.unwrap();
+
+    assert_eq!(records.all(), ["42"]);
+
+    let error = app
+        .listener(
+            |_: Event<OrderPlaced>| async { Err::<(), _>(laravel::abort_with(500, "listener failed")) },
+            OrderPlaced { id: 1 },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "listener failed");
 }

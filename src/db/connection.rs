@@ -7,21 +7,23 @@ use sqlx::pool::PoolConnection;
 
 use crate::{Error, Result};
 
+use super::callbacks::Enclosing;
 use super::query::Source;
 use super::routing::RoutingState;
+use super::transaction::Joined;
 use super::{Backend, Driver, Entry, Query, Transaction};
 
 /// A cheap, cloneable handle to a logical connection's lazy reader and writer pools.
 pub struct Connection<DB: Backend> {
     pub(super) entry: Arc<Entry>,
-    detached: bool,
+    outside_transaction: bool,
     backend: std::marker::PhantomData<DB>,
 }
 
 impl<DB: Backend> Connection<DB> {
     pub(super) fn new(entry: Arc<Entry>) -> Result<Self> {
         if !DB::accepts(&entry.config.source) {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("database connection `{}` doesn't use {}", entry.name, DB::NAME),
             ));
@@ -29,15 +31,43 @@ impl<DB: Backend> Connection<DB> {
 
         Ok(Self {
             entry,
-            detached: false,
+            outside_transaction: false,
             backend: std::marker::PhantomData,
         })
     }
 
-    /// A handle whose queries run on the pool even inside a transaction of this connection, for the
-    /// framework's own stores, such as the database cache, which work apart from the application's data.
-    pub(crate) const fn detached(mut self) -> Self {
-        self.detached = true;
+    /// The same handle for another backend, keeping its transaction opt-out.
+    pub(super) fn retyped<Other: Backend>(&self) -> Result<Connection<Other>> {
+        Ok(Connection {
+            outside_transaction: self.outside_transaction,
+            ..Connection::new(Arc::clone(&self.entry))?
+        })
+    }
+
+    /// A handle whose queries don't join an open transaction on this connection. They run on another
+    /// pooled connection, so they don't see the transaction's uncommitted rows, and a transaction's
+    /// rollback doesn't undo them. The database cache's locks use this, so other processes see a lock
+    /// while the transaction that took it is still open.
+    ///
+    /// A query outside the transaction waits for rows the transaction has locked. On SQLite, any write
+    /// waits for the transaction, because SQLite allows one writer at a time.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db;
+    ///
+    /// db::transaction(async |tx| {
+    ///     let audit = db::default_connection()?.outside_transaction();
+    ///     audit.query("INSERT INTO audits (action) VALUES ('attempt')").insert().await?;
+    ///     db::query!(tx, "UPDATE accounts SET balance = balance - 10 WHERE id = 1").update().await?;
+    ///     Ok(())
+    /// })
+    /// .await?;
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub const fn outside_transaction(mut self) -> Self {
+        self.outside_transaction = true;
         self
     }
 
@@ -81,8 +111,7 @@ impl<DB: Backend> Connection<DB> {
     /// Fails when the selected endpoint's configuration is invalid, or its pool is closed.
     pub async fn read_pool(&self) -> Result<Pool<DB>> {
         let state = self.entry.routing();
-        let pools = self.entry.pools();
-        match &pools.reader {
+        match &self.entry.pools().reader {
             Some(reader) if !self.uses_writer(state.as_deref(), false) => {
                 reader
                     .pool::<DB>(&self.entry, self.entry.config.read.as_ref(), state.as_deref())
@@ -100,13 +129,24 @@ impl<DB: Backend> Connection<DB> {
     ///
     /// # Errors
     /// Fails on invalid configuration, connection failure, acquisition timeout, or a closed pool. Fails
-    /// straight away inside a pending transaction of this connection, because the query would run beside
-    /// the transaction rather than in it.
+    /// straight away inside a pending transaction of this connection, because the native connection
+    /// would work beside the transaction rather than in it. Use [`Transaction::native`] there, or
+    /// [`Self::outside_transaction`] for a connection beside the transaction.
     pub async fn acquire(&self) -> Result<PoolConnection<DB>> {
-        self.ensure_outside_transaction(None)?;
+        if self.joined(None)?.is_some() {
+            return Err(crate::abort_with(
+                500,
+                format!(
+                    "database connection `{}` has a transaction open, and a native connection from its pool \
+                     would work outside it; use `Transaction::native` for the transaction's connection, or \
+                     `outside_transaction()` for one beside it",
+                    self.entry.name
+                ),
+            ));
+        }
         let pools = self.entry.pools();
-        let group = match &pools.detached {
-            Some(detached) if self.detached => detached,
+        let group = match &pools.outside_transaction {
+            Some(outside) if self.outside_transaction => outside,
             _ => &pools.writer,
         };
         group
@@ -114,22 +154,43 @@ impl<DB: Backend> Connection<DB> {
             .await
     }
 
-    /// Refuse a query that would run on another pooled connection, beside a pending transaction of
-    /// this connection rather than in it. The framework's detached stores keep their state apart.
-    pub(super) fn ensure_outside_transaction(&self, sql: Option<&str>) -> Result<()> {
-        if self.detached || !super::callbacks::is_inside(self.entry.id) {
-            return Ok(());
+    /// The open transaction level that this handle's queries join in the current task, if any.
+    ///
+    /// # Errors
+    /// Fails when another task, such as the one that spawned this task, runs the transaction. A query
+    /// there would take turns with the transaction's own queries and could outlive the transaction.
+    pub(super) fn joined(&self, sql: Option<&str>) -> Result<Option<Joined<DB>>> {
+        if self.outside_transaction {
+            return Ok(None);
         }
+        match super::callbacks::enclosing(self.entry.id) {
+            Enclosing::Outside => Ok(None),
+            Enclosing::Joins(frame) => Ok(Joined::from_frame(frame)),
+            Enclosing::OtherTask => {
+                let query = sql.map_or_else(|| "this query".to_owned(), |sql| format!("the query `{sql}`"));
+                Err(crate::abort_with(
+                    500,
+                    format!(
+                        "database connection `{}` has a transaction open in another task, such as the one that \
+                         spawned this task, and {query} can't join it from here; await the work inside the \
+                         transaction instead of spawning it, spawn it after the transaction, or use \
+                         `task::background` to run it outside the transaction",
+                        self.entry.name
+                    ),
+                ))
+            }
+        }
+    }
 
-        let query = sql.map_or_else(|| "this query".to_owned(), |sql| format!("the query `{sql}`"));
-        Err(Error::msg(
-            500,
-            format!(
-                "database connection `{}` has a transaction open around {query}, which would run outside \
-                 it; run the query through the transaction, with `tx.query(..)` or `db::query!(tx, ..)`",
-                self.entry.name
-            ),
-        ))
+    /// How many attempts a transaction gets, and which errors retry it. Inside a pending transaction of
+    /// this connection, it runs once in a savepoint, because a deadlock aborts the whole transaction.
+    pub(super) fn retry_policy(&self, attempts: u32) -> (u32, fn(&Error) -> bool) {
+        let attempts = if matches!(self.joined(None), Ok(Some(_))) {
+            attempts.min(1)
+        } else {
+            attempts
+        };
+        (attempts, DB::retryable)
     }
 
     pub(super) async fn acquire_read(
@@ -137,8 +198,7 @@ impl<DB: Backend> Connection<DB> {
         state: Option<&RoutingState>,
         force_write: bool,
     ) -> Result<PoolConnection<DB>> {
-        let pools = self.entry.pools();
-        match &pools.reader {
+        match &self.entry.pools().reader {
             Some(reader) if !self.uses_writer(state, force_write) => {
                 reader
                     .acquire::<DB>(&self.entry, self.entry.config.read.as_ref(), state)
@@ -148,34 +208,25 @@ impl<DB: Backend> Connection<DB> {
         }
     }
 
-    /// Begin a transaction pinned to one writer connection. Use `transaction.query` for participating queries.
+    /// Begin a transaction pinned to one writer connection. Queries on this connection join it while
+    /// this task runs its [`scope`](Transaction::scope). Inside a pending transaction of this connection,
+    /// the new transaction is a savepoint in it, which commits with the outer transaction.
     /// Inside another connection's transaction closure, the new transaction is a separate physical transaction.
-    /// Its after-commit callbacks follow its own outcome. Use `Transaction::begin` to nest.
+    /// Its after-commit callbacks follow its own outcome.
     /// Canceling the creation discards the physical connection instead of returning uncertain state to the pool.
     ///
     /// # Errors
-    /// Fails when acquiring the writer or starting the transaction fails, or when this task already runs
-    /// inside a pending transaction of this connection, which a second writer would wait on.
+    /// Fails when acquiring the writer or starting the transaction fails, or when another task, such as
+    /// the one that spawned this task, runs a pending transaction of this connection.
     pub async fn begin(&self) -> Result<Transaction<'static, DB>> {
-        if super::callbacks::is_inside(self.entry.id) {
-            return Err(Error::msg(
-                500,
-                format!(
-                    "database connection `{}` already has a transaction open around this one; \
-                     nest with `Transaction::begin` instead",
-                    self.entry.name
-                ),
-            ));
+        if let Some(joined) = self.joined(None)? {
+            self.entry.before_transaction(joined.pinned.depth)?;
+            let frame = Arc::clone(&joined.frame);
+            return Transaction::new(self.clone(), joined.pinned, Some(frame)).await;
         }
         self.entry.before_transaction(0)?;
         for attempt in 0..2 {
-            let result = Transaction::new(
-                self.clone(),
-                super::transaction::Lease::Owned(self.acquire().await?),
-                None,
-                Arc::default(),
-            )
-            .await;
+            let result = Transaction::new(self.clone(), super::transaction::share(self.acquire().await?), None).await;
             match result {
                 Err(error) if attempt == 0 && super::is_lost_connection(&error) => self.disconnect(),
                 result => return result,
@@ -185,6 +236,8 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Run an async closure on one writer transaction. Success commits, and errors roll back. Nothing retries.
+    /// Queries on this connection without `tx` join the transaction while the closure runs. Inside a
+    /// pending transaction of this connection, the closure runs in a savepoint.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -211,6 +264,8 @@ impl<DB: Backend> Connection<DB> {
     /// Retry the complete transaction after a database deadlock, serialization failure or SQLite busy error.
     /// `attempts` counts the initial attempt and must be positive. The method also works inside another
     /// connection's transaction closure, because this transaction commits independently of that one.
+    /// Inside a pending transaction of this connection, the closure runs once in a savepoint, because a
+    /// deadlock aborts the whole transaction, so only the outermost transaction can retry.
     /// Each failed attempt rolls back and discards callbacks before another attempt begins, and each
     /// attempt calls a fresh clone of the closure.
     ///
@@ -231,7 +286,8 @@ impl<DB: Backend> Connection<DB> {
     where
         F: AsyncFnOnce(&mut Transaction<'_, DB>) -> Result<T> + Clone,
     {
-        super::transaction::run(attempts, || self.begin(), callback, DB::retryable).await
+        let (attempts, retryable) = self.retry_policy(attempts);
+        super::transaction::run(attempts, || self.begin(), callback, retryable).await
     }
 
     /// Force reads onto the writer for this logical connection in the current scope.
@@ -274,7 +330,7 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Close both pools and await checked-out connections without initializing unused pools.
-    /// All clones stay closed until `disconnect` or the manager's `reconnect` refreshes their pools.
+    /// All clones stay closed until `disconnect` refreshes their pools.
     pub async fn close(&self) {
         self.entry.pools().close().await;
     }
@@ -305,7 +361,7 @@ impl<DB: Backend> Connection<DB> {
             .use_write_connection()
             .scalar()
             .await?
-            .ok_or_else(|| Error::msg(500, "database server returned no version"))
+            .ok_or_else(|| crate::abort_with(500, "database server returned no version"))
     }
 }
 
@@ -313,7 +369,7 @@ impl<DB: Backend> Clone for Connection<DB> {
     fn clone(&self) -> Self {
         Self {
             entry: Arc::clone(&self.entry),
-            detached: self.detached,
+            outside_transaction: self.outside_transaction,
             backend: std::marker::PhantomData,
         }
     }

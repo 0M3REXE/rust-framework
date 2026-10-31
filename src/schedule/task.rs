@@ -16,9 +16,10 @@ use super::expression::Expression;
 use super::{Action, Call, Filter, FilterResult, Hook, TaskInfo, TaskResult, callback};
 use crate::config::Config;
 use crate::console::{Commands, Console};
-use crate::container::{Callback, CallbackResult};
+use crate::container::{Callback, CallbackResult, Requirement};
 use crate::context::Context;
 use crate::event::{Event, Listener};
+use crate::exceptions::panic;
 use crate::{Application, Result};
 
 /// One scheduled callback, application command, or external process.
@@ -37,7 +38,6 @@ pub struct Task {
     pub(super) overlap_expiration: Option<Duration>,
     action: Action,
     arguments: Vec<OsString>,
-    expression: Option<Expression>,
     pub(super) environments: Vec<String>,
     windows: Vec<Window>,
     filters: Vec<Filter>,
@@ -45,6 +45,7 @@ pub struct Task {
     before: Vec<Call>,
     after: Vec<(HookOn, Hook)>,
     output: Option<(PathBuf, OutputMode)>,
+    pub(super) dependencies: Vec<Requirement>,
 }
 
 /// The executions a completion hook runs after.
@@ -100,7 +101,6 @@ impl Task {
             on_one_runner: false,
             overlap_expiration: None,
             arguments: Vec::new(),
-            expression: None,
             environments: Vec::new(),
             windows: Vec::new(),
             filters: Vec::new(),
@@ -108,6 +108,7 @@ impl Task {
             before: Vec::new(),
             after: Vec::new(),
             output: None,
+            dependencies: Vec::new(),
         }
     }
 
@@ -234,6 +235,7 @@ impl Task {
         H: Callback<Args>,
         H::Output: FilterResult,
     {
+        self.dependencies.extend(H::dependencies());
         self.filters.push(callback::boxed_filter(filter));
         self
     }
@@ -244,6 +246,7 @@ impl Task {
         H: Callback<Args>,
         H::Output: FilterResult,
     {
+        self.dependencies.extend(H::dependencies());
         self.skips.push(callback::boxed_filter(filter));
         self
     }
@@ -254,6 +257,7 @@ impl Task {
         H: Callback<Args>,
         H::Output: CallbackResult,
     {
+        self.dependencies.extend(H::dependencies());
         self.before.push(crate::container::boxed(callback));
         self
     }
@@ -320,7 +324,7 @@ impl Task {
         self
     }
 
-    pub(super) fn validate(&mut self, commands: &Commands) -> Result<(), String> {
+    pub(super) fn validate(&self, commands: &Commands) -> Result<(), String> {
         if let Some(error) = &self.invalid {
             return Err(error.clone());
         }
@@ -356,8 +360,7 @@ impl Task {
                 return Err("scheduler commands can't schedule themselves".to_owned());
             }
         }
-        self.expression = Some(Expression::parse(&self.fields)?);
-        Ok(())
+        Expression::parse(&self.fields).map(drop)
     }
 
     pub(super) fn info(&self) -> TaskInfo {
@@ -374,7 +377,6 @@ impl Task {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect(),
             expression: self.fields.join(" "),
-            timezone: "UTC".to_owned(),
         }
     }
 
@@ -395,20 +397,13 @@ impl Task {
 
     pub(super) fn is_due(&self, timestamp: Timestamp, config: &Config) -> bool {
         (self.environments.is_empty() || self.environments.iter().any(|env| env == config.app.env.as_str()))
-            && self
-                .expression
-                .as_ref()
-                .expect("task expression was validated")
-                .matches(timestamp)
+            && self.expression().matches(timestamp)
     }
 
     pub(super) fn next_run(&self, timestamp: Timestamp) -> Option<Zoned> {
+        let expression = self.expression();
         if let Some(seconds) = self.repeat_seconds
-            && self
-                .expression
-                .as_ref()
-                .expect("task expression was validated")
-                .matches(timestamp)
+            && expression.matches(timestamp)
         {
             let seconds = i64::from(seconds);
             let next = (timestamp.as_second().div_euclid(seconds) + 1) * seconds;
@@ -416,10 +411,11 @@ impl Task {
                 .ok()
                 .map(|time| time.to_zoned(TimeZone::UTC));
         }
-        self.expression
-            .as_ref()
-            .expect("task expression was validated")
-            .next(timestamp)
+        expression.next(timestamp)
+    }
+
+    fn expression(&self) -> Expression {
+        Expression::parse(&self.fields).expect("task expression was validated")
     }
 
     pub(super) async fn runner_should_run(&self, minute: Timestamp, store: Option<&str>) -> Result<bool> {
@@ -487,7 +483,7 @@ impl Task {
 
     pub(super) async fn execute(&self, app: &Application, captured: bool) -> TaskResult {
         let started = Instant::now();
-        let outcome = super::commands::catch(async {
+        let outcome = panic::catch(async {
             for before in &self.before {
                 before().await?;
             }
@@ -513,14 +509,14 @@ impl Task {
                         || "the process exited with a signal".to_owned(),
                         |code| format!("the process exited with status {code}"),
                     );
-                    let error = crate::Error::msg(500, message);
-                    Context::expect("scheduled process failure").report(error.clone());
+                    let error = crate::abort_with(500, message);
+                    Context::expect("scheduled process failure").report_rendered(&error);
                     result.error = Some(error);
                 }
             }
             Err(error) => {
                 result.error = Some(error.clone());
-                Context::expect("scheduled task failure").report(error);
+                Context::expect("scheduled task failure").report_rendered(&error);
             }
         }
 
@@ -528,7 +524,7 @@ impl Task {
         let completion = Event(Arc::new(result.clone()));
         for (on, hook) in &self.after {
             if on.admits(succeeded)
-                && let Err(error) = super::commands::catch(hook(completion.clone())).await
+                && let Err(error) = panic::catch(hook(completion.clone())).await
             {
                 result.error.get_or_insert_with(|| error.clone());
                 Context::expect("scheduled hook failure").report(error);
@@ -554,9 +550,7 @@ impl Task {
                     .into_iter()
                     .chain(self.arguments.iter().cloned())
                     .collect();
-                let code = app
-                    .run_command(OsString::from("app"), Ok(arguments), &mut captured)
-                    .await;
+                let code = app.run_command(OsString::from("app"), arguments, &mut captured).await;
                 if let Some(mut file) = file {
                     use tokio::io::AsyncWriteExt;
 

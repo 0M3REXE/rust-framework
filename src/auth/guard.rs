@@ -2,22 +2,17 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use axum::body::Body;
 use axum::extract::FromRequestParts;
 use futures_util::future::BoxFuture;
 use http::request::Parts;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use super::{
-    Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Redirects, Registry, ResolveProvider,
-    SESSION_KEY,
-};
-use crate::container::Services;
-use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
-use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
+use crate::cookie::{Cookie, EncryptCookies, QueuedCookies, Removal};
+use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
-use crate::hash::{self, MAX_PASSWORD_BYTES, Password};
+use crate::hash::{self, MAX_PASSWORD_BYTES, Password, PasswordHash};
 use crate::http::Request;
 use crate::session::Session;
 use crate::str::try_random;
@@ -33,15 +28,16 @@ const FAILED: &str = "These credentials do not match our records.";
 /// The session guard's remember cookie.
 const COOKIE: &str = "remember_web";
 
-/// The session guard's options and provider, for its user type.
+/// The session guard's provider, for its user type, and whether a user has verified their email,
+/// when the type derives `MustVerifyEmail`.
 pub(crate) struct Definition<U: Authenticatable> {
-    redirects: Redirects,
     pub(super) provider: ResolveProvider<U>,
+    verified: Option<fn(&dyn std::any::Any) -> bool>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(redirects: Redirects, provider: ResolveProvider<U>) -> Self {
-        Self { redirects, provider }
+    pub(crate) fn new(provider: ResolveProvider<U>, verified: Option<fn(&dyn std::any::Any) -> bool>) -> Self {
+        Self { provider, verified }
     }
 }
 
@@ -50,11 +46,14 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check().await })
     }
 
-    fn redirects(&self) -> Redirects {
-        self.redirects
+    fn user_type(&self) -> &'static str {
+        std::any::type_name::<U>()
     }
 
-    #[cfg(feature = "database")]
+    fn verifies_emails(&self) -> bool {
+        self.verified.is_some()
+    }
+
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
         Box::pin(async move {
             let id = Auth::<U>::of(request.parts()).await?.id().await?;
@@ -66,6 +65,14 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
     fn check_password<'a>(&'a self, request: &'a Request, password: &'a Password) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check_password(password).await })
     }
+
+    fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>> {
+        Box::pin(async move {
+            let user = Auth::<U>::of(request.parts()).await?.user().await?;
+
+            Ok(user.map(|user| self.verified.is_none_or(|verified| verified(&user))))
+        })
+    }
 }
 
 /// A user that something other than the session already authenticated for this request: a
@@ -73,6 +80,28 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 /// [`TestRequest::acting_as`](crate::testing::TestRequest::acting_as).
 #[derive(Clone)]
 pub(crate) struct RequestUser<U>(pub(crate) U);
+
+/// The [`RequestUser`] without its type, for code that doesn't know the user type, such as
+/// [`Throttle`](crate::http::middleware::Throttle) and the `current_password` validation rule.
+#[derive(Clone)]
+pub(crate) struct ErasedRequestUser {
+    pub(crate) user_type: &'static str,
+    pub(crate) id: serde_json::Value,
+    pub(crate) password: Option<PasswordHash>,
+}
+
+impl<U: Authenticatable> RequestUser<U> {
+    pub(crate) fn insert(extensions: &mut http::Extensions, user: U) {
+        if let Ok(id) = serde_json::to_value(user.auth_id()) {
+            extensions.insert(ErasedRequestUser {
+                user_type: std::any::type_name::<U>(),
+                id,
+                password: user.auth_password().cloned(),
+            });
+        }
+        extensions.insert(Self(user));
+    }
+}
 
 /// The request's [`Auth`]s, one for each user type, so extractors, middleware and
 /// [`Request::user`] share them. Every request gets one before its middleware run.
@@ -140,7 +169,7 @@ struct State<U: Authenticatable> {
 struct Stateful<U: Authenticatable> {
     provider: Arc<dyn Provider<U>>,
     session: Session,
-    encrypter: Arc<Encrypter>,
+    encrypter: Encrypter,
     cookies: Option<QueuedCookies>,
     remembered: Option<Remembered<U::Id>>,
 }
@@ -204,10 +233,10 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Auth<U> {
 
 /// The logged-in user, for handlers that only logged-in users should reach. It derefs to the user.
 ///
-/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the guard's
-/// [`redirect_guests_to`](super::SessionGuard::redirect_guests_to) route, which remembers the
-/// page for [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request
-/// that expects JSON or a guard without that route. It rejects a guest with a [`laravel::Error`](Error)
+/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the
+/// [login page](macro@super::page), which remembers the page for
+/// [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request that expects
+/// JSON or an application without a login page. It rejects a guest with a [`laravel::Error`](Error)
 /// that renders as that response, so an extractor of your own can build on it with `?`.
 ///
 /// ```no_run
@@ -248,25 +277,8 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
             return Ok(Self(user));
         }
 
-        Err(guest::<U>(parts).await?)
+        Err(super::unauthenticated())
     }
-}
-
-/// The error a guest gets from `Authenticated<U>`, as `U`'s guard redirects them.
-async fn guest<U: Authenticatable>(parts: &Parts) -> Result<Error> {
-    let services = parts
-        .extensions
-        .get::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "`Authenticated` needs the application's services"))?;
-    let redirects = services
-        .resolve::<Registry>()
-        .await?
-        .find::<U>()
-        .map(|definition| definition.redirects())
-        .unwrap_or_default();
-    let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
-
-    super::middleware::reject_guest(&request, redirects)
 }
 
 impl<U: Authenticatable> Auth<U> {
@@ -297,10 +309,7 @@ impl<U: Authenticatable> Auth<U> {
             extensions, headers, ..
         } = parts;
 
-        let services = extensions
-            .get::<Services>()
-            .cloned()
-            .ok_or_else(|| crate::abort_with(500, "`Auth` needs the application's services"))?;
+        let services = super::services(extensions)?.clone();
         let registry = services.resolve::<Registry>().await?;
         let preset = extensions.get::<RequestUser<U>>().map(|user| user.0.clone());
 
@@ -315,11 +324,11 @@ impl<U: Authenticatable> Auth<U> {
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
-                let encrypter = extensions.get::<AppEncrypter>().ok_or(KeyError::Missing)?.shared()?;
+                let encrypter = crate::crypt::of_request(extensions)?.clone();
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
-                    .get::<CookiesDecrypted>()
-                    .filter(|cookies| cookies.decrypted(COOKIE))
+                    .get::<EncryptCookies>()
+                    .filter(|cookies| cookies.encrypts(COOKIE))
                     .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == COOKIE))
                     .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
 
@@ -379,6 +388,28 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails as [`user`](Self::user) does.
     pub async fn check(&self) -> Result<bool> {
         Ok(self.user().await?.is_some())
+    }
+
+    /// Whether the policy method allows the logged-in user the action, as
+    /// [`Authorizable::can`](super::Authorizable::can) does. A guest is denied unless the method
+    /// takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`user`](Self::user) does, or when the method fails.
+    pub async fn can<Args: Send, M>(&self, ability: impl Ability<U, Args, M>, args: Args) -> Result<bool> {
+        Ok(ability.check(self.user().await?.as_ref(), args).await?.allowed())
+    }
+
+    /// `Ok` when the policy method allows the logged-in user the action, or else the HTTP error
+    /// for the denial, as [`Authorizable::authorize`](super::Authorizable::authorize) does. A guest
+    /// gets a `403` unless the method takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// The denial's HTTP error, or the error of [`user`](Self::user) or the method.
+    pub async fn authorize<Args: Send, M>(&self, ability: impl Ability<U, Args, M>, args: Args) -> Result<()> {
+        ability.check(self.user().await?.as_ref(), args).await?.authorize()
     }
 
     /// The user who logs in as `login` with this password, without logging them in. `None` when
@@ -532,11 +563,13 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// # Errors
     ///
-    /// Fails with a `401` for a guest. Fails when the password can't be hashed, such as one over
-    /// [`MAX_PASSWORD_BYTES`], or the provider fails.
+    /// A guest gets what [`Authenticate`](super::Authenticate) gives them. Fails when the password
+    /// can't be hashed, such as one over [`MAX_PASSWORD_BYTES`], or the provider fails.
     pub async fn update_password(&self, password: &Password) -> Result<()> {
         let state = self.stateful("update_password")?;
-        let user = self.user().await?.ok_or_else(unauthenticated)?;
+        let Some(user) = self.user().await? else {
+            return Err(super::unauthenticated());
+        };
         let hash = hash::make(password).await?;
         state.provider.update_password(&user, &hash).await?;
 
@@ -556,7 +589,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    pub(super) async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
+    async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
         let state = self.stateful("login")?;
         self.start_session(state, user)?;
 
@@ -578,7 +611,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    pub(super) async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
+    async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
         let Some(user) = self.validate(login, password).await? else {
             return Err(InvalidInput::new().with("email", FAILED).into());
         };
@@ -680,7 +713,7 @@ impl<U: Authenticatable> Auth<U> {
         if (state.remembered.is_some() || self.current().remember_token.is_some())
             && let Some(cookies) = &state.cookies
         {
-            cookies.forget(COOKIE);
+            cookies.queue(Removal::from(COOKIE).0);
         }
     }
 
@@ -708,6 +741,74 @@ impl<U: Authenticatable> Auth<U> {
     }
 }
 
+/// A login, from [`Auth::login`]. Await it to log the user in.
+#[must_use = "a login does nothing unless awaited"]
+pub struct PendingLogin<'a, U: Authenticatable> {
+    auth: &'a Auth<U>,
+    user: &'a U,
+    remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable> PendingLogin<'_, U> {
+    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    pub fn remember(mut self, remember: bool) -> Self {
+        self.remember = remember;
+        self
+    }
+}
+
+impl<'a, U: Authenticatable> IntoFuture for PendingLogin<'a, U> {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'a, Result<()>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.auth.log_in(self.user, self.remember))
+    }
+}
+
+/// A login attempt, from [`Auth::attempt`]. Await it to check the credentials and log the user in.
+#[must_use = "a login attempt does nothing unless awaited"]
+pub struct PendingAttempt<'a, U: Authenticatable> {
+    auth: &'a Auth<U>,
+    login: &'a str,
+    password: &'a crate::hash::Password,
+    remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingAttempt")
+            .field("login", &self.login)
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable> PendingAttempt<'_, U> {
+    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    pub fn remember(mut self, remember: bool) -> Self {
+        self.remember = remember;
+        self
+    }
+}
+
+impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
+    type Output = Result<U>;
+    type IntoFuture = BoxFuture<'a, Result<U>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))
+    }
+}
+
 /// A keyed hash of the user's password hash, which changes whenever the password does.
 fn fingerprint<U: Authenticatable>(user: &U, key: &[u8]) -> String {
     super::sign(key, password_hash(user))
@@ -719,8 +820,4 @@ fn fingerprint_matches<U: Authenticatable>(state: &Stateful<U>, user: &U, finger
 
 fn password_hash<U: Authenticatable>(user: &U) -> &[u8] {
     user.auth_password().map_or("", |hash| hash.as_str()).as_bytes()
-}
-
-fn unauthenticated() -> Error {
-    crate::abort_with(401, "Unauthenticated.")
 }

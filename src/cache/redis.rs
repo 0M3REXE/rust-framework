@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures_util::future::try_join_all;
 
-use super::store::{LockStore, Store, not_an_integer, overflow};
+use super::store::{Store, not_an_integer, overflow};
 use crate::config::cache::RedisStore as RedisStoreConfig;
 use crate::error::{Error, Result};
 use crate::redis::client::{ExistenceCheck, Script, SetExpiry, SetOptions};
@@ -26,6 +26,17 @@ static INCREMENT_OR_ADD: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"redis.call('set', KEYS[1], 0, 'NX', 'PX', ARGV[2])
         return redis.call('incrby', KEYS[1], ARGV[1])",
+    )
+});
+
+static COMPARE_AND_SWAP: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"local current = redis.call('get', KEYS[1])
+        if (ARGV[1] == '1' and current == ARGV[2]) or (ARGV[1] == '0' and not current) then
+            redis.call('set', KEYS[1], ARGV[3], 'PX', ARGV[4])
+            return 1
+        end
+        return 0",
     )
 });
 
@@ -124,6 +135,19 @@ impl Store for RedisStore {
             .map_err(|error| counter_error(key, error))
     }
 
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        let swapped: i64 = COMPARE_AND_SWAP
+            .key(key)
+            .arg(u8::from(current.is_some()))
+            .arg(current.unwrap_or_default())
+            .arg(new)
+            .arg(milliseconds(ttl))
+            .invoke_async(&mut self.connection()?)
+            .await?;
+
+        Ok(swapped == 1)
+    }
+
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
         let ttl = i64::try_from(milliseconds(ttl)).unwrap_or(i64::MAX);
 
@@ -150,12 +174,6 @@ impl Store for RedisStore {
         Ok(())
     }
 
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for RedisStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         let acquired = self.lock_connection()?.set_options(name, owner, only_new(ttl)).await?;
 

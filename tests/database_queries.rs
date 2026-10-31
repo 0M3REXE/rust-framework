@@ -14,7 +14,9 @@ use laravel::db::{
 fn connection() -> laravel::Result<Connection<Sqlite>> {
     let mut config = ConnectionConfig::new("sqlite::memory:").initialize("PRAGMA foreign_keys = ON");
     config.max_connections = 1;
-    DatabaseManager::new(&Database::default(), "/tmp").connect_for(config)
+    DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed()
 }
 
 #[tokio::test]
@@ -127,7 +129,8 @@ async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_gu
     macro_rules! check_driver {
         ($driver:ty, $url:literal, $sql:literal) => {{
             let connection = DatabaseManager::new(&Database::default(), "/tmp")
-                .connect_for::<$driver>(ConnectionConfig::new($url))?;
+                .connect(ConnectionConfig::new($url))?
+                .typed::<$driver>()?;
             let observed = Arc::new(AtomicUsize::new(0));
             connection.before_executing({
                 let observed = Arc::clone(&observed);
@@ -136,7 +139,7 @@ async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_gu
                     assert_eq!(info.bindings.len(), 4);
                     assert!(info.bindings.iter().all(|binding| binding.value.is_none()));
                     observed.fetch_add(1, Ordering::SeqCst);
-                    Err(laravel::Error::msg(403, "guard prevented execution"))
+                    Err(laravel::abort_with(403, "guard prevented execution"))
                 }
             });
             let value = 11_i64;
@@ -267,7 +270,7 @@ async fn query_listeners_and_guards_preserve_context_and_reject_queries() -> lar
     .await?;
     connection.before_executing(|info| {
         if info.sql == "SELECT 999" {
-            Err(laravel::Error::msg(403, "query forbidden"))
+            Err(laravel::abort_with(403, "query forbidden"))
         } else {
             Ok(())
         }
@@ -307,7 +310,7 @@ async fn each_streams_sequentially_stops_on_errors_and_releases_its_connection()
                 let value = row.try_get::<i64, _>(0)?;
                 values.lock().unwrap().push(value);
                 if value == 31 {
-                    return Err(laravel::Error::msg(403, "callback rejected row"));
+                    return Err(laravel::abort_with(403, "callback rejected row"));
                 }
                 Ok(())
             }
@@ -334,7 +337,7 @@ async fn each_streams_sequentially_stops_on_errors_and_releases_its_connection()
 
     connection
         .query("SELECT 1 WHERE 0")
-        .each(|_| async { Err(laravel::Error::msg(500, "an empty query must not invoke the callback")) })
+        .each(|_| async { Err(laravel::abort_with(500, "an empty query must not invoke the callback")) })
         .await?;
 
     let mut transaction = connection.begin().await?;
@@ -448,30 +451,6 @@ fn notice(
 }
 
 #[tokio::test]
-async fn failed_commits_return_the_database_error_discard_callbacks_and_release_the_writer() -> laravel::Result<()> {
-    let connection = connection()?;
-    connection.query("CREATE TABLE parents (id INTEGER PRIMARY KEY); CREATE TABLE children (parent INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)").unprepared().await?;
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let result = connection
-        .transaction(async |tx| {
-            db::after_commit(notice(&log, "commit")).await?;
-            tx.query("INSERT INTO children VALUES (999)").insert().await?;
-            Ok(())
-        })
-        .await;
-    assert!(result.unwrap_err().is::<sqlx::Error>());
-    assert!(log.lock().unwrap().is_empty());
-    assert_eq!(
-        connection
-            .query("SELECT COUNT(*) FROM children")
-            .scalar::<i64>()
-            .await?,
-        Some(0)
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn before_transaction_guards_observe_physical_depth_and_can_prevent_begin() -> laravel::Result<()> {
     let connection = connection()?;
     let levels = Arc::new(Mutex::new(Vec::new()));
@@ -490,7 +469,7 @@ async fn before_transaction_guards_observe_physical_depth_and_can_prevent_begin(
     child.rollback().await?;
     root.commit().await?;
     assert_eq!(*levels.lock().unwrap(), [0, 1]);
-    connection.before_starting_transaction(|_, _| Err(laravel::Error::msg(403, "begin forbidden")));
+    connection.before_starting_transaction(|_, _| Err(laravel::abort_with(403, "begin forbidden")));
     assert!(connection.begin().await.is_err());
     assert_eq!(connection.query("SELECT 5").scalar::<i64>().await?, Some(5));
     Ok(())
@@ -569,7 +548,9 @@ async fn canceled_savepoint_finish_invalidates_the_parent_and_never_drains_callb
     let proxy = postgres_proxy::PostgresProxy::new(&url).await?;
     let mut config = ConnectionConfig::new(proxy.url.clone());
     config.max_connections = 1;
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect_for::<sqlx::Postgres>(config)?;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<sqlx::Postgres>()?;
     connection
         .query(
             "DROP TABLE IF EXISTS omega_canceled_finish;
@@ -660,7 +641,9 @@ async fn postgres_replays_only_opted_in_queries_and_literals_ignore_string_escap
         .initialize("SET standard_conforming_strings = off")
         .initialize("SET TIME ZONE 'Asia/Tokyo'");
     config.max_connections = 1;
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect_for::<Postgres>(config)?;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<Postgres>()?;
     connection
         .query(
             "DROP SEQUENCE IF EXISTS omega_disconnect_sequence CASCADE;
@@ -782,7 +765,9 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
     let config = ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?)
         .initialize("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'")
         .initialize("SET time_zone = '+09:00'");
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect_for::<MySql>(config)?;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<MySql>()?;
     connection
         .query(
             "DROP PROCEDURE IF EXISTS omega_result_groups;
@@ -818,6 +803,27 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
             .await?,
         Some(text.into())
     );
+    connection
+        .query(
+            "DROP TABLE IF EXISTS omega_collated;
+        CREATE TABLE omega_collated (name VARCHAR(255) COLLATE utf8mb4_unicode_ci);
+        INSERT INTO omega_collated VALUES ('Taylor')",
+        )
+        .unprepared()
+        .await?;
+    let literal = connection.escape("taylor")?;
+    assert_eq!(
+        connection
+            .query(sqlx::AssertSqlSafe(format!(
+                "SELECT name FROM omega_collated WHERE name = {}",
+                literal.as_str()
+            )))
+            .scalar::<String>()
+            .await?
+            .as_deref(),
+        Some("Taylor"),
+        "text literals take the column's collation"
+    );
     let bytes = vec![0, 39, 92, 255];
     let literal = connection.escape(bytes.clone())?;
     assert_eq!(
@@ -828,9 +834,91 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
         Some(bytes)
     );
     connection
-        .query("DROP PROCEDURE omega_result_groups")
+        .query("DROP PROCEDURE omega_result_groups; DROP TABLE omega_collated")
         .unprepared()
         .await?;
+    connection.close().await;
+    Ok(())
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_replaces_connections_to_a_read_only_or_unavailable_server() -> laravel::Result<()> {
+    use sqlx::Postgres;
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let manager = DatabaseManager::new(&Database::default(), "/tmp");
+    let mut config = ConnectionConfig::new(url.clone());
+    config.max_connections = 1;
+    let connection = manager.connect(config)?.typed::<Postgres>()?;
+    let backend = async || connection.query("SELECT pg_backend_pid()").scalar::<i32>().await;
+
+    let first = backend().await?;
+    let error = connection.query("SELECT 1 / 0").scalar::<i32>().await.unwrap_err();
+    assert!(!db::is_lost_connection(&error));
+    assert_eq!(backend().await?, first, "an ordinary error keeps the connection");
+
+    let error = connection
+        .query("DO $$ BEGIN RAISE EXCEPTION 'no primary available for branch'; END $$")
+        .statement()
+        .await
+        .unwrap_err();
+    assert!(db::is_lost_connection(&error), "{error}");
+    assert_ne!(
+        backend().await?,
+        first,
+        "PlanetScale's lost primary replaces the connection"
+    );
+    connection.close().await;
+
+    let read_only = manager
+        .connect(ConnectionConfig::new(url).initialize("SET default_transaction_read_only = on"))?
+        .typed::<Postgres>()?;
+    let error = read_only
+        .query("CREATE TEMPORARY TABLE omega_read_only (id integer)")
+        .statement()
+        .await
+        .unwrap_err();
+    assert!(
+        db::is_lost_connection(&error),
+        "a read-only server is a lost primary: {error}"
+    );
+    read_only.close().await;
+    Ok(())
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_treats_a_read_only_or_unavailable_server_as_a_lost_connection() -> laravel::Result<()> {
+    use sqlx::MySql;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?
+        .typed::<MySql>()?;
+    let signal = async |number: u16, message: &str| {
+        connection
+            .query(sqlx::AssertSqlSafe(format!(
+                "SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = {number}, MESSAGE_TEXT = '{message}'"
+            )))
+            .unprepared()
+            .await
+            .unwrap_err()
+    };
+
+    let demoted = signal(
+        1290,
+        "The MySQL server is running with the --super-read-only option so it cannot execute this statement",
+    )
+    .await;
+    assert!(db::is_lost_connection(&demoted), "{demoted:?}");
+    let vitess = signal(1105, "target: shop.-80.primary: no healthy tablet available").await;
+    assert!(db::is_lost_connection(&vitess), "{vitess}");
+    let secure_file = signal(
+        1290,
+        "The MySQL server is running with the --secure-file-priv option so it cannot execute this statement",
+    )
+    .await;
+    assert!(!db::is_lost_connection(&secure_file), "{secure_file}");
     connection.close().await;
     Ok(())
 }

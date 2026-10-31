@@ -1,8 +1,8 @@
 use std::fmt;
 use std::panic::AssertUnwindSafe;
 
+use crate::http::{IntoResponse, Response};
 use axum::body::{Body, Bytes};
-use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, Stream, StreamExt, stream};
 use http::{HeaderValue, header};
@@ -44,7 +44,7 @@ pub struct Streamed {
 }
 
 impl Streamed {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send a stream's chunks as they come.
     pub fn new<S>(chunks: S) -> Self
@@ -191,7 +191,7 @@ pub struct JsonStream {
 }
 
 impl JsonStream {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send the items as a JSON array.
     pub fn new<S>(items: S) -> Self
@@ -204,7 +204,7 @@ impl JsonStream {
             .map(|(index, item)| {
                 let json = serde_json::to_vec(&item).map_err(|error| {
                     if let Some(context) = Context::current() {
-                        context.report(Error::msg(
+                        context.report(crate::abort_with(
                             500,
                             format!("a streamed JSON item can't be serialized: {error}"),
                         ));
@@ -265,7 +265,3 @@ impl fmt::Debug for JsonStream {
             .finish_non_exhaustive()
     }
 }
-
-crate::http::response_headers::pending_headers!(Streamed);
-
-crate::http::response_headers::pending_headers!(JsonStream);

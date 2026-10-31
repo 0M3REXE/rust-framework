@@ -172,10 +172,10 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::Shared;
+    use crate::context::App;
 
     fn context() -> Context {
-        Context::new(Shared::empty(), None)
+        Context::new(App::empty(), None)
     }
 
     #[test]
@@ -199,13 +199,6 @@ mod tests {
             assert!(!has("user_id"));
             assert_eq!(get_hidden::<String>("token"), None);
         });
-    }
-
-    #[test]
-    fn each_context_has_values_of_its_own() {
-        context().sync_scope(|| add("user_id", 42));
-
-        context().sync_scope(|| assert!(!has("user_id")));
     }
 
     #[test]

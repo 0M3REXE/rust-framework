@@ -66,9 +66,9 @@ impl Domain {
                 Label::Parameter(name) => {
                     let value = params
                         .take(name)
-                        .ok_or_else(|| Error::msg(500, format!("missing domain parameter `{name}`")))?;
+                        .ok_or_else(|| crate::abort_with(500, format!("missing domain parameter `{name}`")))?;
                     if !is_label(&value) {
-                        return Err(Error::msg(
+                        return Err(crate::abort_with(
                             500,
                             format!("domain parameter `{name}` must be a single host label"),
                         ));

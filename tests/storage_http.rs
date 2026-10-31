@@ -3,8 +3,8 @@ use std::time::Duration;
 use laravel::Application;
 use laravel::config::Env;
 use laravel::config::filesystems::LocalDisk;
-use laravel::http::Request;
 use laravel::http::client::Attachment;
+use laravel::http::{IntoResponse, Request};
 use laravel::routing::Params;
 use laravel::storage;
 use laravel::testing::MakesHttpRequests;
@@ -42,8 +42,16 @@ fn app(root: &std::path::Path) -> Application {
                 route.get("/download", || async {
                     storage::disk("local")?
                         .download("invoice.txt")
-                        .await
                         .map(|file| file.name("Invoice.txt"))
+                });
+                route.get("/download/flashed", || async {
+                    Ok::<_, laravel::Error>(
+                        storage::disk("local")?
+                            .download("invoice.txt")?
+                            .into_response()
+                            .with_header("content-type", "text/markdown")
+                            .with("status", "Exported"),
+                    )
                 });
             });
         })
@@ -70,8 +78,8 @@ async fn default_disk_helpers_use_the_configured_disk() {
         })
         .with_routing(|routing, _| {
             routing.api(|route| {
-                route.get("/download", || async { storage::download("report.txt").await });
-                route.get("/inline", || async { storage::response("report.txt").await });
+                route.get("/download", || async { storage::download("report.txt") });
+                route.get("/inline", || async { storage::response("report.txt") });
             });
         })
         .create();
@@ -303,6 +311,12 @@ async fn downloads_and_mounts_handle_head_ranges_and_missing_files() {
         .await
         .assert_ok()
         .assert_header("content-disposition", "attachment; filename=\"Invoice.txt\"");
+    app.get("/download/flashed")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "text/markdown")
+        .assert_header("x-content-type-options", "nosniff")
+        .assert_session_has("status", "Exported");
     let range = app.get("/download").header("range", "bytes=2-5").await;
     range.assert_status(206).assert_header("content-range", "bytes 2-5/10");
     assert_eq!(range.text(), "2345");
@@ -361,9 +375,7 @@ async fn read_through_ranges_still_promote_the_complete_file() {
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
-                route.get("/file", || async {
-                    storage::disk("through")?.response("file.txt").await
-                });
+                route.get("/file", || async { storage::disk("through")?.response("file.txt") });
             });
         })
         .create();
@@ -459,7 +471,7 @@ async fn handlers_that_read_a_missing_file_or_an_invalid_path_are_server_errors(
                 });
                 route.get("/escape", || async { storage::get("../.env").await });
                 route.get("/downloads/{name}", |Params(name): Params<String>| async move {
-                    storage::disk("local")?.download(&format!("reports/{name}")).await
+                    storage::disk("local")?.download(&format!("reports/{name}"))
                 });
             });
         })

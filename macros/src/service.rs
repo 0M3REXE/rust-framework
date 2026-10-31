@@ -1,39 +1,22 @@
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::parse::{Parse, ParseStream};
-use syn::punctuated::Punctuated;
+use syn::parse::Parser;
 use syn::spanned::Spanned;
-use syn::{Data, DeriveInput, Fields, FnArg, ItemFn, ReturnType, Token, Type};
+use syn::{Data, DeriveInput, Fields, FnArg, ItemFn, ReturnType, Type};
 
 use crate::syntax;
 
-#[derive(Default)]
-pub(crate) struct Contracts(Vec<Type>);
-
-impl Parse for Contracts {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut contracts = Vec::new();
-        for contract in Punctuated::<Contract, Token![,]>::parse_terminated(input)? {
-            contracts.push(contract.0);
+pub(crate) fn expand_singleton(args: TokenStream, function: ItemFn) -> syn::Result<TokenStream> {
+    let mut contracts = Vec::new();
+    syn::meta::parser(|meta| {
+        if meta.path.is_ident("as") {
+            contracts.push(meta.value()?.parse()?);
+            Ok(())
+        } else {
+            Err(meta.error("expected `as = dyn Trait`"))
         }
-        Ok(Self(contracts))
-    }
-}
-
-struct Contract(Type);
-
-impl Parse for Contract {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        if !input.peek(Token![as]) {
-            return Err(input.error("expected `as = dyn Trait`"));
-        }
-        input.parse::<Token![as]>()?;
-        input.parse::<Token![=]>()?;
-        Ok(Self(input.parse()?))
-    }
-}
-
-pub(crate) fn expand_singleton(contracts: Contracts, function: ItemFn) -> syn::Result<TokenStream> {
+    })
+    .parse2(args)?;
     let signature = &function.sig;
     syntax::require_async(
         signature,
@@ -55,11 +38,11 @@ pub(crate) fn expand_singleton(contracts: Contracts, function: ItemFn) -> syn::R
     }
 
     let name = &signature.ident;
-    let register = register(quote!(#name(#(#dependencies),*).await), &contracts.0, false);
+    let register = register(quote!(#name(#(#dependencies),*).await), &contracts, false);
 
     Ok(quote! {
         #function
-        ::laravel::container::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::container::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name_of_val(&#name),
@@ -90,32 +73,14 @@ pub(crate) fn expand_derive(input: DeriveInput) -> syn::Result<TokenStream> {
         .iter()
         .filter(|attribute| attribute.path().is_ident("service"))
     {
-        attribute.parse_args_with(|input: ParseStream| {
-            while !input.is_empty() {
-                if input.peek(Token![as]) {
-                    contracts.push(input.parse::<Contract>()?.0);
-                } else {
-                    let option: syn::Ident = input.parse()?;
-                    if option != "transient" {
-                        return Err(syn::Error::new_spanned(
-                            option,
-                            "expected `transient` or `as = dyn Trait`",
-                        ));
-                    }
-                    if transient {
-                        return Err(syn::Error::new_spanned(
-                            option,
-                            "`transient` may only be specified once",
-                        ));
-                    }
-                    transient = true;
-                }
-
-                if !input.is_empty() {
-                    input.parse::<Token![,]>()?;
-                }
+        attribute.parse_nested_meta(|meta| {
+            if meta.path.is_ident("transient") {
+                transient = true;
+            } else if meta.path.is_ident("as") {
+                contracts.push(meta.value()?.parse()?);
+            } else {
+                return Err(meta.error("expected `transient` or `as = dyn Trait`"));
             }
-
             Ok(())
         })?;
     }
@@ -147,7 +112,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> syn::Result<TokenStream> {
     let register = register(quote!(::laravel::Result::Ok(#name #fields)), &contracts, transient);
 
     Ok(quote! {
-        ::laravel::container::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::container::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#name>(),
@@ -208,21 +173,22 @@ mod tests {
             ("async fn stripe<T>() -> Result<T> {}", "without generic parameters"),
             ("async fn stripe() {}", "returns `laravel::Result<T>`"),
         ] {
-            let error = expand_singleton(Contracts::default(), syn::parse_str(input).unwrap()).unwrap_err();
+            let error = expand_singleton(TokenStream::new(), syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }
     }
 
     #[test]
     fn contracts_are_registered_as_views_of_the_service() {
-        let contracts: Contracts = syn::parse_str("as = dyn Billing, as = dyn Payments").unwrap();
-        let function = syn::parse_str("async fn stripe() -> Result<Stripe> { todo!() }").unwrap();
-        let expanded = expand_singleton(contracts, function).unwrap().to_string();
+        let function = || syn::parse_str("async fn stripe() -> Result<Stripe> { todo!() }").unwrap();
+        let expanded = expand_singleton(quote!(as = dyn Billing, as = dyn Payments), function())
+            .unwrap()
+            .to_string();
         assert!(expanded.contains("__contract :: < dyn Billing >"), "{expanded}");
         assert!(expanded.contains("__contract :: < dyn Payments >"), "{expanded}");
 
-        for input in ["dyn Billing", "as dyn Billing", "default"] {
-            assert!(syn::parse_str::<Contracts>(input).is_err(), "{input}");
+        for input in [quote!(dyn Billing), quote!(as dyn Billing), quote!(default)] {
+            assert!(expand_singleton(input.clone(), function()).is_err(), "{input}");
         }
     }
 
@@ -238,14 +204,6 @@ mod tests {
             (
                 "#[service(default)] struct Checkout;",
                 "expected `transient` or `as = dyn Trait`",
-            ),
-            (
-                "#[service(transient, transient)] struct Checkout;",
-                "`transient` may only be specified once",
-            ),
-            (
-                "#[service(transient)] #[service(transient)] struct Checkout;",
-                "`transient` may only be specified once",
             ),
         ] {
             let error = expand_derive(syn::parse_str(input).unwrap()).unwrap_err();

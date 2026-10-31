@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
-use laravel::config::filesystems::{Filesystems, LocalDisk, Promotion, ReadThroughDisk};
+use laravel::config::filesystems::{Filesystems, LocalDisk, ReadThroughDisk};
 use laravel::storage::{Disk, InvalidPath, NotFound, StorageManager, TooLarge};
 
 fn application() -> laravel::Application {
@@ -297,14 +297,6 @@ async fn read_through_can_disable_promotion_and_nest(_app: laravel::Application)
     assert_eq!(manager.disk("nested").unwrap().get("file.txt").await.unwrap(), "nested");
     assert_eq!(manager.disk("local").unwrap().get("file.txt").await.unwrap(), "nested");
     assert_eq!(manager.disk("outer").unwrap().get("file.txt").await.unwrap(), "nested");
-}
-
-#[test]
-fn promotion_builders_select_a_mode() {
-    let disk = ReadThroughDisk::new("primary", "fallback");
-    assert_eq!(disk.promotion, Promotion::BestEffort);
-    assert_eq!(disk.clone().without_promotion().promotion, Promotion::Disabled);
-    assert_eq!(disk.throw_on_promotion_failure().promotion, Promotion::Required);
 }
 
 #[laravel::test(app = crate::storage::application)]
@@ -782,7 +774,7 @@ mod s3_protocol {
                         let disk = disk.clone();
                         route.get(&format!("/{path}"), move || {
                             let disk = disk.clone();
-                            async move { disk.response(path).await }
+                            async move { disk.response(path) }
                         });
                     }
                 });

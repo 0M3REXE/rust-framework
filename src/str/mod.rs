@@ -25,7 +25,6 @@ mod text;
 
 pub(crate) use self::random::try_random;
 pub use self::random::{password, random, ulid, uuid, uuid7};
-pub(crate) use self::text::resembles;
 pub use ulid::Ulid;
 pub use uuid::Uuid;
 
@@ -422,7 +421,7 @@ impl Str for str {
     }
 
     fn resembles(&self, pattern: &str) -> bool {
-        text::resembles(pattern, self)
+        text::resembles(self, pattern)
     }
 
     fn limit(&self, limit: usize) -> String {

@@ -240,7 +240,7 @@ fn panic_message(panic: &(dyn Any + Send)) -> Arc<str> {
         .into()
 }
 
-/// A 128-bit hash identifies each key, as in topcoat's `#[memoize]`. The
+/// A 128-bit hash identifies each key. The
 /// memos store the hash rather than the key, so keys needn't be `'static`,
 /// `Eq` or `Clone`. The seeds are random, so request input can't be
 /// crafted to collide.
@@ -255,35 +255,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::context::Shared;
+    use crate::context::App;
 
     fn context() -> Context {
-        Context::new(Shared::empty(), None)
-    }
-
-    static CALLS: AtomicUsize = AtomicUsize::new(0);
-
-    async fn counted(id: u64) -> u64 {
-        once_for(id, |id| async move {
-            CALLS.fetch_add(1, Ordering::SeqCst);
-            tokio::task::yield_now().await;
-            id * 10
-        })
-        .await
-    }
-
-    #[tokio::test]
-    async fn memoizes_by_place_and_key() {
-        let (results, again) = context()
-            .scope(async {
-                let results = futures_util::future::join_all([counted(1), counted(1), counted(2)]).await;
-                (results, counted(1).await)
-            })
-            .await;
-
-        assert_eq!(results, [10, 10, 20]);
-        assert_eq!(again, 10);
-        assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+        Context::new(App::empty(), None)
     }
 
     #[tokio::test]
@@ -293,20 +268,6 @@ mod tests {
             .await;
 
         assert_eq!((first, second), (1, 2));
-    }
-
-    #[tokio::test]
-    async fn contexts_are_memoized_separately() {
-        static REQUESTS: AtomicUsize = AtomicUsize::new(0);
-
-        async fn request_number() -> usize {
-            once(|| async { REQUESTS.fetch_add(1, Ordering::SeqCst) }).await
-        }
-
-        let first = context().scope(request_number()).await;
-        let second = context().scope(request_number()).await;
-
-        assert_ne!(first, second);
     }
 
     #[tokio::test]

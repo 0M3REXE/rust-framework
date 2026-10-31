@@ -161,27 +161,11 @@ from_axum!(
     Bytes,
     BytesMut,
     axum::response::Redirect,
-    super::Redirect,
-    super::File,
-    super::Download,
-    super::Streamed,
-    super::JsonStream,
-    super::NoContent,
-    super::sse::EventStream,
     crate::Error,
-    crate::view::View,
-    crate::view::Html,
-    crate::storage::web::FileResponse,
 );
 
 #[cfg(feature = "inertia")]
 from_axum!(::inertia::Response);
-
-impl<T: Serialize> IntoResponse for super::Json<T> {
-    fn into_response(self) -> Response {
-        from_axum(self)
-    }
-}
 
 impl<T: Serialize> IntoResponse for axum::Json<T> {
     fn into_response(self) -> Response {
@@ -222,12 +206,6 @@ where
     }
 }
 
-impl<T: Serialize> IntoResponse for super::Created<T> {
-    fn into_response(self) -> Response {
-        from_axum(self)
-    }
-}
-
 impl<const N: usize> IntoResponse for [u8; N] {
     fn into_response(self) -> Response {
         from_axum(self)
@@ -250,36 +228,43 @@ where
 }
 
 /// Tuples that add a status code, headers or other parts to a response,
-/// such as `(StatusCode::CREATED, Json(user))`, as Axum builds them.
-macro_rules! from_axum_tuple {
-    ($($part:ident),+) => {
-        impl<$($part),+> IntoResponse for ($($part,)+)
+/// such as `(StatusCode::CREATED, Json(user))`. The parts come first, as Axum
+/// takes them, and the last element is any [`IntoResponse`].
+macro_rules! tuple {
+    ($($part:ident),*) => {
+        impl<$($part,)* R> IntoResponse for ($($part,)* R,)
         where
-            ($($part,)+): axum::response::IntoResponse,
+            R: IntoResponse,
+            ($($part,)* axum::response::Response,): axum::response::IntoResponse,
         {
+            #[expect(non_snake_case, reason = "the parts are named after their type parameters")]
             fn into_response(self) -> Response {
-                from_axum(self)
+                let ($($part,)* response,) = self;
+                from_axum(($($part,)* response.into_response().into_http(),))
             }
         }
     };
 }
 
-from_axum_tuple!(T1);
-from_axum_tuple!(T1, T2);
-from_axum_tuple!(T1, T2, T3);
-from_axum_tuple!(T1, T2, T3, T4);
-from_axum_tuple!(T1, T2, T3, T4, T5);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15);
-from_axum_tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16);
-from_axum_tuple!(
-    T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17
-);
+impl<R: IntoResponse> IntoResponse for (R,) {
+    fn into_response(self) -> Response {
+        self.0.into_response()
+    }
+}
+
+tuple!(T1);
+tuple!(T1, T2);
+tuple!(T1, T2, T3);
+tuple!(T1, T2, T3, T4);
+tuple!(T1, T2, T3, T4, T5);
+tuple!(T1, T2, T3, T4, T5, T6);
+tuple!(T1, T2, T3, T4, T5, T6, T7);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15);
+tuple!(T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16);

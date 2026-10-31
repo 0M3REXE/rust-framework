@@ -169,68 +169,6 @@ async fn missing_settings_or_settings_of_another_type_fail_the_first_operation()
 }
 
 #[tokio::test]
-async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel::Result<()> {
-    let attempts = Arc::new(Mutex::new(0));
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("CACHE_STORE", "flaky")]))
-        .with_config(|config, _| {
-            config.cache.add_store("flaky", StoreConfig::custom("flaky"));
-        })
-        .with_cache({
-            let attempts = Arc::clone(&attempts);
-            move |cache, _| {
-                cache.extend("flaky", move |_app, _definition| {
-                    let attempt = {
-                        let mut attempts = attempts.lock().unwrap_or_else(PoisonError::into_inner);
-                        *attempts += 1;
-                        *attempts
-                    };
-                    async move {
-                        if attempt == 1 {
-                            return Err(std::io::Error::other("the cache server is unreachable").into());
-                        }
-                        Ok(MemoryStore::default())
-                    }
-                });
-            }
-        })
-        .create();
-
-    app.boot().await?;
-    assert_eq!(
-        *attempts.lock().unwrap_or_else(PoisonError::into_inner),
-        0,
-        "booting creates no store"
-    );
-
-    app.scope(async || {
-        let store = cache::store("flaky")?;
-        let error = store.put("key", 1, MINUTE).await.unwrap_err();
-        assert!(error.is::<std::io::Error>(), "{error}");
-        assert!(
-            error.to_string().contains("failed to create cache store `flaky`"),
-            "{error}"
-        );
-
-        store.put("key", 1, MINUTE).await?;
-        assert_eq!(cache::get::<i64>("key").await?, Some(1));
-        assert!(
-            cache::lock("report", MINUTE)?.acquire().await?,
-            "locks reach the created store"
-        );
-        Ok::<_, laravel::Error>(())
-    })
-    .await?;
-
-    assert_eq!(
-        *attempts.lock().unwrap_or_else(PoisonError::into_inner),
-        2,
-        "created once it succeeds"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_driver_that_fails_to_build_keeps_its_status_and_headers() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("CACHE_STORE", "unavailable")]))
@@ -270,7 +208,7 @@ fn with_stub_store() -> ApplicationBuilder {
 }
 
 #[tokio::test]
-async fn panicking_drivers_fail_their_operations_and_are_tried_again() -> laravel::Result<()> {
+async fn failing_or_panicking_drivers_fail_their_operations_and_are_tried_again() -> laravel::Result<()> {
     let attempts = Arc::new(AtomicUsize::new(0));
     let app = with_stub_store()
         .with_cache({
@@ -279,27 +217,46 @@ async fn panicking_drivers_fail_their_operations_and_are_tried_again() -> larave
                 cache.extend("stub", move |_app, _definition| {
                     let attempt = attempts.fetch_add(1, Ordering::SeqCst);
                     async move {
-                        if attempt == 0 {
-                            panic!("the cache server is unreachable");
+                        match attempt {
+                            0 => Err(std::io::Error::other("the cache server is unreachable").into()),
+                            1 => panic!("the cache server is unreachable"),
+                            _ => Ok(MemoryStore::default()),
                         }
-                        Ok(MemoryStore::default())
                     }
                 });
             }
         })
         .create();
 
+    app.boot().await?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 0, "booting creates no store");
+
     app.scope(async || {
-        let error = cache::put("key", 1, MINUTE).await.unwrap_err().to_string();
+        let store = cache::store("stub")?;
+        let error = store.put("key", 1, MINUTE).await.unwrap_err();
+        assert!(error.is::<std::io::Error>(), "{error}");
+        assert!(
+            error.to_string().contains("failed to create cache store `stub`"),
+            "{error}"
+        );
+
+        let error = store.put("key", 1, MINUTE).await.unwrap_err().to_string();
         assert!(error.contains("failed to create cache store `stub`"), "{error}");
         assert!(error.contains("panic at tests/cache_extensions.rs:"), "{error}");
         assert!(error.ends_with(": the cache server is unreachable"), "{error}");
 
-        cache::put("key", 1, MINUTE).await?;
+        store.put("key", 1, MINUTE).await?;
         assert_eq!(cache::get::<i64>("key").await?, Some(1));
-        Ok(())
+        assert!(
+            cache::lock("report", MINUTE)?.acquire().await?,
+            "locks reach the created store"
+        );
+        Ok::<_, laravel::Error>(())
     })
-    .await
+    .await?;
+
+    assert_eq!(attempts.load(Ordering::SeqCst), 3, "created once it succeeds");
+    Ok(())
 }
 
 #[tokio::test]
@@ -452,13 +409,9 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
     Ok(())
 }
 
-async fn memo_app() -> laravel::Result<(Application, StubStore)> {
+fn memo_app() -> (Application, StubStore) {
     let stub = StubStore::default();
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("CACHE_STORE", "stub")]))
-        .with_config(|config, _| {
-            config.cache.add_store("stub", StoreConfig::custom("stub"));
-        })
+    let app = with_stub_store()
         .with_cache({
             let stub = stub.clone();
             move |cache, _| {
@@ -470,12 +423,12 @@ async fn memo_app() -> laravel::Result<(Application, StubStore)> {
         })
         .create();
 
-    Ok((app, stub))
+    (app, stub)
 }
 
 #[tokio::test]
 async fn memoized_reads_reach_the_store_once_per_scope() -> laravel::Result<()> {
-    let (app, stub) = memo_app().await?;
+    let (app, stub) = memo_app();
     app.scope(async || cache::put("user", "Taylor", MINUTE).await).await?;
 
     app.scope(async || {
@@ -497,7 +450,7 @@ async fn memoized_reads_reach_the_store_once_per_scope() -> laravel::Result<()> 
 
 #[tokio::test]
 async fn writes_through_any_repository_forget_memoized_values() -> laravel::Result<()> {
-    let (app, stub) = memo_app().await?;
+    let (app, stub) = memo_app();
 
     app.scope(async || {
         let memo = cache::memo()?;
@@ -526,7 +479,7 @@ async fn writes_through_any_repository_forget_memoized_values() -> laravel::Resu
 
 #[tokio::test]
 async fn memoized_many_reads_only_what_it_hasnt_seen() -> laravel::Result<()> {
-    let (app, stub) = memo_app().await?;
+    let (app, stub) = memo_app();
 
     app.scope(async || {
         cache::put_many([("a", 1), ("b", 2)], MINUTE).await?;
@@ -545,7 +498,7 @@ async fn memoized_many_reads_only_what_it_hasnt_seen() -> laravel::Result<()> {
 
 #[tokio::test]
 async fn memoized_values_are_logged_when_read_from_the_store() -> laravel::Result<()> {
-    let (app, _stub) = memo_app().await?;
+    let (app, _stub) = memo_app();
     let (lines, _guard) = crate::logging::Lines::capture();
 
     app.scope(async || {
@@ -560,4 +513,62 @@ async fn memoized_values_are_logged_when_read_from_the_store() -> laravel::Resul
 
     assert_eq!(crate::cache_logging::logged(&lines, "Cache hit").len(), 1);
     Ok(())
+}
+
+#[tokio::test]
+async fn an_abandoned_store_build_lets_go_of_the_application() {
+    use std::sync::atomic::AtomicBool;
+
+    use tokio::sync::Notify;
+
+    struct Witness(Arc<AtomicBool>);
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "slow")]))
+        .with_config(|config, _| {
+            config.cache.add_store("slow", StoreConfig::custom("slow"));
+        })
+        .with_services({
+            let dropped = Arc::clone(&dropped);
+            move |services| {
+                services.instance(Witness(dropped));
+            }
+        })
+        .with_cache({
+            let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+            move |cache, _| {
+                cache.extend("slow", move |_app, _definition| {
+                    let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                    async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(MemoryStore::default())
+                    }
+                });
+            }
+        })
+        .create();
+
+    tokio::select! {
+        _ = app.scope(async || cache::has("key").await) => panic!("the store's driver is still waiting"),
+        () = entered.notified() => {}
+    }
+    release.notify_one();
+    drop(app);
+
+    for _ in 0..100 {
+        if dropped.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the application outlived the store build nobody awaited");
 }

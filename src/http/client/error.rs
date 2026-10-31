@@ -60,6 +60,18 @@ impl Error {
     pub fn is_timeout(&self) -> bool {
         matches!(self, Self::Connection(error) if error.is_timeout())
     }
+
+    /// Whether the response refuses the request for good, as [`is_permanent_status`] decides.
+    pub(crate) fn is_permanent(&self) -> bool {
+        self.response()
+            .is_some_and(|response| is_permanent_status(response.status().as_u16()))
+    }
+}
+
+/// Whether an HTTP status refuses a request for good, so sending it again can't help: a 4xx
+/// other than a timeout, a conflict, or a rate limit.
+pub(crate) fn is_permanent_status(status: u16) -> bool {
+    (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
 }
 
 fn status_message(response: &Response) -> String {

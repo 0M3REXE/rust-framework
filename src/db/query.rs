@@ -1,74 +1,72 @@
 use std::fmt;
-use std::ops::{Deref, DerefMut};
+use std::marker::PhantomData;
 use std::panic::Location;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use futures_util::TryStreamExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
+use sqlx::error::BoxDynError;
 use sqlx::pool::PoolConnection;
-use sqlx::{Column, ColumnIndex, Decode, Either, Encode, Execute, Executor, Row, Type, ValueRef};
+use sqlx::{
+    Arguments, AssertSqlSafe, Column, ColumnIndex, Decode, Either, Encode, Execute, Executor, Row, Type, ValueRef,
+};
 use tracing::Instrument;
 
 use crate::Result;
 
 use super::routing::RoutingState;
-use super::transaction::Invalidation;
+use super::transaction::{Holder, Locked, Pinned};
 use super::{Backend, Binding, Connection, Driver, Entry, QueryInfo};
 
 pub(super) enum Source<'c, DB: Backend> {
     Connection(Connection<DB>),
     Transaction {
-        connection: &'c mut DB::Connection,
+        pinned: Pinned<DB>,
         entry: Arc<Entry>,
-        invalidated: Arc<Invalidation>,
-        failed: Arc<AtomicBool>,
+        /// Whether the query joined the transaction instead of going through `tx`.
+        joined: bool,
+        parent: PhantomData<&'c mut ()>,
     },
 }
 
-enum Session<'c, DB: Backend> {
+enum Session<DB: Backend> {
     Pooled(PoolConnection<DB>),
-    Transaction(&'c mut DB::Connection, Arc<Invalidation>, Arc<AtomicBool>),
+    Transaction(Locked<DB>),
 }
 
-impl<DB: Backend> Session<'_, DB> {
-    fn finish<T>(&self, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
-        result.map_err(|error| {
-            let error = info.error(error);
-            if let Self::Transaction(_, invalidated, failed) = self {
-                invalidated.record::<DB>(&error);
-                if DB::aborts_transaction_scope(&error) {
-                    failed.store(true, Ordering::Release);
-                }
-            }
-            error
-        })
-    }
+enum CursorExecution<DB: Backend> {
+    Streaming(Session<DB>),
+    Declared(Declared<DB>),
 }
 
-impl<DB: Backend> Deref for Session<'_, DB> {
-    type Target = DB::Connection;
-
-    fn deref(&self) -> &Self::Target {
+impl<DB: Backend> Session<DB> {
+    /// Run one statement and locate its error. In a transaction, the statement counts as running until it
+    /// returns, and its error is recorded against the transaction.
+    async fn run<T>(
+        &mut self,
+        info: &QueryInfo,
+        query: sqlx::query::Query<'static, DB, DB::Arguments>,
+        execute: &(
+             impl for<'s> Fn(
+            &'s mut DB::Connection,
+            sqlx::query::Query<'static, DB, DB::Arguments>,
+        ) -> BoxFuture<'s, sqlx::Result<T>>
+             + Sync
+         ),
+    ) -> Result<T> {
         match self {
-            Self::Pooled(connection) => connection,
-            Self::Transaction(connection, _, _) => connection,
+            Self::Pooled(connection) => execute(connection, query)
+                .await
+                .map_err(|error| pooled_error::<DB>(info, error)),
+            Self::Transaction(locked) => locked.run(info, move |connection| execute(connection, query)).await,
         }
     }
 }
 
-impl<DB: Backend> DerefMut for Session<'_, DB> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Self::Pooled(connection) => connection,
-            Self::Transaction(connection, _, _) => connection,
-        }
-    }
-}
-
-impl<'c, DB: Backend> Source<'c, DB> {
+impl<DB: Backend> Source<'_, DB> {
     fn entry(&self) -> Arc<Entry> {
         match self {
             Self::Connection(connection) => Arc::clone(&connection.entry),
@@ -76,15 +74,29 @@ impl<'c, DB: Backend> Source<'c, DB> {
         }
     }
 
-    async fn acquire(
-        self,
-        sql: &str,
-        read: bool,
-        force_write: bool,
-    ) -> Result<(Session<'c, DB>, Option<Arc<RoutingState>>)> {
+    /// A connection's query joins the transaction this task has open on the connection, if any.
+    fn resolve(&mut self, sql: &str) -> Result<()> {
+        if let Self::Connection(connection) = self
+            && let Some(joined) = connection.joined(Some(sql))?
+        {
+            let entry = Arc::clone(&connection.entry);
+            *self = Self::Transaction {
+                pinned: joined.pinned,
+                entry,
+                joined: true,
+                parent: PhantomData,
+            };
+        }
+        Ok(())
+    }
+
+    const fn joined(&self) -> bool {
+        matches!(self, Self::Transaction { joined: true, .. })
+    }
+
+    async fn acquire(self, read: bool, force_write: bool) -> Result<(Session<DB>, Option<Arc<RoutingState>>)> {
         match self {
             Self::Connection(connection) => {
-                connection.ensure_outside_transaction(Some(sql))?;
                 let state = connection.entry.routing();
                 let physical = if read {
                     connection.acquire_read(state.as_deref(), force_write).await?
@@ -93,14 +105,8 @@ impl<'c, DB: Backend> Source<'c, DB> {
                 };
                 Ok((Session::Pooled(physical), state))
             }
-            Self::Transaction {
-                connection,
-                entry,
-                invalidated,
-                failed,
-            } => {
-                super::transaction::ensure_usable(&invalidated, &failed)?;
-                Ok((Session::Transaction(connection, invalidated, failed), entry.routing()))
+            Self::Transaction { pinned, entry, .. } => {
+                Ok((Session::Transaction(pinned.lock().await?), entry.routing()))
             }
         }
     }
@@ -110,8 +116,9 @@ impl<'c, DB: Backend> Source<'c, DB> {
 #[must_use = "a query does nothing until it is executed"]
 pub struct Query<'c, DB: Backend> {
     source: Source<'c, DB>,
-    query: sqlx::query::Query<'static, DB, DB::Arguments>,
     sql: sqlx::SqlStr,
+    /// The bound values, or the first binding error, which running the query returns.
+    arguments: std::result::Result<DB::Arguments, BoxDynError>,
     force_write: bool,
     bindings: Vec<Binding>,
     replay: bool,
@@ -134,11 +141,10 @@ impl<DB: Backend> fmt::Debug for Query<'_, DB> {
 impl<'c, DB: Backend> Query<'c, DB> {
     #[track_caller]
     pub(super) fn new(source: Source<'c, DB>, sql: impl sqlx::SqlSafeStr) -> Self {
-        let sql = sql.into_sql_str();
         Self {
             source,
-            query: sqlx::query(sql.clone()),
-            sql,
+            sql: sql.into_sql_str(),
+            arguments: Ok(DB::Arguments::default()),
             force_write: false,
             bindings: Vec::new(),
             replay: false,
@@ -147,12 +153,21 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 
     /// Bind a value using `SQLx`'s native encoders. Never interpolate user input into SQL.
-    pub fn bind<'t, T: Encode<'t, DB> + Type<DB>>(mut self, value: T) -> Self {
+    pub fn bind<'t, T: Encode<'t, DB> + Type<DB>>(self, value: T) -> Self {
+        self.push(value, None)
+    }
+
+    fn push<'t, T: Encode<'t, DB> + Type<DB>>(mut self, value: T, shown: Option<String>) -> Self {
         self.bindings.push(Binding {
             type_name: std::any::type_name::<T>(),
-            value: None,
+            value: shown,
         });
-        self.query = self.query.bind(value);
+        if let Ok(arguments) = &mut self.arguments
+            && let Err(error) = arguments.add(value)
+        {
+            let number = self.bindings.len();
+            self.arguments = Err(format!("Encoding argument ${number} failed: {error}").into());
+        }
         self
     }
 
@@ -169,29 +184,18 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 
     #[doc(hidden)]
-    pub fn __finish_template(mut self, sql: impl sqlx::SqlSafeStr, empty_list: bool) -> Self
-    where
-        DB::Arguments: sqlx::IntoArguments<DB>,
-    {
-        let arguments = if empty_list {
-            Err("SQL expansion requires at least one value or row".into())
-        } else {
-            self.query.take_arguments().map(Option::unwrap_or_default)
-        };
+    pub fn __finish_template(mut self, sql: impl sqlx::SqlSafeStr, empty_list: bool) -> Self {
         self.sql = sql.into_sql_str();
-        self.query = sqlx::__query_with_result(self.sql.clone(), arguments);
-
+        if empty_list {
+            self.arguments = Err("SQL expansion requires at least one value or row".into());
+        }
         self
     }
 
     /// Explicitly disclose a binding's Debug representation in diagnostics. Never use this for secrets.
-    pub fn bind_visible<'t, T: Encode<'t, DB> + Type<DB> + std::fmt::Debug>(mut self, value: T) -> Self {
-        self.bindings.push(Binding {
-            type_name: std::any::type_name::<T>(),
-            value: Some(format!("{value:?}")),
-        });
-        self.query = self.query.bind(value);
-        self
+    pub fn bind_visible<'t, T: Encode<'t, DB> + Type<DB> + std::fmt::Debug>(self, value: T) -> Self {
+        let shown = format!("{value:?}");
+        self.push(value, Some(shown))
     }
 
     /// Replay this complete non-streaming query once after a classified lost connection.
@@ -209,17 +213,27 @@ impl<'c, DB: Backend> Query<'c, DB> {
         self
     }
 
-    fn info(&self, read: bool) -> QueryInfo {
+    /// Resolve the transaction the query joins and run the before-query guards. Returns the query's
+    /// diagnostics, its connection and its arguments, leaving `self.source` ready to acquire.
+    fn start(&mut self, read: bool) -> Result<(QueryInfo, Arc<Entry>, DB::Arguments)> {
         let entry = self.source.entry();
-        QueryInfo {
+        let mut info = QueryInfo {
             connection: entry.name.clone(),
             driver: DB::NAME,
             sql: self.sql.as_str().to_owned(),
             bindings: self.bindings.clone(),
             read,
+            joined_transaction: false,
             elapsed: crate::time::ExactDuration::default(),
             location: self.location,
-        }
+        };
+        self.source.resolve(&info.sql).map_err(|error| info.locate(error))?;
+        info.joined_transaction = self.source.joined();
+        entry.before_query(&info)?;
+        let arguments = std::mem::replace(&mut self.arguments, Ok(DB::Arguments::default()))
+            .map_err(|error| info.error(sqlx::Error::Encode(error)))?;
+
+        Ok((info, entry, arguments))
     }
 
     fn span(&self) -> tracing::Span {
@@ -251,10 +265,12 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 }
 
-enum Modification<T> {
-    None,
-    Before,
-    After(fn(&T) -> bool),
+/// How a query uses its connection: reading, or writing and marking records modified before it
+/// runs, or after it succeeds when the result shows a change.
+enum Access<T> {
+    Read,
+    Write,
+    WriteIf(fn(&T) -> bool),
 }
 
 /// One native completion group, including empty groups and affected-only completions.
@@ -290,10 +306,8 @@ where
     /// # Errors
     /// Fails on connection, binding, or SQL execution errors.
     pub async fn select(self) -> Result<Vec<DB::Row>> {
-        self.run(true, Modification::None, |connection, query| {
-            Box::pin(query.fetch_all(connection))
-        })
-        .await
+        self.run(Access::Read, |connection, query| Box::pin(query.fetch_all(connection)))
+            .await
     }
 
     /// Fetch an optional row using the same routing as `select`.
@@ -301,7 +315,7 @@ where
     /// # Errors
     /// Fails on connection, binding, or SQL execution errors.
     pub async fn select_one(self) -> Result<Option<DB::Row>> {
-        self.run(true, Modification::None, |connection, query| {
+        self.run(Access::Read, |connection, query| {
             Box::pin(query.fetch_optional(connection))
         })
         .await
@@ -327,7 +341,7 @@ where
             .await?
             .map(|row| {
                 if row.columns().len() != 1 {
-                    return Err(crate::Error::msg(
+                    return Err(crate::abort_with(
                         500,
                         "a scalar database query must return exactly one column",
                     ));
@@ -344,7 +358,7 @@ where
     /// # Errors
     /// Fails on acquisition, binding or query execution errors.
     pub async fn select_result_sets(self) -> Result<Vec<ResultSet<DB>>> {
-        self.run(true, Modification::None, |connection, query| {
+        self.run(Access::Read, |connection, query| {
             Box::pin(collect_sets(connection.fetch_many(query)))
         })
         .await
@@ -357,12 +371,12 @@ where
     /// Fails on bindings, acquisition or execution errors.
     pub async fn unprepared_result_sets(self) -> Result<Vec<ResultSet<DB>>> {
         if !self.bindings.is_empty() {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 "unprepared database statements don't accept bindings",
             ));
         }
-        self.run(true, Modification::None, |connection, query| {
+        self.run(Access::Read, |connection, query| {
             Box::pin(collect_sets(sqlx::raw_sql(query.sql()).fetch_many(connection)))
         })
         .await
@@ -374,10 +388,8 @@ where
     /// # Errors
     /// Fails on connection, binding, or SQL execution errors.
     pub async fn statement(self) -> Result<DB::QueryResult> {
-        self.run(false, Modification::Before, |connection, query| {
-            Box::pin(query.execute(connection))
-        })
-        .await
+        self.run(Access::Write, |connection, query| Box::pin(query.execute(connection)))
+            .await
     }
 
     /// Execute unprepared SQL on the writer, including multiple statements where the backend permits them.
@@ -387,12 +399,12 @@ where
     /// Fails on bindings, connection, or SQL execution errors.
     pub async fn unprepared(self) -> Result<DB::QueryResult> {
         if !self.bindings.is_empty() {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 "unprepared database statements don't accept bindings",
             ));
         }
-        self.run(false, Modification::After(|_| true), |connection, query| {
+        self.run(Access::WriteIf(|_| true), |connection, query| {
             Box::pin(sqlx::raw_sql(query.sql()).execute(connection))
         })
         .await
@@ -468,12 +480,12 @@ where
     }
 
     async fn returning(self, insert: bool, limit: usize) -> Result<Vec<DB::Row>> {
-        let modification = if insert {
-            Modification::Before
+        let access = if insert {
+            Access::Write
         } else {
-            Modification::After(|(_, modified)| *modified)
+            Access::WriteIf(|(_, modified)| *modified)
         };
-        self.run(false, modification, move |connection, query| {
+        self.run(access, move |connection, query| {
             Box::pin(async move {
                 let mut stream = connection.fetch_many(query);
                 let mut rows = Vec::new();
@@ -524,7 +536,7 @@ where
             .await?
             .map(|row| {
                 if row.columns().len() != 1 {
-                    return Err(crate::Error::msg(
+                    return Err(crate::abort_with(
                         500,
                         "an insert returning ID must return exactly one column",
                     ));
@@ -553,7 +565,7 @@ where
     /// # Errors
     /// Fails on connection, binding, or SQL execution errors.
     pub async fn update(self) -> Result<u64> {
-        self.run(false, Modification::After(|count| *count > 0), |connection, query| {
+        self.run(Access::WriteIf(|count| *count > 0), |connection, query| {
             Box::pin(async move { query.execute(connection).await.map(|result| DB::rows_affected(&result)) })
         })
         .await
@@ -569,86 +581,81 @@ where
 
     async fn run<T: Send>(
         self,
-        read: bool,
-        modification: Modification<T>,
+        access: Access<T>,
         execute: impl for<'s> Fn(
             &'s mut DB::Connection,
             sqlx::query::Query<'static, DB, DB::Arguments>,
         ) -> BoxFuture<'s, sqlx::Result<T>>
-        + Send,
+        + Send
+        + Sync,
     ) -> Result<T> {
         let span = self.span();
         // A type-erased future keeps SQLx's deep connection types out of every caller's future type...
         // Otherwise rustc's layout and `Send` checks walk them and can overflow their depth limit...
-        let query: BoxFuture<'_, Result<T>> = Box::pin(self.run_query(read, modification, execute).instrument(span));
+        let query: BoxFuture<'_, Result<T>> = Box::pin(self.run_query(access, execute).instrument(span));
         query.await
     }
 
     async fn run_query<T: Send>(
-        self,
-        read: bool,
-        modification: Modification<T>,
+        mut self,
+        access: Access<T>,
         execute: impl for<'s> Fn(
             &'s mut DB::Connection,
             sqlx::query::Query<'static, DB, DB::Arguments>,
         ) -> BoxFuture<'s, sqlx::Result<T>>
-        + Send,
+        + Send
+        + Sync,
     ) -> Result<T> {
-        let entry = self.source.entry();
-        let mut info = self.info(read);
-        entry.before_query(&info)?;
-
-        let mut query = self.query;
-        let arguments = query
-            .take_arguments()
-            .map_err(|error| info.error(sqlx::Error::Encode(error)))?
-            .unwrap_or_default();
-        let sql = query.sql();
-        let reconnect = match &self.source {
-            Source::Connection(connection) if self.replay => Some(connection.clone()),
-            _ => None,
+        let read = matches!(access, Access::Read);
+        let (mut info, entry, arguments) = self.start(read)?;
+        let sql = self.sql;
+        let pooled = match &self.source {
+            Source::Connection(connection) => Some(connection.clone()),
+            Source::Transaction { .. } => None,
         };
-        let retry_arguments = reconnect.as_ref().map(|_| DB::clone_arguments(&arguments));
+        let retry_arguments = self.replay.then(|| arguments.clone());
 
         let (mut session, state) = self
             .source
-            .acquire(&info.sql, read, self.force_write)
+            .acquire(read, self.force_write)
             .await
             .map_err(|error| info.locate(error))?;
-        if matches!(modification, Modification::Before)
+        if matches!(access, Access::Write)
             && let Some(state) = &state
         {
             state.mark_modified(true);
         }
 
         let started = Instant::now();
-        let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
+        let result = session
+            .run(&info, sqlx::query_with(sql.clone(), arguments), &execute)
+            .await;
         info.elapsed = started.elapsed().into();
-        let result = session.finish(result, &info);
         drop(session);
 
         let result = match result {
-            Err(error) if reconnect.is_some() && super::is_lost_connection(&error) => {
-                let connection = reconnect.expect("only replayable connection queries enter this branch");
+            // Fresh connections let the next query reach the new primary after a failover, even without a replay...
+            Err(error) if pooled.is_some() && super::is_lost_connection(&error) => {
+                let connection = pooled.expect("only pooled queries enter this branch");
                 connection.disconnect();
+                let Some(retry_arguments) = retry_arguments else {
+                    return Err(error);
+                };
                 let (mut session, _) = Source::Connection(connection)
-                    .acquire(&info.sql, read, self.force_write)
+                    .acquire(read, self.force_write)
                     .await
                     .map_err(|error| info.locate(error))?;
                 let started = Instant::now();
-                let result = execute(
-                    &mut session,
-                    sqlx::query_with(sql, retry_arguments.expect("replay arguments were saved")),
-                )
-                .await;
+                let retry = sqlx::query_with(sql, retry_arguments);
+                let result = session.run(&info, retry, &execute).await;
                 info.elapsed += started.elapsed();
-                session.finish(result, &info)
+                result
             }
             result => result,
         };
 
         let value = result?;
-        if let Modification::After(modified) = modification
+        if let Access::WriteIf(modified) = access
             && let Some(state) = state
         {
             state.mark_modified(modified(&value));
@@ -659,9 +666,10 @@ where
     }
 
     /// Stream rows to an async callback sequentially, without collecting the complete result.
-    /// The query keeps its pool connection checked out while callbacks run, and releases it on
-    /// completion, error or cancellation. Transaction queries borrow their transaction's connection instead.
-    /// Routing and replay behavior match [`Self::cursor`].
+    /// Outside a transaction, the query keeps its pool connection checked out while callbacks run, and
+    /// releases it on completion, error or cancellation. Inside a transaction on PostgreSQL, the callback
+    /// can run other queries in the transaction. [`Self::cursor`] describes how each database reads the
+    /// rows there. Routing and replay behavior match [`Self::cursor`].
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -690,36 +698,99 @@ where
         Ok(())
     }
 
-    /// Stream rows incrementally, keeping one physical connection until exhaustion or drop.
-    /// Polling restores the creating application context and tracing span. Cursors never replay SQL.
-    /// The cursor records the query at its first row or empty completion, so consumer delays do not count.
-    /// The stream yields an error once and then ends. Transaction errors still count toward failure tracking.
+    /// Stream rows incrementally. Polling restores the creating application context and tracing span.
+    /// Cursors never replay SQL. The cursor records the query at its first rows or empty completion,
+    /// so consumer delays do not count. The stream yields an error once and then ends.
+    ///
+    /// Outside a transaction, the cursor keeps one pooled connection until exhaustion or drop. Inside a
+    /// transaction, it uses the transaction's connection:
+    ///
+    /// - PostgreSQL declares a server-side cursor and fetches 1000 rows at a time, leaving the
+    ///   connection free for other queries in the transaction between batches. The cursor reads the
+    ///   data as it was when the cursor opened, so it doesn't see later writes.
+    /// - MySQL, SQLite, and PostgreSQL statements that can't have a cursor, such as ones that write,
+    ///   hold the connection until the cursor finishes or is dropped. Other queries in the transaction
+    ///   fail meanwhile, including ones from an [`each`](Self::each) callback. Read the rows with
+    ///   [`select`](Self::select) first, or page by key, such as `WHERE id > ? ORDER BY id LIMIT 1000`.
     pub fn cursor(self) -> BoxStream<'c, Result<DB::Row>> {
         let context = crate::context::Context::current();
         let span = self.span();
         let stream = async_stream::try_stream! {
-            let entry = self.source.entry();
-            let mut info = self.info(true);
-            entry.before_query(&info)?;
+            let mut query = self;
+            let (mut info, entry, arguments) = query.start(true)?;
 
-            let mut query = self.query;
-            let arguments = query.take_arguments()
-                .map_err(|error| info.error(sqlx::Error::Encode(error)))?
-                .unwrap_or_default();
-            let query = sqlx::query_with(query.sql(), arguments);
-            let (mut session, _) = self
-                .source
-                .acquire(&info.sql, true, self.force_write)
-                .await
-                .map_err(|error| info.locate(error))?;
+            let execution = match query.source {
+                Source::Transaction { pinned, .. } => {
+                    let mut locked = pinned.lock().await.map_err(|error| info.locate(error))?;
+                    let declared = if matches!(DB::DRIVER, Driver::Postgres) {
+                        declare(&mut locked, &info.sql, arguments.clone(), &info).await?
+                    } else {
+                        None
+                    };
+                    match declared {
+                        Some(name) => CursorExecution::Declared(Declared { name, pinned, open: true }),
+                        None => CursorExecution::Streaming(Session::Transaction(locked)),
+                    }
+                }
+                source => CursorExecution::Streaming(
+                    source.acquire(true, query.force_write).await.map_err(|error| info.locate(error))?.0
+                ),
+            };
 
             let started = Instant::now();
+            let mut session = match execution {
+                CursorExecution::Streaming(session) => session,
+                CursorExecution::Declared(mut cursor) => {
+                    let fetch = format!("FETCH {CURSOR_BATCH} FROM {}", cursor.name);
+                    let mut observed = false;
+                    loop {
+                        let rows = cursor.run(&info, |connection| {
+                            Box::pin(sqlx::query(AssertSqlSafe(fetch.clone())).persistent(false).fetch_all(connection))
+                        }).await?;
+                        if !observed {
+                            info.elapsed = started.elapsed().into();
+                            entry.record_query(&info);
+                            observed = true;
+                        }
+                        let last = rows.len() < CURSOR_BATCH;
+                        for row in rows {
+                            yield row;
+                        }
+                        if last {
+                            break;
+                        }
+                    }
+                    let close = format!("CLOSE {}", cursor.name);
+                    cursor.run(&info, |connection| {
+                        Box::pin(sqlx::query(AssertSqlSafe(close.clone())).persistent(false).execute(connection))
+                    }).await?;
+                    cursor.open = false;
+                    return;
+                }
+            };
+
+            // Other queries in the transaction fail while this cursor holds its connection, instead of
+            // waiting for it forever, such as from an `each` callback.
+            let _hold = match &session {
+                Session::Transaction(locked) => Some(locked.pinned().hold(Holder::Cursor)),
+                Session::Pooled(_) => None,
+            };
+            let (connection, mut state) = match &mut session {
+                Session::Pooled(connection) => (&mut **connection, None),
+                Session::Transaction(locked) => {
+                    let (connection, state) = locked.statement(info.location);
+                    (connection, Some(state))
+                }
+            };
             let mut observed = false;
-            let mut rows = query.fetch(&mut *session);
+            let mut rows = sqlx::query_with(query.sql, arguments).fetch(connection);
             let error = loop {
                 match rows.try_next().await {
                     Ok(row) => {
                         if !observed {
+                            if let Some(state) = state.take() {
+                                state.answered();
+                            }
                             info.elapsed = started.elapsed().into();
                             entry.record_query(&info);
                             observed = true;
@@ -733,10 +804,16 @@ where
                 }
             };
             drop(rows);
+            if let Some(state) = state {
+                state.answered();
+            }
 
             if let Some(error) = error {
                 info.elapsed = started.elapsed().into();
-                session.finish::<()>(Err(error), &info)?;
+                match &mut session {
+                    Session::Pooled(_) => Err(pooled_error::<DB>(&info, error))?,
+                    Session::Transaction(locked) => locked.finish::<()>(Err(error), &info)?,
+                }
             }
         };
 
@@ -750,6 +827,154 @@ where
                 None => futures_util::Stream::poll_next(stream.as_mut(), cx),
             }
         }))
+    }
+}
+
+/// Locate a pooled query's error. A SQLite busy error says which writer the query likely waited for,
+/// because SQLite's own message names only the lock.
+fn pooled_error<DB: Backend>(info: &QueryInfo, error: sqlx::Error) -> crate::Error {
+    let in_transaction = super::callbacks::current().is_some();
+    explain_busy::<DB>(info.error(error), Waiting::Pooled { in_transaction })
+}
+
+/// What a statement that SQLite reported busy was waiting on.
+#[derive(Clone, Copy)]
+pub(super) enum Waiting {
+    /// A statement on a pooled connection, while this task does or doesn't run a transaction's closure.
+    Pooled { in_transaction: bool },
+    /// A statement in a transaction, which waits only for other connections.
+    Transaction,
+}
+
+/// Put SQLite's busy errors in words, because SQLite's own message names only the lock.
+pub(super) fn explain_busy<DB: Backend>(error: crate::Error, waiting: Waiting) -> crate::Error {
+    if !matches!(DB::DRIVER, Driver::Sqlite) || !DB::retryable(&error) {
+        return error;
+    }
+    // SQLITE_BUSY_SNAPSHOT: SQLite fails it at once, without waiting for the busy timeout...
+    let snapshot = error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == "517");
+    let message = match waiting {
+        _ if snapshot => {
+            "another connection wrote to the SQLite database after this transaction read it, so this transaction \
+             can't write. Retry the transaction, such as with `transaction_with_attempts`"
+        }
+        Waiting::Pooled { in_transaction: true } => {
+            "the SQLite database is locked by another write. This task has a transaction open, and SQLite allows \
+             one writer, so once that transaction has written, a write on another connection to the same database \
+             waits for it until the busy timeout. Run the write in the transaction, or after it"
+        }
+        Waiting::Pooled { in_transaction: false } => {
+            "the SQLite database is locked by another connection's write, and the busy timeout passed. If this task \
+             began a transaction with `begin` and has written in it, run this query inside `tx.scope` or through \
+             `tx`, because a query beside the transaction waits for it"
+        }
+        Waiting::Transaction => {
+            "the SQLite database is locked by another connection's write, and the busy timeout passed, so this \
+             transaction couldn't write"
+        }
+    };
+    error.context(message)
+}
+
+/// Rows a PostgreSQL server-side cursor fetches at a time inside a transaction.
+const CURSOR_BATCH: usize = 1000;
+
+/// Numbers server-side cursors, whose names must be unique within a transaction.
+static CURSORS: AtomicU64 = AtomicU64::new(1);
+
+/// Declare a PostgreSQL server-side cursor for `sql` in a transaction, first closing cursors dropped
+/// since the last one. Returns `None` when PostgreSQL rejects the declaration, such as for a statement
+/// that writes, so the caller reads the statement directly. A savepoint around the declaration keeps
+/// that rejection from aborting the transaction. Declaring only plans the query, so reading it
+/// afterwards doesn't run anything twice.
+async fn declare<DB: Backend>(
+    locked: &mut Locked<DB>,
+    sql: &str,
+    arguments: DB::Arguments,
+    info: &QueryInfo,
+) -> Result<Option<String>>
+where
+    for<'s> &'s mut DB::Connection: Executor<'s, Database = DB>,
+    DB::Arguments: sqlx::IntoArguments<DB>,
+{
+    async fn statement<DB: Backend>(connection: &mut DB::Connection, sql: String) -> sqlx::Result<Option<DB::Row>>
+    where
+        for<'s> &'s mut DB::Connection: Executor<'s, Database = DB>,
+        DB::Arguments: sqlx::IntoArguments<DB>,
+    {
+        sqlx::query(AssertSqlSafe(sql))
+            .persistent(false)
+            .fetch_optional(connection)
+            .await
+    }
+
+    let unclosed = locked.pinned().take_unclosed_cursors();
+    let name = format!("omega_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
+    let declare = format!("DECLARE {name} NO SCROLL CURSOR FOR {sql}");
+    locked
+        .run(info, move |connection| {
+            Box::pin(async move {
+                for name in unclosed {
+                    let exists = format!("SELECT 1 FROM pg_cursors WHERE name = '{name}'");
+                    if statement::<DB>(connection, exists).await?.is_some() {
+                        statement::<DB>(connection, format!("CLOSE {name}")).await?;
+                    }
+                }
+                statement::<DB>(connection, "SAVEPOINT omega_cursor".to_owned()).await?;
+                let declared = sqlx::query_with(AssertSqlSafe(declare), arguments)
+                    .persistent(false)
+                    .execute(&mut *connection)
+                    .await;
+                match declared {
+                    Ok(_) => {
+                        statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                        Ok(Some(name))
+                    }
+                    Err(error) if error.as_database_error().is_some() => {
+                        statement::<DB>(connection, "ROLLBACK TO SAVEPOINT omega_cursor".to_owned()).await?;
+                        statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                        Ok(None)
+                    }
+                    Err(error) => Err(error),
+                }
+            })
+        })
+        .await
+}
+
+/// A PostgreSQL server-side cursor declared in a transaction. One dropped before it closes is closed
+/// before the next cursor opens on the connection, and the transaction's end closes it otherwise.
+struct Declared<DB: Backend> {
+    name: String,
+    pinned: Pinned<DB>,
+    open: bool,
+}
+
+impl<DB: Backend> Declared<DB> {
+    /// Run one of the cursor's own statements.
+    async fn run<T>(
+        &self,
+        info: &QueryInfo,
+        statement: impl for<'s> FnOnce(&'s mut DB::Connection) -> BoxFuture<'s, sqlx::Result<T>>,
+    ) -> Result<T> {
+        let mut locked = self
+            .pinned
+            .lock_for_cursor()
+            .await
+            .map_err(|error| info.locate(error))?;
+        locked.run(info, statement).await
+    }
+}
+
+impl<DB: Backend> Drop for Declared<DB> {
+    fn drop(&mut self) {
+        if self.open {
+            self.pinned.abandon_cursor(std::mem::take(&mut self.name));
+        }
     }
 }
 

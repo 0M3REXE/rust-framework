@@ -1,12 +1,12 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, Shared};
+use futures_util::future::BoxFuture;
 
 use super::drivers::{Factory, StoreDefinition};
 use super::store::ErasedStore;
-use crate::container::{self, Container};
+use crate::container::{self, Container, Lazy};
 use crate::context::Context;
 use crate::error::Result;
 
@@ -15,10 +15,8 @@ pub(super) struct LazyStore {
     factory: Factory,
     services: Container,
     work: Arc<str>,
-    creation: Mutex<Option<Creation>>,
+    store: Lazy<Arc<dyn ErasedStore>>,
 }
-
-type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedStore>>>>;
 
 impl LazyStore {
     pub(super) fn new(definition: StoreDefinition, factory: Factory, services: Container) -> Self {
@@ -27,33 +25,20 @@ impl LazyStore {
             definition,
             factory,
             services,
-            creation: Mutex::new(None),
+            store: Lazy::default(),
         }
     }
 
     async fn store(&self) -> Result<Arc<dyn ErasedStore>> {
-        if let Some(Ok(store)) = self.creation().as_ref().and_then(Shared::peek) {
-            return Ok(Arc::clone(store));
+        if let Some(store) = self.store.get() {
+            return Ok(store);
         }
 
         let _waiting = container::wait_for_work(&Context::expect("laravel::cache"), &self.work)?;
-        let (creation, failed) = {
-            let mut creation = self.creation();
-            match &*creation {
-                Some(attempt) if !matches!(attempt.peek(), Some(Err(_))) => (attempt.clone(), None),
-                _ => {
-                    let attempt = self.create();
-                    (attempt.clone(), creation.replace(attempt))
-                }
-            }
-        };
-        // Drop a failed attempt after the lock, since its error can wrap an application error...
-        drop(failed);
-
-        creation.await
+        self.store.get_or_try_init(|| self.create()).await
     }
 
-    fn create(&self) -> Creation {
+    fn create(&self) -> impl Future<Output = Result<Arc<dyn ErasedStore>>> + Send + 'static {
         let (factory, definition) = (Arc::clone(&self.factory), self.definition.clone());
         let name = definition.name().to_owned();
         let create = self
@@ -65,12 +50,6 @@ impl LazyStore {
                 .await
                 .map_err(|error| error.context(format!("failed to create cache store `{name}`")))
         }
-        .boxed()
-        .shared()
-    }
-
-    fn creation(&self) -> MutexGuard<'_, Option<Creation>> {
-        self.creation.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -101,6 +80,16 @@ impl ErasedStore for LazyStore {
 
     fn increment_or_add<'a>(&'a self, key: &'a str, by: i64, ttl: Duration) -> BoxFuture<'a, Result<i64>> {
         Box::pin(async move { self.store().await?.increment_or_add(key, by, ttl).await })
+    }
+
+    fn compare_and_swap<'a>(
+        &'a self,
+        key: &'a str,
+        current: Option<&'a str>,
+        new: String,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { self.store().await?.compare_and_swap(key, current, new, ttl).await })
     }
 
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {

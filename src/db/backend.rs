@@ -7,13 +7,13 @@ use crate::config::database::Source;
 use crate::{Error, Result};
 
 /// The supported `SQLx` backends. Database features enable the driver implementations.
-pub trait Backend: Database<Connection: Sync> + Sync + private::Sealed {
+pub trait Backend:
+    Database<Connection: Sync, Arguments: Clone> + sqlx::database::HasStatementCache + Sync + private::Sealed
+{
     #[doc(hidden)]
     const DRIVER: Driver;
     #[doc(hidden)]
     const INSERT_ID_FROM_RESULT: bool = false;
-    #[doc(hidden)]
-    fn clone_arguments(arguments: &Self::Arguments) -> Self::Arguments;
     #[doc(hidden)]
     fn initialize<'c>(
         connection: &'c mut Self::Connection,
@@ -60,22 +60,17 @@ fn has_scheme(url: &str, schemes: &[&str]) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| schemes.contains(&scheme))
 }
 
-#[cfg(feature = "database")]
 fn connect_options<DB: Backend>(source: &Source) -> Result<<DB::Connection as sqlx::Connection>::Options> {
     match source {
         Source::Url(url) => Ok(url.parse()?),
         native => DB::native(native)
             .cloned()
-            .ok_or_else(|| Error::msg(500, format!("database options don't use {}", DB::NAME))),
+            .ok_or_else(|| crate::abort_with(500, format!("database options don't use {}", DB::NAME))),
     }
 }
 
 macro_rules! connection_methods {
     () => {
-        fn clone_arguments(arguments: &Self::Arguments) -> Self::Arguments {
-            arguments.clone()
-        }
-
         fn initialize<'c>(
             connection: &'c mut Self::Connection,
             statements: &'c [sqlx::SqlStr],
@@ -165,14 +160,14 @@ impl Backend for sqlx::MySql {
             .downcast_ref::<sqlx::Error>()
             .and_then(sqlx::Error::as_database_error)
             .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
-            .is_some_and(|error| matches!(error.number(), 1205 | 1213))
+            .is_some_and(|error| matches!(error.number(), 1020 | 1205 | 1213))
     }
     fn invalidates_transaction(error: &Error) -> bool {
         error
             .downcast_ref::<sqlx::Error>()
             .and_then(sqlx::Error::as_database_error)
             .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
-            .is_some_and(|error| error.number() == 1213)
+            .is_some_and(|error| matches!(error.number(), 1020 | 1213))
     }
 }
 
@@ -192,7 +187,7 @@ impl Backend for sqlx::Sqlite {
     }
     fn options(source: &Source, base_path: &Path, host: Option<&str>) -> Result<sqlx::sqlite::SqliteConnectOptions> {
         if host.is_some() {
-            return Err(Error::msg(500, "SQLite doesn't support database host overrides"));
+            return Err(crate::abort_with(500, "SQLite doesn't support database host overrides"));
         }
         let options = connect_options::<Self>(source)?;
         let path = options.get_filename();

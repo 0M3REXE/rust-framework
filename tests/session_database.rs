@@ -147,7 +147,7 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                     |passwords: Passwords<User>, request: Request| async move {
                         let mut token = None;
                         passwords
-                            .send_reset_link("taylor@example.com", async |_, sent| {
+                            .send_reset_link_with("taylor@example.com", async |_, sent| {
                                 token = Some(sent);
                                 Ok(())
                             })
@@ -465,16 +465,9 @@ async fn invalid_table_names_stop_startup_and_missing_tables_fail_requests() -> 
 async fn postgres_keeps_sessions_in_the_table() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
     let app = application(ConnectionConfig::new(url), NEVER).await?;
+    session_contract(&app).await?;
 
-    session_contract(&app).await
-}
-
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn postgres_stores_guests_in_a_uuid_user_id_column() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
-    let app = application(ConnectionConfig::new(url), NEVER).await?;
+    // A guest's user_id is a literal NULL, so it fits a UUID column too...
     sessions(&app)
         .await?
         .query(db::sqlx::AssertSqlSafe(format!(

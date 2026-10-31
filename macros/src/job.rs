@@ -1,19 +1,32 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, ReturnType, Token, Type};
+use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, Token, Type};
 
-use crate::syntax::{self, is_dependency, is_reference_to};
+use crate::queue::{self, Provided};
+use crate::syntax;
 
 #[derive(Default)]
 pub(crate) struct Options {
-    pub(crate) name: Option<syn::LitStr>,
-    pub(crate) setters: Vec<TokenStream>,
+    name: Option<syn::LitStr>,
+    setters: Vec<TokenStream>,
     pub(crate) debounce_for: bool,
-    pub(crate) max_wait: Option<proc_macro2::Span>,
 }
+
+/// The options a job and a queued listener share.
+pub(crate) const NAMES: [&str; 9] = [
+    "name",
+    "queue",
+    "tries",
+    "max_errors",
+    "backoff",
+    "timeout",
+    "retry_for",
+    "debounce_for",
+    "max_wait",
+];
 
 const OPTIONS: &str =
     "`name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
@@ -22,6 +35,7 @@ impl Parse for Options {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let mut options = Self::default();
         let mut seen = Vec::new();
+        let mut max_wait = None;
         for option in Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
             let Meta::NameValue(option) = option else {
                 return Err(syn::Error::new_spanned(
@@ -35,9 +49,9 @@ impl Parse for Options {
             }
             let value = &option.value;
             match key.as_str() {
-                "name" => options.name = Some(string(value, "name")?),
+                "name" => options.name = Some(syntax::string(value, "name")?),
                 "queue" => {
-                    let queue = string(value, "queue")?;
+                    let queue = syntax::string(value, "queue")?;
                     options.setters.push(quote!(.queue(#queue)));
                 }
                 "tries" => {
@@ -66,7 +80,7 @@ impl Parse for Options {
                         .push(quote_spanned!(value.span()=> .debounce_for(#value)));
                 }
                 "max_wait" => {
-                    options.max_wait = Some(option.path.span());
+                    max_wait = Some(option.path.span());
                     options.setters.push(quote_spanned!(value.span()=> .max_wait(#value)));
                 }
                 _ => {
@@ -78,8 +92,36 @@ impl Parse for Options {
             }
             seen.push(key);
         }
+        if let Some(max_wait) = max_wait.filter(|_| !options.debounce_for) {
+            return Err(syn::Error::new(
+                max_wait,
+                "`max_wait` limits how long a debounced dispatch waits: add `debounce_for`",
+            ));
+        }
 
         Ok(options)
+    }
+}
+
+impl Options {
+    /// The `NAME` and `options` items of a job, or of a queued listener's job.
+    pub(crate) fn items(&self, ident: &syn::Ident) -> TokenStream {
+        let name = self.name.as_ref().map_or_else(
+            || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
+            |name| quote!(#name),
+        );
+        let setters = &self.setters;
+
+        quote! {
+            const NAME: &'static str = #name;
+
+            fn options() -> ::laravel::queue::JobOptions {
+                #[allow(unused_imports)]
+                use ::laravel::time::ToSpan as _;
+
+                ::laravel::queue::JobOptions::new() #(#setters)*
+            }
+        }
     }
 }
 
@@ -98,49 +140,31 @@ fn count<'a>(value: &'a Expr, example: &str) -> syn::Result<&'a syn::LitInt> {
     }
 }
 
-pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<syn::LitStr> {
-    match value {
-        Expr::Lit(ExprLit {
-            lit: Lit::Str(value), ..
-        }) if !value.value().is_empty() => Ok(syn::LitStr::new(&value.value(), value.span())),
-        _ => Err(syn::Error::new_spanned(
-            value,
-            format!("`{option}` is a string, such as `{option} = \"podcasts\"`"),
-        )),
-    }
-}
-
-enum Parameter<'a> {
-    Attempt,
-    Error,
-    Dependency(&'a Type),
-}
-
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "`job` requires an inherent impl without generic parameters",
-        ));
-    }
+    let ident = syntax::inherent_impl(&implementation, "job")?;
     let ty = &implementation.self_ty;
-    let Type::Path(path) = &**ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`job` goes on the impl of a named struct or enum",
-        ));
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
-    let handler = method(&implementation, "handle")?
+    let owner = quote!(<Self as ::laravel::queue::Job>::NAME);
+    let handler = syntax::consuming_method(&implementation, "handle")?
         .ok_or_else(|| syn::Error::new_spanned(&implementation.self_ty, "a job requires an async `handle` method"))?;
-    let handle = call(ty, handler, false)?;
-    let failed = method(&implementation, "failed")?
+    let handle = queue::call(
+        quote!(<#ty>::handle),
+        quote!(self),
+        &handler.sig,
+        &[Provided::Attempt],
+        owner.clone(),
+        "`handle` takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`: a job's data belongs in its fields",
+    )?;
+    let failed = syntax::consuming_method(&implementation, "failed")?
         .map(|failed| {
-            let call = call(ty, failed, true)?;
+            let call = queue::call(
+                quote!(<#ty>::failed),
+                quote!(self),
+                &failed.sig,
+                &[Provided::Attempt, Provided::Error],
+                owner,
+                "`failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+            )?;
             Ok::<_, syn::Error>(quote! {
                 async fn failed(
                     self,
@@ -155,30 +179,13 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     let middleware = middleware(ty, &implementation)?;
     let debounce_id = debounce_id(ty, &implementation, &options)?;
 
-    let name = options.name.map_or_else(
-        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
-        |name| quote!(#name),
-    );
-    let setters = &options.setters;
-    let conditions: Vec<_> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .collect();
+    let items = options.items(ident);
 
     Ok(quote! {
         #implementation
 
-        #(#conditions)*
         impl ::laravel::queue::Job for #ty {
-            const NAME: &'static str = #name;
-
-            fn options() -> ::laravel::queue::JobOptions {
-                #[allow(unused_imports)]
-                use ::laravel::time::ToSpan as _;
-
-                ::laravel::queue::JobOptions::new() #(#setters)*
-            }
+            #items
 
             #middleware
 
@@ -191,7 +198,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             #failed
         }
 
-        #(#conditions)*
         impl #ty {
             /// Dispatch this job to its queue: await the returned dispatch to push it.
             /// See [`laravel::queue::dispatch`](::laravel::queue::dispatch).
@@ -208,78 +214,9 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             }
         }
 
-        #(#conditions)*
-        ::laravel::queue::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::queue::__Registration::new::<#ty>()
         }
-    })
-}
-
-fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream> {
-    let name = &method.sig.ident;
-    let mut attempt = false;
-    let mut error = false;
-    let mut resolve = Vec::new();
-    let mut arguments = Vec::new();
-    for (index, argument) in method.sig.inputs.iter().skip(1).enumerate() {
-        let FnArg::Typed(argument) = argument else {
-            unreachable!("only the first argument can be a receiver")
-        };
-        let parameter = if is_reference_to(&argument.ty, "Attempt") {
-            Parameter::Attempt
-        } else if failed && is_reference_to(&argument.ty, "Error") {
-            Parameter::Error
-        } else if is_dependency(&argument.ty) {
-            Parameter::Dependency(&argument.ty)
-        } else {
-            let expected = if failed {
-                "`failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config sections and an `&Attempt`"
-            } else {
-                "`handle` takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`: a job's data belongs in its fields"
-            };
-            return Err(syn::Error::new_spanned(&argument.ty, expected));
-        };
-
-        match parameter {
-            Parameter::Attempt => {
-                if std::mem::replace(&mut attempt, true) {
-                    return Err(syn::Error::new_spanned(
-                        argument,
-                        format!("`{name}` takes at most one `&Attempt`"),
-                    ));
-                }
-                arguments.push(quote!(__laravel_attempt));
-            }
-            Parameter::Error => {
-                if std::mem::replace(&mut error, true) {
-                    return Err(syn::Error::new_spanned(
-                        argument,
-                        "`failed` takes at most one `&laravel::Error`",
-                    ));
-                }
-                arguments.push(quote!(__laravel_error));
-            }
-            Parameter::Dependency(dependency) => {
-                let binding = format_ident!("__laravel_dependency_{index}");
-                resolve.push(quote_spanned! {dependency.span()=>
-                    let #binding: #dependency =
-                        <#dependency as ::laravel::queue::__Dependency>::resolve(<Self as ::laravel::queue::Job>::NAME).await?;
-                });
-                arguments.push(quote!(#binding));
-            }
-        }
-    }
-
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
-    let result = quote_spanned! {output=> ::laravel::queue::JobResult::into_result(__laravel_output)};
-
-    Ok(quote! {
-        #(#resolve)*
-        let __laravel_output = <#ty>::#name(self, #(#arguments),*).await;
-        #result
     })
 }
 
@@ -287,10 +224,7 @@ fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenS
     let Some(method) = borrowing_method(implementation, "middleware")? else {
         return Ok(None);
     };
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
+    let output = syntax::output_span(&method.sig);
     let group = quote_spanned! {output=> ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)};
 
     Ok(Some(quote! {
@@ -303,27 +237,16 @@ fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenS
 
 fn debounce_id(ty: &Type, implementation: &ItemImpl, options: &Options) -> syn::Result<Option<TokenStream>> {
     let method = borrowing_method(implementation, "debounce_id")?;
-    if !options.debounce_for {
-        if let Some(max_wait) = options.max_wait {
-            return Err(syn::Error::new(
-                max_wait,
-                "`max_wait` limits how long a debounced job waits: add `debounce_for`",
-            ));
-        }
-        if let Some(method) = method {
-            return Err(syn::Error::new_spanned(
-                &method.sig.ident,
-                "`debounce_id` tells a debounced job's dispatches apart: add `debounce_for` to `#[job(..)]`",
-            ));
-        }
+    if let Some(method) = method.filter(|_| !options.debounce_for) {
+        return Err(syn::Error::new_spanned(
+            &method.sig.ident,
+            "`debounce_id` tells a debounced job's dispatches apart: add `debounce_for` to `#[job(..)]`",
+        ));
     }
     let Some(method) = method else {
         return Ok(None);
     };
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
+    let output = syntax::output_span(&method.sig);
     let id = quote_spanned! {output=> ::std::string::ToString::to_string(&__laravel_id)};
 
     Ok(Some(quote! {
@@ -351,30 +274,6 @@ fn borrowing_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result
         return Err(syn::Error::new_spanned(
             signature,
             format!("`{name}` must be a safe, non-async method without generic parameters, taking only `&self`"),
-        ));
-    }
-
-    Ok(Some(method))
-}
-
-pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
-    let Some(method) = implementation.items.iter().find_map(|item| match item {
-        ImplItem::Fn(method) if method.sig.ident == name => Some(method),
-        _ => None,
-    }) else {
-        return Ok(None);
-    };
-
-    let signature = &method.sig;
-    syntax::require_async(
-        signature,
-        format!("`{name}` must be a safe async method without generic parameters"),
-    )?;
-    if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
-    {
-        return Err(syn::Error::new_spanned(
-            &signature.inputs,
-            format!("`{name}` must consume `self`"),
         ));
     }
 

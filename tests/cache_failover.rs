@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::{self, LockStore, MemoryStore, Store};
+use laravel::cache::{self, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
-use laravel::foundation::{ApplicationBuilder, StartupError};
+use laravel::foundation::StartupError;
 
 use crate::logging::Lines;
 
@@ -31,7 +31,7 @@ impl FlakyStore {
     fn check(&self) -> laravel::Result<()> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.down.load(Ordering::SeqCst) {
-            return Err(laravel::Error::msg(503, "The flaky store is down"));
+            return Err(laravel::abort_with(503, "The flaky store is down"));
         }
         Ok(())
     }
@@ -62,12 +62,6 @@ impl Store for FlakyStore {
         self.check()?;
         self.values.flush().await
     }
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for FlakyStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> {
         self.check()?;
         self.values.acquire_lock(name, owner, ttl).await
@@ -91,12 +85,6 @@ impl LockStore for FlakyStore {
 }
 
 fn app() -> (Application, FlakyStore, FlakyStore) {
-    let (app, primary, backup) = configure();
-
-    (app.create(), primary, backup)
-}
-
-fn configure() -> (ApplicationBuilder, FlakyStore, FlakyStore) {
     let (primary, backup) = (FlakyStore::default(), FlakyStore::default());
     let app = Application::configure()
         .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
@@ -120,7 +108,8 @@ fn configure() -> (ApplicationBuilder, FlakyStore, FlakyStore) {
                         async move { Ok(backup) }
                     });
             }
-        });
+        })
+        .create();
 
     (app, primary, backup)
 }

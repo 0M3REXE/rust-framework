@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Working with dates is part of nearly every application, whether you're showing when a post was published or checking whether an invitation has expired. Laravel Omega uses [Jiff](https://docs.rs/jiff), re-exported as `laravel::time`, so you don't need a separate dependency. Jiff understands timezones and daylight saving time, and its arithmetic follows the calendar. For example, a month after January 31 is the end of February.
+Whether you're showing when a post was published or checking whether an invitation has expired, Laravel Omega has a date library ready for you. It's [Jiff](https://docs.rs/jiff), re-exported as `laravel::time`, so you don't need a separate dependency. Jiff handles timezones and daylight saving time, and its arithmetic follows the calendar.
 
 You'll mostly use three of its types:
 
@@ -26,12 +26,12 @@ You'll mostly use three of its types:
 | `Timestamp` | A moment without a timezone, for storing and comparing, like a Unix timestamp. |
 | `civil::Date` | A date on the calendar, without a time, such as a birthday. |
 
-The `Dates` trait adds everyday helpers to all three: checks such as `is_past`, arithmetic with `plus` and `minus`, differences, and formatting. It's in `laravel::time`, and the [prelude](README.md#the-prelude) imports it.
+The `Dates` trait in `laravel::time` adds helpers to all three, such as `is_past`, `plus`, `minus`, differences, and formatting. The [prelude](README.md#the-prelude) imports it.
 
 <a name="the-current-time"></a>
 ## The current time
 
-`laravel::now()` returns the current time as a `Zoned` in UTC. The framework's clock, time travel in tests, and scheduled tasks always use UTC, and there's no application timezone setting:
+`laravel::now()` returns the current time as a `Zoned` in UTC. The framework's clock, time travel in tests, and scheduled tasks always use UTC:
 
 ```rust
 let now = laravel::now();
@@ -41,7 +41,7 @@ now.date();          // 2026-10-05
 now.weekday();       // Monday
 ```
 
-Always read the time with `laravel::now()`, not Jiff's `Zoned::now()` or the standard library's `SystemTime::now()`, so your [tests](#testing) can move the clock. Laravel Omega's own signed URLs and sessions do the same.
+Always read the time with `laravel::now()`, not Jiff's `Zoned::now()` or the standard library's `SystemTime::now()`, so your [tests](#testing) can move the clock.
 
 <a name="formatting-dates"></a>
 ## Formatting dates
@@ -64,7 +64,7 @@ Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fm
 <a name="date-arithmetic"></a>
 ## Date arithmetic
 
-Add and subtract time with `plus` and `minus`. Dates are immutable, so each method returns a new date. With `ToSpan` in scope, which the prelude also imports, you can build spans from integers in any unit:
+Add and subtract time with `plus` and `minus`, which return a new date. With `ToSpan` in scope, which the prelude also imports, you can build spans from integers in any unit:
 
 ```rust
 use laravel::time::{Dates, ToSpan};
@@ -78,9 +78,7 @@ now.plus(1.month());                    // January 31 → February 28
 invitation.created_at.plus(7.days());   // a Timestamp, counted in UTC
 ```
 
-Calendar units follow the date's timezone, so adding a day across a daylight saving change still gives the same time of day, even when that day is 23 or 25 hours long. A `Timestamp` counts calendar units in UTC.
-
-`plus` and `minus` panic when the result is outside the years -9999 to 9999. For dates from user input, use Jiff's `checked_add` and `checked_sub`, which return an error instead.
+Calendar units follow the date's timezone, so adding a day across a daylight saving change still gives the same time of day. A `Timestamp` counts calendar units in UTC. `plus` and `minus` panic when the result is outside the years -9999 to 9999. For dates from user input, use Jiff's `checked_add` and `checked_sub`, which return an error instead.
 
 To move to the start or end of a period, use these methods:
 
@@ -110,6 +108,8 @@ config.session.lifetime = 2.hours().into();
 ```
 
 An `ExactDuration` adds and subtracts with another one or a `Duration`, so `total += query.elapsed` works, and it serializes the same way a `Duration` does. Pass it to a library that takes a `Duration`, such as Tokio's `sleep`, with `*` or `into`.
+
+A job's delay and a temporary URL's expiration also take the time to wait or last until, such as `laravel::now().end_of_day()?` or a `Timestamp`. Their parameters take a `Moment`, which is either a span from now or a time.
 
 To set a config field, or to compare an `Option`, convert the span with `into`. An `Option` only compares with an `Option` of the same type, so write `options.timeout == Some(2.minutes().into())`.
 
@@ -150,7 +150,7 @@ birthday.for_humans();                  // today, for a civil::Date
 <a name="timezones"></a>
 ## Timezones
 
-Laravel Omega works in UTC rather than an application-wide timezone, and doesn't read `APP_TIMEZONE`. When you show local times or interpret a user's calendar input, convert between timezones explicitly. Jiff bundles the IANA time zone database, so names such as `America/Chicago`, with their daylight saving rules, work even on a system without one:
+Laravel Omega has no application-wide timezone setting and doesn't read `APP_TIMEZONE`. When you show local times or interpret a user's calendar input, convert between timezones explicitly. Jiff bundles the IANA time zone database, so names such as `America/Chicago` work even on a system without one:
 
 ```rust
 let tokyo = laravel::now().in_tz("Asia/Tokyo")?;
@@ -180,9 +180,7 @@ For other formats, use [`date_format`](validation.md#date-formats) on a `String`
 <a name="storing-and-serializing-dates"></a>
 ## Storing and serializing dates
 
-Store moments, such as a post's `created_at`, as `Timestamp`s, and convert them to `Zoned` values when you show them. A timestamp is the same moment wherever your code reads it, and the right timezone depends on who's looking.
-
-Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, and a `Zoned` serializes as RFC 9557 with its timezone's name. Either one round-trips through JSON, files, or database columns:
+Store moments, such as a post's `created_at`, as `Timestamp`s, and convert them to `Zoned` values when you show them. Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, and a `Zoned` serializes as RFC 9557 with its timezone's name. Either one round-trips through JSON, files, or database columns:
 
 ```rust
 #[derive(Serialize, Deserialize)]
@@ -210,7 +208,7 @@ See [Available filters](templates.md#available-filters) in the templates docs fo
 <a name="testing"></a>
 ## Testing
 
-Rather than waiting in tests, move the application's clock with `travel`, which takes a span, or `travel_to`, which takes a date:
+Instead of waiting in tests, move the application's clock with `travel`, which takes a span, or `travel_to`, which takes a date:
 
 ```rust
 use laravel::time::{ToSpan, civil};

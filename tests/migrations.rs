@@ -102,7 +102,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     app.command("make:migration create_posts_table")
         .await
         .assert_successful()
-        .assert_error_output_contains(&format!("Migration created `{path}`."));
+        .assert_error_output_contains(&format!("Migration created at `{path}`."));
     assert_eq!(std::fs::read_to_string(root.join(path))?, migration);
 
     root.write(path, "// edited");
@@ -126,7 +126,7 @@ async fn migrate_runs_pending_migrations_in_name_order_as_one_batch() -> laravel
     let migrate = app.command("migrate").await;
     migrate.assert_successful();
     migrate.assert_error_output_contains(&format!("Migrating `{USERS}`..."));
-    migrate.assert_error_output_contains("Ran 2 migrations.");
+    migrate.assert_error_output_contains("2 migrations ran.");
     assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (INDEX, 1)]));
     assert_eq!(
         schema(&app, "primary").await?,
@@ -136,13 +136,13 @@ async fn migrate_runs_pending_migrations_in_name_order_as_one_batch() -> laravel
     app.command("migrate")
         .await
         .assert_successful()
-        .assert_error_output_contains("Nothing to migrate.");
+        .assert_error_output_contains("No pending migrations found.");
     assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (INDEX, 1)]));
 
     let status = app.command("migrate:status").await;
     status.assert_successful();
-    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1"));
-    assert_eq!(status_line(status.output(), INDEX), format!("{INDEX} 1"));
+    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1 Ran"));
+    assert_eq!(status_line(status.output(), INDEX), format!("{INDEX} 1 Ran"));
     Ok(())
 }
 
@@ -202,7 +202,7 @@ async fn fresh_drops_every_table_despite_foreign_keys_then_runs_every_migration(
     let fresh = app.command("migrate:fresh").await;
     fresh.assert_successful();
     fresh.assert_error_output_contains("Dropping all tables...");
-    fresh.assert_error_output_contains("Ran 3 migrations.");
+    fresh.assert_error_output_contains("3 migrations ran.");
     assert_eq!(
         recorded(&app, "primary").await?,
         ran(&[(USERS, 1), (AUDITS, 1), (INDEX, 1)])
@@ -236,14 +236,14 @@ async fn status_flags_unregistered_and_out_of_order_migrations_and_migrate_runs_
 
     let status = app.command("migrate:status").await;
     status.assert_successful();
-    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1"));
+    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1 Ran"));
     assert_eq!(
         status_line(status.output(), INDEX),
         format!("{INDEX} Pending, out of order")
     );
     assert_eq!(
         status_line(status.output(), removed),
-        format!("{removed} 1, not registered")
+        format!("{removed} 1 Ran, not registered")
     );
 
     app.command("migrate").await.assert_successful();
@@ -329,7 +329,10 @@ async fn postgres_runs_transaction_steps_atomically_and_connection_steps_outside
         .assert_error_output_contains(&format!("migration `{POSTS}` failed: "));
     assert_eq!(recorded(&app, "postgres").await?, ran(&[(USERS, 1), (INDEX, 1)]));
     let tables = connection
-        .query("SELECT COUNT(*) FROM information_schema.tables WHERE table_name IN ('users', 'posts')")
+        .query(
+            "SELECT COUNT(*) FROM information_schema.tables \
+             WHERE table_schema = current_schema() AND table_name IN ('users', 'posts')",
+        )
         .scalar::<i64>()
         .await?;
     let indexes = connection
@@ -380,7 +383,8 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
     let observer = app
         .resolve::<DatabaseManager>()
         .await
-        .connect_for::<Postgres>(ConnectionConfig::new(url))?;
+        .connect(ConnectionConfig::new(url))?
+        .typed::<Postgres>()?;
     let exists = async || {
         observer
             .query("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
@@ -395,12 +399,17 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
         .statement()
         .await?;
 
-    app.command("migrate -n").await.assert_failed();
+    app.command("migrate -n")
+        .await
+        .assert_failed()
+        .assert_error_output_contains(&format!(
+            "database `{name}` doesn't exist on the `postgres` connection; use `--force` to create it"
+        ));
     app.command("migrate")
         .expects_confirmation("Would you like to create it?", false)
         .await
-        .assert_failed()
-        .assert_error_output_contains(&format!("database `{name}` wasn't created"));
+        .assert_exit_code(1)
+        .assert_error_output_contains("Command cancelled.");
     assert_eq!(exists().await?, Some(0));
 
     app.command("migrate")
@@ -410,7 +419,7 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
         .assert_error_output_contains(&format!(
             "The database `{name}` doesn't exist on the `postgres` connection."
         ))
-        .assert_error_output_contains(&format!("Database created `{name}`."));
+        .assert_error_output_contains(&format!("Database `{name}` created."));
     assert_eq!(exists().await?, Some(1));
     assert_eq!(recorded(&app, "postgres").await?, ran(&[(USERS, 1), (INDEX, 1)]));
 
@@ -454,7 +463,8 @@ async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tabl
     let observer = app
         .resolve::<DatabaseManager>()
         .await
-        .connect_for::<MySql>(ConnectionConfig::new(url))?;
+        .connect(ConnectionConfig::new(url))?
+        .typed::<MySql>()?;
     observer
         .query(laravel::db::sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS `{name}`"
@@ -465,7 +475,7 @@ async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tabl
     app.command("migrate --force")
         .await
         .assert_successful()
-        .assert_error_output_contains(&format!("Database created `{name}`."));
+        .assert_error_output_contains(&format!("Database `{name}` created."));
     assert_eq!(recorded(&app, "mysql").await?, ran(&[(USERS, 1), (INDEX, 1)]));
 
     let connection = app.resolve::<DatabaseManager>().await.connection("mysql")?;

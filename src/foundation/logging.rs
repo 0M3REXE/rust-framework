@@ -136,7 +136,7 @@ pub enum LoggingError {
         /// Why the directory can't be written.
         source: rolling::InitError,
     },
-    /// The process already has a logger, such as one a test installed.
+    /// The process already has a `tracing` subscriber, such as one a test installed.
     #[error("a logger is already installed")]
     AlreadyInstalled,
     /// The OpenTelemetry exporter's configuration is invalid, such as an
@@ -162,7 +162,7 @@ impl Application {
     ///
     /// Fails when the `daily` channel can't write its directory, when the
     /// OpenTelemetry exporter's configuration is invalid, or when the process
-    /// already has a logger.
+    /// already has a `tracing` subscriber.
     pub fn init_logging(&self) -> Result<LogGuard, LoggingError> {
         let config = &self.config().logging;
         let mut layers = Vec::with_capacity(config.channels.len());
@@ -195,8 +195,10 @@ impl Application {
 
         tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layers))
             .map_err(|_| LoggingError::AlreadyInstalled)?;
-        log::set_logger(&LogBridge).map_err(|_| LoggingError::AlreadyInstalled)?;
-        log::set_max_level(LevelFilter::current().as_log());
+        // An application that installed its own `log` logger keeps receiving `log` records there.
+        if log::set_logger(&LogBridge).is_ok() {
+            log::set_max_level(LevelFilter::current().as_log());
+        }
 
         Ok(LogGuard {
             #[cfg(feature = "opentelemetry")]
@@ -405,32 +407,21 @@ impl RequestMessage {
         let Some((method, path)) = request.split_once(' ') else {
             return writeln!(writer, "{}", self.0);
         };
-        use crate::console::markup::{self, Colors};
+        use crate::console::color::Colors;
+        use crate::console::theme::Tone;
 
-        let color = match status.as_bytes() {
-            [b'2', _, _] => "green-400",
-            [b'3', _, _] => "blue-400",
-            [b'4', _, _] => "yellow-400",
-            [b'5', _, _] => "red-400",
-            _ => "",
+        let tone = match status.as_bytes() {
+            [b'2', _, _] => Some(Tone::Success),
+            [b'3', _, _] => Some(Tone::Info),
+            [b'4', _, _] => Some(Tone::Warning),
+            [b'5', _, _] => Some(Tone::Error),
+            _ => None,
         };
-        let colors = if !ansi {
-            Colors::Plain
-        } else if console::Term::stderr().features().true_colors_supported() {
-            Colors::Rgb
-        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
-            Colors::Indexed
-        } else {
-            Colors::Ansi
-        };
-        let status = if color.is_empty() {
-            status.to_owned()
-        } else {
-            markup::render(&format!("<fg={color}>{status}</>"), colors)
-        };
-        let method = console::style(format!("{method:<7}")).cyan().force_styling(ansi);
-        let duration = console::style(duration).dim().force_styling(ansi);
-        writeln!(writer, "{method}  {path}  {status}  {duration}")
+        let colors = Colors::detect(&console::Term::stderr(), ansi);
+        let status = tone.map_or_else(|| status.to_owned(), |tone| tone.paint(status, colors));
+        let method = Tone::Accent.paint(format!("{method:<7}"), colors);
+        let duration = Tone::Muted.paint(duration, colors);
+        writeln!(writer, "{method} {path}  {status}  {duration}")
     }
 }
 
@@ -601,7 +592,7 @@ fn is_operation_span(metadata: &Metadata<'_>) -> bool {
     metadata.is_span()
         && matches!(
             metadata.target(),
-            DB_TARGET | CACHE_TARGET | REDIS_TARGET | MAIL_TARGET | UNTRACED_TARGET
+            DB_TARGET | CACHE_TARGET | REDIS_TARGET | MAIL_TARGET | SMS_TARGET | UNTRACED_TARGET
         )
 }
 
@@ -617,7 +608,7 @@ pub(crate) fn duration_ms(elapsed: std::time::Duration) -> f64 {
     (elapsed.as_secs_f64() * 1_000_000.0).round() / 1000.0
 }
 
-const REQUEST_TARGET: &str = "laravel::request";
+pub(crate) const REQUEST_TARGET: &str = "laravel::request";
 
 pub(crate) const TICK_TARGET: &str = "laravel::tick";
 
@@ -632,6 +623,8 @@ pub(crate) const CACHE_TARGET: &str = "laravel::cache";
 pub(crate) const REDIS_TARGET: &str = "laravel::redis";
 
 pub(crate) const MAIL_TARGET: &str = "laravel::mail";
+
+pub(crate) const SMS_TARGET: &str = "laravel::sms";
 
 const UNTRACED_TARGET: &str = "laravel::untraced";
 
@@ -766,7 +759,7 @@ mod tests {
         let (writer, guard) = tracing_appender::non_blocking(lines.clone());
         let channel = LogChannel::stderr().format(format);
         let layer = channel_layer(&channel, &Logging::default(), writer, ansi, false);
-        let context = Context::new(crate::context::Shared::empty(), None);
+        let context = Context::new(crate::context::App::empty(), None);
 
         tracing::subscriber::with_default(Registry::default().with(layer), || {
             tracing::info!("before");

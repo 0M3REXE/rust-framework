@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-HTTP is stateless, so sessions remember things about a user across requests, such as the contents of a shopping cart or a status message after a redirect. Laravel Omega can keep session data in an encrypted cookie, in files, in your database, in Redis, or in a store of your own.
+Sessions let your application remember a user from one request to the next, such as the contents of a shopping cart or a status message after a redirect. Laravel Omega can keep session data in an encrypted cookie, in files, in your database, in Redis, or in a store of your own, and it handles the cookies, IDs, and encryption for you.
 
 The `StartSession` middleware starts sessions. The `web` [middleware group](middleware.md#middleware-groups) includes it, so every route in your web route file has a session. API routes are stateless and have none.
 
@@ -34,7 +34,7 @@ Your application's session configuration is the `session` section of its [config
 
 Sessions expire after `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted, and `SESSION_ENCRYPT=true` encrypts the data stored by the other drivers too. If you [exclude the session cookie from encryption](cookies.md#excluding-cookies-from-encryption), requests fail instead of trusting a cookie the browser could have written.
 
-Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Everything in the session counts toward the limit, including the input and errors flashed after a form fails validation. A form with a long text field can fill the cookie on its own. When the encrypted cookie is over 4 KB, the request fails in debug mode and in tests, so your test suite catches it. Elsewhere, Laravel Omega reports the error and sends the response, but the browser keeps its previous session. If you see this error, store less in the session or use another driver.
+Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Everything in the session counts toward the limit, including the input and errors flashed after a form fails validation, so one long text field can fill the cookie. When the encrypted cookie is over 4 KB, the request fails in debug mode and in tests. Elsewhere, Laravel Omega reports the error and sends the response, but the browser keeps its previous session. If you see this error, store less in the session or use another driver.
 
 <a name="the-database-session-table"></a>
 ### The database session table
@@ -80,28 +80,24 @@ Every request with a session writes its row, so each row describes the session a
 | `payload` | The session's data as JSON, encrypted when `SESSION_ENCRYPT=true`. |
 | `last_activity` | The Unix timestamp of the latest request. |
 
-Together, these let you show users where they're signed in. The indexes speed up finding a user's sessions and deleting expired ones. IP addresses and user agents are personal data, and `SESSION_ENCRYPT` encrypts only the payload, so protect the table as you would any other personal data.
+Together, these let you show users where they're signed in. `SESSION_ENCRYPT` encrypts only the payload, so protect the IP addresses and user agents as you would any other personal data.
 
-`SESSION_CONNECTION` names the [database connection](database.md#configuration) to use and falls back to the default connection. `SESSION_TABLE` names the table, `sessions` by default. The table name may be qualified by its schema, such as `app.sessions`, and may contain only letters, digits, and underscores. Any other name stops the application from starting. Laravel Omega always reads sessions from the writer, never a [read replica](database.md#read-and-write-connections), so a request sees what the previous one stored, and session queries never join a transaction you have open.
+`SESSION_CONNECTION` names the [database connection](database.md#configuration) to use and falls back to the default connection. `SESSION_TABLE` names the table, `sessions` by default. The table name may be qualified by its schema, such as `app.sessions`, and may contain only letters, digits, and underscores. Any other name stops the application from starting. Laravel Omega always reads sessions from the writer, never a [read replica](database.md#read-and-write-connections), and session queries never join a transaction you have open.
 
-A request updates its session's row only if the row existed when the request read the session. If another request deletes the row in the meantime, such as by logging out, the row stays deleted. The next request with the old session cookie starts a new session.
-
-When a user changes their password with [`update_password`](authentication.md#changing-a-password), Laravel Omega deletes the rows of the user's other sessions. The table then lists only the sessions that can still log the user in.
+A request updates its session's row only if the row existed when the request read the session. If another request deletes the row in the meantime, such as by logging out, the row stays deleted, and the next request with the old session cookie starts a new session. When a user changes their password with [`update_password`](authentication.md#changing-a-password), Laravel Omega deletes the rows of the user's other sessions.
 
 Laravel Omega treats a session that has been idle longer than `SESSION_LIFETIME` as missing. Its row stays in the table until cleanup. On 2 in 100 requests, the `lottery` setting's default, the request first deletes every expired session and then runs as usual.
 
 <a name="redis-sessions"></a>
 ### Redis sessions
 
-The `redis` driver needs the `redis` Cargo feature. With the feature on, select the driver:
+The `redis` driver needs the `redis` Cargo feature. Select it in your environment:
 
 ```dotenv
 SESSION_DRIVER=redis
 ```
 
-Laravel Omega keeps each session under one key: the [cache prefix](cache.md#configuration) followed by the session ID. `SESSION_CONNECTION` names the [Redis connection](redis.md#configuration) and falls back to the default connection. Unless `REDIS_URL` names a database, the default connection uses a different database from the `cache` connection, so `cache:clear` doesn't sign anyone out.
-
-Every request with a session writes its key again, with a lifetime of `SESSION_LIFETIME`. Redis deletes a session once it has been idle for longer than that, so the driver has no expired sessions to clean up.
+Laravel Omega keeps each session under one key: the [cache prefix](cache.md#configuration) followed by the session ID. `SESSION_CONNECTION` names the [Redis connection](redis.md#configuration) and falls back to the default connection. Unless `REDIS_URL` names a database, the default connection uses a different database from the `cache` connection, so `cache:clear` doesn't sign anyone out. Every request with a session writes its key again, with a lifetime of `SESSION_LIFETIME`, so Redis expires idle sessions without any cleanup.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
@@ -159,7 +155,7 @@ To retrieve an item and delete it in a single statement, use `pull`:
 let value: Option<String> = session.pull("key");
 ```
 
-You may also retrieve all of the session's data with `all`.
+To retrieve all of the session's data, use `all`.
 
 <a name="storing-data"></a>
 ### Storing data
@@ -174,7 +170,7 @@ session.put("cart.items", vec![1, 2, 3]);
 <a name="flash-data"></a>
 ### Flash data
 
-Sometimes you need data only for the next request, such as a status message after a form submission. Use `flash` for that:
+To store data for the next request only, such as a status message after a form submission, use `flash`:
 
 ```rust
 session.flash("status", "Task was successful!");
@@ -188,16 +184,12 @@ You can also flash it as part of the redirect with [`with`](responses.md#redirec
 Ok(Redirect::back().with("status", "Task was successful!"))
 ```
 
-To keep flash data around for one more request, use `reflash`, or `keep` for specific keys:
+To keep flash data around for one more request, use `reflash`, or `keep` for specific keys. To store flash data for the current request only, use `now`:
 
 ```rust
 session.reflash();
 session.keep(["status", "error"]);
-```
 
-To store flash data for the current request only, use `now`:
-
-```rust
 session.now("status", "Task was successful!");
 ```
 
@@ -220,24 +212,18 @@ Regenerate the session ID when a user logs in to prevent session fixation:
 session.regenerate()?;
 ```
 
-The session keeps its data under the new ID. When the response is sent, Laravel Omega destroys the data stored under the old ID, so a cookie that holds the old ID starts an empty session.
-
-When a user logs out, use `invalidate`, which removes all of the session's data and gives it a new ID:
+The session keeps its data under the new ID. When the response is sent, Laravel Omega destroys the data stored under the old ID, so a cookie that holds the old ID starts an empty session. The `cookie` driver keeps the data in the cookie itself, so there's nothing on the server to destroy. A copy of an earlier cookie still works until it expires. Use a store driver, such as `database`, when logging out must revoke a session. When a user logs out, use `invalidate`, which removes all of the session's data and gives it a new ID:
 
 ```rust
 session.invalidate()?;
 ```
 
-The session also holds the user's [CSRF token](csrf.md), available as `session.token()`. `regenerate` and `invalidate` both give the session a new token, and `regenerate_token` replaces only the token.
-
-Until it's regenerated or invalidated, a session keeps its ID, `session.id()`, from one request to the next, whichever driver stores it.
+The session also holds the user's [CSRF token](csrf.md), available as `session.token()`. `regenerate` and `invalidate` both give the session a new token, and `regenerate_token` replaces only the token. Until it's regenerated or invalidated, a session keeps its ID, `session.id()`, from one request to the next.
 
 <a name="concurrent-requests"></a>
 ### Concurrent requests
 
-Each request reads the session when it starts and saves all of it when it finishes. When two requests for the same session overlap, the one that finishes last wins: it saves the session as it read it, plus its own changes, and the other request's changes are lost. Overlapping requests are common in applications that poll, prefetch, or load parts of a page in parallel.
-
-Laravel Omega has no way to make a route wait for other requests on the same session. Keep data that concurrent requests change, such as a shopping cart, in your database instead of the session.
+Each request reads the session when it starts and saves all of it when it finishes. When two requests for the same session overlap, such as from polling, prefetching, or parallel page loads, the one that finishes last saves the session as it read it plus its own changes. The other request's changes are lost. Laravel Omega has no way to make a route wait for other requests on the same session, so keep data that concurrent requests change, such as a shopping cart, in your database instead of the session.
 
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
@@ -254,15 +240,15 @@ To keep sessions somewhere the built-in drivers don't cover, such as Memcached, 
 
 A request can still be running when another request destroys its session, such as a logout in another tab. When the slower request writes, it stores the destroyed session again unless the store prevents it. If your store can write a key only when the key already exists, use that write for `Write::Existing`. For `Write::New`, create the session or overwrite an expired copy. The `database` driver works this way. The `file`, `memory`, and `redis` drivers always overwrite.
 
-The first three methods are required, and all of them are asynchronous. Stores are shared across requests, so they must be `Send + Sync + 'static`. Laravel Omega handles serialization, encryption, cookies, IDs, and flash data, so your store only saves payloads and returns them unchanged. Session IDs are 40 ASCII letters and digits, so they're safe to use in keys and file names.
+The first three methods are required, and all of them are asynchronous. Stores must be `Send + Sync + 'static`. Laravel Omega handles serialization, encryption, cookies, IDs, and flash data, so your store saves payloads and returns them unchanged. Session IDs are 40 ASCII letters and digits, so they're safe to use in keys and file names.
 
 <a name="example-cloudflare-workers-kv"></a>
 ### Example: Cloudflare Workers KV
 
-Let's sketch a package that stores sessions with a hypothetical `cloudflare_kv::Client`, which supports async `get`, `put` with a TTL, and `delete`, and returns errors that convert into `laravel::Error`. A real package would adapt this to its SDK.
+Let's sketch a package that stores sessions with a hypothetical `cloudflare_kv::Client`, which supports async `get`, `put` with a TTL, and `delete`, and returns errors that convert into `laravel::Error`.
 
 > [!WARNING]
-> [Workers KV is eventually consistent](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency), so writes and deletes may not be visible right away. Eventual consistency makes Workers KV a poor fit for sessions that you must invalidate immediately, such as on logout. This example shows the extension API, not a recommendation.
+> [Workers KV is eventually consistent](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency), so writes and deletes may not be visible right away. That makes it a poor fit for sessions that you must invalidate immediately, such as on logout. This example shows the extension API, not a recommendation.
 
 Start with the package's configuration and store:
 
@@ -369,5 +355,3 @@ KV_SESSION_NAMESPACE=sessions
 The driver factory receives the same container as singleton factories, so it can read the final configuration with `app.config()` and resolve services. `Arc<S>` implements `SessionStore` whenever `S` does, so the factory can return the resolved singleton. Only the selected driver's factory runs, and only the first time a request uses the session. An unregistered driver name fails `.try_create()`. A failing factory fails that request with a server error, and Laravel Omega runs the factory again for the next request.
 
 Driver names are case-insensitive, and a later registration replaces an earlier one, including the built-in drivers. Your application's `with_sessions` callbacks run after every provider's `register`. To select a custom driver in Rust instead of the environment, use `Driver::Custom("cloudflare-kv".to_owned())` or `"cloudflare-kv".parse::<Driver>()?`.
-
-Laravel Omega's own `FileStore` and `MemoryStore` implement the same trait.

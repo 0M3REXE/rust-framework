@@ -88,14 +88,14 @@ pub trait ServiceProvider: Send + Sync + 'static {
     /// ```
     /// use laravel::container::Container;
     /// use laravel::foundation::ServiceProvider;
-    /// # pub struct Mailer;
-    /// # impl Mailer { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
+    /// # pub struct Search;
+    /// # impl Search { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
     ///
-    /// pub struct MailServiceProvider;
+    /// pub struct SearchServiceProvider;
     ///
-    /// impl ServiceProvider for MailServiceProvider {
+    /// impl ServiceProvider for SearchServiceProvider {
     ///     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-    ///         app.resolve::<Mailer>().await?.validate()
+    ///         app.resolve::<Search>().await?.validate()
     ///     }
     /// }
     /// ```
@@ -280,16 +280,16 @@ mod tests {
                 configuring.lock().unwrap().push("application:config".to_owned());
                 config.app.name = "final".to_owned();
             })
+            .with_services(move |services| {
+                registering.lock().unwrap().push("application:register".to_owned());
+                services.instance(Origin(Mutex::new(vec!["application"])));
+            })
             .with_events(move |_, config| {
                 assert_eq!(config.app.name, "final");
                 registering_listeners
                     .lock()
                     .unwrap()
                     .push("application:events".to_owned());
-            })
-            .with_services(move |services| {
-                registering.lock().unwrap().push("application:register".to_owned());
-                services.instance(Origin(Mutex::new(vec!["application"])));
             })
             .booted(move |services| async move {
                 booting.lock().unwrap().push("application:boot".to_owned());
@@ -345,7 +345,7 @@ mod tests {
         let first = async {
             let mut console = Console::captured();
             let code = app
-                .run_command("first".into(), Ok(vec!["binary:name".into()]), &mut console)
+                .run_command("first".into(), vec!["binary:name".into()], &mut console)
                 .await;
             assert_eq!(code, 0);
             assert_eq!(console.into_output().0.trim(), "first");
@@ -353,7 +353,7 @@ mod tests {
         let second = async {
             let mut console = Console::captured();
             let code = app
-                .run_command("second".into(), Ok(vec!["binary:name".into()]), &mut console)
+                .run_command("second".into(), vec!["binary:name".into()], &mut console)
                 .await;
             assert_eq!(code, 0);
             assert_eq!(console.into_output().0.trim(), "second");
