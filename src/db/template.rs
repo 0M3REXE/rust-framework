@@ -39,14 +39,31 @@ pub(crate) fn render(driver: Driver, template: &str, identifiers: &[(&str, &str)
 
 /// Quote an identifier, optionally schema-qualified, for the driver. Check it with [`is_identifier_path`] first.
 pub(crate) fn quote(driver: Driver, identifier: &str) -> String {
-    identifier
-        .split('.')
-        .map(|part| match driver {
-            Driver::MySql => format!("`{part}`"),
-            _ => format!("\"{part}\""),
-        })
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut quoted = String::with_capacity(identifier.len() + 2);
+    for (index, part) in identifier.split('.').enumerate() {
+        if index > 0 {
+            quoted.push('.');
+        }
+        push_quoted(&mut quoted, driver, part);
+    }
+
+    quoted
+}
+
+/// Append one quoted identifier, doubling any quote character inside it, so a name never becomes SQL syntax.
+pub(crate) fn push_quoted(sql: &mut String, driver: Driver, name: &str) {
+    let quote = match driver {
+        Driver::MySql => '`',
+        Driver::Postgres | Driver::Sqlite => '"',
+    };
+    sql.push(quote);
+    for c in name.chars() {
+        if c == quote {
+            sql.push(quote);
+        }
+        sql.push(c);
+    }
+    sql.push(quote);
 }
 
 pub(crate) fn is_identifier_path(table: &str) -> bool {
