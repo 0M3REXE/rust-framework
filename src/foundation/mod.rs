@@ -683,9 +683,11 @@ impl ApplicationBuilder {
     /// Give each test a database of its own, built by the migrations, and roll back what the test
     /// changed. Use it in a test application, which runs with `APP_ENV=testing`:
     ///
-    /// ```ignore
+    /// ```no_run
+    /// use laravel::foundation::ApplicationBuilder;
+    ///
     /// pub fn configure() -> ApplicationBuilder {
-    ///     crate::configure()
+    ///     laravel::Application::configure()
     ///         .for_testing(env!("CARGO_MANIFEST_DIR"))
     ///         .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
     ///         .refresh_database()
