@@ -35,7 +35,7 @@
 
 Laravel Omega lets you work with your database in the SQL you already know. The `db::query!` macro binds your variables safely, and named connections built on [SQLx](https://github.com/launchbadge/sqlx) take care of read replicas, transactions, and after-commit work for you.
 
-There's no query builder or ORM yet, so you write SQL yourself and map rows into plain Rust structs. To create and change tables, write [migrations](migrations.md).
+This guide covers raw SQL. To build queries in Rust instead, use the [query builder](queries.md). To create and change tables, write [migrations](migrations.md).
 
 <a name="drivers"></a>
 ### Drivers

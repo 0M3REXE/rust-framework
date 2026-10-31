@@ -391,6 +391,17 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `DB::connection('reporting')->select(..)` | `db::query!(db::connection("reporting")?, "..").select().await?` |
 | `DB::transaction(fn () => ..)`, `DB::beginTransaction()` | `db::transaction(async \|tx\| { .. }).await?`, `db::begin().await?` |
 | `DB::listen(fn ($query) => ..)` | `db::listen(\|query\| { .. })` |
+| `DB::table('users')->where('votes', '>', 100)->get()` | `db::table("users").filter(col("votes").gt(100)).get().await?` |
+| `where('votes', 100)`, `whereColumn('a', 'b')` | `filter(col("votes").eq(100))`, `filter(col("a").eq(col("b")))` |
+| `orWhere(..)`, `where(fn ($q) => ..)`, `whereNot(..)` | `\|`, parentheses, and `!` inside one `filter`: `filter(col("a").eq(1) \| col("b").eq(2))` |
+| `whereIn('id', $ids)`, `whereNull('x')`, `whereBetween('v', [1, 9])` | `col("id").is_in(&ids)`, `col("x").is_null()`, `col("v").between(1, 9)` |
+| `whereAny(['name', 'email'], 'like', $term)` | `db::any([col("name").like(term), col("email").like(term)])` |
+| `whereDate('created_at', $day)`, `whereYear(..)` | `col("created_at").date().eq(day)`, `col("created_at").year().eq(2026)` |
+| `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |
+| `selectRaw`, `whereRaw`, `orderByRaw`, `DB::raw(..)` | `db::raw("..").bind(value)`, accepted wherever an expression is |
+| `insert([..])`, `insertGetId([..])` | `insert(values! { .. })`, `insert_get_id(values! { .. })` |
+| `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
+| `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
 | An exception's status | [`#[derive(Status)]`](errors.md#errors-with-their-own-status) with `#[status(402)]` on the error type, or `exceptions.status::<E>(402)` for another crate's type |
@@ -573,6 +584,10 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | Connectors apply Laravel Classic's SQL modes, isolation level, timezone, and SQLite pragmas | SQLx's defaults stand unless you configure them, with native SQLx builders and ordered `initialize` SQL that runs on each new physical connection. For example, SQLite foreign keys stay off unless you enable them |
 | Connections keep query logs and a cumulative duration, with threshold handlers | Listeners see each query's metadata and timing. Your own tooling keeps history and totals. Bindings are redacted unless disclosed with `bind_visible` |
 | `DB::afterRollBack` registers callbacks that run when a transaction rolls back | There are no rollback callbacks. Clean up where the transaction returns its error, and give locks and claims an expiry |
+| The query builder has a top-level `orWhere` | Each `filter` call adds a condition that must also hold, and `\|` combines conditions inside one call. A filter added later can't be bypassed by an earlier `or` |
+| Operators are strings, such as `'>='` | Operators are methods, such as `ge`, so a typo doesn't compile |
+| JSON `where` clauses accept any key | JSON path keys can contain only letters, digits, `_`, and `-` |
+| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, `chunk`, or `chunk_by_id` on an integer key. There's no pagination yet, and updates and deletes can't join |
 
 <a name="differs-migrations"></a>
 ### Migrations
@@ -1121,4 +1136,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent and a query builder, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent, the schema builder, query pagination, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use the [query builder](queries.md) or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
