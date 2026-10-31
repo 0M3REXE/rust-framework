@@ -157,6 +157,7 @@ impl<'c> AnyQuery<'c> {
     /// #[derive(laravel::db::FromRow)]
     /// struct User { id: i64, name: String }
     /// let users = connection.query("SELECT id, name FROM users").select_as::<User>().await?;
+    /// let ids = connection.query("SELECT id FROM users").select_as::<i64>().await?;
     /// # Ok(()) }
     /// ```
     ///
@@ -180,18 +181,7 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Fails on execution or decoding errors, or when a returned row has multiple columns.
     pub async fn scalar<T: Decode>(self) -> Result<Option<T>> {
-        self.select_one()
-            .await?
-            .map(|row| {
-                if row.len() != 1 {
-                    return Err(crate::abort_with(
-                        500,
-                        "a scalar database query must return exactly one column",
-                    ));
-                }
-                row.try_get(0_usize)
-            })
-            .transpose()
+        self.select_one_as().await
     }
 
     /// Execute on the writer with statement-style modification bookkeeping.

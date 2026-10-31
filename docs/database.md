@@ -335,6 +335,14 @@ let users = db::query!("SELECT id, email_address, nickname FROM users")
     .select_as::<User>().await?;
 ```
 
+To read one column from every row, select only that column and map each row to the column's type:
+
+```rust
+let ids = db::query!("SELECT id FROM users WHERE active").select_as::<i64>().await?;
+```
+
+A one-column row maps to any type `try_get` can decode. A query that returns more than one column fails, and SQL NULL needs `Option<T>`. The `_as` forms of returning writes work the same way, so `update_returning_all_as::<i64>()` returns the IDs a `RETURNING id` update changed.
+
 Fields map by column name, so SQL aliases work too. Mapping ignores extra columns, while missing columns and incompatible values return errors. `Option<T>` accepts SQL NULL, not a missing column. The row struct doesn't need Serde derives. Use `#[db(json)]` to decode a JSON column into a field:
 
 ```rust
