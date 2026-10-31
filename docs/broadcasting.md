@@ -44,20 +44,20 @@ REVERB_SCHEME=http
 
 Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key. Use `https` when publishing over an untrusted network.
 
-Use `config.broadcast` to define named connections, select the default connection, and choose a delivery queue:
+Use `config.broadcasting` to define named connections, select the default connection, and choose a delivery queue:
 
 ```rust
-use laravel::config::broadcast::Reverb;
+use laravel::config::broadcasting::Reverb;
 use laravel::config::{Config, Env};
 
 pub fn configure(config: &mut Config, env: &Env) {
-	config.broadcast.add_connection(
+	config.broadcasting.add_connection(
 		"reverb",
 		Reverb::from_env(env).endpoint("https://reverb.example.com"),
 	);
-	config.broadcast.default = "reverb".into();
-	config.broadcast.queue_connection = Some("redis".into());
-	config.broadcast.queue = Some("broadcasts".into());
+	config.broadcasting.default = "reverb".into();
+	config.broadcasting.queue_connection = Some("redis".into());
+	config.broadcasting.queue = Some("broadcasts".into());
 }
 ```
 
@@ -346,7 +346,7 @@ route.post("/realtime/auth", channels).middleware(Authenticate);
 
 For cookie-based endpoints, keep the web group's CSRF protection. For bearer-token endpoints, verify credentials in application middleware or callbacks.
 
-The endpoint signs with `config.broadcast.default` unless `via` selects another connection. That connection must use the credentials of the browser's Reverb application.
+The endpoint signs with `config.broadcasting.default` unless `via` selects another connection. That connection must use the credentials of the browser's Reverb application.
 
 <a name="testing"></a>
 ## Testing
