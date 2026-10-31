@@ -311,6 +311,12 @@ async fn row_mapping_contract(connection: &AnyConnection) -> laravel::Result<()>
     };
     let sql = "SELECT NULL AS note, 'mapped' AS label, 17 AS id, 3 AS type, 99 AS extra";
     assert_eq!(connection.query(sql).select_as::<Record<i64>>().await?, [expected]);
+    let column = "SELECT 23 AS id UNION ALL SELECT NULL UNION ALL SELECT 17";
+    let mut ids = connection.query(column).select_as::<Option<i64>>().await?;
+    ids.sort();
+    assert_eq!(ids, [None, Some(17), Some(23)]);
+    assert!(connection.query(column).select_as::<i64>().await.is_err());
+    assert!(connection.query("SELECT 1, 2").select_as::<i64>().await.is_err());
     let mut tx = connection.begin().await?;
     let mapped = tx.query(sql).select_one_as::<Record<i64>>().await?.unwrap();
     assert_eq!(mapped.id, 17);
@@ -556,6 +562,12 @@ async fn typed_returning_contract(connection: &AnyConnection) -> laravel::Result
             .await?
             .unwrap();
         assert_eq!((record.id, record.name.as_str()), (41, "one"));
+        let mut ids = connection
+            .query("UPDATE neutral_returned SET label = label RETURNING id")
+            .update_returning_all_as::<i64>()
+            .await?;
+        ids.sort();
+        assert_eq!(ids, [41, 73]);
         assert!(
             connection
                 .query("UPDATE neutral_returned SET label = 'missing' WHERE id = 0 RETURNING id, label, roles")

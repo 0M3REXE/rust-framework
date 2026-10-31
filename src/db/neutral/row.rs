@@ -38,12 +38,27 @@ use super::temporal;
 ///     preferences: Option<serde_json::Value>,
 /// }
 /// ```
+///
+/// Every [`Decode`] type maps from a row with exactly one column, so `select_as::<i64>()`
+/// reads one value from each row. Use `Option<T>` when the column can be SQL NULL.
 pub trait FromRow: Sized {
     /// Decode this value from a row, returning missing-column or decoding errors.
     ///
     /// # Errors
     /// Returns an error when a required column is missing or cannot be decoded.
     fn from_row(row: &AnyRow) -> Result<Self>;
+}
+
+impl<T: Decode> FromRow for T {
+    fn from_row(row: &AnyRow) -> Result<Self> {
+        if row.len() != 1 {
+            return Err(crate::abort_with(
+                500,
+                "a single-value database query must return exactly one column",
+            ));
+        }
+        row.try_get(0_usize)
+    }
 }
 
 /// A native row decoded only when a column is requested.
