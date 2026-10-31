@@ -1,0 +1,883 @@
+//! Columns, values, and conditions as values that queries take.
+
+use std::str::FromStr;
+use std::sync::Arc;
+
+use super::Builder;
+use super::Select;
+use crate::db::Value;
+use crate::db::sqlx::{SqlSafeStr, SqlStr};
+
+/// A column by name: `col("email")`, `col("users.email")`, `col("users.*")`, or a JSON path such
+/// as `col("options->theme")` or `col("options->languages[0]")`.
+///
+/// Names are always quoted, so a name can never run as SQL. JSON path keys may contain only
+/// letters, digits, `_`, and `-`. A query with any other key returns an error when it runs.
+///
+/// ```
+/// use laravel::db::col;
+///
+/// let recent = col("updated_at").gt(col("created_at"));
+/// let featured = col("status").eq("featured") | col("votes").ge(100);
+/// let total = col("price") * col("quantity");
+/// ```
+pub fn col(name: impl AsRef<str>) -> Expr {
+    Expr(ExprKind::Column(ColumnRef::parse(name.as_ref())))
+}
+
+/// A fragment of SQL that the builder doesn't model. Each `?` in it is a placeholder that
+/// [`Raw::bind`] fills, in order.
+///
+/// `sql` must be a string literal, or wrapped in [`AssertSqlSafe`](crate::db::sqlx::AssertSqlSafe)
+/// after you have checked that no input becomes part of it.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let large = db::raw("price * ? > ?").bind(1.2).bind(100);
+/// let week = db::raw("date_trunc('week', created_at)").alias("week");
+/// ```
+pub fn raw(sql: impl SqlSafeStr) -> Raw {
+    Raw {
+        sql: sql.into_sql_str(),
+        bindings: Vec::new(),
+    }
+}
+
+/// True when the query returns at least one row.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let has_orders = db::exists(db::table("orders").filter(col("orders.user_id").eq(col("users.id"))));
+/// ```
+pub fn exists(query: Builder) -> Condition {
+    Condition(ConditionKind::Exists(Arc::new(query.query)))
+}
+
+/// True when any of the conditions holds. An empty list matches no rows.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let term = "%taylor%";
+/// let matches = db::any(["name", "email", "phone"].map(|column| col(column).like(term)));
+/// ```
+pub fn any(conditions: impl IntoIterator<Item: Into<Condition>>) -> Condition {
+    conditions
+        .into_iter()
+        .fold(Condition(ConditionKind::Any(Vec::new())), |any, condition| {
+            any | condition.into()
+        })
+}
+
+/// True when every condition holds. An empty list matches every row.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let complete = db::all(["name", "email"].map(|column| !col(column).is_null()));
+/// ```
+pub fn all(conditions: impl IntoIterator<Item: Into<Condition>>) -> Condition {
+    conditions
+        .into_iter()
+        .fold(Condition::always(), |all, condition| all & condition.into())
+}
+
+/// The incoming row's value of `column`, for the updates of an upsert.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db::{self, col};
+///
+/// db::table("stock")
+///     .upsert(
+///         db::values! { sku: "A-1", quantity: 5 },
+///         ["sku"],
+///         db::values! { quantity: col("stock.quantity") + db::excluded("quantity") },
+///     )
+///     .await?;
+/// # Ok(()) }
+/// ```
+pub fn excluded(column: impl Into<String>) -> Expr {
+    Expr(ExprKind::Excluded(column.into()))
+}
+
+/// A column reference: `[schema.][table.]column[->key[n]...]` or `[table.]*`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ColumnRef {
+    pub(crate) qualifiers: Vec<String>,
+    pub(crate) name: ColumnName,
+}
+
+/// A star can't carry a JSON path.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ColumnName {
+    Star,
+    Named { name: String, json: Vec<JsonKey> },
+}
+
+/// One step into a JSON document. Keys are checked when the query compiles, where they become SQL literals.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum JsonKey {
+    Key(String),
+    Index(u64),
+}
+
+impl ColumnRef {
+    pub(crate) fn parse(text: &str) -> Self {
+        let mut segments = text.split("->");
+        let base = segments.next().unwrap_or_default();
+        let json = segments.flat_map(parse_json_segment).collect();
+        let mut qualifiers: Vec<String> = base.split('.').map(str::to_owned).collect();
+        let name = qualifiers.pop().unwrap_or_default();
+        let name = if name == "*" {
+            ColumnName::Star
+        } else {
+            ColumnName::Named { name, json }
+        };
+
+        Self { qualifiers, name }
+    }
+
+    pub(crate) fn has_json_path(&self) -> bool {
+        matches!(&self.name, ColumnName::Named { json, .. } if !json.is_empty())
+    }
+}
+
+/// Split `languages[0][1]` into a key and its array indexes. Anything else stays one key, which the
+/// compiler rejects unless it's a plain key.
+fn parse_json_segment(segment: &str) -> Vec<JsonKey> {
+    let (key, mut rest) = segment.split_at(segment.find('[').unwrap_or(segment.len()));
+    let mut keys = Vec::new();
+    if !key.is_empty() {
+        keys.push(JsonKey::Key(key.to_owned()));
+    }
+    while let Some((index, after)) = rest.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+        let Ok(index) = index.parse() else { break };
+        keys.push(JsonKey::Index(index));
+        rest = after;
+    }
+    if keys.is_empty() || !rest.is_empty() {
+        return vec![JsonKey::Key(segment.to_owned())];
+    }
+
+    keys
+}
+
+/// A column, a bound value, arithmetic, a function, an aggregate, a subquery, or raw SQL.
+///
+/// Build one with [`col`], [`raw`], or arithmetic on another expression, such as `col("votes") + 1`.
+/// Compare it with methods such as [`Expr::eq`] to get a [`Condition`].
+#[derive(Clone, Debug)]
+pub struct Expr(pub(crate) ExprKind);
+
+#[derive(Clone, Debug)]
+pub(crate) enum ExprKind {
+    Column(ColumnRef),
+    Value(Value<'static>),
+    Excluded(String),
+    Binary(Box<Expr>, Arithmetic, Box<Expr>),
+    Function(Function, Box<Expr>),
+    Aggregate(Aggregate, Box<Expr>),
+    Subquery(Arc<Select>),
+    Condition(Box<Condition>),
+    Raw(Raw),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Arithmetic {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Function {
+    Date,
+    Time,
+    Year,
+    Month,
+    Day,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Aggregate {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Comparison {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl Expr {
+    /// `=`. Comparing with a NULL value, such as `None::<i64>`, matches rows where this is NULL.
+    pub fn eq(self, other: impl IntoExpr) -> Condition {
+        self.compare(Comparison::Eq, other)
+    }
+
+    /// `<>`. Comparing with a NULL value, such as `None::<i64>`, matches rows where this isn't NULL.
+    pub fn ne(self, other: impl IntoExpr) -> Condition {
+        self.compare(Comparison::Ne, other)
+    }
+
+    /// `<`.
+    pub fn lt(self, other: impl IntoExpr) -> Condition {
+        self.compare(Comparison::Lt, other)
+    }
+
+    /// `<=`.
+    pub fn le(self, other: impl IntoExpr) -> Condition {
+        self.compare(Comparison::Le, other)
+    }
+
+    /// `>`.
+    pub fn gt(self, other: impl IntoExpr) -> Condition {
+        self.compare(Comparison::Gt, other)
+    }
+
+    /// `>=`.
+    pub fn ge(self, other: impl IntoExpr) -> Condition {
+        self.compare(Comparison::Ge, other)
+    }
+
+    fn compare(self, comparison: Comparison, other: impl IntoExpr) -> Condition {
+        Condition(ConditionKind::Compare(self, comparison, other.into_expr()))
+    }
+
+    /// `in (...)` with a list of values, such as `[1, 2]` or `&ids`, or with a query.
+    /// An empty list matches no rows.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let ids = vec![3, 7, 42];
+    /// let listed = col("id").is_in(&ids);
+    /// let authors = col("id").is_in(db::table("posts").select(["user_id"]));
+    /// ```
+    pub fn is_in(self, list: impl IntoList) -> Condition {
+        list.__in(self)
+    }
+
+    /// `is null`. Negate it with `!` for `is not null`.
+    pub fn is_null(self) -> Condition {
+        Condition(ConditionKind::Null(self))
+    }
+
+    /// `between low and high`. The bounds are expressions, so they can be columns.
+    pub fn between(self, low: impl IntoExpr, high: impl IntoExpr) -> Condition {
+        Condition(ConditionKind::Between(self, low.into_expr(), high.into_expr()))
+    }
+
+    /// A `like` match, such as `col("name").like("%taylor%")`. PostgreSQL compares the column as
+    /// text with `ilike`, so the match ignores case. MySQL and SQLite use `like`, which ignores
+    /// case with MySQL's default collations and for ASCII letters on SQLite.
+    pub fn like(self, pattern: impl IntoExpr) -> Condition {
+        Condition(ConditionKind::Like(self, pattern.into_expr()))
+    }
+
+    /// The date part of a date and time.
+    #[must_use]
+    pub fn date(self) -> Self {
+        self.function(Function::Date)
+    }
+
+    /// The time part of a date and time.
+    #[must_use]
+    pub fn time(self) -> Self {
+        self.function(Function::Time)
+    }
+
+    /// The year, as an integer.
+    #[must_use]
+    pub fn year(self) -> Self {
+        self.function(Function::Year)
+    }
+
+    /// The month, as an integer from 1 to 12.
+    #[must_use]
+    pub fn month(self) -> Self {
+        self.function(Function::Month)
+    }
+
+    /// The day of the month, as an integer from 1 to 31.
+    #[must_use]
+    pub fn day(self) -> Self {
+        self.function(Function::Day)
+    }
+
+    fn function(self, function: Function) -> Self {
+        Self(ExprKind::Function(function, Box::new(self)))
+    }
+
+    /// `count(...)`. `col("*").count()` counts rows.
+    #[must_use]
+    pub fn count(self) -> Self {
+        self.aggregate(Aggregate::Count)
+    }
+
+    /// `sum(...)`.
+    #[must_use]
+    pub fn sum(self) -> Self {
+        self.aggregate(Aggregate::Sum)
+    }
+
+    /// `avg(...)`.
+    #[must_use]
+    pub fn avg(self) -> Self {
+        self.aggregate(Aggregate::Avg)
+    }
+
+    /// `min(...)`.
+    #[must_use]
+    pub fn min(self) -> Self {
+        self.aggregate(Aggregate::Min)
+    }
+
+    /// `max(...)`.
+    #[must_use]
+    pub fn max(self) -> Self {
+        self.aggregate(Aggregate::Max)
+    }
+
+    fn aggregate(self, aggregate: Aggregate) -> Self {
+        Self(ExprKind::Aggregate(aggregate, Box::new(self)))
+    }
+
+    /// Select this expression under another name: `col("created_at").max().alias("last_posted_at")`.
+    pub fn alias(self, alias: impl Into<String>) -> Selection {
+        Selection {
+            expr: self,
+            alias: Some(alias.into()),
+        }
+    }
+
+    /// Order by this expression, ascending.
+    pub fn asc(self) -> Order {
+        self.order(Direction::Asc)
+    }
+
+    /// Order by this expression, descending.
+    pub fn desc(self) -> Order {
+        self.order(Direction::Desc)
+    }
+
+    /// Order by this expression in the given direction, such as one parsed from a request.
+    pub fn order(self, direction: Direction) -> Order {
+        Order { expr: self, direction }
+    }
+}
+
+macro_rules! arithmetic {
+    ($($trait:ident $method:ident $operator:ident),*) => { $(
+        impl<R: IntoExpr> std::ops::$trait<R> for Expr {
+            type Output = Expr;
+
+            fn $method(self, rhs: R) -> Expr {
+                Expr(ExprKind::Binary(Box::new(self), Arithmetic::$operator, Box::new(rhs.into_expr())))
+            }
+        }
+    )* };
+}
+
+arithmetic!(Add add Add, Sub sub Subtract, Mul mul Multiply, Div div Divide, Rem rem Remainder);
+
+impl From<Raw> for Expr {
+    fn from(raw: Raw) -> Self {
+        Self(ExprKind::Raw(raw))
+    }
+}
+
+/// A condition that rows must meet. Combine conditions with `&` (and), `|` (or), and `!` (not).
+/// They group as SQL does, so `a & b | c` means `(a and b) or c`.
+///
+/// `None` as an `Option<Condition>` converts to a condition that every row meets, so optional
+/// filters need no branching.
+///
+/// ```
+/// use laravel::db::{Condition, col};
+///
+/// let role: Option<&str> = None;
+/// let visible = col("published").eq(true) & !col("deleted_at").is_null();
+/// let filter = Condition::from(role.map(|role| col("role").eq(role))) & visible;
+/// ```
+#[derive(Clone, Debug)]
+pub struct Condition(pub(crate) ConditionKind);
+
+/// Negation exists only as `Not`, so the compiler chooses `not in`, `is not null`, and similar forms.
+#[derive(Clone, Debug)]
+pub(crate) enum ConditionKind {
+    /// Empty means true.
+    All(Vec<Condition>),
+    /// Empty means false.
+    Any(Vec<Condition>),
+    Not(Box<Condition>),
+    Compare(Expr, Comparison, Expr),
+    In(Expr, List),
+    Null(Expr),
+    Between(Expr, Expr, Expr),
+    Like(Expr, Expr),
+    Exists(Arc<Select>),
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum List {
+    Items(Vec<Expr>),
+    Subquery(Arc<Select>),
+}
+
+impl Condition {
+    pub(crate) const fn always() -> Self {
+        Self(ConditionKind::All(Vec::new()))
+    }
+
+    pub(crate) fn is_always(&self) -> bool {
+        matches!(&self.0, ConditionKind::All(conditions) if conditions.is_empty())
+    }
+}
+
+impl std::ops::BitAnd for Condition {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self {
+        let mut conditions = match self.0 {
+            ConditionKind::All(conditions) => conditions,
+            kind => vec![Self(kind)],
+        };
+        match rhs.0 {
+            ConditionKind::All(more) => conditions.extend(more),
+            kind => conditions.push(Self(kind)),
+        }
+
+        Self(ConditionKind::All(conditions))
+    }
+}
+
+impl std::ops::BitOr for Condition {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        let mut conditions = match self.0 {
+            ConditionKind::Any(conditions) => conditions,
+            kind => vec![Self(kind)],
+        };
+        match rhs.0 {
+            ConditionKind::Any(more) => conditions.extend(more),
+            kind => conditions.push(Self(kind)),
+        }
+
+        Self(ConditionKind::Any(conditions))
+    }
+}
+
+impl std::ops::Not for Condition {
+    type Output = Self;
+
+    fn not(self) -> Self {
+        match self.0 {
+            ConditionKind::Not(inner) => *inner,
+            kind => Self(ConditionKind::Not(Box::new(Self(kind)))),
+        }
+    }
+}
+
+impl std::ops::BitAndAssign for Condition {
+    fn bitand_assign(&mut self, rhs: Self) {
+        *self = std::mem::replace(self, Self::always()) & rhs;
+    }
+}
+
+impl std::ops::BitOrAssign for Condition {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = std::mem::replace(self, Self::always()) | rhs;
+    }
+}
+
+impl From<Option<Self>> for Condition {
+    fn from(condition: Option<Self>) -> Self {
+        condition.unwrap_or_else(Self::always)
+    }
+}
+
+/// A boolean expression, such as a boolean column: `filter(col("active"))`.
+impl From<Expr> for Condition {
+    fn from(expr: Expr) -> Self {
+        Self(ConditionKind::Expr(expr))
+    }
+}
+
+impl From<Raw> for Condition {
+    fn from(raw: Raw) -> Self {
+        Self(ConditionKind::Expr(raw.into()))
+    }
+}
+
+/// SQL from [`raw`] with its bound values.
+#[derive(Clone, Debug)]
+pub struct Raw {
+    pub(crate) sql: SqlStr,
+    pub(crate) bindings: Vec<Value<'static>>,
+}
+
+impl Raw {
+    /// Bind the value for the next `?` in the SQL.
+    #[must_use]
+    pub fn bind<'a>(mut self, value: impl Into<Value<'a>>) -> Self {
+        self.bindings.push(value.into().into_owned());
+        self
+    }
+
+    /// Select this SQL under a name.
+    pub fn alias(self, alias: impl Into<String>) -> Selection {
+        Expr::from(self).alias(alias)
+    }
+}
+
+/// A position that takes a value. Strings, numbers, and other values become bound parameters, and
+/// expressions, raw SQL, conditions, and queries pass through.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be used as a value in a query",
+    label = "expected a value or an expression",
+    note = "use `col(..)` for a column, `db::raw(..)` for SQL, or a type that converts into `db::Value`"
+)]
+pub trait IntoExpr {
+    /// Convert into an expression.
+    fn into_expr(self) -> Expr;
+}
+
+impl<'a, T: Into<Value<'a>>> IntoExpr for T {
+    fn into_expr(self) -> Expr {
+        Expr(ExprKind::Value(self.into().into_owned()))
+    }
+}
+
+impl IntoExpr for Expr {
+    fn into_expr(self) -> Expr {
+        self
+    }
+}
+
+impl IntoExpr for Raw {
+    fn into_expr(self) -> Expr {
+        self.into()
+    }
+}
+
+impl IntoExpr for Condition {
+    fn into_expr(self) -> Expr {
+        Expr(ExprKind::Condition(Box::new(self)))
+    }
+}
+
+/// A query in a value position is a subquery that returns one value.
+impl IntoExpr for Builder {
+    fn into_expr(self) -> Expr {
+        Expr(ExprKind::Subquery(Arc::new(self.query)))
+    }
+}
+
+/// A position that takes a name. Strings parse as column names, and expressions pass through.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't name a column",
+    label = "expected a column name or an expression",
+    note = "pass a name such as `\"users.email\"`, or an expression such as `col(..)` or `db::raw(..)`"
+)]
+pub trait IntoColumn {
+    /// Convert into an expression.
+    fn into_column(self) -> Expr;
+}
+
+impl IntoColumn for &str {
+    fn into_column(self) -> Expr {
+        col(self)
+    }
+}
+
+impl IntoColumn for String {
+    fn into_column(self) -> Expr {
+        col(self)
+    }
+}
+
+impl IntoColumn for &String {
+    fn into_column(self) -> Expr {
+        col(self)
+    }
+}
+
+impl IntoColumn for Expr {
+    fn into_column(self) -> Expr {
+        self
+    }
+}
+
+impl IntoColumn for Raw {
+    fn into_column(self) -> Expr {
+        self.into()
+    }
+}
+
+/// The right side of [`Expr::is_in`]: a collection of values, or a query.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be the list of `is_in`",
+    label = "expected a list of values or a query",
+    note = "pass an array, a `Vec`, a slice, or a reference to one, or a query such as `db::table(..)`"
+)]
+pub trait IntoList {
+    #[doc(hidden)]
+    fn __in(self, expr: Expr) -> Condition;
+}
+
+impl<I: IntoIterator<Item: IntoExpr>> IntoList for I {
+    fn __in(self, expr: Expr) -> Condition {
+        let items = self.into_iter().map(IntoExpr::into_expr).collect();
+        Condition(ConditionKind::In(expr, List::Items(items)))
+    }
+}
+
+impl IntoList for Builder {
+    fn __in(self, expr: Expr) -> Condition {
+        Condition(ConditionKind::In(expr, List::Subquery(Arc::new(self.query))))
+    }
+}
+
+/// One item of a select list. A string is a column name with an optional alias, such as
+/// `"users.name as author"`.
+#[derive(Clone, Debug)]
+pub struct Selection {
+    pub(crate) expr: Expr,
+    pub(crate) alias: Option<String>,
+}
+
+impl From<&str> for Selection {
+    fn from(name: &str) -> Self {
+        match split_alias(name) {
+            (name, Some(alias)) => col(name).alias(alias),
+            (name, None) => col(name).into(),
+        }
+    }
+}
+
+impl From<String> for Selection {
+    fn from(name: String) -> Self {
+        name.as_str().into()
+    }
+}
+
+impl From<Expr> for Selection {
+    fn from(expr: Expr) -> Self {
+        Self { expr, alias: None }
+    }
+}
+
+impl From<Raw> for Selection {
+    fn from(raw: Raw) -> Self {
+        Expr::from(raw).into()
+    }
+}
+
+/// Split `name as alias`, matching `as` in any case.
+fn split_alias(text: &str) -> (&str, Option<&str>) {
+    match text.to_ascii_lowercase().rfind(" as ") {
+        Some(index) => (text[..index].trim(), Some(text[index + 4..].trim())),
+        None => (text.trim(), None),
+    }
+}
+
+/// A select list: an array or `Vec` of one item type, or a tuple to mix item types.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be a select list",
+    label = "expected an array of names or a tuple of items",
+    note = "pass names such as `[\"id\", \"name\"]`, or a tuple to mix names and expressions, such as `(\"id\", col(\"votes\").sum().alias(\"total\"))`"
+)]
+pub trait IntoSelections {
+    /// Convert into select list items.
+    fn into_selections(self) -> Vec<Selection>;
+}
+
+impl<T: Into<Selection>, const N: usize> IntoSelections for [T; N] {
+    fn into_selections(self) -> Vec<Selection> {
+        self.into_iter().map(Into::into).collect()
+    }
+}
+
+impl<T: Into<Selection>> IntoSelections for Vec<T> {
+    fn into_selections(self) -> Vec<Selection> {
+        self.into_iter().map(Into::into).collect()
+    }
+}
+
+macro_rules! selection_tuples {
+    ($(($($item:ident),+)),+) => { $(
+        impl<$($item: Into<Selection>),+> IntoSelections for ($($item,)+) {
+            #[expect(non_snake_case, reason = "the bindings reuse the type parameter names")]
+            fn into_selections(self) -> Vec<Selection> {
+                let ($($item,)+) = self;
+                vec![$($item.into()),+]
+            }
+        }
+    )+ };
+}
+
+selection_tuples!(
+    (A),
+    (A, B),
+    (A, B, C),
+    (A, B, C, D),
+    (A, B, C, D, E),
+    (A, B, C, D, E, F),
+    (A, B, C, D, E, F, G),
+    (A, B, C, D, E, F, G, H),
+    (A, B, C, D, E, F, G, H, I),
+    (A, B, C, D, E, F, G, H, I, J),
+    (A, B, C, D, E, F, G, H, I, J, K),
+    (A, B, C, D, E, F, G, H, I, J, K, L)
+);
+
+/// A sort direction. Parse one from a request with `"desc".parse()`, which ignores case.
+///
+/// ```
+/// use laravel::db::{Direction, col};
+///
+/// let direction: Direction = "DESC".parse()?;
+/// let order = col("created_at").order(direction);
+/// # Ok::<_, laravel::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    /// Smallest first.
+    Asc,
+    /// Largest first.
+    Desc,
+}
+
+impl FromStr for Direction {
+    type Err = crate::Error;
+
+    fn from_str(direction: &str) -> crate::Result<Self> {
+        if direction.eq_ignore_ascii_case("asc") {
+            Ok(Self::Asc)
+        } else if direction.eq_ignore_ascii_case("desc") {
+            Ok(Self::Desc)
+        } else {
+            Err(crate::abort_with(400, "The sort direction must be asc or desc."))
+        }
+    }
+}
+
+/// One item of an `order by`: a column name (ascending), or an expression with a direction.
+#[derive(Clone, Debug)]
+pub struct Order {
+    pub(crate) expr: Expr,
+    pub(crate) direction: Direction,
+}
+
+impl From<&str> for Order {
+    fn from(name: &str) -> Self {
+        col(name).asc()
+    }
+}
+
+impl From<String> for Order {
+    fn from(name: String) -> Self {
+        col(name).asc()
+    }
+}
+
+impl From<Expr> for Order {
+    fn from(expr: Expr) -> Self {
+        expr.asc()
+    }
+}
+
+impl From<Raw> for Order {
+    fn from(raw: Raw) -> Self {
+        Expr::from(raw).asc()
+    }
+}
+
+/// What a query reads from or joins: a table name with an optional alias, such as
+/// `"users as u"`, a subquery from [`sub`](crate::db::sub), or raw SQL.
+#[derive(Clone, Debug)]
+pub struct Source(pub(crate) SourceKind);
+
+#[derive(Clone, Debug)]
+pub(crate) enum SourceKind {
+    Table { name: Vec<String>, alias: Option<String> },
+    Subquery { query: Arc<Select>, alias: String },
+    Raw(Raw),
+}
+
+impl From<&str> for Source {
+    fn from(text: &str) -> Self {
+        let (name, alias) = split_alias(text);
+        Self(SourceKind::Table {
+            name: name.split('.').map(str::to_owned).collect(),
+            alias: alias.map(str::to_owned),
+        })
+    }
+}
+
+impl From<String> for Source {
+    fn from(text: String) -> Self {
+        text.as_str().into()
+    }
+}
+
+impl From<Raw> for Source {
+    fn from(raw: Raw) -> Self {
+        Self(SourceKind::Raw(raw))
+    }
+}
+
+/// Column names and the values to write to them, in order. Build them with
+/// [`values!`](crate::db::values) or [`Values::set`].
+///
+/// ```
+/// use laravel::db::{Values, col};
+///
+/// let values = Values::new().set("name", "Taylor").set("votes", col("votes") + 1);
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct Values(pub(crate) Vec<(ColumnRef, Expr)>);
+
+impl Values {
+    /// No values.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set `column`, replacing an earlier value for the same column. A JSON path such as
+    /// `"options->theme"` sets one key inside a JSON column when updating.
+    #[must_use]
+    pub fn set(mut self, column: impl AsRef<str>, value: impl IntoExpr) -> Self {
+        let column = ColumnRef::parse(column.as_ref());
+        let value = value.into_expr();
+        match self.0.iter_mut().find(|(existing, _)| *existing == column) {
+            Some((_, existing)) => *existing = value,
+            None => self.0.push((column, value)),
+        }
+
+        self
+    }
+
+    pub(crate) fn conditions(&self) -> impl Iterator<Item = Condition> {
+        self.0
+            .iter()
+            .map(|(column, value)| Expr(ExprKind::Column(column.clone())).eq(value.clone()))
+    }
+}

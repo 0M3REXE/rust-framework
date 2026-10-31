@@ -1,0 +1,369 @@
+//! Fluent, driver-neutral queries that compile to [`AnyQuery`](crate::db::AnyQuery).
+
+mod compile;
+mod execute;
+mod expr;
+
+use std::sync::Arc;
+
+use super::AnyConnection;
+
+pub use self::compile::Sql;
+pub use self::execute::{IntoRows, IntoUpdates};
+pub use self::expr::{
+    Condition, Direction, Expr, IntoColumn, IntoExpr, IntoList, IntoSelections, Order, Raw, Selection, Source, Values,
+    all, any, col, excluded, exists, raw,
+};
+
+use self::expr::SourceKind;
+
+/// Start a query on a table of the default connection. The connection is resolved when the query
+/// runs, so `db::using_connection` and open transactions apply.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db::{self, col};
+///
+/// #[derive(db::FromRow)]
+/// struct User { id: i64, name: String }
+///
+/// let users: Vec<User> = db::table("users")
+///     .filter(col("active").eq(true) & col("votes").gt(100))
+///     .order_by(col("created_at").desc())
+///     .limit(10)
+///     .get()
+///     .await?;
+/// # Ok(()) }
+/// ```
+pub fn table(source: impl Into<Source>) -> Builder {
+    Builder::new(Target::Default, source.into())
+}
+
+/// A query used as a table, under `alias`, for [`table`] or a join.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let latest = db::table("posts")
+///     .select(("user_id", col("created_at").max().alias("last_posted_at")))
+///     .group_by(["user_id"]);
+/// let authors = db::table("users").join(db::sub(latest, "latest"), col("latest.user_id").eq(col("users.id")));
+/// ```
+pub fn sub(query: Builder, alias: impl Into<String>) -> Source {
+    Source(SourceKind::Subquery {
+        query: Arc::new(query.query),
+        alias: alias.into(),
+    })
+}
+
+impl AnyConnection {
+    /// Start a query on a table of this connection.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{self, col};
+    ///
+    /// let signups = db::connection("reporting")?.table("events").filter(col("kind").eq("signup")).count().await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn table(&self, source: impl Into<Source>) -> Builder {
+        Builder::new(Target::Connection(self.clone()), source.into())
+    }
+}
+
+/// A query as a value. Clause methods take and return it, and running it borrows it, so one query
+/// can both count and fetch. A query owns its values, so it's `Send` and `'static`: store it, clone
+/// it to build on it in several directions, or return it from a function. The future that runs a
+/// query doesn't borrow it.
+#[derive(Clone, Debug)]
+#[must_use = "a query does nothing until it runs"]
+pub struct Builder {
+    target: Target,
+    pub(crate) query: Select,
+    use_write_connection: bool,
+}
+
+#[derive(Clone, Debug)]
+enum Target {
+    /// Resolve the default connection when the query runs.
+    Default,
+    Connection(AnyConnection),
+}
+
+/// The statement tree of a select. Writes use its source and filter.
+#[derive(Clone, Debug)]
+pub(crate) struct Select {
+    pub(crate) distinct: bool,
+    /// Empty means `*`.
+    pub(crate) columns: Vec<Selection>,
+    pub(crate) from: Source,
+    pub(crate) joins: Vec<Join>,
+    /// A conjunction. Nothing appends an `or` at this level.
+    pub(crate) filter: Vec<Condition>,
+    pub(crate) group_by: Vec<Expr>,
+    pub(crate) having: Vec<Condition>,
+    pub(crate) order_by: Vec<Order>,
+    pub(crate) limit: Option<u64>,
+    pub(crate) offset: Option<u64>,
+    pub(crate) unions: Vec<Union>,
+    pub(crate) lock: Option<Lock>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Join {
+    pub(crate) source: Source,
+    pub(crate) kind: JoinKind,
+}
+
+/// A cross join has no `on`, so it carries no condition.
+#[derive(Clone, Debug)]
+pub(crate) enum JoinKind {
+    Inner(Condition),
+    Left(Condition),
+    Right(Condition),
+    Cross,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Union {
+    pub(crate) all: bool,
+    pub(crate) query: Arc<Select>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Lock {
+    Update,
+    Share,
+}
+
+impl Select {
+    fn new(from: Source) -> Self {
+        Self {
+            distinct: false,
+            columns: Vec::new(),
+            from,
+            joins: Vec::new(),
+            filter: Vec::new(),
+            group_by: Vec::new(),
+            having: Vec::new(),
+            order_by: Vec::new(),
+            limit: None,
+            offset: None,
+            unions: Vec::new(),
+            lock: None,
+        }
+    }
+}
+
+impl Builder {
+    fn new(target: Target, from: Source) -> Self {
+        Self {
+            target,
+            query: Select::new(from),
+            use_write_connection: false,
+        }
+    }
+
+    /// Replace the selected columns. Strings are names, with an optional alias:
+    /// `["id", "users.name as author"]`. A tuple mixes item types:
+    /// `("user_id", col("votes").sum().alias("total"))`.
+    pub fn select(mut self, columns: impl IntoSelections) -> Self {
+        self.query.columns = columns.into_selections();
+        self
+    }
+
+    /// Add columns to the selection.
+    pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
+        self.query.columns.extend(columns.into_selections());
+        self
+    }
+
+    /// Return only distinct rows.
+    pub fn distinct(mut self) -> Self {
+        self.query.distinct = true;
+        self
+    }
+
+    /// `inner join`. `on` is any condition, so it can compare columns, compare with values, or group.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let query = db::table("users")
+    ///     .join("contacts as c", col("c.user_id").eq(col("users.id")) & col("c.kind").eq("primary"));
+    /// ```
+    pub fn join(self, source: impl Into<Source>, on: impl Into<Condition>) -> Self {
+        self.push_join(source.into(), JoinKind::Inner(on.into()))
+    }
+
+    /// `left join`.
+    pub fn left_join(self, source: impl Into<Source>, on: impl Into<Condition>) -> Self {
+        self.push_join(source.into(), JoinKind::Left(on.into()))
+    }
+
+    /// `right join`.
+    pub fn right_join(self, source: impl Into<Source>, on: impl Into<Condition>) -> Self {
+        self.push_join(source.into(), JoinKind::Right(on.into()))
+    }
+
+    /// `cross join`.
+    pub fn cross_join(self, source: impl Into<Source>) -> Self {
+        self.push_join(source.into(), JoinKind::Cross)
+    }
+
+    fn push_join(mut self, source: Source, kind: JoinKind) -> Self {
+        self.query.joins.push(Join { source, kind });
+        self
+    }
+
+    /// Keep rows that meet `condition`. Each call adds a condition that must also hold, so one
+    /// call's `|` never regroups another's. `None` adds nothing.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let role: Option<&str> = Some("admin");
+    /// let query = db::table("users")
+    ///     .filter(col("status").eq("featured") | col("votes").ge(50))
+    ///     .filter(role.map(|role| col("role").eq(role)));
+    /// ```
+    pub fn filter(mut self, condition: impl Into<Condition>) -> Self {
+        let condition = condition.into();
+        if !condition.is_always() {
+            self.query.filter.push(condition);
+        }
+        self
+    }
+
+    /// Group rows by columns or expressions.
+    pub fn group_by(mut self, columns: impl IntoIterator<Item: IntoColumn>) -> Self {
+        self.query
+            .group_by
+            .extend(columns.into_iter().map(IntoColumn::into_column));
+        self
+    }
+
+    /// Keep groups that meet `condition`, such as `col("*").count().gt(10)`.
+    pub fn having(mut self, condition: impl Into<Condition>) -> Self {
+        let condition = condition.into();
+        if !condition.is_always() {
+            self.query.having.push(condition);
+        }
+        self
+    }
+
+    /// Order by a column name, ascending, or by an expression with a direction, such as
+    /// `col("created_at").desc()`. Calls add to the ordering.
+    pub fn order_by(mut self, order: impl Into<Order>) -> Self {
+        self.query.order_by.push(order.into());
+        self
+    }
+
+    /// Return at most `limit` rows.
+    pub const fn limit(mut self, limit: u64) -> Self {
+        self.query.limit = Some(limit);
+        self
+    }
+
+    /// Skip the first `offset` rows.
+    pub const fn offset(mut self, offset: u64) -> Self {
+        self.query.offset = Some(offset);
+        self
+    }
+
+    /// Return page `page` of `per_page` rows. Pages start at 1, and page 0 is page 1.
+    pub const fn for_page(self, page: u64, per_page: u64) -> Self {
+        self.offset(page.saturating_sub(1).saturating_mul(per_page))
+            .limit(per_page)
+    }
+
+    /// Add the rows of another query, without duplicates. This query's ordering, limit, and offset
+    /// apply to the combined rows.
+    pub fn union(mut self, query: Self) -> Self {
+        self.query.unions.push(Union {
+            all: false,
+            query: Arc::new(query.query),
+        });
+        self
+    }
+
+    /// Add the rows of another query, keeping duplicates.
+    pub fn union_all(mut self, query: Self) -> Self {
+        self.query.unions.push(Union {
+            all: true,
+            query: Arc::new(query.query),
+        });
+        self
+    }
+
+    /// Lock the selected rows for update until the transaction ends. SQLite has no row locks and
+    /// leaves the clause out.
+    pub const fn lock_for_update(mut self) -> Self {
+        self.query.lock = Some(Lock::Update);
+        self
+    }
+
+    /// Lock the selected rows against writes by other transactions until the transaction ends.
+    /// SQLite leaves the clause out.
+    pub const fn shared_lock(mut self) -> Self {
+        self.query.lock = Some(Lock::Share);
+        self
+    }
+
+    /// Apply `clauses` when `condition` holds.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let newest_first = true;
+    /// let query = db::table("posts").when(newest_first, |query| query.order_by(col("created_at").desc()));
+    /// ```
+    pub fn when(self, condition: bool, clauses: impl FnOnce(Self) -> Self) -> Self {
+        if condition { clauses(self) } else { self }
+    }
+
+    /// Apply `clauses` with the value when `value` is `Some`.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let per_page: Option<u64> = Some(25);
+    /// let query = db::table("posts").when_some(per_page, |query, per_page| query.limit(per_page));
+    /// ```
+    pub fn when_some<V>(self, value: Option<V>, clauses: impl FnOnce(Self, V) -> Self) -> Self {
+        match value {
+            Some(value) => clauses(self, value),
+            None => self,
+        }
+    }
+
+    /// Read from the writer, for reads that must see this request's writes.
+    pub const fn use_write_connection(mut self) -> Self {
+        self.use_write_connection = true;
+        self
+    }
+}
+
+/// Build [`Values`] from `column: value` pairs. A key is a column name, or a string for a JSON
+/// path such as `"options->theme"`. A value is anything that converts into an expression, so
+/// `col("votes") + 1` increments.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let row = db::values! { name: "Taylor", votes: 0 };
+/// let changes = db::values! { votes: col("votes") + 1, "options->theme": "dark" };
+/// ```
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __db_values {
+    (@key $key:ident) => {
+        ::std::stringify!($key)
+    };
+    (@key $key:literal) => {
+        $key
+    };
+    ($($key:tt : $value:expr),* $(,)?) => {
+        $crate::db::Values::new() $(.set($crate::__db_values!(@key $key), $value))*
+    };
+}

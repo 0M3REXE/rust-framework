@@ -14,6 +14,7 @@
 //! ```
 
 mod backend;
+mod builder;
 pub(crate) mod callbacks;
 mod connection;
 pub(crate) mod defaults;
@@ -44,6 +45,10 @@ use self::pools::{Lifecycle, Mode, Pools};
 use self::routing::RoutingState;
 
 pub use self::backend::Backend;
+pub use self::builder::{
+    Builder, Condition, Direction, Expr, IntoColumn, IntoExpr, IntoList, IntoRows, IntoSelections, IntoUpdates, Order,
+    Raw, Selection, Source, Sql, Values, all, any, col, excluded, exists, raw, sub, table,
+};
 pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};
@@ -61,6 +66,7 @@ pub use self::neutral::{
 };
 pub use self::query::{Query, ResultSet};
 pub use self::transaction::Transaction;
+pub use crate::__db_values as values;
 /// Bind and decode fieldless enums as text on driver-neutral queries.
 /// The type must implement Serde `Serialize` and `Deserialize`. The derive uses their string
 /// representation, renames, and aliases. Non-string serialization fails before query execution.

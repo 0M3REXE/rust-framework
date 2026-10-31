@@ -124,6 +124,11 @@ impl<'c> AnyQuery<'c> {
         dispatch!(self, AnyQuery, query => query.__finish_template(sql, empty_list).into(), error => AnyQuery::Failed(error))
     }
 
+    /// Report this query's diagnostics and errors at `location`, for a query the framework builds for the application.
+    pub(crate) fn at(self, location: &'static std::panic::Location<'static>) -> Self {
+        dispatch!(self, AnyQuery, query => query.at(location).into(), error => AnyQuery::Failed(error))
+    }
+
     /// Route reads for this query to the writer. Writes and transactions already use it.
     pub fn use_write_connection(self) -> Self {
         dispatch!(self, AnyQuery, query => query.use_write_connection().into(), error => AnyQuery::Failed(error))

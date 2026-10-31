@@ -30,7 +30,7 @@ use crate::numeric::Decimal;
 ///     .insert().await?;
 /// # Ok(()) }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Value<'a> {
     /// Boolean or SQL NULL.
@@ -87,12 +87,90 @@ impl Value<'_> {
             Err(error) => Self::Json(Some(EncodedJson(Err(Arc::new(error))))),
         }
     }
+
+    /// Copy borrowed text, bytes, and decimals, so the value can outlive what it borrowed.
+    pub(crate) fn into_owned(self) -> Value<'static> {
+        match self {
+            Self::Boolean(value) => Value::Boolean(value),
+            Self::SmallInteger(value) => Value::SmallInteger(value),
+            Self::Integer(value) => Value::Integer(value),
+            Self::BigInteger(value) => Value::BigInteger(value),
+            Self::UnsignedInteger(value) => Value::UnsignedInteger(value),
+            Self::Real(value) => Value::Real(value),
+            Self::Double(value) => Value::Double(value),
+            Self::Text(value) => Value::Text(value.map(|value| Cow::Owned(value.into_owned()))),
+            Self::Binary(value) => Value::Binary(value.map(|value| Cow::Owned(value.into_owned()))),
+            Self::Date(value) => Value::Date(value),
+            Self::Time(value) => Value::Time(value),
+            Self::DateTime(value) => Value::DateTime(value),
+            Self::Timestamp(value) => Value::Timestamp(value),
+            Self::Decimal(value) => Value::Decimal(value.map(|value| Cow::Owned(value.into_owned()))),
+            Self::Json(value) => Value::Json(value),
+            Self::Uuid(value) => Value::Uuid(value),
+            Self::Ulid(value) => Value::Ulid(value),
+        }
+    }
+
+    pub(crate) const fn is_null(&self) -> bool {
+        match self {
+            Self::Boolean(value) => value.is_none(),
+            Self::SmallInteger(value) => value.is_none(),
+            Self::Integer(value) => value.is_none(),
+            Self::BigInteger(value) => value.is_none(),
+            Self::UnsignedInteger(value) => value.is_none(),
+            Self::Real(value) => value.is_none(),
+            Self::Double(value) => value.is_none(),
+            Self::Text(value) => value.is_none(),
+            Self::Binary(value) => value.is_none(),
+            Self::Date(value) => value.is_none(),
+            Self::Time(value) => value.is_none(),
+            Self::DateTime(value) => value.is_none(),
+            Self::Timestamp(value) => value.is_none(),
+            Self::Decimal(value) => value.is_none(),
+            Self::Json(value) => value.is_none(),
+            Self::Uuid(value) => value.is_none(),
+            Self::Ulid(value) => value.is_none(),
+        }
+    }
+
+    /// This value as a JSON document. SQL NULL becomes JSON null, and decimals become exact numbers.
+    pub(crate) fn to_json(&self) -> crate::Result<serde_json::Value> {
+        let json = match self {
+            Self::Boolean(value) => serde_json::to_value(value),
+            Self::SmallInteger(value) => serde_json::to_value(value),
+            Self::Integer(value) => serde_json::to_value(value),
+            Self::BigInteger(value) => serde_json::to_value(value),
+            Self::UnsignedInteger(value) => serde_json::to_value(value),
+            Self::Real(value) => serde_json::to_value(value),
+            Self::Double(value) => serde_json::to_value(value),
+            Self::Text(value) => serde_json::to_value(value),
+            Self::Binary(value) => serde_json::to_value(value),
+            Self::Date(value) => serde_json::to_value(value),
+            Self::Time(value) => serde_json::to_value(value),
+            Self::DateTime(value) => serde_json::to_value(value),
+            Self::Timestamp(value) => serde_json::to_value(value),
+            Self::Decimal(None) | Self::Json(None) => Ok(serde_json::Value::Null),
+            Self::Decimal(Some(value)) => value.to_string().parse().map(serde_json::Value::Number),
+            Self::Json(Some(EncodedJson(json))) => return json.clone().map_err(crate::Error::from),
+            Self::Uuid(value) => serde_json::to_value(value),
+            Self::Ulid(value) => serde_json::to_value(value),
+        };
+
+        Ok(json?)
+    }
 }
 
 /// The JSON that a [`Value::Json`] binds, or the error from serializing it. The query returns
 /// that error when it executes.
 #[derive(Clone, Debug)]
 pub struct EncodedJson(pub(super) Result<serde_json::Value, Arc<serde_json::Error>>);
+
+/// Equal when both hold the same JSON. A serialization error equals nothing.
+impl PartialEq for EncodedJson {
+    fn eq(&self, other: &Self) -> bool {
+        matches!((&self.0, &other.0), (Ok(left), Ok(right)) if left == right)
+    }
+}
 
 impl serde::Serialize for EncodedJson {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
