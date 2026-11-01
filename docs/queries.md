@@ -75,6 +75,7 @@ let orders: Vec<Order> = paid.order_by("id").limit(20).get().await?;
 | `sole::<T>()` | The only matching row. Fails with a 404 error when no row matches, and a 500 error when several do |
 | `value::<T>(column)` | One column of the first row, or `None` |
 | `pluck::<T>(column)` | One column of every row, as `Vec<T>` |
+| `get::<(A, B)>()` | Every row as a tuple, one column per element |
 | `exists()` | Whether any row matches |
 
 ```rust
@@ -94,6 +95,14 @@ When the query's `select` returns the column, `pluck` and `value` keep that sele
 
 ```rust
 let loud: Vec<String> = db::table("posts").select([db::raw!("upper(title)").alias("loud")]).pluck("loud").await?;
+```
+
+A tuple of values maps a row by position, one column per element. Collect pairs into a map to key one column by another:
+
+```rust
+use std::collections::HashMap;
+
+let titles: HashMap<String, String> = db::table("roles").select(["name", "title"]).get::<(String, String)>().await?.into_iter().collect();
 ```
 
 A column of [your own type](database.md#mapping-rows-to-structs) works in `pluck`, `value`, and `FromRow` structs once it implements `db::Decode`.

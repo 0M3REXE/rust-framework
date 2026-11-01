@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures_util::TryStreamExt;
@@ -850,6 +851,7 @@ async fn execution_contract(definition: ConnectionConfig) -> laravel::Result<()>
         create_tables().await?;
         writes_and_retrieval().await?;
         inserts_from_queries().await?;
+        rows_as_tuples().await?;
         json_paths().await?;
         joins_and_unions().await?;
         chunks_and_cursors().await?;
@@ -1133,6 +1135,45 @@ async fn inserts_from_queries() -> laravel::Result<()> {
         ["Abigail", "Mohamed", "Nuno", "Taylor Otwell"]
     );
     assert_eq!(names().order_by("name").pluck::<i64>("votes").await?, [30, 0, 1, 26]);
+
+    Ok(())
+}
+
+async fn rows_as_tuples() -> laravel::Result<()> {
+    let names = || db::table("qb_names").select(["name", "votes"]).order_by("name");
+
+    assert_eq!(
+        names().get::<(String, i64)>().await?,
+        [
+            ("Abigail".to_owned(), 30),
+            ("Mohamed".to_owned(), 0),
+            ("Nuno".to_owned(), 1),
+            ("Taylor Otwell".to_owned(), 26),
+        ]
+    );
+    let votes: HashMap<String, i64> = names().get::<(String, i64)>().await?.into_iter().collect();
+    assert_eq!(votes.len(), 4);
+    assert_eq!(votes["Nuno"], 1);
+    let first: Option<(i64, Option<String>, String)> = db::table("qb_names")
+        .select(("votes", db::raw!("null").alias("missing"), "name"))
+        .order_by("name")
+        .first()
+        .await?;
+    assert_eq!(first, Some((30, None, "Abigail".to_owned())));
+    let one: Option<(String,)> = names().select(["name"]).first().await?;
+    assert_eq!(one, Some(("Abigail".to_owned(),)));
+
+    let error = names().get::<(String,)>().await.unwrap_err();
+    assert_eq!(error.status().as_u16(), 500);
+    assert_eq!(
+        error.to_string(),
+        "a database query mapped to a tuple must return one column per element, 1 expected and 2 returned"
+    );
+    let error = names().get::<(String, i64, i64)>().await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "a database query mapped to a tuple must return one column per element, 3 expected and 2 returned"
+    );
 
     Ok(())
 }

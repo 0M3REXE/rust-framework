@@ -40,6 +40,20 @@ use super::temporal;
 ///
 /// Every [`Decode`] type maps from a row with exactly one column, so `select_as::<i64>()`
 /// reads one value from each row. Use `Option<T>` when the column can be SQL NULL.
+///
+/// A tuple of 1 to 12 [`Decode`] types maps from a row with one column per element, by position.
+/// A row with a different number of columns fails.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use std::collections::HashMap;
+///
+/// use laravel::db;
+///
+/// let titles: HashMap<String, String> =
+///     db::table("roles").select(["name", "title"]).get::<(String, String)>().await?.into_iter().collect();
+/// # Ok(()) }
+/// ```
 pub trait FromRow: Sized {
     /// Decode this value from a row, returning missing-column or decoding errors.
     ///
@@ -60,6 +74,41 @@ impl<T: Decode> FromRow for T {
         row.try_get(name)
     }
 }
+
+macro_rules! tuple_from_row {
+    ($(($($item:ident $index:literal),+)),+) => { $(
+        impl<$($item: Decode),+> FromRow for ($($item,)+) {
+            fn from_row(row: &AnyRow) -> Result<Self> {
+                let expected = [$($index),+].len();
+                if row.len() != expected {
+                    return Err(crate::abort_with(
+                        500,
+                        format!(
+                            "a database query mapped to a tuple must return one column per element, {expected} expected and {} returned",
+                            row.len()
+                        ),
+                    ));
+                }
+                Ok(($(row.try_get::<$item>(ColumnIndex::Position($index))?,)+))
+            }
+        }
+    )+ };
+}
+
+tuple_from_row!(
+    (A 0),
+    (A 0, B 1),
+    (A 0, B 1, C 2),
+    (A 0, B 1, C 2, D 3),
+    (A 0, B 1, C 2, D 3, E 4),
+    (A 0, B 1, C 2, D 3, E 4, F 5),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11)
+);
 
 /// A native row decoded only when a column is requested.
 /// Unsupported native columns remain accessible by matching the driver's variant.
