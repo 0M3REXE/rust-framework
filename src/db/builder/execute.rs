@@ -405,7 +405,7 @@ impl Builder {
         let mut offset = query.offset.take();
         // The key comes back under its column's name, without a table...
         let key = match &column.0 {
-            ExprKind::Column(column) => column.plain_name().map(str::to_owned),
+            ExprKind::Column(column) => column.named().map(str::to_owned),
             _ => None,
         };
         let location = Location::caller();

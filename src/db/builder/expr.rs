@@ -23,7 +23,7 @@ use crate::db::template::TableName;
 /// let total = col("price") * col("quantity");
 /// ```
 pub fn col(name: impl AsRef<str>) -> Expr {
-    Expr(ExprKind::Column(ColumnRef::parse(name.as_ref())))
+    Target::parse(name.as_ref()).into()
 }
 
 /// A value or a subquery as an expression, so it can be the left side of a comparison.
@@ -268,18 +268,24 @@ pub fn excluded(column: impl Into<String>) -> Expr {
     Expr(ExprKind::Excluded(column.into()))
 }
 
-/// A column reference: `[schema.][table.]column[->key[n]...]` or `[table.]*`.
+/// A column reference: `[schema.][table.]column` or `[table.]*`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ColumnRef {
     pub(crate) qualifiers: Vec<String>,
     pub(crate) name: ColumnName,
 }
 
-/// A star can't carry a JSON path.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ColumnName {
     Star,
-    Named { name: String, json: Vec<JsonKey> },
+    Named(String),
+}
+
+/// A path into a JSON column, as in `options->languages[0]`. It has at least one key.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct JsonPath {
+    pub(crate) column: ColumnRef,
+    pub(crate) keys: Vec<JsonKey>,
 }
 
 /// One step into a JSON document. Keys are checked when the query compiles, where they become SQL literals.
@@ -289,35 +295,51 @@ pub(crate) enum JsonKey {
     Index(u64),
 }
 
-impl ColumnRef {
+/// What a column name such as `"users.options->theme"` names: a column, or a path into a JSON
+/// column. A star can't carry a path.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Target {
+    Column(ColumnRef),
+    Json(JsonPath),
+}
+
+impl Target {
     pub(crate) fn parse(text: &str) -> Self {
         let mut segments = text.split("->");
         let base = segments.next().unwrap_or_default();
-        let json = segments.flat_map(parse_json_segment).collect();
+        let keys: Vec<JsonKey> = segments.flat_map(parse_json_segment).collect();
         let mut qualifiers: Vec<String> = base.split('.').map(str::to_owned).collect();
         let name = qualifiers.pop().unwrap_or_default();
-        let name = if name == "*" {
-            ColumnName::Star
-        } else {
-            ColumnName::Named { name, json }
+        let column = ColumnRef {
+            qualifiers,
+            name: if name == "*" {
+                ColumnName::Star
+            } else {
+                ColumnName::Named(name)
+            },
         };
-
-        Self { qualifiers, name }
-    }
-
-    /// The JSON path, empty for a star or a plain column.
-    pub(crate) fn json(&self) -> &[JsonKey] {
-        match &self.name {
-            ColumnName::Named { json, .. } => json,
-            ColumnName::Star => &[],
+        match column.name {
+            ColumnName::Named(_) if !keys.is_empty() => Self::Json(JsonPath { column, keys }),
+            _ => Self::Column(column),
         }
     }
+}
 
-    /// The name of a plain column, without a star or a JSON path.
-    pub(crate) fn plain_name(&self) -> Option<&str> {
+impl From<Target> for Expr {
+    fn from(target: Target) -> Self {
+        Self(match target {
+            Target::Column(column) => ExprKind::Column(column),
+            Target::Json(path) => ExprKind::Json(path),
+        })
+    }
+}
+
+impl ColumnRef {
+    /// The column's name, unless it's a star.
+    pub(crate) fn named(&self) -> Option<&str> {
         match &self.name {
-            ColumnName::Named { name, json } if json.is_empty() => Some(name),
-            _ => None,
+            ColumnName::Named(name) => Some(name),
+            ColumnName::Star => None,
         }
     }
 }
@@ -352,6 +374,7 @@ pub struct Expr(pub(crate) ExprKind);
 #[derive(Clone, Debug)]
 pub(crate) enum ExprKind {
     Column(ColumnRef),
+    Json(JsonPath),
     Value(Value<'static>),
     Excluded(String),
     Binary(Box<Expr>, Arithmetic, Box<Expr>),
@@ -1032,7 +1055,7 @@ impl Selection {
     pub(crate) fn output_name(&self) -> Option<&str> {
         match (&self.alias, &self.expr.0) {
             (Some(alias), _) => Some(alias),
-            (None, ExprKind::Column(column)) => column.plain_name(),
+            (None, ExprKind::Column(column)) => column.named(),
             _ => None,
         }
     }
@@ -1228,7 +1251,7 @@ impl From<Raw> for Source {
 /// let values = Values::new().set("name", "Taylor").set("votes", col("votes") + 1);
 /// ```
 #[derive(Clone, Debug, Default)]
-pub struct Values(pub(crate) Vec<(ColumnRef, Expr)>);
+pub struct Values(pub(crate) Vec<(Target, Expr)>);
 
 impl Values {
     /// No values.
@@ -1241,7 +1264,7 @@ impl Values {
     /// `"options->theme"` sets one key inside a JSON column when updating.
     #[must_use]
     pub fn set(mut self, column: impl AsRef<str>, value: impl IntoExpr) -> Self {
-        self.put(ColumnRef::parse(column.as_ref()), value.into_expr());
+        self.put(Target::parse(column.as_ref()), value.into_expr());
         self
     }
 
@@ -1252,7 +1275,7 @@ impl Values {
         }
     }
 
-    fn put(&mut self, column: ColumnRef, value: Expr) {
+    fn put(&mut self, column: Target, value: Expr) {
         match self.0.iter_mut().find(|(existing, _)| *existing == column) {
             Some((_, existing)) => *existing = value,
             None => self.0.push((column, value)),
@@ -1262,6 +1285,6 @@ impl Values {
     pub(crate) fn conditions(&self) -> impl Iterator<Item = Condition> {
         self.0
             .iter()
-            .map(|(column, value)| Expr(ExprKind::Column(column.clone())).eq(value.clone()))
+            .map(|(column, value)| Expr::from(column.clone()).eq(value.clone()))
     }
 }

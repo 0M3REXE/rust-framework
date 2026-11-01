@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use super::expr::{
-    Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function, JsonKey, List,
-    Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Values,
+    Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function, JsonKey,
+    JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
 };
 use super::{Direction, JoinKind, Lock, Select};
 use crate::Result;
@@ -475,20 +475,16 @@ impl Compiler<'_> {
 
     /// Write the left side of a comparison, and decide how the values compared with it bind.
     fn compared(&mut self, left: &Expr, values: &[&Expr]) -> Result<Operand> {
-        let Expr(ExprKind::Column(column)) = left else {
+        let Expr(ExprKind::Json(path)) = left else {
             self.expr(left)?;
             return Ok(Operand::Plain);
         };
-        if column.json().is_empty() {
-            self.column(column, false)?;
-            return Ok(Operand::Plain);
-        }
         let operand = match self.driver {
             Driver::Postgres if values.iter().all(|value| is_json_scalar(value)) => Operand::Jsonb,
             Driver::MySql | Driver::MariaDb => Operand::BooleanText,
             Driver::Postgres | Driver::Sqlite => Operand::Plain,
         };
-        self.column(column, operand == Operand::Jsonb)?;
+        self.json_read(path, operand == Operand::Jsonb)?;
 
         Ok(operand)
     }
@@ -507,7 +503,8 @@ impl Compiler<'_> {
 
     fn expr(&mut self, expr: &Expr) -> Result<()> {
         match &expr.0 {
-            ExprKind::Column(column) => self.column(column, false)?,
+            ExprKind::Column(column) => self.column_name(column),
+            ExprKind::Json(path) => self.json_read(path, false)?,
             ExprKind::Value(value) => self.bind(value.clone()),
             // MySQL names the incoming row with the alias the insert gives it, and MariaDB has no row alias...
             ExprKind::Excluded(column) => match self.driver {
@@ -608,7 +605,10 @@ impl Compiler<'_> {
     /// Write an expression that a PostgreSQL `::` cast follows, parenthesized unless it's a column.
     fn cast_operand(&mut self, expr: &Expr) -> Result<()> {
         match &expr.0 {
-            ExprKind::Column(column) if column.json().is_empty() => self.column(column, false),
+            ExprKind::Column(column) => {
+                self.column_name(column);
+                Ok(())
+            }
             _ => {
                 self.sql.push('(');
                 self.expr(expr)?;
@@ -673,13 +673,9 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    /// Write a column. A JSON path reads the value as text, or as `jsonb` on PostgreSQL when `jsonb` is set.
-    fn column(&mut self, column: &ColumnRef, jsonb: bool) -> Result<()> {
-        let json = column.json();
-        if json.is_empty() {
-            self.column_name(column);
-            return Ok(());
-        }
+    /// Read the value at a JSON path as text, or as `jsonb` on PostgreSQL when `jsonb` is set.
+    fn json_read(&mut self, path: &JsonPath, jsonb: bool) -> Result<()> {
+        let (column, json) = (&path.column, path.keys.as_slice());
         match self.driver {
             Driver::Postgres => {
                 self.column_name(column);
@@ -707,7 +703,6 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    /// A column's qualified name, without its JSON path.
     fn column_name(&mut self, column: &ColumnRef) {
         for qualifier in &column.qualifiers {
             self.identifier(qualifier);
@@ -715,7 +710,7 @@ impl Compiler<'_> {
         }
         match &column.name {
             ColumnName::Star => self.sql.push('*'),
-            ColumnName::Named { name, .. } => self.identifier(name),
+            ColumnName::Named(name) => self.identifier(name),
         }
     }
 
@@ -741,9 +736,9 @@ impl Compiler<'_> {
     /// column's path, which each check writes in its driver's form.
     fn json_document<'e>(&mut self, expr: &'e Expr) -> Result<&'e [JsonKey]> {
         match &expr.0 {
-            ExprKind::Column(column) => {
-                self.column_name(column);
-                Ok(column.json())
+            ExprKind::Json(path) => {
+                self.column_name(&path.column);
+                Ok(&path.keys)
             }
             _ => {
                 self.expr(expr)?;
@@ -1007,19 +1002,17 @@ impl Compiler<'_> {
     fn assignments(&mut self, values: &Values) -> Result<()> {
         let mut json_columns: Vec<&str> = Vec::new();
         let mut assigned = 0;
-        for (column, value) in &values.0 {
-            let (name, json) = match &column.name {
-                ColumnName::Named { name, json } => (name.as_str(), json),
-                ColumnName::Star => return Err(crate::abort_with(500, "can't assign a value to `*`")),
+        for (target, value) in &values.0 {
+            let name = match target {
+                Target::Column(column) => assigned_name(column)?,
+                Target::Json(path) if json_columns.contains(&assigned_name(&path.column)?) => continue,
+                Target::Json(path) => assigned_name(&path.column)?,
             };
-            if !json.is_empty() && json_columns.contains(&name) {
-                continue;
-            }
             self.separator(assigned, ", ");
             assigned += 1;
             self.identifier(name);
             self.sql.push_str(" = ");
-            if json.is_empty() {
+            if let Target::Column(_) = target {
                 self.expr(value)?;
                 continue;
             }
@@ -1027,10 +1020,8 @@ impl Compiler<'_> {
             let writes: Vec<(&[JsonKey], &Expr)> = values
                 .0
                 .iter()
-                .filter_map(|(column, value)| match &column.name {
-                    ColumnName::Named { name: other, json } if other == name && !json.is_empty() => {
-                        Some((json.as_slice(), value))
-                    }
+                .filter_map(|(target, value)| match target {
+                    Target::Json(path) if path.column.named() == Some(name) => Some((path.keys.as_slice(), value)),
                     _ => None,
                 })
                 .collect();
@@ -1122,13 +1113,17 @@ impl Compiler<'_> {
         conflict: Conflict<'_>,
         returning: Option<&str>,
     ) -> Result<()> {
-        let columns: Vec<&ColumnRef> = rows
+        let columns: Vec<&Target> = rows
             .first()
             .map(|row| row.0.iter().map(|(column, _)| column).collect())
             .unwrap_or_default();
-        if columns.iter().any(|column| !column.json().is_empty()) {
-            return Err(crate::abort_with(500, "insert columns can't have JSON paths"));
-        }
+        let names = columns
+            .iter()
+            .map(|column| match column {
+                Target::Column(column) => assigned_name(column),
+                Target::Json(_) => Err(json_insert()),
+            })
+            .collect::<Result<Vec<_>>>()?;
         let rows = rows
             .iter()
             .enumerate()
@@ -1173,11 +1168,9 @@ impl Compiler<'_> {
             }
         } else {
             self.sql.push_str(" (");
-            for (index, column) in columns.iter().enumerate() {
+            for (index, name) in names.iter().enumerate() {
                 self.separator(index, ", ");
-                if let ColumnName::Named { name, .. } = &column.name {
-                    self.identifier(name);
-                }
+                self.identifier(name);
             }
             self.sql.push_str(") values ");
             for (index, row) in rows.iter().enumerate() {
@@ -1236,16 +1229,14 @@ impl Compiler<'_> {
         if !columns.is_empty() {
             self.sql.push_str(" (");
             for (index, column) in columns.iter().enumerate() {
-                let ExprKind::Column(ColumnRef {
-                    name: ColumnName::Named { name, json },
-                    ..
-                }) = &column.0
-                else {
-                    return Err(crate::abort_with(500, "`insert_using` columns must be column names"));
+                let name = match &column.0 {
+                    ExprKind::Column(ColumnRef {
+                        name: ColumnName::Named(name),
+                        ..
+                    }) => name,
+                    ExprKind::Json(_) => return Err(json_insert()),
+                    _ => return Err(crate::abort_with(500, "`insert_using` columns must be column names")),
                 };
-                if !json.is_empty() {
-                    return Err(crate::abort_with(500, "insert columns can't have JSON paths"));
-                }
                 self.separator(index, ", ");
                 self.identifier(name);
             }
@@ -1359,10 +1350,21 @@ fn widened(value: Value<'static>) -> Value<'static> {
     }
 }
 
-/// The JSON path of a column, empty for other expressions.
+/// The name a write assigns to. A star names no column.
+fn assigned_name(column: &ColumnRef) -> Result<&str> {
+    column
+        .named()
+        .ok_or_else(|| crate::abort_with(500, "can't assign a value to `*`"))
+}
+
+fn json_insert() -> crate::Error {
+    crate::abort_with(500, "insert columns can't have JSON paths")
+}
+
+/// The JSON path of an expression, empty unless it's a path into a JSON column.
 fn column_json_path(expr: &Expr) -> &[JsonKey] {
     match &expr.0 {
-        ExprKind::Column(column) => column.json(),
+        ExprKind::Json(path) => &path.keys,
         _ => &[],
     }
 }
