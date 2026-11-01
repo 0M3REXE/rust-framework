@@ -276,3 +276,25 @@ async fn every_application_has_inspiring_quotes_which_it_may_replace() {
         .assert_successful()
         .assert_output_contains("Ship it. - Taylor Otwell");
 }
+
+/// Greet someone.
+#[command("greet")]
+async fn greet(greet: String, console: &mut Console) -> laravel::Result<()> {
+    console.line(format!("Hello, {greet}!"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn arguments_may_share_the_function_name() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<greet>();
+        })
+        .create();
+
+    app.command("greet Taylor")
+        .await
+        .assert_successful()
+        .assert_output_contains("Hello, Taylor!");
+}
