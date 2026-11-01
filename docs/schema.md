@@ -391,7 +391,7 @@ tx.schema()
     .await?;
 ```
 
-`ensure_vector_extension` creates pgvector on PostgreSQL if it's missing, and fails on other databases. `.index()` on a vector column adds a cosine-distance index, which `vector_index` adds too. PostgreSQL builds an HNSW index.
+`ensure_vector_extension` creates pgvector on PostgreSQL if it's missing, and fails on other databases. `.index()` on a vector column adds a cosine-distance index, which `vector_index` adds too. PostgreSQL builds an HNSW index. MariaDB indexes only a `not null` vector column, and only one vector column per table.
 
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
