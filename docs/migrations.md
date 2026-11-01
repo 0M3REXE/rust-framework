@@ -19,7 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Migrations are like version control for your database, so every copy of your application ends up with the same schema. Each migration is a Rust file that changes your schema with SQL. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` runs only the ones a database hasn't seen.
+Migrations are like version control for your database, so every copy of your application ends up with the same schema. Each migration is a Rust file that changes your schema with the [schema builder](schema.md) or with SQL. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` runs only the ones a database hasn't seen.
 
 Migrations compile into your application's binary. A deployed server runs `./app migrate --force` without your source files.
 
@@ -33,23 +33,21 @@ A migration is a file in `database/migrations` with a public `migrate` function.
 use laravel::db::AnyTransaction;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.query(r"
-        CREATE TABLE posts (
-            id BIGSERIAL PRIMARY KEY,
-            user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-            title VARCHAR(255) NOT NULL,
-            published_at TIMESTAMPTZ,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        );
+    tx.schema()
+        .create("posts", |table| {
+            table.id();
+            table.foreign_id("user_id").constrained().cascade_on_delete();
+            table.string("title");
+            table.timestamp("published_at").nullable();
+            table.timestamps();
 
-        CREATE INDEX posts_user_id_published_at_index ON posts (user_id, published_at);
-    ").unprepared().await?;
-
-    Ok(())
+            table.index(["user_id", "published_at"]);
+        })
+        .await
 }
 ```
 
-Migrations use the same [query API](database.md#raw-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `migrate` runs inside your application, so `config()` and the container work too.
+The [schema builder](schema.md) writes the DDL for the connection's database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite. Migrations also use the same [query API](database.md#raw-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `migrate` runs inside your application, so `config()` and the container work too.
 
 A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel Omega writes the migration's row in the `migrations` table in the same transaction. If any statement fails, PostgreSQL and SQLite keep neither the schema changes nor the row, so you can fix the migration and run it again.
 
@@ -101,7 +99,7 @@ Each statement commits on its own, and Laravel Omega records the migration once 
 <a name="supporting-several-databases"></a>
 ### Supporting several databases
 
-Laravel Omega doesn't translate SQL between databases. If your application runs on more than one, match on the connection's driver:
+The [schema builder](schema.md) writes each database's DDL for you. Raw SQL isn't translated, so a migration that needs SQL the schema builder doesn't write can match on the connection's driver:
 
 ```rust
 use laravel::db::{AnyTransaction, Driver};
@@ -130,9 +128,11 @@ Migrations only run forward. There's no `down` function and no command that roll
 use laravel::db::AnyTransaction;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.query("ALTER TABLE posts DROP COLUMN published_at").statement().await?;
-
-    Ok(())
+    tx.schema()
+        .alter("posts", |table| {
+            table.drop_column("published_at");
+        })
+        .await
 }
 ```
 

@@ -20,6 +20,7 @@
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
     - [Migrations](#differs-migrations)
+    - [Schema builder](#differs-schema)
     - [Cache](#differs-cache)
     - [File storage](#differs-storage)
     - [Redis](#differs-redis)
@@ -414,6 +415,23 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `insertUsing(['user_id', 'email'], $query)` | `insert_using(["user_id", "email"], query).await?` |
 | `chunkByIdDesc(100, ..)`, `lazyByIdDesc(500)` | `chunk_by_id(100, col("id").desc())`, `lazy_by_id(500, col("id").desc())` |
 | `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
+| `Schema::create('flights', function (Blueprint $table) { .. })` | `tx.schema().create("flights", \|table\| { .. }).await?` |
+| `Schema::table('users', ..)` | `tx.schema().alter("users", \|table\| { .. }).await?` |
+| `Schema::connection('reporting')->create(..)` | `db::connection("reporting")?.schema().create(..)` |
+| `Schema::drop('flights')`, `dropIfExists`, `rename('from', 'to')` | `schema().drop("flights")`, `drop_if_exists`, `rename("from", "to")` |
+| `Schema::hasTable('users')`, `hasColumn`, `hasIndex` | `schema().has_table("users").await?`, `has_column`, `has_index` |
+| `Schema::getTables()`, `getColumns('users')`, `getIndexes('users')` | `schema().tables()`, `columns("users")`, `indexes("users")` |
+| `Schema::ensureVectorExtensionExists()` | `schema().ensure_vector_extension()` |
+| `$table->enum('status', [..])` | `table.enumeration("status", [..])` |
+| `$table->foreignId('user_id')->constrained()->cascadeOnDelete()` | `table.foreign_id("user_id").constrained().cascade_on_delete()` |
+| `$table->foreign('user_id')->references('id')->on('users')` | `table.foreign(["user_id"]).references("users", ["id"])` |
+| `$table->string('name', 50)` | `table.string("name").length(50)` |
+| `$table->timestamp('added_at', precision: 6)` | `table.timestamp("added_at").precision(6)` |
+| `->default(new Expression('(JSON_ARRAY())'))` | `.default(db::raw!("json_array()"))` |
+| `->storedAs('price * quantity')` | `.stored_as(col("price") * col("quantity"))` |
+| `->fulltext()->language('simple')` | `.full_text()`, or `table.full_text([..]).language("simple")` |
+| A raw `ALTER TABLE .. ADD CONSTRAINT .. CHECK` statement | `table.check("products_price_check", col("price").ge(0))` |
+| `$table->dropForeign(['user_id'])`, `dropUnique`, `dropIndex` | `table.drop_foreign(["user_id"])`, `drop_unique`, `drop_index` |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
@@ -629,6 +647,25 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 | `DB::prohibitDestructiveCommands()` blocks commands in production | `migrate` and `migrate:fresh` ask for confirmation in production, and `--force` skips the question |
 | The `RefreshDatabase` trait runs `migrate:fresh` once per test process, then wraps each test in a transaction. Parallel tests use a database for each worker | `refresh_database()` gives each test that runs at the same time a database of its own, and rebuilds it only when the migrations change or a test committed to it. It creates a missing database, and wraps every connection that the application defines in a transaction, not only the default one |
 | `DatabaseMigrations` and `DatabaseTruncation` rebuild or empty the database after each test | They don't exist. Use `refresh_database()` |
+
+<a name="differs-schema"></a>
+### Schema builder
+
+The schema builder covers the column types, modifiers, indexes, foreign keys, and table operations that Laravel Classic documents. The [schema guide](schema.md) explains the API. These differ:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| The `Schema` facade uses the default connection, and `Schema::connection` picks another | `schema()` is a method on a connection or a migration's transaction, so a migration's changes join its transaction |
+| `Schema::table` changes a table | It's `alter`, because `table` already starts a query |
+| Check constraints need raw SQL | `check` and `drop_check` add and drop them. A check takes a query builder condition, and its values become literals |
+| `default` takes a string, number, boolean, or `Expression` | `default` takes any query builder expression. Values become literals, and other expressions become expression defaults |
+| `storedAs` and `virtualAs` take raw SQL | `stored_as` and `virtual_as` take a query builder expression |
+| A modifier that doesn't fit the column, such as `unsigned` on a string, is ignored | The change fails and names the modifier and the column |
+| SQLite rebuilds a table with foreign keys turned off around the rebuild | SQLx turns SQLite foreign keys on, and SQLite can't turn them off inside a transaction. The rebuild runs in a transaction and refuses while rows in other tables reference the table |
+| `getColumns` returns arrays that also hold each column's collation and generation expression | `columns` returns `Column` values with each column's type name, nullability, default, auto-increment, and comment |
+| `char` and `string` take a length argument, and `timestamp` takes a precision | Set them with `.length(n)` and `.precision(n)` |
+| `Schema::disableForeignKeyConstraints`, `withoutForeignKeyConstraints`, `createDatabase`, `dropAllTables`, `dropAllViews`, `dropAllTypes`, and `Blueprint::rawIndex` | None of these exist. `migrate:fresh` drops every table, and raw SQL covers the rest |
+| `geometry` and `geography` take a subtype and an SRID, and `from` sets a starting value | Spatial columns have no subtype, and `geography` uses SRID 4326. Use `starting_value`, which works on PostgreSQL, MySQL, and MariaDB |
 
 <a name="differs-cache"></a>
 ### Cache
@@ -1154,4 +1191,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent, the schema builder, query pagination, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use the [query builder](queries.md) or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent, query pagination, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
