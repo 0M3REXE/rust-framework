@@ -118,7 +118,7 @@ fn mysql_options_apply_to_created_tables() {
     };
 
     assert_eq!(change(mysql()), expected("(_utf8mb4 X'6e6f6e65')"));
-    assert_eq!(change(mariadb()), expected("_utf8mb4 X'6e6f6e65'"));
+    assert_eq!(change(mariadb()), expected("'none'"));
 }
 
 fn types(table: &mut Blueprint) {
@@ -409,17 +409,19 @@ fn indexes_and_constraints_compile_for_postgres() {
 #[cfg(feature = "database-mysql")]
 #[test]
 fn indexes_and_constraints_compile_for_mysql_and_mariadb() {
-    let expected = [
-        "alter table `users` add unique `users_mail_unique`(`email`)",
-        "alter table `users` add fulltext `users_name_bio_fulltext`(`name`, `bio`)",
-        "alter table `users` add primary key (`id`, `team_id`)",
-        "alter table `users` add constraint `users_team_id_foreign` foreign key (`team_id`) references `teams` (`id`) on delete set null on update cascade",
-        "alter table `users` add constraint `users_name_check` check (`name` <> _utf8mb4 X'')",
-        "alter table `users` comment = 'People'",
-    ];
+    let expected = |empty: &str| {
+        [
+            "alter table `users` add unique `users_mail_unique`(`email`)".to_owned(),
+            "alter table `users` add fulltext `users_name_bio_fulltext`(`name`, `bio`)".to_owned(),
+            "alter table `users` add primary key (`id`, `team_id`)".to_owned(),
+            "alter table `users` add constraint `users_team_id_foreign` foreign key (`team_id`) references `teams` (`id`) on delete set null on update cascade".to_owned(),
+            format!("alter table `users` add constraint `users_name_check` check (`name` <> {empty})"),
+            "alter table `users` comment = 'People'".to_owned(),
+        ]
+    };
 
-    assert_eq!(sql(&mysql().schema().alter("users", keys)), expected);
-    assert_eq!(sql(&mariadb().schema().alter("users", keys)), expected);
+    assert_eq!(sql(&mysql().schema().alter("users", keys)), expected("_utf8mb4 X''"));
+    assert_eq!(sql(&mariadb().schema().alter("users", keys)), expected("''"));
 }
 
 fn documents(table: &mut Blueprint) {
@@ -552,12 +554,18 @@ fn misused_blueprints_fail_with_the_fix() {
 
 #[cfg(feature = "database-mysql")]
 #[test]
-fn mysql_comments_reject_backslashes() {
+fn mysql_comments_and_mariadb_expressions_reject_backslashes() {
     assert_eq!(
         error(&mysql().schema().create("files", |table| {
             table.string("path").comment(r"C:\files");
         })),
         r"MySQL and MariaDB comments and enumeration values can't contain `\` or NUL, as in `C:\files`"
+    );
+    assert_eq!(
+        error(&mariadb().schema().create("files", |table| {
+            table.text("path").default(r"C:\files");
+        })),
+        r"MariaDB stores checks, generated columns, and the defaults of text and JSON columns as expressions, which can't contain text with `\` or NUL, as in `C:\files`"
     );
 }
 
@@ -575,12 +583,14 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             table.string("name");
             table.string("email").unique();
             table.string("motto").default("a, (b");
+            table.text("bio").default("it's \"mine\"");
             table.enumeration("role", ["admin", "member"]).default("member");
             table.integer("votes").default(0);
             table.boolean("admin").default(false);
             table.json("settings").nullable();
             table.timestamps();
             table.check("sb_users_votes_check", col("votes").ge(0));
+            table.check("sb_users_name_check", col("name").ne("it's nobody"));
         })
         .await?;
     assert!(db.schema().has_table("sb_users").await?);
@@ -596,6 +606,7 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             "name",
             "email",
             "motto",
+            "bio",
             "role",
             "votes",
             "admin",
@@ -605,7 +616,7 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
         ]
     );
     assert!(columns[0].auto_increment);
-    assert!(!columns[1].nullable && columns[7].nullable);
+    assert!(!columns[1].nullable && columns[8].nullable);
     assert!(columns[3].default.is_some() && columns[1].default.is_none());
     let tables: Vec<String> = db
         .schema()
@@ -620,11 +631,21 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     users()
         .insert(values! { name: "Taylor", email: "taylor@example.com" })
         .await?;
-    let (motto, role, votes): (String, String, i64) = users().select(["motto", "role", "votes"]).sole().await?;
-    assert_eq!((motto.as_str(), role.as_str(), votes), ("a, (b", "member", 0));
+    let (motto, bio, role, votes): (String, String, String, i64) =
+        users().select(["motto", "bio", "role", "votes"]).sole().await?;
+    assert_eq!(
+        (motto.as_str(), bio.as_str(), role.as_str(), votes),
+        ("a, (b", "it's \"mine\"", "member", 0)
+    );
     assert!(
         users()
             .insert(values! { name: "Negative", email: "n@example.com", votes: -1 })
+            .await
+            .is_err()
+    );
+    assert!(
+        users()
+            .insert(values! { name: "it's nobody", email: "nobody@example.com" })
             .await
             .is_err()
     );

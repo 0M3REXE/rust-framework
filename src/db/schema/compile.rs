@@ -596,7 +596,7 @@ impl Ddl {
         Ok(format!(
             "constraint {} check ({})",
             self.quote(name),
-            self.fragment(Fragment::Condition(condition))?
+            self.fragment(Fragment::Condition(condition), true)?
         ))
     }
 
@@ -720,13 +720,14 @@ impl Ddl {
             Some(ColumnValue::CurrentTimestamp) => return Ok(current_timestamp(self.driver, &column.kind)),
             _ => unreachable!("only defaults have a default"),
         };
-        let sql = self.expr(expr)?;
         let literal = expr.is_value();
-        let expression_only = self.driver == Driver::MySql
-            && matches!(
-                column.kind,
-                Type::Text(_) | Type::Json | Type::Jsonb | Type::Binary(None) | Type::Geometry | Type::Geography
-            );
+        let text_like = matches!(
+            column.kind,
+            Type::Text(_) | Type::Json | Type::Jsonb | Type::Binary(None) | Type::Geometry | Type::Geography
+        );
+        let expression_only = self.driver == Driver::MySql && text_like;
+        // MariaDB keeps a literal default as the column's value, except on text-like columns.
+        let sql = self.fragment(Fragment::Expr(expr), !literal || text_like)?;
 
         Ok(if literal && !expression_only {
             sql
@@ -880,25 +881,32 @@ impl Ddl {
     }
 
     /// A string literal for comments and enumeration values, where MySQL and MariaDB take only a
-    /// quoted string. They read a backslash in one by the session's `NO_BACKSLASH_ESCAPES` mode,
-    /// so text with one has no single meaning there.
+    /// quoted string.
     fn text(&self, text: &str) -> Result<String> {
         match self.driver {
-            Driver::MySql | Driver::MariaDb if text.contains(['\\', '\0']) => Err(crate::abort_with(
-                500,
-                format!("MySQL and MariaDB comments and enumeration values can't contain `\\` or NUL, as in `{text}`"),
-            )),
-            Driver::MySql | Driver::MariaDb => Ok(format!("'{}'", text.replace('\'', "''"))),
+            Driver::MySql | Driver::MariaDb => quoted(text).ok_or_else(|| {
+                crate::abort_with(
+                    500,
+                    format!(
+                        "MySQL and MariaDB comments and enumeration values can't contain `\\` or NUL, as in `{text}`"
+                    ),
+                )
+            }),
             Driver::Postgres | Driver::Sqlite => Ok(escape(self.driver, Literal::from(text))?.as_str().to_owned()),
         }
     }
 
     fn expr(&self, expr: &Expr) -> Result<String> {
-        self.fragment(Fragment::Expr(expr))
+        self.fragment(Fragment::Expr(expr), true)
     }
 
-    fn fragment(&self, fragment: Fragment<'_>) -> Result<String> {
-        let mut literals = Literals { error: None };
+    /// The SQL of a fragment with its values as literals. `expression` says whether the database
+    /// stores the fragment as an expression, as it does a check, rather than as a value.
+    fn fragment(&self, fragment: Fragment<'_>, expression: bool) -> Result<String> {
+        let mut literals = Literals {
+            error: None,
+            expression,
+        };
         let sql = render(self.driver, fragment, &mut literals)?;
         match literals.error {
             Some(error) => Err(error),
@@ -945,17 +953,44 @@ impl Ddl {
 /// Writes every value as a literal, keeping the first value that has none.
 struct Literals {
     error: Option<crate::Error>,
+    expression: bool,
 }
 
 impl Parameters for Literals {
     fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
-        match literal(value).and_then(|literal| escape(driver, literal)) {
-            Ok(literal) => sql.push_str(literal.as_str()),
+        let written = literal(value).and_then(|literal| match (driver, literal) {
+            (Driver::MariaDb, Literal::Text(text)) if self.expression => expression_text(&text),
+            (_, literal) => Ok(escape(driver, literal)?.as_str().to_owned()),
+        });
+        match written {
+            Ok(literal) => sql.push_str(&literal),
             Err(error) => {
                 self.error.get_or_insert(error);
             }
         }
     }
+}
+
+/// Text in an expression that MariaDB stores, such as a check. MariaDB stores it as SQL that it
+/// prints from the parsed expression, and it prints text written as `_utf8mb4 X'..'` without
+/// escaping it, so a `'` in the text breaks the statement and a `\` starts an escape. It prints a
+/// quoted string correctly.
+fn expression_text(text: &str) -> Result<String> {
+    quoted(text).ok_or_else(|| {
+        crate::abort_with(
+            500,
+            format!(
+                "MariaDB stores checks, generated columns, and the defaults of text and JSON columns as \
+                 expressions, which can't contain text with `\\` or NUL, as in `{text}`"
+            ),
+        )
+    })
+}
+
+/// Text as a MySQL or MariaDB quoted string. They read a backslash in one by the session's
+/// `NO_BACKSLASH_ESCAPES` mode, so text with one, or with NUL, has no single meaning there.
+fn quoted(text: &str) -> Option<String> {
+    (!text.contains(['\\', '\0'])).then(|| format!("'{}'", text.replace('\'', "''")))
 }
 
 /// Values without a literal of their own, such as dates and decimals, are written as text, which

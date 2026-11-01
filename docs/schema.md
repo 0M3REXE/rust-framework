@@ -210,7 +210,7 @@ tx.schema()
     .await?;
 ```
 
-DDL can't take parameters, so Laravel Omega escapes each value for the database it writes for. Text that contains NUL fails. MySQL accepts only expression defaults on text, binary, and JSON columns, so Laravel Omega wraps those literals in parentheses there.
+DDL can't take parameters, so Laravel Omega escapes each value for the database it writes for. Text that contains NUL fails. On MariaDB, text with a backslash also fails in checks, generated columns, and the defaults of text and JSON columns. MariaDB stores these as expressions, and it reads a backslash in an expression by the session's SQL mode. MySQL accepts only expression defaults on text, binary, and JSON columns, so Laravel Omega wraps those literals in parentheses there.
 
 <a name="generated-columns"></a>
 ### Generated columns
