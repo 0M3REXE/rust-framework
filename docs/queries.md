@@ -274,6 +274,20 @@ let search = db::any([
 
 `db::any` skips the `None` items, so a search with only a name matches on the name. When every item is `None`, `db::any` matches no rows and `db::all` matches every row.
 
+For a search form where an empty form should show every row, collect the conditions first, and filter only when there are some:
+
+```rust
+let terms: Vec<Condition> = [
+    input.name.as_deref().map(|name| col("name").like(name)),
+    input.email.as_deref().map(|email| col("email").like(email)),
+]
+.into_iter()
+.flatten()
+.collect();
+
+db::table("users").when(!terms.is_empty(), |query| query.filter(db::any(terms)));
+```
+
 <a name="lists-nulls-and-ranges"></a>
 ### Lists, nulls, and ranges
 
