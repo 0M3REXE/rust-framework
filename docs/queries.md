@@ -221,6 +221,12 @@ let posts = db::table("posts")
 select * from "posts" where "published" = $1 and ("status" = $2 or ("votes" >= $3 and "created_at" > $4))
 ```
 
+The right side of `&` and `|` can also be a boolean column or raw SQL:
+
+```rust
+db::table("posts").filter(col("votes").ge(50) & col("featured") | db::raw!("pinned_until > current_timestamp"));
+```
+
 Each `filter` call adds a condition that must also hold. An `or` inside one call never changes how another call groups, so a filter added later, such as one from a shared helper, always applies.
 
 A condition is a value, so you can name it, pass it to a function, and build it in a loop. `db::any` and `db::all` combine a list of conditions:

@@ -411,7 +411,8 @@ impl From<Raw> for Expr {
 }
 
 /// A condition that rows must meet. Combine conditions with `&` (and), `|` (or), and `!` (not).
-/// They group as SQL does, so `a & b | c` means `(a and b) or c`.
+/// They group as SQL does, so `a & b | c` means `(a and b) or c`. The right side of `&` and `|`
+/// can also be a boolean expression or raw SQL, such as `col("active")` or `db::raw!(..)`.
 ///
 /// `filter`, `having`, [`any`], and [`all`] also take an `Option<Condition>`, and `None` adds
 /// nothing, so optional filters need no branching.
@@ -421,6 +422,7 @@ impl From<Raw> for Expr {
 ///
 /// let role: Option<&str> = None;
 /// let visible = col("published").eq(true) & !col("deleted_at").is_null();
+/// let promoted = visible.clone() & col("featured") | db::raw!("pinned_until > current_timestamp");
 /// let filter = db::all([Some(visible), role.map(|role| col("role").eq(role))]);
 /// ```
 #[derive(Clone, Debug)]
@@ -455,10 +457,11 @@ impl Condition {
     }
 }
 
-impl std::ops::BitAnd for Condition {
+impl<T: Into<Self>> std::ops::BitAnd<T> for Condition {
     type Output = Self;
 
-    fn bitand(self, rhs: Self) -> Self {
+    fn bitand(self, rhs: T) -> Self {
+        let rhs = rhs.into();
         let mut conditions = match self.0 {
             ConditionKind::All(conditions) => conditions,
             kind => vec![Self(kind)],
@@ -472,10 +475,11 @@ impl std::ops::BitAnd for Condition {
     }
 }
 
-impl std::ops::BitOr for Condition {
+impl<T: Into<Self>> std::ops::BitOr<T> for Condition {
     type Output = Self;
 
-    fn bitor(self, rhs: Self) -> Self {
+    fn bitor(self, rhs: T) -> Self {
+        let rhs = rhs.into();
         let mut conditions = match self.0 {
             ConditionKind::Any(conditions) => conditions,
             kind => vec![Self(kind)],
@@ -500,14 +504,14 @@ impl std::ops::Not for Condition {
     }
 }
 
-impl std::ops::BitAndAssign for Condition {
-    fn bitand_assign(&mut self, rhs: Self) {
+impl<T: Into<Self>> std::ops::BitAndAssign<T> for Condition {
+    fn bitand_assign(&mut self, rhs: T) {
         *self = std::mem::replace(self, Self::always()) & rhs;
     }
 }
 
-impl std::ops::BitOrAssign for Condition {
-    fn bitor_assign(&mut self, rhs: Self) {
+impl<T: Into<Self>> std::ops::BitOrAssign<T> for Condition {
+    fn bitor_assign(&mut self, rhs: T) {
         *self = std::mem::replace(self, Self::always()) | rhs;
     }
 }

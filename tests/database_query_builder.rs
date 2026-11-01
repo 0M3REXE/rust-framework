@@ -151,6 +151,14 @@ fn conditions_group_with_sql_precedence() {
         r#"select * from `users` where `a` = ? or (`b` = ? and not (`c` = ?))"#,
         &[value(1), value(2), value(3)],
     );
+    let mut combined = a() | db::raw!("b = 2");
+    combined &= col("active");
+    combined |= db::raw!("c = 3");
+    assert_sql(
+        &users().filter(combined),
+        r#"select * from `users` where ((`a` = ? or (b = 2)) and `active`) or (c = 3)"#,
+        &[value(1)],
+    );
     assert_sql(
         &users().filter(db::raw!("a = 1 or b = 2")).filter(c()),
         r#"select * from `users` where (a = 1 or b = 2) and `c` = ?"#,
