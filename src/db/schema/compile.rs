@@ -12,7 +12,7 @@ use super::sqlite::{Rebuild, Task};
 use crate::Result;
 use crate::db::builder::{Fragment, Parameters, render};
 use crate::db::literal::escape;
-use crate::db::template::{push_quoted, quote};
+use crate::db::template::{TableName, push_quoted};
 use crate::db::{Condition, Driver, Expr, Literal, Value};
 
 /// One step of a schema change. SQLite can't alter some things in place, so it changes them from
@@ -43,7 +43,7 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
             let sql = match driver {
                 Driver::MySql | Driver::MariaDb => format!("rename table {} to {}", ddl.table(from), ddl.table(to)),
                 Driver::Postgres | Driver::Sqlite => {
-                    format!("alter table {} rename to {}", ddl.table(from), ddl.quote(last_part(to)))
+                    format!("alter table {} rename to {}", ddl.table(from), ddl.quote(&to.name))
                 }
             };
             ddl.sql(sql);
@@ -51,8 +51,8 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
             if driver == Driver::Postgres {
                 let sql = format!(
                     "alter index if exists {} rename to {}",
-                    ddl.index_in_schema(from, &format!("{}_pkey", last_part(from))),
-                    ddl.quote(&format!("{}_pkey", last_part(to)))
+                    ddl.index_in_schema(from, &format!("{}_pkey", from.name)),
+                    ddl.quote(&format!("{}_pkey", to.name))
                 );
                 ddl.sql(sql);
             }
@@ -206,7 +206,7 @@ impl Ddl {
                 let table = self.table(&blueprint.table);
                 match self.driver {
                     Driver::Postgres => {
-                        let sequence = self.quote(&format!("{}_{}_seq", last_part(&blueprint.table), column.name));
+                        let sequence = self.quote(&format!("{}_{}_seq", blueprint.table.name, column.name));
                         self.sql(format!("alter sequence {sequence} restart with {value}"));
                     }
                     Driver::MySql | Driver::MariaDb => {
@@ -267,7 +267,7 @@ impl Ddl {
             }
             Command::DropPrimary => match self.driver {
                 Driver::Postgres => {
-                    let name = self.quote(&format!("{}_pkey", last_part(&blueprint.table)));
+                    let name = self.quote(&format!("{}_pkey", blueprint.table.name));
                     self.sql(format!("alter table {table} drop constraint {name}"));
                 }
                 Driver::MySql | Driver::MariaDb => self.sql(format!("alter table {table} drop primary key")),
@@ -337,10 +337,7 @@ impl Ddl {
 
     /// SQLite rebuilds the table for the columns and constraints, then runs the other commands in place.
     fn rebuild(&mut self, blueprint: &Blueprint) -> Result<()> {
-        let mut rebuild = Rebuild {
-            table: blueprint.table.clone(),
-            ..Rebuild::default()
-        };
+        let mut rebuild = Rebuild::new(blueprint.table.clone());
         for column in &blueprint.columns {
             let definition = self.column(column)?;
             if column.change {
@@ -463,7 +460,7 @@ impl Ddl {
     fn add_index(&mut self, blueprint: &Blueprint, index: &IndexDefinition) -> Result<()> {
         let name = match &index.name {
             Some(name) => name.clone(),
-            None => index_name(&blueprint.table, &index.columns, index.kind.suffix()),
+            None => index_name(&blueprint.table.to_string(), &index.columns, index.kind.suffix()),
         };
         let table = self.table(&blueprint.table);
         let quoted = self.quote(&name);
@@ -513,7 +510,7 @@ impl Ddl {
                 format!(
                     "create {unique}index {} on {} ({columns})",
                     self.index_in_schema(&blueprint.table, &name),
-                    self.quote(last_part(&blueprint.table))
+                    self.quote(&blueprint.table.name)
                 )
             }
             (Driver::Sqlite, IndexKind::FullText) => {
@@ -534,7 +531,7 @@ impl Ddl {
     fn foreign(&self, blueprint: &Blueprint, foreign: &ForeignKeyDefinition) -> String {
         let name = match &foreign.name {
             Some(name) => name.clone(),
-            None => index_name(&blueprint.table, &foreign.columns, "foreign"),
+            None => index_name(&blueprint.table.to_string(), &foreign.columns, "foreign"),
         };
         let mut sql = format!(
             "constraint {} foreign key ({}) references {} ({})",
@@ -881,17 +878,13 @@ impl Ddl {
         sql
     }
 
-    /// A table name, with its schema when it has one, as `schema.table`.
-    fn table(&self, table: &str) -> String {
-        quote(self.driver, table)
+    fn table(&self, table: &TableName) -> String {
+        table.quoted(self.driver)
     }
 
     /// An index's name, qualified with its table's schema, where PostgreSQL and SQLite look for it.
-    fn index_in_schema(&self, table: &str, name: &str) -> String {
-        match table.rsplit_once('.') {
-            Some((schema, _)) => format!("{}.{}", self.table(schema), self.quote(name)),
-            None => self.quote(name),
-        }
+    fn index_in_schema(&self, table: &TableName, name: &str) -> String {
+        table.in_schema(self.driver, name)
     }
 
     fn columns(&self, columns: &[String]) -> String {
@@ -1000,10 +993,6 @@ fn with_precision(name: &str, precision: u8) -> String {
     } else {
         name.into()
     }
-}
-
-fn last_part(table: &str) -> &str {
-    table.rsplit('.').next().unwrap_or(table)
 }
 
 /// The primary key's columns, from the columns and from `primary`, in order.

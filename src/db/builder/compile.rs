@@ -297,7 +297,7 @@ impl Compiler<'_> {
     fn source(&mut self, source: &Source) -> Result<()> {
         match &source.0 {
             SourceKind::Table { name, alias } => {
-                self.qualified(name);
+                self.sql.push_str(&name.quoted(self.driver));
                 if let Some(alias) = alias {
                     self.sql.push_str(" as ");
                     self.identifier(alias);
@@ -1308,7 +1308,7 @@ impl Compiler<'_> {
                 format!("`{statement}` needs a table, not a subquery or raw SQL"),
             ));
         };
-        self.qualified(name);
+        self.sql.push_str(&name.quoted(self.driver));
         if let Some(table_alias) = table_alias.as_ref().filter(|_| alias) {
             self.sql.push_str(" as ");
             self.identifier(table_alias);
@@ -1334,13 +1334,6 @@ impl Compiler<'_> {
 
     fn bind(&mut self, value: Value<'static>) {
         self.parameters.write(self.driver, &mut self.sql, value);
-    }
-
-    fn qualified(&mut self, name: &[String]) {
-        for (index, part) in name.iter().enumerate() {
-            self.separator(index, ".");
-            self.identifier(part);
-        }
     }
 
     fn identifier(&mut self, name: &str) {

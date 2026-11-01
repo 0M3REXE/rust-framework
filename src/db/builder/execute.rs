@@ -795,7 +795,7 @@ impl Builder {
                         .connection
                         .query(sql)
                         .at(execution.location)
-                        .bind(name.last().map(String::as_str))
+                        .bind(name.name.as_str())
                         .delete()
                         .await?;
                 }

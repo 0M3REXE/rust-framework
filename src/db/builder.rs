@@ -13,7 +13,7 @@ pub(crate) use self::compile::{Fragment, Parameters, render};
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
     Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Search,
-    Selection, Source, Values, all, any, col, excluded, exists, random, search, expr, vector,
+    Selection, Source, Values, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
 use self::expr::SourceKind;

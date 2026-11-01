@@ -3,6 +3,7 @@
 
 #[cfg(doc)]
 use crate::db::schema::Schema;
+use crate::db::template::TableName;
 use crate::db::{Condition, Expr, IntoExpr};
 use crate::str::Str as _;
 
@@ -28,7 +29,7 @@ use crate::str::Str as _;
 /// ```
 #[derive(Clone, Debug)]
 pub struct Blueprint {
-    pub(crate) table: String,
+    pub(crate) table: TableName,
     pub(crate) columns: Vec<ColumnDefinition>,
     pub(crate) commands: Vec<Command>,
     pub(crate) options: TableOptions,
@@ -60,7 +61,7 @@ pub(crate) enum Command {
 }
 
 impl Blueprint {
-    pub(crate) fn new(table: String) -> Self {
+    pub(crate) fn new(table: TableName) -> Self {
         Self {
             table,
             columns: Vec::new(),
@@ -548,7 +549,7 @@ impl Blueprint {
     }
 
     fn drop_index_of(&mut self, kind: IndexKind, index: impl IntoIndexName) {
-        let name = index.into_index_name(&self.table, kind.suffix());
+        let name = index.into_index_name(&self.table.to_string(), kind.suffix());
         self.commands.push(Command::DropIndex { kind, name });
     }
 
@@ -579,7 +580,7 @@ impl Blueprint {
 
     /// Drop a foreign key, by its name or by its columns, which name it `{table}_{columns}_foreign`.
     pub fn drop_foreign(&mut self, index: impl IntoIndexName) {
-        let name = index.into_index_name(&self.table, "foreign");
+        let name = index.into_index_name(&self.table.to_string(), "foreign");
         self.commands.push(Command::DropForeign(name));
     }
 
@@ -901,7 +902,11 @@ impl ColumnDefinition {
     /// # Ok(()) }
     /// ```
     pub fn references(&mut self, table: impl Into<String>) -> &mut ForeignKeyDefinition {
-        let foreign = ForeignKeyDefinition::new(vec![self.name.clone()], table.into(), vec!["id".into()]);
+        let foreign = ForeignKeyDefinition::new(
+            vec![self.name.clone()],
+            TableName::parse(&table.into()),
+            vec!["id".into()],
+        );
         self.foreign.insert(foreign)
     }
 }
@@ -1088,7 +1093,7 @@ pub struct ForeignColumns<'b> {
 impl<'b> ForeignColumns<'b> {
     /// Reference `columns` of `table`.
     pub fn references(self, table: impl Into<String>, columns: impl IntoColumns) -> &'b mut ForeignKeyDefinition {
-        let foreign = ForeignKeyDefinition::new(self.columns, table.into(), columns.into_columns());
+        let foreign = ForeignKeyDefinition::new(self.columns, TableName::parse(&table.into()), columns.into_columns());
         self.blueprint.commands.push(Command::Foreign(foreign));
         match self.blueprint.commands.last_mut() {
             Some(Command::Foreign(foreign)) => foreign,
@@ -1102,7 +1107,7 @@ impl<'b> ForeignColumns<'b> {
 #[derive(Clone, Debug)]
 pub struct ForeignKeyDefinition {
     pub(crate) columns: Vec<String>,
-    pub(crate) table: String,
+    pub(crate) table: TableName,
     pub(crate) references: Vec<String>,
     pub(crate) name: Option<String>,
     pub(crate) on_delete: Option<ReferentialAction>,
@@ -1130,7 +1135,7 @@ impl ReferentialAction {
 }
 
 impl ForeignKeyDefinition {
-    const fn new(columns: Vec<String>, table: String, references: Vec<String>) -> Self {
+    const fn new(columns: Vec<String>, table: TableName, references: Vec<String>) -> Self {
         Self {
             columns,
             table,

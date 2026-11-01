@@ -7,27 +7,27 @@ use std::panic::Location;
 use super::Statements;
 use crate::Result;
 use crate::db::Driver;
-use crate::db::template::quote;
+use crate::db::template::{TableName, quote};
 
 #[derive(Debug)]
 pub(super) enum Task {
     Rebuild(Rebuild),
     RenameIndex {
-        table: String,
+        table: TableName,
         from: String,
         to: String,
     },
     /// Drop columns, with the indexes that cover them, which SQLite won't drop itself.
     DropColumns {
-        table: String,
+        table: TableName,
         columns: Vec<String>,
     },
 }
 
 /// The changes a rebuild makes to the table's definition.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Rebuild {
-    pub(super) table: String,
+    pub(super) table: TableName,
     /// New columns, as definitions to append.
     pub(super) added: Vec<String>,
     /// Changed columns, by name, as the definitions that replace them.
@@ -39,6 +39,20 @@ pub(super) struct Rebuild {
     /// Names of foreign keys and checks to remove.
     pub(super) dropped: Vec<String>,
     pub(super) drop_primary: bool,
+}
+
+impl Rebuild {
+    pub(super) const fn new(table: TableName) -> Self {
+        Self {
+            table,
+            added: Vec::new(),
+            changed: Vec::new(),
+            generated: Vec::new(),
+            constraints: Vec::new(),
+            dropped: Vec::new(),
+            drop_primary: false,
+        }
+    }
 }
 
 pub(super) async fn run(
@@ -61,7 +75,7 @@ async fn rebuild(
     location: &'static Location<'static>,
     rebuild: Rebuild,
 ) -> Result<()> {
-    let (schema, table) = split(&rebuild.table);
+    let (schema, table) = (rebuild.table.sqlite_schema(), rebuild.table.name.as_str());
     let master = format!("{}.sqlite_master", quote(Driver::Sqlite, schema));
     let Some(sql) = tx
         .query(format!(
@@ -205,10 +219,10 @@ async fn rename_unchecked(
 async fn drop_columns(
     tx: &mut (dyn Statements + Send + '_),
     location: &'static Location<'static>,
-    table: &str,
+    table: &TableName,
     columns: &[String],
 ) -> Result<()> {
-    let (schema, name) = split(table);
+    let (schema, name) = (table.sqlite_schema(), table.name.as_str());
     let covering: Vec<String> = tx
         .query(
             "select distinct l.name from pragma_index_list(?, ?) l, pragma_index_info(l.name, ?) i \
@@ -304,11 +318,11 @@ async fn refuse_cascades(
 async fn rename_index(
     tx: &mut (dyn Statements + Send + '_),
     location: &'static Location<'static>,
-    table: &str,
+    table: &TableName,
     from: &str,
     to: &str,
 ) -> Result<()> {
-    let (schema, _) = split(table);
+    let schema = table.sqlite_schema();
     let master = format!("{}.sqlite_master", quote(Driver::Sqlite, schema));
     let sql = tx
         .query(format!(
@@ -338,11 +352,6 @@ async fn rename_index(
     tx.query(renamed).at(location).statement().await?;
 
     Ok(())
-}
-
-/// A table's schema, `main` unless it's qualified, and its name.
-fn split(table: &str) -> (&str, &str) {
-    table.split_once('.').unwrap_or(("main", table))
 }
 
 /// A `create table` statement, split into its column definitions and table constraints.

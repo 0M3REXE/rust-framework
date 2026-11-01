@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 
 use super::{On, Schema};
 use crate::Result;
-use crate::db::template::quote;
+use crate::db::template::{TableName, quote};
 use crate::db::{AnyRow, Driver};
 
 /// A table, from [`Schema::tables`].
@@ -64,31 +64,28 @@ impl<'a> Schema<'a> {
     #[track_caller]
     pub fn has_table(self, table: impl Into<String>) -> BoxFuture<'a, Result<bool>> {
         let location = Location::caller();
-        let table = table.into();
+        let table = TableName::parse(&table.into());
         let mut on = self.on;
         Box::pin(async move {
             let driver = on.driver();
             let query = match driver {
                 Driver::Postgres => on
                     .query("select count(*) from pg_class where oid = to_regclass($1) and relkind in ('r', 'p')".into())
-                    .bind(quote(driver, &table)),
-                Driver::MySql | Driver::MariaDb => {
-                    let (schema, name) = split(&table);
-                    on.query(
+                    .bind(table.quoted(driver)),
+                Driver::MySql | Driver::MariaDb => on
+                    .query(
                         "select count(*) from information_schema.tables where table_schema = coalesce(?, database()) \
                          and table_name = ? and table_type in ('BASE TABLE', 'SYSTEM VERSIONED')"
                             .into(),
                     )
-                    .bind(schema.map(str::to_owned))
-                    .bind(name.to_owned())
-                }
+                    .bind(table.schema.clone())
+                    .bind(table.name.clone()),
                 Driver::Sqlite => {
-                    let (schema, name) = split(&table);
-                    let master = format!("{}.sqlite_master", quote(driver, schema.unwrap_or("main")));
+                    let master = format!("{}.sqlite_master", quote(driver, table.sqlite_schema()));
                     on.query(format!(
                         "select count(*) from {master} where type = 'table' and name = ? collate nocase"
                     ))
-                    .bind(name.to_owned())
+                    .bind(table.name.clone())
                 }
             };
             let count = query.at(location).scalar::<i64>().await?;
@@ -189,7 +186,7 @@ impl<'a> Schema<'a> {
     #[track_caller]
     pub fn columns(self, table: impl Into<String>) -> BoxFuture<'a, Result<Vec<Column>>> {
         let location = Location::caller();
-        let table = table.into();
+        let table = TableName::parse(&table.into());
         let mut on = self.on;
         Box::pin(async move {
             let driver = on.driver();
@@ -205,9 +202,8 @@ impl<'a> Schema<'a> {
                          where a.attrelid = to_regclass($1) and a.attnum > 0 and not a.attisdropped order by a.attnum"
                             .into(),
                     )
-                    .bind(quote(driver, &table)),
+                    .bind(table.quoted(driver)),
                 Driver::MySql | Driver::MariaDb => {
-                    let (schema, name) = split(&table);
                     on.query(
                         "select column_name as `name`, column_type as `type_name`, (is_nullable = 'YES') as `nullable`, \
                          column_default as `default_value`, (extra like '%auto_increment%') as `auto_increment`, \
@@ -215,21 +211,19 @@ impl<'a> Schema<'a> {
                          where table_schema = coalesce(?, database()) and table_name = ? order by ordinal_position"
                             .into(),
                     )
-                    .bind(schema.map(str::to_owned))
-                    .bind(name.to_owned())
+                    .bind(table.schema.clone())
+                    .bind(table.name.clone())
                 }
                 Driver::Sqlite => {
-                    let (schema, name) = split(&table);
-                    let schema = schema.unwrap_or("main");
-                    let master = format!("{}.sqlite_master", quote(driver, schema));
+                    let master = format!("{}.sqlite_master", quote(driver, table.sqlite_schema()));
                     on.query(format!(
                         "select name, type as type_name, (\"notnull\" = 0) as nullable, dflt_value as default_value, \
                          (pk = 1 and lower(type) = 'integer' and (select sql from {master} where type = 'table' \
                          and name = ?1 collate nocase) like '%autoincrement%') as auto_increment, null as comment \
                          from pragma_table_xinfo(?1, ?2) where hidden <> 1 order by cid"
                     ))
-                    .bind(name.to_owned())
-                    .bind(schema.to_owned())
+                    .bind(table.name.clone())
+                    .bind(table.sqlite_schema().to_owned())
                 }
             };
             let rows = query.at(location).select().await?;
@@ -247,7 +241,7 @@ impl<'a> Schema<'a> {
     #[track_caller]
     pub fn indexes(self, table: impl Into<String>) -> BoxFuture<'a, Result<Vec<Index>>> {
         let location = Location::caller();
-        let table = table.into();
+        let table = TableName::parse(&table.into());
         let mut on = self.on;
         Box::pin(async move {
             let driver = on.driver();
@@ -273,7 +267,7 @@ impl<'a> Schema<'a> {
 async fn indexes(
     on: &mut On<'_>,
     driver: Driver,
-    table: &str,
+    table: &TableName,
     location: &'static Location<'static>,
 ) -> Result<Vec<Index>> {
     let query = match driver {
@@ -287,9 +281,8 @@ async fn indexes(
                  where i.indrelid = to_regclass($1) order by ic.relname"
                     .into(),
             )
-            .bind(quote(driver, table)),
+            .bind(table.quoted(driver)),
         Driver::MySql | Driver::MariaDb => {
-            let (schema, name) = split(table);
             on.query(
                 "select index_name as `name`, group_concat(column_name order by seq_in_index separator ',') as `columns`, \
                  (min(non_unique) = 0) as `is_unique`, (index_name = 'PRIMARY') as `is_primary` \
@@ -297,11 +290,10 @@ async fn indexes(
                  group by index_name order by index_name"
                     .into(),
             )
-            .bind(schema.map(str::to_owned))
-            .bind(name.to_owned())
+            .bind(table.schema.clone())
+            .bind(table.name.clone())
         }
         Driver::Sqlite => {
-            let (schema, name) = split(table);
             on.query(
                 "select l.name as name, (select group_concat(name, ',') from \
                  (select name from pragma_index_info(l.name, ?2) order by seqno)) as columns, \
@@ -309,8 +301,8 @@ async fn indexes(
                  from pragma_index_list(?1, ?2) l order by l.name"
                     .into(),
             )
-            .bind(name.to_owned())
-            .bind(schema.unwrap_or("main").to_owned())
+            .bind(table.name.clone())
+            .bind(table.sqlite_schema().to_owned())
         }
     };
     let rows = query.at(location).select().await?;
@@ -331,11 +323,10 @@ async fn indexes(
 }
 
 /// The columns of a SQLite primary key that's the table's rowid, which has no index of its own.
-async fn rowid_key(on: &mut On<'_>, table: &str, location: &'static Location<'static>) -> Result<Vec<String>> {
-    let (schema, name) = split(table);
+async fn rowid_key(on: &mut On<'_>, table: &TableName, location: &'static Location<'static>) -> Result<Vec<String>> {
     on.query("select name from pragma_table_xinfo(?, ?) where pk > 0 order by pk".into())
-        .bind(name.to_owned())
-        .bind(schema.unwrap_or("main").to_owned())
+        .bind(table.name.clone())
+        .bind(table.sqlite_schema().to_owned())
         .at(location)
         .select_as()
         .await
@@ -356,12 +347,4 @@ fn column(driver: Driver, row: &AnyRow) -> Result<Column> {
         auto_increment: row.try_get::<Option<i64>>("auto_increment")?.unwrap_or(0) != 0,
         comment: row.try_get("comment")?,
     })
-}
-
-/// A table's schema, when it's qualified, and its name.
-fn split(table: &str) -> (Option<&str>, &str) {
-    match table.split_once('.') {
-        Some((schema, name)) => (Some(schema), name),
-        None => (None, table),
-    }
 }

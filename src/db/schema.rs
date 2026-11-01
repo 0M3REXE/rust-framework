@@ -31,6 +31,7 @@ use futures_util::future::BoxFuture;
 use self::compile::Step;
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
+use crate::db::template::TableName;
 #[cfg(feature = "database-sqlite")]
 use crate::db::transaction::ManagedTransaction;
 use crate::db::{AnyConnection, AnyQuery, AnyTransaction, Driver};
@@ -122,7 +123,7 @@ impl<'a> Schema<'a> {
     /// ```
     #[track_caller]
     pub fn create(self, table: impl Into<String>, define: impl FnOnce(&mut Blueprint)) -> Change<'a> {
-        let mut blueprint = Blueprint::new(table.into());
+        let mut blueprint = Blueprint::new(TableName::parse(&table.into()));
         define(&mut blueprint);
         self.change(Operation::Create(blueprint))
     }
@@ -143,7 +144,7 @@ impl<'a> Schema<'a> {
     /// ```
     #[track_caller]
     pub fn alter(self, table: impl Into<String>, define: impl FnOnce(&mut Blueprint)) -> Change<'a> {
-        let mut blueprint = Blueprint::new(table.into());
+        let mut blueprint = Blueprint::new(TableName::parse(&table.into()));
         define(&mut blueprint);
         self.change(Operation::Alter(blueprint))
     }
@@ -152,7 +153,7 @@ impl<'a> Schema<'a> {
     #[track_caller]
     pub fn drop(self, table: impl Into<String>) -> Change<'a> {
         self.change(Operation::Drop {
-            table: table.into(),
+            table: TableName::parse(&table.into()),
             if_exists: false,
         })
     }
@@ -161,7 +162,7 @@ impl<'a> Schema<'a> {
     #[track_caller]
     pub fn drop_if_exists(self, table: impl Into<String>) -> Change<'a> {
         self.change(Operation::Drop {
-            table: table.into(),
+            table: TableName::parse(&table.into()),
             if_exists: true,
         })
     }
@@ -171,8 +172,8 @@ impl<'a> Schema<'a> {
     #[track_caller]
     pub fn rename(self, from: impl Into<String>, to: impl Into<String>) -> Change<'a> {
         self.change(Operation::Rename {
-            from: from.into(),
-            to: to.into(),
+            from: TableName::parse(&from.into()),
+            to: TableName::parse(&to.into()),
         })
     }
 
@@ -189,8 +190,8 @@ impl<'a> Schema<'a> {
 pub(crate) enum Operation {
     Create(Blueprint),
     Alter(Blueprint),
-    Drop { table: String, if_exists: bool },
-    Rename { from: String, to: String },
+    Drop { table: TableName, if_exists: bool },
+    Rename { from: TableName, to: TableName },
     VectorExtension,
 }
 

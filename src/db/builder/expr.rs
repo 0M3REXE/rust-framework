@@ -7,6 +7,7 @@ use super::Builder;
 use super::Select;
 use crate::db::Value;
 use crate::db::sqlx::{SqlSafeStr, SqlStr};
+use crate::db::template::TableName;
 
 /// A column by name: `col("email")`, `col("users.email")`, `col("users.*")`, or a JSON path such
 /// as `col("options->theme")` or `col("options->languages[0]")`.
@@ -1191,7 +1192,7 @@ pub struct Source(pub(crate) SourceKind);
 
 #[derive(Clone, Debug)]
 pub(crate) enum SourceKind {
-    Table { name: Vec<String>, alias: Option<String> },
+    Table { name: TableName, alias: Option<String> },
     Subquery { query: Arc<Select>, alias: String },
     Raw(Raw),
 }
@@ -1200,7 +1201,7 @@ impl From<&str> for Source {
     fn from(text: &str) -> Self {
         let (name, alias) = split_alias(text);
         Self(SourceKind::Table {
-            name: name.split('.').map(str::to_owned).collect(),
+            name: TableName::parse(name),
             alias: alias.map(str::to_owned),
         })
     }
