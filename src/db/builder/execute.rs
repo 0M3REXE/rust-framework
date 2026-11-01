@@ -3,11 +3,15 @@
 use std::panic::Location;
 use std::sync::Arc;
 
+use futures_util::TryStreamExt as _;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
 use super::compile::{Conflict, Sql, Statement, compile};
-use super::expr::{Aggregate, Expr, ExprKind, IntoColumn, IntoExpr, Selection, Source, SourceKind, Values, col};
+use super::expr::{
+    Aggregate, ColumnName, ColumnRef, Direction, Expr, ExprKind, IntoColumn, IntoExpr, Order, Selection, Source,
+    SourceKind, Values, col,
+};
 use super::{Builder, Select, Target};
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
@@ -47,6 +51,17 @@ impl Execution {
         }
 
         query
+    }
+}
+
+/// The name a key column's value comes back under: its last path segment, without a table.
+fn key_name(expr: &Expr) -> Option<String> {
+    match &expr.0 {
+        ExprKind::Column(ColumnRef {
+            name: ColumnName::Named { name, json },
+            ..
+        }) if json.is_empty() => Some(name.clone()),
+        _ => None,
     }
 }
 
@@ -381,9 +396,10 @@ impl Builder {
         })
     }
 
-    /// Stream pages of `size` rows ordered by the integer column `column`, each starting after the
-    /// last key of the previous page. Pages stay correct when the loop body updates or deletes
-    /// rows. The selected columns must include `column`, and this replaces the query's ordering.
+    /// Stream pages of `size` rows ordered by an integer key column, each starting after the last
+    /// key of the previous page. Pages stay correct when the loop body updates or deletes rows.
+    /// Pass the column name for ascending keys, or `col("id").desc()` for descending ones. The
+    /// selected columns must include the key, and this replaces the query's ordering.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -402,27 +418,34 @@ impl Builder {
     /// ```
     ///
     /// # Errors
-    /// The stream's first item is an error, without a query, when `size` is 0. The stream ends
-    /// after the first query, key decoding, or mapping error.
+    /// The stream's first item is an error, without a query, when `size` is 0 or the key isn't a
+    /// column name. The stream ends after the first query, key decoding, or mapping error.
     #[track_caller]
     pub fn chunk_by_id<T: FromRow + Send + 'static>(
         &self,
         size: u64,
-        column: &str,
+        key: impl Into<Order>,
     ) -> BoxStream<'static, Result<Vec<T>>> {
         let execution = self.execution();
+        let Order {
+            expr: column,
+            direction,
+        } = key.into();
         let mut query = self.query.clone();
-        query.order_by = vec![col(column).asc()];
+        query.order_by = vec![column.clone().order(direction)];
         let mut remaining = query.limit;
         let mut offset = query.offset.take();
-        let key = column.rsplit('.').next().unwrap_or(column).to_owned();
-        let column = col(column);
+        let key = key_name(&column);
         let location = Location::caller();
         Box::pin(async_stream::try_stream! {
             let execution = execution?;
             if size == 0 {
                 Err(crate::abort_with(500, "`chunk_by_id` needs a size of at least 1").at(location))?;
             }
+            let Some(key) = key else {
+                Err(crate::abort_with(500, "the `chunk_by_id` key must be a column name, such as `\"id\"`").at(location))?;
+                return;
+            };
             let mut after: Option<i64> = None;
             loop {
                 let page_size = remaining.map_or(size, |remaining| remaining.min(size));
@@ -434,7 +457,10 @@ impl Builder {
                 // The query's offset skips rows before the first page only...
                 page.offset = offset.take();
                 if let Some(after) = after {
-                    page.filter.push(column.clone().gt(after));
+                    page.filter.push(match direction {
+                        Direction::Asc => column.clone().gt(after),
+                        Direction::Desc => column.clone().lt(after),
+                    });
                 }
                 let rows: Vec<AnyRow> = execution.query(Statement::Select(&page)).select().await?;
                 let complete = rows.len() as u64 == page_size;
@@ -448,6 +474,42 @@ impl Builder {
                 yield rows;
                 if !complete {
                     break;
+                }
+            }
+        })
+    }
+
+    /// Stream rows one at a time, fetched in pages of `size` like [`Self::chunk_by_id`], with the
+    /// same key rules: a column name for ascending keys, or `col("id").desc()` for descending ones.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{self, col};
+    /// use laravel::stream::TryStreamExt;
+    ///
+    /// #[derive(db::FromRow)]
+    /// struct User { id: i64, email: String }
+    ///
+    /// let mut newest_first = db::table("users").lazy_by_id::<User>(500, col("id").desc());
+    /// while let Some(user) = newest_first.try_next().await? {
+    ///     println!("{}", user.email);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails as [`Self::chunk_by_id`] does.
+    #[track_caller]
+    pub fn lazy_by_id<T: FromRow + Send + 'static>(
+        &self,
+        size: u64,
+        key: impl Into<Order>,
+    ) -> BoxStream<'static, Result<T>> {
+        let mut pages = self.chunk_by_id::<T>(size, key);
+        Box::pin(async_stream::try_stream! {
+            while let Some(page) = pages.try_next().await? {
+                for row in page {
+                    yield row;
                 }
             }
         })

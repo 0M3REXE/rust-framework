@@ -1644,6 +1644,35 @@ async fn chunks_and_cursors() -> laravel::Result<()> {
     let pages: Vec<Vec<User>> = users().limit(3).chunk(2).try_collect().await?;
     assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
 
+    let descending: Vec<i64> = ids.iter().rev().copied().collect();
+    let pages: Vec<Vec<User>> = users().chunk_by_id(2, col("id").desc()).try_collect().await?;
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+    assert_eq!(
+        pages.iter().flatten().map(|user| user.id).collect::<Vec<_>>(),
+        descending
+    );
+    let lazy: Vec<User> = users().lazy_by_id(2, "qb_users.id").try_collect().await?;
+    assert_eq!(lazy.iter().map(|user| user.id).collect::<Vec<_>>(), ids);
+    let mut deleted = Vec::new();
+    let mut newest_first = users().lazy_by_id::<User>(2, col("id").desc());
+    while let Some(user) = newest_first.try_next().await? {
+        if deleted.len() < 2 {
+            db::table("qb_users").filter(col("id").eq(user.id)).delete().await?;
+        }
+        deleted.push(user.id);
+    }
+    assert_eq!(deleted, descending);
+    let not_a_column = users()
+        .chunk_by_id::<User>(2, db::random())
+        .try_next()
+        .await
+        .unwrap_err();
+    assert_eq!(
+        not_a_column.to_string(),
+        "the `chunk_by_id` key must be a column name, such as `\"id\"`"
+    );
+    assert_eq!(not_a_column.location().map(|location| location.file()), Some(file!()));
+
     Ok(())
 }
 

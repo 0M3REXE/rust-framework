@@ -143,7 +143,18 @@ while let Some(users) = pages.try_next().await? {
 }
 ```
 
-The stream fetches each page when the loop asks for it, so the loop body can borrow and change local variables. The query must select the key column. `chunk(size)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the loop body doesn't change which rows match.
+The stream fetches each page when the loop asks for it, so the loop body can borrow and change local variables. The query must select the key column. For descending keys, pass `col("id").desc()` instead of `"id"`.
+
+`lazy_by_id` takes the same arguments and streams one row at a time, still fetching a page per query:
+
+```rust
+let mut newest_first = db::table("users").lazy_by_id::<User>(500, col("id").desc());
+while let Some(user) = newest_first.try_next().await? {
+    // ...
+}
+```
+
+The key must be an integer column. `chunk(size)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the loop body doesn't change which rows match.
 
 `cursor` streams the rows of one query and holds its connection until the stream ends:
 

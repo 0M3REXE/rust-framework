@@ -412,6 +412,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `pluck('title', 'name')` | `select(["name", "title"]).get::<(String, String)>().await?.into_iter().collect::<HashMap<_, _>>()` |
 | `insert([..])`, `insertGetId([..], 'tag_id')` | `insert(values! { .. })`, `insert_get_id(values! { .. }, "tag_id")` |
 | `insertUsing(['user_id', 'email'], $query)` | `insert_using(["user_id", "email"], query).await?` |
+| `chunkByIdDesc(100, ..)`, `lazyByIdDesc(500)` | `chunk_by_id(100, col("id").desc())`, `lazy_by_id(500, col("id").desc())` |
 | `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |
@@ -602,7 +603,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `whereJsonDoesntContain` skips rows where the path is missing on PostgreSQL and MySQL | `!json_contains(..)` matches those rows on every driver |
 | `whereFullText` falls back to `english` for an unknown PostgreSQL language | `db::search(..).language(..)` uses the configuration you name, and a mode for the other driver fails instead of being ignored |
 | `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
-| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, or the page streams `chunk` and `chunk_by_id` on an integer key. There's no pagination yet, and updates and deletes can't join |
+| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. There's no pagination yet, and updates and deletes can't join |
 
 <a name="differs-migrations"></a>
 ### Migrations
