@@ -72,18 +72,17 @@ impl Blueprint {
 
     /// This blueprint with the indexes and foreign keys its columns declare as commands, ahead of
     /// the other commands, so later commands such as `rename_index` find them.
-    pub(crate) fn with_column_constraints(&self) -> Self {
-        let mut blueprint = self.clone();
+    pub(crate) fn with_column_constraints(mut self) -> Self {
         let mut commands = Vec::new();
-        for column in &mut blueprint.columns {
+        for column in &mut self.columns {
             for kind in std::mem::take(&mut column.indexes) {
                 commands.push(Command::Index(IndexDefinition::new(kind, vec![column.name.clone()])));
             }
             commands.extend(column.foreign.take().map(Command::Foreign));
         }
-        commands.append(&mut blueprint.commands);
-        blueprint.commands = commands;
-        blueprint
+        commands.append(&mut self.commands);
+        self.commands = commands;
+        self
     }
 
     fn column(&mut self, name: impl Into<String>, kind: Type) -> &mut ColumnDefinition {

@@ -125,7 +125,7 @@ impl<'a> Schema<'a> {
     pub fn create(self, table: impl Into<String>, define: impl FnOnce(&mut Blueprint)) -> Change<'a> {
         let mut blueprint = Blueprint::new(TableName::parse(&table.into()));
         define(&mut blueprint);
-        self.change(Operation::Create(blueprint))
+        self.change(Operation::Create(blueprint.with_column_constraints()))
     }
 
     /// Change a table: add, change, rename, or drop its columns, indexes, and constraints. SQLite
@@ -146,7 +146,7 @@ impl<'a> Schema<'a> {
     pub fn alter(self, table: impl Into<String>, define: impl FnOnce(&mut Blueprint)) -> Change<'a> {
         let mut blueprint = Blueprint::new(TableName::parse(&table.into()));
         define(&mut blueprint);
-        self.change(Operation::Alter(blueprint))
+        self.change(Operation::Alter(blueprint.with_column_constraints()))
     }
 
     /// Drop a table. It fails when the table doesn't exist.

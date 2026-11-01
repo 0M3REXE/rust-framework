@@ -94,18 +94,6 @@ impl TableName {
     }
 }
 
-impl From<&str> for TableName {
-    fn from(table: &str) -> Self {
-        Self::parse(table)
-    }
-}
-
-impl From<String> for TableName {
-    fn from(table: String) -> Self {
-        Self::parse(&table)
-    }
-}
-
 impl std::fmt::Display for TableName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(schema) = &self.schema {

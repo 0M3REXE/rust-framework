@@ -29,8 +29,8 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
         steps: Vec::new(),
     };
     match operation {
-        Operation::Create(blueprint) => ddl.create(&blueprint.with_column_constraints())?,
-        Operation::Alter(blueprint) => ddl.alter(&blueprint.with_column_constraints())?,
+        Operation::Create(blueprint) => ddl.create(blueprint)?,
+        Operation::Alter(blueprint) => ddl.alter(blueprint)?,
         Operation::Drop { table, if_exists } => {
             let sql = format!(
                 "drop table {}{}",
