@@ -46,7 +46,9 @@ Each driver is a Cargo feature on `laravel-omega`. A connection URL's scheme pic
 | --- | --- | --- |
 | `database-postgres` | PostgreSQL | `postgres://`, `postgresql://` |
 | `database-sqlite` | SQLite | `sqlite:` |
-| `database-mysql` | MySQL and MariaDB | `mysql://`, `mariadb://` |
+| `database-mysql` | MySQL and MariaDB | `mysql://` for MySQL, `mariadb://` for MariaDB |
+
+MySQL and MariaDB share a driver, but each accepts statements the other rejects. The scheme tells Laravel Omega which server it talks to, so use `mariadb://` for a MariaDB server. With typed options, use `ConnectionConfig::mariadb` instead of `ConnectionConfig::mysql`. `connection.driver()` returns `Driver::MariaDb` for these connections, and the query builder writes MariaDB's SQL for them.
 
 No driver is on by default. The skeleton enables `database-postgres`. To add a driver, list its feature in `Cargo.toml`:
 

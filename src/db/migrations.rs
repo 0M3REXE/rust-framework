@@ -142,7 +142,7 @@ impl<'m> Migrator<'m> {
                 "CREATE TABLE migrations \
                  (id SERIAL PRIMARY KEY, migration VARCHAR(255) NOT NULL, batch INTEGER NOT NULL)"
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 "CREATE TABLE migrations \
                  (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, migration VARCHAR(255) NOT NULL, batch INT NOT NULL)"
             }
@@ -161,7 +161,7 @@ impl<'m> Migrator<'m> {
                 "SELECT COUNT(*) FROM information_schema.tables \
                  WHERE table_schema = current_schema() AND table_name = 'migrations'"
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 "SELECT COUNT(*) FROM information_schema.tables \
                  WHERE table_schema = DATABASE() AND table_name = 'migrations'"
             }

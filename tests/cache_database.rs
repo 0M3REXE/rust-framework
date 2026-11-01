@@ -17,7 +17,7 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 
 fn create_table(connection: &AnyConnection, table: &str) -> String {
     let (key, value) = match connection.driver() {
-        Driver::MySql => ("`key` VARCHAR(255) NOT NULL PRIMARY KEY", "`value` MEDIUMTEXT NOT NULL"),
+        Driver::MySql | Driver::MariaDb => ("`key` VARCHAR(255) NOT NULL PRIMARY KEY", "`value` MEDIUMTEXT NOT NULL"),
         _ => ("\"key\" VARCHAR(255) NOT NULL PRIMARY KEY", "\"value\" TEXT NOT NULL"),
     };
 
@@ -26,7 +26,7 @@ fn create_table(connection: &AnyConnection, table: &str) -> String {
 
 fn create_lock_table(connection: &AnyConnection, table: &str) -> String {
     let key = match connection.driver() {
-        Driver::MySql => "`key` VARCHAR(255) NOT NULL PRIMARY KEY",
+        Driver::MySql | Driver::MariaDb => "`key` VARCHAR(255) NOT NULL PRIMARY KEY",
         _ => "\"key\" VARCHAR(255) NOT NULL PRIMARY KEY",
     };
 
@@ -458,7 +458,7 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
 /// the transaction retries, and its second attempt reads the changed row.
 async fn transaction_increment_contract() -> laravel::Result<()> {
     let connection = db::default_connection()?;
-    let mariadb = connection.driver() == Driver::MySql
+    let mariadb = matches!(connection.driver(), Driver::MySql | Driver::MariaDb)
         && connection
             .query("SELECT VERSION() LIKE '%MariaDB%'")
             .scalar::<i64>()

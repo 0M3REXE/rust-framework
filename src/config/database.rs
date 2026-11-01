@@ -174,7 +174,7 @@ impl ConnectionConfig {
         Self::from_source(Source::Postgres(options))
     }
 
-    /// A MySQL or MariaDB connection using `SQLx`'s typed options.
+    /// A MySQL connection using `SQLx`'s typed options. Use [`Self::mariadb`] for MariaDB.
     ///
     /// ```
     /// # #[cfg(feature = "database-mysql")] {
@@ -188,6 +188,22 @@ impl ConnectionConfig {
     #[must_use]
     pub const fn mysql(options: sqlx::mysql::MySqlConnectOptions) -> Self {
         Self::from_source(Source::MySql(options))
+    }
+
+    /// A MariaDB connection using `SQLx`'s MySQL options, which MariaDB shares.
+    ///
+    /// ```
+    /// # #[cfg(feature = "database-mysql")] {
+    /// use laravel::config::database::ConnectionConfig;
+    /// use laravel::db::sqlx::mysql::MySqlConnectOptions;
+    ///
+    /// let config = ConnectionConfig::mariadb(MySqlConnectOptions::new().host("localhost").database("app"));
+    /// # }
+    /// ```
+    #[cfg(feature = "database-mysql")]
+    #[must_use]
+    pub const fn mariadb(options: sqlx::mysql::MySqlConnectOptions) -> Self {
+        Self::from_source(Source::MariaDb(options))
     }
 
     const fn from_source(source: Source) -> Self {
@@ -242,9 +258,11 @@ impl fmt::Debug for ConnectionConfig {
 
 /// What a connection connects to: a URL, or `SQLx`'s typed options for one driver.
 ///
-/// A URL's scheme selects its driver: `sqlite:`, `postgres://` or `postgresql://`, and `mysql://`
-/// or `mariadb://`. SQLite paths, including typed options' filenames, are relative to the application's
-/// base path. Variants for typed options need their driver's feature.
+/// A URL's scheme selects its driver: `sqlite:`, `postgres://` or `postgresql://`, `mysql://`, and
+/// `mariadb://`. MySQL and MariaDB share a driver but not every statement, so the scheme also tells
+/// the query and schema builders which of the two they write SQL for. SQLite paths, including typed
+/// options' filenames, are relative to the application's base path. Variants for typed options need
+/// their driver's feature.
 ///
 /// ```
 /// use laravel::config::database::{ConnectionConfig, Source};
@@ -270,6 +288,21 @@ pub enum Source {
     /// `SQLx`'s typed MySQL options: credentials, TLS, charset and connection settings.
     #[cfg(feature = "database-mysql")]
     MySql(sqlx::mysql::MySqlConnectOptions),
+    /// `SQLx`'s typed MySQL options for a MariaDB server.
+    #[cfg(feature = "database-mysql")]
+    MariaDb(sqlx::mysql::MySqlConnectOptions),
+}
+
+impl Source {
+    /// Whether this source names a MariaDB server rather than a MySQL one.
+    pub(crate) fn is_mariadb(&self) -> bool {
+        #[cfg(feature = "database-mysql")]
+        if matches!(self, Self::MariaDb(_)) {
+            return true;
+        }
+
+        matches!(self, Self::Url(url) if url.starts_with("mariadb:"))
+    }
 }
 
 impl fmt::Debug for Source {
@@ -282,6 +315,8 @@ impl fmt::Debug for Source {
             Self::Postgres(_) => "Postgres",
             #[cfg(feature = "database-mysql")]
             Self::MySql(_) => "MySql",
+            #[cfg(feature = "database-mysql")]
+            Self::MariaDb(_) => "MariaDb",
         };
 
         write!(f, "{variant}([redacted])")

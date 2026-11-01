@@ -493,7 +493,7 @@ pub(crate) mod database {
                     created_at BIGINT NOT NULL
                 )"
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 "CREATE TABLE jobs (
                     id BIGINT AUTO_INCREMENT PRIMARY KEY,
                     queue VARCHAR(255) NOT NULL,
@@ -572,7 +572,7 @@ pub(crate) mod database {
                     failed_at BIGINT NOT NULL
                 )"
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 "CREATE TABLE failed_jobs (
                     id BIGINT AUTO_INCREMENT PRIMARY KEY,
                     job_id VARCHAR(36) NOT NULL UNIQUE,

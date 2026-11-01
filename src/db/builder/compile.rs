@@ -193,7 +193,7 @@ impl Compiler {
     /// SQLite rejects parenthesized union members, so it selects from each as a subquery.
     fn union_member(&mut self, member: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         self.sql.push_str(match self.driver {
-            Driver::Postgres | Driver::MySql => "(",
+            Driver::Postgres | Driver::MySql | Driver::MariaDb => "(",
             Driver::Sqlite => "select * from (",
         });
         member(self)?;
@@ -203,12 +203,12 @@ impl Compiler {
     }
 
     /// A row without a vector has no distance, so it sorts after every row that has one, in both
-    /// directions. MySQL sorts NULL first in ascending order, so it orders by `is null` first.
+    /// directions. MariaDB sorts NULL first in ascending order, so it orders by `is null` first.
     fn order_by(&mut self, orders: &[Order]) -> Result<()> {
         for (index, order) in orders.iter().enumerate() {
             self.sql.push_str(if index == 0 { " order by " } else { ", " });
             let distance = matches!(order.expr.0, ExprKind::CosineDistance(..));
-            if distance && self.driver == Driver::MySql {
+            if distance && self.driver == Driver::MariaDb {
                 self.expr(&order.expr)?;
                 self.sql.push_str(" is null, ");
             }
@@ -232,7 +232,7 @@ impl Compiler {
             }
             (None, Some(_)) => match self.driver {
                 Driver::Postgres => {}
-                Driver::MySql => self.sql.push_str(" limit 18446744073709551615"),
+                Driver::MySql | Driver::MariaDb => self.sql.push_str(" limit 18446744073709551615"),
                 Driver::Sqlite => self.sql.push_str(" limit -1"),
             },
             (None, None) => {}
@@ -245,9 +245,9 @@ impl Compiler {
     fn lock(&mut self, lock: Lock) {
         self.sql.push_str(match (self.driver, lock) {
             (Driver::Sqlite, _) => "",
-            (Driver::Postgres | Driver::MySql, Lock::Update) => " for update",
+            (Driver::Postgres | Driver::MySql | Driver::MariaDb, Lock::Update) => " for update",
             (Driver::Postgres, Lock::Share) => " for share",
-            (Driver::MySql, Lock::Share) => " lock in share mode",
+            (Driver::MySql | Driver::MariaDb, Lock::Share) => " lock in share mode",
         });
     }
 
@@ -418,7 +418,7 @@ impl Compiler {
                 self.sql.push_str("::text");
                 self.sql.push_str(if negated { " not ilike " } else { " ilike " });
             }
-            Driver::MySql | Driver::Sqlite => {
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
                 self.expr(expr)?;
                 self.sql.push_str(if negated { " not like " } else { " like " });
             }
@@ -446,7 +446,7 @@ impl Compiler {
         }
         let operand = match self.driver {
             Driver::Postgres if values.iter().all(|value| is_json_scalar(value)) => Operand::Jsonb,
-            Driver::MySql => Operand::BooleanText,
+            Driver::MySql | Driver::MariaDb => Operand::BooleanText,
             Driver::Postgres | Driver::Sqlite => Operand::Plain,
         };
         self.column(column, operand == Operand::Jsonb)?;
@@ -470,13 +470,14 @@ impl Compiler {
         match &expr.0 {
             ExprKind::Column(column) => self.column(column, false)?,
             ExprKind::Value(value) => self.bind(value.clone()),
+            // MySQL names the incoming row with the alias the insert gives it, and MariaDB has no row alias...
             ExprKind::Excluded(column) => match self.driver {
-                Driver::Postgres | Driver::Sqlite => {
+                Driver::Postgres | Driver::MySql | Driver::Sqlite => {
                     self.identifier("excluded");
                     self.sql.push('.');
                     self.identifier(column);
                 }
-                Driver::MySql => {
+                Driver::MariaDb => {
                     self.sql.push_str("values(");
                     self.identifier(column);
                     self.sql.push(')');
@@ -522,17 +523,18 @@ impl Compiler {
                     self.expr(right)?;
                     self.sql.push(')');
                 }
-                Driver::MySql | Driver::Sqlite => {
+                Driver::MariaDb => {
                     self.sql.push_str("vec_distance_cosine(");
                     self.expr(left)?;
                     self.sql.push_str(", ");
                     self.expr(right)?;
                     self.sql.push(')');
                 }
+                Driver::MySql | Driver::Sqlite => return Err(vectors_unsupported()),
             },
             ExprKind::Random => self.sql.push_str(match self.driver {
                 Driver::Postgres | Driver::Sqlite => "random()",
-                Driver::MySql => "rand()",
+                Driver::MySql | Driver::MariaDb => "rand()",
             }),
             ExprKind::Raw(raw) => self.raw(raw)?,
         }
@@ -598,7 +600,7 @@ impl Compiler {
                     self.sql.push_str(")::integer");
                 }
             },
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str(match function {
                     Function::Date => "date(",
                     Function::Time => "time(",
@@ -649,7 +651,7 @@ impl Compiler {
                 }
                 self.json_arrows(json, !jsonb)?;
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str("json_unquote(json_extract(");
                 self.column_name(column);
                 self.sql.push_str(", ");
@@ -751,7 +753,7 @@ impl Compiler {
                 self.bind(Value::json(json));
                 self.sql.push_str(", false)");
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str("coalesce(json_contains(");
                 if column_json_path(expr).is_empty() {
                     self.json_document(expr)?;
@@ -826,7 +828,7 @@ impl Compiler {
                 }
                 self.sql.push_str(" else false end");
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str("ifnull(json_contains_path(");
                 self.json_document(expr)?;
                 self.sql.push_str(", 'one', ");
@@ -874,7 +876,7 @@ impl Compiler {
                     self.sql.push(')');
                 }
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 let mode = match search.mode {
                     SearchMode::Natural => " in natural language mode",
                     SearchMode::Boolean => " in boolean mode",
@@ -919,17 +921,12 @@ impl Compiler {
                 self.bind(Value::Text(Some(text.into())));
                 self.sql.push_str("::vector");
             }
-            Driver::MySql => {
+            Driver::MariaDb => {
                 self.sql.push_str("vec_fromtext(");
                 self.bind(Value::Text(Some(text.into())));
                 self.sql.push(')');
             }
-            Driver::Sqlite => {
-                return Err(crate::abort_with(
-                    500,
-                    "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
-                ));
-            }
+            Driver::MySql | Driver::Sqlite => return Err(vectors_unsupported()),
         }
 
         Ok(())
@@ -941,7 +938,7 @@ impl Compiler {
                 self.sql.push_str("jsonb_array_length(");
                 self.jsonb_at(expr, None)?;
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str("json_length(");
                 self.json_document_and_path(expr)?;
             }
@@ -1042,7 +1039,7 @@ impl Compiler {
                     self.sql.push(')');
                 }
             }
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 self.sql.push_str("json_set(");
                 self.identifier(name);
                 for (json, value) in writes {
@@ -1120,7 +1117,7 @@ impl Compiler {
             .collect::<Result<Vec<_>>>()?;
 
         self.sql.push_str(match (&conflict, self.driver) {
-            (Conflict::Ignore, Driver::MySql) => "insert ignore into ",
+            (Conflict::Ignore, Driver::MySql | Driver::MariaDb) => "insert ignore into ",
             (Conflict::Ignore, Driver::Sqlite) => "insert or ignore into ",
             _ => "insert into ",
         });
@@ -1134,7 +1131,7 @@ impl Compiler {
                         "an insert of several rows needs at least one column",
                     ));
                 }
-                Driver::MySql => {
+                Driver::MySql | Driver::MariaDb => {
                     self.sql.push_str(" () values ");
                     for index in 0..rows.len() {
                         self.separator(index, ", ");
@@ -1185,13 +1182,14 @@ impl Compiler {
                         }
                         self.sql.push_str(") do update set ");
                     }
-                    Driver::MySql => self.sql.push_str(" on duplicate key update "),
+                    Driver::MySql => self.sql.push_str(" as `excluded` on duplicate key update "),
+                    Driver::MariaDb => self.sql.push_str(" on duplicate key update "),
                 }
                 self.assignments(updates)?;
             }
         }
         if let Some(column) = returning
-            && self.driver != Driver::MySql
+            && !matches!(self.driver, Driver::MySql | Driver::MariaDb)
         {
             self.sql.push_str(" returning ");
             self.identifier(column);
@@ -1241,7 +1239,7 @@ impl Compiler {
         single_table("delete", query)?;
         self.sql.push_str("delete ");
         // MySQL deletes from an aliased table only when the alias names the target...
-        if self.driver == Driver::MySql
+        if matches!(self.driver, Driver::MySql | Driver::MariaDb)
             && let SourceKind::Table { alias: Some(alias), .. } = &query.from.0
         {
             self.identifier(alias);
@@ -1255,7 +1253,7 @@ impl Compiler {
     fn truncate(&mut self, query: &Select) -> Result<()> {
         self.sql.push_str(match self.driver {
             Driver::Postgres => "truncate ",
-            Driver::MySql => "truncate table ",
+            Driver::MySql | Driver::MariaDb => "truncate table ",
             Driver::Sqlite => "delete from ",
         });
         self.table("truncate", &query.from, false)?;
@@ -1308,7 +1306,7 @@ impl Compiler {
                 self.bindings.push(widened(value));
                 let _ = write!(self.sql, "${}", self.bindings.len());
             }
-            Driver::MySql | Driver::Sqlite => {
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
                 self.bindings.push(value);
                 self.sql.push('?');
             }
@@ -1405,6 +1403,13 @@ fn search_language(language: &str) -> Result<&str> {
         500,
         format!("the search language `{language}` must contain only letters, digits, and `_`"),
     ))
+}
+
+fn vectors_unsupported() -> crate::Error {
+    crate::abort_with(
+        500,
+        "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
+    )
 }
 
 fn search_mode_error(mode: &str, driver: &str) -> crate::Error {

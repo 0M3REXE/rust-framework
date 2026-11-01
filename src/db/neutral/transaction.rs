@@ -51,15 +51,8 @@ impl AnyTransaction<'_> {
 
     /// The transaction's dialect, for SQL that differs between databases.
     #[must_use]
-    pub const fn driver(&self) -> Driver {
-        match self {
-            #[cfg(feature = "database-postgres")]
-            Self::Postgres(_) => Driver::Postgres,
-            #[cfg(feature = "database-mysql")]
-            Self::MySql(_) => Driver::MySql,
-            #[cfg(feature = "database-sqlite")]
-            Self::Sqlite(_) => Driver::Sqlite,
-        }
+    pub fn driver(&self) -> Driver {
+        dispatch!(self, AnyTransaction, tx => tx.driver())
     }
 
     /// Current physical nesting level, with one for a root transaction.

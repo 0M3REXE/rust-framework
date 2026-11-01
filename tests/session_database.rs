@@ -69,7 +69,7 @@ struct Gate {
 
 fn create_table(connection: &AnyConnection) -> String {
     let payload = match connection.driver() {
-        db::Driver::MySql => "MEDIUMTEXT",
+        db::Driver::MySql | db::Driver::MariaDb => "MEDIUMTEXT",
         _ => "TEXT",
     };
 

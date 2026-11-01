@@ -55,7 +55,7 @@ pub(crate) fn push_quoted(sql: &mut String, driver: Driver, name: &str) {
     // SQLite reads a double-quoted name it can't resolve as a string literal, so a misspelled
     // column would match nothing instead of failing. It never reads a backtick-quoted name that way.
     let quote = match driver {
-        Driver::MySql | Driver::Sqlite => '`',
+        Driver::MySql | Driver::MariaDb | Driver::Sqlite => '`',
         Driver::Postgres => '"',
     };
     sql.push(quote);

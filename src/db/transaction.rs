@@ -216,6 +216,12 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         )
     }
 
+    /// The transaction's dialect, which tells MySQL and MariaDB apart.
+    #[must_use]
+    pub fn driver(&self) -> super::Driver {
+        self.connection.driver()
+    }
+
     /// Current physical nesting level. A root is level one, and savepoints are level two or more.
     pub fn level(&self) -> usize {
         self.level.pinned.depth

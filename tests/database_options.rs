@@ -145,6 +145,31 @@ fn mysql_native_options_inherit_everything_except_host() -> laravel::Result<()> 
 }
 
 #[cfg(feature = "database-mysql")]
+#[test]
+fn the_source_tells_mysql_and_mariadb_apart() -> laravel::Result<()> {
+    use sqlx::mysql::MySqlConnectOptions;
+
+    let driver = |config: ConnectionConfig| manager().connect(config).map(|connection| connection.driver());
+    assert_eq!(
+        driver(ConnectionConfig::new("mysql://app@localhost/app"))?,
+        Driver::MySql
+    );
+    assert_eq!(
+        driver(ConnectionConfig::new("mariadb://app@localhost/app"))?,
+        Driver::MariaDb
+    );
+    assert_eq!(
+        driver(ConnectionConfig::mysql(MySqlConnectOptions::new()))?,
+        Driver::MySql
+    );
+    assert_eq!(
+        driver(ConnectionConfig::mariadb(MySqlConnectOptions::new()))?,
+        Driver::MariaDb
+    );
+    Ok(())
+}
+
+#[cfg(feature = "database-mysql")]
 #[tokio::test]
 async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
     use laravel::Application;
@@ -158,7 +183,7 @@ async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
         .create();
 
     app.scope(async || {
-        assert_eq!(db::default_connection()?.driver(), Driver::MySql);
+        assert_eq!(db::default_connection()?.driver(), Driver::MariaDb);
         assert_eq!(db::default_connection_for::<MySql>()?.pool().await?.size(), 0);
         Ok(())
     })

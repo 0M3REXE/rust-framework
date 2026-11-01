@@ -83,6 +83,16 @@ impl<DB: Backend> Connection<DB> {
         DB::NAME
     }
 
+    /// The selected dialect, without opening a physical connection. MySQL and MariaDB share a backend,
+    /// and the connection's source tells them apart.
+    #[must_use]
+    pub fn driver(&self) -> Driver {
+        match DB::DRIVER {
+            Driver::MySql if self.entry.config.source.is_mariadb() => Driver::MariaDb,
+            driver => driver,
+        }
+    }
+
     /// This handle's immutable definition, including any runtime registration overrides.
     /// The definition's source may contain credentials. Do not serialize or log it.
     #[must_use]
@@ -355,7 +365,7 @@ impl<DB: Backend> Connection<DB> {
     {
         let sql = match DB::DRIVER {
             Driver::Sqlite => "SELECT sqlite_version()",
-            Driver::Postgres | Driver::MySql => "SELECT version()",
+            Driver::Postgres | Driver::MySql | Driver::MariaDb => "SELECT version()",
         };
         self.query(sql)
             .use_write_connection()

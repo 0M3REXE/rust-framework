@@ -436,7 +436,7 @@ MySQL can return matches in relevance order without an `order_by`, but another c
 <a name="vector-similarity"></a>
 ### Vector similarity
 
-Vector methods compare embeddings, such as the ones an AI model returns for a piece of text. They run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later. Pass embeddings as `&[f32]`.
+Vector methods compare embeddings, such as the ones an AI model returns for a piece of text. They run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later. On MySQL and SQLite, a query with a vector fails before it runs. Pass embeddings as `&[f32]`.
 
 `similar_to(column, embedding, min_similarity)` keeps the rows whose cosine similarity to the embedding is at least `min_similarity`, and orders the most similar first. Similarity runs from 0 to 1, where 1 means the same direction:
 
@@ -662,7 +662,7 @@ db::table("flights")
     .await?;
 ```
 
-PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL updates a row that conflicts on any unique index, and counts each updated row as two affected rows. Without a unique index, MySQL inserts every row and updates nothing. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value. Name the existing row's column with its table, because PostgreSQL can't tell a bare `views` from the incoming one:
+PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL and MariaDB update a row that conflicts on any unique index, and count each updated row as two affected rows. Without a unique index, they insert every row and update nothing. On MySQL, the upsert names the incoming row with a row alias, which needs MySQL 8.0.19 or later. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value. Name the existing row's column with its table, because PostgreSQL can't tell a bare `views` from the incoming one:
 
 ```rust
 db::table("page_views")

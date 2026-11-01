@@ -177,7 +177,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
 
         match DB::DRIVER {
             Driver::Postgres => write!(sql, "${}", self.bindings.len() + 1).expect("writing to a String cannot fail"),
-            Driver::MySql | Driver::Sqlite => sql.push('?'),
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => sql.push('?'),
         }
 
         self.bind(value)
@@ -249,7 +249,8 @@ impl<'c, DB: Backend> Query<'c, DB> {
     fn span(&self) -> tracing::Span {
         let system = match DB::DRIVER {
             Driver::Postgres => "postgresql",
-            Driver::MySql => "mysql",
+            Driver::MySql | Driver::MariaDb if self.source.entry().config.source.is_mariadb() => "mariadb",
+            Driver::MySql | Driver::MariaDb => "mysql",
             Driver::Sqlite => "sqlite",
         };
         let span = tracing::debug_span!(

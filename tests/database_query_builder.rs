@@ -30,6 +30,11 @@ fn mysql() -> AnyConnection {
     connect("mysql://localhost/omega")
 }
 
+#[cfg(feature = "database-mysql")]
+fn mariadb() -> AnyConnection {
+    connect("mariadb://localhost/omega")
+}
+
 #[track_caller]
 fn assert_sql(query: &Builder, sql: &str, bindings: &[Value<'static>]) {
     let compiled = query.to_sql().unwrap();
@@ -767,7 +772,7 @@ async fn vector_distances_follow_each_dialect() {
         &[vector.clone(), vector.clone(), value(0.3)],
     );
     assert_sql(
-        &documents(mysql()),
+        &documents(mariadb()),
         "select `title`, vec_distance_cosine(`embedding`, vec_fromtext(?)) as `distance` from `documents` where vec_distance_cosine(`embedding`, vec_fromtext(?)) <= ?",
         &[vector.clone(), vector.clone(), value(0.3)],
     );
@@ -782,7 +787,7 @@ async fn vector_distances_follow_each_dialect() {
         &[text("[1,0]")],
     );
     assert_sql(
-        &nearest(mysql()),
+        &nearest(mariadb()),
         "select * from `documents` order by vec_distance_cosine(`embedding`, vec_fromtext(?)) is null, vec_distance_cosine(`embedding`, vec_fromtext(?)) desc",
         &[text("[1,0]"), text("[1,0]")],
     );
@@ -807,18 +812,26 @@ async fn vector_distances_follow_each_dialect() {
         &[vector.clone(), value(0.25), vector],
     );
     assert_sql(
-        &mysql()
+        &mariadb()
             .table("documents")
             .filter(col("embedding").eq(db::vector(&[1.0, 0.0]))),
         "select * from `documents` where `embedding` = vec_fromtext(?)",
         &[text("[1,0]")],
     );
-    assert_error(
-        &sqlite()
-            .table("documents")
-            .order_by(col("embedding").cosine_distance(&embedding)),
-        "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
-    );
+    for connection in [mysql(), sqlite()] {
+        assert_error(
+            &connection
+                .table("documents")
+                .order_by(col("embedding").cosine_distance(&embedding)),
+            "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
+        );
+        assert_error(
+            &connection
+                .table("documents")
+                .filter(col("embedding").eq(db::vector(&[1.0, 0.0]))),
+            "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
+        );
+    }
 }
 
 #[test]
@@ -933,16 +946,23 @@ async fn inserts_and_upserts_follow_each_dialect() {
             r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4) on conflict ("email") do update set "name" = "excluded"."name""#,
         ]
     );
+    let mysql_family = |upsert: &str| {
+        [
+            "insert into `users` (`email`, `name`) values (?, ?), (?, ?)".to_owned(),
+            "insert ignore into `users` (`email`) values (?)".to_owned(),
+            "insert into `users` (`name`) values (?)".to_owned(),
+            "insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?".to_owned(),
+            "insert into `archived_users` select * from `users` where `id` = ?".to_owned(),
+            format!("insert into `users` (`email`, `name`) values (?, ?), (?, ?) {upsert}"),
+        ]
+    };
     assert_eq!(
         written_sql(&mysql(), write).await,
-        [
-            "insert into `users` (`email`, `name`) values (?, ?), (?, ?)",
-            "insert ignore into `users` (`email`) values (?)",
-            "insert into `users` (`name`) values (?)",
-            "insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?",
-            "insert into `archived_users` select * from `users` where `id` = ?",
-            "insert into `users` (`email`, `name`) values (?, ?), (?, ?) on duplicate key update `name` = values(`name`)",
-        ]
+        mysql_family("as `excluded` on duplicate key update `name` = `excluded`.`name`")
+    );
+    assert_eq!(
+        written_sql(&mariadb(), write).await,
+        mysql_family("on duplicate key update `name` = values(`name`)")
     );
     assert_eq!(
         written_sql(&sqlite(), write).await,
@@ -1196,7 +1216,7 @@ async fn create_tables() -> laravel::Result<()> {
     let connection = db::default_connection()?;
     let (id, json) = match connection.driver() {
         Driver::Postgres => ("BIGSERIAL PRIMARY KEY", "JSONB"),
-        Driver::MySql => ("BIGINT AUTO_INCREMENT PRIMARY KEY", "JSON"),
+        Driver::MySql | Driver::MariaDb => ("BIGINT AUTO_INCREMENT PRIMARY KEY", "JSON"),
         Driver::Sqlite => ("INTEGER PRIMARY KEY AUTOINCREMENT", "TEXT"),
     };
     for sql in [
@@ -1318,7 +1338,7 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
     assert_eq!(users().sum::<Decimal>("votes").await?, Some(Decimal::from(20)));
     match db::default_connection()?.driver() {
         Driver::Sqlite => assert_eq!(users().avg::<f64>("votes").await?, Some(5.0)),
-        Driver::Postgres | Driver::MySql => assert_eq!(
+        Driver::Postgres | Driver::MySql | Driver::MariaDb => assert_eq!(
             users().avg::<Decimal>("votes").await?.map(|avg| avg.round(2)),
             Some(Decimal::from(5))
         ),
@@ -1754,9 +1774,9 @@ async fn query_builder_runs_on_postgres() -> laravel::Result<()> {
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn query_builder_runs_on_mysql() -> laravel::Result<()> {
-    execution_contract(definition(std::env::var("OMEGA_TEST_MYSQL_URL")?)).await
+    execution_contract(definition(crate::support::mysql_or_mariadb_url().await?)).await
 }
 
 /// Full-text search needs an index, and MySQL can't build a full-text index on a temporary table.
@@ -1767,7 +1787,7 @@ async fn full_text_search() -> laravel::Result<()> {
         Driver::Postgres => {
             "CREATE TABLE qb_articles (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)"
         }
-        Driver::MySql => {
+        Driver::MySql | Driver::MariaDb => {
             "CREATE TABLE qb_articles (id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, body TEXT NOT NULL, FULLTEXT (title, body)) ENGINE = InnoDB"
         }
         Driver::Sqlite => return Ok(()),

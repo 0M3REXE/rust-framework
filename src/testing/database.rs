@@ -199,7 +199,7 @@ impl DatabaseAssertion {
     async fn rows(&self, connection: &AnyConnection, columns: &Map<String, Value>) -> Vec<Row> {
         let driver = connection.driver();
         let text = match driver {
-            Driver::MySql => "CHAR",
+            Driver::MySql | Driver::MariaDb => "CHAR",
             _ => "TEXT",
         };
         let selected = match columns.is_empty() {

@@ -116,3 +116,21 @@ pub fn outcomes(stderr: &str) -> Vec<&str> {
         })
         .collect()
 }
+
+/// `OMEGA_TEST_MYSQL_URL` with the scheme of the server it points at. The variable may name a MySQL
+/// or a MariaDB server, and the scheme tells the query and schema builders which one they write for.
+#[cfg(feature = "database-mysql")]
+pub async fn mysql_or_mariadb_url() -> laravel::Result<String> {
+    use laravel::config::database::{ConnectionConfig, Database};
+
+    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let connection =
+        laravel::db::DatabaseManager::new(&Database::default(), "/tmp").connect(ConnectionConfig::new(url.clone()))?;
+    let version = connection.server_version().await?;
+    connection.close().await;
+
+    Ok(match url.split_once("://") {
+        Some((_, rest)) if version.contains("MariaDB") => format!("mariadb://{rest}"),
+        _ => url,
+    })
+}

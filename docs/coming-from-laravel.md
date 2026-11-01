@@ -577,6 +577,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
+| The `mysql` and `mariadb` drivers are separate connection drivers. The `mysql` driver also checks the server's version to tell MariaDB apart | One `database-mysql` feature runs both. The URL scheme, `mysql://` or `mariadb://`, or `ConnectionConfig::mariadb` picks the dialect, and `driver()` returns `Driver::MySql` or `Driver::MariaDb`. Laravel Omega never asks the server, so a `mysql://` URL to a MariaDB server gets MySQL's SQL |
+| `upsert` on MySQL writes `values(column)` unless the connection sets `use_upsert_alias` | On MySQL, `upsert` always uses a row alias, which needs MySQL 8.0.19 or later. On MariaDB, it writes `values(column)` |
 | New applications default to SQLite, and every bundled driver is available | New applications default to PostgreSQL. Each driver is a Cargo feature, and none is on by default, so a build skips the drivers an application doesn't use. The skeleton enables `database-postgres`. Add `database-sqlite` or `database-mysql` for the other drivers |
 | Sticky and forced-write flags live on a mutable connection object | They're scoped to one request, command, or application scope, per logical connection, so shared pools never leak them between requests |
 | Queries through a connection join its active transaction automatically | They do too. A query from a `task::spawn` task returns an error instead, and `task::background` work runs outside the transaction |

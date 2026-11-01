@@ -109,7 +109,9 @@ use laravel::db::{AnyTransaction, Driver};
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     let sql = match tx.driver() {
         Driver::Postgres => "CREATE TABLE tags (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL)",
-        Driver::MySql => "CREATE TABLE tags (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL)",
+        Driver::MySql | Driver::MariaDb => {
+            "CREATE TABLE tags (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL)"
+        }
         Driver::Sqlite => "CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
     };
     tx.query(sql).statement().await?;

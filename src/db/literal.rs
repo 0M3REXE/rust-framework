@@ -87,7 +87,7 @@ impl<DB: Backend> Connection<DB> {
             Literal::Null => "NULL".into(),
             Literal::Boolean(value) => match DB::DRIVER {
                 Driver::Postgres => if value { "TRUE" } else { "FALSE" }.into(),
-                Driver::MySql | Driver::Sqlite => if value { "1" } else { "0" }.into(),
+                Driver::MySql | Driver::MariaDb | Driver::Sqlite => if value { "1" } else { "0" }.into(),
             },
             // Parentheses keep a negative number after a minus, as in `10-(-5)`, from starting a comment...
             Literal::Integer(value) if value < 0 => format!("({value})"),
@@ -105,7 +105,7 @@ impl<DB: Backend> Connection<DB> {
                 }
                 match DB::DRIVER {
                     // An introducer, unlike `CONVERT`, takes the collation of the column it's compared with...
-                    Driver::MySql => format!("_utf8mb4 X'{}'", hex::encode(value.as_bytes())),
+                    Driver::MySql | Driver::MariaDb => format!("_utf8mb4 X'{}'", hex::encode(value.as_bytes())),
                     Driver::Postgres => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
                     Driver::Sqlite => format!("'{}'", value.replace('\'', "''")),
                 }
@@ -114,7 +114,7 @@ impl<DB: Backend> Connection<DB> {
                 let hex = hex::encode(value);
                 match DB::DRIVER {
                     Driver::Postgres => format!("E'\\\\x{hex}'::pg_catalog.bytea"),
-                    Driver::MySql | Driver::Sqlite => format!("X'{hex}'"),
+                    Driver::MySql | Driver::MariaDb | Driver::Sqlite => format!("X'{hex}'"),
                 }
             }
         };

@@ -124,7 +124,9 @@ impl DatabaseStore {
 
         for (connection, table) in [(&values, "{table}"), (&locks, "{locks}")] {
             let delete = match connection.driver() {
-                Driver::MySql => format!("DELETE FROM {table} WHERE {{expiration}} <= ? LIMIT {PRUNE_BATCH}"),
+                Driver::MySql | Driver::MariaDb => {
+                    format!("DELETE FROM {table} WHERE {{expiration}} <= ? LIMIT {PRUNE_BATCH}")
+                }
                 _ => format!(
                     "DELETE FROM {table} WHERE {{key}} IN \
                      (SELECT {{key}} FROM {table} WHERE {{expiration}} <= ? LIMIT {PRUNE_BATCH})"
@@ -179,7 +181,9 @@ impl Store for DatabaseStore {
             .await?;
 
         let insert = match connection.driver() {
-            Driver::MySql => "INSERT IGNORE INTO {table} ({key}, {value}, {expiration}) VALUES (?, ?, ?)",
+            Driver::MySql | Driver::MariaDb => {
+                "INSERT IGNORE INTO {table} ({key}, {value}, {expiration}) VALUES (?, ?, ?)"
+            }
             _ => "INSERT INTO {table} ({key}, {value}, {expiration}) VALUES (?, ?, ?) ON CONFLICT ({key}) DO NOTHING",
         };
         let inserted = self
@@ -349,7 +353,9 @@ impl Store for DatabaseStore {
         let connection = self.connection()?;
         let rows = vec!["(?, ?, ?)"; unique.len()].join(", ");
         let upsert = match connection.driver() {
-            Driver::MySql => "ON DUPLICATE KEY UPDATE {value} = VALUES({value}), {expiration} = VALUES({expiration})",
+            Driver::MySql | Driver::MariaDb => {
+                "ON DUPLICATE KEY UPDATE {value} = VALUES({value}), {expiration} = VALUES({expiration})"
+            }
             _ => "ON CONFLICT ({key}) DO UPDATE SET {value} = excluded.{value}, {expiration} = excluded.{expiration}",
         };
         let mut query = self.query(
@@ -374,7 +380,9 @@ impl Store for DatabaseStore {
         self.prune_when_due();
         let connection = self.lock_connection()?;
         let insert = match connection.driver() {
-            Driver::MySql => "INSERT IGNORE INTO {locks} ({key}, {owner}, {expiration}) VALUES (?, ?, ?)",
+            Driver::MySql | Driver::MariaDb => {
+                "INSERT IGNORE INTO {locks} ({key}, {owner}, {expiration}) VALUES (?, ?, ?)"
+            }
             _ => "INSERT INTO {locks} ({key}, {owner}, {expiration}) VALUES (?, ?, ?) ON CONFLICT ({key}) DO NOTHING",
         };
         let inserted = self
