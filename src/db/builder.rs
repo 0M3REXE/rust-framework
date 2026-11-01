@@ -37,7 +37,7 @@ use self::expr::SourceKind;
 /// # Ok(()) }
 /// ```
 pub fn table(source: impl Into<Source>) -> Builder {
-    Builder::new(Target::Default, source.into())
+    Builder::new(On::Default, source.into())
 }
 
 /// A query used as a table, under `alias`, for [`table`] or a join.
@@ -68,7 +68,7 @@ impl AnyConnection {
     /// # Ok(()) }
     /// ```
     pub fn table(&self, source: impl Into<Source>) -> Builder {
-        Builder::new(Target::Connection(self.clone()), source.into())
+        Builder::new(On::Connection(self.clone()), source.into())
     }
 }
 
@@ -79,13 +79,14 @@ impl AnyConnection {
 #[derive(Clone, Debug)]
 #[must_use = "a query does nothing until it runs"]
 pub struct Builder {
-    target: Target,
+    on: On,
     pub(crate) select: Select,
     use_write_connection: bool,
 }
 
+/// Where a query runs.
 #[derive(Clone, Debug)]
-enum Target {
+enum On {
     /// Resolve the default connection when the query runs.
     Default,
     /// Resolve the named connection when the query runs.
@@ -158,9 +159,9 @@ impl Select {
 }
 
 impl Builder {
-    fn new(target: Target, from: Source) -> Self {
+    fn new(on: On, from: Source) -> Self {
         Self {
-            target,
+            on,
             select: Select::new(from),
             use_write_connection: false,
         }
@@ -384,7 +385,7 @@ impl Builder {
     /// let signups = db::table("events").connection("reporting").filter(col("kind").eq("signup"));
     /// ```
     pub fn connection(mut self, name: impl Into<String>) -> Self {
-        self.target = Target::Named(name.into());
+        self.on = On::Named(name.into());
         self
     }
 
