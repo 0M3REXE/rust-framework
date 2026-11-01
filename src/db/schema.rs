@@ -126,8 +126,8 @@ impl<'a> Schema<'a> {
     }
 
     /// Change a table: add, change, rename, or drop its columns, indexes, and constraints. SQLite
-    /// can't change columns, primary keys, foreign keys, or checks in place, so it rebuilds the
-    /// table with its rows and indexes.
+    /// can't change columns, primary keys, foreign keys, or checks in place, or add columns that
+    /// need a computed value, so it rebuilds the table with its rows and indexes.
     ///
     /// ```no_run
     /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {

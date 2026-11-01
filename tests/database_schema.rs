@@ -726,6 +726,25 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     assert!(!db.schema().has_index("sb_users", "sb_users_email_unique").await?);
     db.schema()
         .alter("sb_users", |table| {
+            table.timestamp("seen_at").nullable().use_current();
+            table.integer("double_votes").stored_as(col("votes") * 2);
+            table.string("source").default(db::raw!("lower('WEB')"));
+        })
+        .await?;
+    let (source, double_votes): (String, i64) = users()
+        .select(["source", "double_votes"])
+        .filter(col("email").eq("taylor@example.com"))
+        .sole()
+        .await?;
+    assert_eq!((source.as_str(), double_votes), ("web", 0));
+    db.schema()
+        .alter("sb_users", |table| {
+            table.drop_column(["seen_at", "double_votes", "source"]);
+        })
+        .await?;
+    assert!(!db.schema().has_column("sb_users", "source").await?);
+    db.schema()
+        .alter("sb_users", |table| {
             table.drop_unique("sb_users_mail_unique");
             table.drop_column("nickname");
             table.drop_check("sb_users_votes_check");

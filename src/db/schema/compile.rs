@@ -1070,22 +1070,34 @@ fn foreign_keys(blueprint: &Blueprint) -> impl Iterator<Item = &ForeignKeyDefini
     columns.chain(commands)
 }
 
-/// Whether SQLite has to rebuild the table, because the blueprint changes a column or a constraint.
+/// Whether SQLite has to rebuild the table, because the blueprint changes a column or a constraint,
+/// or adds a column that `add column` can't add to a table with rows.
 fn needs_rebuild(blueprint: &Blueprint) -> bool {
-    blueprint
-        .columns
-        .iter()
-        .any(|column| column.change || column.foreign.is_some() || column.indexes.contains(&IndexKind::Primary))
-        || blueprint.commands.iter().any(|command| {
-            matches!(
-                command,
-                Command::Foreign(_)
-                    | Command::Check { .. }
-                    | Command::DropPrimary
-                    | Command::DropForeign(_)
-                    | Command::DropCheck(_)
-            ) || matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
-        })
+    blueprint.columns.iter().any(|column| {
+        column.change
+            || column.foreign.is_some()
+            || column.indexes.contains(&IndexKind::Primary)
+            || !adds_in_place(column)
+    }) || blueprint.commands.iter().any(|command| {
+        matches!(
+            command,
+            Command::Foreign(_)
+                | Command::Check { .. }
+                | Command::DropPrimary
+                | Command::DropForeign(_)
+                | Command::DropCheck(_)
+        ) || matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
+    })
+}
+
+/// Whether SQLite's `add column` takes the column when the table has rows: it fills them with a
+/// constant default, and computes only virtual columns.
+fn adds_in_place(column: &ColumnDefinition) -> bool {
+    match &column.value {
+        Some(ColumnValue::Default(expr)) => expr.is_value(),
+        Some(ColumnValue::CurrentTimestamp | ColumnValue::Stored(_)) => false,
+        Some(ColumnValue::Virtual(_)) | None => true,
+    }
 }
 
 /// Whether `create` can run the command.

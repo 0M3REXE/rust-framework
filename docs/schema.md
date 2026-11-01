@@ -423,7 +423,13 @@ Types and defaults are SQL, as the database reports them, so they differ between
 <a name="how-sqlite-changes-tables"></a>
 ## How SQLite changes tables
 
-SQLite can add, rename, and drop columns in place. To change a column, or to add or drop a primary key, foreign key, or check, it needs a new table. Laravel Omega follows SQLite's procedure in one transaction:
+SQLite can rename and drop columns in place, and add columns whose default is a value. SQLite needs a new table for these changes:
+
+- Changing a column.
+- Adding a primary key, foreign key, or check, or dropping one.
+- Adding a column with an expression default, `use_current`, or `stored_as`. SQLite adds these columns in place only to an empty table, so Laravel Omega always rebuilds the table, and the change works the same with or without rows.
+
+Laravel Omega follows SQLite's procedure in one transaction:
 
 1. It reads the table's definition from `sqlite_master` and applies the blueprint's changes to it.
 2. It creates the new table under a temporary name and copies the rows into it.
