@@ -434,6 +434,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$table->dropForeign(['user_id'])`, `dropUnique`, `dropIndex` | `table.drop_foreign(["user_id"])`, `drop_unique`, `drop_index` |
 | `$table->binary('data', length: 16, fixed: true)` | `table.binary("data").length(16).fixed()` |
 | `$table->string('email')->unique()->online()` | `table.unique("email").online()`. The column modifier has no `online` |
+| `->instant()`, `->lock('none')` | `.instant()`, `.lock(Lock::None)`. `dropColumn` takes neither |
 | `->deferrable()->initiallyImmediate(false)` | `.initially_deferred()`, or `.deferrable()` alone. SQLite supports both too |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |

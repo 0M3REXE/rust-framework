@@ -37,7 +37,7 @@ use crate::db::{AnyConnection, AnyQuery, AnyTransaction, Driver};
 
 pub use self::blueprint::{
     Blueprint, ColumnDefinition, ForeignColumns, ForeignKeyDefinition, IndexDefinition, IntoColumns, IntoIndexName,
-    ReferentialAction,
+    Lock, ReferentialAction,
 };
 pub use self::inspect::{Column, ForeignKey, Index, Table, TypeKind, UserType, View};
 

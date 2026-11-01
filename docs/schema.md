@@ -188,6 +188,7 @@ table.string("nickname").length(50).nullable().comment("Shown next to posts");
 | `.charset(name)`, `.collation(name)` | Sets a text column's character set on MySQL and MariaDB, or its collation |
 | `.after(column)`, `.first()` | Places a new column on MySQL and MariaDB |
 | `.invisible()` | Leaves the column out of `select *` on MySQL and MariaDB |
+| `.instant()`, `.lock(Lock::None)` | On MySQL and MariaDB, adds or changes the column without copying the table, or without blocking writes. See [Changing large tables](#changing-large-tables) |
 | `.primary()`, `.unique()`, `.index()`, `.full_text()`, `.spatial_index()` | Adds an index on the column. See [Indexes](#indexes) |
 
 A modifier that doesn't apply to the column's type, such as `.unsigned()` on a string, fails when the change runs. The error names the modifier and the column.
@@ -315,6 +316,22 @@ Building an index locks the table against writes until it finishes. On PostgreSQ
 db.schema()
     .alter("users", |table| {
         table.index("last_seen_at").online();
+    })
+    .await?;
+```
+
+<a name="changing-large-tables"></a>
+### Changing large tables
+
+On MySQL and MariaDB, `.instant()` adds or changes a column by changing only the table's metadata, without copying its rows. `.lock(..)` sets how much a column, index, or foreign key change may lock: `Lock::None` lets reads and writes continue, `Lock::Shared` lets reads continue, and `Lock::Exclusive` blocks both. When the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both:
+
+```rust
+use laravel::db::schema::Lock;
+
+db.schema()
+    .alter("orders", |table| {
+        table.string("coupon").nullable().instant();
+        table.index("coupon").lock(Lock::None);
     })
     .await?;
 ```

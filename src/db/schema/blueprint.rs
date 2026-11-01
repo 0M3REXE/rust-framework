@@ -645,6 +645,8 @@ pub struct ColumnDefinition {
     pub(crate) starting_value: Option<u64>,
     pub(crate) change: bool,
     pub(crate) using: Option<Expr>,
+    pub(crate) instant: bool,
+    pub(crate) lock: Option<Lock>,
     pub(crate) indexes: Vec<IndexKind>,
     pub(crate) foreign: Option<ForeignKeyDefinition>,
     /// A modifier that doesn't apply to the column's type, reported when the change runs.
@@ -683,6 +685,8 @@ impl ColumnDefinition {
             starting_value: None,
             change: false,
             using: None,
+            instant: false,
+            lock: None,
             indexes: Vec::new(),
             foreign: None,
             misuse: None,
@@ -849,6 +853,29 @@ impl ColumnDefinition {
     /// On MySQL and MariaDB, place the column first.
     pub fn first(&mut self) -> &mut Self {
         self.position = Some(Position::First);
+        self
+    }
+
+    /// On MySQL and MariaDB, add or change the column with `algorithm=instant`, which changes only
+    /// the table's metadata, so the statement doesn't copy the table. The statement fails when the
+    /// change can't run instantly, instead of copying the table. Other databases ignore this.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().alter("users", |table| {
+    ///     table.string("nickname").nullable().instant();
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub const fn instant(&mut self) -> &mut Self {
+        self.instant = true;
+        self
+    }
+
+    /// On MySQL and MariaDB, the lowest level of [`Lock`] the statement that adds or changes the
+    /// column may take. Other databases ignore this.
+    pub const fn lock(&mut self, lock: Lock) -> &mut Self {
+        self.lock = Some(lock);
         self
     }
 
@@ -1065,6 +1092,7 @@ pub struct IndexDefinition {
     pub(crate) name: Option<String>,
     pub(crate) language: Option<String>,
     pub(crate) online: bool,
+    pub(crate) lock: Option<Lock>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1099,6 +1127,7 @@ impl IndexDefinition {
             name: None,
             language: None,
             online: false,
+            lock: None,
         }
     }
 
@@ -1129,6 +1158,23 @@ impl IndexDefinition {
     /// ```
     pub const fn online(&mut self) -> &mut Self {
         self.online = true;
+        self
+    }
+
+    /// On MySQL and MariaDB, the lowest level of [`Lock`] the statement that adds the index may
+    /// take. Other databases ignore this.
+    ///
+    /// ```no_run
+    /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    /// use laravel::db::schema::Lock;
+    ///
+    /// db.schema().alter("users", |table| {
+    ///     table.index("last_seen_at").lock(Lock::None);
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub const fn lock(&mut self, lock: Lock) -> &mut Self {
+        self.lock = Some(lock);
         self
     }
 }
@@ -1165,6 +1211,30 @@ pub struct ForeignKeyDefinition {
     pub(crate) on_delete: Option<ReferentialAction>,
     pub(crate) on_update: Option<ReferentialAction>,
     pub(crate) deferral: Option<Deferral>,
+    pub(crate) lock: Option<Lock>,
+}
+
+/// How much of a table a MySQL or MariaDB schema change may lock while it runs. The database picks
+/// the least locking it can unless you ask for one, and fails the statement when the change needs
+/// more than you asked for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Lock {
+    /// Reads and writes continue: `lock=none`.
+    None,
+    /// Reads continue, and writes wait: `lock=shared`.
+    Shared,
+    /// Reads and writes wait: `lock=exclusive`.
+    Exclusive,
+}
+
+impl Lock {
+    pub(crate) const fn sql(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Shared => "shared",
+            Self::Exclusive => "exclusive",
+        }
+    }
 }
 
 /// When a deferrable foreign key checks its references.
@@ -1226,6 +1296,7 @@ impl ForeignKeyDefinition {
             on_delete: None,
             on_update: None,
             deferral: None,
+            lock: None,
         }
     }
 
@@ -1303,6 +1374,13 @@ impl ForeignKeyDefinition {
     /// ```
     pub const fn initially_deferred(&mut self) -> &mut Self {
         self.deferral = Some(Deferral::InitiallyDeferred);
+        self
+    }
+
+    /// On MySQL and MariaDB, the lowest level of [`Lock`] the statement that adds the foreign key
+    /// may take. Other databases ignore this.
+    pub const fn lock(&mut self, lock: Lock) -> &mut Self {
+        self.lock = Some(lock);
         self
     }
 }

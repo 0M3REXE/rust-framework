@@ -1,5 +1,5 @@
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::schema::{Blueprint, Change, ReferentialAction, TypeKind};
+use laravel::db::schema::{Blueprint, Change, Lock, ReferentialAction, TypeKind};
 use laravel::db::{self, AnyConnection, DatabaseManager, Driver, col, values};
 
 fn connect(url: &str) -> AnyConnection {
@@ -202,7 +202,8 @@ fn added_columns(table: &mut Blueprint) {
         .after("name")
         .comment("Shown name")
         .charset("utf8mb4")
-        .collation("utf8mb4_bin");
+        .collation("utf8mb4_bin")
+        .instant();
     table
         .timestamp("seen_at")
         .precision(6)
@@ -210,18 +211,18 @@ fn added_columns(table: &mut Blueprint) {
         .use_current_on_update();
     table.integer("score").virtual_as(col("votes") + 1).invisible();
     table.string("code").first();
-    table.integer("legacy_id").default(db::raw!("42"));
+    table.integer("legacy_id").default(db::raw!("42")).lock(Lock::None);
 }
 
 #[cfg(feature = "database-mysql")]
 #[test]
 fn column_modifiers_compile_for_mysql_and_mariadb() {
     let expected = [
-        "alter table `users` add `nickname` varchar(255) character set utf8mb4 collate utf8mb4_bin null comment 'Shown name' after `name`",
+        "alter table `users` add `nickname` varchar(255) character set utf8mb4 collate utf8mb4_bin null comment 'Shown name' after `name`, algorithm=instant",
         "alter table `users` add `seen_at` timestamp(6) not null default current_timestamp(6) on update current_timestamp(6)",
         "alter table `users` add `score` int generated always as (`votes` + 1) virtual invisible",
         "alter table `users` add `code` varchar(255) not null first",
-        "alter table `users` add `legacy_id` int not null default (42)",
+        "alter table `users` add `legacy_id` int not null default (42), lock=none",
     ];
 
     assert_eq!(sql(&mysql().schema().alter("users", added_columns)), expected);
@@ -246,7 +247,7 @@ fn column_modifiers_compile_for_postgres() {
 }
 
 fn changed_columns(table: &mut Blueprint) {
-    table.string("name").length(50).nullable().change();
+    table.string("name").length(50).nullable().instant().change();
     table.integer("votes").default(5).comment("Up minus down").change();
 }
 
@@ -277,7 +278,7 @@ fn changing_columns_compiles_for_postgres() {
 #[test]
 fn changing_columns_compiles_for_mysql_and_mariadb() {
     let expected = [
-        "alter table `users` modify `name` varchar(50) null",
+        "alter table `users` modify `name` varchar(50) null, algorithm=instant",
         "alter table `users` modify `votes` int not null default 5 comment 'Up minus down'",
     ];
 
@@ -402,7 +403,11 @@ fn sqlite_rebuilds_a_table_from_its_definition_when_it_runs() {
 }
 
 fn keys(table: &mut Blueprint) {
-    table.unique("email").name("users_mail_unique").online();
+    table
+        .unique("email")
+        .name("users_mail_unique")
+        .online()
+        .lock(Lock::None);
     table.full_text(["name", "bio"]).language("simple");
     table.primary(["id", "team_id"]);
     table
@@ -410,7 +415,8 @@ fn keys(table: &mut Blueprint) {
         .references("teams", ["id"])
         .null_on_delete()
         .cascade_on_update()
-        .initially_deferred();
+        .initially_deferred()
+        .lock(Lock::Shared);
     table.check("users_name_check", col("name").ne(""));
     table.comment("People");
 }
@@ -437,10 +443,10 @@ fn indexes_and_constraints_compile_for_postgres() {
 fn indexes_and_constraints_compile_for_mysql_and_mariadb() {
     let expected = |empty: &str| {
         [
-            "alter table `users` add unique `users_mail_unique`(`email`)".to_owned(),
+            "alter table `users` add unique `users_mail_unique`(`email`), lock=none".to_owned(),
             "alter table `users` add fulltext `users_name_bio_fulltext`(`name`, `bio`)".to_owned(),
             "alter table `users` add primary key (`id`, `team_id`)".to_owned(),
-            "alter table `users` add constraint `users_team_id_foreign` foreign key (`team_id`) references `teams` (`id`) on delete set null on update cascade".to_owned(),
+            "alter table `users` add constraint `users_team_id_foreign` foreign key (`team_id`) references `teams` (`id`) on delete set null on update cascade, lock=shared".to_owned(),
             format!("alter table `users` add constraint `users_name_check` check (`name` <> {empty})"),
             "alter table `users` comment = 'People'".to_owned(),
         ]
@@ -871,7 +877,7 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
 
     db.schema()
         .alter("sb_users", |table| {
-            table.string("nickname").nullable();
+            table.string("nickname").nullable().instant();
             table.rename_column("motto", "tagline");
             table.rename_index("sb_users_email_unique", "sb_users_mail_unique");
         })
@@ -885,7 +891,7 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             table.integer("double_votes").stored_as(col("votes") * 2);
             table.string("source").default(db::raw!("lower('WEB')"));
             table.string("code").nullable().unique();
-            table.index(["name", "code"]);
+            table.index(["name", "code"]).lock(Lock::None);
         })
         .await?;
     let (source, double_votes): (String, i64) = users()

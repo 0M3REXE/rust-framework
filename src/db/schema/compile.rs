@@ -9,7 +9,7 @@ use super::Operation;
 use super::blueprint::{
     Blueprint, ColumnDefinition, ColumnValue, Command, Deferral, ForeignKeyDefinition, IndexDefinition,
 };
-use super::blueprint::{IndexKind, IntegerSize, Position, TextSize, Type, index_name};
+use super::blueprint::{IndexKind, IntegerSize, Lock, Position, TextSize, Type, index_name};
 use super::sqlite::{Rebuild, Task};
 use crate::Result;
 use crate::db::builder::{Fragment, Parameters, render};
@@ -169,11 +169,12 @@ impl Ddl {
                 self.change_column(blueprint, column)?;
             } else {
                 let keyword = if self.is_mysql() { "add" } else { "add column" };
-                let sql = format!(
+                let mut sql = format!(
                     "alter table {} {keyword} {}",
                     self.table(&blueprint.table),
                     self.column(column)?
                 );
+                self.push_algorithm(&mut sql, column.instant, column.lock);
                 self.sql(sql);
             }
         }
@@ -372,7 +373,8 @@ impl Ddl {
         let table = self.table(&blueprint.table);
         match self.driver {
             Driver::MySql | Driver::MariaDb => {
-                let sql = format!("alter table {table} modify {}", self.column(column)?);
+                let mut sql = format!("alter table {table} modify {}", self.column(column)?);
+                self.push_algorithm(&mut sql, column.instant, column.lock);
                 self.sql(sql);
             }
             Driver::Postgres => {
@@ -462,12 +464,26 @@ impl Ddl {
     }
 
     fn add_foreign(&mut self, blueprint: &Blueprint, foreign: &ForeignKeyDefinition) {
-        let sql = format!(
+        let mut sql = format!(
             "alter table {} add {}",
             self.table(&blueprint.table),
             self.foreign(blueprint, foreign)
         );
+        self.push_algorithm(&mut sql, false, foreign.lock);
         self.sql(sql);
+    }
+
+    /// Ask MySQL and MariaDB to change the table instantly, or with no more than `lock`.
+    fn push_algorithm(&self, sql: &mut String, instant: bool, lock: Option<Lock>) {
+        if !self.is_mysql() {
+            return;
+        }
+        if instant {
+            sql.push_str(", algorithm=instant");
+        }
+        if let Some(lock) = lock {
+            let _ = write!(sql, ", lock={}", lock.sql());
+        }
     }
 
     fn add_index(&mut self, blueprint: &Blueprint, index: &IndexDefinition) -> Result<()> {
@@ -479,7 +495,7 @@ impl Ddl {
         let quoted = self.quote(&name);
         let columns = self.columns(&index.columns);
         let concurrently = if index.online { "concurrently " } else { "" };
-        let sql = match (self.driver, index.kind) {
+        let mut sql = match (self.driver, index.kind) {
             (_, IndexKind::Primary) => unreachable!("primary keys aren't indexes here"),
             (Driver::Postgres, IndexKind::Unique) if index.online => {
                 self.sql(format!(
@@ -545,6 +561,7 @@ impl Ddl {
                 return Err(crate::abort_with(500, "spatial indexes don't run on SQLite"));
             }
         };
+        self.push_algorithm(&mut sql, false, index.lock);
         self.sql(sql);
 
         Ok(())
