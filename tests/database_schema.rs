@@ -77,8 +77,8 @@ fn creating_a_table_compiles_for_postgres() {
         sql(&postgres().schema().create("posts", posts)),
         [
             r#"create table "posts" ("id" bigserial not null primary key, "user_id" bigint not null, "title" varchar(255) not null, "slug" varchar(100) not null, "body" text null, "status" varchar(255) not null default E'draft', "votes" integer not null default 0, "price" decimal(8, 2) not null default (-1.5), "featured" boolean not null default FALSE, "tags" json null, "quantity" integer not null default 1, "total" integer generated always as ("price" * "quantity") stored, "published_at" timestamp(0) without time zone null default current_timestamp, "created_at" timestamp(0) without time zone null, "updated_at" timestamp(0) without time zone null, "deleted_at" timestamp(0) without time zone null, constraint "posts_user_id_foreign" foreign key ("user_id") references "users" ("id") on delete cascade, constraint "posts_votes_check" check ("votes" >= 0))"#,
-            r#"alter table "posts" add constraint "posts_slug_unique" unique ("slug")"#,
             r#"comment on column "posts"."body" is E'The post''s body'"#,
+            r#"alter table "posts" add constraint "posts_slug_unique" unique ("slug")"#,
             r#"create index "posts_user_id_published_at_index" on "posts" ("user_id", "published_at")"#,
             r#"comment on table "posts" is E'Blog posts'"#,
         ]
@@ -294,6 +294,24 @@ fn dropped(table: &mut Blueprint) {
     table.drop_foreign(["team_id"]);
     table.drop_check("users_votes_check");
     table.drop_primary();
+}
+
+/// A column's index exists before the blueprint's other commands run, so they can refer to it.
+#[cfg(feature = "database-postgres")]
+#[test]
+fn column_indexes_come_before_the_blueprints_commands() {
+    let change = |table: &mut Blueprint| {
+        table.rename_index("users_email_unique", "users_mail_unique");
+        table.string("email").unique();
+    };
+    assert_eq!(
+        sql(&postgres().schema().alter("users", change)),
+        [
+            r#"alter table "users" add column "email" varchar(255) not null"#,
+            r#"alter table "users" add constraint "users_email_unique" unique ("email")"#,
+            r#"alter index "users_email_unique" rename to "users_mail_unique""#,
+        ]
+    );
 }
 
 #[cfg(feature = "database-postgres")]

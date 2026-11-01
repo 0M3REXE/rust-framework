@@ -29,8 +29,8 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
         steps: Vec::new(),
     };
     match operation {
-        Operation::Create(blueprint) => ddl.create(blueprint)?,
-        Operation::Alter(blueprint) => ddl.alter(blueprint)?,
+        Operation::Create(blueprint) => ddl.create(&blueprint.with_column_constraints())?,
+        Operation::Alter(blueprint) => ddl.alter(&blueprint.with_column_constraints())?,
         Operation::Drop { table, if_exists } => {
             let sql = format!(
                 "drop table {}{}",
@@ -175,15 +175,7 @@ impl Ddl {
                 self.sql(sql);
             }
         }
-        for column in &blueprint.columns {
-            if column.indexes.contains(&IndexKind::Primary) {
-                self.add_primary(blueprint, std::slice::from_ref(&column.name));
-            }
-        }
         self.after_columns(blueprint)?;
-        for foreign in blueprint.columns.iter().filter_map(|column| column.foreign.as_ref()) {
-            self.add_foreign(blueprint, foreign);
-        }
         for command in &blueprint.commands {
             self.command(blueprint, command)?;
         }
@@ -194,14 +186,9 @@ impl Ddl {
         Ok(())
     }
 
-    /// Statements that follow the columns: their indexes, starting values, and PostgreSQL comments.
+    /// Statements that follow the columns: their starting values and PostgreSQL comments.
     fn after_columns(&mut self, blueprint: &Blueprint) -> Result<()> {
         for column in &blueprint.columns {
-            for kind in &column.indexes {
-                if *kind != IndexKind::Primary {
-                    self.add_index(blueprint, &IndexDefinition::new(*kind, vec![column.name.clone()]))?;
-                }
-            }
             if let Some(value) = column.starting_value {
                 let table = self.table(&blueprint.table);
                 match self.driver {
@@ -995,39 +982,33 @@ fn with_precision(name: &str, precision: u8) -> String {
     }
 }
 
-/// The primary key's columns, from the columns and from `primary`, in order.
+/// The primary key's columns, in order.
 fn primary_key(blueprint: &Blueprint) -> Vec<String> {
-    let columns = blueprint
-        .columns
+    blueprint
+        .commands
         .iter()
-        .filter(|column| column.indexes.contains(&IndexKind::Primary))
-        .map(|column| column.name.clone());
-    let commands = blueprint.commands.iter().flat_map(|command| match command {
-        Command::Index(index) if index.kind == IndexKind::Primary => index.columns.clone(),
-        _ => Vec::new(),
-    });
-    columns.chain(commands).collect()
+        .flat_map(|command| match command {
+            Command::Index(index) if index.kind == IndexKind::Primary => index.columns.clone(),
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
-/// The foreign keys of the columns and of `foreign`, in order.
 fn foreign_keys(blueprint: &Blueprint) -> impl Iterator<Item = &ForeignKeyDefinition> {
-    let columns = blueprint.columns.iter().filter_map(|column| column.foreign.as_ref());
-    let commands = blueprint.commands.iter().filter_map(|command| match command {
+    blueprint.commands.iter().filter_map(|command| match command {
         Command::Foreign(foreign) => Some(foreign),
         _ => None,
-    });
-    columns.chain(commands)
+    })
 }
 
 /// Whether SQLite has to rebuild the table, because the blueprint changes a column or a constraint,
 /// or adds a column that `add column` can't add to a table with rows.
 fn needs_rebuild(blueprint: &Blueprint) -> bool {
-    blueprint.columns.iter().any(|column| {
-        column.change
-            || column.foreign.is_some()
-            || column.indexes.contains(&IndexKind::Primary)
-            || !adds_in_place(column)
-    }) || blueprint.commands.iter().any(rebuilds)
+    blueprint
+        .columns
+        .iter()
+        .any(|column| column.change || !adds_in_place(column))
+        || blueprint.commands.iter().any(rebuilds)
 }
 
 /// Whether SQLite has to rebuild the table to run `command`.
