@@ -337,6 +337,23 @@ db::table("users").filter(col("options->notifications->mentions").eq(true));
 
 Text values compare with the value as text. Numbers and booleans compare as JSON on PostgreSQL, so `col("options->count").gt(5)` works on every driver. On SQLite, a JSON number never equals a text value, so `col("options->size").eq("3")` doesn't match `{"size": 3}`. Bind the type the document holds. JSON keys can contain only letters, digits, `_`, and `-`. A query with any other key fails when it runs.
 
+Three methods check JSON values beyond equality. Negate each one with `!`:
+
+| Method | True when |
+| --- | --- |
+| `json_contains(value)` | The value at the path contains `value`. A scalar matches an equal value or an equal array element. An array matches when every one of its elements is contained |
+| `json_has_key()` | The last key of the path exists, even when it holds JSON null. An index such as `[1]` checks that the array has that element |
+| `json_length()` | Not a condition. It returns the length of the array at the path, to compare or select |
+
+```rust
+db::table("users").filter(col("options->languages").json_contains("en"));
+db::table("users").filter(col("options->languages").json_contains(["en", "de"]));
+db::table("users").filter(!col("options->theme").json_has_key());
+db::table("users").filter(col("options->languages").json_length().gt(1));
+```
+
+`json_contains` takes a string, a number, a boolean, an array, or a `serde_json::Value`. The column can also be a whole JSON document, without a path: `col("roles").json_contains("admin")`. `json_has_key` needs a path, and a query without one fails when it runs. Where the path is missing or the column is NULL, `json_contains` doesn't match, so its negation does.
+
 A selected JSON path returns text on PostgreSQL and MySQL, and the JSON value's own type on SQLite. A text value selects into a `String` on every driver. A number or boolean selects as text on PostgreSQL and MySQL, but as a number on SQLite, so compare it in a condition instead of selecting it.
 
 <a name="dates"></a>

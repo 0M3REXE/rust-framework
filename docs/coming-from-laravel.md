@@ -397,6 +397,9 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `whereIn('id', $ids)`, `whereNull('x')`, `whereBetween('v', [1, 9])` | `col("id").is_in(&ids)`, `col("x").is_null()`, `col("v").between(1, 9)` |
 | `whereAny(['name', 'email'], 'like', $term)` | `db::any([col("name").like(term), col("email").like(term)])` |
 | `whereDate('created_at', $day)`, `whereYear(..)` | `col("created_at").date().eq(day)`, `col("created_at").year().eq(2026)` |
+| `whereJsonContains('options->languages', 'en')`, `whereJsonDoesntContain(..)` | `filter(col("options->languages").json_contains("en"))`, `filter(!col(..).json_contains(..))` |
+| `whereJsonContainsKey('options->theme')` | `filter(col("options->theme").json_has_key())` |
+| `whereJsonLength('options->languages', '>', 1)` | `filter(col("options->languages").json_length().gt(1))` |
 | `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |
 | `selectRaw`, `whereRaw`, `DB::raw(..)` | `db::raw!("votes > {minimum}")`, accepted wherever an expression is |
 | `reorder()`, `reorder('title')` | `unordered()`, `unordered().order_by("title")` |
@@ -592,6 +595,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | The query builder has a top-level `orWhere` | Each `filter` call adds a condition that must also hold, and `\|` combines conditions inside one call. A filter added later can't be bypassed by an earlier `or` |
 | Operators are strings, such as `'>='` | Operators are methods, such as `ge`, so a typo doesn't compile |
 | JSON `where` clauses accept any key | JSON path keys can contain only letters, digits, `_`, and `-` |
+| `whereJsonDoesntContain` skips rows where the path is missing on PostgreSQL and MySQL | `!json_contains(..)` matches those rows on every driver |
 | `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, or the page streams `chunk` and `chunk_by_id` on an integer key. There's no pagination yet, and updates and deletes can't join |
 
 <a name="differs-migrations"></a>

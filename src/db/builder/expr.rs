@@ -191,6 +191,7 @@ pub(crate) enum ExprKind {
     Aggregate(Aggregate, Box<Expr>),
     Subquery(Arc<Select>),
     Condition(Box<Condition>),
+    JsonLength(Box<Expr>),
     Random,
     Raw(Raw),
 }
@@ -308,6 +309,49 @@ impl Expr {
     /// case with MySQL's default collations and for ASCII letters on SQLite.
     pub fn like(self, pattern: impl IntoExpr) -> Condition {
         Condition(ConditionKind::Like(self, pattern.into_expr()))
+    }
+
+    /// True when the JSON value at this column's path contains `value`. A scalar matches an
+    /// equal value or an array element equal to it, and an array matches when every one of its
+    /// elements is contained. Negate it with `!`. Where the path is missing or NULL, the check
+    /// doesn't match, so its negation does.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let english = db::table("users").filter(col("options->languages").json_contains("en"));
+    /// let both = db::table("users").filter(col("options->languages").json_contains(["en", "de"]));
+    /// let not_admin = db::table("users").filter(!col("roles").json_contains("admin"));
+    /// ```
+    pub fn json_contains<'a>(self, value: impl Into<Value<'a>>) -> Condition {
+        Condition(ConditionKind::JsonContains(self, value.into().into_owned()))
+    }
+
+    /// True when the last key of this column's JSON path exists, even when it holds JSON null. An
+    /// index such as `options->languages[1]` checks that the array has that element.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let configured = db::table("users").filter(col("options->theme").json_has_key());
+    /// let unconfigured = db::table("users").filter(!col("options->theme").json_has_key());
+    /// ```
+    ///
+    /// A column without a JSON path makes the query fail when it runs.
+    pub fn json_has_key(self) -> Condition {
+        Condition(ConditionKind::JsonHasKey(self))
+    }
+
+    /// The number of elements of the JSON array at this column's path.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let multilingual = db::table("users").filter(col("options->languages").json_length().gt(1));
+    /// ```
+    #[must_use]
+    pub fn json_length(self) -> Self {
+        Self(ExprKind::JsonLength(Box::new(self)))
     }
 
     /// The date part of a date and time.
@@ -454,6 +498,8 @@ pub(crate) enum ConditionKind {
     Between(Expr, Expr, Expr),
     Like(Expr, Expr),
     Exists(Arc<Select>),
+    JsonContains(Expr, Value<'static>),
+    JsonHasKey(Expr),
     Expr(Expr),
 }
 

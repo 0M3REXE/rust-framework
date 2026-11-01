@@ -294,6 +294,8 @@ impl Compiler {
             ConditionKind::Between(expr, low, high) => self.between(expr, low, high, false),
             ConditionKind::Like(expr, pattern) => self.like(expr, pattern, false),
             ConditionKind::Exists(query) => self.exists(query, false),
+            ConditionKind::JsonContains(expr, value) => self.json_contains(expr, value, group),
+            ConditionKind::JsonHasKey(expr) => self.json_has_key(expr),
             ConditionKind::Expr(expr @ Expr(ExprKind::Raw(_))) if group != Group::Top => {
                 self.sql.push('(');
                 self.expr(expr)?;
@@ -497,6 +499,7 @@ impl Compiler {
                 self.condition(condition, Group::Top)?;
                 self.sql.push(')');
             }
+            ExprKind::JsonLength(expr) => self.json_length(expr)?,
             ExprKind::Random => self.sql.push_str(match self.driver {
                 Driver::Postgres | Driver::Sqlite => "random()",
                 Driver::MySql => "rand()",
@@ -601,57 +604,231 @@ impl Compiler {
 
     /// Write a column. A JSON path reads the value as text, or as `jsonb` on PostgreSQL when `jsonb` is set.
     fn column(&mut self, column: &ColumnRef, jsonb: bool) -> Result<()> {
-        let name = |compiler: &mut Self| {
-            for qualifier in &column.qualifiers {
-                compiler.identifier(qualifier);
-                compiler.sql.push('.');
-            }
-            match &column.name {
-                ColumnName::Star => compiler.sql.push('*'),
-                ColumnName::Named { name, .. } => compiler.identifier(name),
-            }
-        };
         let json = match &column.name {
             ColumnName::Named { json, .. } if !json.is_empty() => json,
             _ => {
-                name(self);
+                self.column_name(column);
                 return Ok(());
             }
         };
         match self.driver {
             Driver::Postgres => {
-                name(self);
+                self.column_name(column);
                 if jsonb {
                     self.sql.push_str("::jsonb");
                 }
-                for (index, key) in json.iter().enumerate() {
-                    let last = index + 1 == json.len();
-                    self.sql.push_str(if last && !jsonb { "->>" } else { "->" });
-                    match key {
-                        JsonKey::Key(key) => {
-                            let _ = write!(self.sql, "'{}'", json_key(key)?);
-                        }
-                        JsonKey::Index(index) => {
-                            let _ = write!(self.sql, "{index}");
-                        }
-                    }
-                }
+                self.json_arrows(json, !jsonb)?;
             }
             Driver::MySql => {
                 self.sql.push_str("json_unquote(json_extract(");
-                name(self);
+                self.column_name(column);
                 self.sql.push_str(", ");
                 self.json_path(json)?;
                 self.sql.push_str("))");
             }
             Driver::Sqlite => {
                 self.sql.push_str("json_extract(");
-                name(self);
+                self.column_name(column);
                 self.sql.push_str(", ");
                 self.json_path(json)?;
                 self.sql.push(')');
             }
         }
+
+        Ok(())
+    }
+
+    /// A column's qualified name, without its JSON path.
+    fn column_name(&mut self, column: &ColumnRef) {
+        for qualifier in &column.qualifiers {
+            self.identifier(qualifier);
+            self.sql.push('.');
+        }
+        match &column.name {
+            ColumnName::Star => self.sql.push('*'),
+            ColumnName::Named { name, .. } => self.identifier(name),
+        }
+    }
+
+    /// A PostgreSQL path such as `->'languages'->0`. With `text_last`, the last step reads text with `->>`.
+    fn json_arrows(&mut self, json: &[JsonKey], text_last: bool) -> Result<()> {
+        for (index, key) in json.iter().enumerate() {
+            let last = index + 1 == json.len();
+            self.sql.push_str(if last && text_last { "->>" } else { "->" });
+            match key {
+                JsonKey::Key(key) => {
+                    let _ = write!(self.sql, "'{}'", json_key(key)?);
+                }
+                JsonKey::Index(index) => {
+                    let _ = write!(self.sql, "{index}");
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Write a JSON document without its path: a column's name, or another expression. Returns the
+    /// column's path, which each check writes in its driver's form.
+    fn json_document<'e>(&mut self, expr: &'e Expr) -> Result<&'e [JsonKey]> {
+        match &expr.0 {
+            ExprKind::Column(
+                column @ ColumnRef {
+                    name: ColumnName::Named { json, .. },
+                    ..
+                },
+            ) => {
+                self.column_name(column);
+                Ok(json)
+            }
+            _ => {
+                self.expr(expr)?;
+                Ok(&[])
+            }
+        }
+    }
+
+    /// PostgreSQL's `(<document>-><path>)::jsonb`.
+    fn jsonb_at(&mut self, expr: &Expr, path: Option<&[JsonKey]>) -> Result<()> {
+        self.sql.push('(');
+        let json = self.json_document(expr)?;
+        self.json_arrows(path.unwrap_or(json), false)?;
+        self.sql.push_str(")::jsonb");
+
+        Ok(())
+    }
+
+    /// MySQL's and SQLite's `<document>, '<path>'`, or the document alone without a path.
+    fn json_document_and_path(&mut self, expr: &Expr) -> Result<()> {
+        let json = self.json_document(expr)?;
+        if !json.is_empty() {
+            self.sql.push_str(", ");
+            self.json_path(json)?;
+        }
+
+        Ok(())
+    }
+
+    fn json_contains(&mut self, expr: &Expr, value: &Value<'static>, group: Group) -> Result<()> {
+        let json = value.to_json()?;
+        // A missing path makes containment NULL, which `not` keeps NULL. `coalesce` makes it
+        // false, so the negation matches those rows, as it does on SQLite.
+        match self.driver {
+            Driver::Postgres => {
+                self.sql.push_str("coalesce(");
+                self.jsonb_at(expr, None)?;
+                self.sql.push_str(" @> ");
+                self.bind(Value::json(json));
+                self.sql.push_str(", false)");
+            }
+            Driver::MySql => {
+                self.sql.push_str("coalesce(json_contains(");
+                if column_json_path(expr).is_empty() {
+                    self.json_document(expr)?;
+                } else {
+                    self.sql.push_str("json_extract(");
+                    self.json_document_and_path(expr)?;
+                    self.sql.push(')');
+                }
+                self.sql.push_str(", ");
+                self.bind(Value::Text(Some(json.to_string().into())));
+                self.sql.push_str("), 0)");
+            }
+            // SQLite has no containment operator, so an array needs each of its elements.
+            Driver::Sqlite => {
+                let elements = match json {
+                    serde_json::Value::Array(elements) => elements,
+                    element => vec![element],
+                };
+                if elements.is_empty() {
+                    self.sql.push_str("1 = 1");
+                    return Ok(());
+                }
+                let parenthesized = elements.len() > 1 && group == Group::Or;
+                if parenthesized {
+                    self.sql.push('(');
+                }
+                for (index, element) in elements.into_iter().enumerate() {
+                    self.separator(index, " and ");
+                    self.sql.push_str("exists (select 1 from json_each(");
+                    self.json_document_and_path(expr)?;
+                    self.sql.push_str(") where ");
+                    self.identifier("json_each");
+                    self.sql.push('.');
+                    self.identifier("value");
+                    self.sql.push_str(" is ");
+                    self.bind(json_each_value(element));
+                    self.sql.push(')');
+                }
+                if parenthesized {
+                    self.sql.push(')');
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn json_has_key(&mut self, expr: &Expr) -> Result<()> {
+        let Some((last, parent)) = column_json_path(expr).split_last() else {
+            return Err(crate::abort_with(
+                500,
+                "`json_has_key` needs a column with a JSON path, such as `col(\"options->theme\")`",
+            ));
+        };
+        match self.driver {
+            Driver::Postgres => {
+                let (kind, test) = match last {
+                    JsonKey::Key(_) => ("object", "jsonb_exists"),
+                    JsonKey::Index(_) => ("array", "jsonb_array_length"),
+                };
+                self.sql.push_str("case when jsonb_typeof(");
+                self.jsonb_at(expr, Some(parent))?;
+                let _ = write!(self.sql, ") = '{kind}' then {test}(");
+                self.jsonb_at(expr, Some(parent))?;
+                match last {
+                    JsonKey::Key(key) => {
+                        let _ = write!(self.sql, ", '{}')", json_key(key)?);
+                    }
+                    JsonKey::Index(index) => {
+                        let _ = write!(self.sql, ") > {index}");
+                    }
+                }
+                self.sql.push_str(" else false end");
+            }
+            Driver::MySql => {
+                self.sql.push_str("ifnull(json_contains_path(");
+                self.json_document(expr)?;
+                self.sql.push_str(", 'one', ");
+                self.json_path(column_json_path(expr))?;
+                self.sql.push_str("), 0)");
+            }
+            Driver::Sqlite => {
+                self.sql.push_str("json_type(");
+                self.json_document_and_path(expr)?;
+                self.sql.push_str(") is not null");
+            }
+        }
+
+        Ok(())
+    }
+
+    fn json_length(&mut self, expr: &Expr) -> Result<()> {
+        match self.driver {
+            Driver::Postgres => {
+                self.sql.push_str("jsonb_array_length(");
+                self.jsonb_at(expr, None)?;
+            }
+            Driver::MySql => {
+                self.sql.push_str("json_length(");
+                self.json_document_and_path(expr)?;
+            }
+            Driver::Sqlite => {
+                self.sql.push_str("json_array_length(");
+                self.json_document_and_path(expr)?;
+            }
+        }
+        self.sql.push(')');
 
         Ok(())
     }
@@ -1043,6 +1220,31 @@ fn widened(value: Value<'static>) -> Value<'static> {
         Value::Integer(value) => Value::BigInteger(value.map(i64::from)),
         Value::Real(value) => Value::Double(value.map(f64::from)),
         value => value,
+    }
+}
+
+/// The JSON path of a column, empty for other expressions.
+fn column_json_path(expr: &Expr) -> &[JsonKey] {
+    match &expr.0 {
+        ExprKind::Column(ColumnRef {
+            name: ColumnName::Named { json, .. },
+            ..
+        }) => json,
+        _ => &[],
+    }
+}
+
+/// An element as SQLite's `json_each` reports it: scalars as SQL values, and arrays and objects as JSON text.
+fn json_each_value(element: serde_json::Value) -> Value<'static> {
+    match element {
+        serde_json::Value::Null => Value::Text(None),
+        serde_json::Value::Bool(value) => Value::Boolean(Some(value)),
+        serde_json::Value::Number(number) => match number.as_i64() {
+            Some(integer) => Value::BigInteger(Some(integer)),
+            None => Value::Double(number.as_f64()),
+        },
+        serde_json::Value::String(text) => Value::Text(Some(text.into())),
+        json => Value::Text(Some(json.to_string().into())),
     }
 }
 

@@ -536,6 +536,47 @@ fn json_paths_read_with_sqlite_json_extract() {
         r#"select json_extract(`options`, '$."languages"[0]') as `language` from `users` where json_extract(`options`, '$."theme"') = ? and json_extract(`users`.`options`, '$."enabled"') = ?"#,
         &[text("dark"), value(true)],
     );
+    let users = || sqlite().table("users");
+    assert_sql(
+        &users().filter(col("options->tags").json_contains("a")),
+        r#"select * from `users` where exists (select 1 from json_each(`options`, '$."tags"') where `json_each`.`value` is ?)"#,
+        &[text("a")],
+    );
+    assert_sql(
+        &users().filter(col("tags").json_contains(["a", "b"]) | col("id").eq(1)),
+        concat!(
+            r#"select * from `users` where (exists (select 1 from json_each(`tags`) where `json_each`.`value` is ?) "#,
+            r#"and exists (select 1 from json_each(`tags`) where `json_each`.`value` is ?)) or `id` = ?"#,
+        ),
+        &[text("a"), text("b"), value(1)],
+    );
+    assert_sql(
+        &users().filter(!col("options->tags").json_contains(3) & col("tags").json_contains(Vec::<i64>::new())),
+        r#"select * from `users` where not (exists (select 1 from json_each(`options`, '$."tags"') where `json_each`.`value` is ?)) and 1 = 1"#,
+        &[value(3_i64)],
+    );
+    assert_sql(
+        &users()
+            .select([col("options->languages").json_length().alias("languages")])
+            .filter(col("options->theme").json_has_key() & !col("options->languages[1]").json_has_key()),
+        concat!(
+            r#"select json_array_length(`options`, '$."languages"') as `languages` from `users` "#,
+            r#"where json_type(`options`, '$."theme"') is not null and not (json_type(`options`, '$."languages"[1]') is not null)"#,
+        ),
+        &[],
+    );
+    assert_error(
+        &users().filter(col("options").json_has_key()),
+        r#"`json_has_key` needs a column with a JSON path, such as `col("options->theme")`"#,
+    );
+    assert_error(
+        &users().filter(col("options->a'b").json_contains("x")),
+        "JSON path key `a'b` must contain only letters, digits, `_`, and `-`",
+    );
+    assert_error(
+        &users().filter(col("options->a b").json_has_key()),
+        "JSON path key `a b` must contain only letters, digits, `_`, and `-`",
+    );
 }
 
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
@@ -561,6 +602,45 @@ fn json_paths_read_per_dialect() {
             r#"and json_unquote(json_extract(`options`, '$."enabled"')) = ?"#,
         ),
         &[text("dark"), value(5), text("true")],
+    );
+
+    let checks = |connection: AnyConnection| {
+        connection.table("users").filter(
+            col("options->tags").json_contains(["a", "b"])
+                & !col("options->theme").json_has_key()
+                & col("options->languages[1]").json_has_key()
+                & col("options->languages").json_length().gt(1_i64),
+        )
+    };
+    assert_sql(
+        &checks(postgres()),
+        concat!(
+            r#"select * from "users" where coalesce(("options"->'tags')::jsonb @> $1, false) "#,
+            r#"and not (case when jsonb_typeof(("options")::jsonb) = 'object' then jsonb_exists(("options")::jsonb, 'theme') else false end) "#,
+            r#"and case when jsonb_typeof(("options"->'languages')::jsonb) = 'array' then jsonb_array_length(("options"->'languages')::jsonb) > 1 else false end "#,
+            r#"and jsonb_array_length(("options"->'languages')::jsonb) > $2"#,
+        ),
+        &[Value::json(json!(["a", "b"])), value(1_i64)],
+    );
+    assert_sql(
+        &checks(mysql()),
+        concat!(
+            r#"select * from `users` where coalesce(json_contains(json_extract(`options`, '$."tags"'), ?), 0) "#,
+            r#"and not (ifnull(json_contains_path(`options`, 'one', '$."theme"'), 0)) "#,
+            r#"and ifnull(json_contains_path(`options`, 'one', '$."languages"[1]'), 0) "#,
+            r#"and json_length(`options`, '$."languages"') > ?"#,
+        ),
+        &[text(r#"["a","b"]"#), value(1_i64)],
+    );
+    assert_sql(
+        &postgres().table("users").filter(col("roles").json_contains("admin")),
+        r#"select * from "users" where coalesce(("roles")::jsonb @> $1, false)"#,
+        &[Value::json("admin")],
+    );
+    assert_sql(
+        &mysql().table("users").filter(col("roles").json_contains("admin")),
+        "select * from `users` where coalesce(json_contains(`roles`, ?), 0)",
+        &[text(r#""admin""#)],
     );
 }
 
@@ -853,6 +933,7 @@ async fn execution_contract(definition: ConnectionConfig) -> laravel::Result<()>
         inserts_from_queries().await?;
         rows_as_tuples().await?;
         json_paths().await?;
+        json_checks().await?;
         joins_and_unions().await?;
         chunks_and_cursors().await?;
         custom_column_types().await?;
@@ -1223,6 +1304,67 @@ async fn json_paths() -> laravel::Result<()> {
             .contains("JSON path key")
     );
     json_user.delete().await?;
+
+    Ok(())
+}
+
+async fn json_checks() -> laravel::Result<()> {
+    db::table("qb_users")
+        .insert([
+            values! { name: "Ada", email: "ada@json.test", options: json!({ "languages": ["en", "de"], "theme": null }) },
+            values! { name: "Bo", email: "bo@json.test", options: json!({ "languages": ["fr"], "size": 2 }) },
+            values! { name: "Cy", email: "cy@json.test", options: json!({ "languages": [], "theme": "dark" }) },
+            values! { name: "Di", email: "di@json.test", options: json!({ "theme": "light" }) },
+        ])
+        .await?;
+    let users = || {
+        db::table("qb_users")
+            .filter(col("email").like("%@json.test"))
+            .order_by("name")
+    };
+    let names = async |condition: db::Condition| users().filter(condition).pluck::<String>("name").await;
+
+    assert_eq!(names(col("options->languages").json_contains("en")).await?, ["Ada"]);
+    assert_eq!(
+        names(col("options->languages").json_contains(["de", "en"])).await?,
+        ["Ada"]
+    );
+    assert!(
+        names(col("options->languages").json_contains(["en", "fr"]))
+            .await?
+            .is_empty()
+    );
+    assert_eq!(
+        names(!col("options->languages").json_contains("en")).await?,
+        ["Bo", "Cy", "Di"]
+    );
+    assert_eq!(names(col("options->size").json_contains(2)).await?, ["Bo"]);
+    assert_eq!(names(col("options->theme").json_has_key()).await?, ["Ada", "Cy", "Di"]);
+    assert_eq!(names(!col("options->theme").json_has_key()).await?, ["Bo"]);
+    assert_eq!(names(col("options->languages[1]").json_has_key()).await?, ["Ada"]);
+    assert_eq!(
+        names(col("options->languages").json_length().ge(1)).await?,
+        ["Ada", "Bo"]
+    );
+    assert_eq!(
+        users()
+            .select(("name", col("options->languages").json_length().alias("languages")))
+            .get::<(String, Option<i64>)>()
+            .await?,
+        [
+            ("Ada".to_owned(), Some(2)),
+            ("Bo".to_owned(), Some(1)),
+            ("Cy".to_owned(), Some(0)),
+            ("Di".to_owned(), None),
+        ]
+    );
+    assert_eq!(
+        db::table("qb_users")
+            .filter(col("email").like("%@json.test"))
+            .delete()
+            .await?,
+        4
+    );
 
     Ok(())
 }
