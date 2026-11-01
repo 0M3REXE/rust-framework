@@ -205,10 +205,13 @@ tx.schema()
         table.string("status").default("scheduled");
         table.integer("seats").default(180);
         table.boolean("international").default(false);
-        table.json("movies").default(db::raw!("json_array()"));
+        table.json("movies").default("[]");
+        table.string("code").default(db::raw!("lower('ABC')"));
     })
     .await?;
 ```
+
+An expression is SQL that Laravel Omega doesn't translate, so write one that each of your databases runs. For example, PostgreSQL has `json_array()` only from version 16.
 
 DDL can't take parameters, so Laravel Omega escapes each value for the database it writes for. Text that contains NUL fails. On MariaDB, text with a backslash also fails in checks, generated columns, and the defaults of text and JSON columns. MariaDB stores these as expressions, and it reads a backslash in an expression by the session's SQL mode. MySQL accepts only expression defaults on text, binary, and JSON columns, so Laravel Omega wraps those literals in parentheses there.
 

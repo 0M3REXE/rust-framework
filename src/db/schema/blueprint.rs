@@ -705,7 +705,7 @@ impl ColumnDefinition {
     }
 
     /// The value the column takes when an insert doesn't set it. A value, such as `0` or `"draft"`,
-    /// becomes a literal, and an expression, such as `db::raw!("json_array()")`, becomes an
+    /// becomes a literal, and an expression, such as `db::raw!("lower('ABC')")`, becomes an
     /// expression default.
     ///
     /// ```no_run
@@ -715,7 +715,8 @@ impl ColumnDefinition {
     /// tx.schema().create("flights", |table| {
     ///     table.string("status").default("scheduled");
     ///     table.integer("seats").default(180);
-    ///     table.json("movies").default(db::raw!("json_array()"));
+    ///     table.json("movies").default("[]");
+    ///     table.string("code").default(db::raw!("lower('ABC')"));
     /// }).await?;
     /// # Ok(()) }
     /// ```
