@@ -393,6 +393,25 @@ PostgreSQL compiles the search to `to_tsvector(..) @@ plainto_tsquery(..)`, and 
 
 A query with a method for the other driver fails when it runs. MySQL ignores `language`, because its full-text index chooses the parser.
 
+A search filters rows but doesn't order them. To put the most relevant rows first, pass the search to `order_by` as well:
+
+```rust
+let search = db::search(["title", "body"], "query builder");
+let articles = db::table("articles").filter(search.clone()).order_by(search).limit(10);
+```
+
+`relevance()` returns the score as an expression, so you can select it or combine it with other orderings. A higher score means a better match. PostgreSQL scores with `ts_rank`, and MySQL with the score from `match .. against`:
+
+```rust
+let articles = db::table("articles")
+    .select(("title", search.relevance().alias("score")))
+    .filter(search.clone())
+    .order_by(col("pinned").desc())
+    .order_by(search);
+```
+
+MySQL can return matches in relevance order without an `order_by`, but another clause can change that order. `order_by(search)` makes the order the same on every driver.
+
 <a name="vector-similarity"></a>
 ### Vector similarity
 

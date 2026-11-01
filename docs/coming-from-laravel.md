@@ -401,6 +401,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `whereJsonContainsKey('options->theme')` | `filter(col("options->theme").json_has_key())` |
 | `whereJsonLength('options->languages', '>', 1)` | `filter(col("options->languages").json_length().gt(1))` |
 | `whereFullText(['title', 'body'], $terms, ['mode' => 'websearch'])` | `filter(db::search(["title", "body"], terms).websearch())` |
+| Scout's database engine ordering by `ts_rank` | `order_by(search)` for the most relevant first, or `search.relevance()` to select the score |
 | `whereVectorSimilarTo('embedding', $vector, minSimilarity: 0.4)` | `similar_to("embedding", &embedding, 0.4)`, with a precomputed `&[f32]` embedding |
 | `selectVectorDistance`, `whereVectorDistanceLessThan`, `orderByVectorDistance` | `col("embedding").cosine_distance(&embedding)`, selected with `alias`, filtered with `le`, or passed to `order_by` |
 | `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |

@@ -296,7 +296,7 @@ impl Compiler {
             ConditionKind::Exists(query) => self.exists(query, false),
             ConditionKind::JsonContains(expr, value) => self.json_contains(expr, value, group),
             ConditionKind::JsonHasKey(expr) => self.json_has_key(expr),
-            ConditionKind::Search(search) => self.search(search),
+            ConditionKind::Search(search) => self.search(search, false),
             ConditionKind::Expr(expr @ Expr(ExprKind::Raw(_))) if group != Group::Top => {
                 self.sql.push('(');
                 self.expr(expr)?;
@@ -501,6 +501,7 @@ impl Compiler {
                 self.sql.push(')');
             }
             ExprKind::JsonLength(expr) => self.json_length(expr)?,
+            ExprKind::Relevance(search) => self.search(search, true)?,
             ExprKind::Vector(embedding) => self.vector(embedding)?,
             ExprKind::CosineDistance(left, right) => match self.driver {
                 Driver::Postgres => {
@@ -831,7 +832,9 @@ impl Compiler {
         Ok(())
     }
 
-    fn search(&mut self, search: &Search) -> Result<()> {
+    /// A search as a condition, or as its relevance score when `relevance` is set. MySQL's
+    /// `match` is both: a score, which is true when it isn't zero.
+    fn search(&mut self, search: &Search, relevance: bool) -> Result<()> {
         if search.columns.is_empty() {
             return Err(crate::abort_with(500, "`db::search` needs at least one column"));
         }
@@ -845,16 +848,20 @@ impl Compiler {
                     SearchMode::Expanded => return Err(search_mode_error("expanded", "MySQL")),
                 };
                 let language = search_language(search.language.as_deref().unwrap_or("english"))?;
-                self.sql.push('(');
+                self.sql.push_str(if relevance { "ts_rank(" } else { "(" });
                 for (index, column) in search.columns.iter().enumerate() {
                     self.separator(index, " || ");
                     let _ = write!(self.sql, "to_tsvector('{language}', ");
                     self.expr(column)?;
                     self.sql.push(')');
                 }
-                let _ = write!(self.sql, ") @@ {query}('{language}', ");
+                let operator = if relevance { ", " } else { ") @@ " };
+                let _ = write!(self.sql, "{operator}{query}('{language}', ");
                 self.bind(Value::Text(Some(search.terms.clone().into())));
                 self.sql.push(')');
+                if relevance {
+                    self.sql.push(')');
+                }
             }
             Driver::MySql => {
                 let mode = match search.mode {

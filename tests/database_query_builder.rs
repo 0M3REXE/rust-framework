@@ -688,6 +688,33 @@ fn full_text_searches_follow_each_dialect() {
         &[value(false), text("database")],
     );
 
+    let ranked = |connection: AnyConnection| {
+        let search = db::search(["title", "body"], "rust");
+        connection
+            .table("posts")
+            .select(("title", search.relevance().alias("score")))
+            .filter(search.clone())
+            .order_by(search)
+    };
+    assert_sql(
+        &ranked(postgres()),
+        concat!(
+            r#"select "title", ts_rank(to_tsvector('english', "title") || to_tsvector('english', "body"), plainto_tsquery('english', $1)) as "score" "#,
+            r#"from "posts" where (to_tsvector('english', "title") || to_tsvector('english', "body")) @@ plainto_tsquery('english', $2) "#,
+            r#"order by ts_rank(to_tsvector('english', "title") || to_tsvector('english', "body"), plainto_tsquery('english', $3)) desc"#,
+        ),
+        &[text("rust"), text("rust"), text("rust")],
+    );
+    assert_sql(
+        &ranked(mysql()),
+        concat!(
+            "select `title`, match (`title`, `body`) against (? in natural language mode) as `score` ",
+            "from `posts` where match (`title`, `body`) against (? in natural language mode) ",
+            "order by match (`title`, `body`) against (? in natural language mode) desc",
+        ),
+        &[text("rust"), text("rust"), text("rust")],
+    );
+
     assert_error(
         &search(postgres(), db::search(["body"], "+rust").boolean()),
         "`boolean` full-text search runs only on MySQL",
@@ -1685,6 +1712,7 @@ async fn full_text_search() -> laravel::Result<()> {
             values! { title: "Rust databases", body: "Building a query builder in Rust" },
             values! { title: "Java databases", body: "Connection pools in Java and Rust" },
             values! { title: "Gardening", body: "Growing tomatoes in summer" },
+            values! { title: "Rust tips", body: "Rust ownership, Rust lifetimes, and Rust traits" },
         ])
         .await?;
     let titles = async |search: db::Search| articles().filter(search).pluck::<String>("title").await;
@@ -1698,7 +1726,21 @@ async fn full_text_search() -> laravel::Result<()> {
         Driver::Postgres => db::search(["title", "body"], "rust -java").websearch(),
         _ => db::search(["title", "body"], "+rust -java").boolean(),
     };
-    assert_eq!(titles(rust_without_java).await?, ["Rust databases"]);
+    assert_eq!(titles(rust_without_java).await?, ["Rust databases", "Rust tips"]);
+    let rust = db::search(["title", "body"], "rust");
+    let ranked = db::table("qb_articles")
+        .filter(rust.clone())
+        .order_by(rust.clone())
+        .pluck::<String>("title")
+        .await?;
+    assert_eq!(ranked, ["Rust tips", "Rust databases", "Java databases"]);
+    let scores: Vec<f64> = db::table("qb_articles")
+        .select([rust.relevance().alias("score")])
+        .filter(rust.clone())
+        .order_by(rust)
+        .get()
+        .await?;
+    assert!(scores.windows(2).all(|pair| pair[0] > pair[1]), "{scores:?}");
     if connection.driver() == Driver::Postgres {
         assert_eq!(
             titles(db::search(["body"], "query builder").phrase()).await?,

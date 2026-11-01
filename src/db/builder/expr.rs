@@ -64,12 +64,14 @@ pub fn random() -> Expr {
 
 /// A full-text search of `columns` for `terms`, as a condition for `filter`. The columns need a
 /// full-text index. PostgreSQL and MySQL run it, each with its own index and matching rules.
+/// Filtering doesn't order the rows. Pass the search to `order_by` for the most relevant first.
 ///
 /// ```
 /// use laravel::db;
 ///
 /// let developers = db::table("users").filter(db::search(["bio"], "web developer"));
-/// let articles = db::table("articles").filter(db::search(["title", "body"], "rust -java").websearch());
+/// let search = db::search(["title", "body"], "rust -java").websearch();
+/// let articles = db::table("articles").filter(search.clone()).order_by(search);
 /// ```
 pub fn search(columns: impl IntoIterator<Item: IntoColumn>, terms: impl Into<String>) -> Search {
     Search {
@@ -132,6 +134,24 @@ impl Search {
         self.mode(SearchMode::Expanded)
     }
 
+    /// How well each row matches, as a number to select or order by. Higher is more relevant.
+    /// PostgreSQL scores with `ts_rank`, and MySQL with `match .. against`. Ordering by the
+    /// search itself, as in `order_by(search)`, orders by this score, most relevant first.
+    ///
+    /// ```
+    /// use laravel::db;
+    ///
+    /// let search = db::search(["title", "body"], "query builder");
+    /// let articles = db::table("articles")
+    ///     .select(("title", search.relevance().alias("score")))
+    ///     .filter(search.clone())
+    ///     .order_by(search);
+    /// ```
+    #[must_use]
+    pub fn relevance(&self) -> Expr {
+        Expr(ExprKind::Relevance(Box::new(self.clone())))
+    }
+
     const fn mode(mut self, mode: SearchMode) -> Self {
         self.mode = mode;
         self
@@ -141,6 +161,13 @@ impl Search {
 impl From<Search> for Condition {
     fn from(search: Search) -> Self {
         Self(ConditionKind::Search(search))
+    }
+}
+
+/// The most relevant rows first. See [`Search::relevance`].
+impl From<Search> for Order {
+    fn from(search: Search) -> Self {
+        search.relevance().desc()
     }
 }
 
@@ -293,6 +320,7 @@ pub(crate) enum ExprKind {
     Subquery(Arc<Select>),
     Condition(Box<Condition>),
     JsonLength(Box<Expr>),
+    Relevance(Box<Search>),
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
