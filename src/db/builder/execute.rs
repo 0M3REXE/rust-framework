@@ -9,8 +9,7 @@ use futures_util::stream::BoxStream;
 
 use super::compile::{Conflict, Sql, Statement, compile};
 use super::expr::{
-    Aggregate, ColumnName, ColumnRef, Direction, Expr, ExprKind, IntoColumn, IntoExpr, Order, Selection, Source,
-    SourceKind, Values, col,
+    Aggregate, Direction, Expr, ExprKind, IntoColumn, IntoExpr, Order, Selection, Source, SourceKind, Values, col,
 };
 use super::{Builder, Select, Target};
 use crate::Result;
@@ -54,17 +53,6 @@ impl Execution {
     }
 }
 
-/// The name a key column's value comes back under: its last path segment, without a table.
-fn key_name(expr: &Expr) -> Option<String> {
-    match &expr.0 {
-        ExprKind::Column(ColumnRef {
-            name: ColumnName::Named { name, json },
-            ..
-        }) if json.is_empty() => Some(name.clone()),
-        _ => None,
-    }
-}
-
 impl Builder {
     /// Run the query and map every row with [`FromRow`].
     ///
@@ -84,7 +72,7 @@ impl Builder {
     /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
     pub fn get<T: FromRow>(&self) -> impl Future<Output = Result<Vec<T>>> + use<T> {
-        let query = self.prepare(Statement::Select(&self.query));
+        let query = self.prepare(Statement::Select(&self.select));
         async move { query.select_as::<T>().await }
     }
 
@@ -153,21 +141,8 @@ impl Builder {
     /// Fails when the connection can't be resolved, or on query or decoding errors.
     #[track_caller]
     pub fn value<T: Decode + Send + 'static>(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Option<T>>> {
-        let column = Selection::from(column.into_column());
-        let mut query = self.limited(1);
-        if let Some(name) = self.selected_name(&column) {
-            let location = Location::caller();
-            let query = self.prepare(Statement::Select(&query));
-            return Box::pin(async move {
-                let Some(row) = query.select_one().await? else {
-                    return Ok(None);
-                };
-                row.try_get::<Option<T>>(name).map_err(|error| error.at(location))
-            });
-        }
-        query.columns = vec![column];
-        let query = self.prepare_one_column("value", &query);
-        Box::pin(async move { Ok(query.scalar::<Option<T>>().await?.flatten()) })
+        let values = self.clone().limit(1).pluck::<Option<T>>(column);
+        Box::pin(async move { Ok(values.await?.into_iter().next().flatten()) })
     }
 
     /// One column of every row. Use `Option<T>` when the column can be NULL. When the query's select
@@ -189,7 +164,7 @@ impl Builder {
         let column = Selection::from(column.into_column());
         if let Some(name) = self.selected_name(&column) {
             let location = Location::caller();
-            let query = self.prepare(Statement::Select(&self.query));
+            let query = self.prepare(Statement::Select(&self.select));
             return Box::pin(async move {
                 let rows = query.select().await?;
                 rows.iter()
@@ -197,9 +172,14 @@ impl Builder {
                     .collect()
             });
         }
-        let mut query = self.query.clone();
-        query.columns = vec![column];
-        let query = self.prepare_one_column("pluck", &query);
+        // A union's other queries keep their own columns, so it can't replace them...
+        let query = if self.select.unions.is_empty() {
+            let mut query = self.select.clone();
+            query.columns = vec![column];
+            self.prepare(Statement::Select(&query))
+        } else {
+            self.failed("`pluck` can't select one column of a `union`; select it in each query".into())
+        };
         Box::pin(async move { query.select_as::<T>().await })
     }
 
@@ -209,7 +189,7 @@ impl Builder {
     /// Fails when the connection can't be resolved, or on query errors.
     #[track_caller]
     pub fn exists(&self) -> impl Future<Output = Result<bool>> + use<> {
-        let mut query = self.query.clone();
+        let mut query = self.select.clone();
         query.order_by.clear();
         let query = self.prepare(Statement::Exists(&query));
         async move { Ok(query.scalar::<bool>().await?.unwrap_or(false)) }
@@ -281,7 +261,7 @@ impl Builder {
         aggregate: Aggregate,
         expr: Expr,
     ) -> BoxFuture<'static, Result<Option<T>>> {
-        let query = if self.query.group_by.is_empty() {
+        let query = if self.select.group_by.is_empty() {
             self.prepare(Statement::Select(&self.aggregate(aggregate, expr)))
         } else {
             self.failed(format!(
@@ -296,23 +276,11 @@ impl Builder {
     /// `value` keep that select, so they can read an alias it defines.
     fn selected_name(&self, column: &Selection) -> Option<String> {
         let name = column.output_name()?;
-        self.query
+        self.select
             .columns
             .iter()
             .any(|selection| selection.output_name() == Some(name))
             .then(|| name.to_owned())
-    }
-
-    /// Prepare a select of one column. A union's other queries keep their own columns, so it can't
-    /// replace them.
-    #[track_caller]
-    fn prepare_one_column(&self, method: &str, query: &Select) -> AnyQuery<'static> {
-        if !query.unions.is_empty() {
-            return self.failed(format!(
-                "`{method}` can't select one column of a `union`; select it in each query"
-            ));
-        }
-        self.prepare(Statement::Select(query))
     }
 
     #[track_caller]
@@ -335,7 +303,7 @@ impl Builder {
     /// ```
     #[track_caller]
     pub fn cursor<T: FromRow + Send + 'static>(&self) -> BoxStream<'static, Result<T>> {
-        self.prepare(Statement::Select(&self.query)).cursor_as::<T>()
+        self.prepare(Statement::Select(&self.select)).cursor_as::<T>()
     }
 
     /// Stream pages of `size` rows, fetched with a limit and an offset. The query needs an
@@ -362,7 +330,7 @@ impl Builder {
     #[track_caller]
     pub fn chunk<T: FromRow + Send + 'static>(&self, size: u64) -> BoxStream<'static, Result<Vec<T>>> {
         let execution = self.execution();
-        let query = self.query.clone();
+        let query = self.select.clone();
         let location = Location::caller();
         Box::pin(async_stream::try_stream! {
             let execution = execution?;
@@ -431,11 +399,15 @@ impl Builder {
             expr: column,
             direction,
         } = key.into();
-        let mut query = self.query.clone();
+        let mut query = self.select.clone();
         query.order_by = vec![column.clone().order(direction)];
         let mut remaining = query.limit;
         let mut offset = query.offset.take();
-        let key = key_name(&column);
+        // The key comes back under its column's name, without a table...
+        let key = match &column.0 {
+            ExprKind::Column(column) => column.plain_name().map(str::to_owned),
+            _ => None,
+        };
         let location = Location::caller();
         Box::pin(async_stream::try_stream! {
             let execution = execution?;
@@ -598,7 +570,7 @@ impl Builder {
             None
         } else {
             Some(self.prepare(Statement::Insert {
-                query: &self.query,
+                table: &self.select.from,
                 rows,
                 conflict,
                 returning: None,
@@ -638,9 +610,9 @@ impl Builder {
     {
         let columns: Vec<Expr> = columns.into_iter().map(IntoColumn::into_column).collect();
         let query = self.prepare(Statement::InsertSelect {
-            query: &self.query,
+            table: &self.select.from,
             columns: &columns,
-            source: &query.query,
+            source: &query.select,
         });
         async move { Ok(query.insert().await?.rows_affected()) }
     }
@@ -666,7 +638,7 @@ impl Builder {
     pub fn insert_get_id(&self, row: Values, column: &str) -> impl Future<Output = Result<i64>> + use<> {
         let location = Location::caller();
         let query = self.prepare(Statement::Insert {
-            query: &self.query,
+            table: &self.select.from,
             rows: std::slice::from_ref(&row),
             conflict: Conflict::Fail,
             returning: Some(column),
@@ -704,7 +676,7 @@ impl Builder {
     )]
     pub fn update(&self, values: Values) -> impl Future<Output = Result<u64>> + use<> {
         let query = self.prepare(Statement::Update {
-            query: &self.query,
+            query: &self.select,
             values: &values,
         });
         async move { query.update().await }
@@ -747,7 +719,7 @@ impl Builder {
     #[track_caller]
     pub fn update_or_insert(&self, attributes: Values, values: Values) -> impl Future<Output = Result<()>> + use<> {
         let execution = self.execution();
-        let mut matching = self.query.clone();
+        let mut matching = self.select.clone();
         matching.filter.extend(attributes.conditions());
         let mut row = attributes;
         row.merge(&values);
@@ -762,7 +734,7 @@ impl Builder {
             if !exists {
                 let rows = [row];
                 let insert = Statement::Insert {
-                    query: &matching,
+                    table: &matching.from,
                     rows: &rows,
                     conflict: Conflict::Fail,
                     returning: None,
@@ -786,7 +758,7 @@ impl Builder {
     /// Fails when the query has joins, an ordering, a limit, or an offset, or on query errors.
     #[track_caller]
     pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<> {
-        let query = self.prepare(Statement::Delete(&self.query));
+        let query = self.prepare(Statement::Delete(&self.select));
         async move { query.delete().await }
     }
 
@@ -798,10 +770,10 @@ impl Builder {
     #[track_caller]
     pub fn truncate(&self) -> impl Future<Output = Result<()>> + use<> {
         let execution = self.execution();
-        let query = self.query.clone();
+        let query = self.select.clone();
         async move {
             let execution = execution?;
-            execution.query(Statement::Truncate(&query)).statement().await?;
+            execution.query(Statement::Truncate(&query.from)).statement().await?;
             if execution.connection.driver() == Driver::Sqlite
                 && let SourceKind::Table { name, .. } = &query.from.0
             {
@@ -843,7 +815,7 @@ impl Builder {
     ///
     /// let connection = DatabaseManager::new(&Database::default(), "/tmp").connect(ConnectionConfig::new("sqlite::memory:"))?;
     /// let sql = connection.table("users").filter(col("votes").gt(100)).to_sql()?;
-    /// assert_eq!(sql.sql(), "select * from `users` where `votes` > ?");
+    /// assert_eq!(sql.text(), "select * from `users` where `votes` > ?");
     /// let votes: Value = 100.into();
     /// assert_eq!(sql.bindings(), [votes]);
     /// # Ok(()) }
@@ -857,13 +829,13 @@ impl Builder {
     pub fn to_sql(&self) -> Result<Sql> {
         let location = Location::caller();
         let execution = self.execution()?;
-        compile(execution.connection.driver(), Statement::Select(&self.query)).map_err(|error| error.at(location))
+        compile(execution.connection.driver(), Statement::Select(&self.select)).map_err(|error| error.at(location))
     }
 
     /// The compiled select as a raw query, for reading [`AnyRow`]s or setting [`AnyQuery`] options.
     #[track_caller]
     pub fn into_query(self) -> AnyQuery<'static> {
-        self.prepare(Statement::Select(&self.query))
+        self.prepare(Statement::Select(&self.select))
     }
 
     /// Resolve the connection now, so the default connection and scoped overrides at the call site apply.
@@ -891,7 +863,7 @@ impl Builder {
     }
 
     fn limited(&self, limit: u64) -> Select {
-        let mut query = self.query.clone();
+        let mut query = self.select.clone();
         query.limit = Some(limit);
         query
     }
@@ -900,7 +872,7 @@ impl Builder {
     /// the aggregate sees, so those queries become a derived table.
     fn aggregate(&self, aggregate: Aggregate, expr: Expr) -> Select {
         let selection = Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate");
-        let query = &self.query;
+        let query = &self.select;
         if query.distinct
             || !query.group_by.is_empty()
             || !query.unions.is_empty()

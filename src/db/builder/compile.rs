@@ -22,7 +22,7 @@ pub struct Sql {
 impl Sql {
     /// The SQL text, with the connection's placeholders.
     #[must_use]
-    pub fn sql(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.text
     }
 
@@ -39,7 +39,7 @@ pub(crate) enum Statement<'a> {
     /// `select exists(<query>) as "exists"`.
     Exists(&'a Select),
     Insert {
-        query: &'a Select,
+        table: &'a Source,
         rows: &'a [Values],
         conflict: Conflict<'a>,
         returning: Option<&'a str>,
@@ -47,7 +47,7 @@ pub(crate) enum Statement<'a> {
     /// `insert into <table> (<columns>) <source>`. No columns means the source's columns fill the
     /// table's columns in order.
     InsertSelect {
-        query: &'a Select,
+        table: &'a Source,
         columns: &'a [Expr],
         source: &'a Select,
     },
@@ -57,7 +57,7 @@ pub(crate) enum Statement<'a> {
     },
     Delete(&'a Select),
     /// On SQLite this deletes the rows. Resetting the table's sequence is a separate statement.
-    Truncate(&'a Select),
+    Truncate(&'a Source),
 }
 
 /// `insert`, `insert_or_ignore`, and `upsert` are three states of one insert.
@@ -84,15 +84,15 @@ pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
             compiler.identifier("exists");
         }
         Statement::Insert {
-            query,
+            table,
             rows,
             conflict,
             returning,
-        } => compiler.insert(query, rows, conflict, returning)?,
-        Statement::InsertSelect { query, columns, source } => compiler.insert_select(query, columns, source)?,
+        } => compiler.insert(table, rows, conflict, returning)?,
+        Statement::InsertSelect { table, columns, source } => compiler.insert_select(table, columns, source)?,
         Statement::Update { query, values } => compiler.update(query, values)?,
         Statement::Delete(query) => compiler.delete(query)?,
-        Statement::Truncate(query) => compiler.truncate(query)?,
+        Statement::Truncate(table) => compiler.truncate(table)?,
     }
 
     Ok(Sql {
@@ -123,7 +123,7 @@ pub(crate) fn render(driver: Driver, fragment: Fragment<'_>, parameters: &mut dy
     Ok(compiler.sql)
 }
 
-/// Where the compiler writes each value. A query binds values as parameters...
+/// Where the compiler writes each value: a query binds it as a parameter, and DDL writes it as a literal.
 pub(crate) trait Parameters {
     fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>);
 }
@@ -339,8 +339,6 @@ impl Compiler<'_> {
             ConditionKind::All(conditions) => self.group(conditions, Group::And, group),
             ConditionKind::Any(conditions) => self.group(conditions, Group::Or, group),
             ConditionKind::Not(inner) => self.negation(inner),
-            ConditionKind::Compare(left, Comparison::Eq, right) if is_null(right) => self.is_null(left, false),
-            ConditionKind::Compare(left, Comparison::Ne, right) if is_null(right) => self.is_null(left, true),
             ConditionKind::Compare(left, comparison, right) => self.compare(left, *comparison, right),
             ConditionKind::In(expr, list) => self.is_in(expr, list, false),
             ConditionKind::Null(expr) => self.is_null(expr, false),
@@ -385,8 +383,6 @@ impl Compiler<'_> {
 
     fn negation(&mut self, inner: &Condition) -> Result<()> {
         match &inner.0 {
-            ConditionKind::Compare(left, Comparison::Eq, right) if is_null(right) => self.is_null(left, true),
-            ConditionKind::Compare(left, Comparison::Ne, right) if is_null(right) => self.is_null(left, false),
             ConditionKind::In(expr, list) => self.is_in(expr, list, true),
             ConditionKind::Null(expr) => self.is_null(expr, true),
             ConditionKind::Between(expr, low, high) => self.between(expr, low, high, true),
@@ -483,7 +479,7 @@ impl Compiler<'_> {
             self.expr(left)?;
             return Ok(Operand::Plain);
         };
-        if !column.has_json_path() {
+        if column.json().is_empty() {
             self.column(column, false)?;
             return Ok(Operand::Plain);
         }
@@ -612,7 +608,7 @@ impl Compiler<'_> {
     /// Write an expression that a PostgreSQL `::` cast follows, parenthesized unless it's a column.
     fn cast_operand(&mut self, expr: &Expr) -> Result<()> {
         match &expr.0 {
-            ExprKind::Column(column) if !column.has_json_path() => self.column(column, false),
+            ExprKind::Column(column) if column.json().is_empty() => self.column(column, false),
             _ => {
                 self.sql.push('(');
                 self.expr(expr)?;
@@ -679,13 +675,11 @@ impl Compiler<'_> {
 
     /// Write a column. A JSON path reads the value as text, or as `jsonb` on PostgreSQL when `jsonb` is set.
     fn column(&mut self, column: &ColumnRef, jsonb: bool) -> Result<()> {
-        let json = match &column.name {
-            ColumnName::Named { json, .. } if !json.is_empty() => json,
-            _ => {
-                self.column_name(column);
-                return Ok(());
-            }
-        };
+        let json = column.json();
+        if json.is_empty() {
+            self.column_name(column);
+            return Ok(());
+        }
         match self.driver {
             Driver::Postgres => {
                 self.column_name(column);
@@ -747,14 +741,9 @@ impl Compiler<'_> {
     /// column's path, which each check writes in its driver's form.
     fn json_document<'e>(&mut self, expr: &'e Expr) -> Result<&'e [JsonKey]> {
         match &expr.0 {
-            ExprKind::Column(
-                column @ ColumnRef {
-                    name: ColumnName::Named { json, .. },
-                    ..
-                },
-            ) => {
+            ExprKind::Column(column) => {
                 self.column_name(column);
-                Ok(json)
+                Ok(column.json())
             }
             _ => {
                 self.expr(expr)?;
@@ -1128,7 +1117,7 @@ impl Compiler<'_> {
 
     fn insert(
         &mut self,
-        query: &Select,
+        table: &Source,
         rows: &[Values],
         conflict: Conflict<'_>,
         returning: Option<&str>,
@@ -1137,7 +1126,7 @@ impl Compiler<'_> {
             .first()
             .map(|row| row.0.iter().map(|(column, _)| column).collect())
             .unwrap_or_default();
-        if columns.iter().any(|column| column.has_json_path()) {
+        if columns.iter().any(|column| !column.json().is_empty()) {
             return Err(crate::abort_with(500, "insert columns can't have JSON paths"));
         }
         let rows = rows
@@ -1164,7 +1153,7 @@ impl Compiler<'_> {
             (Conflict::Ignore, Driver::Sqlite) => "insert or ignore into ",
             _ => "insert into ",
         });
-        self.table("insert", &query.from, false)?;
+        self.table("insert", table, false)?;
         if columns.is_empty() {
             match self.driver {
                 Driver::Postgres | Driver::Sqlite if rows.len() == 1 => self.sql.push_str(" default values"),
@@ -1241,9 +1230,9 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    fn insert_select(&mut self, query: &Select, columns: &[Expr], source: &Select) -> Result<()> {
+    fn insert_select(&mut self, table: &Source, columns: &[Expr], source: &Select) -> Result<()> {
         self.sql.push_str("insert into ");
-        self.table("insert", &query.from, false)?;
+        self.table("insert", table, false)?;
         if !columns.is_empty() {
             self.sql.push_str(" (");
             for (index, column) in columns.iter().enumerate() {
@@ -1293,13 +1282,13 @@ impl Compiler<'_> {
         self.filter(" where ", &query.filter)
     }
 
-    fn truncate(&mut self, query: &Select) -> Result<()> {
+    fn truncate(&mut self, table: &Source) -> Result<()> {
         self.sql.push_str(match self.driver {
             Driver::Postgres => "truncate ",
             Driver::MySql | Driver::MariaDb => "truncate table ",
             Driver::Sqlite => "delete from ",
         });
-        self.table("truncate", &query.from, false)?;
+        self.table("truncate", table, false)?;
         if self.driver == Driver::Postgres {
             self.sql.push_str(" restart identity cascade");
         }
@@ -1380,10 +1369,7 @@ fn widened(value: Value<'static>) -> Value<'static> {
 /// The JSON path of a column, empty for other expressions.
 fn column_json_path(expr: &Expr) -> &[JsonKey] {
     match &expr.0 {
-        ExprKind::Column(ColumnRef {
-            name: ColumnName::Named { json, .. },
-            ..
-        }) => json,
+        ExprKind::Column(column) => column.json(),
         _ => &[],
     }
 }
@@ -1399,14 +1385,6 @@ fn json_each_value(element: serde_json::Value) -> Value<'static> {
         },
         serde_json::Value::String(text) => Value::Text(Some(text.into())),
         json => Value::Text(Some(json.to_string().into())),
-    }
-}
-
-fn is_null(expr: &Expr) -> bool {
-    match &expr.0 {
-        ExprKind::Value(value) => value.is_null(),
-        ExprKind::Null => true,
-        _ => false,
     }
 }
 

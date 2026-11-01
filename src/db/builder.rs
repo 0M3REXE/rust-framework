@@ -52,7 +52,7 @@ pub fn table(source: impl Into<Source>) -> Builder {
 /// ```
 pub fn sub(query: Builder, alias: impl Into<String>) -> Source {
     Source(SourceKind::Subquery {
-        query: Arc::new(query.query),
+        query: Arc::new(query.select),
         alias: alias.into(),
     })
 }
@@ -80,7 +80,7 @@ impl AnyConnection {
 #[must_use = "a query does nothing until it runs"]
 pub struct Builder {
     target: Target,
-    pub(crate) query: Select,
+    pub(crate) select: Select,
     use_write_connection: bool,
 }
 
@@ -116,7 +116,6 @@ pub(crate) struct Join {
     pub(crate) kind: JoinKind,
 }
 
-/// A cross join has no `on`, so it carries no condition.
 #[derive(Clone, Debug)]
 pub(crate) enum JoinKind {
     Inner(Condition),
@@ -160,7 +159,7 @@ impl Builder {
     fn new(target: Target, from: Source) -> Self {
         Self {
             target,
-            query: Select::new(from),
+            select: Select::new(from),
             use_write_connection: false,
         }
     }
@@ -169,13 +168,13 @@ impl Builder {
     /// `["id", "users.name as author"]`. A tuple mixes item types:
     /// `("user_id", col("votes").sum().alias("total"))`.
     pub fn select(mut self, columns: impl IntoSelections) -> Self {
-        self.query.columns = columns.into_selections();
+        self.select.columns = columns.into_selections();
         self
     }
 
     /// Add columns to the selection.
     pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
-        self.query.columns.extend(columns.into_selections());
+        self.select.columns.extend(columns.into_selections());
         self
     }
 
@@ -193,7 +192,7 @@ impl Builder {
 
     /// Return only distinct rows.
     pub fn distinct(mut self) -> Self {
-        self.query.distinct = true;
+        self.select.distinct = true;
         self
     }
 
@@ -225,7 +224,7 @@ impl Builder {
     }
 
     fn push_join(mut self, source: Source, kind: JoinKind) -> Self {
-        self.query.joins.push(Join { source, kind });
+        self.select.joins.push(Join { source, kind });
         self
     }
 
@@ -241,13 +240,13 @@ impl Builder {
     ///     .filter(role.map(|role| col("role").eq(role)));
     /// ```
     pub fn filter(mut self, condition: impl IntoCondition) -> Self {
-        self.query.filter.extend(condition.into_condition());
+        self.select.filter.extend(condition.into_condition());
         self
     }
 
     /// Group rows by columns or expressions.
     pub fn group_by(mut self, columns: impl IntoIterator<Item: IntoColumn>) -> Self {
-        self.query
+        self.select
             .group_by
             .extend(columns.into_iter().map(IntoColumn::into_column));
         self
@@ -255,14 +254,14 @@ impl Builder {
 
     /// Keep groups that meet `condition`, such as `col("*").count().gt(10)`.
     pub fn having(mut self, condition: impl IntoCondition) -> Self {
-        self.query.having.extend(condition.into_condition());
+        self.select.having.extend(condition.into_condition());
         self
     }
 
     /// Order by a column name, ascending, or by an expression with a direction, such as
     /// `col("created_at").desc()`. Calls add to the ordering.
     pub fn order_by(mut self, order: impl Into<Order>) -> Self {
-        self.query.order_by.push(order.into());
+        self.select.order_by.push(order.into());
         self
     }
 
@@ -275,19 +274,19 @@ impl Builder {
     /// let by_title = newest.clone().unordered().order_by("title");
     /// ```
     pub fn unordered(mut self) -> Self {
-        self.query.order_by.clear();
+        self.select.order_by.clear();
         self
     }
 
     /// Return at most `limit` rows.
     pub const fn limit(mut self, limit: u64) -> Self {
-        self.query.limit = Some(limit);
+        self.select.limit = Some(limit);
         self
     }
 
     /// Skip the first `offset` rows.
     pub const fn offset(mut self, offset: u64) -> Self {
-        self.query.offset = Some(offset);
+        self.select.offset = Some(offset);
         self
     }
 
@@ -300,18 +299,18 @@ impl Builder {
     /// Add the rows of another query, without duplicates. This query's ordering, limit, and offset
     /// apply to the combined rows.
     pub fn union(mut self, query: Self) -> Self {
-        self.query.unions.push(Union {
+        self.select.unions.push(Union {
             all: false,
-            query: Arc::new(query.query),
+            query: Arc::new(query.select),
         });
         self
     }
 
     /// Add the rows of another query, keeping duplicates.
     pub fn union_all(mut self, query: Self) -> Self {
-        self.query.unions.push(Union {
+        self.select.unions.push(Union {
             all: true,
-            query: Arc::new(query.query),
+            query: Arc::new(query.select),
         });
         self
     }
@@ -319,14 +318,14 @@ impl Builder {
     /// Lock the selected rows for update until the transaction ends. SQLite has no row locks and
     /// leaves the clause out.
     pub const fn lock_for_update(mut self) -> Self {
-        self.query.lock = Some(Lock::Update);
+        self.select.lock = Some(Lock::Update);
         self
     }
 
     /// Lock the selected rows against writes by other transactions until the transaction ends.
     /// SQLite leaves the clause out.
     pub const fn shared_lock(mut self) -> Self {
-        self.query.lock = Some(Lock::Share);
+        self.select.lock = Some(Lock::Share);
         self
     }
 

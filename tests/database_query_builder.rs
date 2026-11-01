@@ -38,7 +38,7 @@ fn mariadb() -> AnyConnection {
 #[track_caller]
 fn assert_sql(query: &Builder, sql: &str, bindings: &[Value<'static>]) {
     let compiled = query.to_sql().unwrap();
-    assert_eq!(compiled.sql(), sql);
+    assert_eq!(compiled.text(), sql);
     assert_eq!(compiled.bindings(), bindings);
 }
 

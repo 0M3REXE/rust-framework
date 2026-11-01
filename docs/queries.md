@@ -768,7 +768,7 @@ Reads go to a reader and writes to the writer, as for [raw queries](database.md#
 
 ```rust
 let sql = db::table("users").filter(col("votes").gt(100)).to_sql()?;
-assert_eq!(sql.sql(), r#"select * from "users" where "votes" > $1"#); // On PostgreSQL.
+assert_eq!(sql.text(), r#"select * from "users" where "votes" > $1"#); // On PostgreSQL.
 println!("{:?}", sql.bindings());
 ```
 

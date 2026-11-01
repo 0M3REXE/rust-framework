@@ -212,7 +212,7 @@ impl IntoCondition for Search {
 /// let has_orders = db::exists(db::table("orders").filter(col("orders.user_id").eq(col("users.id"))));
 /// ```
 pub fn exists(query: Builder) -> Condition {
-    Condition(ConditionKind::Exists(Arc::new(query.query)))
+    Condition(ConditionKind::Exists(Arc::new(query.select)))
 }
 
 /// True when any of the conditions holds. `None` items are skipped, and a list with no conditions
@@ -304,8 +304,20 @@ impl ColumnRef {
         Self { qualifiers, name }
     }
 
-    pub(crate) fn has_json_path(&self) -> bool {
-        matches!(&self.name, ColumnName::Named { json, .. } if !json.is_empty())
+    /// The JSON path, empty for a star or a plain column.
+    pub(crate) fn json(&self) -> &[JsonKey] {
+        match &self.name {
+            ColumnName::Named { json, .. } => json,
+            ColumnName::Star => &[],
+        }
+    }
+
+    /// The name of a plain column, without a star or a JSON path.
+    pub(crate) fn plain_name(&self) -> Option<&str> {
+        match &self.name {
+            ColumnName::Named { name, json } if json.is_empty() => Some(name),
+            _ => None,
+        }
     }
 }
 
@@ -442,7 +454,14 @@ impl Expr {
     }
 
     fn compare(self, comparison: Comparison, other: impl IntoExpr) -> Condition {
-        Condition(ConditionKind::Compare(self, comparison, other.into_expr()))
+        let other = other.into_expr();
+        let is_null =
+            matches!(&other.0, ExprKind::Null) || matches!(&other.0, ExprKind::Value(value) if value.is_null());
+        match comparison {
+            Comparison::Eq if is_null => self.is_null(),
+            Comparison::Ne if is_null => !self.is_null(),
+            comparison => Condition(ConditionKind::Compare(self, comparison, other)),
+        }
     }
 
     /// `in (...)` with a list of values, such as `[1, 2]` or `&ids`, or with a query.
@@ -699,7 +718,7 @@ pub(crate) enum List {
 }
 
 impl Condition {
-    pub(crate) const fn always() -> Self {
+    const fn always() -> Self {
         Self(ConditionKind::All(Vec::new()))
     }
 }
@@ -930,7 +949,7 @@ impl IntoExpr for Option<Expr> {
 /// A query in a value position is a subquery that returns one value.
 impl IntoExpr for Builder {
     fn into_expr(self) -> Expr {
-        Expr(ExprKind::Subquery(Arc::new(self.query)))
+        Expr(ExprKind::Subquery(Arc::new(self.select)))
     }
 }
 
@@ -995,7 +1014,7 @@ impl<I: IntoIterator<Item: IntoExpr>> IntoList for I {
 
 impl IntoList for Builder {
     fn __in(self, expr: Expr) -> Condition {
-        Condition(ConditionKind::In(expr, List::Subquery(Arc::new(self.query))))
+        Condition(ConditionKind::In(expr, List::Subquery(Arc::new(self.select))))
     }
 }
 
@@ -1012,13 +1031,7 @@ impl Selection {
     pub(crate) fn output_name(&self) -> Option<&str> {
         match (&self.alias, &self.expr.0) {
             (Some(alias), _) => Some(alias),
-            (
-                None,
-                ExprKind::Column(ColumnRef {
-                    name: ColumnName::Named { name, json },
-                    ..
-                }),
-            ) if json.is_empty() => Some(name),
+            (None, ExprKind::Column(column)) => column.plain_name(),
             _ => None,
         }
     }
