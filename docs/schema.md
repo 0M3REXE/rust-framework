@@ -157,7 +157,7 @@ Each column type is a blueprint method that takes the column's name:
 | `ip_address`, `mac_address` | A network address. PostgreSQL uses `inet` and `macaddr` |
 | `geometry`, `geography` | A spatial value. PostgreSQL needs the PostGIS extension |
 | `vector(name, dimensions)` | An embedding. See [Vector columns](#vector-columns) |
-| `morphs`, `nullable_morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id` columns with an index on both |
+| `morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id` columns with an index on both |
 | `remember_token()` | A nullable `remember_token` of 100 characters |
 
 PostgreSQL and SQLite have no unsigned integers, so `id()` and `foreign_id` are signed there.
@@ -184,7 +184,7 @@ table.string("nickname").length(50).nullable().comment("Shown next to posts");
 | `.length(n)` | Sets the length of a `string`, `char`, or `binary` column |
 | `.precision(n)` | Sets the fractional digits of seconds a time column keeps, or the bits of a float |
 | `.comment(text)` | Adds a comment on PostgreSQL, MySQL, and MariaDB |
-| `.charset(name)`, `.collation(name)` | Sets a text column's character set on MySQL and MariaDB, and its collation |
+| `.charset(name)`, `.collation(name)` | Sets a text column's character set on MySQL and MariaDB, or its collation |
 | `.after(column)`, `.first()` | Places a new column on MySQL and MariaDB |
 | `.invisible()` | Leaves the column out of `select *` on MySQL and MariaDB |
 | `.primary()`, `.unique()`, `.index()`, `.full_text()`, `.spatial_index()` | Adds an index on the column. See [Indexes](#indexes) |
@@ -350,9 +350,10 @@ These methods choose what happens when the referenced row is deleted or its key 
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
 
-A foreign key is named `{table}_{columns}_foreign` unless you give it a `.name(..)`. Drop it by either:
+A foreign key is named `{table}_{columns}_foreign` unless you give it a `.name(..)`. Drop it by its name or by its columns:
 
 ```rust
+table.drop_foreign("posts_user_id_foreign");
 table.drop_foreign(["user_id"]);
 ```
 

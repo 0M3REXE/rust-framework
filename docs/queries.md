@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The query builder writes SQL for you. You describe a query in Rust, and Laravel Omega compiles it for the connection's driver, binds every value as a parameter, and runs it through the same connections, read and write routing, and transactions as [raw queries](database.md#raw-queries). It works the same way on PostgreSQL, MySQL, MariaDB, and SQLite.
+The query builder writes SQL for you. You describe a query in Rust, and Laravel Omega compiles it for the connection's driver, binds every value as a parameter, and runs it through the same connections, read and write routing, and transactions as [raw queries](database.md#raw-queries). One query runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it:
 
@@ -310,8 +310,8 @@ let following = db::table("follows").select(["followed_id"]).filter(col("followe
 
 let posts = db::table("posts").filter(col("user_id").is_in(following));
 
-let latest = db::table("orders").select([col("total").max()]);
-let big_spenders = db::table("orders").filter(col("total").eq(latest));
+let largest = db::table("orders").select([col("total").max()]);
+let big_spenders = db::table("orders").filter(col("total").eq(largest));
 ```
 
 To put a subquery or a plain value on the left of a comparison, wrap it in `db::value`:
@@ -350,13 +350,14 @@ db::table("users").filter(col("options->notifications->mentions").eq(true));
 
 Text values compare with the value as text. Numbers and booleans compare as JSON on PostgreSQL, so `col("options->count").gt(5)` works on every driver. On SQLite, a JSON number never equals a text value, so `col("options->size").eq("3")` doesn't match `{"size": 3}`. Bind the type the document holds. JSON keys can contain only letters, digits, `_`, and `-`. A query with any other key fails when it runs.
 
-Three methods check JSON values beyond equality. Negate each one with `!`:
+Two methods check JSON values beyond equality. Negate each one with `!`:
 
 | Method | True when |
 | --- | --- |
 | `json_contains(value)` | The value at the path contains `value`. A scalar matches an equal value or an equal array element. An array matches when every one of its elements is contained |
 | `json_has_key()` | The last key of the path exists, even when it holds JSON null. An index such as `[1]` checks that the array has that element |
-| `json_length()` | Not a condition. It returns the length of the array at the path, to compare or select |
+
+`json_length()` returns the length of the array at the path, to compare or select:
 
 ```rust
 db::table("users").filter(col("options->languages").json_contains("en"));
@@ -404,10 +405,7 @@ PostgreSQL compiles the search to `to_tsvector(..) @@ plainto_tsquery(..)`, and 
 
 A query with a method for the other driver fails when it runs. MySQL ignores `language`, because its full-text index chooses the parser.
 
-Each database needs an index that matches the search exactly:
-
-- **PostgreSQL** uses a GIN index on the same expression the search compiles to, with the same language. For `db::search(["title", "body"], ..)`, that's `CREATE INDEX articles_search ON articles USING GIN ((to_tsvector('english', title) || to_tsvector('english', body)))`. Without it, the search still works but reads every row.
-- **MySQL** needs a `FULLTEXT` index on exactly the searched columns, such as `FULLTEXT (title, body)`. A search on any other set of columns fails with error 1191.
+Each database needs a full-text index on exactly the searched columns, with the same language on PostgreSQL. Create it with [`table.full_text`](schema.md#creating-indexes), such as `table.full_text(["title", "body"])` for `db::search(["title", "body"], ..)`. Without the index, PostgreSQL still runs the search but reads every row, and MySQL fails with error 1191.
 
 The drivers match words differently. PostgreSQL stems words, so "running" finds "run". MySQL doesn't stem, so search for `run*` with `boolean()` to match word beginnings. MySQL's full-text index also doesn't see rows that aren't committed yet, so a test that inserts rows inside a rolled-back transaction finds nothing. Seed those rows outside the test's transaction.
 
@@ -595,10 +593,10 @@ db::table("users").order_by("id").for_page(3, 15); // limit 15 offset 30
 ```rust
 let users = db::table("users")
     .when(only_verified, |query| query.filter(!col("email_verified_at").is_null()))
-    .when_some(search.role, |query, role| query.filter(col("role").eq(role)));
+    .when_some(per_page, |query, per_page| query.limit(per_page));
 ```
 
-For a single filter, an `Option<Condition>` is shorter. See [Combining conditions](#combining-conditions).
+For an optional filter, pass an `Option<Condition>` to `filter` instead. See [Combining conditions](#combining-conditions).
 
 <a name="inserts"></a>
 ## Inserts

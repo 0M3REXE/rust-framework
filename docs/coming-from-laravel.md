@@ -651,7 +651,7 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 <a name="differs-schema"></a>
 ### Schema builder
 
-The schema builder covers the column types, modifiers, indexes, foreign keys, and table operations that Laravel Classic documents. The [schema guide](schema.md) explains the API. These differ:
+The [schema guide](schema.md) explains the schema builder. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -660,10 +660,10 @@ The schema builder covers the column types, modifiers, indexes, foreign keys, an
 | Check constraints need raw SQL | `check` and `drop_check` add and drop them. A check takes a query builder condition, and its values become literals |
 | `default` takes a string, number, boolean, or `Expression` | `default` takes any query builder expression. Values become literals, and other expressions become expression defaults |
 | `storedAs` and `virtualAs` take raw SQL | `stored_as` and `virtual_as` take a query builder expression |
-| A modifier that doesn't fit the column, such as `unsigned` on a string, is ignored | The change fails and names the modifier and the column |
+| A modifier that doesn't fit the column, such as `unsigned` on a string, is ignored on PostgreSQL and SQLite and writes invalid SQL on MySQL | The change fails and names the modifier and the column |
 | SQLite rebuilds a table with foreign keys turned off around the rebuild | The same, and the rebuild runs in a transaction that checks every foreign key with `pragma foreign_key_check` before it commits. Inside a transaction you opened, SQLite can't turn foreign keys off, so a rebuild there fails while rows in other tables reference the table |
 | On SQLite, dropping a column that an index covers fails, and adding a column with an expression default, `useCurrent`, or `storedAs` fails once the table has rows | Laravel Omega drops the column's indexes first, and rebuilds the table to add those columns |
-| On PostgreSQL, a renamed table's primary key keeps its old name, so `dropPrimary` needs that name | `rename` renames the primary key too, and `drop_primary` takes no name |
+| On PostgreSQL, a renamed table's primary key keeps its old name, and `dropPrimary` always drops `{table}_pkey`, so it fails | `rename` renames the primary key too, and `drop_primary` takes no name |
 | `getColumns` returns arrays that also hold each column's collation and generation expression | `columns` returns `Column` values with each column's type name, nullability, default, auto-increment, and comment |
 | `char` and `string` take a length argument, and `timestamp` takes a precision | Set them with `.length(n)` and `.precision(n)` |
 | `Schema::disableForeignKeyConstraints`, `withoutForeignKeyConstraints`, `createDatabase`, `dropAllTables`, `dropAllViews`, `dropAllTypes`, and `Blueprint::rawIndex` | None of these exist. `migrate:fresh` drops every table, and raw SQL covers the rest |

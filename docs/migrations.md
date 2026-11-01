@@ -105,12 +105,12 @@ The [schema builder](schema.md) writes each database's DDL for you. Raw SQL isn'
 use laravel::db::{AnyTransaction, Driver};
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    // MySQL and MariaDB have no partial indexes, so they index every row...
     let sql = match tx.driver() {
-        Driver::Postgres => "CREATE TABLE tags (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL)",
-        Driver::MySql | Driver::MariaDb => {
-            "CREATE TABLE tags (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL)"
+        Driver::Postgres | Driver::Sqlite => {
+            "CREATE INDEX posts_published_at_index ON posts (published_at) WHERE published_at IS NOT NULL"
         }
-        Driver::Sqlite => "CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)",
+        Driver::MySql | Driver::MariaDb => "CREATE INDEX posts_published_at_index ON posts (published_at)",
     };
     tx.query(sql).statement().await?;
 
