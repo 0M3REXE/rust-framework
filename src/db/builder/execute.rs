@@ -13,6 +13,18 @@ use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
 
+/// No row matched a query that needed one, such as [`Builder::sole`]. It responds with a 404.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
+#[error("no record matches the query")]
+#[status(404)]
+pub struct RecordNotFound;
+
+/// Several rows matched a query that needed exactly one, such as [`Builder::sole`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
+#[error("several records match the query")]
+#[status(500)]
+pub struct MultipleRecordsFound;
+
 /// A query's connection and the application's call site, captured before the first `.await`.
 struct Execution {
     connection: AnyConnection,
@@ -94,7 +106,8 @@ impl Builder {
     /// The only matching row.
     ///
     /// # Errors
-    /// Fails with a 404 error when no row matches, and with a 500 error when several rows match.
+    /// Fails with [`RecordNotFound`], a 404, when no row matches, and with [`MultipleRecordsFound`], a
+    /// 500, when several rows match. Match them with `error.is::<db::RecordNotFound>()`.
     /// Also fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
     pub fn sole<T: FromRow>(&self) -> impl Future<Output = Result<T>> + use<T> {
@@ -104,8 +117,8 @@ impl Builder {
             let mut rows = query.select_as::<T>().await?;
             match (rows.pop(), rows.is_empty()) {
                 (Some(row), true) => Ok(row),
-                (None, _) => Err(crate::abort_with(404, "no record matches the query").at(location)),
-                (Some(_), false) => Err(crate::abort_with(500, "several records match the query").at(location)),
+                (None, _) => Err(crate::Error::from(RecordNotFound).at(location)),
+                (Some(_), false) => Err(crate::Error::from(MultipleRecordsFound).at(location)),
             }
         }
     }
@@ -126,7 +139,7 @@ impl Builder {
     pub fn value<T: Decode + Send + 'static>(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Option<T>>> {
         let mut query = self.limited(1);
         query.columns = vec![Selection::from(column.into_column())];
-        let query = self.prepare(Statement::Select(&query));
+        let query = self.prepare_one_column("value", &query);
         Box::pin(async move { Ok(query.scalar::<Option<T>>().await?.flatten()) })
     }
 
@@ -146,7 +159,7 @@ impl Builder {
     pub fn pluck<T: Decode + Send + 'static>(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Vec<T>>> {
         let mut query = self.query.clone();
         query.columns = vec![Selection::from(column.into_column())];
-        let query = self.prepare(Statement::Select(&query));
+        let query = self.prepare_one_column("pluck", &query);
         Box::pin(async move { query.select_as::<T>().await })
     }
 
@@ -226,8 +239,32 @@ impl Builder {
         aggregate: Aggregate,
         expr: Expr,
     ) -> BoxFuture<'static, Result<Option<T>>> {
-        let query = self.prepare(Statement::Select(&self.aggregate(aggregate, expr)));
+        let query = if self.query.group_by.is_empty() {
+            self.prepare(Statement::Select(&self.aggregate(aggregate, expr)))
+        } else {
+            self.failed(format!(
+                "`{}` can't aggregate a grouped query; select the aggregate and `get` each group instead",
+                aggregate.name()
+            ))
+        };
         Box::pin(async move { Ok(query.scalar::<Option<T>>().await?.flatten()) })
+    }
+
+    /// Prepare a select of one column. A union's other queries keep their own columns, so it can't
+    /// have one.
+    #[track_caller]
+    fn prepare_one_column(&self, method: &str, query: &Select) -> AnyQuery<'static> {
+        if !query.unions.is_empty() {
+            return self.failed(format!(
+                "`{method}` can't select one column of a `union`; select it in each query and use `get`"
+            ));
+        }
+        self.prepare(Statement::Select(query))
+    }
+
+    #[track_caller]
+    fn failed(&self, message: String) -> AnyQuery<'static> {
+        AnyQuery::Failed(crate::abort_with(500, message).at(Location::caller()))
     }
 
     /// Stream mapped rows from one query, without loading them all.
@@ -284,19 +321,25 @@ impl Builder {
                 return Err(crate::abort_with(500, "`chunk` needs a size of at least 1").at(location));
             }
             let mut offset = query.offset.unwrap_or(0);
+            let mut remaining = query.limit;
             loop {
+                let page_size = remaining.map_or(size, |remaining| remaining.min(size));
+                if page_size == 0 {
+                    return Ok(());
+                }
                 let mut page = query.clone();
-                page.limit = Some(size);
+                page.limit = Some(page_size);
                 page.offset = Some(offset);
                 let rows = execution.query(Statement::Select(&page)).select_as::<T>().await?;
-                let complete = rows.len() as u64 == size;
+                let complete = rows.len() as u64 == page_size;
                 if !rows.is_empty() {
                     callback(rows).await?;
                 }
                 if !complete {
                     return Ok(());
                 }
-                offset += size;
+                offset += page_size;
+                remaining = remaining.map(|remaining| remaining - page_size);
             }
         }
     }
@@ -338,7 +381,8 @@ impl Builder {
         let execution = self.execution();
         let mut query = self.query.clone();
         query.order_by = vec![col(column).asc()];
-        query.limit = Some(size);
+        let mut remaining = query.limit;
+        let mut offset = query.offset.take();
         let key = column.rsplit('.').next().unwrap_or(column).to_owned();
         let column = col(column);
         let location = Location::caller();
@@ -349,12 +393,20 @@ impl Builder {
             }
             let mut after: Option<i64> = None;
             loop {
+                let page_size = remaining.map_or(size, |remaining| remaining.min(size));
+                if page_size == 0 {
+                    return Ok(());
+                }
                 let mut page = query.clone();
+                page.limit = Some(page_size);
+                // The query's offset skips rows before the first page only...
+                page.offset = offset.take();
                 if let Some(after) = after {
                     page.filter.push(column.clone().gt(after));
                 }
                 let rows: Vec<AnyRow> = execution.query(Statement::Select(&page)).select().await?;
-                let complete = rows.len() as u64 == size;
+                let complete = rows.len() as u64 == page_size;
+                remaining = remaining.map(|remaining| remaining - rows.len() as u64);
                 let Some(last) = rows.last() else { return Ok(()) };
                 after = Some(last.try_get::<i64>(key.as_str()).map_err(|error| error.at(location))?);
                 let rows = rows.iter().map(T::from_row).collect::<Result<Vec<_>>>()?;
@@ -566,7 +618,7 @@ impl Builder {
         let mut matching = self.query.clone();
         matching.filter.extend(attributes.conditions());
         let mut row = attributes;
-        row.0.extend(values.0.iter().cloned());
+        row.merge(&values);
         async move {
             let execution = execution?;
             let exists = execution

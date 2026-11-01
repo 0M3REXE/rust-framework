@@ -9,10 +9,10 @@ use std::sync::Arc;
 use super::AnyConnection;
 
 pub use self::compile::Sql;
-pub use self::execute::{IntoRows, IntoUpdates};
+pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
-    Condition, Direction, Expr, IntoColumn, IntoExpr, IntoList, IntoSelections, Order, Raw, Selection, Source, Values,
-    all, any, col, excluded, exists,
+    Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Selection,
+    Source, Values, all, any, col, excluded, exists,
 };
 
 use self::expr::SourceKind;
@@ -227,11 +227,8 @@ impl Builder {
     ///     .filter(col("status").eq("featured") | col("votes").ge(50))
     ///     .filter(role.map(|role| col("role").eq(role)));
     /// ```
-    pub fn filter(mut self, condition: impl Into<Condition>) -> Self {
-        let condition = condition.into();
-        if !condition.is_always() {
-            self.query.filter.push(condition);
-        }
+    pub fn filter(mut self, condition: impl IntoCondition) -> Self {
+        self.query.filter.extend(condition.into_condition());
         self
     }
 
@@ -244,11 +241,8 @@ impl Builder {
     }
 
     /// Keep groups that meet `condition`, such as `col("*").count().gt(10)`.
-    pub fn having(mut self, condition: impl Into<Condition>) -> Self {
-        let condition = condition.into();
-        if !condition.is_always() {
-            self.query.having.push(condition);
-        }
+    pub fn having(mut self, condition: impl IntoCondition) -> Self {
+        self.query.having.extend(condition.into_condition());
         self
     }
 

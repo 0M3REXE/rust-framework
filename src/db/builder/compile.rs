@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use super::expr::{
-    Aggregate, Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function,
-    JsonKey, List, Order, Raw, RawPart, Source, SourceKind, Values,
+    Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function, JsonKey, List,
+    Order, Raw, RawPart, Source, SourceKind, Values,
 };
 use super::{Direction, JoinKind, Lock, Select};
 use crate::Result;
@@ -119,6 +119,9 @@ enum Operand {
 
 impl Compiler {
     fn select(&mut self, query: &Select) -> Result<()> {
+        if query.lock.is_some() && !query.unions.is_empty() {
+            return Err(crate::abort_with(500, "a query with a `union` can't lock rows"));
+        }
         if query.unions.is_empty() {
             self.select_body(query)?;
         } else {
@@ -471,13 +474,8 @@ impl Compiler {
             }
             ExprKind::Function(function, expr) => self.function(*function, expr)?,
             ExprKind::Aggregate(aggregate, expr) => {
-                self.sql.push_str(match aggregate {
-                    Aggregate::Count => "count(",
-                    Aggregate::Sum => "sum(",
-                    Aggregate::Avg => "avg(",
-                    Aggregate::Min => "min(",
-                    Aggregate::Max => "max(",
-                });
+                self.sql.push_str(aggregate.name());
+                self.sql.push('(');
                 self.expr(expr)?;
                 self.sql.push(')');
             }
@@ -507,6 +505,7 @@ impl Compiler {
             ExprKind::Binary(_, child, _) => {
                 precedence(*child) < precedence(parent) || (right && precedence(*child) == precedence(parent))
             }
+            ExprKind::Raw(_) => true,
             _ => false,
         };
         if parenthesized {
@@ -551,7 +550,7 @@ impl Compiler {
                         _ => "extract(day from ",
                     });
                     self.expr(expr)?;
-                    self.sql.push(')');
+                    self.sql.push_str(")::integer");
                 }
             },
             Driver::MySql => {
@@ -904,7 +903,15 @@ impl Compiler {
 
     fn delete(&mut self, query: &Select) -> Result<()> {
         single_table("delete", query)?;
-        self.sql.push_str("delete from ");
+        self.sql.push_str("delete ");
+        // MySQL deletes from an aliased table only when the alias names the target...
+        if self.driver == Driver::MySql
+            && let SourceKind::Table { alias: Some(alias), .. } = &query.from.0
+        {
+            self.identifier(alias);
+            self.sql.push(' ');
+        }
+        self.sql.push_str("from ");
         self.table("delete", &query.from, true)?;
         self.filter(" where ", &query.filter)
     }

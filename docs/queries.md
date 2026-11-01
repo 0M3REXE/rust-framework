@@ -227,12 +227,19 @@ let search = db::any([col("name").like(term), col("email").like(term)]);
 db::table("users").filter(search);
 ```
 
-An `Option<Condition>` is a condition too, and `None` adds nothing. Use it for optional filters:
+`filter`, `having`, `db::any`, and `db::all` also take an `Option` of a condition, and `None` adds nothing. Use it for optional filters:
 
 ```rust
 let role: Option<&str> = request_role.as_deref();
 db::table("users").filter(role.map(|role| col("role").eq(role)));
+
+let search = db::any([
+    input.name.as_deref().map(|name| col("name").like(name)),
+    input.email.as_deref().map(|email| col("email").like(email)),
+]);
 ```
+
+`db::any` skips the `None` items, so a search with only a name matches on the name. When every item is `None`, `db::any` matches no rows and `db::all` matches every row.
 
 <a name="lists-nulls-and-ranges"></a>
 ### Lists, nulls, and ranges
@@ -324,7 +331,7 @@ let ranked = db::table("players")
     .order_by(db::raw!("random()"));
 ```
 
-The template rules match `db::query!`. Captures sit outside SQL quotes and comments, `{{` and `}}` are literal braces, and an empty `{...list}` makes the query fail when it runs. When the builder combines a fragment with other conditions, it wraps the fragment in parentheses, so an `or` inside it stays inside it.
+The template rules match `db::query!`. Captures sit outside SQL quotes and comments, `{{` and `}}` are literal braces, and an empty `{...list}` makes the query fail when it runs. When the builder combines a fragment with other conditions or arithmetic, it wraps the fragment in parentheses, so `col("total") * db::raw!("1 - {rate}")` multiplies by the whole fragment.
 
 For SQL that you build at run time, pass it wrapped in `AssertSqlSafe`, after you have checked that no input becomes part of it. The builder copies that SQL as written, without bindings, so it can use PostgreSQL's `?` JSON operators:
 
@@ -470,14 +477,14 @@ db::table("flights")
     .await?;
 ```
 
-PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL updates a row that conflicts on any unique index, and counts each updated row as two affected rows. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value:
+PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL updates a row that conflicts on any unique index, and counts each updated row as two affected rows. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value. Name the existing row's column with its table, because PostgreSQL can't tell a bare `views` from the incoming one:
 
 ```rust
 db::table("page_views")
     .upsert(
         values! { path: "/", views: 1 },
         ["path"],
-        values! { views: col("views") + db::excluded("views") },
+        values! { views: col("page_views.views") + db::excluded("views") },
     )
     .await?;
 ```

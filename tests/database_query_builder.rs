@@ -159,10 +159,15 @@ fn conditions_group_with_sql_precedence() {
         &[value(1), value(2), value(3)],
     );
     assert_sql(
+        &users().filter(db::any([Some(a()), None, Some(c())])),
+        r#"select * from "users" where "a" = ? or "c" = ?"#,
+        &[value(1), value(3)],
+    );
+    assert_sql(
         &users()
             .filter(None::<db::Condition>)
-            .filter(db::all(Vec::<db::Condition>::new())),
-        r#"select * from "users""#,
+            .filter(db::all([None::<db::Condition>])),
+        r#"select * from "users" where 1 = 1"#,
         &[],
     );
 }
@@ -247,6 +252,12 @@ fn between_like_dates_and_arithmetic_compile_for_sqlite() {
         r#"select * from "users" where ("price" + ?) * "quantity" - ("tax" - ?) > ?"#,
         &[value(1), value(2), value(0)],
     );
+    let rate = 0.2;
+    assert_sql(
+        &users().select([(col("total") * db::raw!("1 - {rate}")).alias("net")]),
+        r#"select "total" * (1 - ?) as "net" from "users""#,
+        &[value(0.2)],
+    );
 }
 
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
@@ -261,7 +272,7 @@ fn like_and_date_parts_follow_each_dialect() {
 
     assert_sql(
         &build(postgres()),
-        r#"select * from "users" where "name"::text ilike $1 and "created_at"::date = $2 and extract(day from "created_at") = $3"#,
+        r#"select * from "users" where "name"::text ilike $1 and "created_at"::date = $2 and extract(day from "created_at")::integer = $3"#,
         &bindings,
     );
     assert_sql(
@@ -411,6 +422,10 @@ fn locks_follow_each_dialect_and_sqlite_omits_them() {
         &accounts(sqlite()).lock_for_update(),
         r#"select * from "accounts" where "id" = ?"#,
         &[value(1_i64)],
+    );
+    assert_error(
+        &accounts(postgres()).union(db::table("accounts")).lock_for_update(),
+        "a query with a `union` can't lock rows",
     );
 }
 
@@ -633,6 +648,7 @@ async fn updates_deletes_and_truncates_follow_each_dialect() {
             .update(values! { votes: col("votes") + 1, "options->theme": "dark" })
             .await;
         let _ = user.delete().await;
+        let _ = connection.table("users as u").filter(col("u.id").eq(1)).delete().await;
         connection.table("users").truncate().await
     };
 
@@ -641,6 +657,7 @@ async fn updates_deletes_and_truncates_follow_each_dialect() {
         [
             r#"update "users" set "votes" = "votes" + $1, "options" = jsonb_set("options"::jsonb, '{"theme"}', $2) where "id" = $3"#,
             r#"delete from "users" where "id" = $1"#,
+            r#"delete from "users" as "u" where "u"."id" = $1"#,
             r#"truncate "users" restart identity cascade"#,
         ]
     );
@@ -649,6 +666,7 @@ async fn updates_deletes_and_truncates_follow_each_dialect() {
         [
             r#"update `users` set `votes` = `votes` + ?, `options` = json_set(`options`, '$."theme"', ?) where `id` = ?"#,
             "delete from `users` where `id` = ?",
+            "delete `u` from `users` as `u` where `u`.`id` = ?",
             "truncate table `users`",
         ]
     );
@@ -657,8 +675,28 @@ async fn updates_deletes_and_truncates_follow_each_dialect() {
         [
             r#"update "users" set "votes" = "votes" + ?, "options" = json_set("options", '$."theme"', json(?)) where "id" = ?"#,
             r#"delete from "users" where "id" = ?"#,
+            r#"delete from "users" as "u" where "u"."id" = ?"#,
             r#"delete from "users""#,
         ]
+    );
+}
+
+#[tokio::test]
+async fn reads_that_need_one_query_shape_fail_before_running() {
+    let union = sqlite().table("a").select(["x"]).union(db::table("b").select(["x"]));
+    assert_eq!(
+        union.pluck::<i64>("x").await.unwrap_err().to_string(),
+        "`pluck` can't select one column of a `union`; select it in each query and use `get`"
+    );
+    assert_eq!(
+        sqlite()
+            .table("a")
+            .group_by(["team"])
+            .sum::<i64>("x")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "`sum` can't aggregate a grouped query; select the aggregate and `get` each group instead"
     );
 }
 
@@ -791,6 +829,16 @@ struct Contact {
 async fn custom_column_types() -> laravel::Result<()> {
     let users = || db::table("qb_users");
 
+    let year: Option<i64> = users().value(db::Expr::from(db::raw!("current_date")).year()).await?;
+    assert!(year.is_some_and(|year| year >= 2026), "{year:?}");
+    assert_eq!(
+        db::table("qb_posts as p")
+            .filter(col("p.title").eq("nothing"))
+            .delete()
+            .await?,
+        0
+    );
+
     let taylor = Email("taylor".into());
     let contact: Option<Contact> = users()
         .select(["name", "email"])
@@ -894,8 +942,10 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
         .await
         .unwrap_err();
     assert_eq!(missing.status().as_u16(), 404);
+    assert!(missing.is::<db::RecordNotFound>());
     let several = users().sole::<User>().await.unwrap_err();
     assert_eq!(several.status().as_u16(), 500);
+    assert!(several.is::<db::MultipleRecordsFound>());
     assert_eq!(several.to_string(), "several records match the query");
 
     assert_eq!(
@@ -949,7 +999,7 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
     users()
         .update_or_insert(
             values! { email: "nuno@example.com" },
-            values! { name: "Nuno", votes: 1 },
+            values! { email: "nuno@example.com", name: "Nuno", votes: 1 },
         )
         .await?;
     assert_eq!(
@@ -1131,6 +1181,27 @@ async fn chunks_and_cursors() -> laravel::Result<()> {
 
     let names: Vec<String> = users().select(["name"]).cursor::<String>().try_collect().await?;
     assert_eq!(names.len(), 5);
+
+    let ids: Vec<i64> = users().pluck("id").await?;
+    let mut seen = Vec::new();
+    users()
+        .offset(1)
+        .limit(3)
+        .chunk_by_id(2, "id", async |page: Vec<User>| {
+            seen.extend(page.iter().map(|user| user.id));
+            Ok(())
+        })
+        .await?;
+    assert_eq!(seen, ids[1..4]);
+    let mut pages = Vec::new();
+    users()
+        .limit(3)
+        .chunk(2, async |page: Vec<User>| {
+            pages.push(page.len());
+            Ok(())
+        })
+        .await?;
+    assert_eq!(pages, [2, 1]);
 
     Ok(())
 }

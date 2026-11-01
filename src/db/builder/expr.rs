@@ -36,7 +36,8 @@ pub fn exists(query: Builder) -> Condition {
     Condition(ConditionKind::Exists(Arc::new(query.query)))
 }
 
-/// True when any of the conditions holds. An empty list matches no rows.
+/// True when any of the conditions holds. `None` items are skipped, and a list with no conditions
+/// matches no rows.
 ///
 /// ```
 /// use laravel::db::{self, col};
@@ -44,25 +45,28 @@ pub fn exists(query: Builder) -> Condition {
 /// let term = "%taylor%";
 /// let matches = db::any(["name", "email", "phone"].map(|column| col(column).like(term)));
 /// ```
-pub fn any(conditions: impl IntoIterator<Item: Into<Condition>>) -> Condition {
+pub fn any(conditions: impl IntoIterator<Item: IntoCondition>) -> Condition {
     conditions
         .into_iter()
+        .filter_map(IntoCondition::into_condition)
         .fold(Condition(ConditionKind::Any(Vec::new())), |any, condition| {
-            any | condition.into()
+            any | condition
         })
 }
 
-/// True when every condition holds. An empty list matches every row.
+/// True when every condition holds. `None` items are skipped, and a list with no conditions
+/// matches every row.
 ///
 /// ```
 /// use laravel::db::{self, col};
 ///
 /// let complete = db::all(["name", "email"].map(|column| !col(column).is_null()));
 /// ```
-pub fn all(conditions: impl IntoIterator<Item: Into<Condition>>) -> Condition {
+pub fn all(conditions: impl IntoIterator<Item: IntoCondition>) -> Condition {
     conditions
         .into_iter()
-        .fold(Condition::always(), |all, condition| all & condition.into())
+        .filter_map(IntoCondition::into_condition)
+        .fold(Condition::always(), |all, condition| all & condition)
 }
 
 /// The incoming row's value of `column`, for the updates of an upsert.
@@ -191,6 +195,18 @@ pub(crate) enum Aggregate {
     Avg,
     Min,
     Max,
+}
+
+impl Aggregate {
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Sum => "sum",
+            Self::Avg => "avg",
+            Self::Min => "min",
+            Self::Max => "max",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -384,15 +400,15 @@ impl From<Raw> for Expr {
 /// A condition that rows must meet. Combine conditions with `&` (and), `|` (or), and `!` (not).
 /// They group as SQL does, so `a & b | c` means `(a and b) or c`.
 ///
-/// `None` as an `Option<Condition>` converts to a condition that every row meets, so optional
-/// filters need no branching.
+/// `filter`, `having`, [`any`], and [`all`] also take an `Option<Condition>`, and `None` adds
+/// nothing, so optional filters need no branching.
 ///
 /// ```
-/// use laravel::db::{Condition, col};
+/// use laravel::db::{self, col};
 ///
 /// let role: Option<&str> = None;
 /// let visible = col("published").eq(true) & !col("deleted_at").is_null();
-/// let filter = Condition::from(role.map(|role| col("role").eq(role))) & visible;
+/// let filter = db::all([Some(visible), role.map(|role| col("role").eq(role))]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Condition(pub(crate) ConditionKind);
@@ -423,10 +439,6 @@ pub(crate) enum List {
 impl Condition {
     pub(crate) const fn always() -> Self {
         Self(ConditionKind::All(Vec::new()))
-    }
-
-    pub(crate) fn is_always(&self) -> bool {
-        matches!(&self.0, ConditionKind::All(conditions) if conditions.is_empty())
     }
 }
 
@@ -487,9 +499,39 @@ impl std::ops::BitOrAssign for Condition {
     }
 }
 
-impl From<Option<Self>> for Condition {
-    fn from(condition: Option<Self>) -> Self {
-        condition.unwrap_or_else(Self::always)
+/// What `filter`, `having`, [`any`], and [`all`] take: a condition, a boolean expression, raw SQL,
+/// or an `Option` of one. `None` adds nothing, so optional filters need no branching.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be a condition",
+    label = "expected a condition",
+    note = "build one with a comparison such as `col(\"votes\").gt(100)`, or wrap SQL in `db::raw!(..)`"
+)]
+pub trait IntoCondition {
+    /// The condition, or `None` when there's nothing to add.
+    fn into_condition(self) -> Option<Condition>;
+}
+
+impl IntoCondition for Condition {
+    fn into_condition(self) -> Option<Condition> {
+        Some(self)
+    }
+}
+
+impl IntoCondition for Expr {
+    fn into_condition(self) -> Option<Condition> {
+        Some(self.into())
+    }
+}
+
+impl IntoCondition for Raw {
+    fn into_condition(self) -> Option<Condition> {
+        Some(self.into())
+    }
+}
+
+impl<C: IntoCondition> IntoCondition for Option<C> {
+    fn into_condition(self) -> Option<Condition> {
+        self.and_then(IntoCondition::into_condition)
     }
 }
 
@@ -879,14 +921,22 @@ impl Values {
     /// `"options->theme"` sets one key inside a JSON column when updating.
     #[must_use]
     pub fn set(mut self, column: impl AsRef<str>, value: impl IntoExpr) -> Self {
-        let column = ColumnRef::parse(column.as_ref());
-        let value = value.into_expr();
+        self.put(ColumnRef::parse(column.as_ref()), value.into_expr());
+        self
+    }
+
+    /// Set each of `other`'s columns, replacing a column this already has.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for (column, value) in &other.0 {
+            self.put(column.clone(), value.clone());
+        }
+    }
+
+    fn put(&mut self, column: ColumnRef, value: Expr) {
         match self.0.iter_mut().find(|(existing, _)| *existing == column) {
             Some((_, existing)) => *existing = value,
             None => self.0.push((column, value)),
         }
-
-        self
     }
 
     pub(crate) fn conditions(&self) -> impl Iterator<Item = Condition> {
