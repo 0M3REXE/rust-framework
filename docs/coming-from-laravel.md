@@ -400,6 +400,9 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `whereJsonContains('options->languages', 'en')`, `whereJsonDoesntContain(..)` | `filter(col("options->languages").json_contains("en"))`, `filter(!col(..).json_contains(..))` |
 | `whereJsonContainsKey('options->theme')` | `filter(col("options->theme").json_has_key())` |
 | `whereJsonLength('options->languages', '>', 1)` | `filter(col("options->languages").json_length().gt(1))` |
+| `whereFullText(['title', 'body'], $terms, ['mode' => 'websearch'])` | `filter(db::search(["title", "body"], terms).websearch())` |
+| `whereVectorSimilarTo('embedding', $vector, minSimilarity: 0.4)` | `similar_to("embedding", &embedding, 0.4)`, with a precomputed `&[f32]` embedding |
+| `selectVectorDistance`, `whereVectorDistanceLessThan`, `orderByVectorDistance` | `col("embedding").cosine_distance(&embedding)`, selected with `alias`, filtered with `le`, or passed to `order_by` |
 | `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |
 | `selectRaw`, `whereRaw`, `DB::raw(..)` | `db::raw!("votes > {minimum}")`, accepted wherever an expression is |
 | `reorder()`, `reorder('title')` | `unordered()`, `unordered().order_by("title")` |
@@ -596,6 +599,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | Operators are strings, such as `'>='` | Operators are methods, such as `ge`, so a typo doesn't compile |
 | JSON `where` clauses accept any key | JSON path keys can contain only letters, digits, `_`, and `-` |
 | `whereJsonDoesntContain` skips rows where the path is missing on PostgreSQL and MySQL | `!json_contains(..)` matches those rows on every driver |
+| `whereFullText` falls back to `english` for an unknown PostgreSQL language | `db::search(..).language(..)` uses the configuration you name, and a mode for the other driver fails instead of being ignored |
+| `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
 | `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, or the page streams `chunk` and `chunk_by_id` on an integer key. There's no pagination yet, and updates and deletes can't join |
 
 <a name="differs-migrations"></a>

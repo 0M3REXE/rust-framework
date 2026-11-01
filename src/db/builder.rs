@@ -11,8 +11,8 @@ use super::AnyConnection;
 pub use self::compile::Sql;
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
-    Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Selection,
-    Source, Values, all, any, col, excluded, exists, random, value,
+    Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Search,
+    Selection, Source, Values, all, any, col, excluded, exists, random, search, value, vector,
 };
 
 use self::expr::SourceKind;
@@ -327,6 +327,23 @@ impl Builder {
     pub const fn shared_lock(mut self) -> Self {
         self.query.lock = Some(Lock::Share);
         self
+    }
+
+    /// Keep the rows whose vector `column` has a cosine similarity of at least `min_similarity` to
+    /// `embedding`, most similar first. Similarity is 1 minus the
+    /// [cosine distance](Expr::cosine_distance), so 1 means the same direction. It runs on
+    /// PostgreSQL with the pgvector extension and on MariaDB 11.7 or later.
+    ///
+    /// ```
+    /// use laravel::db;
+    ///
+    /// let embedding: Vec<f32> = vec![0.12, -0.53, 0.88];
+    /// let documents = db::table("documents").similar_to("embedding", &embedding, 0.4).limit(10);
+    /// ```
+    pub fn similar_to(self, column: impl IntoColumn, embedding: &[f32], min_similarity: f64) -> Self {
+        let distance = column.into_column().cosine_distance(embedding);
+        self.filter(distance.clone().le(1.0 - min_similarity))
+            .order_by(distance)
     }
 
     /// Apply `clauses` when `condition` holds.

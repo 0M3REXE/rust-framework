@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::expr::{
     Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function, JsonKey, List,
-    Order, Raw, RawPart, Source, SourceKind, Values,
+    Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Values,
 };
 use super::{Direction, JoinKind, Lock, Select};
 use crate::Result;
@@ -296,6 +296,7 @@ impl Compiler {
             ConditionKind::Exists(query) => self.exists(query, false),
             ConditionKind::JsonContains(expr, value) => self.json_contains(expr, value, group),
             ConditionKind::JsonHasKey(expr) => self.json_has_key(expr),
+            ConditionKind::Search(search) => self.search(search),
             ConditionKind::Expr(expr @ Expr(ExprKind::Raw(_))) if group != Group::Top => {
                 self.sql.push('(');
                 self.expr(expr)?;
@@ -500,6 +501,23 @@ impl Compiler {
                 self.sql.push(')');
             }
             ExprKind::JsonLength(expr) => self.json_length(expr)?,
+            ExprKind::Vector(embedding) => self.vector(embedding)?,
+            ExprKind::CosineDistance(left, right) => match self.driver {
+                Driver::Postgres => {
+                    self.sql.push('(');
+                    self.expr(left)?;
+                    self.sql.push_str(" <=> ");
+                    self.expr(right)?;
+                    self.sql.push(')');
+                }
+                Driver::MySql | Driver::Sqlite => {
+                    self.sql.push_str("vec_distance_cosine(");
+                    self.expr(left)?;
+                    self.sql.push_str(", ");
+                    self.expr(right)?;
+                    self.sql.push(')');
+                }
+            },
             ExprKind::Random => self.sql.push_str(match self.driver {
                 Driver::Postgres | Driver::Sqlite => "random()",
                 Driver::MySql => "rand()",
@@ -807,6 +825,92 @@ impl Compiler {
                 self.sql.push_str("json_type(");
                 self.json_document_and_path(expr)?;
                 self.sql.push_str(") is not null");
+            }
+        }
+
+        Ok(())
+    }
+
+    fn search(&mut self, search: &Search) -> Result<()> {
+        if search.columns.is_empty() {
+            return Err(crate::abort_with(500, "`db::search` needs at least one column"));
+        }
+        match self.driver {
+            Driver::Postgres => {
+                let query = match search.mode {
+                    SearchMode::Natural => "plainto_tsquery",
+                    SearchMode::Phrase => "phraseto_tsquery",
+                    SearchMode::Websearch => "websearch_to_tsquery",
+                    SearchMode::Boolean => return Err(search_mode_error("boolean", "MySQL")),
+                    SearchMode::Expanded => return Err(search_mode_error("expanded", "MySQL")),
+                };
+                let language = search_language(search.language.as_deref().unwrap_or("english"))?;
+                self.sql.push('(');
+                for (index, column) in search.columns.iter().enumerate() {
+                    self.separator(index, " || ");
+                    let _ = write!(self.sql, "to_tsvector('{language}', ");
+                    self.expr(column)?;
+                    self.sql.push(')');
+                }
+                let _ = write!(self.sql, ") @@ {query}('{language}', ");
+                self.bind(Value::Text(Some(search.terms.clone().into())));
+                self.sql.push(')');
+            }
+            Driver::MySql => {
+                let mode = match search.mode {
+                    SearchMode::Natural => " in natural language mode",
+                    SearchMode::Boolean => " in boolean mode",
+                    SearchMode::Expanded => " in natural language mode with query expansion",
+                    SearchMode::Phrase => return Err(search_mode_error("phrase", "PostgreSQL")),
+                    SearchMode::Websearch => return Err(search_mode_error("websearch", "PostgreSQL")),
+                };
+                self.sql.push_str("match (");
+                for (index, column) in search.columns.iter().enumerate() {
+                    self.separator(index, ", ");
+                    self.expr(column)?;
+                }
+                self.sql.push_str(") against (");
+                self.bind(Value::Text(Some(search.terms.clone().into())));
+                self.sql.push_str(mode);
+                self.sql.push(')');
+            }
+            Driver::Sqlite => {
+                return Err(crate::abort_with(
+                    500,
+                    "full-text search runs only on PostgreSQL and MySQL",
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// pgvector reads a vector from text such as `[0.1,0.2]`, and so does MariaDB's `vec_fromtext`.
+    fn vector(&mut self, embedding: &[f32]) -> Result<()> {
+        let mut text = String::with_capacity(embedding.len() * 10 + 2);
+        text.push('[');
+        for (index, component) in embedding.iter().enumerate() {
+            if index > 0 {
+                text.push(',');
+            }
+            let _ = write!(text, "{component}");
+        }
+        text.push(']');
+        match self.driver {
+            Driver::Postgres => {
+                self.bind(Value::Text(Some(text.into())));
+                self.sql.push_str("::vector");
+            }
+            Driver::MySql => {
+                self.sql.push_str("vec_fromtext(");
+                self.bind(Value::Text(Some(text.into())));
+                self.sql.push(')');
+            }
+            Driver::Sqlite => {
+                return Err(crate::abort_with(
+                    500,
+                    "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
+                ));
             }
         }
 
@@ -1267,6 +1371,22 @@ fn json_key(key: &str) -> Result<&str> {
         500,
         format!("JSON path key `{key}` must contain only letters, digits, `_`, and `-`"),
     ))
+}
+
+/// The configuration becomes an SQL string literal, so only characters that need no escaping pass.
+fn search_language(language: &str) -> Result<&str> {
+    if !language.is_empty() && language.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Ok(language);
+    }
+
+    Err(crate::abort_with(
+        500,
+        format!("the search language `{language}` must contain only letters, digits, and `_`"),
+    ))
+}
+
+fn search_mode_error(mode: &str, driver: &str) -> crate::Error {
+    crate::abort_with(500, format!("`{mode}` full-text search runs only on {driver}"))
 }
 
 /// Updates and deletes change one table's filtered rows.

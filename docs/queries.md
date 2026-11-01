@@ -13,6 +13,8 @@
     - [Subqueries and exists](#subqueries-and-exists)
     - [JSON columns](#json-columns)
     - [Dates](#dates)
+    - [Full-text search](#full-text-search)
+    - [Vector similarity](#vector-similarity)
 - [Raw expressions](#raw-expressions)
 - [Joins](#joins)
 - [Unions](#unions)
@@ -367,6 +369,56 @@ use laravel::time::civil::Date;
 let day: Date = "2026-10-31".parse()?;
 db::table("orders").filter(col("created_at").date().eq(day));
 db::table("orders").filter(col("created_at").year().eq(2026));
+```
+
+<a name="full-text-search"></a>
+### Full-text search
+
+`db::search(columns, terms)` is a condition that matches rows whose columns contain the terms. It runs on PostgreSQL, MySQL, and MariaDB, and the columns need a full-text index:
+
+```rust
+let developers = db::table("users").filter(db::search(["bio"], "web developer"));
+let articles = db::table("articles").filter(db::search(["title", "body"], "rust -java").websearch());
+```
+
+PostgreSQL compiles the search to `to_tsvector(..) @@ plainto_tsquery(..)`, and MySQL to `match (..) against (..)`. A method on the search changes how the database reads the terms:
+
+| Method | Driver | Terms |
+| --- | --- | --- |
+| `phrase()` | PostgreSQL | The words next to each other, in order |
+| `websearch()` | PostgreSQL | Search engine syntax: quotes for a phrase, `or`, and `-` to exclude a word |
+| `boolean()` | MySQL | `+` before a required word, `-` before an excluded one, and `*` after a prefix |
+| `expanded()` | MySQL | The terms plus words from the best matches |
+| `language(name)` | PostgreSQL | The text search configuration, `english` unless you set one |
+
+A query with a method for the other driver fails when it runs. MySQL ignores `language`, because its full-text index chooses the parser.
+
+<a name="vector-similarity"></a>
+### Vector similarity
+
+Vector methods compare embeddings, such as the ones an AI model returns for a piece of text. They run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later. Pass embeddings as `&[f32]`.
+
+`similar_to(column, embedding, min_similarity)` keeps the rows whose cosine similarity to the embedding is at least `min_similarity`, and orders the most similar first. Similarity runs from 0 to 1, where 1 means the same direction:
+
+```rust
+let documents = db::table("documents").similar_to("embedding", &embedding, 0.4).limit(10).get::<Document>().await?;
+```
+
+For more control, `cosine_distance` is an expression you can select, filter, and order by. The distance is 1 minus the similarity:
+
+```rust
+let distance = col("embedding").cosine_distance(&embedding);
+let documents = db::table("documents")
+    .select(("title", distance.clone().alias("distance")))
+    .filter(distance.clone().le(0.3))
+    .order_by(distance)
+    .limit(10);
+```
+
+To store an embedding, wrap it in `db::vector`:
+
+```rust
+db::table("documents").insert(values! { title: "Napa Valley wineries", embedding: db::vector(&embedding) }).await?;
 ```
 
 <a name="raw-expressions"></a>

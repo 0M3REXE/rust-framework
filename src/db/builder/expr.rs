@@ -38,6 +38,19 @@ pub fn value(value: impl IntoExpr) -> Expr {
     value.into_expr()
 }
 
+/// An embedding as a vector value, to store in a vector column. It runs on PostgreSQL with the
+/// pgvector extension and on MariaDB 11.7 or later.
+///
+/// ```
+/// use laravel::db::{self, values};
+///
+/// let embedding: Vec<f32> = vec![0.12, -0.53, 0.88];
+/// let row = values! { title: "Napa Valley wineries", embedding: db::vector(&embedding) };
+/// ```
+pub fn vector(embedding: &[f32]) -> Expr {
+    Expr(ExprKind::Vector(embedding.into()))
+}
+
 /// A random number for each row, to sort rows in random order: `order_by(db::random())`.
 ///
 /// ```
@@ -47,6 +60,94 @@ pub fn value(value: impl IntoExpr) -> Expr {
 /// ```
 pub fn random() -> Expr {
     Expr(ExprKind::Random)
+}
+
+/// A full-text search of `columns` for `terms`, as a condition for `filter`. The columns need a
+/// full-text index. PostgreSQL and MySQL run it, each with its own index and matching rules.
+///
+/// ```
+/// use laravel::db;
+///
+/// let developers = db::table("users").filter(db::search(["bio"], "web developer"));
+/// let articles = db::table("articles").filter(db::search(["title", "body"], "rust -java").websearch());
+/// ```
+pub fn search(columns: impl IntoIterator<Item: IntoColumn>, terms: impl Into<String>) -> Search {
+    Search {
+        columns: columns.into_iter().map(IntoColumn::into_column).collect(),
+        terms: terms.into(),
+        language: None,
+        mode: SearchMode::Natural,
+    }
+}
+
+/// A full-text search from [`search`]. Its methods choose how the database reads the terms.
+#[derive(Clone, Debug)]
+#[must_use]
+pub struct Search {
+    pub(crate) columns: Vec<Expr>,
+    pub(crate) terms: String,
+    pub(crate) language: Option<String>,
+    pub(crate) mode: SearchMode,
+}
+
+/// How a database reads search terms. The default runs on PostgreSQL and MySQL. The others run on
+/// one of them, and a query with one fails on the other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SearchMode {
+    Natural,
+    Phrase,
+    Websearch,
+    Boolean,
+    Expanded,
+}
+
+impl Search {
+    /// The PostgreSQL text search configuration that splits the columns and the terms into words,
+    /// `english` unless you set one. It can contain only letters, digits, and `_`. MySQL uses the
+    /// full-text index's parser instead and ignores this.
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
+    }
+
+    /// On PostgreSQL, match the terms as a phrase, with the words next to each other and in order.
+    pub fn phrase(self) -> Self {
+        self.mode(SearchMode::Phrase)
+    }
+
+    /// On PostgreSQL, read the terms as a search engine does: quotes for a phrase, `or` between
+    /// alternatives, and `-` before a word to exclude.
+    pub fn websearch(self) -> Self {
+        self.mode(SearchMode::Websearch)
+    }
+
+    /// On MySQL, read the terms in boolean mode: `+` before a required word, `-` before an excluded
+    /// one, and `*` after a prefix.
+    pub fn boolean(self) -> Self {
+        self.mode(SearchMode::Boolean)
+    }
+
+    /// On MySQL, search again with words from the best matches added, which finds related rows.
+    pub fn expanded(self) -> Self {
+        self.mode(SearchMode::Expanded)
+    }
+
+    const fn mode(mut self, mode: SearchMode) -> Self {
+        self.mode = mode;
+        self
+    }
+}
+
+impl From<Search> for Condition {
+    fn from(search: Search) -> Self {
+        Self(ConditionKind::Search(search))
+    }
+}
+
+impl IntoCondition for Search {
+    fn into_condition(self) -> Option<Condition> {
+        Some(self.into())
+    }
 }
 
 /// True when the query returns at least one row.
@@ -192,6 +293,8 @@ pub(crate) enum ExprKind {
     Subquery(Arc<Select>),
     Condition(Box<Condition>),
     JsonLength(Box<Expr>),
+    Vector(Arc<[f32]>),
+    CosineDistance(Box<Expr>, Box<Expr>),
     Random,
     Raw(Raw),
 }
@@ -354,6 +457,28 @@ impl Expr {
         Self(ExprKind::JsonLength(Box::new(self)))
     }
 
+    /// The cosine distance between this vector column and `embedding`: 0 when they point the same
+    /// way, 1 when they're unrelated, and up to 2 when they're opposite. It runs on PostgreSQL with
+    /// the pgvector extension and on MariaDB 11.7 or later.
+    ///
+    /// Filter, order, and select with it like any other expression:
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let embedding: Vec<f32> = vec![0.12, -0.53, 0.88];
+    /// let distance = col("embedding").cosine_distance(&embedding);
+    /// let documents = db::table("documents")
+    ///     .select(("title", distance.clone().alias("distance")))
+    ///     .filter(distance.clone().le(0.3))
+    ///     .order_by(distance)
+    ///     .limit(10);
+    /// ```
+    #[must_use]
+    pub fn cosine_distance(self, embedding: &[f32]) -> Self {
+        Self(ExprKind::CosineDistance(Box::new(self), Box::new(vector(embedding))))
+    }
+
     /// The date part of a date and time.
     #[must_use]
     pub fn date(self) -> Self {
@@ -500,6 +625,7 @@ pub(crate) enum ConditionKind {
     Exists(Arc<Select>),
     JsonContains(Expr, Value<'static>),
     JsonHasKey(Expr),
+    Search(Search),
     Expr(Expr),
 }
 

@@ -644,6 +644,118 @@ fn json_paths_read_per_dialect() {
     );
 }
 
+#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
+#[test]
+fn full_text_searches_follow_each_dialect() {
+    let search = |connection: AnyConnection, search: db::Search| connection.table("posts").filter(search);
+
+    assert_sql(
+        &search(postgres(), db::search(["title", "posts.body"], "web developer")),
+        r#"select * from "posts" where (to_tsvector('english', "title") || to_tsvector('english', "posts"."body")) @@ plainto_tsquery('english', $1)"#,
+        &[text("web developer")],
+    );
+    assert_sql(
+        &search(
+            postgres(),
+            db::search(["body"], "rust -java").websearch().language("simple"),
+        ),
+        r#"select * from "posts" where (to_tsvector('simple', "body")) @@ websearch_to_tsquery('simple', $1)"#,
+        &[text("rust -java")],
+    );
+    assert_sql(
+        &search(postgres(), db::search(["body"], "query builder").phrase()),
+        r#"select * from "posts" where (to_tsvector('english', "body")) @@ phraseto_tsquery('english', $1)"#,
+        &[text("query builder")],
+    );
+    assert_sql(
+        &search(
+            mysql(),
+            db::search(["title", "body"], "web developer").language("german"),
+        ),
+        "select * from `posts` where match (`title`, `body`) against (? in natural language mode)",
+        &[text("web developer")],
+    );
+    assert_sql(
+        &search(mysql(), db::search(["body"], "+rust -java").boolean()),
+        "select * from `posts` where match (`body`) against (? in boolean mode)",
+        &[text("+rust -java")],
+    );
+    assert_sql(
+        &mysql()
+            .table("posts")
+            .filter(col("draft").eq(false) & !db::Condition::from(db::search(["body"], "database").expanded())),
+        "select * from `posts` where `draft` = ? and not (match (`body`) against (? in natural language mode with query expansion))",
+        &[value(false), text("database")],
+    );
+
+    assert_error(
+        &search(postgres(), db::search(["body"], "+rust").boolean()),
+        "`boolean` full-text search runs only on MySQL",
+    );
+    assert_error(
+        &search(mysql(), db::search(["body"], "rust").websearch()),
+        "`websearch` full-text search runs only on PostgreSQL",
+    );
+    assert_error(
+        &search(postgres(), db::search(["body"], "rust").language("english') or ('1")),
+        "the search language `english') or ('1` must contain only letters, digits, and `_`",
+    );
+    assert_error(
+        &search(postgres(), db::search(Vec::<&str>::new(), "rust")),
+        "`db::search` needs at least one column",
+    );
+    assert_error(
+        &search(sqlite(), db::search(["body"], "rust")),
+        "full-text search runs only on PostgreSQL and MySQL",
+    );
+}
+
+#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
+#[test]
+fn vector_distances_follow_each_dialect() {
+    let embedding = vec![0.5_f32, -1.0, 0.25];
+    let documents = |connection: AnyConnection| {
+        let distance = col("embedding").cosine_distance(&embedding);
+        connection
+            .table("documents")
+            .select(("title", distance.clone().alias("distance")))
+            .filter(distance.le(0.3))
+    };
+    let vector = text("[0.5,-1,0.25]");
+
+    assert_sql(
+        &documents(postgres()),
+        r#"select "title", ("embedding" <=> $1::vector) as "distance" from "documents" where ("embedding" <=> $2::vector) <= $3"#,
+        &[vector.clone(), vector.clone(), value(0.3)],
+    );
+    assert_sql(
+        &documents(mysql()),
+        "select `title`, vec_distance_cosine(`embedding`, vec_fromtext(?)) as `distance` from `documents` where vec_distance_cosine(`embedding`, vec_fromtext(?)) <= ?",
+        &[vector.clone(), vector.clone(), value(0.3)],
+    );
+    assert_sql(
+        &postgres()
+            .table("documents")
+            .similar_to("embedding", &embedding, 0.75)
+            .limit(10),
+        r#"select * from "documents" where ("embedding" <=> $1::vector) <= $2 order by ("embedding" <=> $3::vector) asc limit 10"#,
+        &[vector.clone(), value(0.25), vector],
+    );
+    assert_sql(
+        &mysql()
+            .table("documents")
+            .filter(col("embedding").eq(db::vector(&[1.0, 0.0]))),
+        "select * from `documents` where `embedding` = vec_fromtext(?)",
+        &[text("[1,0]")],
+    );
+    assert_error(
+        &sqlite()
+            .table("documents")
+            .order_by(col("embedding").cosine_distance(&embedding)),
+        "vectors run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
+    );
+}
+
 #[test]
 fn json_path_keys_outside_the_safe_characters_fail() {
     for key in ["a'b", r#"a"))#"#, "a b", ""] {
@@ -937,6 +1049,7 @@ async fn execution_contract(definition: ConnectionConfig) -> laravel::Result<()>
         joins_and_unions().await?;
         chunks_and_cursors().await?;
         custom_column_types().await?;
+        full_text_search().await?;
         transactions_and_truncation().await
     })
     .await
@@ -1550,6 +1663,109 @@ async fn query_builder_runs_on_postgres() -> laravel::Result<()> {
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
 async fn query_builder_runs_on_mysql() -> laravel::Result<()> {
     execution_contract(definition(std::env::var("OMEGA_TEST_MYSQL_URL")?)).await
+}
+
+/// Full-text search needs an index, and MySQL can't build a full-text index on a temporary table.
+async fn full_text_search() -> laravel::Result<()> {
+    let connection = db::default_connection()?;
+    connection.query("DROP TABLE IF EXISTS qb_articles").statement().await?;
+    let create = match connection.driver() {
+        Driver::Postgres => {
+            "CREATE TABLE qb_articles (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)"
+        }
+        Driver::MySql => {
+            "CREATE TABLE qb_articles (id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, body TEXT NOT NULL, FULLTEXT (title, body)) ENGINE = InnoDB"
+        }
+        Driver::Sqlite => return Ok(()),
+    };
+    connection.query(create).statement().await?;
+    let articles = || db::table("qb_articles").order_by("id");
+    articles()
+        .insert([
+            values! { title: "Rust databases", body: "Building a query builder in Rust" },
+            values! { title: "Java databases", body: "Connection pools in Java and Rust" },
+            values! { title: "Gardening", body: "Growing tomatoes in summer" },
+        ])
+        .await?;
+    let titles = async |search: db::Search| articles().filter(search).pluck::<String>("title").await;
+
+    assert_eq!(
+        titles(db::search(["title", "body"], "databases")).await?,
+        ["Rust databases", "Java databases"]
+    );
+    assert_eq!(titles(db::search(["title", "body"], "tomatoes")).await?, ["Gardening"]);
+    let rust_without_java = match connection.driver() {
+        Driver::Postgres => db::search(["title", "body"], "rust -java").websearch(),
+        _ => db::search(["title", "body"], "+rust -java").boolean(),
+    };
+    assert_eq!(titles(rust_without_java).await?, ["Rust databases"]);
+    if connection.driver() == Driver::Postgres {
+        assert_eq!(
+            titles(db::search(["body"], "query builder").phrase()).await?,
+            ["Rust databases"]
+        );
+        assert!(titles(db::search(["body"], "builder query").phrase()).await?.is_empty());
+    }
+    connection.query("DROP TABLE qb_articles").statement().await?;
+
+    Ok(())
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
+async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.connections.insert(
+                "primary".into(),
+                definition(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()),
+            );
+        })
+        .create();
+
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        connection.query("CREATE EXTENSION IF NOT EXISTS vector").statement().await?;
+        connection
+            .query("CREATE TEMPORARY TABLE qb_documents (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, embedding vector(3) NOT NULL)")
+            .statement()
+            .await?;
+        let documents = || db::table("qb_documents");
+        documents()
+            .insert([
+                values! { title: "same", embedding: db::vector(&[1.0, 0.0, 0.0]) },
+                values! { title: "close", embedding: db::vector(&[1.0, 1.0, 0.0]) },
+                values! { title: "unrelated", embedding: db::vector(&[0.0, 0.0, 1.0]) },
+                values! { title: "opposite", embedding: db::vector(&[-1.0, 0.0, 0.0]) },
+            ])
+            .await?;
+        let query = [1.0_f32, 0.0, 0.0];
+
+        let similar = documents().similar_to("embedding", &query, 0.5).pluck::<String>("title").await?;
+        assert_eq!(similar, ["same", "close"]);
+
+        let distance = col("embedding").cosine_distance(&query);
+        let ranked: Vec<(String, f64)> = documents()
+            .select(("title", distance.clone().alias("distance")))
+            .order_by(distance.clone().desc())
+            .get()
+            .await?;
+        let rounded: Vec<(&str, f64)> = ranked
+            .iter()
+            .map(|(title, distance)| (title.as_str(), (distance * 1000.0).round() / 1000.0))
+            .collect();
+        assert_eq!(
+            rounded,
+            [("opposite", 2.0), ("unrelated", 1.0), ("close", 0.293), ("same", 0.0)]
+        );
+        assert_eq!(documents().filter(distance.le(1.0)).count().await?, 3);
+
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(feature = "database-postgres")]
