@@ -686,22 +686,40 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     assert!(!index.unique && !index.primary);
     assert!(indexes.iter().any(|index| index.primary), "{indexes:?}");
 
-    // SQLite rebuilds `sb_users` to change a column, and dropping the old table would cascade.
-    let change_name = || {
-        db.schema().alter("sb_users", |table| {
+    // SQLite rebuilds `sb_users` to change a column. Dropping the old table mustn't cascade to the post.
+    db.schema()
+        .alter("sb_users", |table| {
             table.string("name").length(100).nullable().change();
         })
-    };
+        .await?;
+    assert_eq!(posts().count().await?, 1);
+    assert!(
+        posts()
+            .insert(values! { user_id: 404, title: "Orphan", price: 1 })
+            .await
+            .is_err(),
+        "foreign keys are enforced again after the change"
+    );
     if driver == Driver::Sqlite {
-        let refused = change_name().await.unwrap_err().to_string();
+        let refused = db
+            .transaction(async |tx| {
+                tx.schema()
+                    .alter("sb_users", |table| {
+                        table.string("name").length(120).nullable().change();
+                    })
+                    .await
+            })
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(
-            refused.starts_with("SQLite can't rebuild table `sb_users` while rows in `sb_posts` reference it"),
+            refused.starts_with(
+                "SQLite can't rebuild table `sb_users` inside a transaction while rows in `sb_posts` reference it"
+            ),
             "{refused}"
         );
         assert_eq!(posts().count().await?, 1);
-        posts().delete().await?;
     }
-    change_name().await?;
     let name = &db.schema().columns("sb_users").await?[1];
     assert!(name.nullable);
     assert_eq!(name.comment, None, "the changed column keeps no comment");
@@ -768,6 +786,14 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     posts()
         .insert(values! { user_id: 404, title: "Orphan", price: 1 })
         .await?;
+    let constrain = db
+        .schema()
+        .alter("sb_posts", |table| {
+            table.foreign(["user_id"]).references("sb_users", ["id"]);
+        })
+        .await;
+    assert!(constrain.is_err(), "the orphan fails the new foreign key");
+    assert_eq!(posts().filter(col("user_id").eq(404)).count().await?, 1);
     db.schema().rename("sb_posts", "sb_articles").await?;
     assert!(db.schema().has_table("sb_articles").await?);
     assert!(!db.schema().has_table("sb_posts").await?);

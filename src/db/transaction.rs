@@ -918,6 +918,60 @@ impl<DB: Backend> Drop for Physical<DB> {
     }
 }
 
+/// SQLite's foreign key enforcement, turned off on a connection before a transaction begins on it,
+/// because SQLite ignores the setting inside a transaction. Dropping it before [`Self::restore`]
+/// discards the connection, so the pool never hands out a connection without enforcement.
+#[cfg(feature = "database-sqlite")]
+pub(super) struct ForeignKeysOff {
+    pinned: Option<Pinned<sqlx::Sqlite>>,
+}
+
+#[cfg(feature = "database-sqlite")]
+impl ForeignKeysOff {
+    /// Turn enforcement off on the connection, outside any transaction. Returns `None` when it was off.
+    pub(super) async fn turn_off(pinned: &Pinned<sqlx::Sqlite>) -> Result<Option<Self>> {
+        let mut locked = pinned.lock_any().await?;
+        let enforced: bool = sqlx::query_scalar("pragma foreign_keys")
+            .fetch_one(&mut **locked.physical)
+            .await?;
+        if !enforced {
+            return Ok(None);
+        }
+        let off = Self {
+            pinned: Some(pinned.clone()),
+        };
+        sqlx::raw_sql("pragma foreign_keys = off")
+            .execute(&mut **locked.physical)
+            .await?;
+        Ok(Some(off))
+    }
+
+    /// Turn enforcement back on once the transaction has ended. A transaction still open, such as
+    /// after a failed rollback, leaves the connection to be discarded instead.
+    pub(super) async fn restore(mut self) -> Result<()> {
+        let Some(pinned) = &self.pinned else {
+            return Ok(());
+        };
+        let mut locked = pinned.lock_any().await?;
+        if locked.physical.depth == 0 && locked.state().is_usable() {
+            sqlx::raw_sql("pragma foreign_keys = on")
+                .execute(&mut **locked.physical)
+                .await?;
+            self.pinned = None;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "database-sqlite")]
+impl Drop for ForeignKeysOff {
+    fn drop(&mut self) {
+        if let Some(pinned) = &self.pinned {
+            pinned.shared.abandoned.store(true, Ordering::Release);
+        }
+    }
+}
+
 /// Erase a future that locks or drives the physical connection, so its connection internals stay out...
 /// of every caller's future type, where rustc's layout and `Send` checks would walk them...
 fn erased<'a, T>(future: impl Future<Output = T> + Send + 'a) -> BoxFuture<'a, T> {

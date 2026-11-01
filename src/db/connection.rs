@@ -393,3 +393,25 @@ impl<DB: Backend> fmt::Debug for Connection<DB> {
             .finish()
     }
 }
+
+#[cfg(feature = "database-sqlite")]
+impl Connection<sqlx::Sqlite> {
+    /// Begin a transaction on its own writer connection with SQLite's foreign key enforcement off, as
+    /// SQLite's procedure for rebuilding a table needs. Returns the enforcement to restore once the
+    /// transaction ends, or `None` when it was off. Inside a pending transaction of this connection,
+    /// enforcement can't change, so this begins a savepoint and returns `None`.
+    pub(super) async fn begin_without_foreign_keys(
+        &self,
+    ) -> Result<(
+        Transaction<'static, sqlx::Sqlite>,
+        Option<super::transaction::ForeignKeysOff>,
+    )> {
+        if self.joined(None)?.is_some() {
+            return Ok((self.begin().await?, None));
+        }
+        self.entry.before_transaction(0)?;
+        let pinned = super::transaction::share(self.acquire().await?);
+        let off = super::transaction::ForeignKeysOff::turn_off(&pinned).await?;
+        Ok((Transaction::new(self.clone(), pinned, None).await?, off))
+    }
+}

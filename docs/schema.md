@@ -438,11 +438,9 @@ Laravel Omega follows SQLite's procedure in the change's transaction:
 2. It creates the new table under a temporary name and copies the rows into it. An `autoincrement` key keeps counting from the old table's last key, so the keys of deleted rows aren't used again.
 3. It drops the old table, renames the new one, and recreates the indexes and triggers. Views that select from the table keep working.
 
-SQLx turns on SQLite's foreign key enforcement by default. Dropping the old table deletes its rows, which would run the `on delete` actions of rows in other tables that reference it. SQLite can't turn enforcement off inside a transaction, so Laravel Omega refuses to rebuild a table while other rows reference it, and the error names the referencing table. Run such a change on a connection that turns enforcement off:
+SQLx turns on SQLite's foreign key enforcement by default. Dropping the old table deletes its rows, which would run the `on delete` actions of rows in other tables that reference it. SQLite ignores the enforcement setting inside a transaction, so Laravel Omega turns enforcement off before the change's transaction begins and back on after it ends. Before the transaction commits, it runs `pragma foreign_key_check`, so a change that leaves a row referencing a missing row fails and rolls back. Migrations that take a transaction work the same way.
 
-```rust
-let config = ConnectionConfig::new("sqlite://storage/app/database.sqlite").initialize("PRAGMA foreign_keys = OFF");
-```
+A change inside a transaction you opened can't turn enforcement off. There, a rebuild fails while rows in other tables reference the table, and the error names the referencing table. Make such a change outside the transaction.
 
 <a name="seeing-the-sql"></a>
 ## Seeing the SQL

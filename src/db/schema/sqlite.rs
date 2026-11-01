@@ -221,8 +221,9 @@ fn quote_text(text: &str) -> String {
 }
 
 /// Dropping the old table deletes its rows first, which would run the `on delete` actions of
-/// rows in other tables that reference it, or fail on them. SQLite ignores turning foreign keys
-/// off inside a transaction, so refuse instead.
+/// rows in other tables that reference it, or fail on them. A change turns enforcement off before
+/// its transaction begins, but SQLite ignores the setting inside a transaction the caller opened,
+/// so refuse there instead.
 async fn refuse_cascades(
     tx: &mut (dyn Statements + Send + '_),
     location: &'static Location<'static>,
@@ -259,9 +260,10 @@ async fn refuse_cascades(
             return Err(crate::abort_with(
                 500,
                 format!(
-                    "SQLite can't rebuild table `{table}` while rows in `{other}` reference it: dropping the old \
-                     table would run their foreign keys' `on delete` actions. Run the change on a connection \
-                     with `PRAGMA foreign_keys = OFF`"
+                    "SQLite can't rebuild table `{table}` inside a transaction while rows in `{other}` reference \
+                     it: dropping the old table would run their foreign keys' `on delete` actions, and SQLite \
+                     can't turn foreign keys off until the transaction ends. Make the change outside the \
+                     transaction"
                 ),
             ));
         }

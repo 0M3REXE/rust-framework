@@ -214,12 +214,11 @@ impl<'m> Migrator<'m> {
         let run = async {
             match migration.step {
                 Step::Transaction(step) => {
-                    self.connection
-                        .transaction(async |tx| {
-                            step(tx).await?;
-                            record(tx, name, batch).await
-                        })
-                        .await
+                    super::schema::transaction(&self.connection, async |tx| {
+                        step(tx).await?;
+                        record(tx, name, batch).await
+                    })
+                    .await
                 }
                 Step::Connection(step) => {
                     step(&self.connection).await?;

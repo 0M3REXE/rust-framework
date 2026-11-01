@@ -31,6 +31,8 @@ use futures_util::future::BoxFuture;
 use self::compile::Step;
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
+#[cfg(feature = "database-sqlite")]
+use crate::db::transaction::ManagedTransaction;
 use crate::db::{AnyConnection, AnyQuery, AnyTransaction, Driver};
 
 pub use self::blueprint::{
@@ -268,9 +270,9 @@ impl<'a> IntoFuture for Change<'a> {
             let steps = compile::plan(on.driver(), &operation).map_err(|error| error.at(location))?;
             match on {
                 On::Connection(connection) if connection.driver() == Driver::Sqlite => {
-                    let mut tx = connection.begin().await.map_err(|error| error.at(location))?;
-                    sqlite_steps(&mut tx, location, steps).await?;
-                    tx.commit().await.map_err(|error| error.at(location))
+                    transaction(connection, async |tx| sqlite_steps(tx, location, steps).await)
+                        .await
+                        .map_err(|error| error.at(location))
                 }
                 On::Transaction(tx) if tx.driver() == Driver::Sqlite => sqlite_steps(tx, location, steps).await,
                 mut on => {
@@ -285,6 +287,54 @@ impl<'a> IntoFuture for Change<'a> {
             }
         })
     }
+}
+
+/// Run `callback` in a transaction for schema changes. On SQLite, the transaction runs with foreign
+/// key enforcement off, because SQLite rebuilds a table by dropping the old one, which would run the
+/// `on delete` actions of the rows that reference it. SQLite ignores the setting inside a
+/// transaction, so it changes before the transaction begins and changes back after it ends, and
+/// every foreign key is checked before the transaction commits.
+pub(super) async fn transaction<T>(
+    connection: &AnyConnection,
+    callback: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
+) -> Result<T> {
+    #[cfg(feature = "database-sqlite")]
+    if let AnyConnection::Sqlite(connection) = connection {
+        let (tx, off) = connection.begin_without_foreign_keys().await?;
+        let mut tx = AnyTransaction::from(tx);
+        let result = match tx.scope(callback).await {
+            Ok(value) if off.is_some() => check_foreign_keys(&mut tx).await.map(|()| value),
+            result => result,
+        };
+        let result = match result {
+            Ok(value) => tx.commit().await.map(|()| value),
+            Err(error) => tx.rollback_after_error(&error).await.and(Err(error)),
+        };
+        let restored = match off {
+            Some(off) => off.restore().await,
+            None => Ok(()),
+        };
+        let value = result?;
+        restored?;
+        return Ok(value);
+    }
+    connection.transaction(callback).await
+}
+
+/// Fail when a row references a row that doesn't exist, which SQLite doesn't check while
+/// enforcement is off.
+#[cfg(feature = "database-sqlite")]
+async fn check_foreign_keys(tx: &mut AnyTransaction<'_>) -> Result<()> {
+    let violations = tx.query("pragma foreign_key_check").select().await?;
+    let Some(violation) = violations.first() else {
+        return Ok(());
+    };
+    let table: String = violation.try_get("table")?;
+    let parent: String = violation.try_get("parent")?;
+    Err(crate::abort_with(
+        500,
+        format!("the change leaves rows in `{table}` that reference missing rows in `{parent}`"),
+    ))
 }
 
 /// Run a SQLite change's steps in one transaction, so a failure leaves the tables as they were.
