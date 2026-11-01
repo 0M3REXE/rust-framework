@@ -568,6 +568,23 @@ impl Raw {
         Expr::from(self).alias(alias)
     }
 
+    /// Order by this SQL, ascending.
+    pub fn asc(self) -> Order {
+        Expr::from(self).asc()
+    }
+
+    /// Order by this SQL, descending. Write the direction here, not in the SQL, because the
+    /// builder adds a direction after it.
+    ///
+    /// ```
+    /// use laravel::db;
+    ///
+    /// let query = db::table("orders").order_by(db::raw!("total - discount").desc());
+    /// ```
+    pub fn desc(self) -> Order {
+        Expr::from(self).desc()
+    }
+
     #[doc(hidden)]
     pub const fn __template() -> Self {
         Self {

@@ -342,8 +342,10 @@ let ranked = db::table("players")
     .add_select([db::raw!("rank() over (order by score desc)").alias("position")])
     .filter(db::raw!("score * {multiplier} > {minimum}"))
     .filter(db::raw!("season in ({...seasons})"))
-    .order_by(db::raw!("random()"));
+    .order_by(db::raw!("score * {multiplier}").desc());
 ```
+
+A raw ordering sorts ascending. Call `desc()` on it to sort descending, and leave the direction out of the SQL.
 
 The template rules match `db::query!`. Captures sit outside SQL quotes and comments, `{{` and `}}` are literal braces, and an empty `{...list}` makes the query fail when it runs. When the builder combines a fragment with other conditions or arithmetic, it wraps the fragment in parentheses, so `col("total") * db::raw!("1 - {rate}")` multiplies by the whole fragment.
 

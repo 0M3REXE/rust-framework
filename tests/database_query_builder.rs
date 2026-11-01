@@ -79,6 +79,14 @@ fn filters_order_and_limit_compile_for_sqlite() {
         r#"select * from `users` where `active` = ? and `votes` > ? order by `created_at` desc, `name` asc limit 10"#,
         &[value(true), value(100)],
     );
+    assert_sql(
+        &sqlite()
+            .table("orders")
+            .order_by(db::raw!("total - discount").desc())
+            .order_by(db::raw!("id").asc()),
+        r#"select * from `orders` order by total - discount desc, id asc"#,
+        &[],
+    );
 }
 
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
