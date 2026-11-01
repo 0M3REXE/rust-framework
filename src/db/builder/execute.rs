@@ -123,7 +123,8 @@ impl Builder {
         }
     }
 
-    /// The first row's value of one column, or `None` when no row matches or the value is NULL.
+    /// The first row's value of one column, or `None` when no row matches or the value is NULL. When
+    /// the query's select returns the column, such as an alias, the query keeps its select.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -137,19 +138,32 @@ impl Builder {
     /// Fails when the connection can't be resolved, or on query or decoding errors.
     #[track_caller]
     pub fn value<T: Decode + Send + 'static>(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Option<T>>> {
+        let column = Selection::from(column.into_column());
         let mut query = self.limited(1);
-        query.columns = vec![Selection::from(column.into_column())];
+        if let Some(name) = self.selected_name(&column) {
+            let location = Location::caller();
+            let query = self.prepare(Statement::Select(&query));
+            return Box::pin(async move {
+                let Some(row) = query.select_one().await? else {
+                    return Ok(None);
+                };
+                row.try_get::<Option<T>>(name).map_err(|error| error.at(location))
+            });
+        }
+        query.columns = vec![column];
         let query = self.prepare_one_column("value", &query);
         Box::pin(async move { Ok(query.scalar::<Option<T>>().await?.flatten()) })
     }
 
-    /// One column of every row. Use `Option<T>` when the column can be NULL.
+    /// One column of every row. Use `Option<T>` when the column can be NULL. When the query's select
+    /// returns the column, such as an alias, the query keeps its select.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::db::{self, col};
     ///
     /// let titles: Vec<String> = db::table("posts").filter(col("featured").eq(true)).pluck("title").await?;
+    /// let loud: Vec<String> = db::table("posts").select([db::raw!("upper(title)").alias("loud")]).pluck("loud").await?;
     /// # Ok(()) }
     /// ```
     ///
@@ -157,8 +171,19 @@ impl Builder {
     /// Fails when the connection can't be resolved, or on query or decoding errors.
     #[track_caller]
     pub fn pluck<T: Decode + Send + 'static>(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Vec<T>>> {
+        let column = Selection::from(column.into_column());
+        if let Some(name) = self.selected_name(&column) {
+            let location = Location::caller();
+            let query = self.prepare(Statement::Select(&self.query));
+            return Box::pin(async move {
+                let rows = query.select().await?;
+                rows.iter()
+                    .map(|row| row.try_get::<T>(name.as_str()).map_err(|error| error.at(location)))
+                    .collect()
+            });
+        }
         let mut query = self.query.clone();
-        query.columns = vec![Selection::from(column.into_column())];
+        query.columns = vec![column];
         let query = self.prepare_one_column("pluck", &query);
         Box::pin(async move { query.select_as::<T>().await })
     }
@@ -204,9 +229,9 @@ impl Builder {
         self.aggregate_value(Aggregate::Max, column.into_column())
     }
 
-    /// The sum of a column, or `None` when no row matches. The database's result type applies:
-    /// PostgreSQL and MySQL sum integers as decimals, which decode into
-    /// [`Decimal`](crate::numeric::Decimal), and SQLite sums them as integers.
+    /// The sum of a column, or `None` when no row matches. A sum of integers decodes into `i64` or
+    /// [`Decimal`](crate::numeric::Decimal) on every driver, though PostgreSQL and MySQL return it
+    /// as a decimal.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -224,7 +249,9 @@ impl Builder {
     }
 
     /// The average of a column, or `None` when no row matches. PostgreSQL and MySQL average
-    /// integers as decimals, and SQLite as floats.
+    /// integers as decimals, which decode into [`Decimal`](crate::numeric::Decimal), and SQLite as
+    /// floats, which decode into `f64`. Neither converts into the other, because that would change
+    /// the value.
     ///
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or decoding errors.
@@ -250,13 +277,24 @@ impl Builder {
         Box::pin(async move { Ok(query.scalar::<Option<T>>().await?.flatten()) })
     }
 
+    /// The name to read `column` under when the query's own select returns it. Then `pluck` and
+    /// `value` keep that select, so they can read an alias it defines.
+    fn selected_name(&self, column: &Selection) -> Option<String> {
+        let name = column.output_name()?;
+        self.query
+            .columns
+            .iter()
+            .any(|selection| selection.output_name() == Some(name))
+            .then(|| name.to_owned())
+    }
+
     /// Prepare a select of one column. A union's other queries keep their own columns, so it can't
-    /// have one.
+    /// replace them.
     #[track_caller]
     fn prepare_one_column(&self, method: &str, query: &Select) -> AnyQuery<'static> {
         if !query.unions.is_empty() {
             return self.failed(format!(
-                "`{method}` can't select one column of a `union`; select it in each query and use `get`"
+                "`{method}` can't select one column of a `union`; select it in each query"
             ));
         }
         self.prepare(Statement::Select(query))
@@ -285,47 +323,46 @@ impl Builder {
         self.prepare(Statement::Select(&self.query)).cursor_as::<T>()
     }
 
-    /// Fetch `size` rows at a time with a limit and an offset, and await `callback` with each page.
-    /// The query needs an `order_by`, so pages don't overlap. When `callback` changes the rows
-    /// the query matches, use [`Self::chunk_by_id`] instead.
+    /// Stream pages of `size` rows, fetched with a limit and an offset. The query needs an
+    /// `order_by`, so pages don't overlap. Each page is fetched when the stream is polled for it, so
+    /// the loop body runs between queries. When the body changes the rows the query matches, use
+    /// [`Self::chunk_by_id`] instead.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::db;
+    /// use laravel::stream::TryStreamExt;
     ///
-    /// db::table("users").order_by("id").chunk(100, async |emails: Vec<String>| {
-    ///     println!("{} users", emails.len());
-    ///     Ok(())
-    /// }).await?;
+    /// let mut total = 0;
+    /// let mut pages = db::table("users").select(["email"]).order_by("id").chunk::<String>(100);
+    /// while let Some(emails) = pages.try_next().await? {
+    ///     total += emails.len();
+    /// }
     /// # Ok(()) }
     /// ```
     ///
     /// # Errors
-    /// Fails without querying when the query has no `order_by` or `size` is 0. Returns the first
-    /// query, mapping, or callback error.
+    /// The stream's first item is an error, without a query, when the query has no `order_by` or
+    /// `size` is 0. The stream ends after the first query or mapping error.
     #[track_caller]
-    pub fn chunk<T, F>(&self, size: u64, mut callback: F) -> impl Future<Output = Result<()>> + use<T, F>
-    where
-        T: FromRow,
-        F: AsyncFnMut(Vec<T>) -> Result<()>,
-    {
+    pub fn chunk<T: FromRow + Send + 'static>(&self, size: u64) -> BoxStream<'static, Result<Vec<T>>> {
         let execution = self.execution();
         let query = self.query.clone();
         let location = Location::caller();
-        async move {
+        Box::pin(async_stream::try_stream! {
             let execution = execution?;
             if query.order_by.is_empty() {
-                return Err(crate::abort_with(500, "`chunk` needs an `order_by`, so pages don't overlap").at(location));
+                Err(crate::abort_with(500, "`chunk` needs an `order_by`, so pages don't overlap").at(location))?;
             }
             if size == 0 {
-                return Err(crate::abort_with(500, "`chunk` needs a size of at least 1").at(location));
+                Err(crate::abort_with(500, "`chunk` needs a size of at least 1").at(location))?;
             }
             let mut offset = query.offset.unwrap_or(0);
             let mut remaining = query.limit;
             loop {
                 let page_size = remaining.map_or(size, |remaining| remaining.min(size));
                 if page_size == 0 {
-                    return Ok(());
+                    break;
                 }
                 let mut page = query.clone();
                 page.limit = Some(page_size);
@@ -333,51 +370,46 @@ impl Builder {
                 let rows = execution.query(Statement::Select(&page)).select_as::<T>().await?;
                 let complete = rows.len() as u64 == page_size;
                 if !rows.is_empty() {
-                    callback(rows).await?;
+                    yield rows;
                 }
                 if !complete {
-                    return Ok(());
+                    break;
                 }
                 offset += page_size;
                 remaining = remaining.map(|remaining| remaining - page_size);
             }
-        }
+        })
     }
 
-    /// Fetch `size` rows at a time ordered by the integer column `column`, starting each page after
-    /// the last key of the previous one, and await `callback` with each page. Pages stay correct
-    /// when `callback` updates or deletes rows. The selected columns must include `column`, and this
-    /// replaces the query's ordering.
+    /// Stream pages of `size` rows ordered by the integer column `column`, each starting after the
+    /// last key of the previous page. Pages stay correct when the loop body updates or deletes
+    /// rows. The selected columns must include `column`, and this replaces the query's ordering.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::db::{self, col, values};
+    /// use laravel::stream::TryStreamExt;
     ///
     /// #[derive(db::FromRow)]
     /// struct User { id: i64 }
     ///
-    /// db::table("users").filter(col("active").eq(false)).chunk_by_id(100, "id", async |users: Vec<User>| {
+    /// let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<User>(100, "id");
+    /// while let Some(users) = pages.try_next().await? {
     ///     let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
     ///     db::table("users").filter(col("id").is_in(&ids)).update(values! { archived: true }).await?;
-    ///     Ok(())
-    /// }).await?;
+    /// }
     /// # Ok(()) }
     /// ```
     ///
     /// # Errors
-    /// Fails without querying when `size` is 0. Returns the first query, key decoding, mapping, or
-    /// callback error.
+    /// The stream's first item is an error, without a query, when `size` is 0. The stream ends
+    /// after the first query, key decoding, or mapping error.
     #[track_caller]
-    pub fn chunk_by_id<T, F>(
+    pub fn chunk_by_id<T: FromRow + Send + 'static>(
         &self,
         size: u64,
         column: &str,
-        mut callback: F,
-    ) -> impl Future<Output = Result<()>> + use<T, F>
-    where
-        T: FromRow,
-        F: AsyncFnMut(Vec<T>) -> Result<()>,
-    {
+    ) -> BoxStream<'static, Result<Vec<T>>> {
         let execution = self.execution();
         let mut query = self.query.clone();
         query.order_by = vec![col(column).asc()];
@@ -386,16 +418,16 @@ impl Builder {
         let key = column.rsplit('.').next().unwrap_or(column).to_owned();
         let column = col(column);
         let location = Location::caller();
-        async move {
+        Box::pin(async_stream::try_stream! {
             let execution = execution?;
             if size == 0 {
-                return Err(crate::abort_with(500, "`chunk_by_id` needs a size of at least 1").at(location));
+                Err(crate::abort_with(500, "`chunk_by_id` needs a size of at least 1").at(location))?;
             }
             let mut after: Option<i64> = None;
             loop {
                 let page_size = remaining.map_or(size, |remaining| remaining.min(size));
                 if page_size == 0 {
-                    return Ok(());
+                    break;
                 }
                 let mut page = query.clone();
                 page.limit = Some(page_size);
@@ -407,15 +439,18 @@ impl Builder {
                 let rows: Vec<AnyRow> = execution.query(Statement::Select(&page)).select().await?;
                 let complete = rows.len() as u64 == page_size;
                 remaining = remaining.map(|remaining| remaining - rows.len() as u64);
-                let Some(last) = rows.last() else { return Ok(()) };
+                let Some(last) = rows.last() else { break };
                 after = Some(last.try_get::<i64>(key.as_str()).map_err(|error| error.at(location))?);
-                let rows = rows.iter().map(T::from_row).collect::<Result<Vec<_>>>()?;
-                callback(rows).await?;
+                let rows = rows
+                    .iter()
+                    .map(|row| T::from_row(row).map_err(|error| error.at(location)))
+                    .collect::<Result<Vec<_>>>()?;
+                yield rows;
                 if !complete {
-                    return Ok(());
+                    break;
                 }
             }
-        }
+        })
     }
 
     /// Insert one row, or several rows from an array or a `Vec`, and return the number of rows
@@ -711,7 +746,7 @@ impl Builder {
     ///
     /// let connection = DatabaseManager::new(&Database::default(), "/tmp").connect(ConnectionConfig::new("sqlite::memory:"))?;
     /// let sql = connection.table("users").filter(col("votes").gt(100)).to_sql()?;
-    /// assert_eq!(sql.sql(), r#"select * from "users" where "votes" > ?"#);
+    /// assert_eq!(sql.sql(), "select * from `users` where `votes` > ?");
     /// let votes: Value = 100.into();
     /// assert_eq!(sql.bindings(), [votes]);
     /// # Ok(()) }

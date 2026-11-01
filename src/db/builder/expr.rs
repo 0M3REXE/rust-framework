@@ -718,6 +718,23 @@ pub struct Selection {
     pub(crate) alias: Option<String>,
 }
 
+impl Selection {
+    /// The name the database returns this selection under, when it has one.
+    pub(crate) fn output_name(&self) -> Option<&str> {
+        match (&self.alias, &self.expr.0) {
+            (Some(alias), _) => Some(alias),
+            (
+                None,
+                ExprKind::Column(ColumnRef {
+                    name: ColumnName::Named { name, json },
+                    ..
+                }),
+            ) if json.is_empty() => Some(name),
+            _ => None,
+        }
+    }
+}
+
 impl From<&str> for Selection {
     fn from(name: &str) -> Self {
         match split_alias(name) {

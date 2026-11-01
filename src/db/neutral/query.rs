@@ -129,6 +129,17 @@ impl<'c> AnyQuery<'c> {
         dispatch!(self, AnyQuery, query => query.at(location).into(), error => AnyQuery::Failed(error))
     }
 
+    /// Map rows with [`FromRow`], reporting mapping errors at the query's call site instead of inside the mapping code.
+    fn row_mapper<T: FromRow>(&self) -> impl Fn(&AnyRow) -> Result<T> + Send + 'static {
+        let location = dispatch!(self, AnyQuery, query => Some(query.location()), _error => None);
+        move |row| {
+            T::from_row(row).map_err(|error| match location {
+                Some(location) => error.at(location),
+                None => error,
+            })
+        }
+    }
+
     /// Route reads for this query to the writer. Writes and transactions already use it.
     pub fn use_write_connection(self) -> Self {
         dispatch!(self, AnyQuery, query => query.use_write_connection().into(), error => AnyQuery::Failed(error))
@@ -169,7 +180,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns query errors or the first row-mapping error.
     pub async fn select_as<T: FromRow>(self) -> Result<Vec<T>> {
-        self.select().await?.iter().map(T::from_row).collect()
+        let map = self.row_mapper::<T>();
+        self.select().await?.iter().map(&map).collect()
     }
 
     /// Fetch and map the first row, returning `None` when no rows match.
@@ -178,7 +190,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns query or row-mapping errors.
     pub async fn select_one_as<T: FromRow>(self) -> Result<Option<T>> {
-        self.select_one().await?.as_ref().map(T::from_row).transpose()
+        let map = self.row_mapper::<T>();
+        self.select_one().await?.as_ref().map(&map).transpose()
     }
 
     /// Decode the first row's only column. Nullable decoding distinguishes SQL NULL from no row.
@@ -249,7 +262,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns execution or row-mapping errors. The backend must support `RETURNING`.
     pub async fn insert_returning_as<T: FromRow>(self) -> Result<Option<T>> {
-        self.insert_returning().await?.as_ref().map(T::from_row).transpose()
+        let map = self.row_mapper::<T>();
+        self.insert_returning().await?.as_ref().map(&map).transpose()
     }
 
     /// Execute an insert and map every returned row. See [`Self::insert_returning_as`].
@@ -257,7 +271,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns execution errors or the first mapping error, after the write executes.
     pub async fn insert_returning_all_as<T: FromRow>(self) -> Result<Vec<T>> {
-        self.insert_returning_all().await?.iter().map(T::from_row).collect()
+        let map = self.row_mapper::<T>();
+        self.insert_returning_all().await?.iter().map(&map).collect()
     }
 
     /// Execute an update on the writer and return its first row, or `None`.
@@ -284,7 +299,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns execution or mapping errors. A mapping failure does not undo the write.
     pub async fn update_returning_as<T: FromRow>(self) -> Result<Option<T>> {
-        self.update_returning().await?.as_ref().map(T::from_row).transpose()
+        let map = self.row_mapper::<T>();
+        self.update_returning().await?.as_ref().map(&map).transpose()
     }
 
     /// Execute an update and map every returned row. See [`Self::update_returning_as`].
@@ -292,7 +308,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns execution errors or the first mapping error, after the write executes.
     pub async fn update_returning_all_as<T: FromRow>(self) -> Result<Vec<T>> {
-        self.update_returning_all().await?.iter().map(T::from_row).collect()
+        let map = self.row_mapper::<T>();
+        self.update_returning_all().await?.iter().map(&map).collect()
     }
 
     /// Execute a delete and return its first row, with [`Self::update_returning`] bookkeeping.
@@ -317,7 +334,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns execution or mapping errors. A mapping failure does not undo the write.
     pub async fn delete_returning_as<T: FromRow>(self) -> Result<Option<T>> {
-        self.delete_returning().await?.as_ref().map(T::from_row).transpose()
+        let map = self.row_mapper::<T>();
+        self.delete_returning().await?.as_ref().map(&map).transpose()
     }
 
     /// Execute a delete and map every returned row. See [`Self::delete_returning_as`].
@@ -325,7 +343,8 @@ impl<'c> AnyQuery<'c> {
     /// # Errors
     /// Returns execution errors or the first mapping error, after the write executes.
     pub async fn delete_returning_all_as<T: FromRow>(self) -> Result<Vec<T>> {
-        self.delete_returning_all().await?.iter().map(T::from_row).collect()
+        let map = self.row_mapper::<T>();
+        self.delete_returning_all().await?.iter().map(&map).collect()
     }
 
     /// Execute an insert on the writer and return its first generated integer ID.
@@ -404,10 +423,11 @@ impl<'c> AnyQuery<'c> {
     /// The stream ends after its first query or decoding error.
     /// See [`Self::select_as`] for a derived mapping example.
     pub fn cursor_as<T: FromRow + Send + 'c>(self) -> BoxStream<'c, Result<T>> {
+        let map = self.row_mapper::<T>();
         let mut cursor = self.cursor();
         Box::pin(async_stream::try_stream! {
             while let Some(row) = cursor.try_next().await? {
-                yield T::from_row(&row)?;
+                yield map(&row)?;
             }
         })
     }

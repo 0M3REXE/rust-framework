@@ -178,6 +178,18 @@ impl Builder {
         self
     }
 
+    /// Select this query's single value under a name, as a column of an outer query.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let posts = db::table("posts").select([col("*").count()]).filter(col("posts.user_id").eq(col("users.id")));
+    /// let users = db::table("users").select(("name", posts.alias("posts_count")));
+    /// ```
+    pub fn alias(self, alias: impl Into<String>) -> Selection {
+        self.into_expr().alias(alias)
+    }
+
     /// Return only distinct rows.
     pub fn distinct(mut self) -> Self {
         self.query.distinct = true;

@@ -76,7 +76,7 @@ fn filters_order_and_limit_compile_for_sqlite() {
 
     assert_sql(
         &query,
-        r#"select * from "users" where "active" = ? and "votes" > ? order by "created_at" desc, "name" asc limit 10"#,
+        r#"select * from `users` where `active` = ? and `votes` > ? order by `created_at` desc, `name` asc limit 10"#,
         &[value(true), value(100)],
     );
 }
@@ -115,59 +115,59 @@ fn conditions_group_with_sql_precedence() {
 
     assert_sql(
         &users().filter(a() & b() | c()),
-        r#"select * from "users" where ("a" = ? and "b" = ?) or "c" = ?"#,
+        r#"select * from `users` where (`a` = ? and `b` = ?) or `c` = ?"#,
         &[value(1), value(2), value(3)],
     );
     assert_sql(
         &users().filter(a() & (b() | c())),
-        r#"select * from "users" where "a" = ? and ("b" = ? or "c" = ?)"#,
+        r#"select * from `users` where `a` = ? and (`b` = ? or `c` = ?)"#,
         &[value(1), value(2), value(3)],
     );
     assert_sql(
         &users().filter(a() | b()).filter(c()),
-        r#"select * from "users" where ("a" = ? or "b" = ?) and "c" = ?"#,
+        r#"select * from `users` where (`a` = ? or `b` = ?) and `c` = ?"#,
         &[value(1), value(2), value(3)],
     );
     assert_sql(
         &users().filter(!(a() | b())),
-        r#"select * from "users" where not ("a" = ? or "b" = ?)"#,
+        r#"select * from `users` where not (`a` = ? or `b` = ?)"#,
         &[value(1), value(2)],
     );
     assert_sql(
         &users().filter(!!a()),
-        r#"select * from "users" where "a" = ?"#,
+        r#"select * from `users` where `a` = ?"#,
         &[value(1)],
     );
     assert_sql(
         &users().filter(a() | (b() & !c())),
-        r#"select * from "users" where "a" = ? or ("b" = ? and not ("c" = ?))"#,
+        r#"select * from `users` where `a` = ? or (`b` = ? and not (`c` = ?))"#,
         &[value(1), value(2), value(3)],
     );
     assert_sql(
         &users().filter(db::raw!("a = 1 or b = 2")).filter(c()),
-        r#"select * from "users" where (a = 1 or b = 2) and "c" = ?"#,
+        r#"select * from `users` where (a = 1 or b = 2) and `c` = ?"#,
         &[value(3)],
     );
     assert_sql(
         &users().filter(db::any(Vec::<db::Condition>::new())),
-        r#"select * from "users" where 0 = 1"#,
+        r#"select * from `users` where 0 = 1"#,
         &[],
     );
     assert_sql(
         &users().filter(db::all([a(), b()]) | db::any([c()])),
-        r#"select * from "users" where ("a" = ? and "b" = ?) or "c" = ?"#,
+        r#"select * from `users` where (`a` = ? and `b` = ?) or `c` = ?"#,
         &[value(1), value(2), value(3)],
     );
     assert_sql(
         &users().filter(db::any([Some(a()), None, Some(c())])),
-        r#"select * from "users" where "a" = ? or "c" = ?"#,
+        r#"select * from `users` where `a` = ? or `c` = ?"#,
         &[value(1), value(3)],
     );
     assert_sql(
         &users()
             .filter(None::<db::Condition>)
             .filter(db::all([None::<db::Condition>])),
-        r#"select * from "users" where 1 = 1"#,
+        r#"select * from `users` where 1 = 1"#,
         &[],
     );
 }
@@ -178,23 +178,23 @@ fn null_values_compare_with_is_null() {
 
     assert_sql(
         &users().filter(col("deleted_at").eq(None::<i64>)),
-        r#"select * from "users" where "deleted_at" is null"#,
+        r#"select * from `users` where `deleted_at` is null"#,
         &[],
     );
     assert_sql(
         &users().filter(col("deleted_at").ne(None::<String>)),
-        r#"select * from "users" where "deleted_at" is not null"#,
+        r#"select * from `users` where `deleted_at` is not null"#,
         &[],
     );
     assert_sql(
         &users().filter(!col("deleted_at").eq(None::<i64>) & !col("verified_at").is_null()),
-        r#"select * from "users" where "deleted_at" is not null and "verified_at" is not null"#,
+        r#"select * from `users` where `deleted_at` is not null and `verified_at` is not null"#,
         &[],
     );
     let team: Option<i64> = Some(4);
     assert_sql(
         &users().filter(col("team_id").eq(team)),
-        r#"select * from "users" where "team_id" = ?"#,
+        r#"select * from `users` where `team_id` = ?"#,
         &[value(4_i64)],
     );
 }
@@ -207,22 +207,22 @@ fn in_lists_handle_empty_negated_and_borrowed_lists() {
 
     assert_sql(
         &users().filter(col("id").is_in(&ids)),
-        r#"select * from "users" where "id" in (?, ?)"#,
+        r#"select * from `users` where `id` in (?, ?)"#,
         &[value(3_i64), value(7_i64)],
     );
     assert_sql(
         &users().filter(!col("id").is_in(["a", "b"])),
-        r#"select * from "users" where "id" not in (?, ?)"#,
+        r#"select * from `users` where `id` not in (?, ?)"#,
         &[text("a"), text("b")],
     );
     assert_sql(
         &users().filter(col("id").is_in(none)),
-        r#"select * from "users" where 0 = 1"#,
+        r#"select * from `users` where 0 = 1"#,
         &[],
     );
     assert_sql(
         &users().filter(!col("id").is_in(none) & col("active").eq(true)),
-        r#"select * from "users" where 1 = 1 and "active" = ?"#,
+        r#"select * from `users` where 1 = 1 and `active` = ?"#,
         &[value(true)],
     );
     assert_eq!(ids, [3, 7]);
@@ -234,28 +234,28 @@ fn between_like_dates_and_arithmetic_compile_for_sqlite() {
 
     assert_sql(
         &users().filter(col("votes").between(1, col("max_votes")) & !col("age").between(18, 65)),
-        r#"select * from "users" where "votes" between ? and "max_votes" and "age" not between ? and ?"#,
+        r#"select * from `users` where `votes` between ? and `max_votes` and `age` not between ? and ?"#,
         &[value(1), value(18), value(65)],
     );
     assert_sql(
         &users().filter(col("name").like("%tay%") & !col("email").like("%@spam%")),
-        r#"select * from "users" where "name" like ? and "email" not like ?"#,
+        r#"select * from `users` where `name` like ? and `email` not like ?"#,
         &[text("%tay%"), text("%@spam%")],
     );
     assert_sql(
         &users().filter(col("created_at").date().eq("2024-02-29") & col("created_at").day().eq(5)),
-        r#"select * from "users" where strftime('%Y-%m-%d', "created_at") = ? and cast(strftime('%d', "created_at") as integer) = ?"#,
+        r#"select * from `users` where strftime('%Y-%m-%d', `created_at`) = ? and cast(strftime('%d', `created_at`) as integer) = ?"#,
         &[text("2024-02-29"), value(5)],
     );
     assert_sql(
         &users().filter(((col("price") + 1) * col("quantity") - (col("tax") - 2)).gt(0)),
-        r#"select * from "users" where ("price" + ?) * "quantity" - ("tax" - ?) > ?"#,
+        r#"select * from `users` where (`price` + ?) * `quantity` - (`tax` - ?) > ?"#,
         &[value(1), value(2), value(0)],
     );
     let rate = 0.2;
     assert_sql(
         &users().select([(col("total") * db::raw!("1 - {rate}")).alias("net")]),
-        r#"select "total" * (1 - ?) as "net" from "users""#,
+        r#"select `total` * (1 - ?) as `net` from `users`"#,
         &[value(0.2)],
     );
 }
@@ -368,12 +368,12 @@ fn raw_fragments_number_postgres_placeholders_in_order() {
 fn offsets_without_limits_and_pages_compile_for_sqlite() {
     assert_sql(
         &sqlite().table("users").offset(5),
-        r#"select * from "users" limit -1 offset 5"#,
+        r#"select * from `users` limit -1 offset 5"#,
         &[],
     );
     assert_sql(
         &sqlite().table("users").for_page(3, 15),
-        r#"select * from "users" limit 15 offset 30"#,
+        r#"select * from `users` limit 15 offset 30"#,
         &[],
     );
 }
@@ -420,7 +420,7 @@ fn locks_follow_each_dialect_and_sqlite_omits_them() {
     );
     assert_sql(
         &accounts(sqlite()).lock_for_update(),
-        r#"select * from "accounts" where "id" = ?"#,
+        r#"select * from `accounts` where `id` = ?"#,
         &[value(1_i64)],
     );
     assert_error(
@@ -439,7 +439,7 @@ fn sqlite_unions_select_from_each_member() {
             .select(["name"])
             .filter(col("id").eq(1_i64))
             .union(names(2)),
-        r#"select * from (select "name" from "users" where "id" = ?) union select * from (select "name" from "users" where "id" = ?)"#,
+        r#"select * from (select `name` from `users` where `id` = ?) union select * from (select `name` from `users` where `id` = ?)"#,
         &[value(1_i64), value(2_i64)],
     );
     assert_sql(
@@ -449,7 +449,7 @@ fn sqlite_unions_select_from_each_member() {
             .union_all(names(2))
             .order_by("name")
             .limit(5),
-        r#"select * from (select "name" from "users") union all select * from (select "name" from "users" where "id" = ?) order by "name" asc limit 5"#,
+        r#"select * from (select `name` from `users`) union all select * from (select `name` from `users` where `id` = ?) order by `name` asc limit 5"#,
         &[value(2_i64)],
     );
 }
@@ -486,7 +486,7 @@ fn json_paths_read_with_sqlite_json_extract() {
             .table("users")
             .select([col("options->languages[0]").alias("language")])
             .filter(col("options->theme").eq("dark") & col("users.options->enabled").eq(true)),
-        r#"select json_extract("options", '$."languages"[0]') as "language" from "users" where json_extract("options", '$."theme"') = ? and json_extract("users"."options", '$."enabled"') = ?"#,
+        r#"select json_extract(`options`, '$."languages"[0]') as `language` from `users` where json_extract(`options`, '$."theme"') = ? and json_extract(`users`.`options`, '$."enabled"') = ?"#,
         &[text("dark"), value(true)],
     );
 }
@@ -541,8 +541,8 @@ fn identifiers_escape_quote_characters() {
         &[],
     );
     assert_sql(
-        &sqlite().table("users").order_by(r#"name" desc; drop table users; --"#),
-        r#"select * from "users" order by "name"" desc; drop table users; --" asc"#,
+        &sqlite().table("users").order_by(r#"name` desc; drop table users; --"#),
+        r#"select * from `users` order by `name`` desc; drop table users; --` asc"#,
         &[],
     );
 }
@@ -576,11 +576,11 @@ async fn reads_compile_aggregates_and_exists() {
     assert_eq!(
         statements,
         [
-            r#"select count(*) as "aggregate" from "users" where "active" = ?"#,
-            r#"select count(*) as "aggregate" from (select "team_id" from "users" where "active" = ? group by "team_id") as "aggregate_table""#,
-            r#"select sum("votes") as "aggregate" from "users" where "active" = ?"#,
-            r#"select exists(select * from "users" where "active" = ?) as "exists""#,
-            r#"select "email" from "users" where "active" = ? order by "name" asc limit 1"#,
+            r#"select count(*) as `aggregate` from `users` where `active` = ?"#,
+            r#"select count(*) as `aggregate` from (select `team_id` from `users` where `active` = ? group by `team_id`) as `aggregate_table`"#,
+            r#"select sum(`votes`) as `aggregate` from `users` where `active` = ?"#,
+            r#"select exists(select * from `users` where `active` = ?) as `exists`"#,
+            r#"select `email` from `users` where `active` = ? order by `name` asc limit 1"#,
         ]
     );
 }
@@ -631,10 +631,10 @@ async fn inserts_and_upserts_follow_each_dialect() {
     assert_eq!(
         written_sql(&sqlite(), write).await,
         [
-            r#"insert into "users" ("email", "name") values (?, ?), (?, ?)"#,
-            r#"insert or ignore into "users" ("email") values (?)"#,
-            r#"insert into "users" ("name") values (?) returning "id""#,
-            r#"insert into "users" ("email", "name") values (?, ?), (?, ?) on conflict ("email") do update set "name" = "excluded"."name""#,
+            r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?)"#,
+            r#"insert or ignore into `users` (`email`) values (?)"#,
+            r#"insert into `users` (`name`) values (?) returning `id`"#,
+            r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?) on conflict (`email`) do update set `name` = `excluded`.`name`"#,
         ]
     );
 }
@@ -673,10 +673,10 @@ async fn updates_deletes_and_truncates_follow_each_dialect() {
     assert_eq!(
         written_sql(&sqlite(), write).await,
         [
-            r#"update "users" set "votes" = "votes" + ?, "options" = json_set("options", '$."theme"', json(?)) where "id" = ?"#,
-            r#"delete from "users" where "id" = ?"#,
-            r#"delete from "users" as "u" where "u"."id" = ?"#,
-            r#"delete from "users""#,
+            r#"update `users` set `votes` = `votes` + ?, `options` = json_set(`options`, '$."theme"', json(?)) where `id` = ?"#,
+            r#"delete from `users` where `id` = ?"#,
+            r#"delete from `users` as `u` where `u`.`id` = ?"#,
+            r#"delete from `users`"#,
         ]
     );
 }
@@ -685,8 +685,8 @@ async fn updates_deletes_and_truncates_follow_each_dialect() {
 async fn reads_that_need_one_query_shape_fail_before_running() {
     let union = sqlite().table("a").select(["x"]).union(db::table("b").select(["x"]));
     assert_eq!(
-        union.pluck::<i64>("x").await.unwrap_err().to_string(),
-        "`pluck` can't select one column of a `union`; select it in each query and use `get`"
+        union.pluck::<i64>("y").await.unwrap_err().to_string(),
+        "`pluck` can't select one column of a `union`; select it in each query"
     );
     assert_eq!(
         sqlite()
@@ -969,19 +969,29 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
     assert_eq!(users().min::<i64>("votes").await?, Some(0));
     assert_eq!(users().max::<i64>("votes").await?, Some(10));
     assert_eq!(users().filter(col("votes").gt(100)).max::<i64>("votes").await?, None);
+    assert_eq!(users().sum::<i64>("votes").await?, Some(20));
+    assert_eq!(users().sum::<Decimal>("votes").await?, Some(Decimal::from(20)));
     match db::default_connection()?.driver() {
-        Driver::Sqlite => {
-            assert_eq!(users().sum::<i64>("votes").await?, Some(20));
-            assert_eq!(users().avg::<f64>("votes").await?, Some(5.0));
-        }
-        Driver::Postgres | Driver::MySql => {
-            assert_eq!(users().sum::<Decimal>("votes").await?, Some(Decimal::from(20)));
-            assert_eq!(
-                users().avg::<Decimal>("votes").await?.map(|avg| avg.round(2)),
-                Some(Decimal::from(5))
-            );
-        }
+        Driver::Sqlite => assert_eq!(users().avg::<f64>("votes").await?, Some(5.0)),
+        Driver::Postgres | Driver::MySql => assert_eq!(
+            users().avg::<Decimal>("votes").await?.map(|avg| avg.round(2)),
+            Some(Decimal::from(5))
+        ),
     }
+
+    let loud = || users().select([db::raw!("upper(name)").alias("loud")]);
+    assert_eq!(
+        loud().order_by("name").pluck::<String>("loud").await?,
+        ["ABIGAIL", "JAMES", "MOHAMED", "TAYLOR"]
+    );
+    assert_eq!(
+        loud().filter(col("id").eq(taylor)).value::<String>("loud").await?,
+        Some("TAYLOR".into())
+    );
+    let misspelled = users().filter(col("nmae").eq("Taylor")).count().await;
+    assert!(misspelled.is_err(), "a misspelled column must fail, not match nothing");
+    let undecodable = users().value::<i64>("email").await.unwrap_err();
+    assert_eq!(undecodable.location().map(|location| location.file()), Some(file!()));
 
     let taylor_row = users().filter(col("id").eq(taylor));
     assert_eq!(taylor_row.increment("votes", 5).await?, 1);
@@ -1120,6 +1130,15 @@ async fn joins_and_unions() -> laravel::Result<()> {
         .pluck::<String>("qb_users.name")
         .await?;
     assert_eq!(without_posts, ["James", "Mohamed", "Nuno"]);
+    let posts_count = posts()
+        .select([col("*").count()])
+        .filter(col("qb_posts.user_id").eq(col("qb_users.id")));
+    let counts = db::table("qb_users")
+        .select(("name", posts_count.alias("posts_count")))
+        .order_by("id")
+        .pluck::<i64>("posts_count")
+        .await?;
+    assert_eq!(counts, [2, 1, 0, 0, 0]);
     let authors = db::table("qb_users")
         .filter(col("id").is_in(db::table("qb_posts").select(["user_id"])))
         .pluck::<String>("name")
@@ -1136,6 +1155,10 @@ async fn joins_and_unions() -> laravel::Result<()> {
         )
         .order_by("name");
     assert_eq!(names.get::<String>().await?, ["Abigail", "Queues", "Taylor Otwell"]);
+    assert_eq!(
+        names.pluck::<String>("name").await?,
+        ["Abigail", "Queues", "Taylor Otwell"]
+    );
     assert_eq!(names.count().await?, 3);
 
     Ok(())
@@ -1144,64 +1167,45 @@ async fn joins_and_unions() -> laravel::Result<()> {
 async fn chunks_and_cursors() -> laravel::Result<()> {
     let users = || db::table("qb_users").order_by("id");
 
-    let mut pages = Vec::new();
-    users()
-        .select(["name"])
-        .chunk(2, async |names: Vec<String>| {
-            pages.push(names);
-            Ok(())
-        })
-        .await?;
-    is_send(users().chunk(2, async |_: Vec<User>| Ok(()))).await?;
-    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1]);
+    let sizes = is_send(async {
+        let mut sizes = Vec::new();
+        let mut pages = users().select(["name"]).chunk::<String>(2);
+        while let Some(names) = pages.try_next().await? {
+            sizes.push(names.len());
+        }
+        Ok::<_, laravel::Error>(sizes)
+    })
+    .await?;
+    assert_eq!(sizes, [2, 2, 1]);
 
     let mut seen = Vec::new();
-    db::table("qb_users")
+    let mut pages = db::table("qb_users")
         .filter(col("active").eq(true))
-        .chunk_by_id(2, "id", async |page: Vec<User>| {
-            let ids: Vec<i64> = page.iter().map(|user| user.id).collect();
-            db::table("qb_users")
-                .filter(col("id").is_in(&ids))
-                .update(values! { active: false })
-                .await?;
-            seen.extend(ids);
-            Ok(())
-        })
-        .await?;
+        .chunk_by_id::<User>(2, "id");
+    while let Some(page) = pages.try_next().await? {
+        let ids: Vec<i64> = page.iter().map(|user| user.id).collect();
+        db::table("qb_users")
+            .filter(col("id").is_in(&ids))
+            .update(values! { active: false })
+            .await?;
+        seen.extend(ids);
+    }
     assert_eq!(seen.len(), 4);
     assert_eq!(db::table("qb_users").filter(col("active").eq(true)).count().await?, 0);
-    assert!(
-        db::table("qb_users")
-            .chunk(2, async |_: Vec<User>| Ok(()))
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("`chunk` needs an `order_by`")
-    );
+    let unordered = db::table("qb_users").chunk::<User>(2).try_next().await.unwrap_err();
+    assert!(unordered.to_string().contains("`chunk` needs an `order_by`"));
 
     let names: Vec<String> = users().select(["name"]).cursor::<String>().try_collect().await?;
     assert_eq!(names.len(), 5);
 
     let ids: Vec<i64> = users().pluck("id").await?;
-    let mut seen = Vec::new();
-    users()
-        .offset(1)
-        .limit(3)
-        .chunk_by_id(2, "id", async |page: Vec<User>| {
-            seen.extend(page.iter().map(|user| user.id));
-            Ok(())
-        })
-        .await?;
-    assert_eq!(seen, ids[1..4]);
-    let mut pages = Vec::new();
-    users()
-        .limit(3)
-        .chunk(2, async |page: Vec<User>| {
-            pages.push(page.len());
-            Ok(())
-        })
-        .await?;
-    assert_eq!(pages, [2, 1]);
+    let pages: Vec<Vec<User>> = users().offset(1).limit(3).chunk_by_id(2, "id").try_collect().await?;
+    assert_eq!(
+        pages.iter().flatten().map(|user| user.id).collect::<Vec<_>>(),
+        ids[1..4]
+    );
+    let pages: Vec<Vec<User>> = users().limit(3).chunk(2).try_collect().await?;
+    assert_eq!(pages.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1]);
 
     Ok(())
 }

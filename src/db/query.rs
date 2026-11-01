@@ -198,6 +198,10 @@ impl<'c, DB: Backend> Query<'c, DB> {
         self
     }
 
+    pub(crate) const fn location(&self) -> &'static Location<'static> {
+        self.location
+    }
+
     /// Explicitly disclose a binding's Debug representation in diagnostics. Never use this for secrets.
     pub fn bind_visible<'t, T: Encode<'t, DB> + Type<DB> + std::fmt::Debug>(self, value: T) -> Self {
         let shown = format!("{value:?}");

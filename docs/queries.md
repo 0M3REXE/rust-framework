@@ -90,6 +90,12 @@ Give the row type with a type annotation, as above, or a turbofish, such as `fir
 let user: User = db::table("users").find(id).await?.or_abort(404)?;
 ```
 
+When the query's `select` returns the column, `pluck` and `value` keep that select, so they can read an alias it defines:
+
+```rust
+let loud: Vec<String> = db::table("posts").select([db::raw!("upper(title)").alias("loud")]).pluck("loud").await?;
+```
+
 A column of [your own type](database.md#mapping-rows-to-structs) works in `pluck`, `value`, and `FromRow` structs once it implements `db::Decode`.
 
 For rows whose columns you only know at run time, `into_query()` returns the compiled [`AnyQuery`](database.md#driver-neutral-connections), whose `select` returns `AnyRow`s.
@@ -107,27 +113,26 @@ let highest: Option<i64> = db::table("users").max("votes").await?;
 let revenue: Option<Decimal> = db::table("orders").filter(col("status").eq("paid")).sum("total").await?;
 ```
 
-Pick a result type that matches what the database returns. PostgreSQL and MySQL return `sum` and `avg` of integers as decimals, so decode them into `Decimal`. SQLite returns `sum` of integers as an integer and `avg` as a float. When a query has `distinct`, groups, unions, a limit, or an offset, the aggregate counts or sums the rows that the query returns.
+Each driver returns aggregates as its own numeric type. PostgreSQL and MySQL return `sum` and `avg` of integers as decimals, and SQLite returns `avg` as a float. A `sum` of integers decodes into `i64` or `Decimal` on every driver, and a decimal with a fraction fails to decode into `i64` instead of rounding. Decode `avg` into `Decimal` on PostgreSQL and MySQL, and into `f64` on SQLite. Neither type converts into the other, because that would change the value. When a query has `distinct`, groups, unions, a limit, or an offset, the aggregate counts or sums the rows that the query returns.
 
 <a name="chunking-and-streaming"></a>
 ### Chunking and streaming
 
-To work through many rows without loading them all, use `chunk_by_id`. It fetches `size` rows at a time, ordered by an integer column, and awaits your callback with each page. Each page starts after the last key of the previous one, so pages stay correct when the callback updates or deletes rows:
+To work through many rows without loading them all, use `chunk_by_id`. It returns a stream of pages of `size` rows, ordered by an integer column. Each page starts after the last key of the previous one, so pages stay correct when the loop body updates or deletes rows:
 
 ```rust
 use laravel::db::{self, col, values};
+use laravel::stream::TryStreamExt;
 
-db::table("users")
-    .filter(col("active").eq(false))
-    .chunk_by_id(100, "id", async |users: Vec<User>| {
-        let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
-        db::table("users").filter(col("id").is_in(&ids)).update(values! { archived: true }).await?;
-        Ok(())
-    })
-    .await?;
+let mut archived = 0;
+let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<User>(100, "id");
+while let Some(users) = pages.try_next().await? {
+    let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
+    archived += db::table("users").filter(col("id").is_in(&ids)).update(values! { archived: true }).await?;
+}
 ```
 
-The query must select the key column. `chunk(size, callback)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the callback doesn't change which rows match.
+The stream fetches each page when the loop asks for it, so the loop body can borrow and change local variables. The query must select the key column. `chunk(size)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the loop body doesn't change which rows match.
 
 `cursor` streams the rows of one query and holds its connection until the stream ends:
 
@@ -281,6 +286,13 @@ let latest = db::table("orders").select([col("total").max()]);
 let big_spenders = db::table("orders").filter(col("total").eq(latest));
 ```
 
+To select a subquery's value as a column, name it with `alias`:
+
+```rust
+let posts = db::table("posts").select([col("*").count()]).filter(col("posts.user_id").eq(col("users.id")));
+let users = db::table("users").select(("name", posts.alias("posts_count")));
+```
+
 `db::exists` is true when its query returns a row. Refer to the outer query's columns with `col`:
 
 ```rust
@@ -299,7 +311,9 @@ db::table("users").filter(col("options->languages[0]").eq("en"));
 db::table("users").filter(col("options->notifications->mentions").eq(true));
 ```
 
-Text values compare with the value as text. Numbers and booleans compare as JSON on PostgreSQL, so `col("options->count").gt(5)` works on every driver. JSON keys can contain only letters, digits, `_`, and `-`. A query with any other key fails when it runs.
+Text values compare with the value as text. Numbers and booleans compare as JSON on PostgreSQL, so `col("options->count").gt(5)` works on every driver. On SQLite, a JSON number never equals a text value, so `col("options->size").eq("3")` doesn't match `{"size": 3}`. Bind the type the document holds. JSON keys can contain only letters, digits, `_`, and `-`. A query with any other key fails when it runs.
+
+A selected JSON path returns text on PostgreSQL and MySQL, and the JSON value's own type on SQLite. A text value selects into a `String` on every driver. A number or boolean selects as text on PostgreSQL and MySQL, but as a number on SQLite, so compare it in a condition instead of selecting it.
 
 <a name="dates"></a>
 ### Dates
@@ -459,6 +473,8 @@ let id = db::table("users").insert_get_id(values! { name: "Taylor" }).await?;
 
 `insert_or_ignore` skips rows that would violate a unique index. It returns the number of rows inserted.
 
+Each value is one bound parameter. PostgreSQL and MySQL allow 65,535 parameters in a statement, and SQLite allows 32,766, so split a large insert into several calls.
+
 <a name="upserts"></a>
 ### Upserts
 
@@ -477,7 +493,7 @@ db::table("flights")
     .await?;
 ```
 
-PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL updates a row that conflicts on any unique index, and counts each updated row as two affected rows. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value. Name the existing row's column with its table, because PostgreSQL can't tell a bare `views` from the incoming one:
+PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL updates a row that conflicts on any unique index, and counts each updated row as two affected rows. Without a unique index, MySQL inserts every row and updates nothing. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value. Name the existing row's column with its table, because PostgreSQL can't tell a bare `views` from the incoming one:
 
 ```rust
 db::table("page_views")
@@ -514,6 +530,8 @@ A JSON path key sets one key of a JSON column and leaves the rest:
 db::table("users").filter(col("id").eq(1)).update(values! { "options->theme": "dark" }).await?;
 ```
 
+The path's parent must exist. On PostgreSQL and MySQL, setting `options->notifications->email` when `options` has no `notifications` key leaves the document unchanged, but the update still counts the row as changed.
+
 `update_or_insert(attributes, values)` updates the rows that match `attributes`, or inserts a row with both when none match. It checks, then writes, so two concurrent calls can both insert. Use `upsert` when the write must be atomic.
 
 An update or delete can't have joins, an ordering, a limit, or an offset. Filter with a subquery instead, such as `col("id").is_in(db::table(..))`.
@@ -533,7 +551,7 @@ On PostgreSQL, `truncate` also empties tables with foreign keys to this one.
 <a name="pessimistic-locking"></a>
 ## Pessimistic locking
 
-Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them. SQLite has no row locks and leaves the clause out:
+Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them. SQLite has no row locks and leaves the clause out. It allows one writer at a time, so a concurrent transaction fails with a busy error when it writes. Use `db::transaction_with_attempts` to retry those transactions:
 
 ```rust
 db::transaction(async |_| {

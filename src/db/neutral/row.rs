@@ -3,7 +3,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use sqlx::TypeInfo as _;
 use sqlx::types::chrono;
 use sqlx::{Column as _, Row as _, ValueRef as _};
@@ -222,18 +221,23 @@ impl Decode for i64 {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         let value = match row {
             #[cfg(feature = "database-postgres")]
-            AnyRow::Postgres(row) => match row.try_get_raw(index)?.type_info().name() {
-                "INT2" => row.try_get::<i16, _>(index).map(Self::from),
-                "INT4" => row.try_get::<i32, _>(index).map(Self::from),
-                _ => row.try_get(index),
+            AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "INT2" => native_row.try_get::<i16, _>(index).map(Self::from),
+                "INT4" => native_row.try_get::<i32, _>(index).map(Self::from),
+                "NUMERIC" => return whole(&Decimal::decode(row, index)?),
+                _ => native_row.try_get(index),
             },
             #[cfg(feature = "database-mysql")]
-            AnyRow::MySql(row) => {
-                if row.try_get_raw(index)?.type_info().name().contains("UNSIGNED") {
-                    let value = row.try_get::<u64, _>(index).map_err(native)?;
+            AnyRow::MySql(native_row) => {
+                let type_name = native_row.try_get_raw(index)?.type_info().name().to_owned();
+                if type_name.contains("UNSIGNED") {
+                    let value = native_row.try_get::<u64, _>(index).map_err(native)?;
                     return Ok(Self::try_from(value)?);
                 }
-                row.try_get(index)
+                if type_name == "DECIMAL" {
+                    return whole(&Decimal::decode(row, index)?);
+                }
+                native_row.try_get(index)
             }
             #[cfg(feature = "database-sqlite")]
             AnyRow::Sqlite(row) => row.try_get(index),
@@ -241,6 +245,19 @@ impl Decode for i64 {
 
         value.map_err(native)
     }
+}
+
+/// A whole number that arrived as a decimal, such as a `sum` of integers on PostgreSQL or MySQL.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+fn whole(value: &Decimal) -> Result<i64> {
+    use bigdecimal::ToPrimitive as _;
+
+    if !value.is_integer() {
+        return Err(anyhow::anyhow!("the decimal {value} isn't a whole number").into());
+    }
+    value
+        .to_i64()
+        .ok_or_else(|| anyhow::anyhow!("the decimal {value} doesn't fit in an i64").into())
 }
 
 macro_rules! integer {
@@ -406,11 +423,28 @@ impl Decode for Decimal {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         match row {
             #[cfg(feature = "database-postgres")]
-            AnyRow::Postgres(row) => row.try_get(index).map_err(native),
+            AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "INT2" | "INT4" | "INT8" => Ok(i64::decode(row, index)?.into()),
+                _ => native_row.try_get(index).map_err(native),
+            },
             #[cfg(feature = "database-mysql")]
-            AnyRow::MySql(row) => row.try_get(index).map_err(native),
+            AnyRow::MySql(native_row) => {
+                let type_name = native_row.try_get_raw(index)?.type_info().name().to_owned();
+                match type_name.split(' ').next() {
+                    Some("TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT") if type_name.contains("UNSIGNED") => {
+                        Ok(u64::decode(row, index)?.into())
+                    }
+                    Some("TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT") => {
+                        Ok(i64::decode(row, index)?.into())
+                    }
+                    _ => native_row.try_get(index).map_err(native),
+                }
+            }
             #[cfg(feature = "database-sqlite")]
-            AnyRow::Sqlite(row) => Ok(row.try_get::<String, _>(index).map_err(native)?.parse()?),
+            AnyRow::Sqlite(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "INTEGER" => Ok(i64::decode(row, index)?.into()),
+                _ => Ok(native_row.try_get::<String, _>(index).map_err(native)?.parse()?),
+            },
         }
     }
 }

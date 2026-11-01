@@ -587,7 +587,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | The query builder has a top-level `orWhere` | Each `filter` call adds a condition that must also hold, and `\|` combines conditions inside one call. A filter added later can't be bypassed by an earlier `or` |
 | Operators are strings, such as `'>='` | Operators are methods, such as `ge`, so a typo doesn't compile |
 | JSON `where` clauses accept any key | JSON path keys can contain only letters, digits, `_`, and `-` |
-| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, `chunk`, or `chunk_by_id` on an integer key. There's no pagination yet, and updates and deletes can't join |
+| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, or the page streams `chunk` and `chunk_by_id` on an integer key. There's no pagination yet, and updates and deletes can't join |
 
 <a name="differs-migrations"></a>
 ### Migrations
