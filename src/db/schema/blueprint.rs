@@ -1122,10 +1122,16 @@ pub struct ForeignKeyDefinition {
 
 /// What a foreign key does to a row when the row it references is deleted or its key changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ReferentialAction {
+pub enum ReferentialAction {
+    /// Delete the row, or change its key to match.
     Cascade,
+    /// Refuse the change.
     Restrict,
+    /// Set the row's key to NULL.
     SetNull,
+    /// Set the row's key to its default.
+    SetDefault,
+    /// Refuse the change when the statement ends, unless something restores the reference.
     NoAction,
 }
 
@@ -1135,8 +1141,22 @@ impl ReferentialAction {
             Self::Cascade => "cascade",
             Self::Restrict => "restrict",
             Self::SetNull => "set null",
+            Self::SetDefault => "set default",
             Self::NoAction => "no action",
         }
+    }
+
+    /// Parse the action as a database reports it: a name such as `SET NULL`, or one of
+    /// PostgreSQL's single-letter codes.
+    pub(crate) fn parse(action: &str) -> Option<Self> {
+        Some(match action.to_ascii_lowercase().as_str() {
+            "cascade" | "c" => Self::Cascade,
+            "restrict" | "r" => Self::Restrict,
+            "set null" | "n" => Self::SetNull,
+            "set default" | "d" => Self::SetDefault,
+            "no action" | "a" => Self::NoAction,
+            _ => return None,
+        })
     }
 }
 

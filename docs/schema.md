@@ -17,6 +17,7 @@
     - [Creating indexes](#creating-indexes)
     - [Renaming and dropping indexes](#renaming-and-dropping-indexes)
 - [Foreign keys](#foreign-keys)
+    - [Turning foreign key checks off](#turning-foreign-key-checks-off)
 - [Check constraints](#check-constraints)
 - [Vector columns](#vector-columns)
 - [Inspecting the schema](#inspecting-the-schema)
@@ -357,6 +358,28 @@ table.drop_foreign("posts_user_id_foreign");
 table.drop_foreign(["user_id"]);
 ```
 
+<a name="turning-foreign-key-checks-off"></a>
+### Turning foreign key checks off
+
+To truncate or seed tables in any order, run the work in `without_foreign_key_constraints` on a connection's schema. The work runs in a transaction on one connection with foreign key checks off, and queries on that connection join the transaction. The checks come back on when the transaction ends, even when the work fails:
+
+```rust
+db.schema()
+    .without_foreign_key_constraints(async |_| {
+        db::table("users").truncate().await?;
+        db::table("posts").truncate().await
+    })
+    .await?;
+```
+
+The databases differ in what they allow:
+
+- SQLite checks every reference before the transaction commits, so the work must leave no row that references a missing row.
+- MySQL and MariaDB check nothing until the checks come back on, and they don't check the rows the work changed.
+- PostgreSQL can't turn checks off. It defers foreign keys created `deferrable` to the commit, and checks others on each statement. `truncate` on PostgreSQL removes the rows that reference the table itself.
+
+Inside a transaction, the checks can't change, so `without_foreign_key_constraints` fails there.
+
 <a name="check-constraints"></a>
 ## Check constraints
 
@@ -406,6 +429,7 @@ if !db.schema().has_table("flights").await? {
     // ..
 }
 let has_email = db.schema().has_column("users", "email").await?;
+let has_names = db.schema().has_columns("users", ["first_name", "last_name"]).await?;
 let has_index = db.schema().has_index("users", "users_email_unique").await?;
 
 for column in db.schema().columns("users").await? {
@@ -417,10 +441,15 @@ for column in db.schema().columns("users").await? {
 | --- | --- |
 | `has_table(table)` | Whether the table exists |
 | `has_column(table, column)` | Whether the table has the column, ignoring case |
+| `has_columns(table, columns)` | Whether the table has every one of the columns, ignoring case |
 | `has_index(table, index)` | Whether the table has an index or primary key with that name, ignoring case |
+| `has_view(view)` | Whether the view exists, ignoring case |
 | `tables()` | The `Table`s of the PostgreSQL search path, the MySQL or MariaDB database, or the SQLite `main` database |
+| `views()` | The `View`s of the same schemas, with each one's query |
 | `columns(table)` | The table's `Column`s in order, with each one's type, nullability, default, auto-increment, and comment |
 | `indexes(table)` | The table's `Index`es, with each one's columns and whether it's unique or the primary key |
+| `foreign_keys(table)` | The table's `ForeignKey`s, with each one's columns, the table and columns they reference, and their `ReferentialAction`s. SQLite doesn't report their names |
+| `types()` | The `UserType`s of the PostgreSQL search path, such as enums and domains. Other databases have none, so it fails there |
 
 Types and defaults are SQL, as the database reports them, so they differ between databases.
 

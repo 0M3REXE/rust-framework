@@ -918,35 +918,72 @@ impl<DB: Backend> Drop for Physical<DB> {
     }
 }
 
-/// SQLite's foreign key enforcement, turned off on a connection before a transaction begins on it,
-/// because SQLite ignores the setting inside a transaction. Dropping it before [`Self::restore`]
-/// discards the connection, so the pool never hands out a connection without enforcement.
-#[cfg(feature = "database-sqlite")]
-pub(super) struct ForeignKeysOff {
-    pinned: Option<Pinned<sqlx::Sqlite>>,
+/// How a backend turns foreign key checks off and on for one connection. They're a session
+/// setting, and SQLite ignores its setting inside a transaction, so they change before a
+/// transaction begins on the connection and after it ends.
+pub(super) trait ForeignKeyChecks: Backend {
+    fn enabled(connection: &mut Self::Connection) -> BoxFuture<'_, Result<bool>>;
+    fn set(connection: &mut Self::Connection, enabled: bool) -> BoxFuture<'_, Result<()>>;
 }
 
 #[cfg(feature = "database-sqlite")]
-impl ForeignKeysOff {
-    /// Turn enforcement off on the connection, outside any transaction. Returns `None` when it was off.
-    pub(super) async fn turn_off(pinned: &Pinned<sqlx::Sqlite>) -> Result<Option<Self>> {
+impl ForeignKeyChecks for sqlx::Sqlite {
+    fn enabled(connection: &mut Self::Connection) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(async move { Ok(sqlx::query_scalar("pragma foreign_keys").fetch_one(connection).await?) })
+    }
+
+    fn set(connection: &mut Self::Connection, enabled: bool) -> BoxFuture<'_, Result<()>> {
+        let sql = if enabled {
+            "pragma foreign_keys = on"
+        } else {
+            "pragma foreign_keys = off"
+        };
+        Box::pin(async move { Ok(sqlx::raw_sql(sql).execute(connection).await.map(drop)?) })
+    }
+}
+
+#[cfg(feature = "database-mysql")]
+impl ForeignKeyChecks for sqlx::MySql {
+    fn enabled(connection: &mut Self::Connection) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(async move {
+            let enabled: i64 = sqlx::query_scalar("select cast(@@foreign_key_checks as signed)")
+                .fetch_one(connection)
+                .await?;
+            Ok(enabled != 0)
+        })
+    }
+
+    fn set(connection: &mut Self::Connection, enabled: bool) -> BoxFuture<'_, Result<()>> {
+        let sql = if enabled {
+            "set foreign_key_checks = 1"
+        } else {
+            "set foreign_key_checks = 0"
+        };
+        Box::pin(async move { Ok(sqlx::raw_sql(sql).execute(connection).await.map(drop)?) })
+    }
+}
+
+/// Foreign key checks turned off on a connection. Dropping it before [`Self::restore`] discards
+/// the connection, so the pool never hands out a connection without checks.
+pub(super) struct ForeignKeysOff<DB: Backend> {
+    pinned: Option<Pinned<DB>>,
+}
+
+impl<DB: ForeignKeyChecks> ForeignKeysOff<DB> {
+    /// Turn checks off on the connection, outside any transaction. Returns `None` when they were off.
+    pub(super) async fn turn_off(pinned: &Pinned<DB>) -> Result<Option<Self>> {
         let mut locked = pinned.lock_any().await?;
-        let enforced: bool = sqlx::query_scalar("pragma foreign_keys")
-            .fetch_one(&mut **locked.physical)
-            .await?;
-        if !enforced {
+        if !DB::enabled(&mut locked.physical).await? {
             return Ok(None);
         }
         let off = Self {
             pinned: Some(pinned.clone()),
         };
-        sqlx::raw_sql("pragma foreign_keys = off")
-            .execute(&mut **locked.physical)
-            .await?;
+        DB::set(&mut locked.physical, false).await?;
         Ok(Some(off))
     }
 
-    /// Turn enforcement back on once the transaction has ended. A transaction still open, such as
+    /// Turn checks back on once the transaction has ended. A transaction still open, such as
     /// after a failed rollback, leaves the connection to be discarded instead.
     pub(super) async fn restore(mut self) -> Result<()> {
         let Some(pinned) = &self.pinned else {
@@ -954,17 +991,14 @@ impl ForeignKeysOff {
         };
         let mut locked = pinned.lock_any().await?;
         if locked.physical.depth == 0 && locked.state().is_usable() {
-            sqlx::raw_sql("pragma foreign_keys = on")
-                .execute(&mut **locked.physical)
-                .await?;
+            DB::set(&mut locked.physical, true).await?;
             self.pinned = None;
         }
         Ok(())
     }
 }
 
-#[cfg(feature = "database-sqlite")]
-impl Drop for ForeignKeysOff {
+impl<DB: Backend> Drop for ForeignKeysOff<DB> {
     fn drop(&mut self) {
         if let Some(pinned) = &self.pinned {
             pinned.shared.abandoned.store(true, Ordering::Release);

@@ -32,14 +32,14 @@ use self::compile::Step;
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::TableName;
-#[cfg(feature = "database-sqlite")]
 use crate::db::transaction::ManagedTransaction;
 use crate::db::{AnyConnection, AnyQuery, AnyTransaction, Driver};
 
 pub use self::blueprint::{
     Blueprint, ColumnDefinition, ForeignColumns, ForeignKeyDefinition, IndexDefinition, IntoColumns, IntoIndexName,
+    ReferentialAction,
 };
-pub use self::inspect::{Column, Index, Table};
+pub use self::inspect::{Column, ForeignKey, Index, Table, TypeKind, UserType, View};
 
 impl AnyConnection {
     /// Create, change, and inspect this connection's tables. Each change commits as it runs.
@@ -177,6 +177,66 @@ impl<'a> Schema<'a> {
         })
     }
 
+    /// Run `callback` in a transaction with foreign key checks off, such as to truncate or seed
+    /// tables in any order. Queries on this connection inside the callback join the transaction.
+    /// The checks come back on when the transaction ends, even when the callback fails. SQLite also
+    /// checks every reference before the transaction commits, so the callback must leave none
+    /// broken. PostgreSQL can't turn checks off, so, as with Laravel Classic, it defers only foreign
+    /// keys created `deferrable` to the commit; `truncate` there removes referencing rows itself.
+    ///
+    /// ```no_run
+    /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    /// use laravel::db;
+    ///
+    /// db.schema()
+    ///     .without_foreign_key_constraints(async |_| {
+    ///         db::table("users").truncate().await?;
+    ///         db::table("posts").truncate().await
+    ///     })
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the callback's error, or a failure to begin, check, or commit the transaction.
+    /// Fails on a transaction's schema, where the checks can't change; start from the connection.
+    pub async fn without_foreign_key_constraints<T>(
+        self,
+        callback: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let inside = || {
+            crate::abort_with(
+                500,
+                "foreign key checks can't change inside a transaction; call \
+                 `without_foreign_key_constraints` outside it, on the connection's schema",
+            )
+        };
+        let On::Connection(connection) = self.on else {
+            return Err(inside());
+        };
+        match connection {
+            #[cfg(feature = "database-postgres")]
+            AnyConnection::Postgres(connection) => {
+                let mut tx = AnyTransaction::from(connection.begin().await?);
+                tx.query("set constraints all deferred").statement().await?;
+                finish(tx, Verify::Nothing, callback).await
+            }
+            #[cfg(feature = "database-mysql")]
+            AnyConnection::MySql(connection) if connection.joined(None)?.is_none() => {
+                without_checks(connection, Verify::Nothing, callback).await
+            }
+            #[cfg(feature = "database-sqlite")]
+            AnyConnection::Sqlite(connection) if connection.joined(None)?.is_none() => {
+                without_checks(connection, Verify::References, callback).await
+            }
+            #[cfg_attr(
+                not(any(feature = "database-mysql", feature = "database-sqlite")),
+                expect(unreachable_patterns, reason = "only PostgreSQL is enabled")
+            )]
+            _ => Err(inside()),
+        }
+    }
+
     /// On PostgreSQL, create the pgvector extension if it doesn't exist, so tables can have
     /// [`vector`](Blueprint::vector) columns. Other databases fail.
     #[track_caller]
@@ -292,39 +352,67 @@ impl<'a> IntoFuture for Change<'a> {
 
 /// Run `callback` in a transaction for schema changes. On SQLite, the transaction runs with foreign
 /// key enforcement off, because SQLite rebuilds a table by dropping the old one, which would run the
-/// `on delete` actions of the rows that reference it. SQLite ignores the setting inside a
-/// transaction, so it changes before the transaction begins and changes back after it ends, and
-/// every foreign key is checked before the transaction commits.
+/// `on delete` actions of the rows that reference it. Every foreign key is checked before the
+/// transaction commits.
 pub(super) async fn transaction<T>(
     connection: &AnyConnection,
     callback: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
 ) -> Result<T> {
-    #[cfg(feature = "database-sqlite")]
-    if let AnyConnection::Sqlite(connection) = connection {
-        let (tx, off) = connection.begin_without_foreign_keys().await?;
-        let mut tx = AnyTransaction::from(tx);
-        let result = match tx.scope(callback).await {
-            Ok(value) if off.is_some() => check_foreign_keys(&mut tx).await.map(|()| value),
-            result => result,
-        };
-        let result = match result {
-            Ok(value) => tx.commit().await.map(|()| value),
-            Err(error) => tx.rollback_after_error(&error).await.and(Err(error)),
-        };
-        let restored = match off {
-            Some(off) => off.restore().await,
-            None => Ok(()),
-        };
-        let value = result?;
-        restored?;
-        return Ok(value);
+    match connection {
+        #[cfg(feature = "database-sqlite")]
+        AnyConnection::Sqlite(connection) => without_checks(connection, Verify::References, callback).await,
+        connection => connection.transaction(callback).await,
     }
-    connection.transaction(callback).await
+}
+
+/// Whether a transaction without foreign key checks checks every reference before it commits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verify {
+    References,
+    Nothing,
+}
+
+/// Run `callback` in a transaction on a connection whose foreign key checks are off, then turn
+/// them back on.
+async fn without_checks<DB, T>(
+    connection: &crate::db::Connection<DB>,
+    verify: Verify,
+    callback: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
+) -> Result<T>
+where
+    DB: crate::db::transaction::ForeignKeyChecks,
+    AnyTransaction<'static>: From<crate::db::Transaction<'static, DB>>,
+{
+    let (tx, off) = connection.begin_without_foreign_keys().await?;
+    let verify = if off.is_some() { verify } else { Verify::Nothing };
+    let result = finish(AnyTransaction::from(tx), verify, callback).await;
+    let restored = match off {
+        Some(off) => off.restore().await,
+        None => Ok(()),
+    };
+    let value = result?;
+    restored?;
+    Ok(value)
+}
+
+/// Run `callback` in `tx`, then commit, or roll back after an error.
+async fn finish<T>(
+    mut tx: AnyTransaction<'static>,
+    verify: Verify,
+    callback: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let result = match tx.scope(callback).await {
+        Ok(value) if verify == Verify::References => check_foreign_keys(&mut tx).await.map(|()| value),
+        result => result,
+    };
+    match result {
+        Ok(value) => tx.commit().await.map(|()| value),
+        Err(error) => tx.rollback_after_error(&error).await.and(Err(error)),
+    }
 }
 
 /// Fail when a row references a row that doesn't exist, which SQLite doesn't check while
 /// enforcement is off.
-#[cfg(feature = "database-sqlite")]
 async fn check_foreign_keys(tx: &mut AnyTransaction<'_>) -> Result<()> {
     let violations = tx.query("pragma foreign_key_check").select().await?;
     let Some(violation) = violations.first() else {

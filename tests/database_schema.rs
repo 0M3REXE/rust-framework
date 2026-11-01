@@ -1,5 +1,5 @@
 use laravel::config::database::{ConnectionConfig, Database};
-use laravel::db::schema::{Blueprint, Change};
+use laravel::db::schema::{Blueprint, Change, ReferentialAction, TypeKind};
 use laravel::db::{self, AnyConnection, DatabaseManager, Driver, col, values};
 
 fn connect(url: &str) -> AnyConnection {
@@ -719,6 +719,99 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     assert_eq!(index.columns, ["user_id", "created_at"]);
     assert!(!index.unique && !index.primary);
     assert!(indexes.iter().any(|index| index.primary), "{indexes:?}");
+
+    let keys = db.schema().foreign_keys("sb_posts").await?;
+    let [key] = keys.as_slice() else {
+        panic!("one foreign key: {keys:?}")
+    };
+    assert_eq!(
+        (
+            key.columns.as_slice(),
+            key.foreign_table.as_str(),
+            key.foreign_columns.as_slice()
+        ),
+        (&["user_id".to_owned()][..], "sb_users", &["id".to_owned()][..])
+    );
+    assert_eq!(key.on_delete, ReferentialAction::Cascade);
+    // MySQL and MariaDB restrict by default, and PostgreSQL and SQLite take no action.
+    assert!(
+        matches!(key.on_update, ReferentialAction::NoAction | ReferentialAction::Restrict),
+        "{key:?}"
+    );
+    let expected_name = (driver != Driver::Sqlite).then(|| "sb_posts_user_id_foreign".to_owned());
+    assert_eq!(key.name, expected_name);
+    assert!(db.schema().has_columns("sb_posts", ["TITLE", "body"]).await?);
+    assert!(!db.schema().has_columns("sb_posts", ["title", "subtitle"]).await?);
+
+    db.query("create view sb_titles as select title from sb_posts")
+        .statement()
+        .await?;
+    let views = db.schema().views().await?;
+    assert!(
+        views
+            .iter()
+            .any(|view| view.name == "sb_titles" && view.definition.contains("title")),
+        "{views:?}"
+    );
+    assert!(db.schema().has_view("SB_TITLES").await?);
+    assert!(!db.schema().has_view("sb_posts").await?);
+    db.query("drop view sb_titles").statement().await?;
+    match driver {
+        Driver::Postgres => {
+            db.query("create type sb_mood as enum ('happy', 'sad')")
+                .statement()
+                .await?;
+            let types = db.schema().types().await?;
+            db.query("drop type sb_mood").statement().await?;
+            let mood = types.iter().find(|kind| kind.name == "sb_mood");
+            assert_eq!(mood.map(|mood| mood.kind), Some(TypeKind::Enum), "{types:?}");
+            assert!(
+                !types.iter().any(|kind| kind.name == "_sb_mood"),
+                "array types are left out"
+            );
+        }
+        _ => assert_eq!(
+            db.schema().types().await.unwrap_err().to_string(),
+            "only PostgreSQL has user-defined types"
+        ),
+    }
+
+    // Child rows can come before their parents, and the checks are back on afterwards.
+    if driver != Driver::Postgres {
+        db.schema()
+            .without_foreign_key_constraints(async |_| {
+                db.table("sb_posts")
+                    .insert(values! { user_id: 900, title: "Early", price: 1 })
+                    .await?;
+                db.table("sb_users")
+                    .insert(values! { id: 900, name: "Late", email: "late@example.com" })
+                    .await?;
+                Ok(())
+            })
+            .await?;
+        assert_eq!(posts().filter(col("user_id").eq(900)).count().await?, 1);
+    }
+    assert!(
+        posts()
+            .insert(values! { user_id: 901, title: "Orphan", price: 1 })
+            .await
+            .is_err(),
+        "foreign key checks are on again"
+    );
+    if driver == Driver::Sqlite {
+        let broken = db
+            .schema()
+            .without_foreign_key_constraints(async |_| {
+                db.table("sb_posts")
+                    .insert(values! { user_id: 902, title: "Orphan", price: 1 })
+                    .await
+            })
+            .await;
+        assert!(broken.is_err(), "SQLite checks every reference before it commits");
+        assert_eq!(posts().filter(col("user_id").eq(902)).count().await?, 0);
+    }
+    posts().filter(col("user_id").eq(900)).delete().await?;
+    db.table("sb_users").filter(col("id").eq(900)).delete().await?;
 
     // SQLite rebuilds `sb_users` to change a column. Dropping the old table mustn't cascade to the post.
     db.schema()

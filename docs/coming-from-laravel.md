@@ -420,7 +420,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Schema::connection('reporting')->create(..)` | `db::connection("reporting")?.schema().create(..)` |
 | `Schema::drop('flights')`, `dropIfExists`, `rename('from', 'to')` | `schema().drop("flights")`, `drop_if_exists`, `rename("from", "to")` |
 | `Schema::hasTable('users')`, `hasColumn`, `hasIndex` | `schema().has_table("users").await?`, `has_column`, `has_index` |
-| `Schema::getTables()`, `getColumns('users')`, `getIndexes('users')` | `schema().tables()`, `columns("users")`, `indexes("users")` |
+| `Schema::getTables()`, `getViews()`, `getColumns('users')`, `getIndexes('users')`, `getForeignKeys('users')`, `getTypes()` | `schema().tables()`, `views()`, `columns("users")`, `indexes("users")`, `foreign_keys("users")`, `types()` |
 | `Schema::ensureVectorExtensionExists()` | `schema().ensure_vector_extension()` |
 | `$table->enum('status', [..])` | `table.enumeration("status", [..])` |
 | `$table->foreignId('user_id')->constrained()->cascadeOnDelete()` | `table.foreign_id("user_id").constrained().cascade_on_delete()` |
@@ -666,7 +666,8 @@ The [schema guide](schema.md) explains the schema builder. These differ:
 | On PostgreSQL, a renamed table's primary key keeps its old name, and `dropPrimary` always drops `{table}_pkey`, so it fails | `rename` renames the primary key too, and `drop_primary` takes no name |
 | `getColumns` returns arrays that also hold each column's collation and generation expression | `columns` returns `Column` values with each column's type name, nullability, default, auto-increment, and comment |
 | `char` and `string` take a length argument, and `timestamp` takes a precision | Set them with `.length(n)` and `.precision(n)` |
-| `Schema::disableForeignKeyConstraints`, `withoutForeignKeyConstraints`, `createDatabase`, `dropAllTables`, `dropAllViews`, `dropAllTypes`, and `Blueprint::rawIndex` | None of these exist. `migrate:fresh` drops every table, and raw SQL covers the rest |
+| `Schema::withoutForeignKeyConstraints` turns checks off for the connection while the callback runs | `schema().without_foreign_key_constraints` runs the callback in a transaction on one connection, and SQLite checks every reference before it commits. `disableForeignKeyConstraints` and `enableForeignKeyConstraints` don't exist, because a pool would hand the setting to whichever connection ran next |
+| `Schema::createDatabase`, `dropAllTables`, `dropAllViews`, `dropAllTypes`, and `Blueprint::rawIndex` | None of these exist. `migrate:fresh` drops every table, and raw SQL covers the rest |
 | `geometry` and `geography` take a subtype and an SRID, and `from` sets a starting value | Spatial columns have no subtype, and `geography` uses SRID 4326. Use `starting_value`, which works on PostgreSQL, MySQL, and MariaDB |
 
 <a name="differs-cache"></a>
