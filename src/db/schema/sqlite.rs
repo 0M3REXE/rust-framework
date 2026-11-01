@@ -105,15 +105,51 @@ async fn rebuild(
             qualified(table)
         ),
         format!("drop table {}", qualified(table)),
-        format!(
-            "alter table {} rename to {}",
-            qualified(&temporary),
-            quote(Driver::Sqlite, table)
-        ),
     ];
-    for sql in statements.into_iter().chain(dependents) {
+    for sql in statements {
         tx.query(sql).at(location).statement().await?;
     }
+    rename_unchecked(tx, location, &qualified(&temporary), table).await?;
+    for sql in dependents {
+        tx.query(sql).at(location).statement().await?;
+    }
+
+    Ok(())
+}
+
+/// Rename the rebuilt table to the old one's name. SQLite checks every view and trigger that
+/// names a table when it renames one, and the views that select from the dropped table fail that
+/// check until the rename finishes, so turn the check off for the rename, as `legacy_alter_table`
+/// does.
+async fn rename_unchecked(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    let legacy = tx
+        .query("pragma legacy_alter_table".into())
+        .at(location)
+        .scalar::<i64>()
+        .await?;
+    if legacy != Some(1) {
+        tx.query("pragma legacy_alter_table = on".into())
+            .at(location)
+            .statement()
+            .await?;
+    }
+    let renamed = tx
+        .query(format!("alter table {from} rename to {}", quote(Driver::Sqlite, to)))
+        .at(location)
+        .statement()
+        .await;
+    if legacy != Some(1) {
+        tx.query("pragma legacy_alter_table = off".into())
+            .at(location)
+            .statement()
+            .await?;
+    }
+    renamed?;
 
     Ok(())
 }

@@ -830,6 +830,42 @@ async fn schema_builder_runs_on_sqlite() -> laravel::Result<()> {
     transaction_contract(connect(&url)).await
 }
 
+/// A rebuild keeps the views that select from the table.
+#[tokio::test]
+async fn sqlite_rebuilds_keep_views() -> laravel::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = connect(&format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("rebuild.sqlite").display()
+    ));
+    db.schema()
+        .create("receipts", |table| {
+            table.id();
+            table.string("number");
+        })
+        .await?;
+    db.query("create view receipt_numbers as select number from receipts")
+        .statement()
+        .await?;
+    db.table("receipts")
+        .insert([
+            values! { number: "1" },
+            values! { number: "2" },
+            values! { number: "3" },
+        ])
+        .await?;
+    db.table("receipts").filter(col("id").eq(3)).delete().await?;
+
+    db.schema()
+        .alter("receipts", |table| {
+            table.string("number").length(20).change();
+        })
+        .await?;
+    assert_eq!(db.table("receipt_numbers").count().await?, 2);
+
+    Ok(())
+}
+
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
