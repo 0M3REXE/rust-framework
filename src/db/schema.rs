@@ -260,32 +260,60 @@ impl<'a> IntoFuture for Change<'a> {
 
     fn into_future(self) -> Self::IntoFuture {
         let Self {
-            mut on,
+            on,
             operation,
             location,
         } = self;
         Box::pin(async move {
             let steps = compile::plan(on.driver(), &operation).map_err(|error| error.at(location))?;
-            for step in steps {
-                match step {
-                    Step::Sql(sql) => {
+            match on {
+                On::Connection(connection) if connection.driver() == Driver::Sqlite => {
+                    let mut tx = connection.begin().await.map_err(|error| error.at(location))?;
+                    sqlite_steps(&mut tx, location, steps).await?;
+                    tx.commit().await.map_err(|error| error.at(location))
+                }
+                On::Transaction(tx) if tx.driver() == Driver::Sqlite => sqlite_steps(tx, location, steps).await,
+                mut on => {
+                    for step in steps {
+                        let Step::Sql(sql) = step else {
+                            unreachable!("only SQLite plans steps that read the table's definition");
+                        };
                         on.query(sql).at(location).statement().await?;
                     }
-                    Step::Rebuild(rebuild) => on.atomically(location, sqlite::Task::Rebuild(rebuild)).await?,
-                    Step::RenameIndex { table, from, to } => {
-                        on.atomically(location, sqlite::Task::RenameIndex { table, from, to })
-                            .await?;
-                    }
-                    Step::DropColumns { table, columns } => {
-                        on.atomically(location, sqlite::Task::DropColumns { table, columns })
-                            .await?;
-                    }
+                    Ok(())
                 }
             }
-
-            Ok(())
         })
     }
+}
+
+/// Run a SQLite change's steps in one transaction, so a failure leaves the tables as they were.
+async fn sqlite_steps(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    steps: Vec<Step>,
+) -> Result<()> {
+    // A connection resolves `rename column` and `drop column` against the schema it read last,
+    // which lacks columns other connections added since. Reading `sqlite_master` first makes
+    // SQLite check the schema version and reload a stale schema.
+    tx.query("select count(*) from sqlite_master".into())
+        .at(location)
+        .scalar::<i64>()
+        .await?;
+    for step in steps {
+        let task = match step {
+            Step::Sql(sql) => {
+                tx.query(sql).at(location).statement().await?;
+                continue;
+            }
+            Step::Rebuild(rebuild) => sqlite::Task::Rebuild(rebuild),
+            Step::RenameIndex { table, from, to } => sqlite::Task::RenameIndex { table, from, to },
+            Step::DropColumns { table, columns } => sqlite::Task::DropColumns { table, columns },
+        };
+        sqlite::run(tx, location, task).await?;
+    }
+
+    Ok(())
 }
 
 /// Where a schema change runs.
@@ -306,19 +334,6 @@ impl On<'_> {
         match self {
             Self::Connection(connection) => connection.query(AssertSqlSafe(sql)),
             Self::Transaction(tx) => tx.query(sql),
-        }
-    }
-
-    /// Run a SQLite task that takes several statements in one transaction, so a failure leaves
-    /// the table as it was.
-    async fn atomically(&mut self, location: &'static Location<'static>, task: sqlite::Task) -> Result<()> {
-        match self {
-            Self::Connection(connection) => {
-                let mut tx = connection.begin().await.map_err(|error| error.at(location))?;
-                sqlite::run(&mut tx, location, task).await?;
-                tx.commit().await.map_err(|error| error.at(location))
-            }
-            Self::Transaction(tx) => sqlite::run(&mut **tx, location, task).await,
         }
     }
 }

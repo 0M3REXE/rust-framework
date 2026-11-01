@@ -60,7 +60,7 @@ tx.schema().drop_if_exists("drafts").await?;
 tx.schema().rename("articles", "posts").await?;
 ```
 
-On a connection, each change commits as it runs. In a transaction, the changes commit or roll back with it on PostgreSQL and SQLite. MySQL and MariaDB commit every DDL statement as it runs, as the [migrations guide](migrations.md#writing-migrations) explains.
+On a connection, each change commits as it runs. On SQLite, a change runs in one transaction, so a change that fails leaves the tables as they were. In a transaction, the changes commit or roll back with it on PostgreSQL and SQLite. MySQL and MariaDB commit every DDL statement as it runs, as the [migrations guide](migrations.md#writing-migrations) explains.
 
 <a name="tables"></a>
 ## Tables
@@ -432,7 +432,7 @@ SQLite can rename columns in place, and add columns whose default is a value. It
 - Adding a primary key, foreign key, or check, or dropping one.
 - Adding a column with an expression default, `use_current`, or `stored_as`. SQLite adds these columns in place only to an empty table, so Laravel Omega always rebuilds the table, and the change works the same with or without rows.
 
-Laravel Omega follows SQLite's procedure in one transaction:
+Laravel Omega follows SQLite's procedure in the change's transaction:
 
 1. It reads the table's definition from `sqlite_master` and applies the blueprint's changes to it.
 2. It creates the new table under a temporary name and copies the rows into it. An `autoincrement` key keeps counting from the old table's last key, so the keys of deleted rows aren't used again.

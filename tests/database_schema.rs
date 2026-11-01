@@ -888,6 +888,59 @@ async fn sqlite_rebuilds_keep_views_sequences_and_keys() -> laravel::Result<()> 
     Ok(())
 }
 
+/// Each SQLite connection caches the schema. A connection that last read it before another
+/// connection changed a table still finds the columns that change added.
+#[tokio::test]
+async fn sqlite_changes_see_columns_another_connection_added() -> laravel::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", directory.path().join("shared.sqlite").display());
+    let single = || {
+        let mut config = ConnectionConfig::new(&url);
+        config.max_connections = 1;
+        DatabaseManager::new(&Database::default(), "/tmp")
+            .connect(config)
+            .unwrap()
+    };
+    let (first, second) = (single(), single());
+    first
+        .schema()
+        .create("visits", |table| {
+            table.id();
+        })
+        .await?;
+    assert_eq!(second.table("visits").count().await?, 0);
+    first
+        .schema()
+        .alter("visits", |table| {
+            table.string("path").nullable();
+            table.string("referrer").nullable();
+        })
+        .await?;
+
+    second
+        .schema()
+        .alter("visits", |table| {
+            table.rename_column("path", "url");
+        })
+        .await?;
+    second
+        .schema()
+        .alter("visits", |table| {
+            table.drop_column("referrer");
+        })
+        .await?;
+    let columns: Vec<String> = second
+        .schema()
+        .columns("visits")
+        .await?
+        .into_iter()
+        .map(|column| column.name)
+        .collect();
+    assert_eq!(columns, ["id", "url"]);
+
+    Ok(())
+}
+
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
