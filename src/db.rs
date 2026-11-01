@@ -291,6 +291,15 @@ impl Entry {
         })
     }
 
+    /// The dialect of `DB`'s connections. MySQL and MariaDB share a backend, and the source tells
+    /// them apart.
+    fn driver<DB: Backend>(&self) -> Driver {
+        match DB::DRIVER {
+            Driver::MySql if self.config.source.is_mariadb() => Driver::MariaDb,
+            driver => driver,
+        }
+    }
+
     fn pools(&self) -> Arc<Pools> {
         Arc::clone(&self.pools.lock().unwrap_or_else(PoisonError::into_inner))
     }

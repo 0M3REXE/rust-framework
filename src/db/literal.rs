@@ -83,7 +83,7 @@ impl<DB: Backend> Connection<DB> {
     /// # Ok(()) }
     /// ```
     pub fn escape<'a>(&self, value: impl Into<Literal<'a>>) -> Result<sqlx::SqlStr> {
-        escape(DB::DRIVER, value.into())
+        escape(self.driver(), value.into())
     }
 }
 

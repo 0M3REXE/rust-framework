@@ -129,7 +129,7 @@ impl<DB: Backend> fmt::Debug for Query<'_, DB> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Query")
             .field("connection", &self.source.entry().name)
-            .field("driver", &DB::DRIVER)
+            .field("driver", &self.source.entry().driver::<DB>())
             .field("sql", &self.sql.as_str())
             .field("bindings", &self.bindings)
             .field("force_write", &self.force_write)
@@ -247,10 +247,10 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 
     fn span(&self) -> tracing::Span {
-        let system = match DB::DRIVER {
+        let system = match self.source.entry().driver::<DB>() {
             Driver::Postgres => "postgresql",
-            Driver::MySql | Driver::MariaDb if self.source.entry().config.source.is_mariadb() => "mariadb",
-            Driver::MySql | Driver::MariaDb => "mysql",
+            Driver::MariaDb => "mariadb",
+            Driver::MySql => "mysql",
             Driver::Sqlite => "sqlite",
         };
         let span = tracing::debug_span!(

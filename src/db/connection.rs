@@ -87,10 +87,7 @@ impl<DB: Backend> Connection<DB> {
     /// and the connection's source tells them apart.
     #[must_use]
     pub fn driver(&self) -> Driver {
-        match DB::DRIVER {
-            Driver::MySql if self.entry.config.source.is_mariadb() => Driver::MariaDb,
-            driver => driver,
-        }
+        self.entry.driver::<DB>()
     }
 
     /// This handle's immutable definition, including any runtime registration overrides.
