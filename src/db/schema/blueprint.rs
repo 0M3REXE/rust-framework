@@ -330,9 +330,16 @@ impl Blueprint {
     }
 
     /// Binary data: `blob` on MySQL, MariaDB, and SQLite, and `bytea` on PostgreSQL. With
-    /// [`ColumnDefinition::length`], MySQL and MariaDB store up to that many bytes as `varbinary`.
+    /// [`ColumnDefinition::length`], MySQL and MariaDB store up to that many bytes as `varbinary`,
+    /// or exactly that many as `binary` with [`ColumnDefinition::fixed`].
     pub fn binary(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
-        self.column(name, Type::Binary(None))
+        self.column(
+            name,
+            Type::Binary {
+                length: None,
+                fixed: false,
+            },
+        )
     }
 
     /// A UUID: `uuid` on PostgreSQL and MariaDB, and `char(36)` on MySQL.
@@ -778,8 +785,26 @@ impl ColumnDefinition {
     pub fn length(&mut self, length: u32) -> &mut Self {
         match &mut self.kind {
             Type::String(current) | Type::Char(current) => *current = length,
-            Type::Binary(current) => *current = Some(length),
+            Type::Binary { length: current, .. } => *current = Some(length),
             _ => return self.misused("length"),
+        }
+        self
+    }
+
+    /// On MySQL and MariaDB, store a binary column's whole [`length`](Self::length) in every row,
+    /// as `binary`, such as 16 bytes for a UUID.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().create("devices", |table| {
+    ///     table.binary("uuid").length(16).fixed();
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn fixed(&mut self) -> &mut Self {
+        match &mut self.kind {
+            Type::Binary { fixed, .. } => *fixed = true,
+            _ => return self.misused("fixed"),
         }
         self
     }
@@ -954,7 +979,10 @@ pub(crate) enum Type {
         time_zone: bool,
     },
     Year,
-    Binary(Option<u32>),
+    Binary {
+        length: Option<u32>,
+        fixed: bool,
+    },
     Uuid,
     Ulid,
     IpAddress,
@@ -1017,7 +1045,7 @@ impl Type {
             Self::Time { .. } => "time",
             Self::Timestamp { .. } => "timestamp",
             Self::Year => "year",
-            Self::Binary(_) => "binary",
+            Self::Binary { .. } => "binary",
             Self::Uuid => "uuid",
             Self::Ulid => "ulid",
             Self::IpAddress => "ip_address",
@@ -1036,6 +1064,7 @@ pub struct IndexDefinition {
     pub(crate) columns: Vec<String>,
     pub(crate) name: Option<String>,
     pub(crate) language: Option<String>,
+    pub(crate) online: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1069,6 +1098,7 @@ impl IndexDefinition {
             columns,
             name: None,
             language: None,
+            online: false,
         }
     }
 
@@ -1083,6 +1113,22 @@ impl IndexDefinition {
     /// the index.
     pub fn language(&mut self, language: impl Into<String>) -> &mut Self {
         self.language = Some(language.into());
+        self
+    }
+
+    /// On PostgreSQL, build the index `concurrently`, so writes to the table continue while it
+    /// builds. PostgreSQL can't build an index concurrently in a transaction, so run the change on a
+    /// connection, such as in a migration that takes `&AnyConnection`. Other databases ignore this.
+    ///
+    /// ```no_run
+    /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    /// db.schema().alter("users", |table| {
+    ///     table.index("email").online();
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub const fn online(&mut self) -> &mut Self {
+        self.online = true;
         self
     }
 }
@@ -1118,6 +1164,16 @@ pub struct ForeignKeyDefinition {
     pub(crate) name: Option<String>,
     pub(crate) on_delete: Option<ReferentialAction>,
     pub(crate) on_update: Option<ReferentialAction>,
+    pub(crate) deferral: Option<Deferral>,
+}
+
+/// When a deferrable foreign key checks its references.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Deferral {
+    /// On each statement, unless the transaction runs `set constraints all deferred`.
+    Deferrable,
+    /// When the transaction commits.
+    InitiallyDeferred,
 }
 
 /// What a foreign key does to a row when the row it references is deleted or its key changes.
@@ -1169,6 +1225,7 @@ impl ForeignKeyDefinition {
             name: None,
             on_delete: None,
             on_update: None,
+            deferral: None,
         }
     }
 
@@ -1225,9 +1282,32 @@ impl ForeignKeyDefinition {
         self.on_update = Some(ReferentialAction::NoAction);
         self
     }
+
+    /// Let a transaction defer this key's checks to its commit, as
+    /// [`without_foreign_key_constraints`](super::Schema::without_foreign_key_constraints) does on
+    /// PostgreSQL. PostgreSQL and SQLite support deferred checks. MySQL and MariaDB ignore this.
+    pub const fn deferrable(&mut self) -> &mut Self {
+        self.deferral = Some(Deferral::Deferrable);
+        self
+    }
+
+    /// Check this key's references when the transaction commits, so a transaction can insert rows
+    /// in any order. PostgreSQL and SQLite support deferred checks. MySQL and MariaDB ignore this.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().alter("employees", |table| {
+    ///     table.foreign_id("manager_id").references("employees").initially_deferred();
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub const fn initially_deferred(&mut self) -> &mut Self {
+        self.deferral = Some(Deferral::InitiallyDeferred);
+        self
+    }
 }
 
-/// One column name or several: a string, an array, or a `Vec`.
+/// One column name or several: a string, or an array, slice, or `Vec` of them.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't name columns",
     label = "expected a column name or a list of them",
@@ -1259,6 +1339,12 @@ impl<T: Into<String>, const N: usize> IntoColumns for [T; N] {
 impl<T: Into<String>> IntoColumns for Vec<T> {
     fn into_columns(self) -> Vec<String> {
         self.into_iter().map(Into::into).collect()
+    }
+}
+
+impl<T: AsRef<str>> IntoColumns for &[T] {
+    fn into_columns(self) -> Vec<String> {
+        self.iter().map(|name| name.as_ref().to_owned()).collect()
     }
 }
 

@@ -149,6 +149,7 @@ fn types(table: &mut Blueprint) {
     table.ip_address("y");
     table.mac_address("z");
     table.foreign_uuid("aa");
+    table.binary("ab").length(16).fixed();
     table.morphs("taggable");
     table.remember_token();
 }
@@ -158,7 +159,7 @@ fn column_types_compile_for_sqlite() {
     assert_eq!(
         sql(&sqlite().schema().create("types", types)),
         [
-            "create table `types` (`a` integer primary key autoincrement not null, `b` integer not null, `c` integer not null, `d` integer not null, `e` integer not null, `f` float not null, `g` double not null, `h` varchar not null, `i` text not null, `j` text not null, `k` text not null, `l` varchar check (`l` in ('x', 'y')) not null, `m` text not null, `n` date not null, `o` datetime not null, `p` datetime not null, `q` time not null, `r` time not null, `s` datetime not null, `t` integer not null, `u` blob not null, `v` blob not null, `w` varchar not null, `x` varchar not null, `y` varchar not null, `z` varchar not null, `aa` varchar not null, `taggable_type` varchar not null, `taggable_id` integer not null, `remember_token` varchar null)",
+            "create table `types` (`a` integer primary key autoincrement not null, `b` integer not null, `c` integer not null, `d` integer not null, `e` integer not null, `f` float not null, `g` double not null, `h` varchar not null, `i` text not null, `j` text not null, `k` text not null, `l` varchar check (`l` in ('x', 'y')) not null, `m` text not null, `n` date not null, `o` datetime not null, `p` datetime not null, `q` time not null, `r` time not null, `s` datetime not null, `t` integer not null, `u` blob not null, `v` blob not null, `w` varchar not null, `x` varchar not null, `y` varchar not null, `z` varchar not null, `aa` varchar not null, `ab` blob not null, `taggable_type` varchar not null, `taggable_id` integer not null, `remember_token` varchar null)",
             "create index `types_taggable_type_taggable_id_index` on `types` (`taggable_type`, `taggable_id`)",
         ]
     );
@@ -170,7 +171,7 @@ fn column_types_compile_for_postgres() {
     assert_eq!(
         sql(&postgres().schema().create("types", types)),
         [
-            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(0) with time zone not null, "q" time(0) without time zone not null, "r" time(0) with time zone not null, "s" timestamp(0) with time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" inet not null, "z" macaddr not null, "aa" uuid not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
+            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(0) with time zone not null, "q" time(0) without time zone not null, "r" time(0) with time zone not null, "s" timestamp(0) with time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" inet not null, "z" macaddr not null, "aa" uuid not null, "ab" bytea not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
             r#"create index "types_taggable_type_taggable_id_index" on "types" ("taggable_type", "taggable_id")"#,
         ]
     );
@@ -183,7 +184,7 @@ fn column_types_compile_for_mysql_and_mariadb() {
     let expected = |uuid: &str| {
         vec![
             format!(
-                "create table `types` (`a` int unsigned not null auto_increment primary key, `b` tinyint not null, `c` smallint not null, `d` mediumint not null, `e` bigint not null, `f` float(53) not null, `g` double not null, `h` char(2) not null, `i` tinytext not null, `j` mediumtext not null, `k` longtext not null, `l` enum('x', 'y') not null, `m` json not null, `n` date not null, `o` datetime(3) not null, `p` datetime not null, `q` time not null, `r` time not null, `s` timestamp not null, `t` year not null, `u` blob not null, `v` varbinary(16) not null, `w` {uuid} not null, `x` char(26) not null, `y` varchar(45) not null, `z` varchar(17) not null, `aa` {uuid} not null, `taggable_type` varchar(255) not null, `taggable_id` bigint unsigned not null, `remember_token` varchar(100) null)"
+                "create table `types` (`a` int unsigned not null auto_increment primary key, `b` tinyint not null, `c` smallint not null, `d` mediumint not null, `e` bigint not null, `f` float(53) not null, `g` double not null, `h` char(2) not null, `i` tinytext not null, `j` mediumtext not null, `k` longtext not null, `l` enum('x', 'y') not null, `m` json not null, `n` date not null, `o` datetime(3) not null, `p` datetime not null, `q` time not null, `r` time not null, `s` timestamp not null, `t` year not null, `u` blob not null, `v` varbinary(16) not null, `w` {uuid} not null, `x` char(26) not null, `y` varchar(45) not null, `z` varchar(17) not null, `aa` {uuid} not null, `ab` binary(16) not null, `taggable_type` varchar(255) not null, `taggable_id` bigint unsigned not null, `remember_token` varchar(100) null)"
             ),
             "alter table `types` add index `types_taggable_type_taggable_id_index`(`taggable_type`, `taggable_id`)"
                 .to_owned(),
@@ -401,14 +402,15 @@ fn sqlite_rebuilds_a_table_from_its_definition_when_it_runs() {
 }
 
 fn keys(table: &mut Blueprint) {
-    table.unique("email").name("users_mail_unique");
+    table.unique("email").name("users_mail_unique").online();
     table.full_text(["name", "bio"]).language("simple");
     table.primary(["id", "team_id"]);
     table
         .foreign(["team_id"])
         .references("teams", ["id"])
         .null_on_delete()
-        .cascade_on_update();
+        .cascade_on_update()
+        .initially_deferred();
     table.check("users_name_check", col("name").ne(""));
     table.comment("People");
 }
@@ -419,10 +421,11 @@ fn indexes_and_constraints_compile_for_postgres() {
     assert_eq!(
         sql(&postgres().schema().alter("users", keys)),
         [
-            r#"alter table "users" add constraint "users_mail_unique" unique ("email")"#,
+            r#"create unique index concurrently "users_mail_unique" on "users" ("email")"#,
+            r#"alter table "users" add constraint "users_mail_unique" unique using index "users_mail_unique""#,
             r#"create index "users_name_bio_fulltext" on "users" using gin ((to_tsvector('simple', "name") || to_tsvector('simple', "bio")))"#,
             r#"alter table "users" add primary key ("id", "team_id")"#,
-            r#"alter table "users" add constraint "users_team_id_foreign" foreign key ("team_id") references "teams" ("id") on delete set null on update cascade"#,
+            r#"alter table "users" add constraint "users_team_id_foreign" foreign key ("team_id") references "teams" ("id") on delete set null on update cascade deferrable initially deferred"#,
             r#"alter table "users" add constraint "users_name_check" check ("name" <> E'')"#,
             r#"comment on table "users" is E'People'"#,
         ]
@@ -693,14 +696,18 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     db.schema()
         .create("sb_posts", |table| {
             table.id();
-            table.foreign_id("user_id").references("sb_users").cascade_on_delete();
+            table
+                .foreign_id("user_id")
+                .references("sb_users")
+                .cascade_on_delete()
+                .deferrable();
             table.string("title");
             table.text("body").nullable();
             table.integer("price");
             table.integer("quantity").default(1);
             table.integer("total").stored_as(col("price") * col("quantity"));
             table.timestamps();
-            table.index(["user_id", "created_at"]);
+            table.index(["user_id", "created_at"]).online();
             if driver != Driver::Sqlite {
                 table.full_text(["title", "body"]);
             }

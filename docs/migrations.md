@@ -79,7 +79,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction
 
-Some statements can't run in a transaction, such as PostgreSQL's `CREATE INDEX CONCURRENTLY`, and a large backfill may need to commit in chunks. To run a migration without a transaction, take `&AnyConnection` instead:
+Some statements can't run in a transaction, such as an [`online`](schema.md#indexes) index build on PostgreSQL, and a large backfill may need to commit in chunks. To run a migration without a transaction, take `&AnyConnection` instead:
 
 ```rust
 // database/migrations/2026_10_27_160000_index_posts_slug.rs
@@ -88,7 +88,11 @@ use laravel::db::AnyConnection;
 pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
     // A failed concurrent build leaves an invalid index behind, so drop it before trying again.
     db.query("DROP INDEX CONCURRENTLY IF EXISTS posts_slug_index").statement().await?;
-    db.query("CREATE UNIQUE INDEX CONCURRENTLY posts_slug_index ON posts (slug)").statement().await?;
+    db.schema()
+        .alter("posts", |table| {
+            table.index("slug").online();
+        })
+        .await?;
 
     Ok(())
 }

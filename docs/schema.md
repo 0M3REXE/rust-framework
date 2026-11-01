@@ -152,7 +152,7 @@ Each column type is a blueprint method that takes the column's name:
 | `timestamps()`, `timestamps_tz()` | Nullable `created_at` and `updated_at` columns |
 | `soft_deletes()`, `soft_deletes_tz()` | A nullable `deleted_at` column |
 | `year` | A year |
-| `binary` | Binary data. With `.length(n)`, MySQL and MariaDB store `varbinary(n)` |
+| `binary` | Binary data. With `.length(n)`, MySQL and MariaDB store `varbinary(n)`. Add `.fixed()` for `binary(n)` |
 | `uuid`, `ulid` | A UUID or ULID |
 | `foreign_id`, `foreign_uuid`, `foreign_ulid` | A key of another table, ready for [a foreign key](#foreign-keys) |
 | `ip_address`, `mac_address` | A network address. PostgreSQL uses `inet` and `macaddr` |
@@ -309,6 +309,16 @@ table.unique(["team_id", "email"]).name("users_team_email_unique");
 
 On PostgreSQL, a full-text index indexes the same expression that `db::search` compiles to, with the `english` configuration. Set another with `.language("simple")`, and pass the same one to the search's `language`, so searches use the index.
 
+Building an index locks the table against writes until it finishes. On PostgreSQL, `.online()` builds it `concurrently`, so writes continue. PostgreSQL can't do this in a transaction, so run the change in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.online()`:
+
+```rust
+db.schema()
+    .alter("users", |table| {
+        table.index("last_seen_at").online();
+    })
+    .await?;
+```
+
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
 
@@ -350,6 +360,12 @@ These methods choose what happens when the referenced row is deleted or its key 
 | `restrict_on_delete()`, `restrict_on_update()` | Refuses the change |
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
+
+On PostgreSQL and SQLite, a foreign key can check its references when the transaction commits instead, so the transaction can insert rows in any order. `.initially_deferred()` always waits for the commit. `.deferrable()` checks each statement unless the transaction defers it, as [`without_foreign_key_constraints`](#turning-foreign-key-checks-off) does on PostgreSQL. MySQL and MariaDB ignore both:
+
+```rust
+table.foreign_id("manager_id").references("employees").initially_deferred();
+```
 
 A foreign key is named `{table}_{columns}_foreign` unless you give it a `.name(..)`. Drop it by its name or by its columns:
 

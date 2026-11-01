@@ -6,7 +6,9 @@
 use std::fmt::Write as _;
 
 use super::Operation;
-use super::blueprint::{Blueprint, ColumnDefinition, ColumnValue, Command, ForeignKeyDefinition, IndexDefinition};
+use super::blueprint::{
+    Blueprint, ColumnDefinition, ColumnValue, Command, Deferral, ForeignKeyDefinition, IndexDefinition,
+};
 use super::blueprint::{IndexKind, IntegerSize, Position, TextSize, Type, index_name};
 use super::sqlite::{Rebuild, Task};
 use crate::Result;
@@ -476,12 +478,21 @@ impl Ddl {
         let table = self.table(&blueprint.table);
         let quoted = self.quote(&name);
         let columns = self.columns(&index.columns);
+        let concurrently = if index.online { "concurrently " } else { "" };
         let sql = match (self.driver, index.kind) {
             (_, IndexKind::Primary) => unreachable!("primary keys aren't indexes here"),
+            (Driver::Postgres, IndexKind::Unique) if index.online => {
+                self.sql(format!(
+                    "create unique index concurrently {quoted} on {table} ({columns})"
+                ));
+                format!("alter table {table} add constraint {quoted} unique using index {quoted}")
+            }
             (Driver::Postgres, IndexKind::Unique) => {
                 format!("alter table {table} add constraint {quoted} unique ({columns})")
             }
-            (Driver::Postgres, IndexKind::Index) => format!("create index {quoted} on {table} ({columns})"),
+            (Driver::Postgres, IndexKind::Index) => {
+                format!("create index {concurrently}{quoted} on {table} ({columns})")
+            }
             (Driver::Postgres, IndexKind::FullText) => {
                 let language = sql_name(index.language.as_deref().unwrap_or("english"))?;
                 let vectors: Vec<String> = index
@@ -490,15 +501,15 @@ impl Ddl {
                     .map(|column| format!("to_tsvector('{language}', {})", self.quote(column)))
                     .collect();
                 format!(
-                    "create index {quoted} on {table} using gin (({}))",
+                    "create index {concurrently}{quoted} on {table} using gin (({}))",
                     vectors.join(" || ")
                 )
             }
             (Driver::Postgres, IndexKind::Spatial) => {
-                format!("create index {quoted} on {table} using gist ({columns})")
+                format!("create index {concurrently}{quoted} on {table} using gist ({columns})")
             }
             (Driver::Postgres, IndexKind::Vector) => {
-                format!("create index {quoted} on {table} using hnsw ({columns} vector_cosine_ops)")
+                format!("create index {concurrently}{quoted} on {table} using hnsw ({columns} vector_cosine_ops)")
             }
             (Driver::MySql | Driver::MariaDb, IndexKind::Unique) => {
                 format!("alter table {table} add unique {quoted}({columns})")
@@ -556,6 +567,11 @@ impl Ddl {
         }
         if let Some(action) = foreign.on_update {
             let _ = write!(sql, " on update {}", action.sql());
+        }
+        match (self.driver, foreign.deferral) {
+            (Driver::MySql | Driver::MariaDb, _) | (_, None) => {}
+            (_, Some(Deferral::Deferrable)) => sql.push_str(" deferrable"),
+            (_, Some(Deferral::InitiallyDeferred)) => sql.push_str(" deferrable initially deferred"),
         }
 
         sql
@@ -715,7 +731,12 @@ impl Ddl {
         let literal = expr.is_value();
         let text_like = matches!(
             column.kind,
-            Type::Text(_) | Type::Json | Type::Jsonb | Type::Binary(None) | Type::Geometry | Type::Geography
+            Type::Text(_)
+                | Type::Json
+                | Type::Jsonb
+                | Type::Binary { length: None, .. }
+                | Type::Geometry
+                | Type::Geography
         );
         let expression_only = self.driver == Driver::MySql && text_like;
         // MariaDB keeps a literal default as the column's value, except on text-like columns.
@@ -781,7 +802,7 @@ impl Ddl {
                     )
                 }
                 Type::Year => "integer".into(),
-                Type::Binary(_) => "bytea".into(),
+                Type::Binary { .. } => "bytea".into(),
                 Type::Uuid => "uuid".into(),
                 Type::Ulid => "char(26)".into(),
                 Type::IpAddress => "inet".into(),
@@ -826,8 +847,20 @@ impl Ddl {
                 Type::Timestamp { precision, .. } => with_precision("timestamp", *precision),
                 Type::Time { precision, .. } => with_precision("time", *precision),
                 Type::Year => "year".into(),
-                Type::Binary(None) => "blob".into(),
-                Type::Binary(Some(length)) => format!("varbinary({length})"),
+                Type::Binary {
+                    length: None,
+                    fixed: true,
+                } => {
+                    return Err(crate::abort_with(
+                        500,
+                        format!("`fixed` needs a `length`, as on column `{}`", column.name),
+                    ));
+                }
+                Type::Binary { length: None, .. } => "blob".into(),
+                Type::Binary {
+                    length: Some(length),
+                    fixed,
+                } => format!("{}binary({length})", if *fixed { "" } else { "var" }),
                 Type::Uuid if self.driver == Driver::MariaDb => "uuid".into(),
                 Type::Uuid => "char(36)".into(),
                 Type::Ulid => "char(26)".into(),
@@ -858,7 +891,7 @@ impl Ddl {
                 Type::Date => "date".into(),
                 Type::DateTime { .. } | Type::Timestamp { .. } => "datetime".into(),
                 Type::Time { .. } => "time".into(),
-                Type::Binary(_) => "blob".into(),
+                Type::Binary { .. } => "blob".into(),
                 Type::Geometry | Type::Geography => "geometry".into(),
                 Type::Vector(_) => return Err(vector_error()),
             },

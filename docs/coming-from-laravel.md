@@ -432,6 +432,9 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `->fulltext()->language('simple')` | `.full_text()`, or `table.full_text([..]).language("simple")` |
 | A raw `ALTER TABLE .. ADD CONSTRAINT .. CHECK` statement | `table.check("products_price_check", col("price").ge(0))` |
 | `$table->dropForeign(['user_id'])`, `dropUnique`, `dropIndex` | `table.drop_foreign(["user_id"])`, `drop_unique`, `drop_index` |
+| `$table->binary('data', length: 16, fixed: true)` | `table.binary("data").length(16).fixed()` |
+| `$table->string('email')->unique()->online()` | `table.unique("email").online()`. The column modifier has no `online` |
+| `->deferrable()->initiallyImmediate(false)` | `.initially_deferred()`, or `.deferrable()` alone. SQLite supports both too |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
