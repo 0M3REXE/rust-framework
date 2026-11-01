@@ -12,7 +12,7 @@ pub use self::compile::Sql;
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
     Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Selection,
-    Source, Values, all, any, col, excluded, exists,
+    Source, Values, all, any, col, excluded, exists, value,
 };
 
 use self::expr::SourceKind;

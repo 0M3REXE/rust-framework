@@ -48,7 +48,7 @@ pub use self::backend::Backend;
 pub use self::builder::{
     Builder, Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections,
     IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Selection, Source, Sql, Values, all, any, col,
-    excluded, exists, sub, table,
+    excluded, exists, sub, table, value,
 };
 pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;

@@ -286,6 +286,15 @@ let latest = db::table("orders").select([col("total").max()]);
 let big_spenders = db::table("orders").filter(col("total").eq(latest));
 ```
 
+To put a subquery or a plain value on the left of a comparison, wrap it in `db::value`:
+
+```rust
+let plan = db::table("plans").select(["name"]).filter(col("plans.id").eq(col("users.plan_id")));
+let pro_users = db::table("users").filter(db::value(plan).eq("Pro"));
+
+let in_range = db::table("products").filter(db::value(100).between(col("min_price"), col("max_price")));
+```
+
 To select a subquery's value as a column, name it with `alias`:
 
 ```rust
