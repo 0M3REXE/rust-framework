@@ -265,7 +265,7 @@ tx.schema()
     .await?;
 ```
 
-`drop_column` takes one name or a list. `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` drop the columns their counterparts add.
+`drop_column` takes one name or a list. Dropping a column drops the indexes on it too, except that MySQL and MariaDB take the column out of an index on several columns and keep the index. `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` drop the columns their counterparts add.
 
 <a name="indexes"></a>
 ## Indexes
@@ -423,7 +423,7 @@ Types and defaults are SQL, as the database reports them, so they differ between
 <a name="how-sqlite-changes-tables"></a>
 ## How SQLite changes tables
 
-SQLite can rename and drop columns in place, and add columns whose default is a value. SQLite needs a new table for these changes:
+SQLite can rename columns in place, and add columns whose default is a value. It drops a column in place after Laravel Omega drops the indexes on it. SQLite needs a new table for these changes:
 
 - Changing a column.
 - Adding a primary key, foreign key, or check, or dropping one.
@@ -455,4 +455,4 @@ let statements = db.schema()
     .to_sql()?;
 ```
 
-On SQLite, a change that rebuilds the table or renames an index has no SQL until it runs, because it reads the table's definition from the database. `to_sql` fails for those.
+On SQLite, a change that rebuilds the table, renames an index, or drops a column has no SQL until it runs, because it reads the table's definition from the database. `to_sql` fails for those.

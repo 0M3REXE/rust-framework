@@ -236,15 +236,15 @@ impl Change<'_> {
     ///
     /// # Errors
     /// Fails when the change can't compile for the database, such as a vector column on SQLite.
-    /// Fails on SQLite when the change rebuilds the table or renames an index, because both read
-    /// the table's current definition from the database.
+    /// Fails on SQLite when the change rebuilds the table, renames an index, or drops a column,
+    /// because these read the table's current definition from the database.
     pub fn to_sql(&self) -> Result<Vec<String>> {
         let steps = compile::plan(self.on.driver(), &self.operation).map_err(|error| error.at(self.location))?;
         steps
             .into_iter()
             .map(|step| match step {
                 Step::Sql(sql) => Ok(sql),
-                Step::Rebuild(_) | Step::RenameIndex { .. } => Err(crate::abort_with(
+                Step::Rebuild(_) | Step::RenameIndex { .. } | Step::DropColumns { .. } => Err(crate::abort_with(
                     500,
                     "SQLite makes this change from the table's current definition, so it has no SQL until it runs",
                 )
@@ -274,6 +274,10 @@ impl<'a> IntoFuture for Change<'a> {
                     Step::Rebuild(rebuild) => on.atomically(location, sqlite::Task::Rebuild(rebuild)).await?,
                     Step::RenameIndex { table, from, to } => {
                         on.atomically(location, sqlite::Task::RenameIndex { table, from, to })
+                            .await?;
+                    }
+                    Step::DropColumns { table, columns } => {
+                        on.atomically(location, sqlite::Task::DropColumns { table, columns })
                             .await?;
                     }
                 }

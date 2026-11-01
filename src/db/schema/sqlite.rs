@@ -13,6 +13,7 @@ use crate::db::template::quote;
 pub(super) enum Task {
     Rebuild(Rebuild),
     RenameIndex { table: String, from: String, to: String },
+    DropColumns { table: String, columns: Vec<String> },
 }
 
 pub(super) async fn run(
@@ -23,6 +24,7 @@ pub(super) async fn run(
     let result = match task {
         Task::Rebuild(rebuild) => self::rebuild(tx, location, rebuild).await,
         Task::RenameIndex { table, from, to } => rename_index(tx, location, &table, &from, &to).await,
+        Task::DropColumns { table, columns } => drop_columns(tx, location, &table, &columns).await,
     };
     result.map_err(|error| error.at(location))
 }
@@ -110,6 +112,49 @@ async fn rebuild(
         ),
     ];
     for sql in statements.into_iter().chain(dependents) {
+        tx.query(sql).at(location).statement().await?;
+    }
+
+    Ok(())
+}
+
+/// Drop columns in place. SQLite refuses to drop a column that an index covers, so drop the
+/// indexes on it first, as the other databases do.
+async fn drop_columns(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    table: &str,
+    columns: &[String],
+) -> Result<()> {
+    let (schema, name) = split(table);
+    let covering: Vec<String> = tx
+        .query(
+            "select distinct l.name from pragma_index_list(?, ?) l, pragma_index_info(l.name, ?) i \
+             where l.origin = 'c' and i.name collate nocase in (select value from json_each(?))"
+                .into(),
+        )
+        .at(location)
+        .bind(name)
+        .bind(schema)
+        .bind(schema)
+        .bind(serde_json::to_string(columns)?)
+        .select_as()
+        .await?;
+    for index in covering {
+        let sql = format!(
+            "drop index {}.{}",
+            quote(Driver::Sqlite, schema),
+            quote(Driver::Sqlite, &index)
+        );
+        tx.query(sql).at(location).statement().await?;
+    }
+    for column in columns {
+        let sql = format!(
+            "alter table {}.{} drop column {}",
+            quote(Driver::Sqlite, schema),
+            quote(Driver::Sqlite, name),
+            quote(Driver::Sqlite, column)
+        );
         tx.query(sql).at(location).statement().await?;
     }
 

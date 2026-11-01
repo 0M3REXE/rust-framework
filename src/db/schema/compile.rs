@@ -20,7 +20,16 @@ use crate::db::{Condition, Driver, Expr, Literal, Value};
 pub(crate) enum Step {
     Sql(String),
     Rebuild(Rebuild),
-    RenameIndex { table: String, from: String, to: String },
+    RenameIndex {
+        table: String,
+        from: String,
+        to: String,
+    },
+    /// Drop columns, with the SQLite indexes that cover them, which SQLite won't drop itself.
+    DropColumns {
+        table: String,
+        columns: Vec<String>,
+    },
 }
 
 /// The changes a SQLite rebuild makes to the table's definition.
@@ -283,12 +292,10 @@ impl Ddl {
                         .collect();
                     self.sql(format!("alter table {table} {}", drops.join(", ")));
                 }
-                Driver::Sqlite => {
-                    for column in columns {
-                        let sql = format!("alter table {table} drop column {}", self.quote(column));
-                        self.sql(sql);
-                    }
-                }
+                Driver::Sqlite => self.steps.push(Step::DropColumns {
+                    table: blueprint.table.clone(),
+                    columns: columns.clone(),
+                }),
             },
             Command::RenameColumn { from, to } => {
                 let sql = format!(

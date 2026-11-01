@@ -525,7 +525,7 @@ impl Blueprint {
         self.options.comment = Some(comment.into());
     }
 
-    /// Drop one or more columns.
+    /// Drop one or more columns, and the indexes on them.
     pub fn drop_column(&mut self, columns: impl IntoColumns) {
         self.commands.push(Command::DropColumns(columns.into_columns()));
     }

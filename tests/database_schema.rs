@@ -350,11 +350,10 @@ fn dropping_and_renaming_compiles_for_mysql_and_mariadb() {
 }
 
 #[test]
-fn sqlite_drops_and_renames_columns_in_place() {
+fn sqlite_adds_and_renames_columns_in_place() {
     assert_eq!(
         sql(&sqlite().schema().alter("users", |table| {
             table.rename_column("bio", "about");
-            table.drop_column(["legacy_flags", "legacy_notes"]);
             table.drop_index(["team_id"]);
             table.string("nickname").nullable().unique();
         })),
@@ -362,8 +361,6 @@ fn sqlite_drops_and_renames_columns_in_place() {
             "alter table `users` add column `nickname` varchar null",
             "create unique index `users_nickname_unique` on `users` (`nickname`)",
             "alter table `users` rename column `bio` to `about`",
-            "alter table `users` drop column `legacy_flags`",
-            "alter table `users` drop column `legacy_notes`",
             "drop index `users_team_id_index`",
         ]
     );
@@ -374,6 +371,12 @@ fn sqlite_rebuilds_a_table_from_its_definition_when_it_runs() {
     assert_eq!(
         error(&sqlite().schema().alter("users", |table| {
             table.string("name").nullable().change();
+        })),
+        "SQLite makes this change from the table's current definition, so it has no SQL until it runs"
+    );
+    assert_eq!(
+        error(&sqlite().schema().alter("users", |table| {
+            table.drop_column("legacy_flags");
         })),
         "SQLite makes this change from the table's current definition, so it has no SQL until it runs"
     );
@@ -729,6 +732,8 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             table.timestamp("seen_at").nullable().use_current();
             table.integer("double_votes").stored_as(col("votes") * 2);
             table.string("source").default(db::raw!("lower('WEB')"));
+            table.string("code").nullable().unique();
+            table.index(["name", "code"]);
         })
         .await?;
     let (source, double_votes): (String, i64) = users()
@@ -739,10 +744,10 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     assert_eq!((source.as_str(), double_votes), ("web", 0));
     db.schema()
         .alter("sb_users", |table| {
-            table.drop_column(["seen_at", "double_votes", "source"]);
+            table.drop_column(["seen_at", "double_votes", "source", "code"]);
         })
         .await?;
-    assert!(!db.schema().has_column("sb_users", "source").await?);
+    assert!(!db.schema().has_column("sb_users", "code").await?);
     db.schema()
         .alter("sb_users", |table| {
             table.drop_unique("sb_users_mail_unique");
