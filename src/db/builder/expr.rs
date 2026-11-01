@@ -104,6 +104,13 @@ impl IntoExpr for Vector {
     }
 }
 
+/// `None` is SQL `null`, so a nullable vector writes the value or NULL.
+impl IntoExpr for Option<Vector> {
+    fn into_expr(self) -> Expr {
+        self.map(Expr::from).into_expr()
+    }
+}
+
 /// A random number for each row, to sort rows in random order: `order_by(db::random())`.
 ///
 /// ```

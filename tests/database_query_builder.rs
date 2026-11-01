@@ -1915,7 +1915,7 @@ async fn vectors_run_on_mariadb() -> laravel::Result<()> {
             .insert(values! { title: "copy", embedding: close.clone() })
             .await?;
         documents()
-            .insert(values! { title: "unembedded", embedding: missing.map(db::Expr::from) })
+            .insert(values! { title: "unembedded", embedding: missing })
             .await?;
         let copied: Vec<Option<db::Vector>> = documents()
             .filter(col("title").is_in(["copy", "unembedded"]))
