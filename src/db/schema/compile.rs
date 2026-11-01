@@ -403,9 +403,32 @@ impl Ddl {
                             ),
                         ));
                     }
+                    // An auto-incrementing column's default draws from its sequence.
+                    None if is_auto_increment(column) => {}
                     None => clauses.push(format!("alter column {name} drop default")),
                 }
+                // The check constraint that holds an enumeration's values is named after its column.
+                if let Type::Enum(values) = &column.kind {
+                    let check = self.quote(&format!("{}_{}_check", blueprint.table.name, column.name));
+                    clauses.push(format!("drop constraint if exists {check}"));
+                    clauses.push(format!(
+                        "add constraint {check} check ({name} in ({}))",
+                        self.list(values)?
+                    ));
+                }
                 self.sql(format!("alter table {table} {}", clauses.join(", ")));
+                // A serial column's sequence keeps the type it was created with, which caps the key.
+                if let Type::Integer {
+                    size: IntegerSize::Big,
+                    auto_increment: true,
+                    ..
+                } = column.kind
+                {
+                    let sequence = blueprint
+                        .table
+                        .in_schema(self.driver, &format!("{}_{}_seq", blueprint.table.name, column.name));
+                    self.sql(format!("alter sequence {sequence} as bigint"));
+                }
             }
             Driver::Sqlite => unreachable!("SQLite rebuilds the table to change a column"),
         }
@@ -417,6 +440,7 @@ impl Ddl {
     fn change_type(&self, column: &ColumnDefinition) -> Result<String> {
         match column.kind {
             Type::Integer { size, .. } => Ok(postgres_integer(size).into()),
+            Type::Enum(_) => Ok("varchar(255)".into()),
             _ => self.column_type(column),
         }
     }
@@ -625,8 +649,13 @@ impl Ddl {
                 if column.invisible {
                     sql.push_str(" invisible");
                 }
+                // A changed column keeps the table's primary key, so naming it again would define two.
                 if auto_increment {
-                    sql.push_str(" auto_increment primary key");
+                    sql.push_str(if column.change {
+                        " auto_increment"
+                    } else {
+                        " auto_increment primary key"
+                    });
                 }
                 if let Some(comment) = &column.comment {
                     let _ = write!(sql, " comment {}", self.text(comment)?);
@@ -998,6 +1027,16 @@ fn with_precision(name: &str, precision: u8) -> String {
     } else {
         name.into()
     }
+}
+
+const fn is_auto_increment(column: &ColumnDefinition) -> bool {
+    matches!(
+        column.kind,
+        Type::Integer {
+            auto_increment: true,
+            ..
+        }
+    )
 }
 
 /// The primary key's columns, in order.

@@ -940,6 +940,33 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
         );
     }
 
+    // Adding an enumeration value and widening an auto-incrementing key are common changes.
+    db.schema().drop_if_exists("sb_tickets").await?;
+    db.schema()
+        .create("sb_tickets", |table| {
+            table.increments("id");
+            table.enumeration("status", ["open", "closed"]).default("open");
+        })
+        .await?;
+    let tickets = || db.table("sb_tickets");
+    tickets().insert(values! { status: "closed" }).await?;
+    db.schema()
+        .alter("sb_tickets", |table| {
+            table.big_increments("id").change();
+            table
+                .enumeration("status", ["open", "closed", "archived"])
+                .default("open")
+                .change();
+        })
+        .await?;
+    tickets().insert(values! { status: "archived" }).await?;
+    assert!(
+        tickets().insert(values! { status: "lost" }).await.is_err(),
+        "the new values are still checked"
+    );
+    assert_eq!(tickets().pluck::<i64>("id").await?, [1, 2]);
+    db.schema().drop("sb_tickets").await?;
+
     db.schema().drop("sb_articles").await?;
     db.schema().drop("sb_users").await?;
     assert!(!db.schema().has_table("sb_users").await?);
