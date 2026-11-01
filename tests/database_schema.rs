@@ -574,6 +574,22 @@ fn misused_blueprints_fail_with_the_fix() {
         })),
         "full-text indexes run on PostgreSQL, MySQL, and MariaDB, not SQLite"
     );
+    assert_eq!(
+        error(&db.schema().alter("users", |table| {
+            table.date("birthday").using(db::raw!("birthday::date"));
+        })),
+        "`using` converts the values of a column that `change` changes; add `change` to column `birthday`"
+    );
+    assert_eq!(
+        error(&db.schema().create("users", |table| {
+            table.integer("number").starting_value(1000);
+        })),
+        "`starting_value` needs an auto-incrementing column; add `auto_increment` to column `number`"
+    );
+    let numbered = db.schema().create("invoices", |table| {
+        table.integer("number").starting_value(1000).auto_increment();
+    });
+    assert!(numbered.to_sql().is_ok(), "the modifiers' order doesn't matter");
 }
 
 #[cfg(feature = "database-mysql")]

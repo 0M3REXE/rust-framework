@@ -575,6 +575,24 @@ impl Ddl {
                 ..
             }
         );
+        if column.starting_value.is_some() && !auto_increment {
+            return Err(crate::abort_with(
+                500,
+                format!(
+                    "`starting_value` needs an auto-incrementing column; add `auto_increment` to column `{}`",
+                    column.name
+                ),
+            ));
+        }
+        if column.using.is_some() && !column.change {
+            return Err(crate::abort_with(
+                500,
+                format!(
+                    "`using` converts the values of a column that `change` changes; add `change` to column `{}`",
+                    column.name
+                ),
+            ));
+        }
         let mut sql = format!("{} {}", self.quote(&column.name), self.column_type(column)?);
 
         match self.driver {

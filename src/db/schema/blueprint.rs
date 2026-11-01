@@ -770,16 +770,7 @@ impl ColumnDefinition {
     }
 
     /// The first value of an auto-incrementing column, on PostgreSQL, MySQL, and MariaDB.
-    pub fn starting_value(&mut self, value: u64) -> &mut Self {
-        if !matches!(
-            self.kind,
-            Type::Integer {
-                auto_increment: true,
-                ..
-            }
-        ) {
-            return self.misused("starting_value");
-        }
+    pub const fn starting_value(&mut self, value: u64) -> &mut Self {
         self.starting_value = Some(value);
         self
     }
