@@ -286,6 +286,14 @@ impl Decode for i64 {
                 if type_name == "DECIMAL" {
                     return whole(&Decimal::decode(row, index)?);
                 }
+                // SQLx has no Rust type for YEAR, which MySQL 8.4 reports for `year(..)`. It
+                // arrives as a two-byte integer.
+                if type_name == "YEAR" {
+                    return native_row
+                        .try_get_unchecked::<u16, _>(index)
+                        .map(Self::from)
+                        .map_err(native);
+                }
                 native_row.try_get(index)
             }
             #[cfg(feature = "database-sqlite")]
