@@ -12,7 +12,7 @@ pub use self::compile::Sql;
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
     Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Selection,
-    Source, Values, all, any, col, excluded, exists, value,
+    Source, Values, all, any, col, excluded, exists, random, value,
 };
 
 use self::expr::SourceKind;
@@ -262,6 +262,19 @@ impl Builder {
     /// `col("created_at").desc()`. Calls add to the ordering.
     pub fn order_by(mut self, order: impl Into<Order>) -> Self {
         self.query.order_by.push(order.into());
+        self
+    }
+
+    /// Remove every ordering, so `order_by` calls after it start a new one.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let newest = db::table("posts").order_by(col("created_at").desc());
+    /// let by_title = newest.clone().unordered().order_by("title");
+    /// ```
+    pub fn unordered(mut self) -> Self {
+        self.query.order_by.clear();
         self
     }
 

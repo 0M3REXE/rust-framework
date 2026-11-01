@@ -423,6 +423,15 @@ let users = db::table("users")
 db::table("users").order_by(col("created_at").desc()).order_by("name");
 ```
 
+`db::random()` sorts rows in random order. `unordered` removes every ordering, so `order_by` calls after it start a new one:
+
+```rust
+let quote: Option<Quote> = db::table("quotes").order_by(db::random()).first().await?;
+
+let newest = db::table("posts").order_by(col("created_at").desc());
+let by_title = newest.clone().unordered().order_by("title");
+```
+
 To sort in a direction from a request, parse it into `Direction`. Parsing accepts `asc` and `desc` in any case and fails with a 400 error otherwise:
 
 ```rust

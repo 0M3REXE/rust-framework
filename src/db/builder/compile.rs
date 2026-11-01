@@ -489,6 +489,10 @@ impl Compiler {
                 self.condition(condition, Group::Top)?;
                 self.sql.push(')');
             }
+            ExprKind::Random => self.sql.push_str(match self.driver {
+                Driver::Postgres | Driver::Sqlite => "random()",
+                Driver::MySql => "rand()",
+            }),
             ExprKind::Raw(raw) => self.raw(raw)?,
         }
 

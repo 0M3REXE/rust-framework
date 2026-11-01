@@ -87,6 +87,15 @@ fn filters_order_and_limit_compile_for_sqlite() {
         r#"select * from `orders` order by total - discount desc, id asc"#,
         &[],
     );
+    assert_sql(
+        &sqlite()
+            .table("users")
+            .order_by(col("created_at").desc())
+            .unordered()
+            .order_by(db::random()),
+        r#"select * from `users` order by random() asc"#,
+        &[],
+    );
 }
 
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
@@ -112,6 +121,19 @@ fn filters_order_and_limit_compile_per_driver() {
         "select `id`, `users`.`name` as `author` from `users` where `active` = ? and `votes` > ? order by `created_at` desc limit 10",
         &bindings,
     );
+    let shuffled = |connection: AnyConnection| {
+        connection
+            .table("users")
+            .order_by("name")
+            .unordered()
+            .order_by(db::random())
+    };
+    assert_sql(
+        &shuffled(postgres()),
+        r#"select * from "users" order by random() asc"#,
+        &[],
+    );
+    assert_sql(&shuffled(mysql()), "select * from `users` order by rand() asc", &[]);
 }
 
 #[test]

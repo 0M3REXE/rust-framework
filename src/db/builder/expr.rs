@@ -38,6 +38,17 @@ pub fn value(value: impl IntoExpr) -> Expr {
     value.into_expr()
 }
 
+/// A random number for each row, to sort rows in random order: `order_by(db::random())`.
+///
+/// ```
+/// use laravel::db;
+///
+/// let shuffled = db::table("quotes").order_by(db::random()).limit(3);
+/// ```
+pub fn random() -> Expr {
+    Expr(ExprKind::Random)
+}
+
 /// True when the query returns at least one row.
 ///
 /// ```
@@ -180,6 +191,7 @@ pub(crate) enum ExprKind {
     Aggregate(Aggregate, Box<Expr>),
     Subquery(Arc<Select>),
     Condition(Box<Condition>),
+    Random,
     Raw(Raw),
 }
 

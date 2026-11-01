@@ -399,6 +399,8 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `whereDate('created_at', $day)`, `whereYear(..)` | `col("created_at").date().eq(day)`, `col("created_at").year().eq(2026)` |
 | `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |
 | `selectRaw`, `whereRaw`, `DB::raw(..)` | `db::raw!("votes > {minimum}")`, accepted wherever an expression is |
+| `reorder()`, `reorder('title')` | `unordered()`, `unordered().order_by("title")` |
+| `inRandomOrder()` | `order_by(db::random())` |
 | `orderByRaw('price - discount desc')` | `order_by(db::raw!("price - discount").desc())` |
 | `insert([..])`, `insertGetId([..])` | `insert(values! { .. })`, `insert_get_id(values! { .. })` |
 | `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
