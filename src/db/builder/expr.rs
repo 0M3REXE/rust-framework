@@ -31,10 +31,10 @@ pub fn col(name: impl AsRef<str>) -> Expr {
 /// use laravel::db::{self, col};
 ///
 /// let plan = db::table("plans").select(["name"]).filter(col("plans.id").eq(col("users.plan_id")));
-/// let pro_users = db::table("users").filter(db::value(plan).eq("Pro"));
-/// let in_range = db::table("products").filter(db::value(100).between(col("min_price"), col("max_price")));
+/// let pro_users = db::table("users").filter(db::expr(plan).eq("Pro"));
+/// let in_range = db::table("products").filter(db::expr(100).between(col("min_price"), col("max_price")));
 /// ```
-pub fn value(value: impl IntoExpr) -> Expr {
+pub fn expr(value: impl IntoExpr) -> Expr {
     value.into_expr()
 }
 

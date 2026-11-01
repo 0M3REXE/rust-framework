@@ -306,7 +306,7 @@ fn between_like_dates_and_arithmetic_compile_for_sqlite() {
         .select(["name"])
         .filter(col("plans.id").eq(col("users.plan_id")));
     assert_sql(
-        &users().filter(db::value(plan).eq("Pro") & db::value(100).between(col("min_price"), col("max_price"))),
+        &users().filter(db::expr(plan).eq("Pro") & db::expr(100).between(col("min_price"), col("max_price"))),
         r#"select * from `users` where (select `name` from `plans` where `plans`.`id` = `users`.`plan_id`) = ? and ? between `min_price` and `max_price`"#,
         &[text("Pro"), value(100)],
     );
