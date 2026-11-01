@@ -404,6 +404,16 @@ PostgreSQL compiles the search to `to_tsvector(..) @@ plainto_tsquery(..)`, and 
 
 A query with a method for the other driver fails when it runs. MySQL ignores `language`, because its full-text index chooses the parser.
 
+Each database needs an index that matches the search exactly:
+
+- **PostgreSQL** uses a GIN index on the same expression the search compiles to, with the same language. For `db::search(["title", "body"], ..)`, that's `CREATE INDEX articles_search ON articles USING GIN ((to_tsvector('english', title) || to_tsvector('english', body)))`. Without it, the search still works but reads every row.
+- **MySQL** needs a `FULLTEXT` index on exactly the searched columns, such as `FULLTEXT (title, body)`. A search on any other set of columns fails with error 1191.
+
+The drivers match words differently. PostgreSQL stems words, so "running" finds "run". MySQL doesn't stem, so search for `run*` with `boolean()` to match word beginnings. MySQL's full-text index also doesn't see rows that aren't committed yet, so a test that inserts rows inside a rolled-back transaction finds nothing. Seed those rows outside the test's transaction.
+
+> [!WARNING]
+> MySQL's `boolean()` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode on MySQL, or `websearch()` on PostgreSQL, which accepts any input.
+
 A search filters rows but doesn't order them. To put the most relevant rows first, pass the search to `order_by` as well:
 
 ```rust
@@ -445,10 +455,23 @@ let documents = db::table("documents")
     .limit(10);
 ```
 
-To store an embedding, wrap it in `db::vector`:
+A row whose vector column is NULL has no distance. `similar_to` and filters on the distance leave it out, and `order_by` puts it after every other row in both directions.
+
+PostgreSQL fails when the embedding has a different number of dimensions than the column, or contains NaN or infinity. MariaDB returns no rows instead, so check the embedding's length before you search. A vector of all zeros has no direction, so its distance to anything is NaN and it matches no rows.
+
+To store an embedding, wrap it in `db::vector`. An `Option` of one writes NULL for `None`:
 
 ```rust
 db::table("documents").insert(values! { title: "Napa Valley wineries", embedding: db::vector(&embedding) }).await?;
+
+let embedding: Option<Vec<f32>> = None;
+db::table("documents").filter(col("id").eq(id)).update(values! { embedding: embedding.as_deref().map(db::vector) }).await?;
+```
+
+To read a vector back, select it as text and parse it. PostgreSQL returns `[0.1,0.2]` for `db::raw!("embedding::text")`, and MariaDB returns the same for `db::raw!("vec_totext(embedding)")`:
+
+```rust
+let text: Option<String> = db::table("documents").select([db::raw!("embedding::text").alias("embedding")]).filter(col("id").eq(id)).value("embedding").await?;
 ```
 
 <a name="raw-expressions"></a>

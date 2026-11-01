@@ -202,14 +202,24 @@ impl Compiler {
         Ok(())
     }
 
+    /// A row without a vector has no distance, so it sorts after every row that has one, in both
+    /// directions. MySQL sorts NULL first in ascending order, so it orders by `is null` first.
     fn order_by(&mut self, orders: &[Order]) -> Result<()> {
         for (index, order) in orders.iter().enumerate() {
             self.sql.push_str(if index == 0 { " order by " } else { ", " });
+            let distance = matches!(order.expr.0, ExprKind::CosineDistance(..));
+            if distance && self.driver == Driver::MySql {
+                self.expr(&order.expr)?;
+                self.sql.push_str(" is null, ");
+            }
             self.expr(&order.expr)?;
             self.sql.push_str(match order.direction {
                 Direction::Asc => " asc",
                 Direction::Desc => " desc",
             });
+            if distance && self.driver == Driver::Postgres {
+                self.sql.push_str(" nulls last");
+            }
         }
 
         Ok(())
@@ -502,6 +512,7 @@ impl Compiler {
             }
             ExprKind::JsonLength(expr) => self.json_length(expr)?,
             ExprKind::Relevance(search) => self.search(search, true)?,
+            ExprKind::Null => self.sql.push_str("null"),
             ExprKind::Vector(embedding) => self.vector(embedding)?,
             ExprKind::CosineDistance(left, right) => match self.driver {
                 Driver::Postgres => {
@@ -884,7 +895,7 @@ impl Compiler {
             Driver::Sqlite => {
                 return Err(crate::abort_with(
                     500,
-                    "full-text search runs only on PostgreSQL and MySQL",
+                    "full-text search runs only on PostgreSQL and MySQL, not SQLite",
                 ));
             }
         }
@@ -1360,7 +1371,11 @@ fn json_each_value(element: serde_json::Value) -> Value<'static> {
 }
 
 fn is_null(expr: &Expr) -> bool {
-    matches!(&expr.0, ExprKind::Value(value) if value.is_null())
+    match &expr.0 {
+        ExprKind::Value(value) => value.is_null(),
+        ExprKind::Null => true,
+        _ => false,
+    }
 }
 
 /// A non-null value that isn't text, which PostgreSQL compares with a JSON path as `jsonb`.

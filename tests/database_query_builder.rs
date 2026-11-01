@@ -715,6 +715,17 @@ fn full_text_searches_follow_each_dialect() {
         &[text("rust"), text("rust"), text("rust")],
     );
 
+    assert_sql(
+        &mysql()
+            .table("posts")
+            .filter(db::search(["body"], "rust") & col("draft").eq(false) | !db::search(["title"], "java")),
+        concat!(
+            "select * from `posts` where (match (`body`) against (? in natural language mode) and `draft` = ?) ",
+            "or not (match (`title`) against (? in natural language mode))",
+        ),
+        &[text("rust"), value(false), text("java")],
+    );
+
     assert_error(
         &search(postgres(), db::search(["body"], "+rust").boolean()),
         "`boolean` full-text search runs only on MySQL",
@@ -733,13 +744,13 @@ fn full_text_searches_follow_each_dialect() {
     );
     assert_error(
         &search(sqlite(), db::search(["body"], "rust")),
-        "full-text search runs only on PostgreSQL and MySQL",
+        "full-text search runs only on PostgreSQL and MySQL, not SQLite",
     );
 }
 
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[test]
-fn vector_distances_follow_each_dialect() {
+#[tokio::test]
+async fn vector_distances_follow_each_dialect() {
     let embedding = vec![0.5_f32, -1.0, 0.25];
     let documents = |connection: AnyConnection| {
         let distance = col("embedding").cosine_distance(&embedding);
@@ -760,12 +771,39 @@ fn vector_distances_follow_each_dialect() {
         "select `title`, vec_distance_cosine(`embedding`, vec_fromtext(?)) as `distance` from `documents` where vec_distance_cosine(`embedding`, vec_fromtext(?)) <= ?",
         &[vector.clone(), vector.clone(), value(0.3)],
     );
+    let nearest = |connection: AnyConnection| {
+        connection
+            .table("documents")
+            .order_by(col("embedding").cosine_distance(&[1.0, 0.0]).desc())
+    };
+    assert_sql(
+        &nearest(postgres()),
+        r#"select * from "documents" order by ("embedding" <=> $1::vector) desc nulls last"#,
+        &[text("[1,0]")],
+    );
+    assert_sql(
+        &nearest(mysql()),
+        "select * from `documents` order by vec_distance_cosine(`embedding`, vec_fromtext(?)) is null, vec_distance_cosine(`embedding`, vec_fromtext(?)) desc",
+        &[text("[1,0]"), text("[1,0]")],
+    );
+    let missing: Option<&[f32]> = None;
+    assert_eq!(
+        written_sql(&postgres(), async |connection| {
+            connection
+                .table("documents")
+                .filter(col("id").eq(1))
+                .update(values! { embedding: missing.map(db::vector) })
+                .await
+        })
+        .await,
+        [r#"update "documents" set "embedding" = null where "id" = $1"#]
+    );
     assert_sql(
         &postgres()
             .table("documents")
             .similar_to("embedding", &embedding, 0.75)
             .limit(10),
-        r#"select * from "documents" where ("embedding" <=> $1::vector) <= $2 order by ("embedding" <=> $3::vector) asc limit 10"#,
+        r#"select * from "documents" where ("embedding" <=> $1::vector) <= $2 order by ("embedding" <=> $3::vector) asc nulls last limit 10"#,
         &[vector.clone(), value(0.25), vector],
     );
     assert_sql(
@@ -1801,7 +1839,7 @@ async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
         let connection = db::default_connection()?;
         connection.query("CREATE EXTENSION IF NOT EXISTS vector").statement().await?;
         connection
-            .query("CREATE TEMPORARY TABLE qb_documents (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, embedding vector(3) NOT NULL)")
+            .query("CREATE TEMPORARY TABLE qb_documents (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, embedding vector(3))")
             .statement()
             .await?;
         let documents = || db::table("qb_documents");
@@ -1811,9 +1849,25 @@ async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
                 values! { title: "close", embedding: db::vector(&[1.0, 1.0, 0.0]) },
                 values! { title: "unrelated", embedding: db::vector(&[0.0, 0.0, 1.0]) },
                 values! { title: "opposite", embedding: db::vector(&[-1.0, 0.0, 0.0]) },
+                values! { title: "unembedded", embedding: db::vector(&[0.0, 1.0, 0.0]) },
             ])
             .await?;
+        let missing: Option<&[f32]> = None;
+        documents()
+            .filter(col("title").eq("unembedded"))
+            .update(values! { embedding: missing.map(db::vector) })
+            .await?;
         let query = [1.0_f32, 0.0, 0.0];
+        let nearest = documents()
+            .order_by(col("embedding").cosine_distance(&query))
+            .pluck::<String>("title")
+            .await?;
+        assert_eq!(nearest, ["same", "close", "unrelated", "opposite", "unembedded"]);
+        let farthest = documents()
+            .order_by(col("embedding").cosine_distance(&query).desc())
+            .pluck::<String>("title")
+            .await?;
+        assert_eq!(farthest, ["opposite", "unrelated", "close", "same", "unembedded"]);
 
         let similar = documents().similar_to("embedding", &query, 0.5).pluck::<String>("title").await?;
         assert_eq!(similar, ["same", "close"]);
@@ -1821,6 +1875,7 @@ async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
         let distance = col("embedding").cosine_distance(&query);
         let ranked: Vec<(String, f64)> = documents()
             .select(("title", distance.clone().alias("distance")))
+            .filter(!col("embedding").is_null())
             .order_by(distance.clone().desc())
             .get()
             .await?;

@@ -46,6 +46,9 @@ pub fn value(value: impl IntoExpr) -> Expr {
 ///
 /// let embedding: Vec<f32> = vec![0.12, -0.53, 0.88];
 /// let row = values! { title: "Napa Valley wineries", embedding: db::vector(&embedding) };
+///
+/// let missing: Option<Vec<f32>> = None;
+/// let cleared = values! { embedding: missing.as_deref().map(db::vector) };
 /// ```
 pub fn vector(embedding: &[f32]) -> Expr {
     Expr(ExprKind::Vector(embedding.into()))
@@ -168,6 +171,30 @@ impl From<Search> for Condition {
 impl From<Search> for Order {
     fn from(search: Search) -> Self {
         search.relevance().desc()
+    }
+}
+
+impl<T: Into<Condition>> std::ops::BitAnd<T> for Search {
+    type Output = Condition;
+
+    fn bitand(self, rhs: T) -> Condition {
+        Condition::from(self) & rhs
+    }
+}
+
+impl<T: Into<Condition>> std::ops::BitOr<T> for Search {
+    type Output = Condition;
+
+    fn bitor(self, rhs: T) -> Condition {
+        Condition::from(self) | rhs
+    }
+}
+
+impl std::ops::Not for Search {
+    type Output = Condition;
+
+    fn not(self) -> Condition {
+        !Condition::from(self)
     }
 }
 
@@ -321,6 +348,8 @@ pub(crate) enum ExprKind {
     Condition(Box<Condition>),
     JsonLength(Box<Expr>),
     Relevance(Box<Search>),
+    /// An untyped SQL `null`, which the database types from where it goes, such as a vector column.
+    Null,
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
@@ -487,7 +516,8 @@ impl Expr {
 
     /// The cosine distance between this vector column and `embedding`: 0 when they point the same
     /// way, 1 when they're unrelated, and up to 2 when they're opposite. It runs on PostgreSQL with
-    /// the pgvector extension and on MariaDB 11.7 or later.
+    /// the pgvector extension and on MariaDB 11.7 or later. A NULL vector has no distance, and
+    /// ordering by the distance puts those rows last in both directions.
     ///
     /// Filter, order, and select with it like any other expression:
     ///
@@ -881,6 +911,14 @@ impl IntoExpr for Raw {
 impl IntoExpr for Condition {
     fn into_expr(self) -> Expr {
         Expr(ExprKind::Condition(Box::new(self)))
+    }
+}
+
+/// `None` is SQL `null`, so an optional expression such as `embedding.map(db::vector)` writes
+/// the value or NULL.
+impl IntoExpr for Option<Expr> {
+    fn into_expr(self) -> Expr {
+        self.unwrap_or(Expr(ExprKind::Null))
     }
 }
 
