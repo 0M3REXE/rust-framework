@@ -662,6 +662,7 @@ The schema builder covers the column types, modifiers, indexes, foreign keys, an
 | `storedAs` and `virtualAs` take raw SQL | `stored_as` and `virtual_as` take a query builder expression |
 | A modifier that doesn't fit the column, such as `unsigned` on a string, is ignored | The change fails and names the modifier and the column |
 | SQLite rebuilds a table with foreign keys turned off around the rebuild | SQLx turns SQLite foreign keys on, and SQLite can't turn them off inside a transaction. The rebuild runs in a transaction and refuses while rows in other tables reference the table |
+| On PostgreSQL, a renamed table's primary key keeps its old name, so `dropPrimary` needs that name | `rename` renames the primary key too, and `drop_primary` takes no name |
 | `getColumns` returns arrays that also hold each column's collation and generation expression | `columns` returns `Column` values with each column's type name, nullability, default, auto-increment, and comment |
 | `char` and `string` take a length argument, and `timestamp` takes a precision | Set them with `.length(n)` and `.precision(n)` |
 | `Schema::disableForeignKeyConstraints`, `withoutForeignKeyConstraints`, `createDatabase`, `dropAllTables`, `dropAllViews`, `dropAllTypes`, and `Blueprint::rawIndex` | None of these exist. `migrate:fresh` drops every table, and raw SQL covers the rest |

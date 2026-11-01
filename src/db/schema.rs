@@ -164,7 +164,8 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// Rename a table. Its indexes and foreign keys keep their names.
+    /// Rename a table. Its indexes and foreign keys keep their names. On PostgreSQL, its primary
+    /// key takes the new table's name, so [`Blueprint::drop_primary`] finds it.
     #[track_caller]
     pub fn rename(self, from: impl Into<String>, to: impl Into<String>) -> Change<'a> {
         self.change(Operation::Rename {

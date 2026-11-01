@@ -505,6 +505,7 @@ fn tables_drop_and_rename() {
             r#"drop table "flights""#,
             r#"drop table if exists "analytics"."flights""#,
             r#"alter table "flights" rename to "trips""#,
+            r#"alter index if exists "flights_pkey" rename to "trips_pkey""#,
         ]
     );
     #[cfg(feature = "database-mysql")]
@@ -746,6 +747,21 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     db.schema().rename("sb_posts", "sb_articles").await?;
     assert!(db.schema().has_table("sb_articles").await?);
     assert!(!db.schema().has_table("sb_posts").await?);
+    if driver != Driver::Sqlite {
+        db.schema()
+            .alter("sb_articles", |table| {
+                table.big_integer("id").change();
+                table.drop_primary();
+            })
+            .await?;
+        assert!(
+            !db.schema()
+                .indexes("sb_articles")
+                .await?
+                .iter()
+                .any(|index| index.primary)
+        );
+    }
 
     db.schema().drop("sb_articles").await?;
     db.schema().drop("sb_users").await?;

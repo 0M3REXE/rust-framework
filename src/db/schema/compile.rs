@@ -64,6 +64,15 @@ pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
                 }
             };
             ddl.sql(sql);
+            // PostgreSQL names a primary key after its table, and `drop_primary` looks for that name.
+            if driver == Driver::Postgres {
+                let sql = format!(
+                    "alter index if exists {} rename to {}",
+                    ddl.index_in_schema(from, &format!("{}_pkey", last_part(from))),
+                    ddl.quote(&format!("{}_pkey", last_part(to)))
+                );
+                ddl.sql(sql);
+            }
         }
         Operation::VectorExtension => match driver {
             Driver::Postgres => ddl.sql("create extension if not exists vector".into()),

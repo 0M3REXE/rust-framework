@@ -109,7 +109,7 @@ tx.schema().drop("articles").await?;
 tx.schema().drop_if_exists("drafts").await?;
 ```
 
-`drop` fails when the table doesn't exist. `drop_if_exists` doesn't. A renamed table keeps the names of its indexes and foreign keys.
+`drop` fails when the table doesn't exist. `drop_if_exists` doesn't. A renamed table keeps the names of its indexes and foreign keys. On PostgreSQL, its primary key takes the new table's name, `{table}_pkey`, so `drop_primary` still finds it.
 
 <a name="table-options"></a>
 ### Table options
