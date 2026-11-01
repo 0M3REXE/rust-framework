@@ -415,6 +415,48 @@ impl Decode for Uuid {
     }
 }
 
+/// pgvector sends a vector as its dimension count, an unused word, and big-endian floats, and
+/// MariaDB as packed little-endian floats.
+impl Decode for crate::db::Vector {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        let components: Vec<f32> = match row {
+            #[cfg(feature = "database-postgres")]
+            AnyRow::Postgres(native_row) => {
+                let value = native_row.try_get_raw(index)?;
+                match value.format() {
+                    sqlx::postgres::PgValueFormat::Binary => {
+                        let bytes = value.as_bytes().map_err(anyhow::Error::from_boxed)?;
+                        bytes
+                            .get(4..)
+                            .ok_or_else(|| crate::abort_with(500, "a pgvector value is shorter than its header"))?
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|chunk| f32::from_be_bytes(*chunk))
+                            .collect()
+                    }
+                    sqlx::postgres::PgValueFormat::Text => {
+                        serde_json::from_str(value.as_str().map_err(anyhow::Error::from_boxed)?)?
+                    }
+                }
+            }
+            #[cfg(feature = "database-mysql")]
+            AnyRow::MySql(native_row) => native_row
+                .try_get_unchecked::<Vec<u8>, _>(index)
+                .map_err(native)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
+                .collect(),
+            #[cfg(feature = "database-sqlite")]
+            AnyRow::Sqlite(_) => return Err(crate::abort_with(500, "SQLite has no vector columns")),
+        };
+
+        Ok(components.into())
+    }
+}
+
 impl Decode for Ulid {
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         Ok(String::decode(row, index)?.parse()?)

@@ -48,8 +48,8 @@ use self::routing::RoutingState;
 pub use self::backend::Backend;
 pub use self::builder::{
     Builder, Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections,
-    IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql, Values, all, any,
-    col, excluded, exists, expr, random, search, sub, table, vector,
+    IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql, Values, Vector, all,
+    any, col, excluded, exists, expr, random, search, sub, table, vector,
 };
 pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;

@@ -1874,6 +1874,61 @@ async fn full_text_search() -> laravel::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MARIADB_URL pointing to a disposable MariaDB 11.7 or later database"]
+async fn vectors_run_on_mariadb() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.connections.insert(
+                "primary".into(),
+                definition(std::env::var("OMEGA_TEST_MARIADB_URL").unwrap()),
+            );
+        })
+        .create();
+
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        assert_eq!(connection.driver(), Driver::MariaDb);
+        connection
+            .query("CREATE TEMPORARY TABLE qb_documents (id BIGINT AUTO_INCREMENT PRIMARY KEY, title TEXT NOT NULL, embedding VECTOR(3) NULL)")
+            .statement()
+            .await?;
+        let documents = || db::table("qb_documents");
+        documents()
+            .insert([
+                values! { title: "same", embedding: db::vector(&[1.0, 0.0, 0.0]) },
+                values! { title: "close", embedding: db::vector(&[1.0, 1.0, 0.0]) },
+                values! { title: "opposite", embedding: db::vector(&[-1.0, 0.0, 0.0]) },
+            ])
+            .await?;
+        let similar = documents().similar_to("embedding", &[1.0, 0.0, 0.0], 0.5).pluck::<String>("title").await?;
+        assert_eq!(similar, ["same", "close"]);
+
+        let close: Option<db::Vector> = documents().filter(col("title").eq("close")).value("embedding").await?;
+        let close = close.unwrap();
+        assert_eq!(*close, [1.0, 1.0, 0.0]);
+        let missing: Option<db::Vector> = None;
+        documents()
+            .insert(values! { title: "copy", embedding: close.clone() })
+            .await?;
+        documents()
+            .insert(values! { title: "unembedded", embedding: missing.map(db::Expr::from) })
+            .await?;
+        let copied: Vec<Option<db::Vector>> = documents()
+            .filter(col("title").is_in(["copy", "unembedded"]))
+            .order_by("title")
+            .pluck("embedding")
+            .await?;
+        assert_eq!(copied, [Some(close), None]);
+
+        Ok(())
+    })
+    .await
+}
+
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
@@ -1925,6 +1980,17 @@ async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
 
         let similar = documents().similar_to("embedding", &query, 0.5).pluck::<String>("title").await?;
         assert_eq!(similar, ["same", "close"]);
+
+        let close: Option<db::Vector> = documents().filter(col("title").eq("close")).value("embedding").await?;
+        let close = close.unwrap();
+        assert_eq!(*close, [1.0, 1.0, 0.0]);
+        let unembedded: Option<db::Vector> =
+            documents().filter(col("title").eq("unembedded")).value("embedding").await?;
+        assert_eq!(unembedded, None);
+        documents().insert(values! { title: "copy", embedding: close.clone() }).await?;
+        let copied: Vec<db::Vector> = documents().filter(col("title").eq("copy")).pluck("embedding").await?;
+        assert_eq!(copied, [close]);
+        documents().filter(col("title").eq("copy")).delete().await?;
 
         let distance = col("embedding").cosine_distance(&query);
         let ranked: Vec<(String, f64)> = documents()

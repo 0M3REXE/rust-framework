@@ -55,6 +55,55 @@ pub fn vector(embedding: &[f32]) -> Expr {
     Expr(ExprKind::Vector(embedding.into()))
 }
 
+/// An embedding stored in a vector column. It decodes from a row and writes as a value, and it
+/// derefs to its components, so the vector search methods take it as an embedding.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db::{self, Vector, col, values};
+///
+/// let embedding: Option<Vector> = db::table("documents").filter(col("id").eq(1)).value("embedding").await?;
+/// if let Some(embedding) = embedding {
+///     let similar = db::table("documents").similar_to("embedding", &embedding, 0.8).limit(5);
+///     db::table("drafts").insert(values! { title: "Copy", embedding: embedding }).await?;
+/// }
+/// # Ok(()) }
+/// ```
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Vector(Vec<f32>);
+
+impl From<Vec<f32>> for Vector {
+    fn from(components: Vec<f32>) -> Self {
+        Self(components)
+    }
+}
+
+impl From<Vector> for Vec<f32> {
+    fn from(vector: Vector) -> Self {
+        vector.0
+    }
+}
+
+impl std::ops::Deref for Vector {
+    type Target = [f32];
+
+    fn deref(&self) -> &[f32] {
+        &self.0
+    }
+}
+
+impl From<Vector> for Expr {
+    fn from(vector: Vector) -> Self {
+        Self(ExprKind::Vector(vector.0.into()))
+    }
+}
+
+impl IntoExpr for Vector {
+    fn into_expr(self) -> Expr {
+        self.into()
+    }
+}
+
 /// A random number for each row, to sort rows in random order: `order_by(db::random())`.
 ///
 /// ```

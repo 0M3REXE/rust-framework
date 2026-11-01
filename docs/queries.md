@@ -466,10 +466,16 @@ let embedding: Option<Vec<f32>> = None;
 db::table("documents").filter(col("id").eq(id)).update(values! { embedding: embedding.as_deref().map(db::vector) }).await?;
 ```
 
-To read a vector back, select it as text and parse it. PostgreSQL returns `[0.1,0.2]` for `db::raw!("embedding::text")`, and MariaDB returns the same for `db::raw!("vec_totext(embedding)")`:
+To read a vector back, decode it into `db::Vector`, or `Option<db::Vector>` for a nullable column. A `Vector` derefs to `[f32]`, so it works as a search embedding, and it writes as a value without `db::vector`:
 
 ```rust
-let text: Option<String> = db::table("documents").select([db::raw!("embedding::text").alias("embedding")]).filter(col("id").eq(id)).value("embedding").await?;
+use laravel::db::Vector;
+
+let embedding: Option<Vector> = db::table("documents").filter(col("id").eq(id)).value("embedding").await?;
+if let Some(embedding) = embedding {
+    let related: Vec<Document> = db::table("documents").similar_to("embedding", &embedding, 0.8).limit(5).get().await?;
+    db::table("archive").insert(values! { document_id: id, embedding: embedding }).await?;
+}
 ```
 
 <a name="raw-expressions"></a>
