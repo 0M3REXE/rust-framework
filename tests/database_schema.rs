@@ -830,10 +830,10 @@ async fn schema_builder_runs_on_sqlite() -> laravel::Result<()> {
     transaction_contract(connect(&url)).await
 }
 
-/// A rebuild keeps what the table had besides its definition: the views that select from it, and
-/// the keys its `autoincrement` sequence handed out.
+/// A rebuild keeps what the table had besides its definition: the views that select from it, the
+/// keys its `autoincrement` sequence handed out, and a primary key on the column it changes.
 #[tokio::test]
-async fn sqlite_rebuilds_keep_views_and_sequences() -> laravel::Result<()> {
+async fn sqlite_rebuilds_keep_views_sequences_and_keys() -> laravel::Result<()> {
     let directory = tempfile::tempdir()?;
     let db = connect(&format!(
         "sqlite://{}?mode=rwc",
@@ -869,6 +869,21 @@ async fn sqlite_rebuilds_keep_views_and_sequences() -> laravel::Result<()> {
             .await?,
         4
     );
+
+    db.schema()
+        .alter("receipts", |table| {
+            table.big_integer("id").change();
+        })
+        .await?;
+    let primary: Vec<Vec<String>> = db
+        .schema()
+        .indexes("receipts")
+        .await?
+        .into_iter()
+        .filter(|index| index.primary)
+        .map(|index| index.columns)
+        .collect();
+    assert_eq!(primary, [["id"]]);
 
     Ok(())
 }

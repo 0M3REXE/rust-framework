@@ -369,6 +369,9 @@ impl<'s> Definition<'s> {
     /// The `create table` statement for `table` with the blueprint's changes.
     fn rebuilt(&self, rebuild: &Rebuild, table: &str) -> Result<String> {
         let mut columns: Vec<String> = self.columns.iter().map(|column| (*column).to_owned()).collect();
+        // A changed column keeps its key, as on the other databases, unless the blueprint drops it.
+        let mut inline_primary_dropped = false;
+        let mut kept_primary = None;
         for (name, definition) in &rebuild.changed {
             let Some(column) = columns
                 .iter_mut()
@@ -379,12 +382,22 @@ impl<'s> Definition<'s> {
                     format!("table `{}` has no column `{name}` to change", rebuild.table),
                 ));
             };
+            if has_primary_key(column) && !has_primary_key(definition) {
+                if rebuild.drop_primary {
+                    inline_primary_dropped = true;
+                } else if !rebuild.constraints.iter().any(|constraint| is_primary_key(constraint)) {
+                    kept_primary = Some(format!("primary key ({})", quote(Driver::Sqlite, name)));
+                }
+            }
             column.clone_from(definition);
         }
         columns.extend(rebuild.added.iter().cloned());
 
         let mut constraints: Vec<&str> = self.constraints.clone();
-        if rebuild.drop_primary {
+        if let Some(primary) = &kept_primary {
+            constraints.push(primary);
+        }
+        if rebuild.drop_primary && !inline_primary_dropped {
             let count = constraints.len();
             constraints.retain(|constraint| !is_primary_key(constraint));
             if constraints.len() == count {
@@ -442,6 +455,21 @@ fn is_constraint(definition: &str) -> bool {
     ["constraint", "primary", "unique", "check", "foreign"]
         .iter()
         .any(|keyword| definition[start..end].eq_ignore_ascii_case(keyword))
+}
+
+/// Whether a column definition makes its column the primary key, with `primary key` outside quotes.
+fn has_primary_key(definition: &str) -> bool {
+    let mut position = 0;
+    let mut previous_primary = false;
+    while let Some((start, end)) = token(definition, position) {
+        position = end;
+        let word = &definition[start..end];
+        if previous_primary && word.eq_ignore_ascii_case("key") {
+            return true;
+        }
+        previous_primary = word.eq_ignore_ascii_case("primary");
+    }
+    false
 }
 
 fn is_primary_key(constraint: &str) -> bool {
