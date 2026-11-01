@@ -644,6 +644,14 @@ async fn inserts_and_upserts_follow_each_dialect() {
             .await;
         let _ = users.insert_or_ignore(values! { email: "a@example.com" }).await;
         let _ = users.insert_get_id(values! { name: "C" }).await;
+        let inactive = db::table("users")
+            .select(["id", "email"])
+            .filter(col("active").eq(false) & col("votes").gt(5));
+        let archive = connection.table("archived_users");
+        let _ = archive.insert_using(["user_id", "email"], inactive).await;
+        let _ = archive
+            .insert_using(Vec::<&str>::new(), db::table("users").filter(col("id").eq(1)))
+            .await;
         users
             .upsert(
                 [
@@ -662,6 +670,8 @@ async fn inserts_and_upserts_follow_each_dialect() {
             r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4)"#,
             r#"insert into "users" ("email") values ($1) on conflict do nothing"#,
             r#"insert into "users" ("name") values ($1) returning "id""#,
+            r#"insert into "archived_users" ("user_id", "email") select "id", "email" from "users" where "active" = $1 and "votes" > $2"#,
+            r#"insert into "archived_users" select * from "users" where "id" = $1"#,
             r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4) on conflict ("email") do update set "name" = "excluded"."name""#,
         ]
     );
@@ -671,6 +681,8 @@ async fn inserts_and_upserts_follow_each_dialect() {
             "insert into `users` (`email`, `name`) values (?, ?), (?, ?)",
             "insert ignore into `users` (`email`) values (?)",
             "insert into `users` (`name`) values (?)",
+            "insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?",
+            "insert into `archived_users` select * from `users` where `id` = ?",
             "insert into `users` (`email`, `name`) values (?, ?), (?, ?) on duplicate key update `name` = values(`name`)",
         ]
     );
@@ -680,6 +692,8 @@ async fn inserts_and_upserts_follow_each_dialect() {
             r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?)"#,
             r#"insert or ignore into `users` (`email`) values (?)"#,
             r#"insert into `users` (`name`) values (?) returning `id`"#,
+            r#"insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?"#,
+            r#"insert into `archived_users` select * from `users` where `id` = ?"#,
             r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?) on conflict (`email`) do update set `name` = `excluded`.`name`"#,
         ]
     );
@@ -785,6 +799,10 @@ async fn invalid_writes_fail_before_running() {
         ),
         "`delete` can't use joins, `order_by`, `limit`, or `offset`; filter with a subquery instead"
     );
+    assert_eq!(
+        error(users.insert_using([db::raw!("upper(name)")], db::table("people")).await),
+        "`insert_using` columns must be column names"
+    );
     assert_eq!(users.insert(Vec::new()).await.unwrap(), 0);
 }
 
@@ -831,6 +849,7 @@ async fn execution_contract(definition: ConnectionConfig) -> laravel::Result<()>
     app.scope(async || {
         create_tables().await?;
         writes_and_retrieval().await?;
+        inserts_from_queries().await?;
         json_paths().await?;
         joins_and_unions().await?;
         chunks_and_cursors().await?;
@@ -924,6 +943,7 @@ async fn create_tables() -> laravel::Result<()> {
             "CREATE TEMPORARY TABLE qb_users (id {id}, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL UNIQUE, votes BIGINT NOT NULL DEFAULT 0, active BOOLEAN NOT NULL DEFAULT TRUE, options {json})"
         ),
         format!("CREATE TEMPORARY TABLE qb_posts (id {id}, user_id BIGINT NOT NULL, title VARCHAR(255) NOT NULL)"),
+        "CREATE TEMPORARY TABLE qb_names (name VARCHAR(255) NOT NULL, votes BIGINT NOT NULL)".into(),
     ] {
         connection.query(AssertSqlSafe(sql)).statement().await?;
     }
@@ -1086,6 +1106,33 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
     );
     assert_eq!(users().filter(col("name").eq("Jess")).delete().await?, 1);
     assert_eq!(users().count().await?, 5);
+
+    Ok(())
+}
+
+async fn inserts_from_queries() -> laravel::Result<()> {
+    let names = || db::table("qb_names");
+    let popular = db::table("qb_users")
+        .select(["name", "votes"])
+        .filter(col("votes").gt(5) & col("name").ne("James"));
+    assert_eq!(names().insert_using(["name", "votes"], popular).await?, 2);
+    let nuno = db::table("qb_users")
+        .select(["votes", "name"])
+        .filter(col("email").eq("nuno@example.com"));
+    assert_eq!(names().insert_using(["votes", "name"], nuno).await?, 1);
+    let mohamed = db::table("qb_users")
+        .select(["name", "votes"])
+        .filter(col("name").eq("Mohamed"));
+    assert_eq!(names().insert_using(Vec::<&str>::new(), mohamed).await?, 1);
+    let nobody = db::table("qb_users")
+        .select(["name", "votes"])
+        .filter(col("votes").gt(100));
+    assert_eq!(names().insert_using(["name", "votes"], nobody).await?, 0);
+    assert_eq!(
+        names().order_by("name").pluck::<String>("name").await?,
+        ["Abigail", "Mohamed", "Nuno", "Taylor Otwell"]
+    );
+    assert_eq!(names().order_by("name").pluck::<i64>("votes").await?, [30, 0, 1, 26]);
 
     Ok(())
 }

@@ -499,6 +499,16 @@ let id = db::table("users").insert_get_id(values! { name: "Taylor" }).await?;
 
 `insert_or_ignore` skips rows that would violate a unique index. It returns the number of rows inserted.
 
+`insert_using` inserts the rows that another query returns, in one statement. Its first argument names the columns to fill, in the order the query selects them. It returns the number of rows inserted:
+
+```rust
+let inactive = db::table("users").select(["id", "email"]).filter(col("active").eq(false));
+
+db::table("archived_users").insert_using(["user_id", "email"], inactive).await?;
+```
+
+With an empty column list, such as `Vec::<&str>::new()`, the selected columns fill the table's columns in order.
+
 Each value is one bound parameter. PostgreSQL and MySQL allow 65,535 parameters in a statement, and SQLite allows 32,766, so split a large insert into several calls.
 
 <a name="upserts"></a>

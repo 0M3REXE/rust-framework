@@ -403,6 +403,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `inRandomOrder()` | `order_by(db::random())` |
 | `orderByRaw('price - discount desc')` | `order_by(db::raw!("price - discount").desc())` |
 | `insert([..])`, `insertGetId([..])` | `insert(values! { .. })`, `insert_get_id(values! { .. })` |
+| `insertUsing(['user_id', 'email'], $query)` | `insert_using(["user_id", "email"], query).await?` |
 | `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |

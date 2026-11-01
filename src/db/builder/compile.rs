@@ -44,6 +44,13 @@ pub(crate) enum Statement<'a> {
         conflict: Conflict<'a>,
         returning: Option<&'a str>,
     },
+    /// `insert into <table> (<columns>) <source>`. No columns means the source's columns fill the
+    /// table's columns in order.
+    InsertSelect {
+        query: &'a Select,
+        columns: &'a [Expr],
+        source: &'a Select,
+    },
     Update {
         query: &'a Select,
         values: &'a Values,
@@ -81,6 +88,7 @@ pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
             conflict,
             returning,
         } => compiler.insert(query, rows, conflict, returning)?,
+        Statement::InsertSelect { query, columns, source } => compiler.insert_select(query, columns, source)?,
         Statement::Update { query, values } => compiler.update(query, values)?,
         Statement::Delete(query) => compiler.delete(query)?,
         Statement::Truncate(query) => compiler.truncate(query)?,
@@ -891,6 +899,31 @@ impl Compiler {
         }
 
         Ok(())
+    }
+
+    fn insert_select(&mut self, query: &Select, columns: &[Expr], source: &Select) -> Result<()> {
+        self.sql.push_str("insert into ");
+        self.table("insert", &query.from, false)?;
+        if !columns.is_empty() {
+            self.sql.push_str(" (");
+            for (index, column) in columns.iter().enumerate() {
+                let ExprKind::Column(ColumnRef {
+                    name: ColumnName::Named { name, json },
+                    ..
+                }) = &column.0
+                else {
+                    return Err(crate::abort_with(500, "`insert_using` columns must be column names"));
+                };
+                if !json.is_empty() {
+                    return Err(crate::abort_with(500, "insert columns can't have JSON paths"));
+                }
+                self.separator(index, ", ");
+                self.identifier(name);
+            }
+            self.sql.push(')');
+        }
+        self.sql.push(' ');
+        self.select(source)
     }
 
     fn update(&mut self, query: &Select, values: &Values) -> Result<()> {

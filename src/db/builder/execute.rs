@@ -550,6 +550,39 @@ impl Builder {
         }
     }
 
+    /// Insert the rows that `query` returns, and return the number of rows inserted. `columns`
+    /// names the columns to fill, in the order `query` selects them. With no columns, the selected
+    /// columns fill the table's columns in order. `query` runs on this query's connection.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{self, col};
+    ///
+    /// let inactive = db::table("users").select(["id", "email"]).filter(col("active").eq(false));
+    /// let archived = db::table("archived_users").insert_using(["user_id", "email"], inactive).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when a column isn't a plain column name, or on query errors.
+    #[track_caller]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "callers build the query inline, as for `union`"
+    )]
+    pub fn insert_using<K>(&self, columns: K, query: Self) -> impl Future<Output = Result<u64>> + use<K>
+    where
+        K: IntoIterator<Item: IntoColumn>,
+    {
+        let columns: Vec<Expr> = columns.into_iter().map(IntoColumn::into_column).collect();
+        let query = self.prepare(Statement::InsertSelect {
+            query: &self.query,
+            columns: &columns,
+            source: &query.query,
+        });
+        async move { Ok(query.insert().await?.rows_affected()) }
+    }
+
     /// Insert one row and return its integer `id` column.
     ///
     /// ```no_run
