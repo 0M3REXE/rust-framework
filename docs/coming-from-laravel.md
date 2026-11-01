@@ -398,7 +398,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `whereAny(['name', 'email'], 'like', $term)` | `db::any([col("name").like(term), col("email").like(term)])` |
 | `whereDate('created_at', $day)`, `whereYear(..)` | `col("created_at").date().eq(day)`, `col("created_at").year().eq(2026)` |
 | `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |
-| `selectRaw`, `whereRaw`, `orderByRaw`, `DB::raw(..)` | `db::raw("..").bind(value)`, accepted wherever an expression is |
+| `selectRaw`, `whereRaw`, `orderByRaw`, `DB::raw(..)` | `db::raw!("votes > {minimum}")`, accepted wherever an expression is |
 | `insert([..])`, `insertGetId([..])` | `insert(values! { .. })`, `insert_get_id(values! { .. })` |
 | `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |

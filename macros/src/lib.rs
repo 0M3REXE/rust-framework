@@ -103,6 +103,11 @@ pub fn query(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
+pub fn raw(input: TokenStream) -> TokenStream {
+    expand(input, query::expand_raw)
+}
+
+#[proc_macro]
 pub fn migrations(input: TokenStream) -> TokenStream {
     expand(input, migrations::expand)
 }

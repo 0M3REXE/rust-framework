@@ -90,6 +90,8 @@ Give the row type with a type annotation, as above, or a turbofish, such as `fir
 let user: User = db::table("users").find(id).await?.or_abort(404)?;
 ```
 
+A column of [your own type](database.md#mapping-rows-to-structs) works in `pluck`, `value`, and `FromRow` structs once it implements `db::Decode`.
+
 For rows whose columns you only know at run time, `into_query()` returns the compiled [`AnyQuery`](database.md#driver-neutral-connections), whose `select` returns `AnyRow`s.
 
 <a name="aggregates"></a>
@@ -308,26 +310,31 @@ db::table("orders").filter(col("created_at").year().eq(2026));
 <a name="raw-expressions"></a>
 ## Raw expressions
 
-`db::raw` writes SQL that the builder doesn't model. Each `?` in it is a placeholder that `bind` fills, in order, and the builder numbers placeholders for PostgreSQL. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
+`db::raw!` writes SQL that the builder doesn't model. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. The builder numbers placeholders for the connection's driver. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
 
 ```rust
+let (multiplier, minimum) = (1.5, 1000);
+let seasons = [2025, 2026];
+
 let ranked = db::table("players")
     .select(["name"])
-    .add_select([db::raw("rank() over (order by score desc)").alias("position")])
-    .filter(db::raw("score * ? > ?").bind(multiplier).bind(1000))
-    .order_by(db::raw("random()"));
+    .add_select([db::raw!("rank() over (order by score desc)").alias("position")])
+    .filter(db::raw!("score * {multiplier} > {minimum}"))
+    .filter(db::raw!("season in ({...seasons})"))
+    .order_by(db::raw!("random()"));
 ```
 
-`db::raw` takes a string literal. For SQL that you build at run time, wrap it in `AssertSqlSafe`, after you have checked that no input becomes part of it:
+The template rules match `db::query!`. Captures sit outside SQL quotes and comments, `{{` and `}}` are literal braces, and an empty `{...list}` makes the query fail when it runs. When the builder combines a fragment with other conditions, it wraps the fragment in parentheses, so an `or` inside it stays inside it.
+
+For SQL that you build at run time, pass it wrapped in `AssertSqlSafe`, after you have checked that no input becomes part of it. The builder copies that SQL as written, without bindings, so it can use PostgreSQL's `?` JSON operators:
 
 ```rust
 use laravel::db::sqlx::AssertSqlSafe;
 
 let function = if latest { "max" } else { "min" };
-db::table("posts").select([db::raw(AssertSqlSafe(format!("{function}(created_at)"))).alias("at")]);
+db::table("posts").select([db::raw!(AssertSqlSafe(format!("{function}(created_at)"))).alias("at")]);
+db::table("products").filter(db::raw!(AssertSqlSafe("tags ? 'sale'")));
 ```
-
-A raw fragment has no way to write a literal `?`. For PostgreSQL's `?` JSON operators, use a [raw query](database.md#explicit-bindings).
 
 <a name="joins"></a>
 ## Joins

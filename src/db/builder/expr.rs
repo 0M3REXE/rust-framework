@@ -25,25 +25,6 @@ pub fn col(name: impl AsRef<str>) -> Expr {
     Expr(ExprKind::Column(ColumnRef::parse(name.as_ref())))
 }
 
-/// A fragment of SQL that the builder doesn't model. Each `?` in it is a placeholder that
-/// [`Raw::bind`] fills, in order.
-///
-/// `sql` must be a string literal, or wrapped in [`AssertSqlSafe`](crate::db::sqlx::AssertSqlSafe)
-/// after you have checked that no input becomes part of it.
-///
-/// ```
-/// use laravel::db::{self, col};
-///
-/// let large = db::raw("price * ? > ?").bind(1.2).bind(100);
-/// let week = db::raw("date_trunc('week', created_at)").alias("week");
-/// ```
-pub fn raw(sql: impl SqlSafeStr) -> Raw {
-    Raw {
-        sql: sql.into_sql_str(),
-        bindings: Vec::new(),
-    }
-}
-
 /// True when the query returns at least one row.
 ///
 /// ```
@@ -167,7 +148,7 @@ fn parse_json_segment(segment: &str) -> Vec<JsonKey> {
 
 /// A column, a bound value, arithmetic, a function, an aggregate, a subquery, or raw SQL.
 ///
-/// Build one with [`col`], [`raw`], or arithmetic on another expression, such as `col("votes") + 1`.
+/// Build one with [`col`], [`db::raw!`](crate::db::raw), or arithmetic on another expression, such as `col("votes") + 1`.
 /// Compare it with methods such as [`Expr::eq`] to get a [`Condition`].
 #[derive(Clone, Debug)]
 pub struct Expr(pub(crate) ExprKind);
@@ -525,24 +506,57 @@ impl From<Raw> for Condition {
     }
 }
 
-/// SQL from [`raw`] with its bound values.
+/// SQL from [`db::raw!`](crate::db::raw) with its bound values.
 #[derive(Clone, Debug)]
 pub struct Raw {
-    pub(crate) sql: SqlStr,
-    pub(crate) bindings: Vec<Value<'static>>,
+    pub(crate) parts: Vec<RawPart>,
+    /// A `{...values}` expansion had no values, which running the query reports.
+    pub(crate) empty_list: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum RawPart {
+    Sql(SqlStr),
+    Value(Value<'static>),
 }
 
 impl Raw {
-    /// Bind the value for the next `?` in the SQL.
-    #[must_use]
-    pub fn bind<'a>(mut self, value: impl Into<Value<'a>>) -> Self {
-        self.bindings.push(value.into().into_owned());
-        self
-    }
-
     /// Select this SQL under a name.
     pub fn alias(self, alias: impl Into<String>) -> Selection {
         Expr::from(self).alias(alias)
+    }
+
+    #[doc(hidden)]
+    pub const fn __template() -> Self {
+        Self {
+            parts: Vec::new(),
+            empty_list: false,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __verbatim(sql: SqlStr) -> Self {
+        Self {
+            parts: vec![RawPart::Sql(sql)],
+            empty_list: false,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __sql(&mut self, sql: &'static str) {
+        if !sql.is_empty() {
+            self.parts.push(RawPart::Sql(sql.into_sql_str()));
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __value<'a>(&mut self, value: impl Into<Value<'a>>) {
+        self.parts.push(RawPart::Value(value.into().into_owned()));
+    }
+
+    #[doc(hidden)]
+    pub const fn __end_list(&mut self, empty: bool) {
+        self.empty_list |= empty;
     }
 }
 
@@ -551,7 +565,7 @@ impl Raw {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be used as a value in a query",
     label = "expected a value or an expression",
-    note = "use `col(..)` for a column, `db::raw(..)` for SQL, or a type that converts into `db::Value`"
+    note = "use `col(..)` for a column, `db::raw!(..)` for SQL, or a type that converts into `db::Value`"
 )]
 pub trait IntoExpr {
     /// Convert into an expression.
@@ -593,7 +607,7 @@ impl IntoExpr for Builder {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't name a column",
     label = "expected a column name or an expression",
-    note = "pass a name such as `\"users.email\"`, or an expression such as `col(..)` or `db::raw(..)`"
+    note = "pass a name such as `\"users.email\"`, or an expression such as `col(..)` or `db::raw!(..)`"
 )]
 pub trait IntoColumn {
     /// Convert into an expression.

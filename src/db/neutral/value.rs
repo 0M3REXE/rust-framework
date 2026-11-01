@@ -349,8 +349,32 @@ where
     }
 }
 
-#[doc(hidden)]
+/// A type whose `Option` binds as a typed SQL NULL.
+///
+/// Implement it alongside `From<T> for Value` so `Option<T>` binds too. Return the NULL of the
+/// variant that `T` encodes as.
+///
+/// ```
+/// use laravel::db::{Nullable, Value};
+///
+/// struct Email(String);
+///
+/// impl From<Email> for Value<'_> {
+///     fn from(email: Email) -> Self {
+///         email.0.into()
+///     }
+/// }
+///
+/// impl Nullable for Email {
+///     fn null() -> Value<'static> {
+///         Value::Text(None)
+///     }
+/// }
+///
+/// let missing: Value = None::<Email>.into();
+/// ```
 pub trait Nullable {
+    /// SQL NULL with this type's encoding.
     fn null() -> Value<'static>;
 }
 

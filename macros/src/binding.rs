@@ -32,9 +32,8 @@ pub(crate) fn expand_enum(input: DeriveInput) -> syn::Result<TokenStream> {
     let name = input.ident;
     let (implementation, types, constraints) = input.generics.split_for_impl();
     let decode = quote! {
-        impl #implementation ::laravel::db::__DecodeSealed for #name #types #constraints {}
         impl #implementation ::laravel::db::Decode for #name #types #constraints {
-            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::db::sqlx::Result<Self> {
+            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
                 ::laravel::db::__decode_enum(row, index)
             }
         }
@@ -58,7 +57,7 @@ fn binding(name: &Ident, mut generics: Generics, encode: Ident, null: Ident) -> 
 
     quote! {
         impl #implementation ::laravel::db::JsonElement for #name #types #constraints {}
-        impl #implementation ::laravel::db::__Nullable for #name #types #constraints {
+        impl #implementation ::laravel::db::Nullable for #name #types #constraints {
             fn null() -> ::laravel::db::Value<'static> {
                 ::laravel::db::Value::#null(None)
             }

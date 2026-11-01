@@ -6,7 +6,7 @@ use sqlx::error::BoxDynError;
 use super::PasswordHash;
 use crate::db::{AnyRow, Value};
 
-impl crate::db::__Nullable for PasswordHash {
+impl crate::db::Nullable for PasswordHash {
     fn null() -> Value<'static> {
         Value::Text(None)
     }
@@ -30,10 +30,8 @@ impl<'a> From<&&'a PasswordHash> for Value<'a> {
     }
 }
 
-impl crate::db::__DecodeSealed for PasswordHash {}
-
 impl crate::db::Decode for PasswordHash {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+    fn decode(row: &AnyRow, index: usize) -> crate::Result<Self> {
         String::decode(row, index).map(Self)
     }
 }

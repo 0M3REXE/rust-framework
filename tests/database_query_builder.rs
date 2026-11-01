@@ -144,7 +144,7 @@ fn conditions_group_with_sql_precedence() {
         &[value(1), value(2), value(3)],
     );
     assert_sql(
-        &users().filter(db::raw("a = 1 or b = 2")).filter(c()),
+        &users().filter(db::raw!("a = 1 or b = 2")).filter(c()),
         r#"select * from "users" where (a = 1 or b = 2) and "c" = ?"#,
         &[value(3)],
     );
@@ -325,22 +325,31 @@ fn subquery_bindings_follow_their_placeholders_across_clauses() {
 #[cfg(feature = "database-postgres")]
 #[test]
 fn raw_fragments_number_postgres_placeholders_in_order() {
+    let (factor, minimum, statuses) = (2_i64, 100_i64, ["paid", "shipped"]);
     let query = postgres()
         .table("orders")
-        .select((col("id"), db::raw("total * ?").bind(2_i64).alias("doubled")))
-        .filter(col("status").eq("paid"))
-        .filter(db::raw("total * ? > ?").bind(1.5).bind(100_i64));
+        .select((col("id"), db::raw!("total * {factor}").alias("doubled")))
+        .filter(col("region").eq("eu"))
+        .filter(db::raw!("total * {factor} > {minimum} and status in ({...statuses})"))
+        .filter(db::raw!(AssertSqlSafe("tags ? 'gift'")));
 
     assert_sql(
         &query,
-        r#"select "id", total * $1 as "doubled" from "orders" where "status" = $2 and (total * $3 > $4)"#,
-        &[value(2_i64), text("paid"), value(1.5), value(100_i64)],
+        r#"select "id", total * $1 as "doubled" from "orders" where "region" = $2 and (total * $3 > $4 and status in ($5, $6)) and (tags ? 'gift')"#,
+        &[
+            value(2_i64),
+            text("eu"),
+            value(2_i64),
+            value(100_i64),
+            text("paid"),
+            text("shipped"),
+        ],
     );
+
+    let none: [&str; 0] = [];
     assert_error(
-        &postgres()
-            .table("orders")
-            .filter(db::raw("a = ? and b = ?").bind(1_i64)),
-        "raw SQL `a = ? and b = ?` needs 2 bound values, not 1",
+        &postgres().table("orders").filter(db::raw!("status in ({...none})")),
+        "a `{...values}` list in `db::raw!` is empty",
     );
 }
 
@@ -741,9 +750,72 @@ async fn execution_contract(definition: ConnectionConfig) -> laravel::Result<()>
         json_paths().await?;
         joins_and_unions().await?;
         chunks_and_cursors().await?;
+        custom_column_types().await?;
         transactions_and_truncation().await
     })
     .await
+}
+
+/// An application column type, read and bound through the public `Decode` and `Nullable` traits.
+#[derive(Debug, PartialEq)]
+struct Email(String);
+
+impl db::Decode for Email {
+    fn decode(row: &db::AnyRow, index: usize) -> laravel::Result<Self> {
+        let email = String::decode(row, index)?;
+        let (local, _) = email
+            .split_once('@')
+            .ok_or_else(|| laravel::abort_with(500, "missing `@`"))?;
+        Ok(Email(local.to_owned()))
+    }
+}
+
+impl From<&Email> for Value<'_> {
+    fn from(email: &Email) -> Self {
+        format!("{}@example.com", email.0).into()
+    }
+}
+
+impl db::Nullable for Email {
+    fn null() -> Value<'static> {
+        Value::Text(None)
+    }
+}
+
+#[derive(Debug, PartialEq, db::FromRow)]
+struct Contact {
+    name: String,
+    email: Email,
+}
+
+async fn custom_column_types() -> laravel::Result<()> {
+    let users = || db::table("qb_users");
+
+    let taylor = Email("taylor".into());
+    let contact: Option<Contact> = users()
+        .select(["name", "email"])
+        .filter(col("email").eq(&taylor))
+        .first()
+        .await?;
+    assert_eq!(
+        contact,
+        Some(Contact {
+            name: "Taylor Otwell".into(),
+            email: Email("taylor".into())
+        })
+    );
+    let emails: Vec<Email> = users().filter(col("name").eq("Abigail")).pluck("email").await?;
+    assert_eq!(emails, [Email("abigail".into())]);
+    let nobody: Option<&Email> = None;
+    assert_eq!(users().filter(col("email").eq(nobody)).count().await?, 0);
+
+    let error = users().pluck::<Email>("name").await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "error occurred while decoding column name: missing `@`"
+    );
+
+    Ok(())
 }
 
 async fn create_tables() -> laravel::Result<()> {

@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::expr::{
     Aggregate, Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function,
-    JsonKey, List, Order, Raw, Source, SourceKind, Values,
+    JsonKey, List, Order, Raw, RawPart, Source, SourceKind, Values,
 };
 use super::{Direction, JoinKind, Lock, Select};
 use crate::Result;
@@ -944,24 +944,16 @@ impl Compiler {
         Ok(())
     }
 
-    /// Copy raw SQL, turning each `?` into this driver's placeholder for the next binding.
+    /// Copy raw SQL, writing this driver's placeholder for each captured value.
     fn raw(&mut self, raw: &Raw) -> Result<()> {
-        let sql = raw.sql.as_str();
-        let placeholders = sql.matches('?').count();
-        if placeholders != raw.bindings.len() {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "raw SQL `{sql}` needs {placeholders} bound values, not {}",
-                    raw.bindings.len()
-                ),
-            ));
+        if raw.empty_list {
+            return Err(crate::abort_with(500, "a `{...values}` list in `db::raw!` is empty"));
         }
-        let mut parts = sql.split('?');
-        self.sql.push_str(parts.next().unwrap_or_default());
-        for (part, value) in parts.zip(&raw.bindings) {
-            self.bind(value.clone());
-            self.sql.push_str(part);
+        for part in &raw.parts {
+            match part {
+                RawPart::Sql(sql) => self.sql.push_str(sql.as_str()),
+                RawPart::Value(value) => self.bind(value.clone()),
+            }
         }
 
         Ok(())

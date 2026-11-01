@@ -47,7 +47,7 @@ use self::routing::RoutingState;
 pub use self::backend::Backend;
 pub use self::builder::{
     Builder, Condition, Direction, Expr, IntoColumn, IntoExpr, IntoList, IntoRows, IntoSelections, IntoUpdates, Order,
-    Raw, Selection, Source, Sql, Values, all, any, col, excluded, exists, raw, sub, table,
+    Raw, Selection, Source, Sql, Values, all, any, col, excluded, exists, sub, table,
 };
 pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
@@ -57,12 +57,10 @@ pub use self::migrations::Migrations;
 #[doc(hidden)]
 pub use self::migrations::{Migration as __Migration, Step as __Step, StepFuture as __StepFuture};
 #[doc(hidden)]
-pub use self::neutral::Nullable as __Nullable;
-#[doc(hidden)]
-pub use self::neutral::{__DecodeSealed, __decode_enum};
+pub use self::neutral::__decode_enum;
 pub use self::neutral::{
     AnyConnection, AnyQuery, AnyQueryResult, AnyResultSet, AnyRow, AnyTransaction, ColumnIndex, Decode, Driver,
-    EncodedJson, FromRow, JsonElement, Value,
+    EncodedJson, FromRow, JsonElement, Nullable, Value,
 };
 pub use self::query::{Query, ResultSet};
 pub use self::transaction::Transaction;
@@ -205,6 +203,56 @@ pub use laravel_omega_macros::migrations;
 /// }
 /// ```
 pub use laravel_omega_macros::query;
+/// Write SQL that the query builder doesn't model, binding captured values.
+///
+/// A string literal follows `db::query!`'s template rules. `{value}` binds a borrowed value,
+/// `{...values}` binds each item of a collection, and `{{` and `}}` are literal braces. The
+/// builder numbers placeholders for the connection's driver. The result is a [`Raw`], which works
+/// as a condition, a value, a selected column, an ordering, or a table.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let minimum = 100;
+/// let roles = ["admin", "editor"];
+/// let query = db::table("users")
+///     .add_select([db::raw!("upper(email)").alias("email")])
+///     .filter(db::raw!("votes + bonus > {minimum}"))
+///     .filter(db::raw!("role in ({...roles})"));
+/// ```
+///
+/// Any argument that isn't a literal must implement `sqlx::SqlSafeStr`, so SQL built at run time
+/// needs [`AssertSqlSafe`](sqlx::AssertSqlSafe). The builder copies that SQL as written, without
+/// bindings, so it can use PostgreSQL's `?` operators:
+///
+/// ```
+/// use laravel::db::{self, sqlx::AssertSqlSafe};
+///
+/// let function = "max";
+/// let latest = db::raw!(AssertSqlSafe(format!("{function}(created_at)")));
+/// ```
+///
+/// Captures must sit outside SQL quotes, and `?` placeholders and row expansions belong to
+/// `db::query!`:
+///
+/// ```compile_fail
+/// let name = "Taylor";
+/// let fragment = laravel::db::raw!("name = '{name}'");
+/// ```
+///
+/// ```compile_fail
+/// let fragment = laravel::db::raw!("votes > ?");
+/// ```
+///
+/// ```compile_fail
+/// let users = vec![("Taylor",)];
+/// let fragment = laravel::db::raw!("({...users(0)})");
+/// ```
+///
+/// ```compile_fail
+/// let fragment = laravel::db::raw!(String::from("votes > 1"));
+/// ```
+pub use laravel_omega_macros::raw;
 #[doc(hidden)]
 pub use serde::Serialize as __Serialize;
 /// `SQLx`, re-exported so applications use the framework's driver and value types.

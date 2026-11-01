@@ -374,6 +374,55 @@ SQL NULL becomes `None`, and any other value decodes as JSON wrapped in `Some`. 
 
 `cursor_as::<User>()` streams mapped rows, stopping at the first error. For custom mapping, implement `db::FromRow::from_row(&db::AnyRow)` yourself. Native SQLx `query_as` uses SQLx's own `FromRow` trait, not this one.
 
+Your own column types work with `try_get`, `FromRow` fields, and the query builder's `pluck` and `value` once they implement `db::Decode`. Decode a supported type, then convert it. Any error converts with `?`, and `try_get` adds which column failed:
+
+```rust
+use std::net::SocketAddr;
+
+use laravel::db::{self, AnyRow, Decode};
+
+struct Email(String);
+
+impl Decode for Email {
+    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+        String::decode(row, index).map(Email)
+    }
+}
+
+struct Endpoint(SocketAddr);
+
+impl Decode for Endpoint {
+    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+        Ok(Endpoint(String::decode(row, index)?.parse()?))
+    }
+}
+
+#[derive(db::FromRow)]
+struct Server {
+    id: i64,
+    endpoint: Endpoint,
+    contact: Option<Email>,
+}
+```
+
+`try_get` rejects SQL NULL before it calls `decode`, and `Option<Email>` decodes NULL as `None`. To bind your type as a value too, implement `From<Email> for db::Value` and `db::Nullable`. `Nullable` tells `Option<Email>` which kind of NULL to send:
+
+```rust
+use laravel::db::{Nullable, Value};
+
+impl From<Email> for Value<'_> {
+    fn from(email: Email) -> Self {
+        email.0.into()
+    }
+}
+
+impl Nullable for Email {
+    fn null() -> Value<'static> {
+        Value::Text(None)
+    }
+}
+```
+
 <a name="typed-and-bulk-returning-writes"></a>
 ### Inserts and returning writes
 
