@@ -246,7 +246,7 @@ impl Change<'_> {
             .into_iter()
             .map(|step| match step {
                 Step::Sql(sql) => Ok(sql),
-                Step::Rebuild(_) | Step::RenameIndex { .. } | Step::DropColumns { .. } => Err(crate::abort_with(
+                Step::Sqlite(_) => Err(crate::abort_with(
                     500,
                     "SQLite makes this change from the table's current definition, so it has no SQL until it runs",
                 )
@@ -351,16 +351,12 @@ async fn sqlite_steps(
         .scalar::<i64>()
         .await?;
     for step in steps {
-        let task = match step {
+        match step {
             Step::Sql(sql) => {
                 tx.query(sql).at(location).statement().await?;
-                continue;
             }
-            Step::Rebuild(rebuild) => sqlite::Task::Rebuild(rebuild),
-            Step::RenameIndex { table, from, to } => sqlite::Task::RenameIndex { table, from, to },
-            Step::DropColumns { table, columns } => sqlite::Task::DropColumns { table, columns },
-        };
-        sqlite::run(tx, location, task).await?;
+            Step::Sqlite(task) => sqlite::run(tx, location, task).await?,
+        }
     }
 
     Ok(())

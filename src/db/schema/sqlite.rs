@@ -5,15 +5,40 @@
 use std::panic::Location;
 
 use super::Statements;
-use super::compile::Rebuild;
 use crate::Result;
 use crate::db::Driver;
 use crate::db::template::quote;
 
+#[derive(Debug)]
 pub(super) enum Task {
     Rebuild(Rebuild),
-    RenameIndex { table: String, from: String, to: String },
-    DropColumns { table: String, columns: Vec<String> },
+    RenameIndex {
+        table: String,
+        from: String,
+        to: String,
+    },
+    /// Drop columns, with the indexes that cover them, which SQLite won't drop itself.
+    DropColumns {
+        table: String,
+        columns: Vec<String>,
+    },
+}
+
+/// The changes a rebuild makes to the table's definition.
+#[derive(Debug, Default)]
+pub(super) struct Rebuild {
+    pub(super) table: String,
+    /// New columns, as definitions to append.
+    pub(super) added: Vec<String>,
+    /// Changed columns, by name, as the definitions that replace them.
+    pub(super) changed: Vec<(String, String)>,
+    /// Changed columns that the database now generates, so the rebuild can't copy their values.
+    pub(super) generated: Vec<String>,
+    /// Table constraints to append.
+    pub(super) constraints: Vec<String>,
+    /// Names of foreign keys and checks to remove.
+    pub(super) dropped: Vec<String>,
+    pub(super) drop_primary: bool,
 }
 
 pub(super) async fn run(
@@ -47,7 +72,10 @@ async fn rebuild(
         .scalar::<String>()
         .await?
     else {
-        return Err(missing(&rebuild.table));
+        return Err(crate::abort_with(
+            500,
+            format!("SQLite has no table named `{}`", rebuild.table),
+        ));
     };
     let dependents: Vec<String> = tx
         .query(format!(
@@ -310,10 +338,6 @@ async fn rename_index(
     tx.query(renamed).at(location).statement().await?;
 
     Ok(())
-}
-
-fn missing(table: &str) -> crate::Error {
-    crate::abort_with(500, format!("SQLite has no table named `{table}`"))
 }
 
 /// A table's schema, `main` unless it's qualified, and its name.

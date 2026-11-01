@@ -7,46 +7,20 @@ use std::fmt::Write as _;
 
 use super::Operation;
 use super::blueprint::{Blueprint, ColumnDefinition, ColumnValue, Command, ForeignKeyDefinition, IndexDefinition};
-use super::blueprint::{IndexKind, IntegerSize, Position, TextSize, Type};
+use super::blueprint::{IndexKind, IntegerSize, Position, TextSize, Type, index_name};
+use super::sqlite::{Rebuild, Task};
 use crate::Result;
 use crate::db::builder::{Fragment, Parameters, render};
 use crate::db::literal::escape;
-use crate::db::template::push_quoted;
+use crate::db::template::{push_quoted, quote};
 use crate::db::{Condition, Driver, Expr, Literal, Value};
 
-/// One step of a schema change. SQLite can't alter some things in place, so it rebuilds the table
-/// from the table's current definition, which only the database knows.
+/// One step of a schema change. SQLite can't alter some things in place, so it changes them from
+/// the table's current definition, which only the database knows.
 #[derive(Debug)]
 pub(crate) enum Step {
     Sql(String),
-    Rebuild(Rebuild),
-    RenameIndex {
-        table: String,
-        from: String,
-        to: String,
-    },
-    /// Drop columns, with the SQLite indexes that cover them, which SQLite won't drop itself.
-    DropColumns {
-        table: String,
-        columns: Vec<String>,
-    },
-}
-
-/// The changes a SQLite rebuild makes to the table's definition.
-#[derive(Debug, Default)]
-pub(crate) struct Rebuild {
-    pub(crate) table: String,
-    /// New columns, as definitions to append.
-    pub(crate) added: Vec<String>,
-    /// Changed columns, by name, as the definitions that replace them.
-    pub(crate) changed: Vec<(String, String)>,
-    /// Changed columns that the database now generates, so the rebuild can't copy their values.
-    pub(crate) generated: Vec<String>,
-    /// Table constraints to append.
-    pub(crate) constraints: Vec<String>,
-    /// Names of foreign keys and checks to remove.
-    pub(crate) dropped: Vec<String>,
-    pub(crate) drop_primary: bool,
+    Sqlite(Task),
 }
 
 pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
@@ -122,19 +96,7 @@ impl Ddl {
         for column in &blueprint.columns {
             definitions.push(self.column(column)?);
         }
-        let mut primary: Vec<String> = blueprint
-            .columns
-            .iter()
-            .filter(|column| column.indexes.contains(&IndexKind::Primary))
-            .map(|column| column.name.clone())
-            .collect();
-        for command in &blueprint.commands {
-            if let Command::Index(index) = command
-                && index.kind == IndexKind::Primary
-            {
-                primary.extend(index.columns.iter().cloned());
-            }
-        }
+        let primary = primary_key(blueprint);
         if !primary.is_empty() {
             definitions.push(format!("primary key ({})", self.columns(&primary)));
         }
@@ -170,7 +132,7 @@ impl Ddl {
         }
         self.sql(sql);
 
-        self.after_columns(blueprint, &blueprint.columns.iter().collect::<Vec<_>>())?;
+        self.after_columns(blueprint)?;
         for command in &blueprint.commands {
             if let Command::Index(index) = command
                 && index.kind != IndexKind::Primary
@@ -218,11 +180,9 @@ impl Ddl {
                 self.add_primary(blueprint, std::slice::from_ref(&column.name));
             }
         }
-        self.after_columns(blueprint, &blueprint.columns.iter().collect::<Vec<_>>())?;
-        for column in blueprint.columns.iter().filter(|column| column.foreign.is_some()) {
-            if let Some(foreign) = &column.foreign {
-                self.add_foreign(blueprint, foreign);
-            }
+        self.after_columns(blueprint)?;
+        for foreign in blueprint.columns.iter().filter_map(|column| column.foreign.as_ref()) {
+            self.add_foreign(blueprint, foreign);
         }
         for command in &blueprint.commands {
             self.command(blueprint, command)?;
@@ -235,8 +195,8 @@ impl Ddl {
     }
 
     /// Statements that follow the columns: their indexes, starting values, and PostgreSQL comments.
-    fn after_columns(&mut self, blueprint: &Blueprint, columns: &[&ColumnDefinition]) -> Result<()> {
-        for column in columns {
+    fn after_columns(&mut self, blueprint: &Blueprint) -> Result<()> {
+        for column in &blueprint.columns {
             for kind in &column.indexes {
                 if *kind != IndexKind::Primary {
                     self.add_index(blueprint, &IndexDefinition::new(*kind, vec![column.name.clone()]))?;
@@ -292,10 +252,10 @@ impl Ddl {
                         .collect();
                     self.sql(format!("alter table {table} {}", drops.join(", ")));
                 }
-                Driver::Sqlite => self.steps.push(Step::DropColumns {
+                Driver::Sqlite => self.steps.push(Step::Sqlite(Task::DropColumns {
                     table: blueprint.table.clone(),
                     columns: columns.clone(),
-                }),
+                })),
             },
             Command::RenameColumn { from, to } => {
                 let sql = format!(
@@ -364,11 +324,11 @@ impl Ddl {
                     );
                     self.sql(sql);
                 }
-                Driver::Sqlite => self.steps.push(Step::RenameIndex {
+                Driver::Sqlite => self.steps.push(Step::Sqlite(Task::RenameIndex {
                     table: blueprint.table.clone(),
                     from: from.clone(),
                     to: to.clone(),
-                }),
+                })),
             },
         }
 
@@ -392,12 +352,7 @@ impl Ddl {
                 rebuild.added.push(definition);
             }
         }
-        let primary: Vec<String> = blueprint
-            .columns
-            .iter()
-            .filter(|column| column.indexes.contains(&IndexKind::Primary))
-            .map(|column| column.name.clone())
-            .collect();
+        let primary = primary_key(blueprint);
         if !primary.is_empty() {
             rebuild
                 .constraints
@@ -406,34 +361,22 @@ impl Ddl {
         for foreign in foreign_keys(blueprint) {
             rebuild.constraints.push(self.foreign(blueprint, foreign));
         }
+        let mut in_place = Vec::new();
         for command in &blueprint.commands {
             match command {
-                Command::Index(index) if index.kind == IndexKind::Primary => {
-                    rebuild
-                        .constraints
-                        .push(format!("primary key ({})", self.columns(&index.columns)));
-                }
                 Command::Check { name, condition } => rebuild.constraints.push(self.check(name, condition)?),
                 Command::DropPrimary => rebuild.drop_primary = true,
                 Command::DropForeign(name) | Command::DropCheck(name) => rebuild.dropped.push(name.clone()),
-                _ => {}
+                // The primary key and foreign keys are collected above...
+                command if rebuilds(command) => {}
+                command => in_place.push(command),
             }
         }
-        self.steps.push(Step::Rebuild(rebuild));
+        self.steps.push(Step::Sqlite(Task::Rebuild(rebuild)));
 
-        self.after_columns(blueprint, &blueprint.columns.iter().collect::<Vec<_>>())?;
-        for command in &blueprint.commands {
-            if !matches!(
-                command,
-                Command::Foreign(_)
-                    | Command::Check { .. }
-                    | Command::DropPrimary
-                    | Command::DropForeign(_)
-                    | Command::DropCheck(_)
-            ) && !matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
-            {
-                self.command(blueprint, command)?;
-            }
+        self.after_columns(blueprint)?;
+        for command in in_place {
+            self.command(blueprint, command)?;
         }
 
         Ok(())
@@ -520,7 +463,7 @@ impl Ddl {
     fn add_index(&mut self, blueprint: &Blueprint, index: &IndexDefinition) -> Result<()> {
         let name = match &index.name {
             Some(name) => name.clone(),
-            None => blueprint.index_name(&index.columns, index.kind.suffix()),
+            None => index_name(&blueprint.table, &index.columns, index.kind.suffix()),
         };
         let table = self.table(&blueprint.table);
         let quoted = self.quote(&name);
@@ -532,7 +475,7 @@ impl Ddl {
             }
             (Driver::Postgres, IndexKind::Index) => format!("create index {quoted} on {table} ({columns})"),
             (Driver::Postgres, IndexKind::FullText) => {
-                let language = language(index.language.as_deref().unwrap_or("english"))?;
+                let language = sql_name(index.language.as_deref().unwrap_or("english"))?;
                 let vectors: Vec<String> = index
                     .columns
                     .iter()
@@ -591,7 +534,7 @@ impl Ddl {
     fn foreign(&self, blueprint: &Blueprint, foreign: &ForeignKeyDefinition) -> String {
         let name = match &foreign.name {
             Some(name) => name.clone(),
-            None => blueprint.index_name(&foreign.columns, "foreign"),
+            None => index_name(&blueprint.table, &foreign.columns, "foreign"),
         };
         let mut sql = format!(
             "constraint {} foreign key ({}) references {} ({})",
@@ -940,11 +883,7 @@ impl Ddl {
 
     /// A table name, with its schema when it has one, as `schema.table`.
     fn table(&self, table: &str) -> String {
-        table
-            .split('.')
-            .map(|part| self.quote(part))
-            .collect::<Vec<_>>()
-            .join(".")
+        quote(self.driver, table)
     }
 
     /// An index's name, qualified with its table's schema, where PostgreSQL and SQLite look for it.
@@ -1067,6 +1006,20 @@ fn last_part(table: &str) -> &str {
     table.rsplit('.').next().unwrap_or(table)
 }
 
+/// The primary key's columns, from the columns and from `primary`, in order.
+fn primary_key(blueprint: &Blueprint) -> Vec<String> {
+    let columns = blueprint
+        .columns
+        .iter()
+        .filter(|column| column.indexes.contains(&IndexKind::Primary))
+        .map(|column| column.name.clone());
+    let commands = blueprint.commands.iter().flat_map(|command| match command {
+        Command::Index(index) if index.kind == IndexKind::Primary => index.columns.clone(),
+        _ => Vec::new(),
+    });
+    columns.chain(commands).collect()
+}
+
 /// The foreign keys of the columns and of `foreign`, in order.
 fn foreign_keys(blueprint: &Blueprint) -> impl Iterator<Item = &ForeignKeyDefinition> {
     let columns = blueprint.columns.iter().filter_map(|column| column.foreign.as_ref());
@@ -1085,16 +1038,19 @@ fn needs_rebuild(blueprint: &Blueprint) -> bool {
             || column.foreign.is_some()
             || column.indexes.contains(&IndexKind::Primary)
             || !adds_in_place(column)
-    }) || blueprint.commands.iter().any(|command| {
-        matches!(
-            command,
-            Command::Foreign(_)
-                | Command::Check { .. }
-                | Command::DropPrimary
-                | Command::DropForeign(_)
-                | Command::DropCheck(_)
-        ) || matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
-    })
+    }) || blueprint.commands.iter().any(rebuilds)
+}
+
+/// Whether SQLite has to rebuild the table to run `command`.
+fn rebuilds(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Foreign(_)
+            | Command::Check { .. }
+            | Command::DropPrimary
+            | Command::DropForeign(_)
+            | Command::DropCheck(_)
+    ) || matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
 }
 
 /// Whether SQLite's `add column` takes the column when the table has rows: it fills them with a
@@ -1137,18 +1093,6 @@ fn sql_name(name: &str) -> Result<&str> {
     Err(crate::abort_with(
         500,
         format!("`{name}` must contain only letters, digits, and `_`"),
-    ))
-}
-
-/// The text search configuration becomes an SQL string literal, so only characters that need no escaping pass.
-fn language(language: &str) -> Result<&str> {
-    if !language.is_empty() && language.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Ok(language);
-    }
-
-    Err(crate::abort_with(
-        500,
-        format!("the full-text language `{language}` must contain only letters, digits, and `_`"),
     ))
 }
 

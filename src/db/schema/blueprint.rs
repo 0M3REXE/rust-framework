@@ -139,8 +139,9 @@ impl Blueprint {
         self.integer_column(name, IntegerSize::Tiny)
     }
 
-    /// A single-precision float on MySQL and MariaDB, and `float(53)` elsewhere. Set the bits with
-    /// [`ColumnDefinition::precision`].
+    /// A float with 53 bits of precision, which every database stores as a double. Set 24 bits or
+    /// fewer with [`ColumnDefinition::precision`] for a single-precision float on PostgreSQL, MySQL, and
+    /// MariaDB.
     pub fn float(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.column(name, Type::Float(53))
     }
@@ -373,55 +374,37 @@ impl Blueprint {
 
     /// `{name}_type` and `{name}_id` columns, with an index on both, for a row of any of several tables.
     pub fn morphs(&mut self, name: &str) {
-        self.morph_columns(
-            name,
-            Type::Integer {
-                size: IntegerSize::Big,
-                unsigned: true,
-                auto_increment: false,
-            },
-            false,
-        );
+        self.morph_columns(name, Self::foreign_id, false);
     }
 
     /// [`Self::morphs`] with nullable columns.
     pub fn nullable_morphs(&mut self, name: &str) {
-        self.morph_columns(
-            name,
-            Type::Integer {
-                size: IntegerSize::Big,
-                unsigned: true,
-                auto_increment: false,
-            },
-            true,
-        );
+        self.morph_columns(name, Self::foreign_id, true);
     }
 
     /// [`Self::morphs`] with a UUID key.
     pub fn uuid_morphs(&mut self, name: &str) {
-        self.morph_columns(name, Type::Uuid, false);
+        self.morph_columns(name, Self::uuid, false);
     }
 
     /// [`Self::uuid_morphs`] with nullable columns.
     pub fn nullable_uuid_morphs(&mut self, name: &str) {
-        self.morph_columns(name, Type::Uuid, true);
+        self.morph_columns(name, Self::uuid, true);
     }
 
     /// [`Self::morphs`] with a ULID key.
     pub fn ulid_morphs(&mut self, name: &str) {
-        self.morph_columns(name, Type::Ulid, false);
+        self.morph_columns(name, Self::ulid, false);
     }
 
     /// [`Self::ulid_morphs`] with nullable columns.
     pub fn nullable_ulid_morphs(&mut self, name: &str) {
-        self.morph_columns(name, Type::Ulid, true);
+        self.morph_columns(name, Self::ulid, true);
     }
 
-    fn morph_columns(&mut self, name: &str, key: Type, nullable: bool) {
-        let kind = self.string(format!("{name}_type"));
-        kind.nullable = nullable;
-        let id = self.column(format!("{name}_id"), key);
-        id.nullable = nullable;
+    fn morph_columns(&mut self, name: &str, key: fn(&mut Self, String) -> &mut ColumnDefinition, nullable: bool) {
+        self.string(format!("{name}_type")).nullable = nullable;
+        key(self, format!("{name}_id")).nullable = nullable;
         self.index([format!("{name}_type"), format!("{name}_id")]);
     }
 
@@ -612,15 +595,11 @@ impl Blueprint {
             to: to.into(),
         });
     }
-
-    /// The conventional name of an index on `columns`: `{table}_{columns}_{suffix}`, lowercase, with
-    /// `.` and `-` replaced by `_`.
-    pub(crate) fn index_name(&self, columns: &[String], suffix: &str) -> String {
-        convention(&self.table, columns, suffix)
-    }
 }
 
-fn convention(table: &str, columns: &[String], suffix: &str) -> String {
+/// The conventional name of an index on `columns`: `{table}_{columns}_{suffix}`, lowercase, with
+/// `.` and `-` replaced by `_`.
+pub(crate) fn index_name(table: &str, columns: &[String], suffix: &str) -> String {
     format!("{table}_{}_{suffix}", columns.join("_"))
         .to_lowercase()
         .replace(['-', '.'], "_")
@@ -1151,7 +1130,7 @@ impl ReferentialAction {
 }
 
 impl ForeignKeyDefinition {
-    pub(crate) const fn new(columns: Vec<String>, table: String, references: Vec<String>) -> Self {
+    const fn new(columns: Vec<String>, table: String, references: Vec<String>) -> Self {
         Self {
             columns,
             table,
@@ -1278,12 +1257,12 @@ impl IntoIndexName for String {
 
 impl<T: Into<String>, const N: usize> IntoIndexName for [T; N] {
     fn into_index_name(self, table: &str, suffix: &str) -> String {
-        convention(table, &self.into_columns(), suffix)
+        index_name(table, &self.into_columns(), suffix)
     }
 }
 
 impl<T: Into<String>> IntoIndexName for Vec<T> {
     fn into_index_name(self, table: &str, suffix: &str) -> String {
-        convention(table, &self.into_columns(), suffix)
+        index_name(table, &self.into_columns(), suffix)
     }
 }
