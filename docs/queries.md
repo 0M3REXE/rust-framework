@@ -737,11 +737,13 @@ db::transaction(async |_| {
 <a name="connections-and-transactions"></a>
 ## Connections and transactions
 
-`db::table` runs on the default connection, resolved when the query runs, so [scoped defaults](database.md#scoped-default-connections) apply. To use another connection, start from it:
+`db::table` runs on the default connection, resolved when the query runs, so [scoped defaults](database.md#scoped-default-connections) apply. To use another connection, name it. The name resolves when the query runs, and a name the application doesn't define fails the query:
 
 ```rust
-let signups = db::connection("reporting")?.table("events").filter(col("kind").eq("signup")).count().await?;
+let signups = db::table("events").connection("reporting").filter(col("kind").eq("signup")).count().await?;
 ```
+
+A connection you already hold, such as one from `db::connection("reporting")?`, starts queries with `table` too.
 
 Inside `db::transaction`, every query on the transaction's connection joins the transaction. Write `db::table` as usual, and its queries commit or roll back with the transaction:
 

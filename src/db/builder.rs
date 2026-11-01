@@ -88,6 +88,8 @@ pub struct Builder {
 enum Target {
     /// Resolve the default connection when the query runs.
     Default,
+    /// Resolve the named connection when the query runs.
+    Named(String),
     Connection(AnyConnection),
 }
 
@@ -371,6 +373,19 @@ impl Builder {
             Some(value) => clauses(self, value),
             None => self,
         }
+    }
+
+    /// Run on the connection named `name`, resolved when the query runs. A name the application
+    /// doesn't define fails the query.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let signups = db::table("events").connection("reporting").filter(col("kind").eq("signup"));
+    /// ```
+    pub fn connection(mut self, name: impl Into<String>) -> Self {
+        self.target = Target::Named(name.into());
+        self
     }
 
     /// Read from the writer, for reads that must see this request's writes.

@@ -1765,6 +1765,44 @@ async fn query_builder_runs_on_sqlite() -> laravel::Result<()> {
     execution_contract(definition("sqlite::memory:")).await
 }
 
+/// A query names its connection when it's built and resolves it when it runs.
+#[tokio::test]
+async fn queries_resolve_a_named_connection_when_they_run() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), definition("sqlite::memory:"));
+            config
+                .database
+                .connections
+                .insert("reporting".into(), definition("sqlite::memory:"));
+        })
+        .create();
+
+    app.scope(async || {
+        let events = || db::table("events").connection("reporting");
+        db::connection("reporting")?
+            .query("CREATE TABLE events (kind TEXT NOT NULL)")
+            .statement()
+            .await?;
+        events().insert(values! { kind: "signup" }).await?;
+        assert_eq!(events().count().await?, 1);
+        assert!(
+            db::table("events").count().await.is_err(),
+            "the default connection has no events table"
+        );
+
+        let missing = db::table("events").connection("archive").count().await.unwrap_err();
+        assert!(missing.to_string().contains("archive"), "{missing}");
+        Ok(())
+    })
+    .await
+}
+
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]

@@ -843,6 +843,7 @@ impl Builder {
     fn execution(&self) -> Result<Execution> {
         let connection = match &self.target {
             Target::Default => crate::db::default_connection()?,
+            Target::Named(name) => crate::db::connection(name)?,
             Target::Connection(connection) => connection.clone(),
         };
 
