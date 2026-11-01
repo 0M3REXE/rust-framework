@@ -257,6 +257,7 @@ fn changing_columns_compiles_for_postgres() {
         [
             r#"alter table "users" alter column "name" type varchar(50), alter column "name" drop not null, alter column "name" drop default"#,
             r#"alter table "users" alter column "votes" type integer, alter column "votes" set not null, alter column "votes" set default 5"#,
+            r#"comment on column "users"."name" is null"#,
             r#"comment on column "users"."votes" is E'Up minus down'"#,
         ]
     );
@@ -265,7 +266,8 @@ fn changing_columns_compiles_for_postgres() {
             table.date("birthday").change().using(db::raw!("birthday::date"));
         })),
         [
-            r#"alter table "users" alter column "birthday" type date using birthday::date, alter column "birthday" set not null, alter column "birthday" drop default"#
+            r#"alter table "users" alter column "birthday" type date using birthday::date, alter column "birthday" set not null, alter column "birthday" drop default"#,
+            r#"comment on column "users"."birthday" is null"#,
         ]
     );
 }
@@ -580,7 +582,7 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
     db.schema()
         .create("sb_users", |table| {
             table.id();
-            table.string("name");
+            table.string("name").comment("Shown on posts");
             table.string("email").unique();
             table.string("motto").default("a, (b");
             table.text("bio").default("it's \"mine\"");
@@ -696,7 +698,9 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
         posts().delete().await?;
     }
     change_name().await?;
-    assert!(db.schema().columns("sb_users").await?[1].nullable);
+    let name = &db.schema().columns("sb_users").await?[1];
+    assert!(name.nullable);
+    assert_eq!(name.comment, None, "the changed column keeps no comment");
     assert_eq!(users().value::<String>("motto").await?.as_deref(), Some("a, (b"));
     assert!(db.schema().has_index("sb_users", "sb_users_email_unique").await?);
     assert!(

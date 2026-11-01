@@ -245,7 +245,7 @@ tx.schema()
     .await?;
 ```
 
-The new definition replaces the old one whole, so list every modifier the column keeps. A column that was `nullable` and isn't marked `nullable` again becomes `not null`. Its indexes stay.
+The new definition replaces the old one whole, so list every modifier the column keeps. A column that was `nullable` and isn't marked `nullable` again becomes `not null`, and a default or comment that the new definition doesn't repeat is dropped. Its indexes stay.
 
 When the type changes on PostgreSQL, `.using` converts the existing values:
 

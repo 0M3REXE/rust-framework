@@ -237,14 +237,16 @@ impl Ddl {
                     Driver::Sqlite => {}
                 }
             }
-            if self.driver == Driver::Postgres
-                && let Some(comment) = &column.comment
-            {
+            // A changed column's definition replaces the old one whole, including its comment.
+            if self.driver == Driver::Postgres && (column.comment.is_some() || column.change) {
+                let comment = match &column.comment {
+                    Some(comment) => self.text(comment)?,
+                    None => "null".into(),
+                };
                 let sql = format!(
-                    "comment on column {}.{} is {}",
+                    "comment on column {}.{} is {comment}",
                     self.table(&blueprint.table),
                     self.quote(&column.name),
-                    self.text(comment)?
                 );
                 self.sql(sql);
             }
