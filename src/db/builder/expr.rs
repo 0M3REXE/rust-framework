@@ -406,6 +406,11 @@ pub(crate) enum Comparison {
 }
 
 impl Expr {
+    /// Whether this is a plain value, such as `0` or `"draft"`, rather than a column or SQL.
+    pub(crate) const fn is_value(&self) -> bool {
+        matches!(self.0, ExprKind::Value(_))
+    }
+
     /// `=`. Comparing with a NULL value, such as `None::<i64>`, matches rows where this is NULL.
     pub fn eq(self, other: impl IntoExpr) -> Condition {
         self.compare(Comparison::Eq, other)

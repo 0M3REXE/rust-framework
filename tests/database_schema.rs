@@ -1,0 +1,817 @@
+use laravel::config::database::{ConnectionConfig, Database};
+use laravel::db::schema::{Blueprint, Change};
+use laravel::db::{self, AnyConnection, DatabaseManager, Driver, col, values};
+
+fn connect(url: &str) -> AnyConnection {
+    DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(ConnectionConfig::new(url))
+        .unwrap()
+}
+
+fn sqlite() -> AnyConnection {
+    connect("sqlite::memory:")
+}
+
+#[cfg(feature = "database-postgres")]
+fn postgres() -> AnyConnection {
+    connect("postgres://localhost/omega")
+}
+
+#[cfg(feature = "database-mysql")]
+fn mysql() -> AnyConnection {
+    connect("mysql://localhost/omega")
+}
+
+#[cfg(feature = "database-mysql")]
+fn mariadb() -> AnyConnection {
+    connect("mariadb://localhost/omega")
+}
+
+#[track_caller]
+fn sql(change: &Change<'_>) -> Vec<String> {
+    change.to_sql().unwrap()
+}
+
+#[track_caller]
+fn error(change: &Change<'_>) -> String {
+    change.to_sql().unwrap_err().to_string()
+}
+
+fn posts(table: &mut Blueprint) {
+    table.id();
+    table.foreign_id("user_id").constrained().cascade_on_delete();
+    table.string("title");
+    table.string("slug").length(100).unique();
+    table.text("body").nullable().comment("The post's body");
+    table.string("status").default("draft");
+    table.integer("votes").unsigned().default(0);
+    table.decimal("price", 8, 2).default(-1.5);
+    table.boolean("featured").default(false);
+    table.json("tags").nullable();
+    table.integer("quantity").default(1);
+    table.integer("total").stored_as(col("price") * col("quantity"));
+    table.timestamp("published_at").nullable().use_current();
+    table.timestamps();
+    table.soft_deletes();
+    table.index(["user_id", "published_at"]);
+    table.check("posts_votes_check", col("votes").ge(0));
+    table.comment("Blog posts");
+}
+
+#[test]
+fn creating_a_table_compiles_for_sqlite() {
+    assert_eq!(
+        sql(&sqlite().schema().create("posts", posts)),
+        [
+            "create table `posts` (`id` integer primary key autoincrement not null, `user_id` integer not null, `title` varchar not null, `slug` varchar not null, `body` text null, `status` varchar not null default 'draft', `votes` integer not null default 0, `price` numeric not null default (-1.5), `featured` tinyint(1) not null default 0, `tags` text null, `quantity` integer not null default 1, `total` integer generated always as (`price` * `quantity`) stored, `published_at` datetime null default current_timestamp, `created_at` datetime null, `updated_at` datetime null, `deleted_at` datetime null, constraint `posts_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `posts_votes_check` check (`votes` >= 0))",
+            "create unique index `posts_slug_unique` on `posts` (`slug`)",
+            "create index `posts_user_id_published_at_index` on `posts` (`user_id`, `published_at`)",
+        ]
+    );
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn creating_a_table_compiles_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().create("posts", posts)),
+        [
+            r#"create table "posts" ("id" bigserial not null primary key, "user_id" bigint not null, "title" varchar(255) not null, "slug" varchar(100) not null, "body" text null, "status" varchar(255) not null default E'draft', "votes" integer not null default 0, "price" decimal(8, 2) not null default (-1.5), "featured" boolean not null default FALSE, "tags" json null, "quantity" integer not null default 1, "total" integer generated always as ("price" * "quantity") stored, "published_at" timestamp(0) without time zone null default current_timestamp, "created_at" timestamp(0) without time zone null, "updated_at" timestamp(0) without time zone null, "deleted_at" timestamp(0) without time zone null, constraint "posts_user_id_foreign" foreign key ("user_id") references "users" ("id") on delete cascade, constraint "posts_votes_check" check ("votes" >= 0))"#,
+            r#"alter table "posts" add constraint "posts_slug_unique" unique ("slug")"#,
+            r#"comment on column "posts"."body" is E'The post''s body'"#,
+            r#"create index "posts_user_id_published_at_index" on "posts" ("user_id", "published_at")"#,
+            r#"comment on table "posts" is E'Blog posts'"#,
+        ]
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn creating_a_table_compiles_for_mysql_and_mariadb() {
+    let expected = [
+        "create table `posts` (`id` bigint unsigned not null auto_increment primary key, `user_id` bigint unsigned not null, `title` varchar(255) not null, `slug` varchar(100) not null, `body` text null comment 'The post''s body', `status` varchar(255) not null default _utf8mb4 X'6472616674', `votes` int unsigned not null default 0, `price` decimal(8, 2) not null default (-1.5), `featured` tinyint(1) not null default 0, `tags` json null, `quantity` int not null default 1, `total` int generated always as (`price` * `quantity`) stored, `published_at` timestamp null default current_timestamp, `created_at` timestamp null, `updated_at` timestamp null, `deleted_at` timestamp null, constraint `posts_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `posts_votes_check` check (`votes` >= 0)) comment = 'Blog posts'",
+        "alter table `posts` add unique `posts_slug_unique`(`slug`)",
+        "alter table `posts` add index `posts_user_id_published_at_index`(`user_id`, `published_at`)",
+    ];
+
+    assert_eq!(sql(&mysql().schema().create("posts", posts)), expected);
+    assert_eq!(sql(&mariadb().schema().create("posts", posts)), expected);
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn mysql_options_apply_to_created_tables() {
+    let change = |db: AnyConnection| {
+        sql(&db.schema().create("events", |table| {
+            table.id();
+            table.json("payload").default(db::raw!("json_object()"));
+            table.text("note").default("none");
+            table.engine("InnoDB");
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
+        }))
+    };
+    let expected = |note_default: &str| {
+        vec![format!(
+            "create table `events` (`id` bigint unsigned not null auto_increment primary key, `payload` json not null default (json_object()), `note` text not null default {note_default}) default character set utf8mb4 collate utf8mb4_unicode_ci engine = InnoDB"
+        )]
+    };
+
+    assert_eq!(change(mysql()), expected("(_utf8mb4 X'6e6f6e65')"));
+    assert_eq!(change(mariadb()), expected("_utf8mb4 X'6e6f6e65'"));
+}
+
+fn types(table: &mut Blueprint) {
+    table.increments("a");
+    table.tiny_integer("b");
+    table.small_integer("c");
+    table.medium_integer("d");
+    table.big_integer("e");
+    table.float("f");
+    table.double("g");
+    table.char("h").length(2);
+    table.tiny_text("i");
+    table.medium_text("j");
+    table.long_text("k");
+    table.enumeration("l", ["x", "y"]);
+    table.jsonb("m");
+    table.date("n");
+    table.date_time("o").precision(3);
+    table.date_time_tz("p");
+    table.time("q");
+    table.time_tz("r");
+    table.timestamp_tz("s");
+    table.year("t");
+    table.binary("u");
+    table.binary("v").length(16);
+    table.uuid("w");
+    table.ulid("x");
+    table.ip_address("y");
+    table.mac_address("z");
+    table.foreign_uuid("aa");
+    table.morphs("taggable");
+    table.remember_token();
+}
+
+#[test]
+fn column_types_compile_for_sqlite() {
+    assert_eq!(
+        sql(&sqlite().schema().create("types", types)),
+        [
+            "create table `types` (`a` integer primary key autoincrement not null, `b` integer not null, `c` integer not null, `d` integer not null, `e` integer not null, `f` float not null, `g` double not null, `h` varchar not null, `i` text not null, `j` text not null, `k` text not null, `l` varchar check (`l` in ('x', 'y')) not null, `m` text not null, `n` date not null, `o` datetime not null, `p` datetime not null, `q` time not null, `r` time not null, `s` datetime not null, `t` integer not null, `u` blob not null, `v` blob not null, `w` varchar not null, `x` varchar not null, `y` varchar not null, `z` varchar not null, `aa` varchar not null, `taggable_type` varchar not null, `taggable_id` integer not null, `remember_token` varchar null)",
+            "create index `types_taggable_type_taggable_id_index` on `types` (`taggable_type`, `taggable_id`)",
+        ]
+    );
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn column_types_compile_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().create("types", types)),
+        [
+            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(0) with time zone not null, "q" time(0) without time zone not null, "r" time(0) with time zone not null, "s" timestamp(0) with time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" inet not null, "z" macaddr not null, "aa" uuid not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
+            r#"create index "types_taggable_type_taggable_id_index" on "types" ("taggable_type", "taggable_id")"#,
+        ]
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn column_types_compile_for_mysql_and_mariadb() {
+    // MariaDB has a `uuid` type, and MySQL stores UUIDs as text.
+    let expected = |uuid: &str| {
+        vec![
+            format!(
+                "create table `types` (`a` int unsigned not null auto_increment primary key, `b` tinyint not null, `c` smallint not null, `d` mediumint not null, `e` bigint not null, `f` float(53) not null, `g` double not null, `h` char(2) not null, `i` tinytext not null, `j` mediumtext not null, `k` longtext not null, `l` enum('x', 'y') not null, `m` json not null, `n` date not null, `o` datetime(3) not null, `p` datetime not null, `q` time not null, `r` time not null, `s` timestamp not null, `t` year not null, `u` blob not null, `v` varbinary(16) not null, `w` {uuid} not null, `x` char(26) not null, `y` varchar(45) not null, `z` varchar(17) not null, `aa` {uuid} not null, `taggable_type` varchar(255) not null, `taggable_id` bigint unsigned not null, `remember_token` varchar(100) null)"
+            ),
+            "alter table `types` add index `types_taggable_type_taggable_id_index`(`taggable_type`, `taggable_id`)"
+                .to_owned(),
+        ]
+    };
+
+    assert_eq!(sql(&mysql().schema().create("types", types)), expected("char(36)"));
+    assert_eq!(sql(&mariadb().schema().create("types", types)), expected("uuid"));
+}
+
+fn added_columns(table: &mut Blueprint) {
+    table
+        .string("nickname")
+        .nullable()
+        .after("name")
+        .comment("Shown name")
+        .charset("utf8mb4")
+        .collation("utf8mb4_bin");
+    table
+        .timestamp("seen_at")
+        .precision(6)
+        .use_current()
+        .use_current_on_update();
+    table.integer("score").virtual_as(col("votes") + 1).invisible();
+    table.string("code").first();
+    table.integer("legacy_id").default(db::raw!("42"));
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn column_modifiers_compile_for_mysql_and_mariadb() {
+    let expected = [
+        "alter table `users` add `nickname` varchar(255) character set utf8mb4 collate utf8mb4_bin null comment 'Shown name' after `name`",
+        "alter table `users` add `seen_at` timestamp(6) not null default current_timestamp(6) on update current_timestamp(6)",
+        "alter table `users` add `score` int generated always as (`votes` + 1) virtual invisible",
+        "alter table `users` add `code` varchar(255) not null first",
+        "alter table `users` add `legacy_id` int not null default (42)",
+    ];
+
+    assert_eq!(sql(&mysql().schema().alter("users", added_columns)), expected);
+    assert_eq!(sql(&mariadb().schema().alter("users", added_columns)), expected);
+}
+
+/// PostgreSQL 18 added virtual generated columns, and earlier versions reject them.
+#[cfg(feature = "database-postgres")]
+#[test]
+fn column_modifiers_compile_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().alter("users", added_columns)),
+        [
+            r#"alter table "users" add column "nickname" varchar(255) collate "utf8mb4_bin" null"#,
+            r#"alter table "users" add column "seen_at" timestamp(6) without time zone not null default current_timestamp"#,
+            r#"alter table "users" add column "score" integer generated always as ("votes" + 1) virtual"#,
+            r#"alter table "users" add column "code" varchar(255) not null"#,
+            r#"alter table "users" add column "legacy_id" integer not null default (42)"#,
+            r#"comment on column "users"."nickname" is E'Shown name'"#,
+        ]
+    );
+}
+
+fn changed_columns(table: &mut Blueprint) {
+    table.string("name").length(50).nullable().change();
+    table.integer("votes").default(5).comment("Up minus down").change();
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn changing_columns_compiles_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().alter("users", changed_columns)),
+        [
+            r#"alter table "users" alter column "name" type varchar(50), alter column "name" drop not null, alter column "name" drop default"#,
+            r#"alter table "users" alter column "votes" type integer, alter column "votes" set not null, alter column "votes" set default 5"#,
+            r#"comment on column "users"."votes" is E'Up minus down'"#,
+        ]
+    );
+    assert_eq!(
+        sql(&postgres().schema().alter("users", |table| {
+            table.date("birthday").change().using(db::raw!("birthday::date"));
+        })),
+        [
+            r#"alter table "users" alter column "birthday" type date using birthday::date, alter column "birthday" set not null, alter column "birthday" drop default"#
+        ]
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn changing_columns_compiles_for_mysql_and_mariadb() {
+    let expected = [
+        "alter table `users` modify `name` varchar(50) null",
+        "alter table `users` modify `votes` int not null default 5 comment 'Up minus down'",
+    ];
+
+    assert_eq!(sql(&mysql().schema().alter("users", changed_columns)), expected);
+    assert_eq!(sql(&mariadb().schema().alter("users", changed_columns)), expected);
+}
+
+fn dropped(table: &mut Blueprint) {
+    table.rename_column("bio", "about");
+    table.drop_column(["legacy_flags", "legacy_notes"]);
+    table.drop_index(["team_id"]);
+    table.drop_unique("users_slug_unique");
+    table.drop_full_text(["name", "about"]);
+    table.rename_index("users_email_index", "users_mail_index");
+    table.drop_foreign(["team_id"]);
+    table.drop_check("users_votes_check");
+    table.drop_primary();
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn dropping_and_renaming_compiles_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().alter("users", dropped)),
+        [
+            r#"alter table "users" rename column "bio" to "about""#,
+            r#"alter table "users" drop column "legacy_flags", drop column "legacy_notes""#,
+            r#"drop index "users_team_id_index""#,
+            r#"alter table "users" drop constraint "users_slug_unique""#,
+            r#"drop index "users_name_about_fulltext""#,
+            r#"alter index "users_email_index" rename to "users_mail_index""#,
+            r#"alter table "users" drop constraint "users_team_id_foreign""#,
+            r#"alter table "users" drop constraint "users_votes_check""#,
+            r#"alter table "users" drop constraint "users_pkey""#,
+        ]
+    );
+    assert_eq!(
+        sql(&postgres().schema().alter("analytics.events", |table| {
+            table.drop_index("events_kind_index");
+            table.rename_index("events_at_index", "events_seen_at_index");
+        })),
+        [
+            r#"drop index "analytics"."events_kind_index""#,
+            r#"alter index "analytics"."events_at_index" rename to "events_seen_at_index""#,
+        ]
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn dropping_and_renaming_compiles_for_mysql_and_mariadb() {
+    let expected = |drop_check: &str| {
+        vec![
+            "alter table `users` rename column `bio` to `about`".to_owned(),
+            "alter table `users` drop `legacy_flags`, drop `legacy_notes`".to_owned(),
+            "alter table `users` drop index `users_team_id_index`".to_owned(),
+            "alter table `users` drop index `users_slug_unique`".to_owned(),
+            "alter table `users` drop index `users_name_about_fulltext`".to_owned(),
+            "alter table `users` rename index `users_email_index` to `users_mail_index`".to_owned(),
+            "alter table `users` drop foreign key `users_team_id_foreign`".to_owned(),
+            format!("alter table `users` {drop_check} `users_votes_check`"),
+            "alter table `users` drop primary key".to_owned(),
+        ]
+    };
+
+    assert_eq!(sql(&mysql().schema().alter("users", dropped)), expected("drop check"));
+    assert_eq!(
+        sql(&mariadb().schema().alter("users", dropped)),
+        expected("drop constraint")
+    );
+}
+
+#[test]
+fn sqlite_drops_and_renames_columns_in_place() {
+    assert_eq!(
+        sql(&sqlite().schema().alter("users", |table| {
+            table.rename_column("bio", "about");
+            table.drop_column(["legacy_flags", "legacy_notes"]);
+            table.drop_index(["team_id"]);
+            table.string("nickname").nullable().unique();
+        })),
+        [
+            "alter table `users` add column `nickname` varchar null",
+            "create unique index `users_nickname_unique` on `users` (`nickname`)",
+            "alter table `users` rename column `bio` to `about`",
+            "alter table `users` drop column `legacy_flags`",
+            "alter table `users` drop column `legacy_notes`",
+            "drop index `users_team_id_index`",
+        ]
+    );
+}
+
+#[test]
+fn sqlite_rebuilds_a_table_from_its_definition_when_it_runs() {
+    assert_eq!(
+        error(&sqlite().schema().alter("users", |table| {
+            table.string("name").nullable().change();
+        })),
+        "SQLite makes this change from the table's current definition, so it has no SQL until it runs"
+    );
+}
+
+fn keys(table: &mut Blueprint) {
+    table.unique("email").name("users_mail_unique");
+    table.full_text(["name", "bio"]).language("simple");
+    table.primary(["id", "team_id"]);
+    table
+        .foreign(["team_id"])
+        .references("teams", ["id"])
+        .null_on_delete()
+        .cascade_on_update();
+    table.check("users_name_check", col("name").ne(""));
+    table.comment("People");
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn indexes_and_constraints_compile_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().alter("users", keys)),
+        [
+            r#"alter table "users" add constraint "users_mail_unique" unique ("email")"#,
+            r#"create index "users_name_bio_fulltext" on "users" using gin ((to_tsvector('simple', "name") || to_tsvector('simple', "bio")))"#,
+            r#"alter table "users" add primary key ("id", "team_id")"#,
+            r#"alter table "users" add constraint "users_team_id_foreign" foreign key ("team_id") references "teams" ("id") on delete set null on update cascade"#,
+            r#"alter table "users" add constraint "users_name_check" check ("name" <> E'')"#,
+            r#"comment on table "users" is E'People'"#,
+        ]
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn indexes_and_constraints_compile_for_mysql_and_mariadb() {
+    let expected = [
+        "alter table `users` add unique `users_mail_unique`(`email`)",
+        "alter table `users` add fulltext `users_name_bio_fulltext`(`name`, `bio`)",
+        "alter table `users` add primary key (`id`, `team_id`)",
+        "alter table `users` add constraint `users_team_id_foreign` foreign key (`team_id`) references `teams` (`id`) on delete set null on update cascade",
+        "alter table `users` add constraint `users_name_check` check (`name` <> _utf8mb4 X'')",
+        "alter table `users` comment = 'People'",
+    ];
+
+    assert_eq!(sql(&mysql().schema().alter("users", keys)), expected);
+    assert_eq!(sql(&mariadb().schema().alter("users", keys)), expected);
+}
+
+fn documents(table: &mut Blueprint) {
+    table.id();
+    table.vector("embedding", 3).index();
+    table.geography("place").spatial_index();
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+fn vectors_compile_for_postgres() {
+    assert_eq!(
+        sql(&postgres().schema().ensure_vector_extension()),
+        ["create extension if not exists vector"]
+    );
+    assert_eq!(
+        sql(&postgres().schema().create("documents", documents)),
+        [
+            r#"create table "documents" ("id" bigserial not null primary key, "embedding" vector(3) not null, "place" geography(geometry, 4326) not null)"#,
+            r#"create index "documents_embedding_vectorindex" on "documents" using hnsw ("embedding" vector_cosine_ops)"#,
+            r#"create index "documents_place_spatialindex" on "documents" using gist ("place")"#,
+        ]
+    );
+}
+
+/// MariaDB 11.7 added vectors. The local MariaDB is 10.11, so only the SQL is checked.
+#[cfg(feature = "database-mysql")]
+#[test]
+fn vectors_compile_for_mariadb_only() {
+    assert_eq!(
+        sql(&mariadb().schema().create("documents", documents)),
+        [
+            "create table `documents` (`id` bigint unsigned not null auto_increment primary key, `embedding` vector(3) not null, `place` geometry ref_system_id=4326 not null)",
+            "alter table `documents` add vector index `documents_embedding_vectorindex`(`embedding`) distance=cosine",
+            "alter table `documents` add spatial index `documents_place_spatialindex`(`place`)",
+        ]
+    );
+    assert_eq!(
+        error(&mysql().schema().create("documents", documents)),
+        "vector columns run only on PostgreSQL with pgvector and on MariaDB 11.7 or later"
+    );
+    assert_eq!(
+        error(&mariadb().schema().ensure_vector_extension()),
+        "the vector extension is a PostgreSQL extension"
+    );
+}
+
+#[test]
+fn sqlite_has_no_vectors() {
+    assert_eq!(
+        error(&sqlite().schema().create("documents", documents)),
+        "vector columns run only on PostgreSQL with pgvector and on MariaDB 11.7 or later"
+    );
+}
+
+#[test]
+fn tables_drop_and_rename() {
+    let changes = |db: AnyConnection| {
+        [
+            sql(&db.schema().drop("flights")),
+            sql(&db.schema().drop_if_exists("analytics.flights")),
+            sql(&db.schema().rename("flights", "trips")),
+        ]
+        .concat()
+    };
+
+    assert_eq!(
+        changes(sqlite()),
+        [
+            "drop table `flights`",
+            "drop table if exists `analytics`.`flights`",
+            "alter table `flights` rename to `trips`",
+        ]
+    );
+    #[cfg(feature = "database-postgres")]
+    assert_eq!(
+        changes(postgres()),
+        [
+            r#"drop table "flights""#,
+            r#"drop table if exists "analytics"."flights""#,
+            r#"alter table "flights" rename to "trips""#,
+        ]
+    );
+    #[cfg(feature = "database-mysql")]
+    assert_eq!(
+        changes(mysql()),
+        [
+            "drop table `flights`",
+            "drop table if exists `analytics`.`flights`",
+            "rename table `flights` to `trips`",
+        ]
+    );
+}
+
+#[test]
+fn misused_blueprints_fail_with_the_fix() {
+    let db = sqlite();
+
+    assert_eq!(
+        error(&db.schema().create("users", |table| {
+            table.string("name").unsigned();
+        })),
+        "`unsigned` doesn't apply to the string column `name`"
+    );
+    assert_eq!(
+        error(&db.schema().create("users", |table| {
+            table.drop_column("name");
+        })),
+        "`drop_column` can't run in `create`; use `alter`"
+    );
+    assert_eq!(
+        error(&db.schema().create("users", |table| {
+            table.string("name").change();
+        })),
+        "`change` can't run in `create`, as on column `name`"
+    );
+    assert_eq!(
+        error(&db.schema().alter("users", |table| {
+            table.engine("InnoDB");
+        })),
+        "`temporary`, `engine`, `charset`, and `collation` apply only to `create`"
+    );
+    assert_eq!(
+        error(&db.schema().create("users", |table| {
+            table.full_text("bio");
+        })),
+        "full-text indexes run on PostgreSQL, MySQL, and MariaDB, not SQLite"
+    );
+}
+
+#[cfg(feature = "database-mysql")]
+#[test]
+fn mysql_comments_reject_backslashes() {
+    assert_eq!(
+        error(&mysql().schema().create("files", |table| {
+            table.string("path").comment(r"C:\files");
+        })),
+        r"MySQL and MariaDB comments and enumeration values can't contain `\` or NUL, as in `C:\files`"
+    );
+}
+
+/// Create, change, inspect, and drop tables on a real database. The tables start with `sb_`, and
+/// the contract drops them first, so it can run again on the same database.
+async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
+    let driver = db.driver();
+    for table in ["sb_comments", "sb_articles", "sb_posts", "sb_users"] {
+        db.schema().drop_if_exists(table).await?;
+    }
+
+    db.schema()
+        .create("sb_users", |table| {
+            table.id();
+            table.string("name");
+            table.string("email").unique();
+            table.string("motto").default("a, (b");
+            table.enumeration("role", ["admin", "member"]).default("member");
+            table.integer("votes").default(0);
+            table.boolean("admin").default(false);
+            table.json("settings").nullable();
+            table.timestamps();
+            table.check("sb_users_votes_check", col("votes").ge(0));
+        })
+        .await?;
+    assert!(db.schema().has_table("sb_users").await?);
+    assert!(!db.schema().has_table("sb_missing").await?);
+    assert!(db.schema().has_column("sb_users", "EMAIL").await?);
+    assert!(db.schema().has_index("sb_users", "sb_users_email_unique").await?);
+    let columns = db.schema().columns("sb_users").await?;
+    let names: Vec<&str> = columns.iter().map(|column| column.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "id",
+            "name",
+            "email",
+            "motto",
+            "role",
+            "votes",
+            "admin",
+            "settings",
+            "created_at",
+            "updated_at"
+        ]
+    );
+    assert!(columns[0].auto_increment);
+    assert!(!columns[1].nullable && columns[7].nullable);
+    assert!(columns[3].default.is_some() && columns[1].default.is_none());
+    let tables: Vec<String> = db
+        .schema()
+        .tables()
+        .await?
+        .into_iter()
+        .map(|table| table.name)
+        .collect();
+    assert!(tables.iter().any(|name| name == "sb_users"), "{tables:?}");
+
+    let users = || db.table("sb_users");
+    users()
+        .insert(values! { name: "Taylor", email: "taylor@example.com" })
+        .await?;
+    let (motto, role, votes): (String, String, i64) = users().select(["motto", "role", "votes"]).sole().await?;
+    assert_eq!((motto.as_str(), role.as_str(), votes), ("a, (b", "member", 0));
+    assert!(
+        users()
+            .insert(values! { name: "Negative", email: "n@example.com", votes: -1 })
+            .await
+            .is_err()
+    );
+
+    db.schema()
+        .create("sb_posts", |table| {
+            table.id();
+            table.foreign_id("user_id").references("sb_users").cascade_on_delete();
+            table.string("title");
+            table.text("body").nullable();
+            table.integer("price");
+            table.integer("quantity").default(1);
+            table.integer("total").stored_as(col("price") * col("quantity"));
+            table.timestamps();
+            table.index(["user_id", "created_at"]);
+            if driver != Driver::Sqlite {
+                table.full_text(["title", "body"]);
+            }
+        })
+        .await?;
+    let posts = || db.table("sb_posts");
+    posts()
+        .insert(values! { user_id: 1, title: "Hello", price: 3, quantity: 4 })
+        .await?;
+    assert_eq!(posts().value::<i64>("total").await?, Some(12));
+    let indexes = db.schema().indexes("sb_posts").await?;
+    let index = indexes
+        .iter()
+        .find(|index| index.name == "sb_posts_user_id_created_at_index")
+        .unwrap();
+    assert_eq!(index.columns, ["user_id", "created_at"]);
+    assert!(!index.unique && !index.primary);
+    assert!(indexes.iter().any(|index| index.primary), "{indexes:?}");
+
+    // SQLite rebuilds `sb_users` to change a column, and dropping the old table would cascade.
+    let change_name = || {
+        db.schema().alter("sb_users", |table| {
+            table.string("name").length(100).nullable().change();
+        })
+    };
+    if driver == Driver::Sqlite {
+        let refused = change_name().await.unwrap_err().to_string();
+        assert!(
+            refused.starts_with("SQLite can't rebuild table `sb_users` while rows in `sb_posts` reference it"),
+            "{refused}"
+        );
+        assert_eq!(posts().count().await?, 1);
+        posts().delete().await?;
+    }
+    change_name().await?;
+    assert!(db.schema().columns("sb_users").await?[1].nullable);
+    assert_eq!(users().value::<String>("motto").await?.as_deref(), Some("a, (b"));
+    assert!(db.schema().has_index("sb_users", "sb_users_email_unique").await?);
+    assert!(
+        users()
+            .insert(values! { name: "Negative", email: "n@example.com", votes: -1 })
+            .await
+            .is_err()
+    );
+    users()
+        .insert(values! { name: None::<String>, email: "nameless@example.com" })
+        .await?;
+
+    db.schema()
+        .alter("sb_users", |table| {
+            table.string("nickname").nullable();
+            table.rename_column("motto", "tagline");
+            table.rename_index("sb_users_email_unique", "sb_users_mail_unique");
+        })
+        .await?;
+    assert!(db.schema().has_column("sb_users", "tagline").await?);
+    assert!(db.schema().has_index("sb_users", "sb_users_mail_unique").await?);
+    assert!(!db.schema().has_index("sb_users", "sb_users_email_unique").await?);
+    db.schema()
+        .alter("sb_users", |table| {
+            table.drop_unique("sb_users_mail_unique");
+            table.drop_column("nickname");
+            table.drop_check("sb_users_votes_check");
+        })
+        .await?;
+    assert!(!db.schema().has_column("sb_users", "nickname").await?);
+    users()
+        .insert(values! { name: "Negative", email: "n@example.com", votes: -1 })
+        .await?;
+
+    db.schema()
+        .alter("sb_posts", |table| {
+            table.drop_foreign(["user_id"]);
+        })
+        .await?;
+    posts()
+        .insert(values! { user_id: 404, title: "Orphan", price: 1 })
+        .await?;
+    db.schema().rename("sb_posts", "sb_articles").await?;
+    assert!(db.schema().has_table("sb_articles").await?);
+    assert!(!db.schema().has_table("sb_posts").await?);
+
+    db.schema().drop("sb_articles").await?;
+    db.schema().drop("sb_users").await?;
+    assert!(!db.schema().has_table("sb_users").await?);
+
+    Ok(())
+}
+
+/// Changes in a transaction roll back with it on PostgreSQL and SQLite.
+async fn transaction_contract(db: AnyConnection) -> laravel::Result<()> {
+    db.schema().drop_if_exists("sb_tags").await?;
+    let failed = db
+        .transaction(async |tx| {
+            tx.schema()
+                .create("sb_tags", |table| {
+                    table.id();
+                    table.string("name");
+                })
+                .await?;
+            tx.query("insert into sb_tags (name) values ('rust')").insert().await?;
+            tx.schema()
+                .alter("sb_tags", |table| {
+                    table.string("name").nullable().change();
+                })
+                .await?;
+            assert!(tx.schema().has_table("sb_tags").await?);
+            Err::<(), _>(laravel::abort_with(500, "roll back"))
+        })
+        .await;
+
+    assert_eq!(failed.unwrap_err().to_string(), "roll back");
+    assert!(!db.schema().has_table("sb_tags").await?);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn schema_builder_runs_on_sqlite() -> laravel::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", directory.path().join("schema.sqlite").display());
+    execution_contract(connect(&url)).await?;
+    transaction_contract(connect(&url)).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn schema_builder_runs_on_postgres() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    execution_contract(connect(&url)).await?;
+    transaction_contract(connect(&url)).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn schema_builder_runs_on_mysql() -> laravel::Result<()> {
+    execution_contract(connect(&crate::support::mysql_or_mariadb_url().await?)).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
+async fn vector_columns_run_on_postgres_with_pgvector() -> laravel::Result<()> {
+    let db = connect(&std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    db.schema().ensure_vector_extension().await?;
+    db.schema().drop_if_exists("sb_documents").await?;
+    db.schema()
+        .create("sb_documents", |table| {
+            table.id();
+            table.vector("embedding", 3).index();
+        })
+        .await?;
+    db.table("sb_documents")
+        .insert([
+            values! { embedding: db::vector(&[1.0, 0.0, 0.0]) },
+            values! { embedding: db::vector(&[0.0, 1.0, 0.0]) },
+        ])
+        .await?;
+    let nearest: Vec<i64> = db
+        .table("sb_documents")
+        .similar_to("embedding", &[0.9, 0.1, 0.0], 0.5)
+        .pluck("id")
+        .await?;
+    assert_eq!(nearest, [1]);
+    assert!(
+        db.schema()
+            .has_index("sb_documents", "sb_documents_embedding_vectorindex")
+            .await?
+    );
+    db.schema().drop("sb_documents").await?;
+
+    Ok(())
+}

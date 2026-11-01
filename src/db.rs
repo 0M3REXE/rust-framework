@@ -25,6 +25,7 @@ mod neutral;
 mod pools;
 mod query;
 pub(crate) mod routing;
+pub mod schema;
 pub(crate) mod template;
 mod transaction;
 

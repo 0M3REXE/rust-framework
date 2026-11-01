@@ -1,0 +1,459 @@
+//! Changes SQLite can't make with `alter table`. SQLite keeps each table's and index's
+//! definition as the SQL that created it, so these read that SQL, edit it, and recreate the table
+//! or index from it.
+
+use std::panic::Location;
+
+use super::Statements;
+use super::compile::Rebuild;
+use crate::Result;
+use crate::db::Driver;
+use crate::db::template::quote;
+
+pub(super) enum Task {
+    Rebuild(Rebuild),
+    RenameIndex { table: String, from: String, to: String },
+}
+
+pub(super) async fn run(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    task: Task,
+) -> Result<()> {
+    let result = match task {
+        Task::Rebuild(rebuild) => self::rebuild(tx, location, rebuild).await,
+        Task::RenameIndex { table, from, to } => rename_index(tx, location, &table, &from, &to).await,
+    };
+    result.map_err(|error| error.at(location))
+}
+
+/// Follow SQLite's procedure for other table changes: create the new table under a temporary name,
+/// copy the rows, drop the old table, rename the new one, and recreate the indexes and triggers.
+async fn rebuild(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    rebuild: Rebuild,
+) -> Result<()> {
+    let (schema, table) = split(&rebuild.table);
+    let master = format!("{}.sqlite_master", quote(Driver::Sqlite, schema));
+    let Some(sql) = tx
+        .query(format!(
+            "select sql from {master} where type = 'table' and name = ? collate nocase"
+        ))
+        .at(location)
+        .bind(table)
+        .scalar::<String>()
+        .await?
+    else {
+        return Err(missing(&rebuild.table));
+    };
+    let dependents: Vec<String> = tx
+        .query(format!(
+            "select sql from {master} where type in ('index', 'trigger') and tbl_name = ? collate nocase \
+             and sql is not null order by type, name"
+        ))
+        .at(location)
+        .bind(table)
+        .select_as()
+        .await?;
+    let columns = tx
+        .query("select name, hidden from pragma_table_xinfo(?, ?)".into())
+        .at(location)
+        .bind(table)
+        .bind(schema)
+        .select()
+        .await?;
+    let mut copied = Vec::new();
+    for column in columns {
+        let name: String = column.try_get("name")?;
+        let hidden: i64 = column.try_get("hidden")?;
+        if hidden == 0
+            && !rebuild
+                .generated
+                .iter()
+                .any(|generated| generated.eq_ignore_ascii_case(&name))
+        {
+            copied.push(quote(Driver::Sqlite, &name));
+        }
+    }
+    refuse_cascades(tx, location, &master, schema, table).await?;
+
+    let definition = Definition::parse(&sql).ok_or_else(|| {
+        crate::abort_with(
+            500,
+            format!("can't read the definition of SQLite table `{}`", rebuild.table),
+        )
+    })?;
+    let temporary = format!("__temp__{table}");
+    let create = definition.rebuilt(
+        &rebuild,
+        &format!(
+            "{}.{}",
+            quote(Driver::Sqlite, schema),
+            quote(Driver::Sqlite, &temporary)
+        ),
+    )?;
+    let qualified = |name: &str| format!("{}.{}", quote(Driver::Sqlite, schema), quote(Driver::Sqlite, name));
+    let copied = copied.join(", ");
+    let statements = [
+        create,
+        format!(
+            "insert into {} ({copied}) select {copied} from {}",
+            qualified(&temporary),
+            qualified(table)
+        ),
+        format!("drop table {}", qualified(table)),
+        format!(
+            "alter table {} rename to {}",
+            qualified(&temporary),
+            quote(Driver::Sqlite, table)
+        ),
+    ];
+    for sql in statements.into_iter().chain(dependents) {
+        tx.query(sql).at(location).statement().await?;
+    }
+
+    Ok(())
+}
+
+/// Dropping the old table deletes its rows first, which would run the `on delete` actions of
+/// rows in other tables that reference it, or fail on them. SQLite ignores turning foreign keys
+/// off inside a transaction, so refuse instead.
+async fn refuse_cascades(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    master: &str,
+    schema: &str,
+    table: &str,
+) -> Result<()> {
+    let enforced = tx
+        .query("pragma foreign_keys".into())
+        .at(location)
+        .scalar::<i64>()
+        .await?;
+    if enforced != Some(1) {
+        return Ok(());
+    }
+    let referencing: Vec<String> = tx
+        .query(format!(
+            "select distinct m.name from {master} m, pragma_foreign_key_list(m.name, ?) f \
+             where m.type = 'table' and m.name <> ? collate nocase and f.\"table\" = ? collate nocase order by m.name"
+        ))
+        .at(location)
+        .bind(schema)
+        .bind(table)
+        .bind(table)
+        .select_as()
+        .await?;
+    for other in referencing {
+        let sql = format!(
+            "select exists (select 1 from {}.{})",
+            quote(Driver::Sqlite, schema),
+            quote(Driver::Sqlite, &other)
+        );
+        if tx.query(sql).at(location).scalar::<i64>().await? == Some(1) {
+            return Err(crate::abort_with(
+                500,
+                format!(
+                    "SQLite can't rebuild table `{table}` while rows in `{other}` reference it: dropping the old \
+                     table would run their foreign keys' `on delete` actions. Run the change on a connection \
+                     with `PRAGMA foreign_keys = OFF`"
+                ),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Recreate an index under a new name from the SQL that created it.
+async fn rename_index(
+    tx: &mut (dyn Statements + Send + '_),
+    location: &'static Location<'static>,
+    table: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    let (schema, _) = split(table);
+    let master = format!("{}.sqlite_master", quote(Driver::Sqlite, schema));
+    let sql = tx
+        .query(format!(
+            "select sql from {master} where type = 'index' and name = ? collate nocase"
+        ))
+        .at(location)
+        .bind(from)
+        .scalar::<Option<String>>()
+        .await?;
+    let Some(sql) = sql else {
+        return Err(crate::abort_with(500, format!("SQLite has no index named `{from}`")));
+    };
+    let Some(sql) = sql else {
+        return Err(crate::abort_with(
+            500,
+            format!("SQLite can't rename index `{from}`, because a table constraint created it"),
+        ));
+    };
+    let renamed = renamed_index(&sql, to)
+        .ok_or_else(|| crate::abort_with(500, format!("can't read the definition of SQLite index `{from}`")))?;
+    let drop = format!(
+        "drop index {}.{}",
+        quote(Driver::Sqlite, schema),
+        quote(Driver::Sqlite, from)
+    );
+    tx.query(drop).at(location).statement().await?;
+    tx.query(renamed).at(location).statement().await?;
+
+    Ok(())
+}
+
+fn missing(table: &str) -> crate::Error {
+    crate::abort_with(500, format!("SQLite has no table named `{table}`"))
+}
+
+/// A table's schema, `main` unless it's qualified, and its name.
+fn split(table: &str) -> (&str, &str) {
+    table.split_once('.').unwrap_or(("main", table))
+}
+
+/// A `create table` statement, split into its column definitions and table constraints.
+#[derive(Debug)]
+struct Definition<'s> {
+    columns: Vec<&'s str>,
+    constraints: Vec<&'s str>,
+    /// Table options after the definitions, such as `strict`.
+    options: &'s str,
+}
+
+impl<'s> Definition<'s> {
+    fn parse(sql: &'s str) -> Option<Self> {
+        let mut depth = 0;
+        let mut start = None;
+        let mut definitions = Vec::new();
+        let mut position = 0;
+        while let Some((token_start, token_end)) = token(sql, position) {
+            position = token_end;
+            match &sql[token_start..token_end] {
+                "(" => {
+                    depth += 1;
+                    if depth == 1 {
+                        start = Some(token_end);
+                    }
+                }
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        definitions.push(sql[start?..token_start].trim());
+                        let (columns, constraints) = split_constraints(definitions);
+                        return Some(Self {
+                            columns,
+                            constraints,
+                            options: sql[token_end..].trim(),
+                        });
+                    }
+                }
+                "," if depth == 1 => {
+                    definitions.push(sql[start?..token_start].trim());
+                    start = Some(token_end);
+                }
+                _ => {}
+            }
+        }
+
+        None
+    }
+
+    /// The `create table` statement for `table` with the blueprint's changes.
+    fn rebuilt(&self, rebuild: &Rebuild, table: &str) -> Result<String> {
+        let mut columns: Vec<String> = self.columns.iter().map(|column| (*column).to_owned()).collect();
+        for (name, definition) in &rebuild.changed {
+            let Some(column) = columns
+                .iter_mut()
+                .find(|column| leading_name(column).eq_ignore_ascii_case(name))
+            else {
+                return Err(crate::abort_with(
+                    500,
+                    format!("table `{}` has no column `{name}` to change", rebuild.table),
+                ));
+            };
+            column.clone_from(definition);
+        }
+        columns.extend(rebuild.added.iter().cloned());
+
+        let mut constraints: Vec<&str> = self.constraints.clone();
+        if rebuild.drop_primary {
+            let count = constraints.len();
+            constraints.retain(|constraint| !is_primary_key(constraint));
+            if constraints.len() == count {
+                return Err(crate::abort_with(
+                    500,
+                    format!(
+                        "table `{}` has no primary key that SQLite can drop; an auto-incrementing column keeps its key",
+                        rebuild.table
+                    ),
+                ));
+            }
+        }
+        for name in &rebuild.dropped {
+            let count = constraints.len();
+            constraints.retain(|constraint| {
+                !constraint_name(constraint).is_some_and(|other| other.eq_ignore_ascii_case(name))
+            });
+            if constraints.len() == count {
+                return Err(crate::abort_with(
+                    500,
+                    format!("table `{}` has no foreign key or check named `{name}`", rebuild.table),
+                ));
+            }
+        }
+
+        let definitions: Vec<&str> = columns
+            .iter()
+            .map(String::as_str)
+            .chain(constraints)
+            .chain(rebuild.constraints.iter().map(String::as_str))
+            .collect();
+        let mut sql = format!("create table {table} ({})", definitions.join(", "));
+        if !self.options.is_empty() {
+            sql.push(' ');
+            sql.push_str(self.options);
+        }
+
+        Ok(sql)
+    }
+}
+
+/// Split definitions into columns and the table constraints after them.
+fn split_constraints(definitions: Vec<&str>) -> (Vec<&str>, Vec<&str>) {
+    definitions
+        .into_iter()
+        .partition(|definition| !is_constraint(definition))
+}
+
+/// Whether a definition is a table constraint. A column named like a keyword is quoted, so an
+/// unquoted keyword starts a constraint.
+fn is_constraint(definition: &str) -> bool {
+    let Some((start, end)) = token(definition, 0) else {
+        return false;
+    };
+    ["constraint", "primary", "unique", "check", "foreign"]
+        .iter()
+        .any(|keyword| definition[start..end].eq_ignore_ascii_case(keyword))
+}
+
+fn is_primary_key(constraint: &str) -> bool {
+    let mut words = words(constraint);
+    let first = words.next();
+    let first = if first
+        .as_deref()
+        .is_some_and(|word| word.eq_ignore_ascii_case("constraint"))
+    {
+        words.next();
+        words.next()
+    } else {
+        first
+    };
+    first.is_some_and(|word| word.eq_ignore_ascii_case("primary"))
+}
+
+fn constraint_name(constraint: &str) -> Option<String> {
+    let mut words = words(constraint);
+    if words.next()?.eq_ignore_ascii_case("constraint") {
+        words.next()
+    } else {
+        None
+    }
+}
+
+/// A definition's first identifier, unquoted.
+fn leading_name(definition: &str) -> String {
+    words(definition).next().unwrap_or_default()
+}
+
+/// The tokens of SQL, with quoted identifiers unquoted.
+fn words(sql: &str) -> impl Iterator<Item = String> {
+    let mut position = 0;
+    std::iter::from_fn(move || {
+        let (start, end) = token(sql, position)?;
+        position = end;
+        Some(unquote(&sql[start..end]))
+    })
+}
+
+/// The `create index` statement with its index renamed to `to`.
+fn renamed_index(sql: &str, to: &str) -> Option<String> {
+    let mut position = 0;
+    let mut name = None;
+    while let Some((start, end)) = token(sql, position) {
+        position = end;
+        let word = &sql[start..end];
+        if ["create", "unique", "index", "if", "not", "exists"]
+            .iter()
+            .any(|keyword| word.eq_ignore_ascii_case(keyword))
+        {
+            continue;
+        }
+        if word == "." {
+            name = None;
+            continue;
+        }
+        if word.eq_ignore_ascii_case("on") {
+            break;
+        }
+        name = Some((start, end));
+    }
+    let (start, end) = name?;
+
+    Some(format!("{}{}{}", &sql[..start], quote(Driver::Sqlite, to), &sql[end..]))
+}
+
+/// The next token from `from`: a quoted identifier or string, a word, or one other character.
+fn token(sql: &str, from: usize) -> Option<(usize, usize)> {
+    let rest = &sql[from..];
+    let start = from + rest.len() - rest.trim_start().len();
+    let mut chars = sql[start..].char_indices();
+    let (_, first) = chars.next()?;
+    let close = match first {
+        '"' | '\'' | '`' => Some(first),
+        '[' => Some(']'),
+        _ => None,
+    };
+    if let Some(close) = close {
+        let mut previous_closed = false;
+        for (offset, c) in chars.by_ref() {
+            if previous_closed {
+                if c == close && first != '[' {
+                    previous_closed = false;
+                    continue;
+                }
+                return Some((start, start + offset));
+            }
+            if c == close {
+                previous_closed = true;
+            }
+        }
+        return Some((start, sql.len()));
+    }
+    if first.is_alphanumeric() || first == '_' {
+        let end = sql[start..]
+            .char_indices()
+            .find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '$'))
+            .map_or(sql.len(), |(offset, _)| start + offset);
+        return Some((start, end));
+    }
+
+    Some((start, start + first.len_utf8()))
+}
+
+fn unquote(token: &str) -> String {
+    let Some(first) = token.chars().next() else {
+        return String::new();
+    };
+    match first {
+        '"' | '\'' | '`' if token.len() >= 2 => {
+            let quote = first.to_string();
+            token[1..token.len() - 1].replace(&quote.repeat(2), &quote)
+        }
+        '[' if token.len() >= 2 => token[1..token.len() - 1].to_owned(),
+        _ => token.to_owned(),
+    }
+}

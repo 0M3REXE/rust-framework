@@ -69,10 +69,11 @@ pub(crate) enum Conflict<'a> {
 }
 
 pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
+    let mut bindings = Vec::new();
     let mut compiler = Compiler {
         driver,
         sql: String::new(),
-        bindings: Vec::new(),
+        parameters: &mut bindings,
     };
     match statement {
         Statement::Select(query) => compiler.select(query)?,
@@ -96,15 +97,57 @@ pub(crate) fn compile(driver: Driver, statement: Statement<'_>) -> Result<Sql> {
 
     Ok(Sql {
         text: compiler.sql,
-        bindings: compiler.bindings,
+        bindings,
     })
 }
 
-/// Text and bindings are written together, so placeholders and bindings can't fall out of order.
-struct Compiler {
+/// An expression or a condition on its own, outside a query.
+#[derive(Clone, Copy)]
+pub(crate) enum Fragment<'a> {
+    Expr(&'a Expr),
+    Condition(&'a Condition),
+}
+
+/// Write a fragment, such as a column's default or a check constraint, with its values written by `parameters`.
+pub(crate) fn render(driver: Driver, fragment: Fragment<'_>, parameters: &mut dyn Parameters) -> Result<String> {
+    let mut compiler = Compiler {
+        driver,
+        sql: String::new(),
+        parameters,
+    };
+    match fragment {
+        Fragment::Expr(expr) => compiler.expr(expr)?,
+        Fragment::Condition(condition) => compiler.condition(condition, Group::Top)?,
+    }
+
+    Ok(compiler.sql)
+}
+
+/// Where the compiler writes each value. A query binds values as parameters...
+pub(crate) trait Parameters {
+    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>);
+}
+
+impl Parameters for Vec<Value<'static>> {
+    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
+        match driver {
+            Driver::Postgres => {
+                self.push(widened(value));
+                let _ = write!(sql, "${}", self.len());
+            }
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
+                self.push(value);
+                sql.push('?');
+            }
+        }
+    }
+}
+
+/// Text and values are written together, so placeholders and bindings can't fall out of order.
+struct Compiler<'p> {
     driver: Driver,
     sql: String,
-    bindings: Vec<Value<'static>>,
+    parameters: &'p mut dyn Parameters,
 }
 
 /// The connective a condition appears under, which decides whether a group needs parentheses.
@@ -125,7 +168,7 @@ enum Operand {
     BooleanText,
 }
 
-impl Compiler {
+impl Compiler<'_> {
     fn select(&mut self, query: &Select) -> Result<()> {
         if query.lock.is_some() && !query.unions.is_empty() {
             return Err(crate::abort_with(500, "a query with a `union` can't lock rows"));
@@ -1301,16 +1344,7 @@ impl Compiler {
     }
 
     fn bind(&mut self, value: Value<'static>) {
-        match self.driver {
-            Driver::Postgres => {
-                self.bindings.push(widened(value));
-                let _ = write!(self.sql, "${}", self.bindings.len());
-            }
-            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
-                self.bindings.push(value);
-                self.sql.push('?');
-            }
-        }
+        self.parameters.write(self.driver, &mut self.sql, value);
     }
 
     fn qualified(&mut self, name: &[String]) {

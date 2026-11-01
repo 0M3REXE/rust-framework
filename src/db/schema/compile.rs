@@ -1,0 +1,1095 @@
+//! One compiler from schema changes to DDL, with each dialect difference as a `match` on the driver.
+//!
+//! DDL can't bind parameters, so values in defaults, checks, and generated columns become SQL
+//! literals through [`Literal`].
+
+use std::fmt::Write as _;
+
+use super::Operation;
+use super::blueprint::{Blueprint, ColumnDefinition, ColumnValue, Command, ForeignKeyDefinition, IndexDefinition};
+use super::blueprint::{IndexKind, IntegerSize, Position, TextSize, Type};
+use crate::Result;
+use crate::db::builder::{Fragment, Parameters, render};
+use crate::db::literal::escape;
+use crate::db::template::push_quoted;
+use crate::db::{Condition, Driver, Expr, Literal, Value};
+
+/// One step of a schema change. SQLite can't alter some things in place, so it rebuilds the table
+/// from the table's current definition, which only the database knows.
+#[derive(Debug)]
+pub(crate) enum Step {
+    Sql(String),
+    Rebuild(Rebuild),
+    RenameIndex { table: String, from: String, to: String },
+}
+
+/// The changes a SQLite rebuild makes to the table's definition.
+#[derive(Debug, Default)]
+pub(crate) struct Rebuild {
+    pub(crate) table: String,
+    /// New columns, as definitions to append.
+    pub(crate) added: Vec<String>,
+    /// Changed columns, by name, as the definitions that replace them.
+    pub(crate) changed: Vec<(String, String)>,
+    /// Changed columns that the database now generates, so the rebuild can't copy their values.
+    pub(crate) generated: Vec<String>,
+    /// Table constraints to append.
+    pub(crate) constraints: Vec<String>,
+    /// Names of foreign keys and checks to remove.
+    pub(crate) dropped: Vec<String>,
+    pub(crate) drop_primary: bool,
+}
+
+pub(crate) fn plan(driver: Driver, operation: &Operation) -> Result<Vec<Step>> {
+    let mut ddl = Ddl {
+        driver,
+        steps: Vec::new(),
+    };
+    match operation {
+        Operation::Create(blueprint) => ddl.create(blueprint)?,
+        Operation::Alter(blueprint) => ddl.alter(blueprint)?,
+        Operation::Drop { table, if_exists } => {
+            let sql = format!(
+                "drop table {}{}",
+                if *if_exists { "if exists " } else { "" },
+                ddl.table(table)
+            );
+            ddl.sql(sql);
+        }
+        Operation::Rename { from, to } => {
+            let sql = match driver {
+                Driver::MySql | Driver::MariaDb => format!("rename table {} to {}", ddl.table(from), ddl.table(to)),
+                Driver::Postgres | Driver::Sqlite => {
+                    format!("alter table {} rename to {}", ddl.table(from), ddl.quote(last_part(to)))
+                }
+            };
+            ddl.sql(sql);
+        }
+        Operation::VectorExtension => match driver {
+            Driver::Postgres => ddl.sql("create extension if not exists vector".into()),
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => {
+                return Err(crate::abort_with(500, "the vector extension is a PostgreSQL extension"));
+            }
+        },
+    }
+
+    Ok(ddl.steps)
+}
+
+struct Ddl {
+    driver: Driver,
+    steps: Vec<Step>,
+}
+
+impl Ddl {
+    fn sql(&mut self, sql: String) {
+        self.steps.push(Step::Sql(sql));
+    }
+
+    fn create(&mut self, blueprint: &Blueprint) -> Result<()> {
+        if let Some(command) = blueprint.commands.iter().find(|command| !creates(command)) {
+            return Err(crate::abort_with(
+                500,
+                format!("`{}` can't run in `create`; use `alter`", command_name(command)),
+            ));
+        }
+        if let Some(column) = blueprint.columns.iter().find(|column| column.change) {
+            return Err(crate::abort_with(
+                500,
+                format!("`change` can't run in `create`, as on column `{}`", column.name),
+            ));
+        }
+
+        let mut definitions = Vec::new();
+        for column in &blueprint.columns {
+            definitions.push(self.column(column)?);
+        }
+        let mut primary: Vec<String> = blueprint
+            .columns
+            .iter()
+            .filter(|column| column.indexes.contains(&IndexKind::Primary))
+            .map(|column| column.name.clone())
+            .collect();
+        for command in &blueprint.commands {
+            if let Command::Index(index) = command
+                && index.kind == IndexKind::Primary
+            {
+                primary.extend(index.columns.iter().cloned());
+            }
+        }
+        if !primary.is_empty() {
+            definitions.push(format!("primary key ({})", self.columns(&primary)));
+        }
+        for foreign in foreign_keys(blueprint) {
+            definitions.push(self.foreign(blueprint, foreign));
+        }
+        for command in &blueprint.commands {
+            if let Command::Check { name, condition } = command {
+                definitions.push(self.check(name, condition)?);
+            }
+        }
+
+        let options = &blueprint.options;
+        let mut sql = format!(
+            "create {}table {} ({})",
+            if options.temporary { "temporary " } else { "" },
+            self.table(&blueprint.table),
+            definitions.join(", ")
+        );
+        if self.is_mysql() {
+            if let Some(charset) = &options.charset {
+                let _ = write!(sql, " default character set {}", sql_name(charset)?);
+            }
+            if let Some(collation) = &options.collation {
+                let _ = write!(sql, " collate {}", sql_name(collation)?);
+            }
+            if let Some(engine) = &options.engine {
+                let _ = write!(sql, " engine = {}", sql_name(engine)?);
+            }
+            if let Some(comment) = &options.comment {
+                let _ = write!(sql, " comment = {}", self.text(comment)?);
+            }
+        }
+        self.sql(sql);
+
+        self.after_columns(blueprint, &blueprint.columns.iter().collect::<Vec<_>>())?;
+        for command in &blueprint.commands {
+            if let Command::Index(index) = command
+                && index.kind != IndexKind::Primary
+            {
+                self.add_index(blueprint, index)?;
+            }
+        }
+        // MySQL and MariaDB write the comment into `create table`.
+        if self.driver == Driver::Postgres
+            && let Some(comment) = &options.comment
+        {
+            self.table_comment(blueprint, comment)?;
+        }
+
+        Ok(())
+    }
+
+    fn alter(&mut self, blueprint: &Blueprint) -> Result<()> {
+        let options = &blueprint.options;
+        if options.temporary || options.engine.is_some() || options.charset.is_some() || options.collation.is_some() {
+            return Err(crate::abort_with(
+                500,
+                "`temporary`, `engine`, `charset`, and `collation` apply only to `create`",
+            ));
+        }
+        if self.driver == Driver::Sqlite && needs_rebuild(blueprint) {
+            return self.rebuild(blueprint);
+        }
+
+        for column in &blueprint.columns {
+            if column.change {
+                self.change_column(blueprint, column)?;
+            } else {
+                let keyword = if self.is_mysql() { "add" } else { "add column" };
+                let sql = format!(
+                    "alter table {} {keyword} {}",
+                    self.table(&blueprint.table),
+                    self.column(column)?
+                );
+                self.sql(sql);
+            }
+        }
+        for column in &blueprint.columns {
+            if column.indexes.contains(&IndexKind::Primary) {
+                self.add_primary(blueprint, std::slice::from_ref(&column.name));
+            }
+        }
+        self.after_columns(blueprint, &blueprint.columns.iter().collect::<Vec<_>>())?;
+        for column in blueprint.columns.iter().filter(|column| column.foreign.is_some()) {
+            if let Some(foreign) = &column.foreign {
+                self.add_foreign(blueprint, foreign);
+            }
+        }
+        for command in &blueprint.commands {
+            self.command(blueprint, command)?;
+        }
+        if let Some(comment) = &options.comment {
+            self.table_comment(blueprint, comment)?;
+        }
+
+        Ok(())
+    }
+
+    /// Statements that follow the columns: their indexes, starting values, and PostgreSQL comments.
+    fn after_columns(&mut self, blueprint: &Blueprint, columns: &[&ColumnDefinition]) -> Result<()> {
+        for column in columns {
+            for kind in &column.indexes {
+                if *kind != IndexKind::Primary {
+                    self.add_index(blueprint, &IndexDefinition::new(*kind, vec![column.name.clone()]))?;
+                }
+            }
+            if let Some(value) = column.starting_value {
+                let table = self.table(&blueprint.table);
+                match self.driver {
+                    Driver::Postgres => {
+                        let sequence = self.quote(&format!("{}_{}_seq", last_part(&blueprint.table), column.name));
+                        self.sql(format!("alter sequence {sequence} restart with {value}"));
+                    }
+                    Driver::MySql | Driver::MariaDb => {
+                        self.sql(format!("alter table {table} auto_increment = {value}"))
+                    }
+                    Driver::Sqlite => {}
+                }
+            }
+            if self.driver == Driver::Postgres
+                && let Some(comment) = &column.comment
+            {
+                let sql = format!(
+                    "comment on column {}.{} is {}",
+                    self.table(&blueprint.table),
+                    self.quote(&column.name),
+                    self.text(comment)?
+                );
+                self.sql(sql);
+            }
+        }
+
+        Ok(())
+    }
+
+    fn command(&mut self, blueprint: &Blueprint, command: &Command) -> Result<()> {
+        let table = self.table(&blueprint.table);
+        match command {
+            Command::Index(index) if index.kind == IndexKind::Primary => self.add_primary(blueprint, &index.columns),
+            Command::Index(index) => self.add_index(blueprint, index)?,
+            Command::Foreign(foreign) => self.add_foreign(blueprint, foreign),
+            Command::Check { name, condition } => {
+                let sql = format!("alter table {table} add {}", self.check(name, condition)?);
+                self.sql(sql);
+            }
+            Command::DropColumns(columns) => match self.driver {
+                Driver::Postgres | Driver::MySql | Driver::MariaDb => {
+                    let keyword = if self.is_mysql() { "drop" } else { "drop column" };
+                    let drops: Vec<String> = columns
+                        .iter()
+                        .map(|column| format!("{keyword} {}", self.quote(column)))
+                        .collect();
+                    self.sql(format!("alter table {table} {}", drops.join(", ")));
+                }
+                Driver::Sqlite => {
+                    for column in columns {
+                        let sql = format!("alter table {table} drop column {}", self.quote(column));
+                        self.sql(sql);
+                    }
+                }
+            },
+            Command::RenameColumn { from, to } => {
+                let sql = format!(
+                    "alter table {table} rename column {} to {}",
+                    self.quote(from),
+                    self.quote(to)
+                );
+                self.sql(sql);
+            }
+            Command::DropPrimary => match self.driver {
+                Driver::Postgres => {
+                    let name = self.quote(&format!("{}_pkey", last_part(&blueprint.table)));
+                    self.sql(format!("alter table {table} drop constraint {name}"));
+                }
+                Driver::MySql | Driver::MariaDb => self.sql(format!("alter table {table} drop primary key")),
+                Driver::Sqlite => unreachable!("SQLite rebuilds the table to drop its primary key"),
+            },
+            Command::DropIndex { kind, name } => {
+                let sql = match (self.driver, kind) {
+                    (Driver::Postgres, IndexKind::Unique) => {
+                        format!("alter table {table} drop constraint {}", self.quote(name))
+                    }
+                    (Driver::MySql | Driver::MariaDb, _) => {
+                        format!("alter table {table} drop index {}", self.quote(name))
+                    }
+                    (Driver::Postgres | Driver::Sqlite, _) => {
+                        format!("drop index {}", self.index_in_schema(&blueprint.table, name))
+                    }
+                };
+                self.sql(sql);
+            }
+            Command::DropForeign(name) => {
+                let sql = match self.driver {
+                    Driver::Postgres => format!("alter table {table} drop constraint {}", self.quote(name)),
+                    Driver::MySql | Driver::MariaDb => {
+                        format!("alter table {table} drop foreign key {}", self.quote(name))
+                    }
+                    Driver::Sqlite => unreachable!("SQLite rebuilds the table to drop a foreign key"),
+                };
+                self.sql(sql);
+            }
+            Command::DropCheck(name) => {
+                let sql = match self.driver {
+                    Driver::MySql => format!("alter table {table} drop check {}", self.quote(name)),
+                    Driver::Postgres | Driver::MariaDb => {
+                        format!("alter table {table} drop constraint {}", self.quote(name))
+                    }
+                    Driver::Sqlite => unreachable!("SQLite rebuilds the table to drop a check"),
+                };
+                self.sql(sql);
+            }
+            Command::RenameIndex { from, to } => match self.driver {
+                Driver::Postgres => {
+                    let sql = format!(
+                        "alter index {} rename to {}",
+                        self.index_in_schema(&blueprint.table, from),
+                        self.quote(to)
+                    );
+                    self.sql(sql);
+                }
+                Driver::MySql | Driver::MariaDb => {
+                    let sql = format!(
+                        "alter table {table} rename index {} to {}",
+                        self.quote(from),
+                        self.quote(to)
+                    );
+                    self.sql(sql);
+                }
+                Driver::Sqlite => self.steps.push(Step::RenameIndex {
+                    table: blueprint.table.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                }),
+            },
+        }
+
+        Ok(())
+    }
+
+    /// SQLite rebuilds the table for the columns and constraints, then runs the other commands in place.
+    fn rebuild(&mut self, blueprint: &Blueprint) -> Result<()> {
+        let mut rebuild = Rebuild {
+            table: blueprint.table.clone(),
+            ..Rebuild::default()
+        };
+        for column in &blueprint.columns {
+            let definition = self.column(column)?;
+            if column.change {
+                if matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_))) {
+                    rebuild.generated.push(column.name.clone());
+                }
+                rebuild.changed.push((column.name.clone(), definition));
+            } else {
+                rebuild.added.push(definition);
+            }
+        }
+        let primary: Vec<String> = blueprint
+            .columns
+            .iter()
+            .filter(|column| column.indexes.contains(&IndexKind::Primary))
+            .map(|column| column.name.clone())
+            .collect();
+        if !primary.is_empty() {
+            rebuild
+                .constraints
+                .push(format!("primary key ({})", self.columns(&primary)));
+        }
+        for foreign in foreign_keys(blueprint) {
+            rebuild.constraints.push(self.foreign(blueprint, foreign));
+        }
+        for command in &blueprint.commands {
+            match command {
+                Command::Index(index) if index.kind == IndexKind::Primary => {
+                    rebuild
+                        .constraints
+                        .push(format!("primary key ({})", self.columns(&index.columns)));
+                }
+                Command::Check { name, condition } => rebuild.constraints.push(self.check(name, condition)?),
+                Command::DropPrimary => rebuild.drop_primary = true,
+                Command::DropForeign(name) | Command::DropCheck(name) => rebuild.dropped.push(name.clone()),
+                _ => {}
+            }
+        }
+        self.steps.push(Step::Rebuild(rebuild));
+
+        self.after_columns(blueprint, &blueprint.columns.iter().collect::<Vec<_>>())?;
+        for command in &blueprint.commands {
+            if !matches!(
+                command,
+                Command::Foreign(_)
+                    | Command::Check { .. }
+                    | Command::DropPrimary
+                    | Command::DropForeign(_)
+                    | Command::DropCheck(_)
+            ) && !matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
+            {
+                self.command(blueprint, command)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn change_column(&mut self, blueprint: &Blueprint, column: &ColumnDefinition) -> Result<()> {
+        let table = self.table(&blueprint.table);
+        match self.driver {
+            Driver::MySql | Driver::MariaDb => {
+                let sql = format!("alter table {table} modify {}", self.column(column)?);
+                self.sql(sql);
+            }
+            Driver::Postgres => {
+                let name = self.quote(&column.name);
+                let mut clauses = vec![format!("alter column {name} type {}", self.change_type(column)?)];
+                if let Some(collation) = &column.collation {
+                    let _ = write!(clauses[0], " collate {}", self.quote(collation));
+                }
+                if let Some(using) = &column.using {
+                    let _ = write!(clauses[0], " using {}", self.expr(using)?);
+                }
+                if !matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_))) {
+                    let nullability = if column.nullable {
+                        "drop not null"
+                    } else {
+                        "set not null"
+                    };
+                    clauses.push(format!("alter column {name} {nullability}"));
+                }
+                match &column.value {
+                    Some(ColumnValue::Default(_) | ColumnValue::CurrentTimestamp) => {
+                        clauses.push(format!("alter column {name} set default {}", self.default(column)?));
+                    }
+                    Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_)) => {
+                        return Err(crate::abort_with(
+                            500,
+                            format!(
+                                "PostgreSQL can't change column `{}` into a generated column",
+                                column.name
+                            ),
+                        ));
+                    }
+                    None => clauses.push(format!("alter column {name} drop default")),
+                }
+                self.sql(format!("alter table {table} {}", clauses.join(", ")));
+            }
+            Driver::Sqlite => unreachable!("SQLite rebuilds the table to change a column"),
+        }
+
+        Ok(())
+    }
+
+    /// PostgreSQL's type for `alter column .. type`, where serial types don't exist.
+    fn change_type(&self, column: &ColumnDefinition) -> Result<String> {
+        match column.kind {
+            Type::Integer { size, .. } => Ok(postgres_integer(size).into()),
+            _ => self.column_type(column),
+        }
+    }
+
+    fn add_primary(&mut self, blueprint: &Blueprint, columns: &[String]) {
+        match self.driver {
+            Driver::Postgres | Driver::MySql | Driver::MariaDb => {
+                let sql = format!(
+                    "alter table {} add primary key ({})",
+                    self.table(&blueprint.table),
+                    self.columns(columns)
+                );
+                self.sql(sql);
+            }
+            Driver::Sqlite => unreachable!("SQLite rebuilds the table to add a primary key"),
+        }
+    }
+
+    fn add_foreign(&mut self, blueprint: &Blueprint, foreign: &ForeignKeyDefinition) {
+        let sql = format!(
+            "alter table {} add {}",
+            self.table(&blueprint.table),
+            self.foreign(blueprint, foreign)
+        );
+        self.sql(sql);
+    }
+
+    fn add_index(&mut self, blueprint: &Blueprint, index: &IndexDefinition) -> Result<()> {
+        let name = match &index.name {
+            Some(name) => name.clone(),
+            None => blueprint.index_name(&index.columns, index.kind.suffix()),
+        };
+        let table = self.table(&blueprint.table);
+        let quoted = self.quote(&name);
+        let columns = self.columns(&index.columns);
+        let sql = match (self.driver, index.kind) {
+            (_, IndexKind::Primary) => unreachable!("primary keys aren't indexes here"),
+            (Driver::Postgres, IndexKind::Unique) => {
+                format!("alter table {table} add constraint {quoted} unique ({columns})")
+            }
+            (Driver::Postgres, IndexKind::Index) => format!("create index {quoted} on {table} ({columns})"),
+            (Driver::Postgres, IndexKind::FullText) => {
+                let language = language(index.language.as_deref().unwrap_or("english"))?;
+                let vectors: Vec<String> = index
+                    .columns
+                    .iter()
+                    .map(|column| format!("to_tsvector('{language}', {})", self.quote(column)))
+                    .collect();
+                format!(
+                    "create index {quoted} on {table} using gin (({}))",
+                    vectors.join(" || ")
+                )
+            }
+            (Driver::Postgres, IndexKind::Spatial) => {
+                format!("create index {quoted} on {table} using gist ({columns})")
+            }
+            (Driver::Postgres, IndexKind::Vector) => {
+                format!("create index {quoted} on {table} using hnsw ({columns} vector_cosine_ops)")
+            }
+            (Driver::MySql | Driver::MariaDb, IndexKind::Unique) => {
+                format!("alter table {table} add unique {quoted}({columns})")
+            }
+            (Driver::MySql | Driver::MariaDb, IndexKind::Index) => {
+                format!("alter table {table} add index {quoted}({columns})")
+            }
+            (Driver::MySql | Driver::MariaDb, IndexKind::FullText) => {
+                format!("alter table {table} add fulltext {quoted}({columns})")
+            }
+            (Driver::MySql | Driver::MariaDb, IndexKind::Spatial) => {
+                format!("alter table {table} add spatial index {quoted}({columns})")
+            }
+            (Driver::MariaDb, IndexKind::Vector) => {
+                format!("alter table {table} add vector index {quoted}({columns}) distance=cosine")
+            }
+            (Driver::MySql | Driver::Sqlite, IndexKind::Vector) => return Err(vector_error()),
+            (Driver::Sqlite, IndexKind::Unique | IndexKind::Index) => {
+                let unique = if index.kind == IndexKind::Unique { "unique " } else { "" };
+                format!(
+                    "create {unique}index {} on {} ({columns})",
+                    self.index_in_schema(&blueprint.table, &name),
+                    self.quote(last_part(&blueprint.table))
+                )
+            }
+            (Driver::Sqlite, IndexKind::FullText) => {
+                return Err(crate::abort_with(
+                    500,
+                    "full-text indexes run on PostgreSQL, MySQL, and MariaDB, not SQLite",
+                ));
+            }
+            (Driver::Sqlite, IndexKind::Spatial) => {
+                return Err(crate::abort_with(500, "spatial indexes don't run on SQLite"));
+            }
+        };
+        self.sql(sql);
+
+        Ok(())
+    }
+
+    fn foreign(&self, blueprint: &Blueprint, foreign: &ForeignKeyDefinition) -> String {
+        let name = match &foreign.name {
+            Some(name) => name.clone(),
+            None => blueprint.index_name(&foreign.columns, "foreign"),
+        };
+        let mut sql = format!(
+            "constraint {} foreign key ({}) references {} ({})",
+            self.quote(&name),
+            self.columns(&foreign.columns),
+            self.table(&foreign.table),
+            self.columns(&foreign.references)
+        );
+        if let Some(action) = foreign.on_delete {
+            let _ = write!(sql, " on delete {}", action.sql());
+        }
+        if let Some(action) = foreign.on_update {
+            let _ = write!(sql, " on update {}", action.sql());
+        }
+
+        sql
+    }
+
+    fn check(&self, name: &str, condition: &Condition) -> Result<String> {
+        Ok(format!(
+            "constraint {} check ({})",
+            self.quote(name),
+            self.fragment(Fragment::Condition(condition))?
+        ))
+    }
+
+    fn table_comment(&mut self, blueprint: &Blueprint, comment: &str) -> Result<()> {
+        let table = self.table(&blueprint.table);
+        match self.driver {
+            Driver::Postgres => {
+                let sql = format!("comment on table {table} is {}", self.text(comment)?);
+                self.sql(sql);
+            }
+            Driver::MySql | Driver::MariaDb => {
+                let sql = format!("alter table {table} comment = {}", self.text(comment)?);
+                self.sql(sql);
+            }
+            Driver::Sqlite => {}
+        }
+
+        Ok(())
+    }
+
+    /// A column's definition: its name, type, and modifiers.
+    fn column(&self, column: &ColumnDefinition) -> Result<String> {
+        if let Some(misuse) = &column.misuse {
+            return Err(crate::abort_with(500, misuse.clone()));
+        }
+        let generated = matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_)));
+        let auto_increment = matches!(
+            column.kind,
+            Type::Integer {
+                auto_increment: true,
+                ..
+            }
+        );
+        let mut sql = format!("{} {}", self.quote(&column.name), self.column_type(column)?);
+
+        match self.driver {
+            Driver::Postgres => {
+                if let Some(collation) = &column.collation {
+                    let _ = write!(sql, " collate {}", self.quote(collation));
+                }
+                if !generated {
+                    sql.push_str(if column.nullable { " null" } else { " not null" });
+                }
+                self.push_value(&mut sql, column)?;
+                if auto_increment {
+                    sql.push_str(" primary key");
+                }
+            }
+            Driver::MySql | Driver::MariaDb => {
+                if let Some(charset) = &column.charset {
+                    let _ = write!(sql, " character set {}", sql_name(charset)?);
+                }
+                if let Some(collation) = &column.collation {
+                    let _ = write!(sql, " collate {}", sql_name(collation)?);
+                }
+                if !generated {
+                    sql.push_str(if column.nullable { " null" } else { " not null" });
+                }
+                self.push_value(&mut sql, column)?;
+                if column.on_update_current {
+                    let _ = write!(sql, " on update {}", current_timestamp(self.driver, &column.kind));
+                }
+                if column.invisible {
+                    sql.push_str(" invisible");
+                }
+                if auto_increment {
+                    sql.push_str(" auto_increment primary key");
+                }
+                if let Some(comment) = &column.comment {
+                    let _ = write!(sql, " comment {}", self.text(comment)?);
+                }
+                match &column.position {
+                    Some(Position::First) => sql.push_str(" first"),
+                    Some(Position::After(after)) => {
+                        let _ = write!(sql, " after {}", self.quote(after));
+                    }
+                    None => {}
+                }
+            }
+            Driver::Sqlite => {
+                if auto_increment {
+                    sql.push_str(" primary key autoincrement");
+                }
+                if !generated {
+                    sql.push_str(if column.nullable { " null" } else { " not null" });
+                }
+                if let Some(collation) = &column.collation {
+                    let _ = write!(sql, " collate {}", sql_name(collation)?);
+                }
+                self.push_value(&mut sql, column)?;
+            }
+        }
+
+        Ok(sql)
+    }
+
+    /// Write the column's default, or the expression that generates it.
+    fn push_value(&self, sql: &mut String, column: &ColumnDefinition) -> Result<()> {
+        match &column.value {
+            None => {}
+            Some(ColumnValue::Default(_) | ColumnValue::CurrentTimestamp) => {
+                let _ = write!(sql, " default {}", self.default(column)?);
+            }
+            Some(ColumnValue::Stored(expr)) => {
+                let _ = write!(sql, " generated always as ({}) stored", self.expr(expr)?);
+            }
+            Some(ColumnValue::Virtual(expr)) => {
+                let _ = write!(sql, " generated always as ({}) virtual", self.expr(expr)?);
+            }
+        }
+
+        Ok(())
+    }
+
+    /// A value becomes a literal, and another expression is parenthesized, which every database
+    /// reads as an expression default. MySQL takes only expression defaults on text, binary, and
+    /// JSON columns, so it parenthesizes their literals too.
+    fn default(&self, column: &ColumnDefinition) -> Result<String> {
+        let expr = match &column.value {
+            Some(ColumnValue::Default(expr)) => expr,
+            Some(ColumnValue::CurrentTimestamp) => return Ok(current_timestamp(self.driver, &column.kind)),
+            _ => unreachable!("only defaults have a default"),
+        };
+        let sql = self.expr(expr)?;
+        let literal = expr.is_value();
+        let expression_only = self.driver == Driver::MySql
+            && matches!(
+                column.kind,
+                Type::Text(_) | Type::Json | Type::Jsonb | Type::Binary(None) | Type::Geometry | Type::Geography
+            );
+
+        Ok(if literal && !expression_only {
+            sql
+        } else {
+            format!("({sql})")
+        })
+    }
+
+    fn column_type(&self, column: &ColumnDefinition) -> Result<String> {
+        let unsupported = |driver: &str| {
+            crate::abort_with(
+                500,
+                format!(
+                    "{} columns don't run on {driver}, as column `{}`",
+                    column.kind.name(),
+                    column.name
+                ),
+            )
+        };
+        let sql = match self.driver {
+            Driver::Postgres => match &column.kind {
+                Type::Char(length) => format!("char({length})"),
+                Type::String(length) => format!("varchar({length})"),
+                Type::Text(_) => "text".into(),
+                Type::Integer {
+                    size,
+                    auto_increment: true,
+                    ..
+                } => match size {
+                    IntegerSize::Tiny | IntegerSize::Small => "smallserial",
+                    IntegerSize::Medium | IntegerSize::Integer => "serial",
+                    IntegerSize::Big => "bigserial",
+                }
+                .into(),
+                Type::Integer { size, .. } => postgres_integer(*size).into(),
+                Type::Float(precision) => format!("float({precision})"),
+                Type::Double => "double precision".into(),
+                Type::Decimal { total, places } => format!("decimal({total}, {places})"),
+                Type::Boolean => "boolean".into(),
+                Type::Enum(values) => format!(
+                    "varchar(255) check ({} in ({}))",
+                    self.quote(&column.name),
+                    self.list(values)?
+                ),
+                Type::Set(_) => return Err(unsupported("PostgreSQL")),
+                Type::Json => "json".into(),
+                Type::Jsonb => "jsonb".into(),
+                Type::Date => "date".into(),
+                Type::DateTime { precision, time_zone } | Type::Timestamp { precision, time_zone } => {
+                    format!(
+                        "timestamp({precision}) {} time zone",
+                        if *time_zone { "with" } else { "without" }
+                    )
+                }
+                Type::Time { precision, time_zone } => {
+                    format!(
+                        "time({precision}) {} time zone",
+                        if *time_zone { "with" } else { "without" }
+                    )
+                }
+                Type::Year => "integer".into(),
+                Type::Binary(_) => "bytea".into(),
+                Type::Uuid => "uuid".into(),
+                Type::Ulid => "char(26)".into(),
+                Type::IpAddress => "inet".into(),
+                Type::MacAddress => "macaddr".into(),
+                Type::Geometry => "geometry".into(),
+                Type::Geography => "geography(geometry, 4326)".into(),
+                Type::Vector(dimensions) => format!("vector({dimensions})"),
+            },
+            Driver::MySql | Driver::MariaDb => match &column.kind {
+                Type::Char(length) => format!("char({length})"),
+                Type::String(length) => format!("varchar({length})"),
+                Type::Text(size) => match size {
+                    TextSize::Tiny => "tinytext",
+                    TextSize::Text => "text",
+                    TextSize::Medium => "mediumtext",
+                    TextSize::Long => "longtext",
+                }
+                .into(),
+                Type::Integer { size, unsigned, .. } => {
+                    let name = match size {
+                        IntegerSize::Tiny => "tinyint",
+                        IntegerSize::Small => "smallint",
+                        IntegerSize::Medium => "mediumint",
+                        IntegerSize::Integer => "int",
+                        IntegerSize::Big => "bigint",
+                    };
+                    if *unsigned {
+                        format!("{name} unsigned")
+                    } else {
+                        name.into()
+                    }
+                }
+                Type::Float(precision) => format!("float({precision})"),
+                Type::Double => "double".into(),
+                Type::Decimal { total, places } => format!("decimal({total}, {places})"),
+                Type::Boolean => "tinyint(1)".into(),
+                Type::Enum(values) => format!("enum({})", self.list(values)?),
+                Type::Set(values) => format!("set({})", self.list(values)?),
+                Type::Json | Type::Jsonb => "json".into(),
+                Type::Date => "date".into(),
+                Type::DateTime { precision, .. } => with_precision("datetime", *precision),
+                Type::Timestamp { precision, .. } => with_precision("timestamp", *precision),
+                Type::Time { precision, .. } => with_precision("time", *precision),
+                Type::Year => "year".into(),
+                Type::Binary(None) => "blob".into(),
+                Type::Binary(Some(length)) => format!("varbinary({length})"),
+                Type::Uuid if self.driver == Driver::MariaDb => "uuid".into(),
+                Type::Uuid => "char(36)".into(),
+                Type::Ulid => "char(26)".into(),
+                Type::IpAddress => "varchar(45)".into(),
+                Type::MacAddress => "varchar(17)".into(),
+                Type::Geometry => "geometry".into(),
+                Type::Geography if self.driver == Driver::MariaDb => "geometry ref_system_id=4326".into(),
+                Type::Geography => "geometry srid 4326".into(),
+                Type::Vector(dimensions) if self.driver == Driver::MariaDb => format!("vector({dimensions})"),
+                Type::Vector(_) => return Err(vector_error()),
+            },
+            Driver::Sqlite => match &column.kind {
+                Type::Char(_) | Type::String(_) | Type::Uuid | Type::Ulid | Type::IpAddress | Type::MacAddress => {
+                    "varchar".into()
+                }
+                Type::Text(_) | Type::Json | Type::Jsonb => "text".into(),
+                Type::Integer { .. } | Type::Year => "integer".into(),
+                Type::Float(_) => "float".into(),
+                Type::Double => "double".into(),
+                Type::Decimal { .. } => "numeric".into(),
+                Type::Boolean => "tinyint(1)".into(),
+                Type::Enum(values) => format!(
+                    "varchar check ({} in ({}))",
+                    self.quote(&column.name),
+                    self.list(values)?
+                ),
+                Type::Set(_) => return Err(unsupported("SQLite")),
+                Type::Date => "date".into(),
+                Type::DateTime { .. } | Type::Timestamp { .. } => "datetime".into(),
+                Type::Time { .. } => "time".into(),
+                Type::Binary(_) => "blob".into(),
+                Type::Geometry | Type::Geography => "geometry".into(),
+                Type::Vector(_) => return Err(vector_error()),
+            },
+        };
+
+        Ok(sql)
+    }
+
+    fn list(&self, values: &[String]) -> Result<String> {
+        let literals: Vec<String> = values.iter().map(|value| self.text(value)).collect::<Result<_>>()?;
+        Ok(literals.join(", "))
+    }
+
+    /// A string literal for comments and enumeration values, where MySQL and MariaDB take only a
+    /// quoted string. They read a backslash in one by the session's `NO_BACKSLASH_ESCAPES` mode,
+    /// so text with one has no single meaning there.
+    fn text(&self, text: &str) -> Result<String> {
+        match self.driver {
+            Driver::MySql | Driver::MariaDb if text.contains(['\\', '\0']) => Err(crate::abort_with(
+                500,
+                format!("MySQL and MariaDB comments and enumeration values can't contain `\\` or NUL, as in `{text}`"),
+            )),
+            Driver::MySql | Driver::MariaDb => Ok(format!("'{}'", text.replace('\'', "''"))),
+            Driver::Postgres | Driver::Sqlite => Ok(escape(self.driver, Literal::from(text))?.as_str().to_owned()),
+        }
+    }
+
+    fn expr(&self, expr: &Expr) -> Result<String> {
+        self.fragment(Fragment::Expr(expr))
+    }
+
+    fn fragment(&self, fragment: Fragment<'_>) -> Result<String> {
+        let mut literals = Literals { error: None };
+        let sql = render(self.driver, fragment, &mut literals)?;
+        match literals.error {
+            Some(error) => Err(error),
+            None => Ok(sql),
+        }
+    }
+
+    fn quote(&self, name: &str) -> String {
+        let mut sql = String::new();
+        push_quoted(&mut sql, self.driver, name);
+        sql
+    }
+
+    /// A table name, with its schema when it has one, as `schema.table`.
+    fn table(&self, table: &str) -> String {
+        table
+            .split('.')
+            .map(|part| self.quote(part))
+            .collect::<Vec<_>>()
+            .join(".")
+    }
+
+    /// An index's name, qualified with its table's schema, where PostgreSQL and SQLite look for it.
+    fn index_in_schema(&self, table: &str, name: &str) -> String {
+        match table.rsplit_once('.') {
+            Some((schema, _)) => format!("{}.{}", self.table(schema), self.quote(name)),
+            None => self.quote(name),
+        }
+    }
+
+    fn columns(&self, columns: &[String]) -> String {
+        columns
+            .iter()
+            .map(|column| self.quote(column))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    const fn is_mysql(&self) -> bool {
+        matches!(self.driver, Driver::MySql | Driver::MariaDb)
+    }
+}
+
+/// Writes every value as a literal, keeping the first value that has none.
+struct Literals {
+    error: Option<crate::Error>,
+}
+
+impl Parameters for Literals {
+    fn write(&mut self, driver: Driver, sql: &mut String, value: Value<'static>) {
+        match literal(value).and_then(|literal| escape(driver, literal)) {
+            Ok(literal) => sql.push_str(literal.as_str()),
+            Err(error) => {
+                self.error.get_or_insert(error);
+            }
+        }
+    }
+}
+
+/// Values without a literal of their own, such as dates and decimals, are written as text, which
+/// each database converts to the column's type.
+fn literal(value: Value<'static>) -> Result<Literal<'static>> {
+    Ok(match value {
+        Value::Boolean(value) => value.map_or(Literal::Null, Literal::Boolean),
+        Value::SmallInteger(value) => value.map_or(Literal::Null, |value| Literal::Integer(value.into())),
+        Value::Integer(value) => value.map_or(Literal::Null, |value| Literal::Integer(value.into())),
+        Value::BigInteger(value) => value.map_or(Literal::Null, Literal::Integer),
+        Value::UnsignedInteger(value) => value.map_or(Literal::Null, Literal::Unsigned),
+        Value::Real(value) => value.map_or(Literal::Null, |value| Literal::Float(value.into())),
+        Value::Double(value) => value.map_or(Literal::Null, Literal::Float),
+        Value::Text(value) => value.map_or(Literal::Null, Literal::Text),
+        Value::Binary(value) => value.map_or(Literal::Null, Literal::Binary),
+        value => match value.to_json()? {
+            serde_json::Value::Null => Literal::Null,
+            serde_json::Value::String(text) => Literal::Text(text.into()),
+            json => Literal::Text(json.to_string().into()),
+        },
+    })
+}
+
+fn current_timestamp(driver: Driver, kind: &Type) -> String {
+    match (driver, kind) {
+        (Driver::MySql | Driver::MariaDb, Type::Date) => "(curdate())".into(),
+        (Driver::MySql | Driver::MariaDb, Type::Time { .. }) => "(curtime())".into(),
+        (_, Type::Date) => "current_date".into(),
+        (_, Type::Time { .. }) => "current_time".into(),
+        (Driver::MySql | Driver::MariaDb, Type::DateTime { precision, .. } | Type::Timestamp { precision, .. })
+            if *precision > 0 =>
+        {
+            format!("current_timestamp({precision})")
+        }
+        _ => "current_timestamp".into(),
+    }
+}
+
+const fn postgres_integer(size: IntegerSize) -> &'static str {
+    match size {
+        IntegerSize::Tiny | IntegerSize::Small => "smallint",
+        IntegerSize::Medium | IntegerSize::Integer => "integer",
+        IntegerSize::Big => "bigint",
+    }
+}
+
+fn with_precision(name: &str, precision: u8) -> String {
+    if precision > 0 {
+        format!("{name}({precision})")
+    } else {
+        name.into()
+    }
+}
+
+fn last_part(table: &str) -> &str {
+    table.rsplit('.').next().unwrap_or(table)
+}
+
+/// The foreign keys of the columns and of `foreign`, in order.
+fn foreign_keys(blueprint: &Blueprint) -> impl Iterator<Item = &ForeignKeyDefinition> {
+    let columns = blueprint.columns.iter().filter_map(|column| column.foreign.as_ref());
+    let commands = blueprint.commands.iter().filter_map(|command| match command {
+        Command::Foreign(foreign) => Some(foreign),
+        _ => None,
+    });
+    columns.chain(commands)
+}
+
+/// Whether SQLite has to rebuild the table, because the blueprint changes a column or a constraint.
+fn needs_rebuild(blueprint: &Blueprint) -> bool {
+    blueprint
+        .columns
+        .iter()
+        .any(|column| column.change || column.foreign.is_some() || column.indexes.contains(&IndexKind::Primary))
+        || blueprint.commands.iter().any(|command| {
+            matches!(
+                command,
+                Command::Foreign(_)
+                    | Command::Check { .. }
+                    | Command::DropPrimary
+                    | Command::DropForeign(_)
+                    | Command::DropCheck(_)
+            ) || matches!(command, Command::Index(index) if index.kind == IndexKind::Primary)
+        })
+}
+
+/// Whether `create` can run the command.
+const fn creates(command: &Command) -> bool {
+    matches!(command, Command::Index(_) | Command::Foreign(_) | Command::Check { .. })
+}
+
+const fn command_name(command: &Command) -> &'static str {
+    match command {
+        Command::Index(_) => "index",
+        Command::Foreign(_) => "foreign",
+        Command::Check { .. } => "check",
+        Command::DropColumns(_) => "drop_column",
+        Command::RenameColumn { .. } => "rename_column",
+        Command::DropPrimary => "drop_primary",
+        Command::DropIndex { .. } => "drop_index",
+        Command::DropForeign(_) => "drop_foreign",
+        Command::DropCheck(_) => "drop_check",
+        Command::RenameIndex { .. } => "rename_index",
+    }
+}
+
+/// Character sets, collations, and engines become SQL names, so they may contain only letters,
+/// digits, and `_`.
+fn sql_name(name: &str) -> Result<&str> {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Ok(name);
+    }
+
+    Err(crate::abort_with(
+        500,
+        format!("`{name}` must contain only letters, digits, and `_`"),
+    ))
+}
+
+/// The text search configuration becomes an SQL string literal, so only characters that need no escaping pass.
+fn language(language: &str) -> Result<&str> {
+    if !language.is_empty() && language.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Ok(language);
+    }
+
+    Err(crate::abort_with(
+        500,
+        format!("the full-text language `{language}` must contain only letters, digits, and `_`"),
+    ))
+}
+
+fn vector_error() -> crate::Error {
+    crate::abort_with(
+        500,
+        "vector columns run only on PostgreSQL with pgvector and on MariaDB 11.7 or later",
+    )
+}
