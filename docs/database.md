@@ -126,14 +126,14 @@ let mysql = ConnectionConfig::mysql(
 ).initialize("SET time_zone = '+00:00'");
 
 let sqlite = ConnectionConfig::new("sqlite://storage/app/database.sqlite?mode=rwc")
-    .initialize("PRAGMA foreign_keys = ON");
+    .initialize("PRAGMA foreign_keys = OFF");
 ```
 
-`ConnectionConfig::sqlite(SqliteConnectOptions)` works the same way for SQLite settings such as journal mode and busy timeout. A connection's `source` is `Source::Url`, `Source::Sqlite`, `Source::Postgres`, or `Source::MySql`, and you can swap only the source of an existing definition.
+`ConnectionConfig::sqlite(SqliteConnectOptions)` works the same way for SQLite settings such as journal mode and busy timeout. A connection's `source` is `Source::Url`, `Source::Sqlite`, `Source::Postgres`, `Source::MySql`, or `Source::MariaDb`, and you can swap only the source of an existing definition.
 
 `initialize` runs trusted SQL, in order, on every newly opened physical connection, including reconnects, but not on ordinary checkouts. If it fails, the pool never hands out that connection. Wrap dynamically built initialization SQL in `AssertSqlSafe`.
 
-Laravel Omega keeps SQLx's defaults for SQL modes, isolation level, timezone, and SQLite pragmas. For example, SQLite foreign keys stay off unless you enable them as shown above.
+Laravel Omega keeps SQLx's defaults for SQL modes, isolation level, timezone, and SQLite pragmas. For example, SQLx turns SQLite foreign keys on, though SQLite itself leaves them off, and the example above turns them off again.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
