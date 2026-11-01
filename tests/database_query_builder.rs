@@ -724,7 +724,7 @@ async fn inserts_and_upserts_follow_each_dialect() {
             ])
             .await;
         let _ = users.insert_or_ignore(values! { email: "a@example.com" }).await;
-        let _ = users.insert_get_id(values! { name: "C" }).await;
+        let _ = users.insert_get_id(values! { name: "C" }, "user_id").await;
         let inactive = db::table("users")
             .select(["id", "email"])
             .filter(col("active").eq(false) & col("votes").gt(5));
@@ -750,7 +750,7 @@ async fn inserts_and_upserts_follow_each_dialect() {
         [
             r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4)"#,
             r#"insert into "users" ("email") values ($1) on conflict do nothing"#,
-            r#"insert into "users" ("name") values ($1) returning "id""#,
+            r#"insert into "users" ("name") values ($1) returning "user_id""#,
             r#"insert into "archived_users" ("user_id", "email") select "id", "email" from "users" where "active" = $1 and "votes" > $2"#,
             r#"insert into "archived_users" select * from "users" where "id" = $1"#,
             r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4) on conflict ("email") do update set "name" = "excluded"."name""#,
@@ -772,7 +772,7 @@ async fn inserts_and_upserts_follow_each_dialect() {
         [
             r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?)"#,
             r#"insert or ignore into `users` (`email`) values (?)"#,
-            r#"insert into `users` (`name`) values (?) returning `id`"#,
+            r#"insert into `users` (`name`) values (?) returning `user_id`"#,
             r#"insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?"#,
             r#"insert into `archived_users` select * from `users` where `id` = ?"#,
             r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?) on conflict (`email`) do update set `name` = `excluded`.`name`"#,
@@ -1027,6 +1027,7 @@ async fn create_tables() -> laravel::Result<()> {
         ),
         format!("CREATE TEMPORARY TABLE qb_posts (id {id}, user_id BIGINT NOT NULL, title VARCHAR(255) NOT NULL)"),
         "CREATE TEMPORARY TABLE qb_names (name VARCHAR(255) NOT NULL, votes BIGINT NOT NULL)".into(),
+        format!("CREATE TEMPORARY TABLE qb_tags (position BIGINT NOT NULL, tag_id {id}, name VARCHAR(255) NOT NULL)"),
     ] {
         connection.query(AssertSqlSafe(sql)).statement().await?;
     }
@@ -1038,9 +1039,26 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
     let users = || db::table("qb_users");
 
     let taylor = users()
-        .insert_get_id(values! { name: "Taylor", email: "taylor@example.com", votes: 10 })
+        .insert_get_id(values! { name: "Taylor", email: "taylor@example.com", votes: 10 }, "id")
         .await?;
     assert_eq!(taylor, 1);
+    let tags = || db::table("qb_tags");
+    assert_eq!(
+        tags()
+            .insert_get_id(values! { position: 50, name: "rust" }, "tag_id")
+            .await?,
+        1
+    );
+    assert_eq!(
+        tags()
+            .insert_get_id(values! { position: 60, name: "sql" }, "tag_id")
+            .await?,
+        2
+    );
+    assert_eq!(
+        tags().filter(col("tag_id").eq(2)).value::<String>("name").await?,
+        Some("sql".into())
+    );
     let inserted = users()
         .insert([
             values! { name: "Abigail", email: "abigail@example.com", votes: 3, active: true },
@@ -1263,7 +1281,10 @@ async fn json_paths() -> laravel::Result<()> {
     let users = || db::table("qb_users");
     let options = json!({ "theme": "light", "size": 3, "enabled": true, "tags": ["a"] });
     let id = users()
-        .insert_get_id(values! { name: "Json", email: "json@example.com", options: &options })
+        .insert_get_id(
+            values! { name: "Json", email: "json@example.com", options: &options },
+            "id",
+        )
         .await?;
     let json_user = users().filter(col("email").eq("json@example.com"));
 
@@ -1504,7 +1525,7 @@ async fn transactions_and_truncation() -> laravel::Result<()> {
     assert_eq!(users().count().await?, 0);
     assert_eq!(
         users()
-            .insert_get_id(values! { name: "Fresh", email: "fresh@example.com" })
+            .insert_get_id(values! { name: "Fresh", email: "fresh@example.com" }, "id")
             .await?,
         1
     );

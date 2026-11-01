@@ -583,36 +583,38 @@ impl Builder {
         async move { Ok(query.insert().await?.rows_affected()) }
     }
 
-    /// Insert one row and return its integer `id` column.
+    /// Insert one row and return the value of its integer key column, `column`. PostgreSQL and
+    /// SQLite return it with `returning`, and MySQL reports the row's auto-increment value.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::db::{self, values};
     ///
-    /// let id = db::table("users").insert_get_id(values! { name: "Taylor", email: "taylor@example.com" }).await?;
+    /// let id = db::table("users").insert_get_id(values! { name: "Taylor", email: "taylor@example.com" }, "id").await?;
     /// # Ok(()) }
     /// ```
     ///
     /// # Errors
-    /// Fails when the insert returns no `id`, or on query errors.
+    /// Fails when the insert returns no key, or on query errors.
     #[track_caller]
     #[expect(
         clippy::needless_pass_by_value,
         reason = "callers pass `values!` without a reference"
     )]
-    pub fn insert_get_id(&self, row: Values) -> impl Future<Output = Result<i64>> + use<> {
+    pub fn insert_get_id(&self, row: Values, column: &str) -> impl Future<Output = Result<i64>> + use<> {
         let location = Location::caller();
         let query = self.prepare(Statement::Insert {
             query: &self.query,
             rows: std::slice::from_ref(&row),
             conflict: Conflict::Fail,
-            returning: Some("id"),
+            returning: Some(column),
         });
+        let missing = format!("the insert didn't return `{column}`");
         async move {
             query
                 .insert_returning_id()
                 .await?
-                .ok_or_else(|| crate::abort_with(500, "the insert didn't return an `id`").at(location))
+                .ok_or_else(|| crate::abort_with(500, missing).at(location))
         }
     }
 

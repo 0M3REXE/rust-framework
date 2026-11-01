@@ -517,11 +517,13 @@ db::table("users")
     .await?;
 ```
 
-`insert_get_id` inserts one row and returns its integer `id` column:
+`insert_get_id` inserts one row and returns the value of its integer key column. Name the key column as the second argument:
 
 ```rust
-let id = db::table("users").insert_get_id(values! { name: "Taylor" }).await?;
+let id = db::table("users").insert_get_id(values! { name: "Taylor" }, "id").await?;
 ```
+
+PostgreSQL and SQLite read the key with `returning`. MySQL reports the row's auto-increment value, so the key column must be the table's auto-increment column.
 
 `insert_or_ignore` skips rows that would violate a unique index. It returns the number of rows inserted.
 
