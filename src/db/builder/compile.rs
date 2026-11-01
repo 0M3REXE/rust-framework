@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use super::expr::{
-    Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function, JsonKey,
-    JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
+    Aggregate, Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function,
+    JsonKey, JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
 };
 use super::{Direction, JoinKind, Lock, Select};
 use crate::Result;
@@ -531,6 +531,17 @@ impl Compiler<'_> {
                 self.arithmetic_operand(right, *arithmetic, true)?;
             }
             ExprKind::Function(function, expr) => self.function(*function, expr)?,
+            // PostgreSQL and MySQL average integers and decimals as decimals, and SQLite as floats, so
+            // every driver averages as a float, which decodes into `f64` on each of them.
+            ExprKind::Aggregate(Aggregate::Avg, expr) => {
+                self.sql.push_str("cast(avg(");
+                self.expr(expr)?;
+                self.sql.push_str(match self.driver {
+                    Driver::Postgres => ") as double precision)",
+                    Driver::MySql | Driver::MariaDb => ") as double)",
+                    Driver::Sqlite => ") as real)",
+                });
+            }
             ExprKind::Aggregate(aggregate, expr) => {
                 self.sql.push_str(aggregate.name());
                 self.sql.push('(');

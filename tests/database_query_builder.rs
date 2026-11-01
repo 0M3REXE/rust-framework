@@ -1336,13 +1336,9 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
     assert_eq!(users().filter(col("votes").gt(100)).max::<i64>("votes").await?, None);
     assert_eq!(users().sum::<i64>("votes").await?, Some(20));
     assert_eq!(users().sum::<Decimal>("votes").await?, Some(Decimal::from(20)));
-    match db::default_connection()?.driver() {
-        Driver::Sqlite => assert_eq!(users().avg::<f64>("votes").await?, Some(5.0)),
-        Driver::Postgres | Driver::MySql | Driver::MariaDb => assert_eq!(
-            users().avg::<Decimal>("votes").await?.map(|avg| avg.round(2)),
-            Some(Decimal::from(5))
-        ),
-    }
+    let average = users().filter(col("votes").gt(0)).avg("votes").await?.unwrap();
+    assert!((average - 20.0 / 3.0).abs() < 1e-9, "{average}");
+    assert_eq!(users().filter(col("votes").gt(100)).avg("votes").await?, None);
 
     let loud = || users().select([db::raw!("upper(name)").alias("loud")]);
     assert_eq!(

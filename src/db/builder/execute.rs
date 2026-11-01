@@ -243,15 +243,18 @@ impl Builder {
         self.aggregate_value(Aggregate::Sum, column.into_column())
     }
 
-    /// The average of a column, or `None` when no row matches. PostgreSQL and MySQL average
-    /// integers as decimals, which decode into [`Decimal`](crate::numeric::Decimal), and SQLite as
-    /// floats, which decode into `f64`. Neither converts into the other, because that would change
-    /// the value.
+    /// The average of a column as a float, or `None` when no row matches.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// let rating: Option<f64> = laravel::db::table("reviews").avg("stars").await?;
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
-    /// Fails when the connection can't be resolved, or on query or decoding errors.
+    /// Fails when the connection can't be resolved, or on query errors.
     #[track_caller]
-    pub fn avg<T: Decode + Send + 'static>(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Option<T>>> {
+    pub fn avg(&self, column: impl IntoColumn) -> BoxFuture<'static, Result<Option<f64>>> {
         self.aggregate_value(Aggregate::Avg, column.into_column())
     }
 

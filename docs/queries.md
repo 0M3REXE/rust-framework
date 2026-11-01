@@ -124,7 +124,7 @@ let highest: Option<i64> = db::table("users").max("votes").await?;
 let revenue: Option<Decimal> = db::table("orders").filter(col("status").eq("paid")).sum("total").await?;
 ```
 
-Each driver returns aggregates as its own numeric type. PostgreSQL and MySQL return `sum` and `avg` of integers as decimals, and SQLite returns `avg` as a float. A `sum` of integers decodes into `i64` or `Decimal` on every driver, and a decimal with a fraction fails to decode into `i64` instead of rounding. Decode `avg` into `Decimal` on PostgreSQL and MySQL, and into `f64` on SQLite. Neither type converts into the other, because that would change the value. When a query has `distinct`, groups, unions, a limit, or an offset, the aggregate counts or sums the rows that the query returns.
+`avg` averages as a float on every driver, so it decodes into `f64`. Each driver returns the other aggregates as its own numeric type. A `sum` of integers decodes into `i64` or `Decimal` on every driver, and a decimal with a fraction fails to decode into `i64` instead of rounding. For an exact average of decimals, select `db::raw!("avg(price)")` and decode it on each driver. When a query has `distinct`, groups, unions, a limit, or an offset, the aggregate counts or sums the rows that the query returns.
 
 <a name="chunking-and-streaming"></a>
 ### Chunking and streaming
