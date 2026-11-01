@@ -321,8 +321,31 @@ impl fmt::Display for Error {
         for context in self.context.iter().rev() {
             write!(f, "{context}: ")?;
         }
-        fmt::Display::fmt(&self.inner, f)
+        if !f.alternate() {
+            return fmt::Display::fmt(&self.inner, f);
+        }
+        let mut previous: Option<&(dyn std::error::Error + 'static)> = None;
+        for cause in self.inner.chain() {
+            match previous {
+                None => write!(f, "{cause}")?,
+                Some(previous) if includes_its_source(previous) => {}
+                Some(_) => write!(f, ": {cause}")?,
+            }
+            previous = Some(cause);
+        }
+        Ok(())
     }
+}
+
+/// Whether an error's message already includes its source's, as a SQLx database error's does.
+#[cfg(feature = "database")]
+fn includes_its_source(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(error.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::Database(_)))
+}
+
+#[cfg(not(feature = "database"))]
+const fn includes_its_source(_: &(dyn std::error::Error + 'static)) -> bool {
+    false
 }
 
 impl fmt::Debug for Error {

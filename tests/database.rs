@@ -106,6 +106,8 @@ async fn raw_queries_bind_values_and_return_rows_counts_and_insert_ids() -> lara
         .await
         .unwrap_err();
     assert!(error.is::<sqlx::Error>());
+    let report = format!("{error:#}");
+    assert_eq!(report.matches("no such table: missing_table").count(), 1, "{report}");
     Ok(())
 }
 
