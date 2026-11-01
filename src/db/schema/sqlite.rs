@@ -96,16 +96,34 @@ async fn rebuild(
         ),
     )?;
     let qualified = |name: &str| format!("{}.{}", quote(Driver::Sqlite, schema), quote(Driver::Sqlite, name));
+    // SQLite keeps sequences only for `autoincrement` tables, in a table it creates with the first one.
+    let autoincrement = [&sql, &create]
+        .iter()
+        .all(|definition| words(definition).any(|word| word.eq_ignore_ascii_case("autoincrement")));
     let copied = copied.join(", ");
-    let statements = [
+    let mut statements = vec![
         create,
         format!(
             "insert into {} ({copied}) select {copied} from {}",
             qualified(&temporary),
             qualified(table)
         ),
-        format!("drop table {}", qualified(table)),
     ];
+    // The new table's sequence starts from its largest copied key, so it would hand out the keys of
+    // deleted rows again. Carry the old table's sequence over instead.
+    if autoincrement {
+        let sequences = qualified("sqlite_sequence");
+        statements.push(format!(
+            "delete from {sequences} where name = {}",
+            quote_text(&temporary)
+        ));
+        statements.push(format!(
+            "insert into {sequences} (name, seq) select {}, seq from {sequences} where name = {} collate nocase",
+            quote_text(&temporary),
+            quote_text(table)
+        ));
+    }
+    statements.push(format!("drop table {}", qualified(table)));
     for sql in statements {
         tx.query(sql).at(location).statement().await?;
     }
@@ -195,6 +213,11 @@ async fn drop_columns(
     }
 
     Ok(())
+}
+
+/// Text as a SQLite string literal.
+fn quote_text(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
 }
 
 /// Dropping the old table deletes its rows first, which would run the `on delete` actions of

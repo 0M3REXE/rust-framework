@@ -830,9 +830,10 @@ async fn schema_builder_runs_on_sqlite() -> laravel::Result<()> {
     transaction_contract(connect(&url)).await
 }
 
-/// A rebuild keeps the views that select from the table.
+/// A rebuild keeps what the table had besides its definition: the views that select from it, and
+/// the keys its `autoincrement` sequence handed out.
 #[tokio::test]
-async fn sqlite_rebuilds_keep_views() -> laravel::Result<()> {
+async fn sqlite_rebuilds_keep_views_and_sequences() -> laravel::Result<()> {
     let directory = tempfile::tempdir()?;
     let db = connect(&format!(
         "sqlite://{}?mode=rwc",
@@ -862,6 +863,12 @@ async fn sqlite_rebuilds_keep_views() -> laravel::Result<()> {
         })
         .await?;
     assert_eq!(db.table("receipt_numbers").count().await?, 2);
+    assert_eq!(
+        db.table("receipts")
+            .insert_get_id(values! { number: "4" }, "id")
+            .await?,
+        4
+    );
 
     Ok(())
 }

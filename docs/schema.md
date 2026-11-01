@@ -432,7 +432,7 @@ SQLite can rename columns in place, and add columns whose default is a value. It
 Laravel Omega follows SQLite's procedure in one transaction:
 
 1. It reads the table's definition from `sqlite_master` and applies the blueprint's changes to it.
-2. It creates the new table under a temporary name and copies the rows into it.
+2. It creates the new table under a temporary name and copies the rows into it. An `autoincrement` key keeps counting from the old table's last key, so the keys of deleted rows aren't used again.
 3. It drops the old table, renames the new one, and recreates the indexes and triggers. Views that select from the table keep working.
 
 SQLx turns on SQLite's foreign key enforcement by default. Dropping the old table deletes its rows, which would run the `on delete` actions of rows in other tables that reference it. SQLite can't turn enforcement off inside a transaction, so Laravel Omega refuses to rebuild a table while other rows reference it, and the error names the referencing table. Run such a change on a connection that turns enforcement off:
