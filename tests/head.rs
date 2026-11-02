@@ -229,6 +229,86 @@ async fn route_metadata_merges_groups_outer_to_inner_and_the_runtime_layer_wins(
     ));
 }
 
+fn with_error_metadata(builder: ApplicationBuilder) -> ApplicationBuilder {
+    builder.with_head(|head, _| {
+        head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
+        head.error(
+            404,
+            Head::new().description("The page you are looking for could not be found."),
+        );
+    })
+}
+
+#[tokio::test]
+async fn error_views_get_the_error_metadata_over_the_route_and_runtime_layers() {
+    let (_root, builder) = configure("errors", false);
+    let app = with_error_metadata(builder)
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route
+                    .get("/posts/{post}", || async {
+                        head::merge(Head::new().title("Hello World").description("The first post."));
+                        Err::<(), _>(laravel::abort(404))
+                    })
+                    .with_head(Head::new().title("Post"));
+            });
+        })
+        .create();
+
+    let expected = |path: &str| {
+        format!(
+            concat!(
+                "<title>Not Found · Laravel</title>\n",
+                r#"<meta name="description" content="The page you are looking for could not be found.">"#,
+                "\n",
+                r#"<link rel="canonical" href="http://localhost{}">"#,
+                "\n",
+                r#"<meta name="robots" content="noindex, follow">"#,
+            ),
+            path
+        )
+    };
+
+    app.get("/posts/1")
+        .await
+        .assert_not_found()
+        .assert_text(&expected("/posts/1"));
+    app.get("/missing")
+        .await
+        .assert_not_found()
+        .assert_text(&expected("/missing"));
+}
+
+#[tokio::test]
+async fn error_renderers_of_the_application_see_the_error_metadata() {
+    #[derive(Debug, thiserror::Error)]
+    #[error("the payment failed")]
+    struct PaymentFailed;
+
+    let (_root, builder) = configure("renderers", false);
+    let app = with_error_metadata(builder)
+        .with_exceptions(|exceptions, _| {
+            exceptions
+                .status::<PaymentFailed>(402)
+                .render(|_: &PaymentFailed, _request, status| Some((status, page())));
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/checkout", || async {
+                    Err::<(), _>(laravel::Error::from(PaymentFailed))
+                });
+            });
+        })
+        .create();
+
+    app.get("/checkout").await.assert_status(402).assert_text(concat!(
+        "<title>Payment Required · Laravel</title>\n",
+        r#"<link rel="canonical" href="http://localhost/checkout">"#,
+        "\n",
+        r#"<meta name="robots" content="noindex, follow">"#,
+    ));
+}
+
 async fn invalid_schema() -> View {
     head::merge(Head::new().title("Event").schema(Thing::new("Event").set("name", "")));
 
