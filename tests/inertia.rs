@@ -3,6 +3,7 @@
 use crate::support::received_cookie;
 
 use laravel::Application;
+use laravel::broadcast::{Broadcast, Channel};
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
@@ -694,4 +695,60 @@ async fn reloads_that_respond_without_a_page_show_the_response() {
         "{message}"
     );
     assert!(message.contains(&format!("\n\nat {}:{line}:", file!())), "{message}");
+}
+
+#[derive(laravel::event::Event)]
+#[event(broadcast(private = "orders.{order_id}", name = "order.updated"))]
+struct OrderUpdated {
+    pub order_id: u64,
+}
+
+#[derive(laravel::event::Event)]
+#[event(broadcast)]
+struct DraftSaved;
+
+impl Broadcast for DraftSaved {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![])
+    }
+}
+
+#[tokio::test]
+async fn live_props_listen_for_broadcast_events() {
+    let app = app_with(|routing| {
+        routing.web(|route: &mut Router| {
+            route.get("/orders/42", |inertia: Inertia| async move {
+                Ok::<_, laravel::Error>(inertia.render(
+                    "Orders/Show",
+                    props! {
+                        order => inertia::lazy(async || "shipped").live(inertia::on(&OrderUpdated { order_id: 42 })?),
+                        room => inertia::lazy(async || 3)
+                            .live(inertia::on_channel::<OrderUpdated>(Channel::presence("rooms.7")?)),
+                    },
+                ))
+            });
+        });
+    });
+
+    app.get("/orders/42")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_ok()
+        .assert_json_path(
+            "liveProps",
+            serde_json::json!({
+                "order": {
+                    "listeners": [{ "channel": { "name": "orders.42", "type": "private" }, "events": ["order.updated"] }],
+                },
+                "room": {
+                    "listeners": [{ "channel": { "name": "rooms.7", "type": "presence" }, "events": ["order.updated"] }],
+                },
+            }),
+        );
+
+    assert_eq!(
+        inertia::on(&DraftSaved).unwrap_err().to_string(),
+        "the `integration::inertia::DraftSaved` event broadcasts on no channels, so a live prop can't listen for it: return its channels from `broadcast_on`, or name one with `inertia::on_channel`"
+    );
 }

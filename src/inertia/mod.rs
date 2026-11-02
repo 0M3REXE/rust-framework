@@ -56,11 +56,12 @@ use ::inertia::axum::InertiaLayer;
 use ::inertia::ssr::HttpGateway;
 pub use ::inertia::testing::AssertablePage;
 pub use ::inertia::{
-    Config, HttpResponse, Inertia, IntoProp, IntoProps, Page, Paginator, Prop, Props, ProvidesScrollMetadata, Response,
-    ScrollMetadata, ValidationErrors, always, deep_merge, defer, lazy, merge, once, optional, props, scroll,
-    scroll_with, try_lazy,
+    ChannelType, Config, HttpResponse, Inertia, IntoProp, IntoProps, LiveChannel, LiveListener, Page, Paginator, Prop,
+    Props, ProvidesScrollMetadata, Response, ScrollMetadata, ValidationErrors, always, broadcast_props, deep_merge,
+    defer, lazy, live, merge, once, optional, props, scroll, scroll_with, try_lazy,
 };
 
+use crate::broadcast::{Broadcast, Channel, ChannelKind};
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::exceptions::{ErrorPages, RenderRequest};
@@ -268,6 +269,88 @@ pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()>
 #[track_caller]
 pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
     Ok(current("laravel::inertia::location()")?.location(url))
+}
+
+/// Listen for a broadcast event, for a [live](Prop::live) prop: one
+/// listener on each of the event's channels, for its broadcast name.
+///
+/// ```no_run
+/// use laravel::event::Event;
+/// use laravel::inertia::{self, Response, props};
+///
+/// #[derive(Event)]
+/// #[event(broadcast(private = "orders.{order_id}", name = "order.updated"))]
+/// pub struct OrderUpdated {
+///     pub order_id: u64,
+/// }
+///
+/// pub async fn show(order_id: u64) -> laravel::Result<Response> {
+///     inertia::render(
+///         "Orders/Show",
+///         props! {
+///             order => inertia::lazy(async move || order_id).live(inertia::on(&OrderUpdated { order_id })?),
+///         },
+///     )
+/// }
+/// ```
+///
+/// # Errors
+///
+/// Fails with the event's error constructing its channels, or when it
+/// broadcasts on no channels.
+pub fn on<E: Broadcast>(event: &E) -> Result<Vec<LiveListener>> {
+    let channels = event.broadcast_on()?;
+
+    if channels.is_empty() {
+        return Err(crate::abort_with(
+            500,
+            format!(
+                "the `{}` event broadcasts on no channels, so a live prop can't listen for it: return its channels from `broadcast_on`, or name one with `inertia::on_channel`",
+                type_name::<E>()
+            ),
+        ));
+    }
+
+    let name = event.broadcast_as();
+
+    Ok(channels
+        .into_iter()
+        .map(|channel| LiveListener::new(channel.into(), [name]))
+        .collect())
+}
+
+/// Listen for a broadcast event on a channel, for a [live](Prop::live)
+/// prop, without an instance of the event. The listener uses the event's
+/// derived name: the struct name, or the derive's `name`. An event that
+/// implements `broadcast_as` itself must use [`on`].
+///
+/// ```
+/// use laravel::broadcast::Channel;
+/// use laravel::event::Event;
+/// use laravel::inertia::{self, Props, props};
+///
+/// #[derive(Event)]
+/// #[event(broadcast(private = "orders", name = "order.updated"))]
+/// pub struct OrderUpdated;
+///
+/// fn props() -> laravel::Result<Props> {
+///     Ok(props! {
+///         metrics => inertia::defer(async || 42).live(inertia::on_channel::<OrderUpdated>(Channel::private("orders")?)),
+///     })
+/// }
+/// ```
+pub fn on_channel<E: Broadcast>(channel: Channel) -> Vec<LiveListener> {
+    vec![LiveListener::new(channel.into(), [E::__NAME])]
+}
+
+impl From<Channel> for LiveChannel {
+    fn from(channel: Channel) -> Self {
+        match channel.kind() {
+            ChannelKind::Public => Self::public(channel.name()),
+            ChannelKind::Private => Self::private(channel.name()),
+            ChannelKind::Presence => Self::presence(channel.name()),
+        }
+    }
 }
 
 #[track_caller]
