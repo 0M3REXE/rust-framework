@@ -190,14 +190,11 @@ impl Error {
         self.inner.downcast_ref().or_else(|| self.boxed()?.downcast_ref())
     }
 
-    /// The error inside a boxed error, which anyhow's own downcasts can't reach...
+    /// The error inside a boxed error, which anyhow downcasts only as the box.
     fn boxed(&self) -> Option<&(dyn StdError + Send + Sync + 'static)> {
-        #[cfg(feature = "inertia")]
-        if let Some(Erased(error)) = self.inner.downcast_ref::<Erased>() {
-            return Some(&**error);
-        }
+        let boxed = self.inner.downcast_ref::<Box<dyn StdError + Send + Sync>>()?;
 
-        None
+        Some(&**boxed)
     }
 
     /// The error and the errors that caused it, outermost first, starting
@@ -308,34 +305,9 @@ impl Error {
             Ok(boxed) => boxed.0,
             Err(error) => Self {
                 type_name,
-                ..Self::from_error(Erased(error)).without_location()
+                ..Self::from_error(anyhow::Error::from_boxed(error)).without_location()
             },
         }
-    }
-}
-
-/// A boxed error, kept whole so [`Error::is`] can look inside it.
-#[cfg(feature = "inertia")]
-struct Erased(Box<dyn StdError + Send + Sync>);
-
-#[cfg(feature = "inertia")]
-impl fmt::Display for Erased {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, f)
-    }
-}
-
-#[cfg(feature = "inertia")]
-impl fmt::Debug for Erased {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(&self.0, f)
-    }
-}
-
-#[cfg(feature = "inertia")]
-impl StdError for Erased {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        self.0.source()
     }
 }
 
