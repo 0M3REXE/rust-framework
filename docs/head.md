@@ -125,7 +125,19 @@ if post.is_draft() {
 }
 ```
 
-A `Head` is plain data, so a model can build its own and a handler can call `head::merge(post.head())`. Calling `head::merge` outside a request panics.
+`head::merge` takes anything that converts into a `Head`, so a model can describe its own page. Implement `From<&Post> for Head`, then call `head::merge(&post)`:
+
+```rust
+impl From<&Post> for Head {
+    fn from(post: &Post) -> Self {
+        Head::new().title(&post.title).description(&post.excerpt)
+    }
+}
+
+head::merge(&post);
+```
+
+Calling `head::merge` outside a request panics.
 
 <a name="how-layers-combine"></a>
 ### How layers combine

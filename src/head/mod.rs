@@ -388,12 +388,41 @@ impl Head {
 ///
 /// Merge before the response renders. Views and Inertia pages render when the handler returns.
 ///
+/// It takes anything that converts into a [`Head`], so a model can describe its own page:
+///
+/// ```no_run
+/// use laravel::head::{self, Head};
+///
+/// struct Post {
+///     title: String,
+///     excerpt: String,
+/// }
+///
+/// impl From<&Post> for Head {
+///     fn from(post: &Post) -> Self {
+///         Head::new().title(&post.title).description(&post.excerpt)
+///     }
+/// }
+///
+/// pub async fn show() -> &'static str {
+///     let post = Post {
+///         title: "Hello World".to_owned(),
+///         excerpt: "The first post.".to_owned(),
+///     };
+///     head::merge(&post);
+///
+///     "Hello World"
+/// }
+/// ```
+///
 /// # Panics
 ///
 /// Panics outside of a request.
 #[track_caller]
-pub fn merge(head: Head) {
+pub fn merge(head: impl Into<Head>) {
     let context = Context::expect("laravel::head::merge()");
+    // The conversion is application code, so it runs before the head's lock is taken.
+    let head = head.into();
 
     let merged = context.change_head(|request| {
         let runtime = std::mem::take(&mut request.runtime);

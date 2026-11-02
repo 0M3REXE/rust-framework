@@ -85,6 +85,43 @@ async fn layouts_render_the_defaults_and_a_handlers_metadata() {
         .assert_see_html(r#"<link rel="canonical" href="http://localhost/posts/1">"#);
 }
 
+struct Post {
+    title: &'static str,
+    excerpt: &'static str,
+}
+
+impl From<&Post> for Head {
+    fn from(post: &Post) -> Self {
+        Self::new().title(post.title).description(post.excerpt)
+    }
+}
+
+#[tokio::test]
+async fn merge_takes_anything_that_converts_into_a_head() {
+    let (_root, builder) = configure("into", false);
+    let app = builder
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/posts/{post}", || async {
+                    let post = Post {
+                        title: "Hello World",
+                        excerpt: "The first post.",
+                    };
+                    head::merge(&post);
+
+                    page()
+                });
+            });
+        })
+        .create();
+
+    app.get("/posts/1")
+        .await
+        .assert_head()
+        .title("Hello World · Laravel")
+        .meta("description", "The first post.");
+}
+
 #[tokio::test]
 async fn outside_a_request_the_head_renders_the_defaults_without_a_canonical_link() {
     let (_root, builder) = configure("outside", false);
