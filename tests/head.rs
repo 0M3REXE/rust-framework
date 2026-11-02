@@ -373,7 +373,8 @@ async fn head_assertions_read_the_tags_of_a_view() {
                         Head::new()
                             .title("Tom & Jerry")
                             .og_type(OgType::Article)
-                            .robots(Robots::None),
+                            .robots(Robots::None)
+                            .schema(Thing::new("Recipe").set("name", "Pancakes")),
                     );
 
                     page()
@@ -391,11 +392,19 @@ async fn head_assertions_read_the_tags_of_a_view() {
         .meta("robots", "none")
         .link("canonical", "http://localhost/posts/1")
         .has("og:type")
-        .missing("description");
+        .missing("description")
+        .schema("Recipe");
     let panic = std::panic::catch_unwind(AssertUnwindSafe(|| response.assert_head().title("Hello"))).unwrap_err();
     assert!(
         panic.downcast_ref::<String>().is_some_and(|message| message
             .starts_with("expected the title `Hello`, but the head has `Tom & Jerry · Laravel`\n\n<title>")),
+        "{panic:?}"
+    );
+    let panic = std::panic::catch_unwind(AssertUnwindSafe(|| response.assert_head().schema("Product"))).unwrap_err();
+    assert!(
+        panic
+            .downcast_ref::<String>()
+            .is_some_and(|message| message.starts_with("expected a `Product` schema\n\n<title>")),
         "{panic:?}"
     );
 }

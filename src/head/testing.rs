@@ -1,8 +1,10 @@
 //! Assertions on a response's head.
 
+use serde_json::Value;
+
 use crate::mail::text::{decode, start_tag};
 
-/// The `<title>`, `<meta>` and `<link>` tags of a response's head, from
+/// The `<title>`, `<meta>`, `<link>` and JSON-LD tags of a response's head, from
 /// [`TestResponse::assert_head`](crate::testing::TestResponse::assert_head).
 ///
 /// A key names a tag the way [`has`](Self::has) and [`missing`](Self::missing) read it. A tag
@@ -58,15 +60,20 @@ impl AssertableHead {
             let (element, _, after) = start_tag(&rest[start + 1..]);
             rest = after;
 
-            let text = if element.name == "title" {
-                let end = after.to_ascii_lowercase().find("</title").unwrap_or(after.len());
+            let text = if matches!(element.name.as_str(), "title" | "script") {
+                let closing = format!("</{}", element.name);
+                let end = after.to_ascii_lowercase().find(&closing).unwrap_or(after.len());
                 rest = &after[end..];
-                decode(&after[..end])
+                if element.name == "title" {
+                    decode(&after[..end])
+                } else {
+                    after[..end].to_owned()
+                }
             } else {
                 String::new()
             };
 
-            if matches!(element.name.as_str(), "title" | "meta" | "link") {
+            if matches!(element.name.as_str(), "title" | "meta" | "link" | "script") {
                 tags.push(Tag {
                     name: element.name,
                     attributes: element.attributes,
@@ -132,6 +139,21 @@ impl AssertableHead {
             .named("link")
             .any(|tag| tag.attribute("rel") == Some(rel) && tag.attribute("href") == Some(href));
         assert!(found, "expected the `{rel}` link to `{href}`\n\n{}", self.markup);
+        self
+    }
+
+    /// Assert that the head has a JSON-LD schema with this `@type`, such as `Product`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn schema(self, schema_type: &str) -> Self {
+        let found = self
+            .named("script")
+            .filter(|tag| tag.attribute("type") == Some("application/ld+json"))
+            .any(|tag| serde_json::from_str::<Value>(&tag.text).is_ok_and(|json| json["@type"] == schema_type));
+        assert!(found, "expected a `{schema_type}` schema\n\n{}", self.markup);
         self
     }
 

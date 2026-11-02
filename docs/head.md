@@ -318,6 +318,7 @@ async fn post_pages_have_social_tags(app: Application) {
 | `link(rel, href)` | That a `<link>` tag has this `rel` and URL. |
 | `has(key)` | That a tag matches the key. |
 | `missing(key)` | That no tag matches the key. |
+| `schema(type)` | That a JSON-LD schema has this `@type`, such as `Product`. |
 
 A tag matches a key when its `data-inertia` key is the key, when it's the `<title>` and the key is `title`, when it's a `<meta>` tag whose `name` or `property` is the key, or when it's a `<link>` tag whose `rel` is the key. So `robots`, `og:title`, and `canonical` work for views and Inertia pages alike.
 

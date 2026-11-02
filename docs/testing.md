@@ -330,7 +330,7 @@ app.get("/posts/1")
     .missing("robots");
 ```
 
-[Testing the head](head.md#testing-the-head) lists its assertions.
+To check [structured data](head.md#structured-data), assert on a schema's type with `.schema("BlogPosting")`. [Testing the head](head.md#testing-the-head) lists every assertion.
 
 <a name="available-assertions"></a>
 ## Available assertions
