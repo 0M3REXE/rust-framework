@@ -7,15 +7,19 @@ use super::Field;
 use super::messages::Message;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::{is_identifier_path, quote};
-use crate::db::{self, Driver, Expr, col};
+use crate::db::{self, Condition, Driver, Expr, IntoCondition, col};
 
-/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips. It converts into a
-/// [`Rule`](super::Rule).
+/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips and the rows it filters to.
+/// It converts into a [`Rule`](super::Rule).
 ///
 /// ```
+/// use laravel::db::col;
 /// use laravel::validation::{Rule, Rules};
 ///
-/// let rules = Rules::new().field("email", [Rule::unique::<String>("users", "email").ignore_user()]);
+/// let rules = Rules::new().field(
+///     "email",
+///     [Rule::unique::<String>("users", "email").ignore_user().filter(col("deleted_at").is_null())],
+/// );
 /// ```
 #[derive(Clone, Debug)]
 pub struct Unique {
@@ -24,14 +28,24 @@ pub struct Unique {
     ignore_column: String,
 }
 
-/// The table and column that a [`Rule::exists`](super::Rule::exists) rule checks.
+/// A [`Rule::exists`](super::Rule::exists) rule, with the rows it filters to. It converts into a
+/// [`Rule`](super::Rule).
+///
+/// ```
+/// use laravel::db::col;
+/// use laravel::validation::{Rule, Rules};
+///
+/// let rules = Rules::new().field("category_id", [Rule::exists::<i64>("categories", "id").filter(col("active"))]);
+/// ```
 #[derive(Clone, Debug)]
-pub(super) struct Exists(Lookup);
+pub struct Exists(Lookup);
 
 #[derive(Clone, Debug)]
 struct Lookup {
     table: String,
     column: String,
+    /// The conditions a row must also meet, each added by a `filter` call.
+    filters: Vec<Condition>,
     bind: fn(&Value) -> Option<db::Value<'static>>,
     /// Where the application declared the rule, which its errors point to.
     declared: &'static Location<'static>,
@@ -98,6 +112,23 @@ impl Unique {
         self
     }
 
+    /// Check only the rows that meet `condition`, such as the rows of one team. Each call adds a
+    /// condition that must also hold, as [`Builder::filter`](crate::db::Builder::filter) does. A
+    /// `None` condition adds nothing.
+    ///
+    /// ```
+    /// use laravel::db::col;
+    /// use laravel::validation::Rule;
+    ///
+    /// # let team_id = 7_i64;
+    /// let rule = Rule::unique::<String>("members", "email").filter(col("team_id").eq(team_id));
+    /// ```
+    #[must_use]
+    pub fn filter(mut self, condition: impl IntoCondition) -> Self {
+        self.lookup.filters.extend(condition.into_condition());
+        self
+    }
+
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
         self.taken(field).await.map_err(|error| error.at(self.lookup.declared))
     }
@@ -139,6 +170,22 @@ impl Exists {
         Self(Lookup::new::<T>(table, column))
     }
 
+    /// Accept only the rows that meet `condition`, such as categories that aren't archived. Each
+    /// call adds a condition that must also hold, as [`Builder::filter`](crate::db::Builder::filter)
+    /// does. A `None` condition adds nothing.
+    ///
+    /// ```
+    /// use laravel::db::col;
+    /// use laravel::validation::Rule;
+    ///
+    /// let rule = Rule::exists::<i64>("categories", "id").filter(col("archived_at").is_null());
+    /// ```
+    #[must_use]
+    pub fn filter(mut self, condition: impl IntoCondition) -> Self {
+        self.0.filters.extend(condition.into_condition());
+        self
+    }
+
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
         self.missing(field).await.map_err(|error| error.at(self.0.declared))
     }
@@ -160,6 +207,7 @@ impl Lookup {
         Self {
             table,
             column,
+            filters: Vec::new(),
             bind: |value| crate::http::typed::deserialize::<T>(value, &[]).ok().map(Into::into),
             declared: Location::caller(),
         }
@@ -169,8 +217,9 @@ impl Lookup {
         field.value.and_then(self.bind)
     }
 
-    /// Whether a row has the value, other than the one whose `column` holds the ignored ID. The
-    /// comparison is null-safe, so a null ID skips no row and rows with a null key still count.
+    /// Whether a row that meets the filters has the value, other than the one whose `column` holds
+    /// the ignored ID. The comparison is null-safe, so a null ID skips no row and rows with a null
+    /// key still count.
     async fn find(&self, value: db::Value<'static>, ignored: Option<(&str, Ignored)>) -> crate::Result<bool> {
         let ignore_column = ignored.as_ref().map(|(column, _)| *column);
         for identifier in [self.table.as_str(), &self.column].into_iter().chain(ignore_column) {
@@ -195,10 +244,15 @@ impl Lookup {
             .filter(|(_, id)| holds(driver, id))
             .map(|(key, id)| key.is_distinct_from(id));
 
-        connection
+        let query = connection
             .table(self.table.as_str())
             .filter(col(&self.column).eq(value))
-            .filter(skipped)
+            .filter(skipped);
+
+        self.filters
+            .iter()
+            .cloned()
+            .fold(query, db::Builder::filter)
             .exists()
             .await
     }

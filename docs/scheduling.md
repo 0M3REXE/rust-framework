@@ -24,19 +24,15 @@ Laravel Omega's scheduler keeps your recurring tasks in your application's code,
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-The skeleton defines its schedule in the `schedule` function of `src/console/mod.rs`, next to its commands, and registers it in `src/app.rs`:
-
-```rust
-Application::configure()
-    .with_schedule(console::schedule)
-```
+The skeleton defines its schedule in the `schedule` function of `src/console/mod.rs`, next to its commands. Laravel Omega finds the `#[schedule::tasks]` function in your application's `app` crate, so there's nothing to register. The function may also take the final `&Config` when its tasks depend on configuration.
 
 You can schedule application commands, async callbacks, and external programs:
 
 ```rust
-use laravel::{config::Config, schedule::Schedule};
+use laravel::schedule::{self, Schedule};
 
-pub(crate) fn schedule(schedule: &mut Schedule, _: &Config) {
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
     schedule.command("emails:send").args(["Taylor", "--force"]).daily_at("08:00");
     schedule.call(prune_recent_users).name("prune-recent-users").daily();
     schedule.exec("node").args(["scripts/report.js"]).hourly();
@@ -191,7 +187,8 @@ A task never runs twice at once within one `schedule:run`. To prevent overlap ac
 When `schedule:run` runs on several servers, every server runs every task by default. `on_one_runner` makes sure that only one of them runs a task in each minute:
 
 ```rust
-pub(crate) fn schedule(schedule: &mut Schedule, _: &Config) {
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
     schedule.use_cache("database");
 
     schedule.command("reports:generate").daily_at("02:00").on_one_runner();

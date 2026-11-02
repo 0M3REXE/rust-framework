@@ -349,13 +349,13 @@ route.post("/videos", videos::store).middleware(LimitUploads::megabytes(500));
 route.post("/imports", imports::store).middleware(LimitBody::megabytes(10));
 ```
 
-Both have `bytes(..)` for an exact size and `none()` to remove the limit, such as for a route that streams its body itself. The [application skeleton](installation.md) sets both for every route in its `src/app.rs`, where you can change them:
+Both have `bytes(..)` for an exact size and `none()` to remove the limit, such as for a route that streams its body itself. Every route has a 2 MB `LimitBody` and a 16 MB `LimitUploads` unless you set others. To change them for every route, append them to the global middleware in `src/app.rs`:
 
 ```rust
 .with_middleware(|middleware, _| {
     middleware
-        .append(LimitBody::megabytes(2))
-        .append(LimitUploads::megabytes(16));
+        .append(LimitBody::megabytes(8))
+        .append(LimitUploads::megabytes(64));
 })
 ```
 

@@ -69,7 +69,7 @@ fn combine(defaults: &Head, app_name: &str, page: Head) -> Resolved {
     let title = match title {
         Some(Title::Page(text)) => match title_template.as_ref().or(defaults.title_template.as_ref()) {
             Some(template) => template.render(&text),
-            None => text,
+            None => format!("{text} · {app_name}"),
         },
         Some(Title::Exact(text)) => text,
         None => match &defaults.title {

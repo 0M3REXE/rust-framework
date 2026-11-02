@@ -1156,7 +1156,7 @@ impl Rule {
     /// passes, and the field reports its type error.
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
-    /// skip. To list it with other rules, pass the rules as a tuple.
+    /// skip and filter the rows it checks. To list it with other rules, pass the rules as a tuple.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -1178,17 +1178,20 @@ impl Rule {
     /// exists. Either name may include a schema, as in `"app.categories"`. `T` is the field's Rust
     /// type, as for [`Rule::unique`].
     ///
+    /// The constructor returns the [`Exists`](super::Exists) builder, so you can filter the rows it
+    /// accepts. To list it with other rules, pass the rules as a tuple.
+    ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
-    /// let rules = Rules::new().field("category_id", [Rule::required(), Rule::exists::<i64>("categories", "id")]);
+    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists::<i64>("categories", "id")));
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn exists<T>(table: impl Into<String>, column: impl Into<String>) -> Self
+    pub fn exists<T>(table: impl Into<String>, column: impl Into<String>) -> super::Exists
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        Self(Kind::Exists(super::Exists::new::<T>(table.into(), column.into())))
+        super::Exists::new::<T>(table.into(), column.into())
     }
 
     /// The type check the derive gives a `String` field without a `string` rule. It leaves null to
@@ -1237,6 +1240,13 @@ impl ValidationRule for Rule {
 impl From<super::Unique> for Rule {
     fn from(rule: super::Unique) -> Self {
         Self(Kind::Unique(rule))
+    }
+}
+
+#[cfg(feature = "database")]
+impl From<super::Exists> for Rule {
+    fn from(rule: super::Exists) -> Self {
+        Self(Kind::Exists(rule))
     }
 }
 

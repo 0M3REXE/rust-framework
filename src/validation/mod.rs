@@ -49,9 +49,7 @@ mod collections;
 mod database;
 mod passwords;
 #[cfg(feature = "database")]
-use database::Exists;
-#[cfg(feature = "database")]
-pub use database::Unique;
+pub use database::{Exists, Unique};
 mod dates;
 mod files;
 pub(crate) mod messages;
@@ -485,7 +483,7 @@ impl Definition {
 pub struct Rules(IndexMap<String, Definition>);
 
 /// Rules for one field, as [`Rules::field`] and [`Rules::each_value`] take them: an array, `Vec`, or
-/// iterator of rules, or a tuple that mixes [`Rule`]s with rule objects such as `Unique`.
+/// iterator of rules, or a tuple that mixes [`Rule`]s with rule objects such as `Unique` and `Exists`.
 ///
 /// `M` tells the two forms apart. Rust infers it, so you never name it.
 #[diagnostic::on_unimplemented(
