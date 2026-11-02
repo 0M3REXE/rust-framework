@@ -650,7 +650,7 @@ fn register(&self, app: &mut Registrar) {
 
 Framework commands register first, then providers' commands, then your application's discovered commands, and then its `with_commands` callbacks. Configuration is final at this point, but no service can be resolved yet. Registering a name again replaces the earlier command, including in listings and help.
 
-To run commands on a recurring schedule, register them with `with_schedule` or `Registrar::schedule()`. [Task scheduling](scheduling.md) covers scheduling and the built-in `schedule:run`, `schedule:list`, and `schedule:work` commands.
+To run commands on a recurring schedule, define them in your application's `#[schedule::tasks]` function, `with_schedule`, or a provider's `Registrar::schedule()`. [Task scheduling](scheduling.md) covers scheduling and the built-in `schedule:run`, `schedule:list`, and `schedule:work` commands.
 
 <a name="inspecting-registered-commands"></a>
 ## Inspecting registered commands

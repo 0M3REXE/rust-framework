@@ -120,12 +120,14 @@ impl Head {
     }
 
     /// The template that every title renders through, except the defaults' own and exact titles.
-    /// `%s` stands for the page's title, and the highest layer's template wins:
+    /// `%s` stands for the page's title, and the highest layer's template wins. Without a
+    /// template, a title renders as `%s · {app name}`, such as `About · Laravel`. A template of
+    /// `%s` renders titles as written:
     ///
     /// ```
     /// use laravel::head::Head;
     ///
-    /// let defaults = Head::new().title("Laravel").title_template("%s · Laravel");
+    /// let defaults = Head::new().title_template("%s | Laravel News");
     /// ```
     ///
     /// # Panics

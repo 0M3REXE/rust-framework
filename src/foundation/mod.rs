@@ -401,9 +401,10 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Adjust the configuration read from the environment. The callbacks
-    /// run after every service provider has set its config defaults, so
-    /// they can replace them. They run before providers register services.
+    /// Adjust the configuration read from the environment. The callbacks run after every service
+    /// provider has set its config defaults and after the application's
+    /// [`#[config::section]`](macro@crate::config::section) functions, so they can replace both.
+    /// They run before providers register services.
     pub fn with_config(mut self, configure: impl FnOnce(&mut Config, &Env) + 'static) -> Self {
         self.config_files.push(Box::new(configure));
         self
@@ -668,7 +669,8 @@ impl ApplicationBuilder {
         self.registration(|app, config| configure(&mut app.commands, config))
     }
 
-    /// Append scheduled tasks after every provider's registrations, with final configuration.
+    /// Append scheduled tasks after every provider's and the application's
+    /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) function's, with final configuration.
     /// The application's `schedule:run` command runs due tasks concurrently, unless they're
     /// marked [`sequential`](crate::schedule::Task::sequential).
     ///
@@ -868,6 +870,7 @@ fn register(
     registrar.events.discover("app");
     registrar.auth.discover("app");
     registrar.commands.discover("app");
+    registrar.schedule.discover("app", config);
     for register in registrations {
         register(&mut registrar, config);
     }

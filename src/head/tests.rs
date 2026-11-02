@@ -100,6 +100,18 @@ fn page_titles_render_through_the_template_of_the_highest_layer() {
 }
 
 #[test]
+fn without_a_template_page_titles_end_with_the_application_name() {
+    assert_eq!(
+        html(Head::new(), Head::new().title("Install")),
+        "<title>Install · Laravel</title>"
+    );
+    assert_eq!(
+        html(Head::new().title_template("%s"), Head::new().title("Install")),
+        "<title>Install</title>"
+    );
+}
+
+#[test]
 fn exact_titles_skip_the_template() {
     assert_eq!(html(suffixed(), Head::new().exact_title("Home")), "<title>Home</title>");
 }
@@ -238,10 +250,10 @@ fn twitter_falls_back_to_open_graph_then_to_the_document() {
     assert_eq!(
         lines(&html(Head::new(), from_document)),
         [
-            "<title>About</title>",
+            "<title>About · Laravel</title>",
             r#"<meta name="description" content="Who we are.">"#,
             r#"<meta name="twitter:card" content="summary_large_image">"#,
-            r#"<meta name="twitter:title" content="About">"#,
+            r#"<meta name="twitter:title" content="About · Laravel">"#,
             r#"<meta name="twitter:description" content="Who we are.">"#,
         ]
     );
@@ -279,7 +291,7 @@ fn heads_without_open_graph_or_twitter_tags_gain_none() {
             Head::new().title("About").description("Who we are.")
         )),
         [
-            "<title>About</title>",
+            "<title>About · Laravel</title>",
             r#"<meta name="description" content="Who we are.">"#
         ]
     );
@@ -458,7 +470,7 @@ fn text_and_attributes_are_escaped() {
     assert_eq!(
         lines(&html(Head::new(), head)),
         [
-            "<title>Tom &amp; &quot;Jerry&quot; &lt;3</title>",
+            "<title>Tom &amp; &quot;Jerry&quot; &lt;3 · Laravel</title>",
             r#"<meta name="description" content="&quot;&gt;&lt;script&gt;alert(&#039;x&#039;)&lt;/script&gt;">"#,
         ]
     );
@@ -483,7 +495,7 @@ fn invalid_schemas_render_nothing_and_report_their_problem() {
 
     let (document, problems) = render::render(&resolve(&config(Head::new()), "Laravel", page(head)), &URLS);
 
-    assert_eq!(document.html(), "<title>About</title>");
+    assert_eq!(document.html(), "<title>About · Laravel</title>");
     assert_eq!(
         problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
         ["the `Event` schema has an empty string at `name`"]

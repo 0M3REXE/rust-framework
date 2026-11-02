@@ -190,7 +190,7 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-Providers' tasks come first, in the order the providers were added, followed by your application's `with_schedule` callbacks. A task resolves its services when it runs, not when it's registered.
+Providers' tasks come first, in the order the providers were added, followed by your application's `#[schedule::tasks]` function and then its `with_schedule` callbacks. A task resolves its services when it runs, not when it's registered.
 
 <a name="the-ticks-method"></a>
 ### Ticks
@@ -275,9 +275,9 @@ When a closure grows past a few lines, name it, as the route files do: `.booted(
 
 Creating the application runs these steps in order:
 
-1. Every provider's `config` sets its defaults, then Laravel Omega reads your application's [derived sections](configuration.md#your-own-config-sections), then your application's `with_config` runs.
+1. Every provider's `config` sets its defaults, then Laravel Omega reads your application's [derived sections](configuration.md#your-own-config-sections) and runs its [config files](configuration.md#config-files), then your application's `with_config` runs.
 2. Every provider's `register` runs, in the order the providers were added.
-3. Laravel Omega discovers the `app` crate's [service functions](container.md#service-functions), derived services, listeners, authentication pages, and commands.
+3. Laravel Omega discovers the `app` crate's [service functions](container.md#service-functions), derived services, listeners, authentication pages, commands, and [schedule](scheduling.md#defining-schedules).
 4. Your application's registration callbacks run, in the order they appear in the builder: `with_services`, `with_events`, `with_auth`, `with_sessions`, `with_cache`, `with_queue`, `with_mail`, `with_middleware`, `with_routing`, `with_views`, `with_logging`, `with_exceptions`, `with_commands`, `with_schedule`, `with_ticks`, and `with_migrations`.
 5. The application checks what was registered, such as routes, commands, scheduled tasks, ticks, log channels, and the configured session and cache drivers. It builds no services.
 

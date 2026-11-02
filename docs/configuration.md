@@ -95,16 +95,17 @@ if matches!(config.app.env, Environment::Local | Environment::Staging) {
 <a name="config-files"></a>
 ## Config files
 
-Each section's `from_env` method reads its environment variables over the section's `Default` values. To change a setting, write a config file, which is a function that takes the environment and returns the section.
+Each section's `from_env` method reads its environment variables over the section's `Default` values. To change a setting, write a config file. A config file is a function marked `#[config::section]` that takes the environment and returns the section.
 
 For example, to store sessions in files rather than cookies unless `SESSION_DRIVER` says otherwise:
 
 ```rust
 // src/config/session.rs
-use laravel::config::Env;
 use laravel::config::session::{Driver, Session};
+use laravel::config::{self, Env};
 
-pub fn config(env: &Env) -> Session {
+#[config::section]
+fn session(env: &Env) -> Session {
     Session {
         driver: env.get("SESSION_DRIVER").unwrap_or(Driver::File),
         ..Session::from_env(env)
@@ -112,35 +113,23 @@ pub fn config(env: &Env) -> Session {
 }
 ```
 
-The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults. Gather your config files in `src/config/mod.rs`, where the skeleton already configures broadcasting, cache stores, CORS, database connections, filesystems, mail, queues, Redis, and a section for third-party services. This example adds a `session` file:
+The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults. Declare the file as a module in `src/config/mod.rs`, next to the skeleton's files for broadcasting, cache stores, CORS, database connections, filesystems, mail, queues, Redis, and third-party services:
 
 ```rust
 // src/config/mod.rs
-use laravel::config::{Config, Env};
-
-mod cache;
-mod cors;
-mod database;
 mod session;
-
-pub fn configure(config: &mut Config, env: &Env) {
-    config.cache = cache::config(env);
-    config.cors = cors::config();
-    config.database = database::config(env);
-    config.session = session::config(env);
-}
 ```
 
-The skeleton declares this module in `src/lib.rs` and registers it in `src/app.rs`:
+Laravel Omega finds every `#[config::section]` function in your application's `app` crate, so there's nothing to register. A function that needs no environment, such as the skeleton's CORS file, takes no arguments. Config files run after every [service provider](providers.md) sets its defaults, so your application's values override the providers' values.
+
+To change configuration in code that isn't a config file, such as a test, use `with_config`. Its callbacks run after the config files:
 
 ```rust
-use crate::config;
-
 Application::configure()
-    .with_config(config::configure)
+    .with_config(|config, _| {
+        config.session.lifetime = 5.minutes().into();
+    })
 ```
-
-Config files run after every [service provider](providers.md) sets its defaults, so your application's values override the providers' values.
 
 <a name="accessing-configuration-values"></a>
 ## Accessing configuration values
@@ -180,9 +169,9 @@ pub struct Services {
 }
 ```
 
-Laravel Omega finds the sections in your application's library, as it does [service functions](container.md#service-functions), and reads them from the environment before your config files run. Declare the module with `mod` so the compiler includes it.
+Laravel Omega finds the sections in your application's library, as it does [service functions](container.md#service-functions), and reads them from the environment before `with_config` callbacks run. Declare the module with `mod` so the compiler includes it.
 
-`STRIPE_KEY` is [required](#required-variables), so the application won't start without it. A config file that replaces the whole section with `config.set(Services { .. })` removes that requirement. The startup error [lists](#invalid-values) an invalid `SERVICES_TIMEOUT` with the other invalid variables. A field without a variable, or whose variable has no value, takes its `default` if it has one and its type's default otherwise.
+`STRIPE_KEY` is [required](#required-variables), so the application won't start without it. A `with_config` callback that replaces the whole section with `config.set(Services { .. })` removes that requirement. The startup error [lists](#invalid-values) an invalid `SERVICES_TIMEOUT` with the other invalid variables. A field without a variable, or whose variable has no value, takes its `default` if it has one and its type's default otherwise.
 
 Each field's `#[env(..)]` takes the variable's name, followed by any of these options:
 
@@ -217,22 +206,26 @@ let stripe_key = &config.section::<Services>().stripe_key;  // panics if it was 
 let services = config.get::<Services>().cloned();          // an Option
 ```
 
-To change a single setting in a section, such as a package's, use `section_mut` in a config file. The section must implement `Clone`:
+To change a single setting in a section, such as a package's, use `section_mut` in a `with_config` callback. The section must implement `Clone`:
 
 ```rust
-config.section_mut::<InspireConfig>().header = false;
+Application::configure()
+    .with_config(|config, _| {
+        config.section_mut::<InspireConfig>().header = false;
+    })
 ```
 
 Like `get`, `get_mut` returns an `Option` instead of panicking.
 
-A section you'd rather build yourself, such as one whose value depends on several others, doesn't need the derive. Set it in a config file instead:
+A section you'd rather build yourself, such as one whose value depends on several others, doesn't need the derive. Set it in a `with_config` callback instead:
 
 ```rust
-pub fn configure(config: &mut Config, env: &Env) {
-    config.set(Billing {
-        currency: env.get("BILLING_CURRENCY").unwrap_or_else(|| "usd".to_owned()),
-    });
-}
+Application::configure()
+    .with_config(|config, env| {
+        config.set(Billing {
+            currency: env.get("BILLING_CURRENCY").unwrap_or_else(|| "usd".to_owned()),
+        });
+    })
 ```
 
 <a name="the-built-in-sections"></a>
@@ -357,7 +350,6 @@ Concurrent tests share the process's environment, so give each test application 
 let app = Application::configure()
     .for_testing(env!("CARGO_MANIFEST_DIR"))
     .with_env("SESSION_LIFETIME", "5")
-    .with_config(config::configure)
     .create();
 ```
 

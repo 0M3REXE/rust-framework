@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::config::{Config, Env, Section};
+use laravel::config::cors::Cors;
+use laravel::config::{self, Config, Env, Section};
 use laravel::container::{Inject, singleton};
 use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
 use laravel::testing::MakesHttpRequests;
@@ -227,4 +228,23 @@ fn built_in_sections_keep_their_variables_and_defaults() {
 
     let named = Config::from_env(&Env::from_iter([("APP_NAME", "My App")]));
     assert_eq!(named.session.cookie, "my_app_session");
+}
+
+#[config::section]
+fn cors() -> Cors {
+    Cors {
+        paths: vec!["api/*".to_owned()],
+        ..Cors::default()
+    }
+}
+
+#[test]
+fn section_functions_replace_framework_sections_before_config_files() {
+    let app = configure(Env::from_iter([("STRIPE_KEY", "sk")]))
+        .with_config(|config, _| {
+            config.cors.paths.push("webhooks/*".to_owned());
+        })
+        .create();
+
+    assert_eq!(app.config().cors.paths, ["api/*", "webhooks/*"]);
 }
