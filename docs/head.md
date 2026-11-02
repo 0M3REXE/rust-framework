@@ -176,6 +176,8 @@ renders these tags:
 <link rel="preconnect" href="https://fonts.bunny.net">
 ```
 
+Crawlers need absolute URLs, so a path, such as `og_image("/images/social.jpg")`, resolves against the request's root when the head renders, as [`url::to`](urls.md) does. Outside a request, it resolves against `app.url`. Open Graph images, videos, audio files, their secure URLs, and `twitter_image` all resolve this way. A media entry's key is its URL as written, so the same image replaces itself across layers.
+
 Once a head has an Open Graph tag, `og:title` and `og:description` fall back to the page's title and description. Once it has a Twitter tag, such as `twitter:card`, the Twitter title and description fall back to the Open Graph values, then to the page's, and `twitter:image` falls back to the first Open Graph image. A value you set always wins over a fallback.
 
 <a name="icons-hints-and-other-tags"></a>

@@ -123,6 +123,7 @@ impl Element {
         match self {
             Self::Meta(meta) => meta.key(),
             Self::Link(link) => link.key(),
+            // The URL as written, so an image keys the same in every layer and under every root.
             Self::OgMedia(media) => Key::hashed(media.kind.property(), &media.url),
             Self::TwitterImage(_) => Key("twitter:image".to_owned()),
             Self::Schema(entry) => Key::hashed("schema", entry.identity()),
@@ -185,9 +186,10 @@ impl Element {
                 };
                 out.push(Tag::link(key, &link.rel, &href, &link.attributes));
             }
-            Self::OgMedia(media) => media.tags(&key, out),
+            Self::OgMedia(media) => media.tags(&key, urls, out),
             Self::TwitterImage(image) => {
-                out.push(Tag::meta(key.clone(), "name", "twitter:image", &image.url, None));
+                let url = urls.resolve(&image.url);
+                out.push(Tag::meta(key.clone(), "name", "twitter:image", &url, None));
                 if let Some(alt) = &image.alt {
                     out.push(Tag::meta(key.child("alt"), "name", "twitter:image:alt", alt, None));
                 }
@@ -847,16 +849,22 @@ impl OgMedia {
         }
     }
 
-    fn tags(&self, key: &Key, out: &mut Vec<Tag>) {
+    fn tags(&self, key: &Key, urls: &Urls<'_>, out: &mut Vec<Tag>) {
         let property = self.kind.property();
-        out.push(Tag::meta(key.clone(), "property", property, &self.url, None));
+        out.push(Tag::meta(
+            key.clone(),
+            "property",
+            property,
+            &urls.resolve(&self.url),
+            None,
+        ));
 
         let mut push = |child: &str, content: &str| {
             let name = format!("{property}:{child}");
             out.push(Tag::meta(key.child(child), "property", &name, content, None));
         };
         if let Some(secure_url) = &self.secure_url {
-            push("secure_url", secure_url);
+            push("secure_url", &urls.resolve(secure_url));
         }
         if let Some(mime) = &self.mime {
             push("type", mime);

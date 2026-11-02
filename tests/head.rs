@@ -7,7 +7,7 @@ use laravel::config::Env;
 use laravel::container::Registrar;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::head::schema::Thing;
-use laravel::head::{self, Head, OgType, Robots};
+use laravel::head::{self, Head, OgImage, OgType, OgVideo, Robots, TwitterCard};
 use laravel::http::{Json, Middleware, Next, Request, Response, header};
 use laravel::routing::{Resource, Router};
 use laravel::testing::{MakesHttpRequests, TestResponse};
@@ -228,6 +228,69 @@ async fn route_metadata_merges_groups_outer_to_inner_and_the_runtime_layer_wins(
         "\n",
         r#"<meta property="og:title" content="Laravel">"#,
     ));
+}
+
+#[tokio::test]
+async fn open_graph_and_twitter_media_urls_resolve_against_the_root() {
+    let (_root, builder) = configure("media", false);
+    let app = builder
+        .with_env("APP_URL", "https://example.com")
+        .with_head(|head, _| {
+            head.defaults(
+                Head::new()
+                    .og_image("/images/default.jpg")
+                    .twitter_card(TwitterCard::Summary),
+            );
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/", || async { page() });
+                route.get("/posts/{post}", || async {
+                    head::merge(
+                        Head::new()
+                            .og_image(OgImage::new("/images/hero.jpg").secure_url("/images/hero.jpg"))
+                            .og_video(OgVideo::new("https://cdn.example.com/a.mp4").secure_url("/a.mp4"))
+                            .og_audio("a.mp3")
+                            .twitter_image("/images/card.png"),
+                    );
+
+                    page()
+                });
+            });
+        })
+        .create();
+
+    app.get("/").await.assert_ok().assert_text(concat!(
+        "<title>Laravel</title>\n",
+        r#"<link rel="canonical" href="https://example.com">"#,
+        "\n",
+        r#"<meta property="og:title" content="Laravel">"#,
+        "\n",
+        r#"<meta property="og:image" content="https://example.com/images/default.jpg">"#,
+        "\n",
+        r#"<meta name="twitter:card" content="summary">"#,
+        "\n",
+        r#"<meta name="twitter:title" content="Laravel">"#,
+        "\n",
+        r#"<meta name="twitter:image" content="https://example.com/images/default.jpg">"#,
+    ));
+    app.get("/posts/1")
+        .await
+        .assert_ok()
+        .assert_head()
+        .meta("og:image", "https://example.com/images/hero.jpg")
+        .meta("og:image:secure_url", "https://example.com/images/hero.jpg")
+        .meta("og:video", "https://cdn.example.com/a.mp4")
+        .meta("og:video:secure_url", "https://example.com/a.mp4")
+        .meta("og:audio", "https://example.com/a.mp3")
+        .meta("twitter:image", "https://example.com/images/card.png");
+
+    let outside = app.scope(async || page().render().unwrap().into_string()).await;
+
+    assert!(
+        outside.contains(r#"<meta name="twitter:image" content="https://example.com/images/default.jpg">"#),
+        "{outside}"
+    );
 }
 
 fn with_error_metadata(builder: ApplicationBuilder) -> ApplicationBuilder {

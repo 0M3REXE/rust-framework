@@ -177,17 +177,25 @@ impl Head {
         self.meta("og:locale", locale)
     }
 
-    /// Add an Open Graph image, keyed by its URL. A page's images replace the defaults' images.
+    /// Add an Open Graph image, keyed by its URL as written. A page's images replace the defaults'
+    /// images.
+    ///
+    /// Crawlers need absolute URLs, so a path, such as `/hero.jpg`, resolves against the request's
+    /// root when the head renders, as [`url::to`](crate::url::to) does. Outside a request, it
+    /// resolves against `app.url`. The same goes for the image's secure URL and for videos, audio
+    /// files and [`twitter_image`](Self::twitter_image).
     pub fn og_image(self, image: impl Into<OgImage>) -> Self {
         self.put(Element::OgMedia(image.into().0))
     }
 
-    /// Add an Open Graph video, keyed by its URL. A page's videos replace the defaults' videos.
+    /// Add an Open Graph video, keyed by its URL as written. A page's videos replace the defaults'
+    /// videos. A path resolves against the request's root, as [`og_image`](Self::og_image)'s does.
     pub fn og_video(self, video: impl Into<OgVideo>) -> Self {
         self.put(Element::OgMedia(video.into().0))
     }
 
-    /// Add an Open Graph audio file, keyed by its URL. A page's audio files replace the defaults'.
+    /// Add an Open Graph audio file, keyed by its URL as written. A page's audio files replace the
+    /// defaults'. A path resolves against the request's root, as [`og_image`](Self::og_image)'s does.
     pub fn og_audio(self, audio: impl Into<OgAudio>) -> Self {
         self.put(Element::OgMedia(audio.into().0))
     }
@@ -218,7 +226,8 @@ impl Head {
         self.meta("twitter:description", description)
     }
 
-    /// `twitter:image`. Without one, Twitter uses the first Open Graph image and its alt text.
+    /// `twitter:image`. Without one, Twitter uses the first Open Graph image and its alt text. A
+    /// path resolves against the request's root, as [`og_image`](Self::og_image)'s does.
     pub fn twitter_image(self, image: impl Into<TwitterImage>) -> Self {
         self.put(Element::TwitterImage(image.into()))
     }

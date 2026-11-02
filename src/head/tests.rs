@@ -352,6 +352,24 @@ fn keyed_tags_carry_their_keys_first() {
 }
 
 #[test]
+fn media_paths_resolve_against_the_root_and_keep_the_key_of_the_url_as_written() {
+    let head = Head::new().og_image("/a.jpg");
+    let other = Urls {
+        root: "https://shop.test",
+        page: None,
+    };
+
+    assert_eq!(
+        document_for(&config(Head::new()), page(head.clone()), &URLS).keyed()[2],
+        r#"<meta data-inertia="og:image:355f362d5cc8c315" property="og:image" content="https://example.com/a.jpg">"#,
+    );
+    assert_eq!(
+        document_for(&config(Head::new()), page(head), &other).keyed()[2],
+        r#"<meta data-inertia="og:image:355f362d5cc8c315" property="og:image" content="https://shop.test/a.jpg">"#,
+    );
+}
+
+#[test]
 fn links_render_their_attributes_in_family_order() {
     let head = Head::new()
         .preload("/fonts/inter.woff2", Preload::Font)
