@@ -1,28 +1,25 @@
 //! Configuration: typed sections read from the environment.
 //!
 //! Each section's `from_env` overlays variables from an [`Env`] on its [`Default`].
-//! Applications override what they need in their own config files, which are plain functions:
+//! Applications override what they need in their own config files, each a function marked
+//! [`#[config::section]`](macro@section):
 //!
 //! ```
 //! use laravel::config::session::{Driver, Session};
-//! use laravel::config::{Config, Env};
+//! use laravel::config::{self, Env};
 //!
-//! pub fn session(env: &Env) -> Session {
+//! #[config::section]
+//! fn session(env: &Env) -> Session {
 //!     Session {
 //!         driver: env.get("SESSION_DRIVER").unwrap_or(Driver::File),
 //!         ..Session::from_env(env)
 //!     }
 //! }
-//!
-//! pub fn configure(config: &mut Config, env: &Env) {
-//!     config.session = session(env);
-//! }
 //! ```
 //!
-//! The application's own sections, such as the credentials of
-//! third-party services, are types too. [Set](Config::set) them in the same
-//! function, and read them with [`Config::section`] or as a [`struct@Section`]
-//! handler argument.
+//! The application's own sections, such as the credentials of third-party services, are types
+//! that derive [`Section`](derive@Section). Read them with [`Config::section`] or as a
+//! [`struct@Section`] handler argument.
 
 use std::any::TypeId;
 
@@ -59,9 +56,39 @@ pub use self::env::{Env, InvalidEnv};
 pub use self::section::Section;
 use self::section::Sections;
 #[doc(hidden)]
-pub use self::section::{__Minutes, __Registration, __Seconds, __configure, __split};
+pub use self::section::{__Builtin, __Minutes, __Registration, __Seconds, __configure, __split};
 
 pub use self::unknown_value::UnknownValue;
+
+/// Replace one of the framework's sections, such as [`Cache`](cache::Cache), with what the
+/// function returns. The function takes the [`Env`], or nothing:
+///
+/// ```
+/// use laravel::config::cache::{Cache, StoreConfig};
+/// use laravel::config::{self, Env};
+///
+/// #[config::section]
+/// fn cache(env: &Env) -> Cache {
+///     let mut cache = Cache::from_env(env);
+///     cache.add_store("memory", StoreConfig::Memory);
+///
+///     cache
+/// }
+/// ```
+///
+/// Laravel Omega discovers these functions in the application's `app` library crate, as it
+/// does [derived sections](derive@Section), so the application registers nothing. They run
+/// after providers' config defaults and before `with_config` callbacks. Packages opt in with
+/// [`Config::discover`]. For a section of the application's own, derive [`Section`](derive@Section).
+///
+/// ```compile_fail
+/// #[laravel::config::section]
+/// fn services() -> String {
+///     String::new()
+/// }
+/// ```
+pub use laravel_omega_macros::config_section as section;
+
 /// Read a config section from the environment, over defaults declared on its fields.
 ///
 /// Each field names the variable it's read from with `#[env(..)]`, and its default with

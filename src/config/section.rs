@@ -100,6 +100,52 @@ pub struct __Registration {
 }
 inventory::collect!(__Registration);
 
+/// A framework section that a [`#[config::section]`](macro@super::section) function returns, and
+/// the field of [`Config`] it replaces.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't one of the framework's config sections",
+    note = "derive `laravel::config::Section` for a section of the application's own"
+)]
+pub trait __Builtin {
+    fn __assign(self, config: &mut Config);
+}
+
+macro_rules! builtin {
+    ($($(#[$cfg:meta])* $field:ident: $section:ty,)*) => {
+        $(
+            $(#[$cfg])*
+            impl __Builtin for $section {
+                fn __assign(self, config: &mut Config) {
+                    config.$field = self;
+                }
+            }
+        )*
+    };
+}
+
+builtin! {
+    app: super::app::App,
+    broadcasting: super::broadcasting::Broadcasting,
+    session: super::session::Session,
+    cache: super::cache::Cache,
+    filesystems: super::filesystems::Filesystems,
+    #[cfg(feature = "database")]
+    database: super::database::Database,
+    cors: super::cors::Cors,
+    hashing: super::hashing::Hashing,
+    #[cfg(feature = "inertia")]
+    inertia: super::inertia::Inertia,
+    logging: super::logging::Logging,
+    mail: super::mail::Mail,
+    #[cfg(feature = "opentelemetry")]
+    opentelemetry: super::opentelemetry::OpenTelemetry,
+    queue: super::queue::Queue,
+    redis: super::redis::Redis,
+    server: super::server::Server,
+    sms: super::sms::Sms,
+}
+
 /// Set a derived section from the environment, keeping the problems that reading it records with
 /// it, so replacing the section with [`Config::set`] drops them.
 #[doc(hidden)]

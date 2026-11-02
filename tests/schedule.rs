@@ -2,15 +2,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use laravel::Application;
-use laravel::config::Env;
+use laravel::config::{Config, Env};
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 use laravel::event::Event;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
-use laravel::schedule::TaskResult;
 use laravel::schedule::events::{
     ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting,
 };
+use laravel::schedule::{self, Schedule, TaskResult};
 use laravel::testing::MakesConsoleRequests;
 use laravel::time::Timestamp;
 
@@ -669,14 +669,32 @@ impl ServiceProvider for Package {
     }
 }
 
+#[schedule::tasks]
+fn discovered(schedule: &mut Schedule, config: &Config) {
+    let name = format!("discovered:{}", config.app.name);
+    schedule
+        .call(move || {
+            let name = name.clone();
+            async move {
+                laravel::resolve::<Records>().await?.push(name);
+                laravel::Result::Ok(())
+            }
+        })
+        .name("discovered")
+        .sequential();
+}
+
 #[tokio::test]
-async fn provider_and_application_tasks_use_final_config_and_execute_in_registration_order() {
+async fn provider_discovered_and_application_tasks_use_final_config_and_execute_in_registration_order() {
     let app = configure()
         .with_config(|config, _| {
             config.app.name = "Configured".to_owned();
         })
         .with_providers(|providers| {
             providers.add(Package);
+        })
+        .with_services(|app| {
+            app.discover(env!("CARGO_CRATE_NAME"));
         })
         .with_schedule(|schedule, config| {
             assert_eq!(config.app.name, "Configured");
@@ -689,7 +707,10 @@ async fn provider_and_application_tasks_use_final_config_and_execute_in_registra
         })
         .create();
     app.command("schedule:run").await.assert_successful();
-    assert_eq!(records(&app).await, ["package:Configured", "application"]);
+    assert_eq!(
+        records(&app).await,
+        ["package:Configured", "discovered:Configured", "application"]
+    );
 }
 
 #[tokio::test]

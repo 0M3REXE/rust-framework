@@ -469,8 +469,9 @@ impl Registrar {
     }
 
     /// Register this crate's [`#[singleton]`](macro@super::singleton) functions and [`#[derive(Service)]`](derive@super::Service)
-    /// types, its [`#[listener]`](crate::event::listener) functions, and its
-    /// [command functions](macro@crate::console::command).
+    /// types, its [`#[listener]`](crate::event::listener) functions, its
+    /// [command functions](macro@crate::console::command), and its
+    /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) functions.
     ///
     /// Applications discover the `app` crate automatically. They register its services after
     /// providers register theirs and before `with_services` callbacks, and its listeners as
@@ -492,6 +493,7 @@ impl Registrar {
         self.discover_services(crate_name);
         self.events.discover(crate_name);
         self.commands.discover(crate_name);
+        self.schedule.discover(crate_name, &self.config);
 
         self
     }

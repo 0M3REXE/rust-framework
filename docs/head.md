@@ -40,7 +40,7 @@ Each tag has one owner. `description(..)` and `meta("description", ..)` write th
 <a name="setting-defaults"></a>
 ## Setting defaults
 
-Configure the head with `with_head` in `src/app.rs`. The callback receives the head configuration and the final config:
+Without any configuration, a page's title ends with your application's name, such as `About · Laravel`, and a page without a title uses the name alone. To change the defaults, call `with_head` in `src/app.rs`. The callback receives the head configuration and the final config:
 
 ```rust
 use laravel::head::{Head, OgType, Robots, TwitterCard};
@@ -51,8 +51,6 @@ Application::configure()
 
         head.defaults(
             Head::new()
-                .title(name)
-                .title_template(format!("%s · {name}"))
                 .description("Build something great.")
                 .canonical()
                 .og_type(OgType::Website)
@@ -72,7 +70,7 @@ Application::configure()
 <a name="titles"></a>
 ### Titles
 
-The defaults' title renders as written, so the home page's title is `Laravel`. A title from any other layer renders through the title template, where `%s` stands for the page's title, so `title("About")` renders `About · Laravel`. The highest layer's template wins, so a route group can set `title_template("%s · Admin")`. To skip the template on one page, use `exact_title`. Without any title, the head uses your application's name.
+A title in the defaults renders as written. Without one, the page's title is your application's name, such as `Laravel`. A title from any other layer renders through the title template, where `%s` stands for the page's title. The template defaults to `%s · {app name}`, so `title("About")` renders `About · Laravel`. The highest layer's template wins, so a route group can set `title_template("%s · Admin")`. To render titles as written everywhere, set the defaults' template to `%s`. To skip the template on one page, use `exact_title`.
 
 A template must contain `%s` exactly once. Otherwise, `title_template` panics.
 

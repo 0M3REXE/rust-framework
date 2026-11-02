@@ -1033,7 +1033,7 @@ Laravel Classic has no head builder of its own. If you used an SEO package, note
 <a name="differs-scheduling"></a>
 ### Task scheduling
 
-The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, runs due tasks in the order they're defined, and has the familiar frequency helpers and constraints. Configure it with `with_schedule`, or with `Registrar::schedule()` in a provider.
+The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, runs due tasks in the order they're defined, and has the familiar frequency helpers and constraints. Define tasks in a `#[schedule::tasks]` function, as `routes/console.php` does in Laravel Classic, or with `with_schedule` or a provider's `Registrar::schedule()`.
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |

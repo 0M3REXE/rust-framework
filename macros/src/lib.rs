@@ -3,7 +3,7 @@
 //!
 //! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, MustVerifyEmail, policy}`
 //! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
-//! - `laravel::config::Section`
+//! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
 //! - `laravel::db::{query!, migrations!, FromRow, Json, Enum}`
@@ -14,6 +14,7 @@
 //! - `#[laravel::http::middleware]`
 //! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
 //! - `laravel::routing::{resource!, debug_handler}`
+//! - `#[laravel::schedule::tasks]`
 //! - `laravel::validation::Validate`
 
 mod auth_page;
@@ -37,6 +38,7 @@ mod query;
 mod queue;
 mod queue_callback;
 mod resource;
+mod schedule;
 mod section;
 mod service;
 mod status;
@@ -191,6 +193,22 @@ pub fn queue_callback(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Section, attributes(env, section))]
 pub fn section(input: TokenStream) -> TokenStream {
     expand(input, section::expand)
+}
+
+#[proc_macro_attribute]
+pub fn config_section(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(input, |function| {
+        no_arguments("section", args)?;
+        section::expand_function(function)
+    })
+}
+
+#[proc_macro_attribute]
+pub fn schedule_tasks(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(input, |function| {
+        no_arguments("tasks", args)?;
+        schedule::expand(function)
+    })
 }
 
 #[proc_macro_attribute]

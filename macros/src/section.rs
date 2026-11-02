@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::parse::ParseStream;
 use syn::spanned::Spanned;
-use syn::{Data, DeriveInput, Expr, Fields, LitStr, Path, Token, Type};
+use syn::{Data, DeriveInput, Expr, Fields, ItemFn, LitStr, Path, ReturnType, Token, Type};
 
 use crate::syntax::{is_named, option_inner};
 
@@ -60,6 +60,48 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#name>(),
                 configure: |config, env| ::laravel::config::__configure(config, env, #name::from_env),
+            }
+        }
+    })
+}
+
+/// Register a function that returns one of the framework's config sections, so it replaces that
+/// section when the crate's sections are discovered.
+pub(crate) fn expand_function(function: ItemFn) -> syn::Result<TokenStream> {
+    let signature = &function.sig;
+    if signature.asyncness.is_some()
+        || signature.unsafety.is_some()
+        || !signature.generics.params.is_empty()
+        || matches!(signature.output, ReturnType::Default)
+    {
+        return Err(syn::Error::new_spanned(
+            signature,
+            "a config section is a function such as `fn cache(env: &Env) -> Cache`",
+        ));
+    }
+
+    let name = &signature.ident;
+    let call = match signature.inputs.len() {
+        0 => quote!(#name()),
+        1 => quote!(#name(__laravel_env)),
+        _ => {
+            return Err(syn::Error::new_spanned(
+                &signature.inputs,
+                "a config section function takes at most the `&Env`",
+            ));
+        }
+    };
+
+    Ok(quote! {
+        #function
+
+        ::laravel::__inventory::submit! {
+            ::laravel::config::__Registration {
+                crate_name: ::core::env!("CARGO_CRATE_NAME"),
+                name: || ::std::any::type_name_of_val(&#name),
+                configure: |__laravel_config, __laravel_env| {
+                    ::laravel::config::__Builtin::__assign(#call, __laravel_config);
+                },
             }
         }
     })

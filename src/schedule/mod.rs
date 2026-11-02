@@ -1,6 +1,7 @@
 //! Concurrent task scheduling, with calendar frequencies and sub-minute repeats.
 //!
-//! Define tasks with [`ApplicationBuilder::with_schedule`](crate::foundation::ApplicationBuilder::with_schedule)
+//! Define tasks in a [`#[schedule::tasks]`](macro@tasks) function,
+//! [`ApplicationBuilder::with_schedule`](crate::foundation::ApplicationBuilder::with_schedule)
 //! or [`Registrar::schedule`](crate::container::Registrar::schedule). Run the
 //! application's `schedule:run` command every minute in production, or use
 //! `schedule:work` locally. Tasks run concurrently unless marked [`Task::sequential`].
@@ -25,6 +26,7 @@ mod task;
 pub use callback::FilterResult;
 pub use task::Task;
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
@@ -33,6 +35,7 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 
 use crate::Result;
+use crate::config::Config;
 use crate::console::Commands;
 use crate::container::{self, Callback, CallbackResult};
 use crate::context::App;
@@ -58,9 +61,59 @@ enum Action {
 pub struct Schedule {
     pub(super) tasks: Vec<Task>,
     pub(super) cache_store: Option<String>,
+    discovered_crates: HashSet<String>,
 }
 
+/// Mark the function that defines a crate's scheduled tasks. It takes the [`Schedule`], and
+/// optionally the final [`Config`]:
+///
+/// ```
+/// use laravel::schedule::{self, Schedule};
+///
+/// #[schedule::tasks]
+/// fn schedule(schedule: &mut Schedule) {
+///     schedule.command("inspire").hourly();
+/// }
+/// ```
+///
+/// Laravel Omega discovers these functions in the application's `app` library crate, so the
+/// application registers nothing. They run after every provider's tasks and before
+/// [`with_schedule`](crate::foundation::ApplicationBuilder::with_schedule) callbacks. Packages opt
+/// in with [`Registrar::discover`](crate::container::Registrar::discover).
+///
+/// ```compile_fail
+/// #[laravel::schedule::tasks]
+/// async fn schedule(schedule: &mut laravel::schedule::Schedule) {}
+/// ```
+pub use laravel_omega_macros::schedule_tasks as tasks;
+
+/// A function that [`macro@tasks`] registers for discovery.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct __Registration {
+    pub crate_name: &'static str,
+    pub name: fn() -> &'static str,
+    pub define: fn(&mut Schedule, &Config),
+}
+inventory::collect!(__Registration);
+
 impl Schedule {
+    /// Add the tasks of a crate's [`macro@tasks`] functions, once per crate.
+    pub(crate) fn discover(&mut self, crate_name: &str, config: &Config) {
+        if !self.discovered_crates.insert(crate_name.to_owned()) {
+            return;
+        }
+
+        let mut functions: Vec<_> = inventory::iter::<__Registration>
+            .into_iter()
+            .filter(|function| function.crate_name == crate_name)
+            .collect();
+        functions.sort_unstable_by_key(|function| (function.name)());
+        for function in functions {
+            (function.define)(self, config);
+        }
+    }
+
     /// Choose the cache store used for scheduler locks and elections. The default is the application's default store.
     /// All scheduler hosts must use the same shared store and cache prefix.
     ///
