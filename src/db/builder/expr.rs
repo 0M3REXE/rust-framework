@@ -469,6 +469,7 @@ pub(crate) enum Function {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Aggregate {
     Count,
+    CountDistinct,
     Sum,
     Avg,
     Min,
@@ -478,7 +479,7 @@ pub(crate) enum Aggregate {
 impl Aggregate {
     pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::Count => "count",
+            Self::Count | Self::CountDistinct => "count",
             Self::Sum => "sum",
             Self::Avg => "avg",
             Self::Min => "min",
@@ -679,6 +680,18 @@ impl Expr {
     #[must_use]
     pub fn count(self) -> Self {
         self.aggregate(Aggregate::Count)
+    }
+
+    /// `count(distinct ...)`, the number of different non-NULL values.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let buyers = db::table("orders").select([col("user_id").count_distinct().alias("buyers")]);
+    /// ```
+    #[must_use]
+    pub fn count_distinct(self) -> Self {
+        self.aggregate(Aggregate::CountDistinct)
     }
 
     /// `sum(...)`.

@@ -124,6 +124,12 @@ let highest: Option<i64> = db::table("users").max("votes").await?;
 let revenue: Option<Decimal> = db::table("orders").filter(col("status").eq("paid")).sum("total").await?;
 ```
 
+To count different values, select `col("user_id").count_distinct()`, which writes `count(distinct "user_id")`. As an expression, it also works in `having` and as a subquery's value:
+
+```rust
+let buyers: Option<i64> = db::table("orders").select([col("user_id").count_distinct().alias("buyers")]).value("buyers").await?;
+```
+
 `avg` averages as a float on every driver, so it decodes into `f64`. Each driver returns the other aggregates as its own numeric type. A `sum` of integers decodes into `i64` or `Decimal` on every driver, and a decimal with a fraction fails to decode into `i64` instead of rounding. For an exact average of decimals, select `db::raw!("avg(price)")` and decode it on each driver. When a query has `distinct`, groups, unions, a limit, or an offset, the aggregate counts or sums the rows that the query returns.
 
 <a name="chunking-and-streaming"></a>

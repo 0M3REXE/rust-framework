@@ -554,7 +554,10 @@ impl Compiler<'_> {
             }
             ExprKind::Aggregate(aggregate, expr) => {
                 self.sql.push_str(aggregate.name());
-                self.sql.push('(');
+                self.sql.push_str(match aggregate {
+                    Aggregate::CountDistinct => "(distinct ",
+                    _ => "(",
+                });
                 self.expr(expr)?;
                 self.sql.push(')');
             }

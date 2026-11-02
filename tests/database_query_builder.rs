@@ -913,6 +913,7 @@ async fn reads_compile_aggregates_and_exists() {
         let _ = users.count().await;
         let _ = users.clone().group_by(["team_id"]).count().await;
         let _ = users.sum::<i64>("votes").await;
+        let _ = users.clone().select([col("team_id").count_distinct()]).get::<i64>().await;
         let _ = users.exists().await;
         users.value::<String>("email").await
     })
@@ -924,6 +925,7 @@ async fn reads_compile_aggregates_and_exists() {
             r#"select count(*) as `aggregate` from `users` where `active` = ?"#,
             r#"select count(*) as `aggregate` from (select `team_id` from `users` where `active` = ? group by `team_id`) as `aggregate_table`"#,
             r#"select sum(`votes`) as `aggregate` from `users` where `active` = ?"#,
+            r#"select count(distinct `team_id`) from `users` where `active` = ? order by `name` asc"#,
             r#"select exists(select * from `users` where `active` = ?) as `exists`"#,
             r#"select `email` from `users` where `active` = ? order by `name` asc limit 1"#,
         ]
@@ -1230,6 +1232,14 @@ async fn custom_column_types() -> laravel::Result<()> {
     assert_eq!(emails, [Email("abigail".into())]);
     let nobody: Option<&Email> = None;
     assert_eq!(users().filter(col("email").eq(nobody)).count().await?, 0);
+
+    let distinct_votes: Option<i64> = users()
+        .select([col("votes").count_distinct().alias("different")])
+        .value("different")
+        .await?;
+    let expected = users().select(["votes"]).distinct().count().await?;
+    assert_eq!(distinct_votes.map(i64::cast_unsigned), Some(expected));
+    assert!(expected > 1, "the users have different votes");
 
     let error = users().pluck::<Email>("name").await.unwrap_err();
     assert_eq!(
