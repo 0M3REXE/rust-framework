@@ -1,0 +1,430 @@
+//! Metadata for the document `<head>`: the title, description, canonical URL, robots rules, Open
+//! Graph and Twitter tags, icons, resource hints, alternates, feeds, custom tags and JSON-LD.
+//!
+//! One type, [`Head`], describes every layer. The application sets defaults and error metadata
+//! with [`with_head`](crate::foundation::ApplicationBuilder::with_head), routes add their own with
+//! [`with_head`](crate::routing::Route::with_head), and handlers and middleware add the page's
+//! with [`merge`]:
+//!
+//! ```no_run
+//! use laravel::head::{self, Head, OgImage, OgType};
+//! use laravel::view::{View, view};
+//!
+//! pub async fn show() -> View {
+//!     head::merge(
+//!         Head::new()
+//!             .title("Hello World")
+//!             .description("The first post.")
+//!             .og_type(OgType::Article)
+//!             .og_image(OgImage::new("https://example.com/hero.jpg").alt("A sunrise").size(1200, 630)),
+//!     );
+//!
+//!     view("posts.show", ())
+//! }
+//! ```
+//!
+//! Layouts render the result with `{{ head() }}`. For a single value, such as the title, the
+//! highest layer wins. A repeatable value, such as an Open Graph image, is keyed by what
+//! identifies it, so adding the same key again replaces the earlier entry in place.
+//!
+//! Lowest first, the layers are the application's name as the title, the defaults, the route, the
+//! handler and middleware, then on an error page the status reason as the title and the error
+//! metadata.
+
+mod config;
+mod element;
+mod render;
+mod resolve;
+pub mod schema;
+
+use indexmap::IndexMap;
+
+pub use self::config::HeadConfig;
+use self::element::{Element, Key};
+pub use self::element::{
+    Feed, Icon, ImagePreview, ImageType, Link, Media, Meta, OgAudio, OgImage, OgType, OgVideo, Preload, Robots,
+    TwitterCard, TwitterImage,
+};
+use self::render::{Document, Urls};
+pub(crate) use self::resolve::RequestHead;
+use self::schema::{Schema, SchemaEntry};
+use crate::context::Context;
+use crate::error::Result;
+use crate::view::Html;
+
+/// Metadata for a page's `<head>`, for any layer: the defaults, a route group, a route, a handler
+/// or an error page.
+///
+/// Every method takes the head and returns it, so a head is plain data that never aliases another:
+///
+/// ```
+/// use laravel::head::{Head, Robots};
+///
+/// let head = Head::new()
+///     .title("About")
+///     .description("Who we are.")
+///     .canonical()
+///     .robots([Robots::Index, Robots::Follow]);
+/// ```
+///
+/// Each tag has one owner. [`description`](Self::description) and `meta("description", ..)` write
+/// the same entry, so the later call wins and one tag renders.
+#[derive(Debug, Clone, Default)]
+#[must_use]
+pub struct Head {
+    title: Option<Title>,
+    title_prefix: Option<String>,
+    title_suffix: Option<String>,
+    elements: IndexMap<Key, Element>,
+}
+
+#[derive(Debug, Clone)]
+enum Title {
+    /// Decorated with the title prefix and suffix, unless it's in the defaults.
+    Page(String),
+    /// Rendered as written.
+    Exact(String),
+}
+
+impl Head {
+    /// An empty head.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The `<title>`. Unless it's in the defaults, it renders with the title prefix and suffix:
+    /// `About · Laravel`.
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(Title::Page(title.into()));
+        self
+    }
+
+    /// The `<title>`, as written, without the title prefix and suffix.
+    pub fn exact_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(Title::Exact(title.into()));
+        self
+    }
+
+    /// Text before every title except the defaults' own and exact titles.
+    pub fn title_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.title_prefix = Some(prefix.into());
+        self
+    }
+
+    /// Text after every title except the defaults' own and exact titles, such as ` · Laravel`.
+    pub fn title_suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.title_suffix = Some(suffix.into());
+        self
+    }
+
+    /// `<meta name="description">`. Open Graph and Twitter descriptions fall back to it.
+    pub fn description(self, description: impl Into<String>) -> Self {
+        self.meta("description", description)
+    }
+
+    /// A canonical link to the current page's URL, without its query string. The URL starts with
+    /// the request's root, as [`url::to`](crate::url::to) does. Outside a request, no link renders.
+    pub fn canonical(self) -> Self {
+        self.link(Link::current_page("canonical"))
+    }
+
+    /// A canonical link to a URL. A path, such as `/about`, resolves against the request's root,
+    /// as [`url::to`](crate::url::to) does.
+    pub fn canonical_url(self, url: impl Into<String>) -> Self {
+        self.link(Link::new("canonical", url))
+    }
+
+    /// `<meta name="robots">`, from one directive or several:
+    /// `robots(Robots::None)` or `robots([Robots::NoIndex, Robots::Follow])`.
+    pub fn robots(self, robots: impl IntoIterator<Item = Robots>) -> Self {
+        let directives: Vec<String> = robots.into_iter().map(Robots::directive).collect();
+        self.meta("robots", directives.join(", "))
+    }
+
+    /// Ask search engines not to index the page or follow its links: `noindex, nofollow`.
+    pub fn hidden_from_robots(self) -> Self {
+        self.robots([Robots::NoIndex, Robots::NoFollow])
+    }
+
+    /// `og:type`.
+    pub fn og_type(self, kind: OgType) -> Self {
+        self.meta("og:type", kind.into_content())
+    }
+
+    /// `og:title`. Without one, Open Graph uses the page's title.
+    pub fn og_title(self, title: impl Into<String>) -> Self {
+        self.meta("og:title", title)
+    }
+
+    /// `og:description`. Without one, Open Graph uses the page's description.
+    pub fn og_description(self, description: impl Into<String>) -> Self {
+        self.meta("og:description", description)
+    }
+
+    /// `og:site_name`.
+    pub fn og_site_name(self, name: impl Into<String>) -> Self {
+        self.meta("og:site_name", name)
+    }
+
+    /// `og:locale`, such as `en_US`.
+    pub fn og_locale(self, locale: impl Into<String>) -> Self {
+        self.meta("og:locale", locale)
+    }
+
+    /// Add an Open Graph image, keyed by its URL. A page's images replace the defaults' images.
+    pub fn og_image(self, image: impl Into<OgImage>) -> Self {
+        self.put(Element::OgMedia(image.into().0))
+    }
+
+    /// Add an Open Graph video, keyed by its URL. A page's videos replace the defaults' videos.
+    pub fn og_video(self, video: impl Into<OgVideo>) -> Self {
+        self.put(Element::OgMedia(video.into().0))
+    }
+
+    /// Add an Open Graph audio file, keyed by its URL. A page's audio files replace the defaults'.
+    pub fn og_audio(self, audio: impl Into<OgAudio>) -> Self {
+        self.put(Element::OgMedia(audio.into().0))
+    }
+
+    /// `twitter:card`. Twitter tags fall back to Open Graph and document tags once a head has any
+    /// Twitter tag, such as this one.
+    pub fn twitter_card(self, card: TwitterCard) -> Self {
+        self.meta("twitter:card", card.as_str())
+    }
+
+    /// `twitter:site`: the site's handle, such as `@laravelphp`.
+    pub fn twitter_site(self, handle: impl Into<String>) -> Self {
+        self.meta("twitter:site", handle)
+    }
+
+    /// `twitter:creator`: the author's handle.
+    pub fn twitter_creator(self, handle: impl Into<String>) -> Self {
+        self.meta("twitter:creator", handle)
+    }
+
+    /// `twitter:title`. Without one, Twitter uses `og:title`, then the page's title.
+    pub fn twitter_title(self, title: impl Into<String>) -> Self {
+        self.meta("twitter:title", title)
+    }
+
+    /// `twitter:description`. Without one, Twitter uses `og:description`, then the page's description.
+    pub fn twitter_description(self, description: impl Into<String>) -> Self {
+        self.meta("twitter:description", description)
+    }
+
+    /// `twitter:image`. Without one, Twitter uses the first Open Graph image and its alt text.
+    pub fn twitter_image(self, image: impl Into<TwitterImage>) -> Self {
+        self.put(Element::TwitterImage(image.into()))
+    }
+
+    /// `<meta name="theme-color">`.
+    pub fn theme_color(self, color: impl Into<String>) -> Self {
+        self.meta("theme-color", color)
+    }
+
+    /// `<meta name="theme-color">` for a media query, such as [`Media::Dark`].
+    pub fn theme_color_for(self, media: impl Into<Media>, color: impl Into<String>) -> Self {
+        self.meta_tag(Meta::name("theme-color", color).media(media))
+    }
+
+    /// `<meta name="application-name">`.
+    pub fn application_name(self, name: impl Into<String>) -> Self {
+        self.meta("application-name", name)
+    }
+
+    /// `<meta name="color-scheme">`, such as `light dark`.
+    pub fn color_scheme(self, scheme: impl Into<String>) -> Self {
+        self.meta("color-scheme", scheme)
+    }
+
+    /// `<meta name="mobile-web-app-capable" content="yes">`, so a saved home screen app opens
+    /// without the browser's interface.
+    pub fn web_app_capable(self) -> Self {
+        self.meta("mobile-web-app-capable", "yes")
+    }
+
+    /// Add an icon, keyed by its URL.
+    pub fn icon(self, icon: impl Into<Icon>) -> Self {
+        self.link(icon.into().link("icon"))
+    }
+
+    /// Add an Apple touch icon, keyed by its URL.
+    pub fn apple_touch_icon(self, icon: impl Into<Icon>) -> Self {
+        self.link(icon.into().link("apple-touch-icon"))
+    }
+
+    /// The web app manifest's URL.
+    pub fn manifest(self, href: impl Into<String>) -> Self {
+        self.link(Link::new("manifest", href))
+    }
+
+    /// Preload a resource the page needs soon. A font preload also gets `crossorigin`.
+    pub fn preload(self, href: impl Into<String>, destination: Preload) -> Self {
+        self.link(destination.link(href.into()))
+    }
+
+    /// Prefetch a resource a later page may need.
+    pub fn prefetch(self, href: impl Into<String>) -> Self {
+        self.link(Link::new("prefetch", href))
+    }
+
+    /// Connect to an origin early, such as a font host.
+    pub fn preconnect(self, href: impl Into<String>) -> Self {
+        self.link(Link::new("preconnect", href))
+    }
+
+    /// Resolve an origin's DNS early.
+    pub fn dns_prefetch(self, href: impl Into<String>) -> Self {
+        self.link(Link::new("dns-prefetch", href))
+    }
+
+    /// The previous page of a paginated series.
+    pub fn prev_page(self, href: impl Into<String>) -> Self {
+        self.link(Link::new("prev", href))
+    }
+
+    /// The next page of a paginated series.
+    pub fn next_page(self, href: impl Into<String>) -> Self {
+        self.link(Link::new("next", href))
+    }
+
+    /// The page in another language, keyed by its locale: `alternate("fr", "https://example.com/fr")`.
+    pub fn alternate(self, locale: impl Into<String>, href: impl Into<String>) -> Self {
+        self.link(Link::new("alternate", href).attr("hreflang", locale))
+    }
+
+    /// Add an RSS or Atom feed, keyed by its URL.
+    pub fn feed(self, feed: Feed) -> Self {
+        self.link(feed.link())
+    }
+
+    /// A `<meta>` tag, keyed by its name. Open Graph names, such as `og:locale:alternate` and
+    /// `article:author`, render with `property`, and other names with `name`. Names with a
+    /// method of their own write the same entry, so `meta("og:image", url)` is `og_image(url)`.
+    ///
+    /// ```
+    /// use laravel::head::Head;
+    ///
+    /// let head = Head::new().meta("format-detection", "telephone=no");
+    /// ```
+    pub fn meta(self, name: impl Into<String>, content: impl Into<String>) -> Self {
+        self.meta_tag(Meta::auto(name, content))
+    }
+
+    /// A `<meta>` tag with an attribute or media query of your choosing.
+    ///
+    /// ```
+    /// use laravel::head::{Head, Media, Meta};
+    ///
+    /// let head = Head::new().meta_tag(Meta::name("theme-color", "#111827").media(Media::Dark));
+    /// ```
+    pub fn meta_tag(self, meta: Meta) -> Self {
+        self.put(Element::from_meta(meta))
+    }
+
+    /// A `<link>` tag. Links that a method writes share its key, so a `canonical` link replaces
+    /// [`canonical`](Self::canonical)'s.
+    pub fn link(self, link: Link) -> Self {
+        self.put(Element::Link(link))
+    }
+
+    /// Add JSON-LD structured data, keyed by its content. The schema serializes now, and a problem
+    /// with it shows when the head renders. See [`head::schema`](crate::head::schema).
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "builders take values, so `.schema(Product::new()..)` reads like every other method"
+    )]
+    pub fn schema(self, schema: impl Schema) -> Self {
+        self.put(Element::Schema(SchemaEntry::new(&schema)))
+    }
+
+    fn put(mut self, element: Element) -> Self {
+        self.elements.insert(element.key(), element);
+        self
+    }
+
+    /// Lay a higher layer over this one. The higher layer wins each single value and each key,
+    /// and keys keep their first position.
+    pub(crate) fn overlay(mut self, higher: Self) -> Self {
+        self.title = higher.title.or(self.title);
+        self.title_prefix = higher.title_prefix.or(self.title_prefix);
+        self.title_suffix = higher.title_suffix.or(self.title_suffix);
+        self.elements.extend(higher.elements);
+        self
+    }
+}
+
+/// Merge metadata into the current request's head. Later calls win, so a handler can override what
+/// middleware merged. Error metadata wins over both.
+///
+/// ```no_run
+/// use laravel::head::{self, Head};
+///
+/// pub async fn about() -> &'static str {
+///     head::merge(Head::new().title("About").description("Who we are."));
+///
+///     "About"
+/// }
+/// ```
+///
+/// Merge before the response renders. Views and Inertia pages render when the handler returns.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn merge(head: Head) {
+    let context = Context::expect("laravel::head::merge()");
+
+    let merged = context.change_head(|request| {
+        let runtime = std::mem::take(&mut request.runtime);
+        request.runtime = runtime.overlay(head);
+    });
+    assert!(
+        merged,
+        "`laravel::head::merge()` can only be used while the application handles a request"
+    );
+}
+
+/// The current head as HTML tags, for a template engine of your own. MiniJinja views call it as
+/// `{{ head() }}`. Outside of a request, it renders the defaults without a canonical link.
+///
+/// # Errors
+///
+/// Fails in debug mode when a JSON-LD schema is invalid. Outside debug mode, the head logs a warning
+/// and leaves the schema out.
+///
+/// # Panics
+///
+/// Panics outside of the application. See [`Context`].
+#[track_caller]
+pub fn render() -> Result<Html> {
+    let context = Context::expect("laravel::head::render()");
+
+    Ok(Html::raw(document(&context)?.html()))
+}
+
+fn document(context: &Context) -> Result<Document> {
+    let request = context.head_snapshot().unwrap_or_default();
+    let page = context.page_url();
+    let urls = Urls {
+        root: context.root(),
+        page: page.as_deref(),
+    };
+    let config = context.config();
+
+    let resolved = resolve::resolve(context.head_config(), &config.app.name, request);
+    let (document, problems) = render::render(&resolved, &urls);
+
+    for problem in problems {
+        if config.app.debug {
+            return Err(problem.into());
+        }
+        tracing::warn!(%problem, "a JSON-LD schema was left out of the head");
+    }
+
+    Ok(document)
+}
+
+#[cfg(test)]
+mod tests;

@@ -37,6 +37,7 @@ use crate::crypt::{Cipher, Encrypter, KeyError};
 use crate::error::Result;
 use crate::event::Dispatcher;
 use crate::exceptions::{ExceptionHandler, Exceptions, ResponseBoundary};
+use crate::head::HeadConfig;
 use crate::http::MiddlewareConfig;
 use crate::routing::assets::Assets;
 use crate::routing::{RouteTable, Routing, table};
@@ -633,6 +634,28 @@ impl ApplicationBuilder {
         self.registration(|app, config| configure(&mut app.exceptions, config))
     }
 
+    /// Configure the document head: defaults for every page and metadata for error pages. The
+    /// callback runs after every service provider's registrations and receives the final config,
+    /// so its settings win over a package's.
+    ///
+    /// ```
+    /// use laravel::Application;
+    /// use laravel::head::{Head, Robots};
+    ///
+    /// Application::configure()
+    ///     .with_head(|head, config| {
+    ///         let name = &config.app.name;
+    ///
+    ///         head.defaults(Head::new().title(name).title_suffix(format!(" · {name}")).canonical());
+    ///         head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
+    ///         head.error(404, Head::new().description("The page you are looking for could not be found."));
+    ///     })
+    ///     # ;
+    /// ```
+    pub fn with_head(self, configure: impl FnOnce(&mut HeadConfig, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.head, config))
+    }
+
     /// Register console commands with the final configuration. The callback runs after every
     /// service provider's [`register`](ServiceProvider::register) hook, so the
     /// application's commands replace package commands with the same name.
@@ -927,6 +950,7 @@ fn assemble(
         views,
         logging: log_layers,
         exceptions,
+        head,
         commands,
         ..
     } = registrar;
@@ -961,6 +985,7 @@ fn assemble(
         views,
         assets,
         exceptions: handler,
+        head,
         shutdown: Shutdown::new(),
         clock: Clock::default(),
         process_fakes: Arc::default(),
