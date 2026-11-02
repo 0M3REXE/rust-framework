@@ -444,12 +444,12 @@ app.get("/posts")
     .each("posts", |post| post.has("id").missing("author.email").etc());
 ```
 
-A scope fails when its closure leaves one of the scoped props unchecked, so new props can't slip into a page without a test noticing. To allow the props you don't assert on, call `etc()`.
+A scope fails if its closure doesn't assert on every prop in the scoped value, so a test fails when the page gains a prop that the test doesn't expect. To allow the props that you don't assert on, call `etc()`.
 
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 
-To test the props a partial reload gets, reload the page you asserted on. `reload_only` asks for only the given props, as `router.reload({ only: [..] })` does in the browser. `reload_except` asks for every prop except the given ones, and `reload` reloads the whole page. Await the reload for the reloaded page:
+To test the props a partial reload gets, reload the page you asserted on. `reload_only` asks for only the given props, as `router.reload({ only: [..] })` does in the browser. `reload_except` asks for every prop except the given ones, and `reload` reloads the whole page. Awaiting a reload returns the reloaded page:
 
 ```rust
 let page = app.get("/posts/1").await.assert_inertia();
@@ -463,9 +463,9 @@ page.reload_only(&["reviews"])
 page.reload_except(&["head"]).await.has("post");
 ```
 
-Each reload is sent as the original request was, with the cookies that its response set. Each reload also asserts that the reloaded page has the same component, URL, and asset version, and that it has the props `reload_only` asked for and lacks the props `reload_except` excluded.
+The test client sends each reload with the original request's headers, cookies, user, and IP address, plus the cookies that its response set. Each reload asserts that the reloaded page has the same component, URL, and asset version. `reload_only` also asserts that the page has the props it asked for, and `reload_except` asserts that the page lacks the props it excluded.
 
-To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, use `load_deferred_props`, or `load_deferred_groups` for some of their groups:
+To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, use `load_deferred_props`. To load the props of only some groups, use `load_deferred_groups`:
 
 ```rust
 let page = app.get("/dashboard").await.assert_inertia();

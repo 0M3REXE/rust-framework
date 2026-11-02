@@ -675,9 +675,9 @@ impl TestResponse {
     /// ```
     ///
     /// The page can [reload](crate::inertia::AssertablePage::reload) itself
-    /// with an Inertia visit, sent as this request was, with its headers,
-    /// cookies, [user](super::TestRequest::acting_as) and IP address, and with
-    /// the cookies this response set:
+    /// with an Inertia visit. The visit sends this request's headers, cookies,
+    /// [user](super::TestRequest::acting_as), and IP address, plus the cookies
+    /// that this response set:
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
