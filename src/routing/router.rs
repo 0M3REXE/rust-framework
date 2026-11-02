@@ -10,6 +10,7 @@ use http::{Method, StatusCode};
 use super::redirect;
 use super::resource::{Resource, ResourceRoutes};
 use super::table::{CurrentRoute, Group};
+use crate::head::Head;
 use crate::http::redirect::Redirect;
 use crate::http::{IntoMiddleware, MiddlewareGroup};
 
@@ -50,6 +51,7 @@ struct Attributes {
     prefix: String,
     domain: Option<String>,
     middleware: MiddlewareGroup,
+    head: Head,
 }
 
 impl Router {
@@ -327,9 +329,14 @@ impl Router {
         RouteGroup::new(self).middleware(middleware)
     }
 
+    /// Start a group of routes that share head metadata. See [`RouteGroup::with_head`].
+    pub fn with_head(&mut self, head: Head) -> RouteGroup<'_> {
+        RouteGroup::new(self).with_head(head)
+    }
+
     /// Group routes, sharing the attributes of the group they're in. Start a
-    /// group with [`prefix`](Self::prefix), [`domain`](Self::domain) or
-    /// [`middleware`](Self::middleware) to add attributes.
+    /// group with [`prefix`](Self::prefix), [`domain`](Self::domain),
+    /// [`middleware`](Self::middleware) or [`with_head`](Self::with_head) to add attributes.
     pub fn group(&mut self, routes: impl FnOnce(&mut Self)) {
         RouteGroup::new(self).group(routes);
     }
@@ -349,6 +356,7 @@ impl Router {
             domain: self.attributes.domain.clone(),
             group: None,
             middleware: self.attributes.middleware.clone(),
+            head: self.attributes.head.clone(),
             excluded: Vec::new(),
             target,
             problem: None,
@@ -417,6 +425,24 @@ impl<'a> RouteGroup<'a> {
         self
     }
 
+    /// Merge head metadata into the group's routes. Nested groups merge outer to inner, and a
+    /// route's own [`with_head`](Route::with_head) merges last.
+    ///
+    /// ```
+    /// use laravel::head::{Head, Robots};
+    /// use laravel::routing::Router;
+    ///
+    /// fn routes(route: &mut Router) {
+    ///     route.with_head(Head::new().robots(Robots::None)).prefix("/admin").group(|route| {
+    ///         route.get("/", || async { "Admin" }).with_head(Head::new().title("Dashboard"));
+    ///     });
+    /// }
+    /// ```
+    pub fn with_head(mut self, head: Head) -> Self {
+        self.attributes.head = std::mem::take(&mut self.attributes.head).overlay(head);
+        self
+    }
+
     /// Register the group's routes.
     pub fn group(self, routes: impl FnOnce(&mut Router)) {
         let mut group = Router {
@@ -440,6 +466,7 @@ pub struct Route {
     pub(crate) domain: Option<String>,
     pub(crate) group: Option<Group>,
     pub(crate) middleware: MiddlewareGroup,
+    pub(crate) head: Head,
     pub(crate) excluded: Vec<TypeId>,
     pub(crate) target: Target,
     pub(crate) problem: Option<String>,
@@ -490,6 +517,27 @@ impl Route {
     /// Add middleware to the route.
     pub fn middleware(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         self.middleware.append(middleware);
+        self
+    }
+
+    /// Merge head metadata into the route's, over its groups' metadata. It's named `with_head`
+    /// because `head` reads as the HTTP `HEAD` method.
+    ///
+    /// ```
+    /// use laravel::head::Head;
+    /// use laravel::routing::Router;
+    ///
+    /// fn routes(route: &mut Router) {
+    ///     route
+    ///         .view("/contact", "contact")
+    ///         .with_head(Head::new().title("Contact Us").description("Get in touch."));
+    /// }
+    /// ```
+    ///
+    /// Handlers and middleware add to it with [`head::merge`](crate::head::merge), and their
+    /// metadata wins.
+    pub fn with_head(&mut self, head: Head) -> &mut Self {
+        self.head = std::mem::take(&mut self.head).overlay(head);
         self
     }
 

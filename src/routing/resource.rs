@@ -6,6 +6,7 @@ use super::handler::Handler;
 use http::Method;
 
 use super::router::{Route, Router, join};
+use crate::head::Head;
 use crate::http::{IntoMiddleware, MiddlewareGroup};
 use crate::str::Str;
 
@@ -264,6 +265,18 @@ impl<'a> ResourceRoutes<'a> {
         let middleware = middleware.into_group();
         for (_, route) in &mut self.routes {
             route.middleware(middleware.clone());
+        }
+        self
+    }
+
+    /// Merge head metadata into every action's route, as [`Route::with_head`] does.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "each action's route takes a copy, and routes take values like `Route::with_head`"
+    )]
+    pub fn with_head(&mut self, head: Head) -> &mut Self {
+        for (_, route) in &mut self.routes {
+            route.with_head(head.clone());
         }
         self
     }

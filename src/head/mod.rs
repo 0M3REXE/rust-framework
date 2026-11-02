@@ -352,6 +352,10 @@ impl Head {
         self.elements.extend(higher.elements);
         self
     }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.title.is_none() && self.title_prefix.is_none() && self.title_suffix.is_none() && self.elements.is_empty()
+    }
 }
 
 /// Merge metadata into the current request's head. Later calls win, so a handler can override what

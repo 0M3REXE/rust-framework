@@ -7,8 +7,9 @@ use laravel::config::Env;
 use laravel::container::Registrar;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::head::schema::Thing;
-use laravel::head::{self, Head};
-use laravel::routing::Router;
+use laravel::head::{self, Head, OgType, Robots};
+use laravel::http::{Middleware, Next, Request, Response};
+use laravel::routing::{Resource, Router};
 use laravel::testing::{MakesHttpRequests, TestResponse};
 use laravel::view::{View, view};
 
@@ -146,6 +147,85 @@ async fn the_applications_defaults_merge_over_a_packages() {
         r#"<link rel="canonical" href="http://localhost">"#,
         "\n",
         r##"<meta name="theme-color" content="#ffffff">"##,
+    ));
+}
+
+struct Describe;
+
+impl Middleware for Describe {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        head::merge(Head::new().title("From middleware").description("Admin area."));
+
+        Ok(next.run(request).await)
+    }
+}
+
+#[tokio::test]
+async fn route_metadata_merges_groups_outer_to_inner_and_the_runtime_layer_wins() {
+    let (_root, builder) = configure("routes", false);
+    let app = builder
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route
+                    .view("/contact", "page")
+                    .with_head(Head::new().title("Contact Us"));
+
+                route
+                    .with_head(Head::new().robots(Robots::None).title_suffix(" · Admin"))
+                    .prefix("/admin")
+                    .group(|route| {
+                        route
+                            .with_head(
+                                Head::new()
+                                    .robots([Robots::NoIndex, Robots::Follow])
+                                    .description("Reports."),
+                            )
+                            .group(|route| {
+                                route
+                                    .get("/reports", || async { page() })
+                                    .with_head(Head::new().title("Reports"));
+                            });
+                        route.middleware(Describe).group(|route| {
+                            route
+                                .get("/users", || async { page() })
+                                .with_head(Head::new().title("Users"));
+                        });
+                    });
+
+                route
+                    .resource("photos", Resource::new().index(|| async { page() }))
+                    .with_head(Head::new().og_type(OgType::Website));
+            });
+        })
+        .create();
+
+    app.get("/contact")
+        .await
+        .assert_ok()
+        .assert_see_html("<title>Contact Us · Laravel</title>");
+    app.get("/admin/reports").await.assert_ok().assert_text(concat!(
+        "<title>Reports · Admin</title>\n",
+        r#"<meta name="description" content="Reports.">"#,
+        "\n",
+        r#"<link rel="canonical" href="http://localhost/admin/reports">"#,
+        "\n",
+        r#"<meta name="robots" content="noindex, follow">"#,
+    ));
+    app.get("/admin/users").await.assert_ok().assert_text(concat!(
+        "<title>From middleware · Admin</title>\n",
+        r#"<meta name="description" content="Admin area.">"#,
+        "\n",
+        r#"<link rel="canonical" href="http://localhost/admin/users">"#,
+        "\n",
+        r#"<meta name="robots" content="none">"#,
+    ));
+    app.get("/photos").await.assert_ok().assert_text(concat!(
+        "<title>Laravel</title>\n",
+        r#"<link rel="canonical" href="http://localhost/photos">"#,
+        "\n",
+        r#"<meta property="og:type" content="website">"#,
+        "\n",
+        r#"<meta property="og:title" content="Laravel">"#,
     ));
 }
 
