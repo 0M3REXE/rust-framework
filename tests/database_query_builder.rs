@@ -243,6 +243,34 @@ fn null_values_compare_with_is_null() {
     );
 }
 
+#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
+#[test]
+fn null_safe_comparisons_follow_each_dialect() {
+    let build = |connection: AnyConnection| {
+        connection
+            .table("teams")
+            .filter(col("manager_id").is_distinct_from(4_i64) | !col("parent_id").is_distinct_from(col("origin_id")))
+    };
+
+    assert_sql(
+        &build(postgres()),
+        r#"select * from "teams" where "manager_id" is distinct from $1 or "parent_id" is not distinct from "origin_id""#,
+        &[value(4_i64)],
+    );
+    assert_sql(
+        &build(sqlite()),
+        "select * from `teams` where `manager_id` is not ? or `parent_id` is `origin_id`",
+        &[value(4_i64)],
+    );
+    for connection in [mysql(), mariadb()] {
+        assert_sql(
+            &build(connection),
+            "select * from `teams` where not (`manager_id` <=> ?) or `parent_id` <=> `origin_id`",
+            &[value(4_i64)],
+        );
+    }
+}
+
 #[test]
 fn in_lists_handle_empty_negated_and_borrowed_lists() {
     let users = || sqlite().table("users");
@@ -1163,6 +1191,7 @@ async fn execution_contract(definition: ConnectionConfig) -> laravel::Result<()>
         writes_and_retrieval().await?;
         inserts_from_queries().await?;
         rows_as_tuples().await?;
+        null_safe_comparisons().await?;
         json_paths().await?;
         json_checks().await?;
         joins_and_unions().await?;
@@ -1470,6 +1499,30 @@ async fn inserts_from_queries() -> laravel::Result<()> {
         ["Abigail", "Mohamed", "Nuno", "Taylor Otwell"]
     );
     assert_eq!(names().order_by("name").pluck::<i64>("votes").await?, [30, 0, 1, 26]);
+
+    Ok(())
+}
+
+/// NULL is distinct from every value but not from NULL, where `ne` and `eq` match no NULL row.
+async fn null_safe_comparisons() -> laravel::Result<()> {
+    db::query!("CREATE TEMPORARY TABLE qb_pairs (id BIGINT NOT NULL, a BIGINT NULL, b BIGINT NULL)")
+        .statement()
+        .await?;
+    db::query!("INSERT INTO qb_pairs (id, a, b) VALUES (1, 1, 1), (2, 1, 2), (3, 1, NULL), (4, NULL, NULL)")
+        .statement()
+        .await?;
+    let ids = |condition: db::Condition| {
+        db::table("qb_pairs")
+            .filter(condition)
+            .order_by("id")
+            .pluck::<i64>("id")
+    };
+
+    assert_eq!(ids(col("a").is_distinct_from(col("b"))).await?, [2, 3]);
+    assert_eq!(ids(!col("a").is_distinct_from(col("b"))).await?, [1, 4]);
+    assert_eq!(ids(col("b").is_distinct_from(2_i64)).await?, [1, 3, 4]);
+    assert_eq!(ids(col("b").ne(2_i64)).await?, [1]);
+    assert_eq!(ids(!col("b").is_distinct_from(None::<i64>)).await?, [3, 4]);
 
     Ok(())
 }

@@ -5,8 +5,9 @@ use serde_json::Value;
 
 use super::Field;
 use super::messages::Message;
-use crate::db::template::{is_identifier_path, prepare};
-use crate::db::{self, Driver};
+use crate::db::sqlx::AssertSqlSafe;
+use crate::db::template::{is_identifier_path, quote};
+use crate::db::{self, Driver, Expr, col};
 
 /// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips. It converts into a
 /// [`Rule`](super::Rule).
@@ -182,42 +183,38 @@ impl Lookup {
         }
 
         let connection = db::default_connection()?;
-        if !holds(connection.driver(), &value) {
+        let driver = connection.driver();
+        if !holds(driver, &value) {
             return Ok(false);
         }
-        let mut template = String::from("SELECT 1 FROM {table} WHERE {column} = ?");
-        let ignored = ignored
-            .map(|(_, ignored)| match (ignored, connection.driver()) {
-                (Ignored::Text(id), Driver::MySql | Driver::MariaDb) => {
-                    ("CAST({ignore} AS CHAR)", db::Value::Text(Some(id.into())))
-                }
-                (Ignored::Text(id), _) => ("CAST({ignore} AS TEXT)", db::Value::Text(Some(id.into()))),
-                (Ignored::Value(id), _) => ("{ignore}", id),
+        let skipped = ignored
+            .map(|(column, ignored)| match ignored {
+                Ignored::Text(id) => (text(driver, column), db::Value::Text(Some(id.into()))),
+                Ignored::Value(id) => (col(column), id),
             })
-            .filter(|(_, id)| holds(connection.driver(), id))
-            .map(|(key, id)| {
-                let (before, after) = match connection.driver() {
-                    Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
-                    Driver::Sqlite => (" AND ", " IS NOT ?"),
-                    Driver::MySql | Driver::MariaDb => (" AND NOT (", " <=> ?)"),
-                };
-                template.extend([before, key, after]);
-                id
-            });
-        template.push_str(" LIMIT 1");
+            .filter(|(_, id)| holds(driver, id))
+            .map(|(key, id)| key.is_distinct_from(id));
 
-        let identifiers = [
-            ("table", self.table.as_str()),
-            ("column", &self.column),
-            ("ignore", ignore_column.unwrap_or("id")),
-        ];
-        let mut query = prepare(&connection, &template, &identifiers).bind(value);
-        if let Some(id) = ignored {
-            query = query.bind(id);
-        }
-
-        Ok(query.select_one().await?.is_some())
+        connection
+            .table(self.table.as_str())
+            .filter(col(&self.column).eq(value))
+            .filter(skipped)
+            .exists()
+            .await
     }
+}
+
+/// A column cast to text, so an ID from the request matches integer, UUID, and text keys...
+fn text(driver: Driver, column: &str) -> Expr {
+    let text = match driver {
+        Driver::MySql | Driver::MariaDb => "char",
+        _ => "text",
+    };
+
+    db::expr(db::raw!(AssertSqlSafe(format!(
+        "cast({} as {text})",
+        quote(driver, column)
+    ))))
 }
 
 /// Whether the driver can bind the value. One it can't, such as an unsigned integer above

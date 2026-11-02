@@ -322,6 +322,14 @@ An empty list matches no rows, and a negated empty list matches every row. Neith
 db::table("users").filter(!col("email_verified_at").is_null());
 ```
 
+Comparing with a NULL value, such as `col("team_id").eq(None::<i64>)`, also checks for NULL. When either side can be NULL, use `is_distinct_from` instead. It treats NULL as a value of its own, so NULL is distinct from every value and not from another NULL. `col("b").ne(2)` leaves out the rows where `b` is NULL, and `col("b").is_distinct_from(2)` keeps them. Negate it to match equal values, including two NULLs:
+
+```rust
+let manager_id: Option<i64> = input.manager_id;
+db::table("teams").filter(col("manager_id").is_distinct_from(manager_id));
+db::table("folders").filter(!col("parent_id").is_distinct_from(col("origin_parent_id")));
+```
+
 `between` takes an inclusive range. Its bounds can be values or columns:
 
 ```rust

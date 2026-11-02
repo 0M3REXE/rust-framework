@@ -564,6 +564,21 @@ impl Expr {
         Condition(ConditionKind::Null(self))
     }
 
+    /// True when this and `other` differ, with NULL as a value of its own: NULL is distinct from every
+    /// value, and not from NULL. Negate it with `!` for an equality that matches NULL to NULL. It
+    /// compiles to `is distinct from` on PostgreSQL, `is not` on SQLite, and `<=>` on MySQL.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let manager_id: Option<i64> = None;
+    /// let changed = db::table("teams").filter(col("manager_id").is_distinct_from(manager_id));
+    /// let same_parent = db::table("folders").filter(!col("parent_id").is_distinct_from(col("origin_parent_id")));
+    /// ```
+    pub fn is_distinct_from(self, other: impl IntoExpr) -> Condition {
+        Condition(ConditionKind::Distinct(self, other.into_expr()))
+    }
+
     /// `between low and high`. The bounds are expressions, so they can be columns.
     pub fn between(self, low: impl IntoExpr, high: impl IntoExpr) -> Condition {
         Condition(ConditionKind::Between(self, low.into_expr(), high.into_expr()))
@@ -795,6 +810,7 @@ pub(crate) enum ConditionKind {
     Compare(Expr, Comparison, Expr),
     In(Expr, List),
     Null(Expr),
+    Distinct(Expr, Expr),
     Between(Expr, Expr, Expr),
     Like(Expr, Expr),
     Exists(Arc<Select>),

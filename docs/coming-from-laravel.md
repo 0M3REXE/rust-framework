@@ -397,6 +397,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `where('votes', 100)`, `whereColumn('a', 'b')` | `filter(col("votes").eq(100))`, `filter(col("a").eq(col("b")))` |
 | `orWhere(..)`, `where(fn ($q) => ..)`, `whereNot(..)` | `\|`, parentheses, and `!` inside one `filter`: `filter(col("a").eq(1) \| col("b").eq(2))` |
 | `whereIn('id', $ids)`, `whereNull('x')`, `whereBetween('v', [1, 9])` | `col("id").is_in(&ids)`, `col("x").is_null()`, `col("v").between(1, 9)` |
+| `where('a', '<=>', $b)` on MySQL, `where('a', 'is distinct from', $b)` on PostgreSQL | `!col("a").is_distinct_from(b)` and `col("a").is_distinct_from(b)`, on every database |
 | `whereAny(['name', 'email'], 'like', $term)` | `db::any([col("name").like(term), col("email").like(term)])` |
 | `whereDate('created_at', $day)`, `whereYear(..)` | `col("created_at").date().eq(day)`, `col("created_at").year().eq(2026)` |
 | `whereJsonContains('options->languages', 'en')`, `whereJsonDoesntContain(..)` | `filter(col("options->languages").json_contains("en"))`, `filter(!col(..).json_contains(..))` |

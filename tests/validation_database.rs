@@ -204,14 +204,22 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
 
     let register = |owner_id: u64, team_slug: &str| json!({ "email": "abigail@example.com", "team_id": 2, "tag_ids": [], "owner_id": owner_id, "team_slug": team_slug });
     app.post("/register").json(register(1, "omega")).await.assert_ok();
+    // PostgreSQL can't bind NUL, and MySQL 8's default collation ignores it, so the rule follows the column's comparison...
+    let nul_matches = app
+        .scope(async || match db::default_connection()?.driver() {
+            db::Driver::Postgres => Ok(false),
+            _ => db::table("teams").filter(db::col("slug").eq("omega\0")).exists().await,
+        })
+        .await?;
     let response = app.post("/register").json(register(u64::MAX, "omega\0")).await;
     response.assert_status(422);
+    let mut errors = json!({ "owner_id": ["The selected owner id is invalid."] });
+    if !nul_matches {
+        errors["team_slug"] = json!(["The selected team slug is invalid."]);
+    }
     assert_eq!(
         response.json()["errors"],
-        json!({
-            "owner_id": ["The selected owner id is invalid."],
-            "team_slug": ["The selected team slug is invalid."],
-        }),
+        errors,
         "a value the database can't bind matches no row"
     );
 
@@ -253,11 +261,12 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid(&["name"]);
-    app.put("/teams/omega%00")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["name"]);
+    let renamed = app.put("/teams/omega%00").json(json!({ "name": "Omega" })).await;
+    if nul_matches {
+        renamed.assert_ok();
+    } else {
+        renamed.assert_status(422).assert_invalid(&["name"]);
+    }
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))
@@ -328,6 +337,15 @@ async fn database_rules_bind_form_text_as_the_fields_type_on_postgres() -> larav
     .await?;
 
     check_database_rules(app).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn database_rules_bind_form_text_as_the_fields_type_on_mysql() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_MYSQL_URL").expect("OMEGA_TEST_MYSQL_URL");
+
+    check_database_rules(application(ConnectionConfig::new(url))).await
 }
 
 #[tokio::test]

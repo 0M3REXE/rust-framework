@@ -352,6 +352,7 @@ impl Compiler<'_> {
             ConditionKind::Compare(left, comparison, right) => self.compare(left, *comparison, right),
             ConditionKind::In(expr, list) => self.is_in(expr, list, false),
             ConditionKind::Null(expr) => self.is_null(expr, false),
+            ConditionKind::Distinct(left, right) => self.distinct(left, right, false),
             ConditionKind::Between(expr, low, high) => self.between(expr, low, high, false),
             ConditionKind::Like(expr, pattern) => self.like(expr, pattern, false),
             ConditionKind::Exists(query) => self.exists(query, false),
@@ -395,6 +396,7 @@ impl Compiler<'_> {
         match &inner.0 {
             ConditionKind::In(expr, list) => self.is_in(expr, list, true),
             ConditionKind::Null(expr) => self.is_null(expr, true),
+            ConditionKind::Distinct(left, right) => self.distinct(left, right, true),
             ConditionKind::Between(expr, low, high) => self.between(expr, low, high, true),
             ConditionKind::Like(expr, pattern) => self.like(expr, pattern, true),
             ConditionKind::Exists(query) => self.exists(query, true),
@@ -423,6 +425,28 @@ impl Compiler<'_> {
     fn is_null(&mut self, expr: &Expr, negated: bool) -> Result<()> {
         self.expr(expr)?;
         self.sql.push_str(if negated { " is not null" } else { " is null" });
+
+        Ok(())
+    }
+
+    /// A null-safe comparison. MySQL has only the null-safe equality `<=>`, so it negates that...
+    fn distinct(&mut self, left: &Expr, right: &Expr, negated: bool) -> Result<()> {
+        let mysql = matches!(self.driver, Driver::MySql | Driver::MariaDb);
+        if mysql && !negated {
+            self.sql.push_str("not (");
+        }
+        let operand = self.compared(left, &[right])?;
+        self.sql.push_str(match (self.driver, negated) {
+            (Driver::Postgres, false) => " is distinct from ",
+            (Driver::Postgres, true) => " is not distinct from ",
+            (Driver::Sqlite, false) => " is not ",
+            (Driver::Sqlite, true) => " is ",
+            (Driver::MySql | Driver::MariaDb, _) => " <=> ",
+        });
+        self.operand(right, operand)?;
+        if mysql && !negated {
+            self.sql.push(')');
+        }
 
         Ok(())
     }
