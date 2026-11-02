@@ -405,7 +405,7 @@ impl RootPage<'_> {
     /// else a `<title>` with the application's name for the client to replace.
     pub fn head(&self) -> Html {
         if self.view.ssr {
-            Html::raw(self.view.head)
+            Html::raw(self.view.head.join("\n"))
         } else {
             Html::raw(format!("<title>{}</title>", escape(self.title)))
         }
