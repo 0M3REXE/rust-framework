@@ -57,8 +57,8 @@ use ::inertia::ssr::HttpGateway;
 pub use ::inertia::testing::AssertablePage;
 pub use ::inertia::{
     ChannelType, Config, HttpResponse, Inertia, IntoProp, IntoProps, LiveChannel, LiveListener, Page, Paginator, Prop,
-    Props, ProvidesScrollMetadata, Response, ScrollMetadata, ValidationErrors, always, broadcast_props, deep_merge,
-    defer, lazy, live, merge, once, optional, props, scroll, scroll_with, try_lazy,
+    Props, ProvidesScrollMetadata, Response, ScrollMetadata, ValidationErrors, always, deep_merge, defer, lazy, live,
+    merge, once, optional, props, scroll, scroll_with, try_lazy,
 };
 
 use crate::broadcast::{Broadcast, Channel, ChannelKind};

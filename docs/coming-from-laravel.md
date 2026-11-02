@@ -999,7 +999,7 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | Error pages from `Inertia::handleExceptionsUsing` get shared props only with `withSharedData()`, and a shared prop that fails there fails the error response too | The `error_page` component always gets the shared props. A shared prop that fails there is left out, and the page still renders |
 | `Inertia::live(..., on: OrderUpdated::class)` builds the event without its constructor to read its channels and `broadcastAs()` | There's no form that takes only the event type. Name the channel with `inertia::on_channel::<OrderUpdated>(channel)`, which reads the derive's `name` or the struct name. An event with its own `broadcast_as` needs `inertia::on(&event)` |
 | Live props can listen on encrypted private channels and on channels keyed by connection | Laravel Omega has no encrypted channels, and `broadcast_on` returns one list of channels for every connection |
-| `Inertia::broadcastProps($props)` resolves resources, closures, and other values like page props, and returns an array to spread into `broadcastWith()` | `inertia::broadcast_props(payload, props)` takes values that are ready to serialize, not lazy props, and returns the payload with the props merged in |
+| `Inertia::broadcastProps($props)` resolves resources, closures, and other values like page props, and returns an array to spread into `broadcastWith()` | Return the values from the event's `Broadcast::broadcast_props` method. It takes values that are ready to serialize, not lazy props, and Laravel Omega adds them to the payload |
 
 <a name="differs-head"></a>
 ### Head metadata

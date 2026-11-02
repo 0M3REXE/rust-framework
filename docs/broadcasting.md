@@ -169,7 +169,7 @@ impl Broadcast for OrderUpdated {
 }
 ```
 
-An empty channel list skips delivery. `broadcast_when` defaults to `true`. Return `false` to skip broadcasting while local listeners still run.
+An empty channel list skips delivery. `broadcast_when` defaults to `true`. Return `false` to skip broadcasting while local listeners still run. To send new values for [live Inertia props](inertia.md#broadcast-new-values), implement `broadcast_props`.
 
 The derive supplies the defaults for `broadcast_as` and `broadcast_with`, the struct name and its public fields. A custom `broadcast_with` must return a JSON object. Public fields must still implement `Serialize`, so mark a nonserializable public field with `#[event(skip)]` or make it private.
 

@@ -284,12 +284,11 @@ The client collects the events it receives during the interval into one refresh.
 <a name="broadcast-new-values"></a>
 ### Broadcast new values
 
-By default, every page that listens for an event requests the new value. A dashboard open in a thousand tabs turns one event into a thousand requests. To avoid those requests, send the new values with the event. In a [custom `broadcast_with`](broadcasting.md#custom-broadcasts), pass the event's payload and the prop values to `inertia::broadcast_props`:
+By default, every page that listens for an event requests the new value. A dashboard open in a thousand tabs turns one event into a thousand requests. To avoid those requests, send the new values with the event. In a [custom `Broadcast` implementation](broadcasting.md#custom-broadcasts), return them from `broadcast_props`, keyed by prop name:
 
 ```rust
 use laravel::broadcast::{Broadcast, Channel};
 use laravel::event::Event;
-use laravel::inertia;
 use serde_json::{Value, json};
 
 #[derive(Event)]
@@ -304,15 +303,13 @@ impl Broadcast for OrderUpdated {
         Ok(vec![Channel::private(format!("orders.{}", self.order_id))?])
     }
 
-    fn broadcast_with(&self) -> laravel::Result<Value> {
-        let order = json!({ "id": self.order_id, "status": self.status });
-
-        Ok(inertia::broadcast_props(json!({ "order_id": self.order_id }), json!({ "order": order }))?)
+    fn broadcast_props(&self) -> laravel::Result<Value> {
+        Ok(json!({ "order": { "id": self.order_id, "status": self.status } }))
     }
 }
 ```
 
-`broadcast_props` adds the values to the payload under `__inertia.props`. It takes values that are ready to serialize, not lazy or deferred props. Each key is a prop name, and the client reads a dotted key such as `order.status` as a nested prop. The client writes the values into the page without a request. Props that don't listen for the event ignore its values. A listening prop that the event carries no value for reloads as usual.
+The event's payload stays the same, and the client writes these values into the page without a request. `broadcast_props` is optional. It must return a JSON object of values that are ready to serialize, not lazy or deferred props. The client reads a dotted key such as `order.status` as a nested prop. Props that don't listen for the event ignore its values. A listening prop that the event carries no value for reloads as usual.
 
 > [!WARNING]
 > Every subscriber to a channel receives the same payload, and authorization runs only when a user subscribes. Broadcast only values that every subscriber may see. Leave values that depend on the user to a reload.

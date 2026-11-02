@@ -172,6 +172,19 @@ pub trait Broadcast: __Event {
         self.__payload()
     }
 
+    /// New values for [live](crate::inertia::on) Inertia props, by prop name, as a JSON
+    /// object. Pages write them without reloading the props. Defaults to none.
+    ///
+    /// Every subscriber receives these values, so return only what each of them may see.
+    ///
+    /// # Errors
+    ///
+    /// Returns serialization failures. A non-object value fails dispatch.
+    #[cfg(feature = "inertia")]
+    fn broadcast_props(&self) -> Result<Value> {
+        Ok(Value::Object(serde_json::Map::new()))
+    }
+
     /// Whether to broadcast this dispatch. Local listeners still run when this is false.
     fn broadcast_when(&self) -> bool {
         true
@@ -456,7 +469,14 @@ fn prepare<E: Broadcast>(event: &(dyn Any + Send + Sync)) -> Result<Option<Messa
     }
     let channels = channels.into_iter().map(Channel::into_wire_name).collect();
 
-    Message::new(event.broadcast_as().to_owned(), channels, event.broadcast_with()?).map(Some)
+    let payload = event.broadcast_with()?;
+    #[cfg(feature = "inertia")]
+    let payload = match event.broadcast_props()? {
+        Value::Object(props) if props.is_empty() => payload,
+        props => ::inertia::broadcast_props(payload, props)?,
+    };
+
+    Message::new(event.broadcast_as().to_owned(), channels, payload).map(Some)
 }
 
 fn registration<E: 'static>() -> Option<&'static __Registration> {

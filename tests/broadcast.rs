@@ -1246,3 +1246,66 @@ mod shadowed_prelude {
         pub id: u64,
     }
 }
+
+#[cfg(feature = "inertia")]
+#[derive(Event)]
+#[event(broadcast_now)]
+struct OrderStatusChanged {
+    pub order_id: u64,
+    pub status: &'static str,
+}
+
+#[cfg(feature = "inertia")]
+impl Broadcast for OrderStatusChanged {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![Channel::private(format!("orders.{}", self.order_id))?])
+    }
+
+    fn broadcast_props(&self) -> laravel::Result<Value> {
+        if self.status == "invalid" {
+            return Ok(json!("not an object"));
+        }
+
+        Ok(json!({ "order": { "id": self.order_id, "status": self.status }, "order.total": "9.99" }))
+    }
+}
+
+#[cfg(feature = "inertia")]
+#[tokio::test]
+async fn broadcast_props_are_sent_under_the_inertia_key_beside_the_payload() {
+    let app = configure().create();
+    app.scope(async || {
+        let broadcasts = broadcast::fake();
+        OrderStatusChanged {
+            order_id: 42,
+            status: "delivered",
+        }
+        .dispatch()
+        .await
+        .unwrap();
+
+        let records = broadcasts.broadcasted::<OrderStatusChanged>();
+        assert_eq!(
+            records[0].payload,
+            json!({
+                "order_id": 42,
+                "status": "delivered",
+                "__inertia": { "props": { "order": { "id": 42, "status": "delivered" }, "order.total": "9.99" } },
+            })
+        );
+
+        let error = OrderStatusChanged {
+            order_id: 42,
+            status: "invalid",
+        }
+        .dispatch()
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "broadcast props must serialize to a JSON object, not `\"not an object\"`"
+        );
+        assert_eq!(broadcasts.broadcasted::<OrderStatusChanged>().len(), 1);
+    })
+    .await;
+}
