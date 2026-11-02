@@ -1,6 +1,6 @@
 use laravel::auth::{Authenticatable, UserProvider};
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{self, sqlx::AssertSqlSafe};
+use laravel::db::{self, col, sqlx::AssertSqlSafe};
 use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
 use laravel::routing::Params;
@@ -92,6 +92,20 @@ struct EditTeam {
 
 #[derive(Deserialize, Validate)]
 #[validate(public)]
+struct JoinTeam {
+    #[validate(required, exists("teams", "id", filter = col("archived_at").is_null()))]
+    team_id: i64,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(public)]
+struct Invitation {
+    #[validate(required, email)]
+    email: String,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(public)]
 struct RenameTeam {
     #[validate(required, max_length = 10)]
     name: String,
@@ -111,6 +125,23 @@ async fn update_user(Params(user): Params<i64>, Valid(form): Valid<EditUser>) ->
 
 async fn update_team(Valid(form): Valid<EditTeam>) -> String {
     form.name
+}
+
+async fn join_team(Valid(form): Valid<JoinTeam>) -> String {
+    form.team_id.to_string()
+}
+
+async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
+    let form: Invitation = request
+        .validate_with(|rules| {
+            rules.field(
+                "email",
+                [Rule::unique::<String>("users", "email").filter(col("team_id").eq(team))],
+            )
+        })
+        .await?;
+
+    Ok(format!("{team}: {}", form.email))
 }
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
@@ -141,6 +172,8 @@ fn application(connection: ConnectionConfig) -> Application {
                 route.put("/users/{user}", update_user);
                 route.put("/teams/{team}", update_team);
                 route.put("/teams/{team}/name", rename_team);
+                route.post("/teams/join", join_team);
+                route.post("/teams/{team}/invitations", invite);
             });
         })
         .create()
@@ -153,11 +186,11 @@ async fn seed(app: &Application) -> laravel::Result<()> {
             "DROP TABLE IF EXISTS users",
             "DROP TABLE IF EXISTS teams",
             "DROP TABLE IF EXISTS tags",
-            "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL)",
-            "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255))",
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL, team_id BIGINT)",
+            "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255), archived_at VARCHAR(32))",
             "CREATE TABLE tags (id BIGINT PRIMARY KEY)",
-            "INSERT INTO users (id, email) VALUES (1, 'taylor@example.com'), (2, 'jess@example.com')",
-            "INSERT INTO teams (id, name, slug) VALUES (2, 'Omega', 'omega'), (3, 'Classic', 'classic')",
+            "INSERT INTO users (id, email, team_id) VALUES (1, 'taylor@example.com', 2), (2, 'jess@example.com', 3)",
+            "INSERT INTO teams (id, name, slug, archived_at) VALUES (2, 'Omega', 'omega', NULL), (3, 'Classic', 'classic', '2026-01-01')",
             "INSERT INTO tags (id) VALUES (1), (3)",
         ] {
             connection.query(AssertSqlSafe(sql)).statement().await?;
@@ -267,6 +300,28 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
     } else {
         renamed.assert_status(422).assert_invalid(&["name"]);
     }
+
+    app.post("/teams/join")
+        .json(json!({ "team_id": 2 }))
+        .await
+        .assert_ok()
+        .assert_see("2");
+    app.post("/teams/join")
+        .json(json!({ "team_id": 3 }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("team_id", "The selected team id is invalid.")]);
+
+    app.post("/teams/3/invitations")
+        .json(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_ok()
+        .assert_see("3: taylor@example.com");
+    app.post("/teams/2/invitations")
+        .json(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("email", "The email has already been taken.")]);
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))

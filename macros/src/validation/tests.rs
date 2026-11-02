@@ -158,6 +158,10 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
             handle: String,
             #[validate(each(exists("app.tags", "id")))]
             tag_ids: Vec<Option<i64>>,
+            #[validate(exists("teams", "id", filter = col("archived_at").is_null()))]
+            team_id: i64,
+            #[validate(unique("members", "email", filter = col("active"), ignore = user))]
+            member_email: String,
         }
     ))
     .unwrap()
@@ -168,6 +172,8 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
         "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
         "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
         "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
+        "Rule :: exists :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
+        "Rule :: unique :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
     ] {
         assert!(result.contains(expected), "{expected} in {result}");
     }
@@ -272,11 +278,15 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique)]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(exists("users", ignore = user))]),
-            "expected `exists(\"table\")` or `exists(\"table\", \"column\")`",
+            "expected `exists(\"table\")` or `exists(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`",
+        ),
+        (
+            quote!(#[validate(exists("users", filter = col("a"), filter = col("b")))]),
+            "expected `exists(\"table\")` or `exists(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(unique("users; DROP TABLE users"))]),
@@ -292,7 +302,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", 5))]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(foo)]),

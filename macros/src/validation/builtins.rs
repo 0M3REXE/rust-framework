@@ -179,9 +179,11 @@ impl Arguments {
             Self::Schemes => format!("expected `{name}` or `{name}(\"https\", ...)`"),
             Self::Bounds => format!("expected `{name}(1, 10)`"),
             Self::Places => format!("expected `{name}(2)` or `{name}(2, 4)`"),
-            Self::Lookup => format!("expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`"),
+            Self::Lookup => format!(
+                "expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`"
+            ),
             Self::UniqueLookup => format!(
-                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`"
+                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`"
             ),
         }
     }
@@ -300,13 +302,19 @@ impl Arguments {
                 check_identifier(&table)?;
                 let mut column = None;
                 let mut ignore = None;
+                let mut filter = None;
                 while content.parse::<Option<Token![,]>>()?.is_some() && !content.is_empty() {
-                    if column.is_none() && ignore.is_none() && content.peek(LitStr) {
+                    if column.is_none() && ignore.is_none() && filter.is_none() && content.peek(LitStr) {
                         let name: LitStr = content.parse()?;
                         check_identifier(&name)?;
                         column = Some(quote!(#name));
                     } else if matches!(self, Self::UniqueLookup) && ignore.is_none() && content.peek(kw::ignore) {
                         ignore = Some(parse_ignore(&content)?);
+                    } else if filter.is_none() && content.peek(kw::filter) {
+                        content.parse::<kw::filter>()?;
+                        content.parse::<Token![=]>()?;
+                        let condition: Expr = content.parse()?;
+                        filter = Some(quote!(.filter(#condition)));
                     } else {
                         return Err(usage(span));
                     }
@@ -325,13 +333,13 @@ impl Arguments {
                 // The constructors record their caller, so spanning them with the rule's name points
                 // database errors at the field's attribute rather than the derive.
                 let at = ident.span();
-                match self {
+                let lookup = match self {
                     Self::UniqueLookup => {
-                        let unique = quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column));
-                        quote!(#rule::from(#unique #ignore))
+                        quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column))
                     }
                     _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
-                }
+                };
+                quote!(#rule::from(#lookup #ignore #filter))
             }
             (Self::Bounds, Shape::Listed(content)) => {
                 let bounds: Vec<Expr> = content
@@ -399,6 +407,7 @@ fn counts(input: ParseStream<'_>) -> syn::Result<Vec<usize>> {
 }
 
 mod kw {
+    syn::custom_keyword!(filter);
     syn::custom_keyword!(ignore);
 }
 
