@@ -192,7 +192,7 @@ Inertia's prop types control when a prop's data loads and how the client combine
 | `inertia::defer(..)` | Left out of the first render. The page fetches it right after. |
 | `inertia::always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
 | `inertia::merge(value)` | Appended to its existing value on the page, as in "load more" lists. |
-| `inertia::once(..)` | Resolved once and remembered by the page. |
+| `inertia::once(..)` | Resolved once and remembered by the page. `.until(7.days())` makes the page forget it after that time. |
 | `inertia::scroll(paginator)` | A page of results for Inertia's `<InfiniteScroll>`. |
 
 ```rust
@@ -269,14 +269,14 @@ metrics => inertia::defer(load_metrics).live(inertia::on_channel::<OrderUpdated>
 <a name="throttle-refreshes"></a>
 ### Throttle refreshes
 
-By default, the client refreshes each live prop at most once per second. To change the interval for one prop, pass a `std::time::Duration` to `throttle`:
+By default, the client refreshes each live prop at most once per second. To change the interval for one prop, pass a length of time to `throttle`:
 
 ```rust
-use std::time::Duration;
+use laravel::time::ToSpan;
 
 metrics => inertia::defer(load_metrics)
     .live(inertia::on_channel::<OrderUpdated>(Channel::private("orders")?))
-    .throttle(Duration::from_secs(5)),
+    .throttle(5.seconds()),
 ```
 
 The client collects the events it receives during the interval into one refresh.
