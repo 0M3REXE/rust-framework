@@ -338,7 +338,12 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
                     Ok::<_, Infallible>(response.into_http())
                 },
-                |error| render_prop_failure(&**middleware, Error::from_boxed(error.into_inner()), handled.get()),
+                |error| {
+                    let type_name = error.type_name();
+                    let error = Error::from_boxed(error.into_inner(), type_name);
+
+                    render_prop_failure(&**middleware, error, handled.get())
+                },
             )
             .await;
         if let Some(context) = Context::current() {
