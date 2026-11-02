@@ -340,7 +340,7 @@ The first visit to your application renders the root view, the HTML document you
 | In the root view | What it renders |
 | --- | --- |
 | `{{ inertia }}` | The page itself. |
-| `{{ inertia_head }}` | The `<head>` tags of a server-side rendered page, or a `<title>` with your application's name. |
+| `{{ inertia_head }}` | The page's [head metadata](head.md#in-inertia-pages), with `data-inertia` keys, and the elements a server-side render adds. |
 | `{{ page }}` | The page object, with its `component`, `props`, `url`, and `version`. |
 | `{{ vite(...) }}` | The asset tags for your Vite entry points. |
 | `{{ vite_react_refresh() }}` | React Fast Refresh, while Vite's development server runs. |
@@ -377,6 +377,8 @@ fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
     )))
 }
 ```
+
+The client updates the head on each visit from the page's `head` prop. Turn this on with `serverHead: true` in `createInertiaApp`, and leave out the `title` callback, because the server already adds your title's suffix. See [Head metadata](head.md#in-inertia-pages).
 
 Assets come from Vite's development server while it runs, and from your build's manifest otherwise. In [debug mode](configuration.md#debug-mode), Laravel Omega checks the root view, the manifest, and Vite's `public/hot` file on every request. Outside debug mode, it reads them once, so restart your application after rebuilding your assets.
 

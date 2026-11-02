@@ -35,6 +35,7 @@
     - [Validation](#differs-validation)
     - [Views and templates](#differs-views)
     - [Vite and Inertia](#differs-vite-inertia)
+    - [Head metadata](#differs-head)
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
     - [Queues](#differs-queues)
@@ -896,8 +897,25 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | `@vite` URLs are absolute, honor `ASSET_URL`, and support nonces, integrity, and prefetching | They're relative to your site's root, without those features |
 | `@vite` preloads the entry and its CSS | It preloads imports only |
 | A missing manifest or entry is an exception | It's logged. A missing manifest leaves a comment in the page, and a missing entry is left out |
-| `@inertiaHead` prints nothing without SSR | `inertia_head` prints the application's name as the `<title>` |
+| `@inertiaHead` prints nothing without SSR | `inertia_head` prints the page's [head metadata](head.md#in-inertia-pages), with or without SSR |
 | `HandleInertiaRequests` has `shareOnce`, `withoutSsr`, and hooks such as `onVersionChange` | Not yet. `errors` is shared without calling a parent `share` |
+
+<a name="differs-head"></a>
+### Head metadata
+
+Laravel Classic has no head builder of its own. If you used an SEO package, note these differences:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| Canonical URLs are often forced to `https` | `canonical()` uses the request's root, which follows your trusted proxies. Fix a wrong scheme in your proxy settings |
+| Error pages call a method to set their status's metadata | The error handler records the status of every error it renders. Configure `errors` and `error(status, ..)` in `with_head` |
+| `when` and `unless` callbacks | Use an `if` with a second `head::merge` |
+| `favicon` and `pwa` shortcuts | Use `icon`, and the separate `manifest`, `theme_color`, `apple_touch_icon`, and `web_app_capable` calls |
+| `preload_asset`, `prefetch_asset`, and paginator links | Use `preload` with a `Preload` destination, `prefetch`, and `prev_page` and `next_page` with URLs |
+| Tag builder extensions, a tag registry, and `toArray()` | Use `meta`, `meta_tag`, `link`, and the `Schema` trait. The resolved head isn't public |
+| Inertia globals for static tags | Put `charset` and `viewport` in the root view |
+| SSR head tags are deduplicated by their markup | `inertia_head` drops SSR tags by their `data-inertia` key, and drops every SSR `<title>` when the head has one |
+| The Inertia client's `title` callback adds the site name | The server adds the suffix. Remove the callback and set `serverHead: true`, or titles get the suffix twice |
 
 <a name="differs-console"></a>
 ### The console

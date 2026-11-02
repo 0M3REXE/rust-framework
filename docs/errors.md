@@ -305,6 +305,8 @@ impl inertia::Middleware for HandleInertiaRequests {
 
 The component receives the error's `status` and `message` as props, along with your shared props. The application skeleton includes an `Error` page that you can customize.
 
+Error pages get the status reason as their title, such as `Not Found`, and the metadata you give them with `errors` and `error(status, ..)` in `with_head`. See [Head metadata](head.md#error-pages).
+
 <a name="panics"></a>
 ### Panics
 

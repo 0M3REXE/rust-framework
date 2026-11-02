@@ -12,6 +12,7 @@
 - [Testing JSON APIs](#testing-json-apis)
 - [Testing Inertia pages](#testing-inertia-pages)
 - [Testing views](#testing-views)
+- [Testing head metadata](#testing-head-metadata)
 - [Available assertions](#available-assertions)
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
@@ -314,6 +315,23 @@ app.get("/users")
     .assert_view_missing("errors");
 ```
 
+<a name="testing-head-metadata"></a>
+## Testing head metadata
+
+`assert_head` reads a response's [head metadata](head.md): the `<head>` of an HTML page, or the `head` prop of an Inertia visit:
+
+```rust
+app.get("/posts/1")
+    .await
+    .assert_head()
+    .title("Hello World · Laravel")
+    .meta("og:title", "Hello World · Laravel")
+    .link("canonical", "http://localhost/posts/1")
+    .missing("robots");
+```
+
+[Testing the head](head.md#testing-the-head) lists its assertions.
+
 <a name="available-assertions"></a>
 ## Available assertions
 
@@ -360,6 +378,7 @@ let html = response.text();
 | `assert_json_path(path, value)` | The value at a path of the JSON body. |
 | `assert_json_count(count)`, `assert_json_count_at(path, count)` | How many items the JSON body's top-level list or object has, or the list or object at a path. |
 | `assert_inertia()` | That the response is an Inertia page, for assertions on it. |
+| `assert_head()` | The response's head metadata, for assertions on it. |
 | `assert_view_is(name)` | That the response rendered the view. |
 | `assert_view_has(key, value)` | That the view was given the value at a dot-notation key, such as `user.name`, compared as it serializes. |
 | `assert_view_missing(key)` | That the view wasn't given a value at the key. |

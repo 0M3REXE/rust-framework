@@ -63,6 +63,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Inertia](inertia.md)
 - [Views](views.md)
 - [Templates](templates.md)
+- [Head metadata](head.md)
 
 ## Digging deeper
 

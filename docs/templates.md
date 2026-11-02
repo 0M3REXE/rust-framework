@@ -25,6 +25,7 @@
 - [Laravel Omega's helpers](#laravels-helpers)
     - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
+    - [Head metadata](#head-metadata)
     - [Forms and CSRF](#forms-and-csrf)
     - [Session data](#session-data)
     - [Passing data to scripts](#passing-data-to-scripts)
@@ -391,7 +392,7 @@ MiniJinja provides these functions:
 | `namespace(..)` | An object that keeps values set inside loops. See [Setting variables](#setting-variables). |
 | `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
 
-Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`. `mail_text` is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
+Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`. `mail_text` is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
 
 <a name="layouts"></a>
 ## Layouts
@@ -625,6 +626,20 @@ A package's handlers go by their own paths, such as `route("inspire::show")`. If
 > The compiler can't check these names the way it checks `laravel::url::route`, so renaming a handler or its module breaks templates that name it. Tests that render your views catch the broken name.
 
 View data with the same name as a helper, such as a `url` you display, takes the helper's place in that view. Calling `url(..)` in that view then fails with an error that says so.
+
+<a name="head-metadata"></a>
+### Head metadata
+
+The `head` function renders the page's title, description, canonical link, and the rest of its [head metadata](head.md):
+
+```html
+<head>
+    <meta charset="utf-8">
+    {{ head() }}
+</head>
+```
+
+Handlers set the page's metadata with `head::merge` before they return the view. An Inertia root view renders the head with `{{ inertia_head }}` instead.
 
 <a name="forms-and-csrf"></a>
 ### Forms and CSRF
