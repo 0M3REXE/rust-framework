@@ -176,18 +176,28 @@ impl Error {
     #[must_use]
     pub fn is<E>(&self) -> bool
     where
-        E: fmt::Display + fmt::Debug + Send + Sync + 'static,
+        E: StdError + Send + Sync + 'static,
     {
-        self.inner.is::<E>()
+        self.inner.is::<E>() || self.boxed().is_some_and(|error| error.is::<E>())
     }
 
     /// The error as the given type, if it is one, as with [`is`](Self::is).
     #[must_use]
     pub fn downcast_ref<E>(&self) -> Option<&E>
     where
-        E: fmt::Display + fmt::Debug + Send + Sync + 'static,
+        E: StdError + Send + Sync + 'static,
     {
-        self.inner.downcast_ref()
+        self.inner.downcast_ref().or_else(|| self.boxed()?.downcast_ref())
+    }
+
+    /// The error inside a boxed error, which anyhow's own downcasts can't reach...
+    fn boxed(&self) -> Option<&(dyn StdError + Send + Sync + 'static)> {
+        #[cfg(feature = "inertia")]
+        if let Some(Erased(error)) = self.inner.downcast_ref::<Erased>() {
+            return Some(&**error);
+        }
+
+        None
     }
 
     /// The error and the errors that caused it, outermost first, starting
@@ -291,11 +301,41 @@ impl From<Error> for Box<dyn StdError + Send + Sync> {
 
 #[cfg(feature = "inertia")]
 impl Error {
-    pub(crate) fn from_boxed(error: Box<dyn StdError + Send + Sync>) -> Self {
+    /// An error that was boxed, such as by a prop callback, named by the
+    /// type it had before it was boxed.
+    pub(crate) fn from_boxed(error: Box<dyn StdError + Send + Sync>, type_name: &'static str) -> Self {
         match error.downcast::<Boxed>() {
             Ok(boxed) => boxed.0,
-            Err(error) => Self::from_error(anyhow::Error::from_boxed(error)).without_location(),
+            Err(error) => Self {
+                type_name,
+                ..Self::from_error(Erased(error)).without_location()
+            },
         }
+    }
+}
+
+/// A boxed error, kept whole so [`Error::is`] can look inside it.
+#[cfg(feature = "inertia")]
+struct Erased(Box<dyn StdError + Send + Sync>);
+
+#[cfg(feature = "inertia")]
+impl fmt::Display for Erased {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+#[cfg(feature = "inertia")]
+impl fmt::Debug for Erased {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+#[cfg(feature = "inertia")]
+impl StdError for Erased {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.0.source()
     }
 }
 

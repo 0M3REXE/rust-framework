@@ -78,6 +78,11 @@ fn app() -> Application {
                     #[expect(unreachable_code, reason = "the handler's response type")]
                     "unreachable"
                 });
+                route.get("/stats/declined/directly", |inertia: Inertia| async move {
+                    let stats = inertia::try_lazy(async || Err::<u32, _>(CardDeclined { code: "expired_card" }));
+
+                    inertia.render("Stats", props! { "stats" => stats })
+                });
                 route.get("/stats/declined", |inertia: Inertia| async move {
                     inertia.render("Stats", props! { "stats" => inertia::try_lazy(charge) })
                 });
@@ -283,6 +288,17 @@ async fn a_failing_prop_renders_as_any_error_does() {
         .assert_inertia()
         .component("Error")
         .equals("status", 500);
+
+    let declined = app()
+        .get("/stats/declined/directly")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await;
+    declined.assert_server_error().assert_reported::<CardDeclined>();
+    assert_eq!(
+        declined.error().map(laravel::Error::type_name),
+        Some(std::any::type_name::<CardDeclined>())
+    );
 }
 
 #[tokio::test]

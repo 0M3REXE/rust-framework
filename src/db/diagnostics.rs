@@ -64,6 +64,9 @@ impl std::fmt::Display for QueryInfo {
     }
 }
 
+/// Query errors carry it as context, which [`Error::downcast_ref`](crate::Error::downcast_ref) finds.
+impl std::error::Error for QueryInfo {}
+
 type Listener = Arc<dyn Fn(&QueryInfo) + Send + Sync>;
 type Before = Arc<dyn Fn(&QueryInfo) -> Result<()> + Send + Sync>;
 type BeforeTransaction = Arc<dyn Fn(&str, usize) -> Result<()> + Send + Sync>;
