@@ -260,9 +260,10 @@ Call `head()` in your layout's `<head>`:
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     {{ head() }}
-    {{ vite("resources/css/app.css") }}
 </head>
 ```
+
+Load your assets after it with [`vite(..)`](templates.md#assets-with-vite). The skeleton builds one Vite entry, `resources/js/app.tsx`, which imports `resources/css/app.css` and starts the Inertia app. To load the stylesheet on its own in a server-rendered layout, add `resources/css/app.css` to the `input` list in `vite.config.ts`, then call `{{ vite("resources/css/app.css") }}`.
 
 The head renders with the view, so call `head::merge` before your handler returns. Outside a request, such as in an email, `head()` renders the defaults without a canonical link. Another template engine can call `laravel::head::render()`.
 
