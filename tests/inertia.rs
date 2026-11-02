@@ -454,6 +454,9 @@ impl inertia::Middleware for FallibleSharing {
             "lazyCount" => inertia::lazy(move || async move {
                 session.get::<Vec<String>>("cart").unwrap_or_default().len()
             }),
+            if request.path() == "/share/lazy" {
+                "missing" => inertia::try_lazy(async || Err::<u32, _>(laravel::abort(404))),
+            }
         })
     }
 
@@ -519,6 +522,22 @@ async fn failing_to_share_fails_the_request_with_the_plain_error_page() {
         .assert_server_error()
         .assert_header_missing("x-inertia")
         .assert_reported::<CardDeclined>();
+}
+
+#[tokio::test]
+async fn a_shared_prop_that_fails_is_left_out_of_the_error_page() {
+    sharing_app()
+        .get("/share/lazy")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_not_found()
+        .assert_nothing_reported()
+        .assert_inertia()
+        .component("Error")
+        .equals("status", 404)
+        .equals("eagerCount", 0)
+        .missing("missing");
 }
 
 #[tokio::test]

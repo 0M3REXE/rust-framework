@@ -898,6 +898,7 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | A missing manifest or entry is an exception | It's logged. A missing manifest leaves a comment in the page, and a missing entry is left out |
 | `@inertiaHead` prints nothing without SSR | `inertia_head` prints the application's name as the `<title>` |
 | `HandleInertiaRequests` has `shareOnce`, `withoutSsr`, and hooks such as `onVersionChange` | Not yet. `errors` is shared without calling a parent `share` |
+| Error pages from `Inertia::handleExceptionsUsing` get shared props only with `withSharedData()`, and a shared prop that fails there fails the error response too | The `error_page` component always gets the shared props. A shared prop that fails there is left out, and the page still renders |
 
 <a name="differs-console"></a>
 ### The console
