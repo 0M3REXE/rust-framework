@@ -39,34 +39,24 @@ Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie 
 <a name="the-database-session-table"></a>
 ### The database session table
 
-The `database` driver needs a table, which Laravel Omega doesn't create for you. Create it with the schema for your database:
+The `database` driver needs a table, which Laravel Omega doesn't create for you. Create it in a [migration](migrations.md):
 
-```sql
--- SQLite and PostgreSQL
-CREATE TABLE sessions (
-    id VARCHAR(255) NOT NULL PRIMARY KEY,
-    user_id BIGINT NULL,
-    ip_address VARCHAR(45) NULL,
-    user_agent TEXT NULL,
-    payload TEXT NOT NULL,
-    last_activity BIGINT NOT NULL
-);
-CREATE INDEX sessions_user_id_index ON sessions (user_id);
-CREATE INDEX sessions_last_activity_index ON sessions (last_activity);
-```
+```rust
+// database/migrations/2026_01_01_000000_create_sessions_table.rs
+use laravel::db::AnyTransaction;
 
-```sql
--- MySQL and MariaDB
-CREATE TABLE sessions (
-    id VARCHAR(255) NOT NULL PRIMARY KEY,
-    user_id BIGINT NULL,
-    ip_address VARCHAR(45) NULL,
-    user_agent TEXT NULL,
-    payload MEDIUMTEXT NOT NULL,
-    last_activity BIGINT NOT NULL,
-    INDEX sessions_user_id_index (user_id),
-    INDEX sessions_last_activity_index (last_activity)
-);
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("sessions", |table| {
+            table.string("id").primary();
+            table.big_integer("user_id").nullable().index();
+            table.string("ip_address").length(45).nullable();
+            table.text("user_agent").nullable();
+            table.medium_text("payload");
+            table.big_integer("last_activity").index();
+        })
+        .await
+}
 ```
 
 Every request with a session writes its row, so each row describes the session as of its latest request:
@@ -74,7 +64,7 @@ Every request with a session writes its row, so each row describes the session a
 | Column | Holds |
 | --- | --- |
 | `id` | The session ID. |
-| `user_id` | The ID of the user logged in through the [session guard](authentication.md#registering-a-guard), or `NULL` for a guest. If your users have UUIDs, make it a `UUID` or `CHAR(36)` column instead. |
+| `user_id` | The ID of the user logged in through the [session guard](authentication.md#registering-a-guard), or `NULL` for a guest. If your users have UUIDs, create it with `table.uuid("user_id")` instead. |
 | `ip_address` | The client's IP address, as `request.ip()` reports it, through a [trusted proxy](middleware.md#trusting-proxies) when there is one. |
 | `user_agent` | The client's `User-Agent` header, up to its first 500 characters. |
 | `payload` | The session's data as JSON, encrypted when `SESSION_ENCRYPT=true`. |

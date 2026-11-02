@@ -5,7 +5,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::store::{Store, add_to_integer};
 use crate::config::cache::DatabaseStore as DatabaseStoreConfig;
-use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver};
+use crate::db::{AnyConnection, Builder, DatabaseManager, Driver, Values, col, values};
 use crate::error::Result;
 
 pub(super) struct DatabaseStore {
@@ -69,12 +69,12 @@ impl DatabaseStore {
         })
     }
 
-    fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(
-            connection,
-            template,
-            &[("table", &self.table), ("locks", &self.lock_table)],
-        )
+    fn values(&self) -> Result<Builder> {
+        Ok(self.connection()?.table(self.table.as_str()))
+    }
+
+    fn locks(&self) -> Result<Builder> {
+        Ok(self.lock_connection()?.table(self.lock_table.as_str()))
     }
 
     fn prune_when_due(&self) {
@@ -117,23 +117,17 @@ impl DatabaseStore {
     }
 
     /// Delete expired rows in batches, until a batch comes back short, so no statement holds
-    /// the table for long...
+    /// the table for long. Each batch deletes the keys it found only if they're still expired...
     async fn prune_expired(&self) -> Result<()> {
-        let values = self.connection()?;
-        let locks = self.lock_connection()?;
-
-        for (connection, table) in [(&values, "{table}"), (&locks, "{locks}")] {
-            let delete = match connection.driver() {
-                Driver::MySql | Driver::MariaDb => {
-                    format!("DELETE FROM {table} WHERE {{expiration}} <= ? LIMIT {PRUNE_BATCH}")
+        for table in [self.values()?, self.locks()?] {
+            loop {
+                let expired = table.clone().filter(col("expiration").le(now()));
+                let keys: Vec<String> = expired.clone().limit(PRUNE_BATCH).pluck("key").await?;
+                expired.filter(col("key").is_in(&keys)).delete().await?;
+                if keys.len() < PRUNE_BATCH as usize {
+                    break;
                 }
-                _ => format!(
-                    "DELETE FROM {table} WHERE {{key}} IN \
-                     (SELECT {{key}} FROM {table} WHERE {{expiration}} <= ? LIMIT {PRUNE_BATCH})"
-                ),
-            };
-
-            while self.query(connection, &delete).bind(now()).delete().await? == PRUNE_BATCH {}
+            }
         }
 
         Ok(())
@@ -142,28 +136,25 @@ impl DatabaseStore {
 
 impl Store for DatabaseStore {
     async fn get(&self, key: &str) -> Result<Option<String>> {
-        let connection = self.connection()?;
-        let row = self
-            .query(&connection, "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?")
-            .bind(key)
+        let values = self.values()?.filter(col("key").eq(key));
+        let row = values
+            .clone()
+            .select(["value", "expiration"])
+            .into_query()
             .retry_on_lost_connection()
-            .select_one()
+            .select_one_as::<(String, i64)>()
             .await?;
-        let Some(row) = row else {
+        let Some((value, expiration)) = row else {
             return Ok(None);
         };
 
         let now = now();
-        if row.try_get::<i64>(1_usize)? <= now {
-            self.query(&connection, "DELETE FROM {table} WHERE {key} = ? AND {expiration} <= ?")
-                .bind(key)
-                .bind(now)
-                .delete()
-                .await?;
+        if expiration <= now {
+            values.filter(col("expiration").le(now)).delete().await?;
             return Ok(None);
         }
 
-        Ok(Some(row.try_get(0_usize)?))
+        Ok(Some(value))
     }
 
     async fn put(&self, key: &str, value: String, ttl: Duration) -> Result<()> {
@@ -172,69 +163,47 @@ impl Store for DatabaseStore {
 
     async fn add(&self, key: &str, value: String, ttl: Duration) -> Result<bool> {
         self.prune_when_due();
-        let connection = self.connection()?;
+        let values = self.values()?;
 
-        self.query(&connection, "DELETE FROM {table} WHERE {key} = ? AND {expiration} <= ?")
-            .bind(key)
-            .bind(now())
+        values
+            .clone()
+            .filter(col("key").eq(key) & col("expiration").le(now()))
             .delete()
             .await?;
-
-        let insert = match connection.driver() {
-            Driver::MySql | Driver::MariaDb => {
-                "INSERT IGNORE INTO {table} ({key}, {value}, {expiration}) VALUES (?, ?, ?)"
-            }
-            _ => "INSERT INTO {table} ({key}, {value}, {expiration}) VALUES (?, ?, ?) ON CONFLICT ({key}) DO NOTHING",
-        };
-        let inserted = self
-            .query(&connection, insert)
-            .bind(key)
-            .bind(value)
-            .bind(expiration(ttl))
-            .insert()
+        let inserted = values
+            .insert_or_ignore(values! { key: key, value: value, expiration: expiration(ttl) })
             .await?;
 
-        Ok(inserted.rows_affected() > 0)
+        Ok(inserted > 0)
     }
 
     async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
-        let connection = self.connection()?;
-        // A locking read sees the latest committed value inside a transaction, where a snapshot read
-        // would keep returning the value the update below no longer matches...
-        let select = match connection.driver() {
-            Driver::Sqlite => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?",
-            _ => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ? FOR UPDATE",
-        };
-
+        let values = self.values()?.filter(col("key").eq(key));
         loop {
-            let row = self
-                .query(&connection, select)
-                .bind(key)
-                .use_write_connection()
-                .select_one()
+            // A locking read sees the latest committed value inside a transaction, where a snapshot read
+            // would keep returning the value the update below no longer matches...
+            let row = values
+                .clone()
+                .select(["value", "expiration"])
+                .lock_for_update()
+                .first::<(String, i64)>()
                 .await?;
-            let Some(row) = row else {
+            let Some((current, expires)) = row else {
                 return Ok(None);
             };
-            if row.try_get::<i64>(1_usize)? <= now() {
+            if expires <= now() {
                 return Ok(None);
             }
 
-            let current: String = row.try_get(0_usize)?;
             let value = add_to_integer(key, &current, by)?;
             if by == 0 {
                 return Ok(Some(value));
             }
 
-            let updated = self
-                .query(
-                    &connection,
-                    "UPDATE {table} SET {value} = ? WHERE {key} = ? AND {value} = ?",
-                )
-                .bind(value.to_string())
-                .bind(key)
-                .bind(current)
-                .update()
+            let updated = values
+                .clone()
+                .filter(col("value").eq(current))
+                .update(values! { value: value.to_string() })
                 .await?;
             if updated > 0 {
                 return Ok(Some(value));
@@ -243,28 +212,19 @@ impl Store for DatabaseStore {
     }
 
     async fn forget(&self, key: &str) -> Result<bool> {
-        let connection = self.connection()?;
-        let removed = self
-            .query(&connection, "DELETE FROM {table} WHERE {key} = ? AND {expiration} > ?")
-            .bind(key)
-            .bind(now())
-            .delete()
-            .await?;
+        let values = self.values()?.filter(col("key").eq(key));
+        let removed = values.clone().filter(col("expiration").gt(now())).delete().await?;
         if removed > 0 {
             return Ok(true);
         }
 
-        self.query(&connection, "DELETE FROM {table} WHERE {key} = ?")
-            .bind(key)
-            .delete()
-            .await?;
+        values.delete().await?;
 
         Ok(false)
     }
 
     async fn flush(&self) -> Result<()> {
-        let connection = self.connection()?;
-        self.query(&connection, "DELETE FROM {table}").delete().await?;
+        self.values()?.delete().await?;
 
         Ok(())
     }
@@ -274,34 +234,20 @@ impl Store for DatabaseStore {
             return self.add(key, new, ttl).await;
         };
 
-        let connection = self.connection()?;
         let swapped = self
-            .query(
-                &connection,
-                "UPDATE {table} SET {value} = ?, {expiration} = ? WHERE {key} = ? AND {value} = ? AND {expiration} > ?",
-            )
-            .bind(new)
-            .bind(expiration(ttl))
-            .bind(key)
-            .bind(current)
-            .bind(now())
-            .update()
+            .values()?
+            .filter(col("key").eq(key) & col("value").eq(current) & col("expiration").gt(now()))
+            .update(values! { value: new, expiration: expiration(ttl) })
             .await?;
 
         Ok(swapped > 0)
     }
 
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
-        let connection = self.connection()?;
         let touched = self
-            .query(
-                &connection,
-                "UPDATE {table} SET {expiration} = ? WHERE {key} = ? AND {expiration} > ?",
-            )
-            .bind(expiration(ttl))
-            .bind(key)
-            .bind(now())
-            .update()
+            .values()?
+            .filter(col("key").eq(key) & col("expiration").gt(now()))
+            .update(values! { expiration: expiration(ttl) })
             .await?;
 
         Ok(touched > 0)
@@ -312,23 +258,20 @@ impl Store for DatabaseStore {
             return Ok(Vec::new());
         }
 
-        let connection = self.connection()?;
-        let placeholders = vec!["?"; keys.len()].join(", ");
-        let mut query = self.query(
-            &connection,
-            &format!("SELECT {{key}}, {{value}}, {{expiration}} FROM {{table}} WHERE {{key}} IN ({placeholders})"),
-        );
-        for key in keys {
-            query = query.bind(key);
-        }
-
+        let rows = self
+            .values()?
+            .select(["key", "value", "expiration"])
+            .filter(col("key").is_in(keys))
+            .into_query()
+            .retry_on_lost_connection()
+            .select_as::<(String, String, i64)>()
+            .await?;
         let now = now();
-        let mut found = HashMap::new();
-        for row in query.retry_on_lost_connection().select().await? {
-            if row.try_get::<i64>(2_usize)? > now {
-                found.insert(row.try_get::<String>(0_usize)?, row.try_get::<String>(1_usize)?);
-            }
-        }
+        let found: HashMap<String, String> = rows
+            .into_iter()
+            .filter(|(_, _, expiration)| *expiration > now)
+            .map(|(key, value, _)| (key, value))
+            .collect();
 
         Ok(keys.iter().map(|key| found.get(key).cloned()).collect())
     }
@@ -346,28 +289,13 @@ impl Store for DatabaseStore {
                 unique.push((key, value));
             }
         }
-        if unique.is_empty() {
-            return Ok(());
-        }
 
-        let connection = self.connection()?;
-        let rows = vec!["(?, ?, ?)"; unique.len()].join(", ");
-        let upsert = match connection.driver() {
-            Driver::MySql | Driver::MariaDb => {
-                "ON DUPLICATE KEY UPDATE {value} = VALUES({value}), {expiration} = VALUES({expiration})"
-            }
-            _ => "ON CONFLICT ({key}) DO UPDATE SET {value} = excluded.{value}, {expiration} = excluded.{expiration}",
-        };
-        let mut query = self.query(
-            &connection,
-            &format!("INSERT INTO {{table}} ({{key}}, {{value}}, {{expiration}}) VALUES {rows} {upsert}"),
-        );
         let expiration = expiration(ttl);
-        for (key, value) in unique {
-            query = query.bind(key).bind(value).bind(expiration);
-        }
-
-        query.insert().await?;
+        let rows: Vec<Values> = unique
+            .into_iter()
+            .map(|(key, value)| values! { key: key, value: value, expiration: expiration })
+            .collect();
+        self.values()?.upsert(rows, ["key"], ["value", "expiration"]).await?;
 
         Ok(())
     }
@@ -378,32 +306,15 @@ impl Store for DatabaseStore {
 
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         self.prune_when_due();
-        let connection = self.lock_connection()?;
-        let insert = match connection.driver() {
-            Driver::MySql | Driver::MariaDb => {
-                "INSERT IGNORE INTO {locks} ({key}, {owner}, {expiration}) VALUES (?, ?, ?)"
-            }
-            _ => "INSERT INTO {locks} ({key}, {owner}, {expiration}) VALUES (?, ?, ?) ON CONFLICT ({key}) DO NOTHING",
-        };
-        let inserted = self
-            .query(&connection, insert)
-            .bind(name)
-            .bind(owner)
-            .bind(expiration(ttl))
-            .insert()
+        let locks = self.locks()?;
+        let inserted = locks
+            .insert_or_ignore(values! { key: name, owner: owner, expiration: expiration(ttl) })
             .await?;
 
-        let acquired = inserted.rows_affected() > 0
-            || self
-                .query(
-                    &connection,
-                    "UPDATE {locks} SET {owner} = ?, {expiration} = ? WHERE {key} = ? AND {expiration} <= ?",
-                )
-                .bind(owner)
-                .bind(expiration(ttl))
-                .bind(name)
-                .bind(now())
-                .update()
+        let acquired = inserted > 0
+            || locks
+                .filter(col("key").eq(name) & col("expiration").le(now()))
+                .update(values! { owner: owner, expiration: expiration(ttl) })
                 .await?
                 > 0;
 
@@ -411,15 +322,9 @@ impl Store for DatabaseStore {
     }
 
     async fn release_lock(&self, name: &str, owner: &str) -> Result<bool> {
-        let connection = self.lock_connection()?;
         let released = self
-            .query(
-                &connection,
-                "DELETE FROM {locks} WHERE {key} = ? AND {owner} = ? AND {expiration} > ?",
-            )
-            .bind(name)
-            .bind(owner)
-            .bind(now())
+            .locks()?
+            .filter(col("key").eq(name) & col("owner").eq(owner) & col("expiration").gt(now()))
             .delete()
             .await?;
 
@@ -427,46 +332,27 @@ impl Store for DatabaseStore {
     }
 
     async fn force_release_lock(&self, name: &str) -> Result<()> {
-        let connection = self.lock_connection()?;
-        self.query(&connection, "DELETE FROM {locks} WHERE {key} = ?")
-            .bind(name)
-            .delete()
-            .await?;
+        self.locks()?.filter(col("key").eq(name)).delete().await?;
 
         Ok(())
     }
 
     async fn refresh_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
-        let connection = self.lock_connection()?;
         let refreshed = self
-            .query(
-                &connection,
-                "UPDATE {locks} SET {expiration} = ? WHERE {key} = ? AND {owner} = ? AND {expiration} > ?",
-            )
-            .bind(expiration(ttl))
-            .bind(name)
-            .bind(owner)
-            .bind(now())
-            .update()
+            .locks()?
+            .filter(col("key").eq(name) & col("owner").eq(owner) & col("expiration").gt(now()))
+            .update(values! { expiration: expiration(ttl) })
             .await?;
 
         Ok(refreshed > 0)
     }
 
     async fn lock_owner(&self, name: &str) -> Result<Option<String>> {
-        let connection = self.lock_connection()?;
-        let row = self
-            .query(
-                &connection,
-                "SELECT {owner} FROM {locks} WHERE {key} = ? AND {expiration} > ?",
-            )
-            .bind(name)
-            .bind(now())
+        self.locks()?
+            .filter(col("key").eq(name) & col("expiration").gt(now()))
             .use_write_connection()
-            .select_one()
-            .await?;
-
-        row.map(|row| row.try_get(0_usize)).transpose()
+            .value("owner")
+            .await
     }
 }
 

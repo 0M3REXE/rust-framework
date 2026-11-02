@@ -185,18 +185,16 @@ impl DatabaseAssertion {
     }
 
     async fn count(&self, connection: &AnyConnection) -> u64 {
-        let sql = format!("SELECT COUNT(*) FROM {}", quote(connection.driver(), &self.table));
-        let count = connection
-            .query(AssertSqlSafe(sql))
+        connection
+            .table(self.table.as_str())
             .use_write_connection()
-            .scalar::<i64>()
+            .count()
             .await
-            .unwrap_or_else(|error| self.unreadable(&error));
-
-        count.and_then(|count| u64::try_from(count).ok()).unwrap_or_default()
+            .unwrap_or_else(|error| self.unreadable(&error))
     }
 
     async fn rows(&self, connection: &AnyConnection, columns: &Map<String, Value>) -> Vec<Row> {
+        // The builder can't cast a column to text, so this select stays SQL...
         let driver = connection.driver();
         let text = match driver {
             Driver::MySql | Driver::MariaDb => "CHAR",
