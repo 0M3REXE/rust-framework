@@ -110,3 +110,26 @@ async fn sessions_are_kept_in_its_storage_directory() {
     let sessions = std::fs::read_dir(root.join("storage/framework/sessions")).unwrap();
     assert_eq!(sessions.count(), 1);
 }
+
+#[tokio::test]
+async fn inertia_components_need_a_page_file_in_the_pages_directory() {
+    let root = root("pages");
+    root.write("resources/js/pages/About.tsx", "");
+    let app = app(&root);
+
+    let page = app.get("/page").await.assert_inertia();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        page.component("Home");
+    }))
+    .expect_err("Home has no page file");
+    assert_eq!(
+        panic.downcast_ref::<String>().unwrap(),
+        &format!(
+            "the Inertia page component `Home` has no page file in {}, such as `Home.tsx` or `Home.vue`",
+            root.join("resources/js/pages").display()
+        )
+    );
+
+    root.write("resources/js/pages/Home.tsx", "");
+    app.get("/page").await.assert_inertia().component("Home");
+}
