@@ -119,6 +119,10 @@ pub trait Middleware: Send + Sync + 'static {
     /// that depend on the handler's work, or that are expensive, [`lazy`].
     /// Lazy values are computed when a page renders.
     ///
+    /// When a prop fails to resolve and [`error_page`](Self::error_page) is
+    /// set, this method runs again, so the error page has the shared props too.
+    /// A shared prop that fails on the error page is left out of it.
+    ///
     /// ```
     /// use laravel::http::Request;
     /// use laravel::inertia::{self, Props, props};
@@ -161,7 +165,9 @@ pub trait Middleware: Send + Sync + 'static {
     }
 
     /// The page component that renders errors, such as `Error`, with
-    /// `status` and `message` props and the shared props. `None`, the
+    /// `status` and `message` props and the shared props. A shared prop that
+    /// fails to resolve is left out of the error page, so read shared props
+    /// there as optional. `None`, the
     /// default, renders errors as they render outside Inertia, with the
     /// application's error views or the built-in page. Requests that expect
     /// JSON still get JSON, and server errors in debug mode still get the
@@ -315,7 +321,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
                         .expect("InertiaLayer installs Inertia before calling its handler");
                     if let Some(context) = Context::current() {
                         context.set_inertia(Some(inertia.clone()));
-                        share_head(&inertia, &context);
+                        share_head(&inertia, &context, false);
                     }
 
                     for (key, prop) in shared {
@@ -333,7 +339,12 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
                     Ok::<_, Infallible>(response.into_http())
                 },
-                |error| render_prop_failure(Error::from_boxed(error.into_inner()), handled.get()),
+                |error| {
+                    let type_name = error.type_name();
+                    let error = Error::from_boxed(error.into_inner(), type_name);
+
+                    render_prop_failure(&**middleware, error, handled.get())
+                },
             )
             .await;
         if let Some(context) = Context::current() {
@@ -353,26 +364,44 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
 /// Share the head as a lazy prop, so it resolves after the handler and sees runtime and error
 /// metadata. Partial reloads leave it out unless they ask for it, and the client keeps the last.
-fn share_head(inertia: &Inertia, context: &Context) {
+fn share_head(inertia: &Inertia, context: &Context, rescue: bool) {
     let name = context.head_config().inertia_prop_name().to_owned();
 
     // Look the context up when the prop resolves, since a captured one would keep the request alive...
-    inertia.share(
-        name,
-        try_lazy(|| async {
-            Context::current().map_or_else(|| Ok(Vec::new()), |context| crate::head::keyed(&context))
-        }),
-    );
+    let prop = try_lazy(|| async {
+        Context::current().map_or_else(|| Ok(Vec::new()), |context| crate::head::keyed(&context))
+    });
+
+    inertia.share(name, if rescue { prop.rescue() } else { prop });
 }
 
-fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
-    match (Context::current(), request) {
-        (Some(context), Some(parts)) => {
-            let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
-            context.exceptions().respond(error, &request)
+async fn render_prop_failure<M: Middleware>(
+    middleware: &M,
+    error: Error,
+    request: Option<&Arc<http::request::Parts>>,
+) -> axum::response::Response {
+    let (Some(context), Some(parts)) = (Context::current(), request) else {
+        return error.into_response();
+    };
+    let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
+
+    // The failed render used up the shared props, so share them again for the error page...
+    if middleware.error_page().is_some()
+        && let Some(inertia) = parts.extensions.get::<Inertia>()
+    {
+        match middleware.share(&request).await {
+            Ok(shared) => {
+                // A shared prop that failed once can fail again, and the error page must still render...
+                for (key, prop) in shared {
+                    inertia.share(key, prop.rescue());
+                }
+            }
+            Err(share_error) => crate::report(share_error),
         }
-        _ => error.into_response(),
+        share_head(inertia, &context, true);
     }
+
+    context.exceptions().respond(error, &request)
 }
 
 struct AppRootView<M> {

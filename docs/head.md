@@ -358,6 +358,15 @@ app.get("/posts/1")
     .title("Hello World · Laravel");
 ```
 
-A partial reload also sends `x-inertia-partial-component` with the page's component and `x-inertia-partial-data` with the props it asks for, such as `head`.
+To check that a [partial reload](testing.md#testing-inertia-pages) leaves the head out, so the client keeps the last page's head, reload the page with `reload_only`:
+
+```rust
+app.get("/posts/1")
+    .await
+    .assert_inertia()
+    .reload_only(&["reviews"])
+    .await
+    .missing("head");
+```
 
 `assert_head` fails on a response that's neither a `text/html` document nor an Inertia page, such as JSON or a feed. In an HTML document, it reads only the `<head>`, so a `<title>` inside an SVG in the body doesn't count.

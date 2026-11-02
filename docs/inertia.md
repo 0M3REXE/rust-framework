@@ -17,6 +17,8 @@
 - [Asset versioning](#asset-versioning)
 - [Server-side rendering](#server-side-rendering)
 - [Testing pages](#testing-pages)
+    - [Scoping assertions](#scoping-assertions)
+    - [Testing partial reloads](#testing-partial-reloads)
 
 <a name="introduction"></a>
 ## Introduction
@@ -293,7 +295,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page. To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(async || laravel::abort(404))`. On routes that run the middleware, the error page replaces [error views](errors.md#error-pages).
+The `Error` component receives `status` and `message` props, along with your shared props. A shared prop that fails to resolve is left out of the error page, so read shared props as optional there. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page. To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(async || laravel::abort(404))`. On routes that run the middleware, the error page replaces [error views](errors.md#error-pages).
 
 <a name="rendering-an-error-as-a-page"></a>
 ### Rendering an error as a page
@@ -411,4 +413,67 @@ app.get("/users/1")
     .missing("user.password");
 ```
 
-You may also assert on counts with `has_count`, on deferred props with `deferred`, and on flash data with `flash`.
+Prop paths use "dot" notation, such as `user.name` or `users.0.name`. If your application has a `resources/js/pages` directory, `component` also asserts that the component has a page file there, such as `Users/Show.tsx`, so a misspelled component name fails the test.
+
+| Assertion | Asserts |
+| --- | --- |
+| `component(name)`, `url(url)`, `version(version)` | The page's component, URL, or asset version. |
+| `has(path)`, `missing(path)` | That a prop exists, or doesn't. |
+| `has_any(&[..])` | That at least one of the props exists. |
+| `equals(path, value)` | A prop's value, compared as the value serializes. Objects match in any key order. |
+| `satisfies(path, \|value: T\| ..)` | That a prop reads as a `T` and passes the check, as in `\|views: u64\| views > 10`. |
+| `contains(path, item)` | That a list or object prop has an item equal to the given one. |
+| `has_count(path, count)`, `has_count_in(path, 1..=3)` | How many items a list or object prop has. |
+| `deferred(group, &[..])` | The props deferred in a group. |
+| `flash(path, value)`, `has_flash(path)`, `missing_flash(path)` | The page's flash data. |
+| `scope(path, ..)`, `first(path, ..)`, `each(path, ..)` | The props of a nested object or list item. See [Scoping assertions](#scoping-assertions). |
+
+<a name="scoping-assertions"></a>
+### Scoping assertions
+
+To assert on a nested object, scope into it with `scope`. Paths inside the closure start at the scoped prop. `first` scopes into the first item of a list, and `each` scopes into every item:
+
+```rust
+app.get("/posts")
+    .await
+    .assert_inertia()
+    .has_count("posts", 2)
+    .first("posts", |post| {
+        post.equals("title", "Hello")
+            .satisfies("views", |views: u64| views > 10)
+            .scope("author", |author| author.equals("name", "Taylor").etc())
+    })
+    .each("posts", |post| post.has("id").missing("author.email").etc());
+```
+
+A scope fails if its closure doesn't assert on every prop in the scoped value, so a test fails when the page gains a prop that the test doesn't expect. To allow the props that you don't assert on, call `etc()`.
+
+<a name="testing-partial-reloads"></a>
+### Testing partial reloads
+
+To test the props a partial reload gets, reload the page you asserted on. `reload_only` asks for only the given props, as `router.reload({ only: [..] })` does in the browser. `reload_except` asks for every prop except the given ones, and `reload` reloads the whole page. Awaiting a reload returns the reloaded page:
+
+```rust
+let page = app.get("/posts/1").await.assert_inertia();
+page.has("head").missing("reviews");
+
+page.reload_only(&["reviews"])
+    .await
+    .has_count("reviews", 3)
+    .missing("head");
+
+page.reload_except(&["head"]).await.has("post");
+```
+
+The test client sends each reload with the original request's headers, cookies, user, and IP address, plus the cookies that its response set. Each reload asserts that the reloaded page has the same component, URL, and asset version. `reload_only` also asserts that the page has the props it asked for, and `reload_except` asserts that the page lacks the props it excluded.
+
+To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, use `load_deferred_props`. To load the props of only some groups, use `load_deferred_groups`:
+
+```rust
+let page = app.get("/dashboard").await.assert_inertia();
+page.missing("stats").deferred("default", &["stats"]);
+
+page.load_deferred_props().await.has("stats.visits");
+page.load_deferred_groups(&["sidebar"]).await.has("teams");
+```
+

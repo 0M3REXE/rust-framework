@@ -430,6 +430,8 @@ You can assign middleware to a single route, too:
 route.get("/profile", profile::show).middleware(Authenticate);
 ```
 
+To keep a middleware from running on a group's routes, call `without_middleware` before `group`. It covers middleware from enclosing groups and the `web` and `api` groups, and nested groups inherit it. See [Excluding middleware](middleware.md#excluding-middleware).
+
 <a name="domain-routing"></a>
 ### Domain routing
 

@@ -42,6 +42,9 @@ pub struct TestResponse {
     pub(super) earlier_cookies: Vec<cookie::Cookie<'static>>,
     pub(super) received_at: SystemTime,
     pub(super) requested_at: &'static Location<'static>,
+    /// The request as it was sent, to [reload](crate::inertia::AssertablePage::reload) an Inertia page.
+    #[cfg(feature = "inertia")]
+    pub(super) request: super::TestRequest,
 }
 
 impl TestResponse {
@@ -659,12 +662,33 @@ impl TestResponse {
     }
 
     /// Assert that the response is an Inertia page, returning it for
-    /// assertions on its component and props.
+    /// assertions on its component and props. When the application has a
+    /// `resources/js/pages` directory, asserting the page's
+    /// [`component`](crate::inertia::AssertablePage::component) also asserts
+    /// that the component has a page file there.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
     /// # async fn test(app: laravel::Application) {
     /// app.get("/").await.assert_inertia().component("Welcome").has("name");
+    /// # }
+    /// ```
+    ///
+    /// The page can [reload](crate::inertia::AssertablePage::reload) itself
+    /// with an Inertia visit. The visit sends this request's headers, cookies,
+    /// [user](super::TestRequest::acting_as), and IP address, plus the cookies
+    /// that this response set:
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/posts/1")
+    ///     .await
+    ///     .assert_inertia()
+    ///     .missing("reviews")
+    ///     .reload_only(&["reviews"])
+    ///     .await
+    ///     .has_count("reviews", 3);
     /// # }
     /// ```
     ///
@@ -674,11 +698,44 @@ impl TestResponse {
     #[cfg(feature = "inertia")]
     #[track_caller]
     pub fn assert_inertia(&self) -> crate::inertia::AssertablePage {
-        let body = self.text();
-        let has_page = self.header("x-inertia").is_some() || body.contains(r#"type="application/json">"#);
-        assert!(has_page, "expected an Inertia page\n\n{}", self.summary());
+        assert!(
+            self.has_inertia_page(),
+            "expected an Inertia page\n\n{}",
+            self.summary()
+        );
 
-        crate::inertia::AssertablePage::from_body(&body)
+        self.inertia_page()
+    }
+
+    #[cfg(feature = "inertia")]
+    fn has_inertia_page(&self) -> bool {
+        self.header("x-inertia").is_some() || self.text().contains(r#"type="application/json">"#)
+    }
+
+    #[cfg(feature = "inertia")]
+    #[track_caller]
+    fn inertia_page(&self) -> crate::inertia::AssertablePage {
+        let client = self.request.after(self);
+        let mut page = crate::inertia::AssertablePage::from_body(&self.text());
+        let pages = self.application.config().app.base_path.join("resources/js/pages");
+        if pages.is_dir() {
+            page = page.pages_in(pages);
+        }
+
+        page.reloads_with(move |reload| {
+            let request = client.clone().reload(&reload);
+
+            async move {
+                let response = request.await;
+                assert!(
+                    response.has_inertia_page(),
+                    "expected the reload to respond with an Inertia page\n\n{}\n\nat {}",
+                    response.summary(),
+                    reload.location()
+                );
+                response.inertia_page()
+            }
+        })
     }
 
     /// Read the response's head for assertions on its tags: the `<head>` of an HTML document, or

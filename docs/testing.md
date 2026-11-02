@@ -302,6 +302,23 @@ app.get("/users/1")
     .missing("user.password");
 ```
 
+See [Testing pages](inertia.md#testing-pages) for every page assertion, including scoped assertions on nested props.
+
+To test a [partial reload](inertia.md#testing-partial-reloads), reload the page with `reload_only` or `reload_except`, then assert on the page the reload returns:
+
+```rust
+app.get("/posts/1")
+    .await
+    .assert_inertia()
+    .missing("reviews")
+    .reload_only(&["reviews"])
+    .await
+    .has_count("reviews", 3)
+    .missing("post");
+```
+
+The reload is an Inertia visit to the page's URL, with the page's component and asset version. It sends the original request's headers, cookies, [user](#acting-as-a-user), and IP address, and the cookies that the response set, so the session continues. Each reload asserts that the reloaded page has the same component, URL, and asset version.
+
 <a name="testing-views"></a>
 ## Testing views
 

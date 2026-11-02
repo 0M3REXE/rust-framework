@@ -52,6 +52,7 @@ struct Attributes {
     domain: Option<String>,
     middleware: MiddlewareGroup,
     head: Head,
+    excluded: Vec<TypeId>,
 }
 
 impl Router {
@@ -334,9 +335,16 @@ impl Router {
         RouteGroup::new(self).with_head(head)
     }
 
+    /// Start a group of routes that opt out of middleware of the given type.
+    /// See [`RouteGroup::without_middleware`].
+    pub fn without_middleware<M: 'static>(&mut self) -> RouteGroup<'_> {
+        RouteGroup::new(self).without_middleware::<M>()
+    }
+
     /// Group routes, sharing the attributes of the group they're in. Start a
     /// group with [`prefix`](Self::prefix), [`domain`](Self::domain),
-    /// [`middleware`](Self::middleware) or [`with_head`](Self::with_head) to add attributes.
+    /// [`middleware`](Self::middleware), [`without_middleware`](Self::without_middleware) or
+    /// [`with_head`](Self::with_head) to add attributes.
     pub fn group(&mut self, routes: impl FnOnce(&mut Self)) {
         RouteGroup::new(self).group(routes);
     }
@@ -357,7 +365,7 @@ impl Router {
             group: None,
             middleware: self.attributes.middleware.clone(),
             head: self.attributes.head.clone(),
-            excluded: Vec::new(),
+            excluded: self.attributes.excluded.clone(),
             target,
             problem: None,
             handler,
@@ -440,6 +448,27 @@ impl<'a> RouteGroup<'a> {
     /// ```
     pub fn with_head(mut self, head: Head) -> Self {
         self.attributes.head = std::mem::take(&mut self.attributes.head).overlay(head);
+        self
+    }
+
+    /// Opt the group's routes out of middleware of the given type, even if it
+    /// comes from an enclosing group or the `web` and `api` groups. Nested
+    /// groups inherit the exclusion.
+    ///
+    /// ```
+    /// use laravel::http::middleware::PreventRequestForgery;
+    /// use laravel::routing::Router;
+    ///
+    /// fn routes(route: &mut Router) {
+    ///     route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|route| {
+    ///         route.post("/stripe", || async { "Received" });
+    ///         route.post("/github", || async { "Received" });
+    ///     });
+    /// }
+    /// ```
+    pub fn without_middleware<M: 'static>(mut self) -> Self {
+        self.attributes.middleware.remove::<M>();
+        self.attributes.excluded.push(TypeId::of::<M>());
         self
     }
 
