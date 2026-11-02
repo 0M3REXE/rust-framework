@@ -199,6 +199,17 @@ route
     .without_middleware::<PreventRequestForgery>();
 ```
 
+To exclude a middleware from every route in a group, call `without_middleware` before `group`. The exclusion also applies to nested groups and to view, Inertia, and resource routes:
+
+```rust
+use laravel::http::middleware::PreventRequestForgery;
+
+route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|route| {
+    route.post("/stripe", webhooks::stripe);
+    route.post("/github", webhooks::github);
+});
+```
+
 <a name="ordering"></a>
 ### Ordering
 

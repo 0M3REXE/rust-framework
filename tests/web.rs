@@ -12,7 +12,7 @@ use laravel::http::client::Attachment;
 use laravel::http::middleware::{LimitBody, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, Json, Redirect, Request, Response, header};
 use laravel::http::{Middleware, Next};
-use laravel::routing::Router;
+use laravel::routing::{Resource, Router};
 use laravel::session::{Identity, MemoryStore, Session, SessionStore, Write};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
@@ -1200,6 +1200,75 @@ async fn routes_can_opt_out_of_group_middleware() {
             .middleware
             .iter()
             .any(|middleware| middleware.contains("PreventRequestForgery"))
+    );
+}
+
+#[tokio::test]
+async fn groups_opt_their_routes_out_of_middleware() {
+    struct Stamp;
+    impl Middleware for Stamp {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            Ok(next.run(request).await.with_header("x-stamp", "yes"))
+        }
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Memory))
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.middleware(Stamp).group(|route| {
+                    route.post("/protected", || async { "protected" });
+                    route
+                        .prefix("/hooks")
+                        .without_middleware::<PreventRequestForgery>()
+                        .without_middleware::<Stamp>()
+                        .group(|route| {
+                            route.post("/stripe", || async { "stripe" });
+                            route.prefix("/nested").group(|route| {
+                                route.post("/", || async { "nested" });
+                            });
+                            route.resource("events", Resource::new().store(|| async { "stored" }));
+                            route.view("/about", "about");
+                        });
+                });
+            });
+        })
+        .create();
+
+    app.post("/protected")
+        .header("sec-fetch-site", "cross-site")
+        .await
+        .assert_status(419);
+    for (uri, body) in [
+        ("/hooks/stripe", "stripe"),
+        ("/hooks/nested", "nested"),
+        ("/hooks/events", "stored"),
+    ] {
+        app.post(uri)
+            .header("sec-fetch-site", "cross-site")
+            .await
+            .assert_ok()
+            .assert_see(body)
+            .assert_header_missing("x-stamp");
+    }
+
+    let middleware = |uri: &str| {
+        let route = app.routes().iter().find(|route| route.uri == uri).unwrap();
+        route.middleware.clone()
+    };
+    assert!(
+        middleware("/protected")
+            .iter()
+            .any(|name| name.contains("PreventRequestForgery"))
+    );
+    let about = middleware("/hooks/about");
+    assert!(!about.is_empty());
+    assert!(
+        !about
+            .iter()
+            .any(|name| name.contains("PreventRequestForgery") || name.contains("Stamp")),
+        "{about:?}"
     );
 }
 
