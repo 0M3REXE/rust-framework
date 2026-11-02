@@ -17,6 +17,7 @@
 - [Asset versioning](#asset-versioning)
 - [Server-side rendering](#server-side-rendering)
 - [Testing pages](#testing-pages)
+    - [Testing partial reloads](#testing-partial-reloads)
 
 <a name="introduction"></a>
 ## Introduction
@@ -410,3 +411,22 @@ app.get("/users/1")
 ```
 
 You may also assert on counts with `has_count`, on deferred props with `deferred`, and on flash data with `flash`.
+
+<a name="testing-partial-reloads"></a>
+### Testing partial reloads
+
+To test the props a partial reload gets, reload the page you asserted on. `reload_only` asks for only the given props, as `router.reload({ only: [..] })` does in the browser. `reload_except` asks for every prop except the given ones, and `reload` reloads the whole page. Await the reload for the reloaded page:
+
+```rust
+let page = app.get("/posts/1").await.assert_inertia();
+page.has("head").missing("reviews");
+
+page.reload_only(&["reviews"])
+    .await
+    .has_count("reviews", 3)
+    .missing("head");
+
+page.reload_except(&["head"]).await.has("post");
+```
+
+Each reload is sent as the original request was, with the cookies that its response set. Each reload also asserts that the reloaded page has the same component, URL, and asset version, and that it has the props `reload_only` asked for and lacks the props `reload_except` excluded.

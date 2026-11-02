@@ -105,6 +105,27 @@ fn app() -> Application {
                     let status = request.session()?.get::<String>("status");
                     Ok::<_, laravel::Error>(inertia.render("Status", props! { "status" => status }))
                 });
+                route.get("/posts/1", |inertia: Inertia, request: Request| async move {
+                    let session = request.session()?;
+                    let visits = session.get::<u32>("visits").unwrap_or_default() + 1;
+                    session.put("visits", visits);
+
+                    Ok::<_, laravel::Error>(inertia.render(
+                        "Posts/Show",
+                        props! {
+                            "head" => "<title>Hello</title>",
+                            "visits" => visits,
+                            "team" => request.header("x-team").map(str::to_owned),
+                            "reviews" => inertia::optional(|| async { ["Great"] }),
+                        },
+                    ))
+                });
+                route.get("/posts/2", |inertia: Inertia, request: Request| async move {
+                    if request.header("x-inertia-partial-component").is_some() {
+                        return "Moved".into_response();
+                    }
+                    inertia.render("Posts/Show", Props::new()).into_response()
+                });
                 route.get("/helpers/location", || async {
                     inertia::location("https://example.com/pay")
                 });
@@ -618,4 +639,58 @@ async fn helpers_fail_on_routes_without_inertia() {
         error.contains("`laravel::inertia::render()` needs Inertia's middleware"),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn pages_reload_as_the_client_that_visited_them() {
+    let page = app()
+        .get("/posts/1?tab=reviews")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .header("x-team", "omega")
+        .await
+        .assert_inertia();
+    page.url("/posts/1?tab=reviews").equals("visits", 1).missing("reviews");
+
+    page.reload()
+        .await
+        .equals("visits", 2)
+        .equals("team", "omega")
+        .missing("reviews")
+        .reload()
+        .await
+        .equals("visits", 3);
+    page.reload_only(&["reviews"])
+        .await
+        .equals("reviews", ["Great"])
+        .missing("head")
+        .missing("appName");
+    page.reload_except(&["head"])
+        .await
+        .missing("head")
+        .equals("reviews", ["Great"])
+        .equals("appName", "Test");
+}
+
+#[tokio::test]
+async fn reloads_that_respond_without_a_page_show_the_response() {
+    let page = app()
+        .get("/posts/2")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_inertia();
+    let line = line!() + 1;
+    let reload = page.reload_only(&["post"]);
+
+    let panic = tokio::spawn(reload)
+        .await
+        .expect_err("the reload should fail")
+        .into_panic();
+    let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(
+        message.starts_with("expected the reload to respond with an Inertia page\n\n200 OK\nMoved"),
+        "{message}"
+    );
+    assert!(message.contains(&format!("\n\nat {}:{line}:", file!())), "{message}");
 }

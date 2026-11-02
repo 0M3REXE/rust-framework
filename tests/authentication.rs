@@ -606,6 +606,21 @@ async fn inertia_shares_the_user_from_the_request() {
     }
 }
 
+#[cfg(feature = "inertia")]
+#[tokio::test]
+async fn inertia_pages_reload_as_the_same_user() {
+    let (app, users) = with_taylor().await;
+
+    app.get("/home")
+        .header("x-inertia", "true")
+        .acting_as(&users.get("taylor@example.com"))
+        .await
+        .assert_inertia()
+        .reload()
+        .await
+        .equals("email", "taylor@example.com");
+}
+
 #[tokio::test]
 async fn the_request_has_no_user_after_logging_out() {
     let (app, _) = with_taylor().await;
