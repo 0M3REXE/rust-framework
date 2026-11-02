@@ -119,6 +119,9 @@ pub trait Middleware: Send + Sync + 'static {
     /// that depend on the handler's work, or that are expensive, [`lazy`].
     /// Lazy values are computed when a page renders.
     ///
+    /// When a prop fails to resolve and [`error_page`](Self::error_page) is
+    /// set, this method runs again, so the error page has the shared props too.
+    ///
     /// ```
     /// use laravel::http::Request;
     /// use laravel::inertia::{self, Props, props};
@@ -332,7 +335,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
                     Ok::<_, Infallible>(response.into_http())
                 },
-                |error| render_prop_failure(Error::from_boxed(error.into_inner()), handled.get()),
+                |error| render_prop_failure(&**middleware, Error::from_boxed(error.into_inner()), handled.get()),
             )
             .await;
         if let Some(context) = Context::current() {
@@ -350,14 +353,31 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
     }
 }
 
-fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
-    match (Context::current(), request) {
-        (Some(context), Some(parts)) => {
-            let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
-            context.exceptions().respond(error, &request)
+async fn render_prop_failure<M: Middleware>(
+    middleware: &M,
+    error: Error,
+    request: Option<&Arc<http::request::Parts>>,
+) -> axum::response::Response {
+    let (Some(context), Some(parts)) = (Context::current(), request) else {
+        return error.into_response();
+    };
+    let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
+
+    // The failed render used up the shared props, so share them again for the error page...
+    if middleware.error_page().is_some()
+        && let Some(inertia) = parts.extensions.get::<Inertia>()
+    {
+        match middleware.share(&request).await {
+            Ok(shared) => {
+                for (key, prop) in shared {
+                    inertia.share(key, prop);
+                }
+            }
+            Err(share_error) => crate::report(share_error),
         }
-        _ => error.into_response(),
     }
+
+    context.exceptions().respond(error, &request)
 }
 
 struct AppRootView<M> {
