@@ -149,7 +149,7 @@ Each column type is a blueprint method that takes the column's name:
 | `set(name, values)` | A MySQL and MariaDB `set` |
 | `json`, `jsonb` | A JSON document. Only PostgreSQL distinguishes `jsonb`, and SQLite stores text |
 | `date`, `time`, `time_tz`, `date_time`, `date_time_tz`, `timestamp`, `timestamp_tz` | Dates and times. Only PostgreSQL stores the time zone of the `_tz` types |
-| `timestamps()`, `timestamps_tz()` | Nullable `created_at` and `updated_at` columns |
+| `timestamps()`, `timestamps_tz()` | Nullable `created_at` and `updated_at` columns. `.precision(6)` sets both |
 | `soft_deletes()`, `soft_deletes_tz()` | A nullable `deleted_at` column |
 | `year` | A year |
 | `binary` | Binary data. With `.length(n)`, MySQL and MariaDB store `varbinary(n)`. Add `.fixed()` for `binary(n)` |
@@ -190,6 +190,16 @@ table.string("nickname").length(50).nullable().comment("Shown next to posts");
 | `.invisible()` | Leaves the column out of `select *` on MySQL and MariaDB |
 | `.instant()`, `.lock(Lock::None)` | On MySQL and MariaDB, adds or changes the column without copying the table, or without blocking writes. See [Changing large tables](#changing-large-tables) |
 | `.primary()`, `.unique()`, `.index()`, `.full_text()`, `.spatial_index()` | Adds an index on the column. See [Indexes](#indexes) |
+
+To place several new columns, add them in `table.after(column, |table| { .. })`. Each one follows the one before it:
+
+```rust
+table.after("password", |table| {
+    table.string("address_line1");
+    table.string("address_line2").nullable();
+    table.string("city");
+});
+```
 
 A modifier that doesn't apply to the column's type, such as `.unsigned()` on a string, fails when the change runs. The error names the modifier and the column.
 
@@ -362,10 +372,11 @@ The drop methods are `drop_primary`, `drop_unique`, `drop_index`, `drop_full_tex
 table.foreign_id("user_id").constrained().cascade_on_delete();
 ```
 
-`references` names the table instead. `foreign` takes several columns and names the columns they reference:
+`references` names the table instead, and `.column(..)` references a column other than `id`. `foreign` takes several columns and names the columns they reference:
 
 ```rust
 table.foreign_id("author_id").references("users").null_on_delete();
+table.foreign_uuid("team_uuid").references("teams").column("uuid");
 table.foreign(["order_number"]).references("orders", ["number"]).cascade_on_update();
 ```
 
@@ -464,6 +475,7 @@ if !db.schema().has_table("flights").await? {
 let has_email = db.schema().has_column("users", "email").await?;
 let has_names = db.schema().has_columns("users", ["first_name", "last_name"]).await?;
 let has_index = db.schema().has_index("users", "users_email_unique").await?;
+let has_unique_email = db.schema().has_unique("users", ["email"]).await?;
 
 for column in db.schema().columns("users").await? {
     println!("{} {} nullable: {}", column.name, column.type_name, column.nullable);
@@ -475,7 +487,8 @@ for column in db.schema().columns("users").await? {
 | `has_table(table)` | Whether the table exists |
 | `has_column(table, column)` | Whether the table has the column, ignoring case |
 | `has_columns(table, columns)` | Whether the table has every one of the columns, ignoring case |
-| `has_index(table, index)` | Whether the table has an index or primary key with that name, ignoring case |
+| `has_index(table, index)` | Whether the table has an index or primary key with that name, ignoring case, or on exactly those columns, in order |
+| `has_unique(table, index)` | The same, for unique indexes and the primary key |
 | `has_view(view)` | Whether the view exists, ignoring case |
 | `tables()` | The `Table`s of the PostgreSQL search path, the MySQL or MariaDB database, or the SQLite `main` database |
 | `views()` | The `View`s of the same schemas, with each one's query |

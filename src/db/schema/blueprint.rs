@@ -303,15 +303,33 @@ impl Blueprint {
     }
 
     /// Nullable `created_at` and `updated_at` timestamps.
-    pub fn timestamps(&mut self) {
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().create("events", |table| {
+    ///     table.id();
+    ///     table.timestamps().precision(6);
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn timestamps(&mut self) -> Timestamps<'_> {
         self.timestamp("created_at").nullable();
         self.timestamp("updated_at").nullable();
+        self.last_two()
     }
 
     /// Nullable `created_at` and `updated_at` timestamps with time zones.
-    pub fn timestamps_tz(&mut self) {
+    pub fn timestamps_tz(&mut self) -> Timestamps<'_> {
         self.timestamp_tz("created_at").nullable();
         self.timestamp_tz("updated_at").nullable();
+        self.last_two()
+    }
+
+    fn last_two(&mut self) -> Timestamps<'_> {
+        let start = self.columns.len() - 2;
+        Timestamps {
+            columns: &mut self.columns[start..],
+        }
     }
 
     /// A nullable `deleted_at` timestamp, for rows that are deleted by setting it.
@@ -565,13 +583,37 @@ impl Blueprint {
         self.drop_column([format!("{name}_type"), format!("{name}_id")]);
     }
 
+    /// On MySQL and MariaDB, place the columns that `columns` adds after `column`, in the order it
+    /// adds them. A column that sets its own position keeps it.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().alter("users", |table| {
+    ///     table.after("password", |table| {
+    ///         table.string("address_line1");
+    ///         table.string("address_line2").nullable();
+    ///         table.string("city");
+    ///     });
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn after(&mut self, column: impl Into<String>, columns: impl FnOnce(&mut Self)) {
+        let start = self.columns.len();
+        columns(self);
+        let mut previous = column.into();
+        for column in &mut self.columns[start..] {
+            let previous = std::mem::replace(&mut previous, column.name.clone());
+            column.position.get_or_insert(Position::After(previous));
+        }
+    }
+
     /// Drop the primary key.
     pub fn drop_primary(&mut self) {
         self.commands.push(Command::DropPrimary);
     }
 
     fn drop_index_of(&mut self, kind: IndexKind, index: impl IntoIndexName) {
-        let name = index.into_index_name(&self.table.to_string(), kind.suffix());
+        let name = index.into_index().name(&self.table.to_string(), kind.suffix());
         self.commands.push(Command::DropIndex { kind, name });
     }
 
@@ -602,7 +644,7 @@ impl Blueprint {
 
     /// Drop a foreign key, by its name or by its columns, which name it `{table}_{columns}_foreign`.
     pub fn drop_foreign(&mut self, index: impl IntoIndexName) {
-        let name = index.into_index_name(&self.table.to_string(), "foreign");
+        let name = index.into_index().name(&self.table.to_string(), "foreign");
         self.commands.push(Command::DropForeign(name));
     }
 
@@ -626,6 +668,22 @@ pub(crate) fn index_name(table: &str, columns: &[String], suffix: &str) -> Strin
     format!("{table}_{}_{suffix}", columns.join("_"))
         .to_lowercase()
         .replace(['-', '.'], "_")
+}
+
+/// The `created_at` and `updated_at` columns from [`Blueprint::timestamps`].
+#[derive(Debug)]
+pub struct Timestamps<'b> {
+    columns: &'b mut [ColumnDefinition],
+}
+
+impl Timestamps<'_> {
+    /// The fractional digits of seconds both columns keep, such as 6 for microseconds.
+    pub fn precision(&mut self, precision: u8) -> &mut Self {
+        for column in &mut *self.columns {
+            column.precision(precision);
+        }
+        self
+    }
 }
 
 /// One column that a blueprint adds, or changes with [`Self::change`]. Its modifiers return it, so
@@ -1306,6 +1364,20 @@ impl ForeignKeyDefinition {
         self
     }
 
+    /// Reference `column` instead of `id`.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().create("posts", |table| {
+    ///     table.foreign_uuid("author_uuid").references("users").column("uuid");
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn column(&mut self, column: impl Into<String>) -> &mut Self {
+        self.references = vec![column.into()];
+        self
+    }
+
     /// Delete this row when the row it references is deleted.
     pub const fn cascade_on_delete(&mut self) -> &mut Self {
         self.on_delete = Some(ReferentialAction::Cascade);
@@ -1435,29 +1507,47 @@ impl<T: AsRef<str>> IntoColumns for &[T] {
 )]
 pub trait IntoIndexName {
     #[doc(hidden)]
-    fn into_index_name(self, table: &str, suffix: &str) -> String;
+    fn into_index(self) -> IndexRef;
+}
+
+/// An index named directly or by its columns.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum IndexRef {
+    Name(String),
+    Columns(Vec<String>),
+}
+
+impl IndexRef {
+    /// The index's name, by convention `{table}_{columns}_{suffix}` when it's named by its columns.
+    pub(crate) fn name(self, table: &str, suffix: &str) -> String {
+        match self {
+            Self::Name(name) => name,
+            Self::Columns(columns) => index_name(table, &columns, suffix),
+        }
+    }
 }
 
 impl IntoIndexName for &str {
-    fn into_index_name(self, _: &str, _: &str) -> String {
-        self.to_owned()
+    fn into_index(self) -> IndexRef {
+        IndexRef::Name(self.to_owned())
     }
 }
 
 impl IntoIndexName for String {
-    fn into_index_name(self, _: &str, _: &str) -> String {
-        self
+    fn into_index(self) -> IndexRef {
+        IndexRef::Name(self)
     }
 }
 
 impl<T: Into<String>, const N: usize> IntoIndexName for [T; N] {
-    fn into_index_name(self, table: &str, suffix: &str) -> String {
-        index_name(table, &self.into_columns(), suffix)
+    fn into_index(self) -> IndexRef {
+        IndexRef::Columns(self.into_columns())
     }
 }
 
 impl<T: Into<String>> IntoIndexName for Vec<T> {
-    fn into_index_name(self, table: &str, suffix: &str) -> String {
-        index_name(table, &self.into_columns(), suffix)
+    fn into_index(self) -> IndexRef {
+        IndexRef::Columns(self.into_columns())
     }
 }

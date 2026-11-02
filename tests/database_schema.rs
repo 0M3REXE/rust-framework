@@ -229,6 +229,33 @@ fn column_modifiers_compile_for_mysql_and_mariadb() {
     assert_eq!(sql(&mariadb().schema().alter("users", added_columns)), expected);
 }
 
+#[cfg(feature = "database-mysql")]
+#[test]
+fn grouped_columns_and_keys_compile_for_mysql() {
+    assert_eq!(
+        sql(&mysql().schema().alter("users", |table| {
+            table.after("password", |table| {
+                table.string("line1");
+                table.string("line2").nullable();
+                table.string("city").first();
+                table.string("zip");
+            });
+            table.timestamps().precision(6);
+            table.foreign_uuid("team_uuid").references("teams").column("uuid");
+        })),
+        [
+            "alter table `users` add `line1` varchar(255) not null after `password`",
+            "alter table `users` add `line2` varchar(255) null after `line1`",
+            "alter table `users` add `city` varchar(255) not null first",
+            "alter table `users` add `zip` varchar(255) not null after `city`",
+            "alter table `users` add `created_at` timestamp(6) null",
+            "alter table `users` add `updated_at` timestamp(6) null",
+            "alter table `users` add `team_uuid` char(36) not null",
+            "alter table `users` add constraint `users_team_uuid_foreign` foreign key (`team_uuid`) references `teams` (`uuid`)",
+        ]
+    );
+}
+
 /// PostgreSQL 18 added virtual generated columns, and earlier versions reject them.
 #[cfg(feature = "database-postgres")]
 #[test]
@@ -894,6 +921,10 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             table.index(["name", "code"]).lock(Lock::None);
         })
         .await?;
+    assert!(db.schema().has_index("sb_users", ["name", "code"]).await?);
+    assert!(!db.schema().has_index("sb_users", ["code", "name"]).await?);
+    assert!(db.schema().has_unique("sb_users", ["code"]).await?);
+    assert!(!db.schema().has_unique("sb_users", ["name", "code"]).await?);
     let (source, double_votes): (String, i64) = users()
         .select(["source", "double_votes"])
         .filter(col("email").eq("taylor@example.com"))

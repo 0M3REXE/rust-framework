@@ -4,7 +4,7 @@ use std::panic::Location;
 
 use futures_util::future::BoxFuture;
 
-use super::blueprint::{IntoColumns, ReferentialAction};
+use super::blueprint::{IndexRef, IntoColumns, IntoIndexName, ReferentialAction};
 use super::{On, Schema};
 use crate::Result;
 use crate::db::template::{TableName, quote};
@@ -54,6 +54,15 @@ pub struct Index {
     pub unique: bool,
     /// Whether the index is the table's primary key.
     pub primary: bool,
+}
+
+impl Index {
+    fn is(&self, index: &IndexRef) -> bool {
+        match index {
+            IndexRef::Name(name) => self.name.eq_ignore_ascii_case(name),
+            IndexRef::Columns(columns) => self.columns == *columns,
+        }
+    }
 }
 
 /// A view, from [`Schema::views`].
@@ -174,19 +183,39 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// Whether a table has an index or primary key with this name, ignoring case.
+    /// Whether a table has an index or primary key with this name, ignoring case, or on exactly
+    /// these columns, in order.
+    ///
+    /// ```no_run
+    /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
+    /// let named = db.schema().has_index("users", "users_email_unique").await?;
+    /// let on_columns = db.schema().has_index("users", ["team_id", "created_at"]).await?;
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn has_index(self, table: impl Into<String>, index: impl Into<String>) -> BoxFuture<'a, Result<bool>> {
+    pub fn has_index(self, table: impl Into<String>, index: impl IntoIndexName) -> BoxFuture<'a, Result<bool>> {
         let indexes = self.indexes(table);
-        let index = index.into();
+        let index = index.into_index();
+        Box::pin(async move { Ok(indexes.await?.iter().any(|other| other.is(&index))) })
+    }
+
+    /// Whether a table has a unique index or primary key with this name, ignoring case, or on
+    /// exactly these columns, in order.
+    ///
+    /// # Errors
+    /// Fails on query errors.
+    #[track_caller]
+    pub fn has_unique(self, table: impl Into<String>, index: impl IntoIndexName) -> BoxFuture<'a, Result<bool>> {
+        let indexes = self.indexes(table);
+        let index = index.into_index();
         Box::pin(async move {
             Ok(indexes
                 .await?
                 .iter()
-                .any(|other| other.name.eq_ignore_ascii_case(&index)))
+                .any(|other| (other.unique || other.primary) && other.is(&index)))
         })
     }
 

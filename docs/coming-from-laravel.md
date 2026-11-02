@@ -427,6 +427,10 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$table->foreign('user_id')->references('id')->on('users')` | `table.foreign(["user_id"]).references("users", ["id"])` |
 | `$table->string('name', 50)` | `table.string("name").length(50)` |
 | `$table->timestamp('added_at', precision: 6)` | `table.timestamp("added_at").precision(6)` |
+| `$table->timestamps(precision: 6)` | `table.timestamps().precision(6)` |
+| `$table->after('password', function ($table) { .. })` | `table.after("password", \|table\| { .. })` |
+| `->constrained(table: 'teams', column: 'uuid')` | `.references("teams").column("uuid")` |
+| `Schema::hasIndex('users', ['email'], 'unique')` | `schema().has_unique("users", ["email"])`, or `has_index` for any index |
 | `->default(new Expression('(JSON_ARRAY())'))` | `.default(db::raw!("json_array()"))` |
 | `->storedAs('price * quantity')` | `.stored_as(col("price") * col("quantity"))` |
 | `->fulltext()->language('simple')` | `.full_text()`, or `table.full_text([..]).language("simple")` |
