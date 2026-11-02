@@ -233,18 +233,21 @@ impl Ddl {
                 let sql = format!("alter table {table} add {}", self.check(name, condition)?);
                 self.sql(sql);
             }
-            Command::DropColumns(columns) => match self.driver {
+            Command::DropColumns(drop) => match self.driver {
                 Driver::Postgres | Driver::MySql | Driver::MariaDb => {
                     let keyword = if self.is_mysql() { "drop" } else { "drop column" };
-                    let drops: Vec<String> = columns
+                    let drops: Vec<String> = drop
+                        .columns
                         .iter()
                         .map(|column| format!("{keyword} {}", self.quote(column)))
                         .collect();
-                    self.sql(format!("alter table {table} {}", drops.join(", ")));
+                    let mut sql = format!("alter table {table} {}", drops.join(", "));
+                    self.push_algorithm(&mut sql, drop.instant, drop.lock);
+                    self.sql(sql);
                 }
                 Driver::Sqlite => self.steps.push(Step::Sqlite(Task::DropColumns {
                     table: blueprint.table.clone(),
-                    columns: columns.clone(),
+                    columns: drop.columns.clone(),
                 })),
             },
             Command::RenameColumn { from, to } => {

@@ -51,7 +51,7 @@ pub(crate) enum Command {
     Index(IndexDefinition),
     Foreign(ForeignKeyDefinition),
     Check { name: String, condition: Condition },
-    DropColumns(Vec<String>),
+    DropColumns(DropColumns),
     RenameColumn { from: String, to: String },
     DropPrimary,
     DropIndex { kind: IndexKind, name: String },
@@ -550,8 +550,16 @@ impl Blueprint {
     }
 
     /// Drop one or more columns, and the indexes on them.
-    pub fn drop_column(&mut self, columns: impl IntoColumns) {
-        self.commands.push(Command::DropColumns(columns.into_columns()));
+    pub fn drop_column(&mut self, columns: impl IntoColumns) -> &mut DropColumns {
+        self.commands.push(Command::DropColumns(DropColumns {
+            columns: columns.into_columns(),
+            instant: false,
+            lock: None,
+        }));
+        match self.commands.last_mut() {
+            Some(Command::DropColumns(drop)) => drop,
+            _ => unreachable!("a drop was just added"),
+        }
     }
 
     /// Rename a column.
@@ -1270,6 +1278,38 @@ pub struct ForeignKeyDefinition {
     pub(crate) on_update: Option<ReferentialAction>,
     pub(crate) deferral: Option<Deferral>,
     pub(crate) lock: Option<Lock>,
+}
+
+/// The columns that [`Blueprint::drop_column`] drops.
+#[derive(Clone, Debug)]
+pub struct DropColumns {
+    pub(crate) columns: Vec<String>,
+    pub(crate) instant: bool,
+    pub(crate) lock: Option<Lock>,
+}
+
+impl DropColumns {
+    /// On MySQL and MariaDB, drop the columns with `algorithm=instant`, without copying the table.
+    /// Other databases ignore this.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().alter("users", |table| {
+    ///     table.drop_column("legacy_flags").instant();
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub const fn instant(&mut self) -> &mut Self {
+        self.instant = true;
+        self
+    }
+
+    /// On MySQL and MariaDB, the lowest level of [`Lock`] the statement that drops the columns may
+    /// take. Other databases ignore this.
+    pub const fn lock(&mut self, lock: Lock) -> &mut Self {
+        self.lock = Some(lock);
+        self
+    }
 }
 
 /// How much of a table a MySQL or MariaDB schema change may lock while it runs. The database picks

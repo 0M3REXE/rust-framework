@@ -315,7 +315,10 @@ fn changing_columns_compiles_for_mysql_and_mariadb() {
 
 fn dropped(table: &mut Blueprint) {
     table.rename_column("bio", "about");
-    table.drop_column(["legacy_flags", "legacy_notes"]);
+    table
+        .drop_column(["legacy_flags", "legacy_notes"])
+        .instant()
+        .lock(Lock::None);
     table.drop_index(["team_id"]);
     table.drop_unique("users_slug_unique");
     table.drop_full_text(["name", "about"]);
@@ -378,7 +381,7 @@ fn dropping_and_renaming_compiles_for_mysql_and_mariadb() {
     let expected = |drop_check: &str| {
         vec![
             "alter table `users` rename column `bio` to `about`".to_owned(),
-            "alter table `users` drop `legacy_flags`, drop `legacy_notes`".to_owned(),
+            "alter table `users` drop `legacy_flags`, drop `legacy_notes`, algorithm=instant, lock=none".to_owned(),
             "alter table `users` drop index `users_team_id_index`".to_owned(),
             "alter table `users` drop index `users_slug_unique`".to_owned(),
             "alter table `users` drop index `users_name_about_fulltext`".to_owned(),

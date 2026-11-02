@@ -333,7 +333,7 @@ db.schema()
 <a name="changing-large-tables"></a>
 ### Changing large tables
 
-On MySQL and MariaDB, `.instant()` adds or changes a column by changing only the table's metadata, without copying its rows. `.lock(..)` sets how much a column, index, or foreign key change may lock: `Lock::None` lets reads and writes continue, `Lock::Shared` lets reads continue, and `Lock::Exclusive` blocks both. When the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both:
+On MySQL and MariaDB, `.instant()` adds or changes a column by changing only the table's metadata, without copying its rows. `drop_column(..)` takes both too. `.lock(..)` sets how much a column, index, or foreign key change may lock: `Lock::None` lets reads and writes continue, `Lock::Shared` lets reads continue, and `Lock::Exclusive` blocks both. When the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both:
 
 ```rust
 use laravel::db::schema::Lock;
