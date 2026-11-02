@@ -110,7 +110,7 @@ fn host(uri: &http::Uri, app_url: Option<&Url>) -> HeaderValue {
 /// [attached](Self::attach) file can't be read or goes with a
 /// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
 /// follows more than ten redirects.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[must_use = "a test request does nothing unless awaited"]
 pub struct TestRequest {
     application: Application,
@@ -579,7 +579,43 @@ impl TestRequest {
             received_at: self.application.clock().now(),
             requested_at: self.location,
             application: self.application.clone(),
+            #[cfg(feature = "inertia")]
+            request: self.clone(),
         }
+    }
+
+    /// This request as its client sends it again after the response: with the
+    /// cookies the response set.
+    #[cfg(feature = "inertia")]
+    pub(super) fn after(&self, response: &TestResponse) -> Self {
+        let mut next = self.clone();
+        for cookie in response.set_cookies() {
+            next.receive_cookie(response, &cookie);
+        }
+        next
+    }
+
+    /// The Inertia visit that reloads a page, from this request's client: a
+    /// `GET` to the page's URL with the reload's Inertia headers in place of
+    /// this request's.
+    #[cfg(feature = "inertia")]
+    pub(super) fn reload(mut self, reload: &::inertia::testing::ReloadRequest) -> Self {
+        let stale: Vec<HeaderName> = self
+            .headers
+            .keys()
+            .filter(|name| name.as_str().starts_with("x-inertia"))
+            .cloned()
+            .collect();
+        for name in stale.into_iter().chain([header::CONTENT_TYPE, header::CONTENT_LENGTH]) {
+            self.headers.remove(name);
+        }
+        self.headers.extend(reload.headers().clone());
+
+        self.method = Method::GET;
+        self.uri = parse_uri(reload.url());
+        self.body = Bytes::new();
+        self.location = reload.location();
+        self
     }
 
     fn url(&self, headers: &HeaderMap) -> http::Uri {
@@ -669,7 +705,7 @@ async fn read_body(mut body: Body) -> (Bytes, Option<String>) {
     (bytes.into(), failed)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RequestCookie {
     name: String,
     value: String,
