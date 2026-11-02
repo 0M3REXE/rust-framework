@@ -8,7 +8,10 @@ use super::*;
 
 const URLS: Urls<'static> = Urls {
     root: "https://example.com",
-    page: Some("https://example.com/posts/1"),
+    page: Some(Page {
+        url: "https://example.com/posts/1",
+        query: "",
+    }),
 };
 
 fn config(defaults: Head) -> HeadConfig {

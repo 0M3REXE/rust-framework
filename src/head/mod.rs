@@ -46,7 +46,7 @@ pub use self::element::{
     Feed, Icon, ImagePreview, ImageType, Link, Media, Meta, OgAudio, OgImage, OgType, OgVideo, Preload, Robots,
     TwitterCard, TwitterImage,
 };
-use self::render::{Document, Urls};
+use self::render::{Document, Page, Urls};
 pub(crate) use self::resolve::RequestHead;
 use self::schema::{Schema, SchemaEntry};
 pub use self::testing::AssertableHead;
@@ -157,7 +157,24 @@ impl Head {
     /// Error pages leave out the canonical link unless the error metadata, from
     /// [`HeadConfig::errors`] or [`HeadConfig::error`], sets one.
     pub fn canonical(self) -> Self {
-        self.link(Link::current_page("canonical"))
+        self.link(Link::current_page("canonical", Vec::new()))
+    }
+
+    /// A canonical link to the current page's URL that keeps only the listed query parameters,
+    /// in the order listed. Parameters the request doesn't have are left out, and without any,
+    /// the URL has no `?`. Otherwise, it works like [`canonical`](Self::canonical).
+    ///
+    /// On `/blog?utm_source=news&page=2`, this links to `https://example.com/blog?page=2`:
+    ///
+    /// ```
+    /// use laravel::head::Head;
+    ///
+    /// let head = Head::new().canonical_with_query(["page"]);
+    /// ```
+    pub fn canonical_with_query(self, kept: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let kept = kept.into_iter().map(|name| name.as_ref().to_owned()).collect();
+
+        self.link(Link::current_page("canonical", kept))
     }
 
     /// A canonical link to a URL. A path, such as `/about`, resolves against the request's root,
@@ -320,7 +337,8 @@ impl Head {
         self.link(Link::new("dns-prefetch", href))
     }
 
-    /// The previous page of a paginated series.
+    /// The previous page of a paginated series. Pair it with
+    /// [`canonical_with_query`](Self::canonical_with_query), so each page is its own canonical URL.
     pub fn prev_page(self, href: impl Into<String>) -> Self {
         self.link(Link::new("prev", href))
     }
@@ -498,10 +516,10 @@ pub(crate) fn inertia_head(keyed: &[String], ssr: &[String]) -> String {
 
 fn document(context: &Context) -> Result<Document> {
     let request = context.head_snapshot().unwrap_or_default();
-    let page = context.page_url();
+    let page = context.page();
     let urls = Urls {
         root: context.root(),
-        page: page.as_deref(),
+        page: page.as_ref().map(|(url, query)| Page { url, query }),
     };
     let config = context.config();
 

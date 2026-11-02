@@ -122,6 +122,7 @@ pub(crate) struct App {
 pub(crate) struct RequestState {
     root: String,
     path: String,
+    query: String,
     referer: Option<String>,
     broadcast_socket: Option<String>,
     session: Mutex<Option<Session>>,
@@ -133,11 +134,13 @@ pub(crate) struct RequestState {
 }
 
 impl RequestState {
-    /// The path is the request's, without its query or a trailing slash.
-    pub(crate) fn new(root: String, path: String, referer: Option<String>) -> Self {
+    /// The path is the request's, without its query or a trailing slash. The query is the
+    /// request's, still percent-encoded and without its `?`.
+    pub(crate) fn new(root: String, path: String, query: String, referer: Option<String>) -> Self {
         Self {
             root,
             path,
+            query,
             referer,
             broadcast_socket: None,
             session: Mutex::default(),
@@ -451,11 +454,11 @@ impl Context {
             .map_or(&self.state.app.config.app.url, |request| &request.root)
     }
 
-    /// The current page's URL without its query, or `None` outside a request.
-    pub(crate) fn page_url(&self) -> Option<String> {
+    /// The current page's URL without its query, and its query, or `None` outside a request.
+    pub(crate) fn page(&self) -> Option<(String, &str)> {
         let request = self.state.request.as_ref()?;
 
-        Some(crate::routing::url::join(&request.root, &request.path))
+        Some((crate::routing::url::join(&request.root, &request.path), &request.query))
     }
 
     pub(crate) fn head_config(&self) -> &HeadConfig {

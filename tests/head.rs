@@ -128,6 +128,45 @@ async fn merge_takes_anything_that_converts_into_a_head() {
 }
 
 #[tokio::test]
+async fn canonical_links_keep_only_the_listed_query_parameters_in_the_listed_order() {
+    let (_root, builder) = configure("canonical-query", false);
+    let app = builder
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/blog", || async {
+                    head::merge(Head::new().canonical_with_query(["page", "sort"]));
+
+                    page()
+                });
+                route.get("/missing", || async {
+                    head::merge(Head::new().canonical_with_query(["page"]));
+
+                    Err::<(), _>(laravel::abort(404))
+                });
+            });
+        })
+        .create();
+
+    app.get("/blog?utm_source=news&sort=a%26b+c&page=2")
+        .await
+        .assert_head()
+        .link("canonical", "http://localhost/blog?page=2&sort=a%26b+c");
+    app.get("/blog?page=3")
+        .await
+        .assert_head()
+        .link("canonical", "http://localhost/blog?page=3");
+    app.get("/blog?utm_source=news")
+        .await
+        .assert_head()
+        .link("canonical", "http://localhost/blog");
+    app.get("/missing?page=2")
+        .await
+        .assert_not_found()
+        .assert_head()
+        .missing("canonical");
+}
+
+#[tokio::test]
 async fn outside_a_request_the_head_renders_the_defaults_without_a_canonical_link() {
     let (_root, builder) = configure("outside", false);
     let app = builder.create();

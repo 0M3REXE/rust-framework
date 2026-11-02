@@ -12,13 +12,42 @@ use crate::html::escape_into;
 pub(crate) struct Urls<'a> {
     /// The root that [`url::to`](crate::url::to) uses, such as `https://example.com`.
     pub(crate) root: &'a str,
-    /// The current page's URL without its query, or `None` outside a request.
-    pub(crate) page: Option<&'a str>,
+    /// The current page, or `None` outside a request.
+    pub(crate) page: Option<Page<'a>>,
 }
 
 impl Urls<'_> {
     pub(crate) fn resolve(&self, href: &str) -> String {
         crate::routing::url::join(self.root, href)
+    }
+}
+
+/// The current page's URL and query.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Page<'a> {
+    /// The URL without its query.
+    pub(crate) url: &'a str,
+    /// The query, percent-encoded and without its `?`.
+    pub(crate) query: &'a str,
+}
+
+impl Page<'_> {
+    /// The URL with only the named query parameters, in the order named.
+    pub(crate) fn url_keeping(&self, kept: &[String]) -> String {
+        let pairs: Vec<_> = url::form_urlencoded::parse(self.query.as_bytes()).collect();
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        for name in kept {
+            for (_, value) in pairs.iter().filter(|(key, _)| key == name) {
+                query.append_pair(name, value);
+            }
+        }
+        let query = query.finish();
+
+        if query.is_empty() {
+            self.url.to_owned()
+        } else {
+            format!("{}?{query}", self.url)
+        }
     }
 }
 

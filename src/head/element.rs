@@ -177,8 +177,8 @@ impl Element {
             )),
             Self::Link(link) => {
                 let href = match &link.href {
-                    Href::CurrentPage => match urls.page {
-                        Some(page) => page.to_owned(),
+                    Href::CurrentPage(kept) => match urls.page {
+                        Some(page) => page.url_keeping(kept),
                         None => return,
                     },
                     Href::Url(href) if link.rel == "canonical" => urls.resolve(href),
@@ -325,8 +325,8 @@ pub struct Link {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Href {
     Url(String),
-    /// The current page's URL, known when the head renders.
-    CurrentPage,
+    /// The current page's URL with the named query parameters, known when the head renders.
+    CurrentPage(Vec<String>),
 }
 
 impl Link {
@@ -340,10 +340,10 @@ impl Link {
         }
     }
 
-    pub(crate) fn current_page(rel: &str) -> Self {
+    pub(crate) fn current_page(rel: &str, kept: Vec<String>) -> Self {
         Self {
             rel: rel.to_owned(),
-            href: Href::CurrentPage,
+            href: Href::CurrentPage(kept),
             attributes: Vec::new(),
         }
     }
@@ -381,7 +381,7 @@ impl Link {
     fn href_text(&self) -> &str {
         match &self.href {
             Href::Url(href) => href,
-            Href::CurrentPage => "",
+            Href::CurrentPage(_) => "",
         }
     }
 

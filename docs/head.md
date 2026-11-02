@@ -67,6 +67,8 @@ Application::configure()
 
 `canonical()` links to the current page's URL without its query string. The URL starts with the request's root, as [`url::to`](urls.md) does, so it follows your trusted proxies. To link elsewhere, use `canonical_url("/posts/1")`.
 
+`canonical_with_query(["page"])` also links to the current page, but keeps the listed query parameters, so page 2 of a list links to `https://example.com/blog?page=2` while tracking parameters, such as `utm_source`, drop out. The kept parameters follow the order of your list, so the URL stays the same whatever order the request uses. A parameter that the request doesn't have is left out, and without any, the URL has no `?`.
+
 <a name="titles"></a>
 ### Titles
 
@@ -220,7 +222,7 @@ Head::new()
     .link(Link::new("search", "/opensearch.xml").attr("type", "application/opensearchdescription+xml"))
 ```
 
-A font preload also gets `crossorigin`. `meta` writes `property` for Open Graph names, such as `og:locale:alternate` and `article:author`, and `name` for the rest. Names that have a method of their own write the same entry, so `meta("og:image", url)` is `og_image(url)`. To choose the attribute or add a media query, use `meta_tag(Meta::property(..))` or `meta_tag(Meta::name(..).media(..))`.
+A font preload also gets `crossorigin`. On a paginated list, pair `prev_page` and `next_page` with `canonical_with_query(["page"])`, so each page is its own canonical URL instead of pointing at the first page. `meta` writes `property` for Open Graph names, such as `og:locale:alternate` and `article:author`, and `name` for the rest. Names that have a method of their own write the same entry, so `meta("og:image", url)` is `og_image(url)`. To choose the attribute or add a media query, use `meta_tag(Meta::property(..))` or `meta_tag(Meta::name(..).media(..))`.
 
 Static tags, such as `charset` and `viewport`, belong in your layout.
 
