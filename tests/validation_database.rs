@@ -111,7 +111,7 @@ impl ValidatesRequest for Invitation {
     }
 
     async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        let team_id = request.input("team_id").and_then(Value::as_i64);
+        let team_id = request.integer("team_id");
 
         Ok(rules.field(
             "email",

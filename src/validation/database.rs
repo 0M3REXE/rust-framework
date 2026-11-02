@@ -9,8 +9,8 @@ use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::{is_identifier_path, quote};
 use crate::db::{self, Condition, Driver, Expr, IntoCondition, col};
 
-/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips and the rows it checks. It
-/// converts into a [`Rule`](super::Rule).
+/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips and the rows it filters to.
+/// It converts into a [`Rule`](super::Rule).
 ///
 /// ```
 /// use laravel::db::col;
@@ -28,7 +28,7 @@ pub struct Unique {
     ignore_column: String,
 }
 
-/// A [`Rule::exists`](super::Rule::exists) rule, with the rows it checks. It converts into a
+/// A [`Rule::exists`](super::Rule::exists) rule, with the rows it filters to. It converts into a
 /// [`Rule`](super::Rule).
 ///
 /// ```
@@ -112,9 +112,9 @@ impl Unique {
         self
     }
 
-    /// Count only the rows that meet `condition`, such as the rows of one team. Each call adds a
-    /// condition that must also hold, as [`Builder::filter`](crate::db::Builder::filter) does, and
-    /// `None` adds nothing.
+    /// Check only the rows that meet `condition`, such as the rows of one team. Each call adds a
+    /// condition that must also hold, as [`Builder::filter`](crate::db::Builder::filter) does. A
+    /// `None` condition adds nothing.
     ///
     /// ```
     /// use laravel::db::col;
@@ -172,7 +172,7 @@ impl Exists {
 
     /// Accept only the rows that meet `condition`, such as categories that aren't archived. Each
     /// call adds a condition that must also hold, as [`Builder::filter`](crate::db::Builder::filter)
-    /// does, and `None` adds nothing.
+    /// does. A `None` condition adds nothing.
     ///
     /// ```
     /// use laravel::db::col;

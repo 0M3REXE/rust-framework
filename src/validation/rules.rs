@@ -1156,7 +1156,7 @@ impl Rule {
     /// passes, and the field reports its type error.
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
-    /// skip and filter the rows it counts. To list it with other rules, pass the rules as a tuple.
+    /// skip and filter the rows it checks. To list it with other rules, pass the rules as a tuple.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
