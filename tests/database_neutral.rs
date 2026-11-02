@@ -491,7 +491,7 @@ async fn typed_returning_contract(connection: &AnyConnection) -> laravel::Result
     }
     let json_type = match connection.driver() {
         Driver::Postgres => "JSONB",
-        Driver::MySql => "JSON",
+        Driver::MySql | Driver::MariaDb => "JSON",
         Driver::Sqlite => "TEXT",
     };
     connection
@@ -543,7 +543,7 @@ async fn typed_returning_contract(connection: &AnyConnection) -> laravel::Result
     assert_eq!(records[1].roles, ["reader", "editor"]);
     tx.commit().await?;
 
-    if connection.driver() != Driver::MySql {
+    if !matches!(connection.driver(), Driver::MySql | Driver::MariaDb) {
         let mut records = connection
             .query("UPDATE neutral_returned SET label = 'updated' RETURNING id, label, roles")
             .update_returning_all_as::<Record>()
@@ -650,7 +650,7 @@ async fn typed_returning_contract(connection: &AnyConnection) -> laravel::Result
 async fn insert_returning_contract(connection: &AnyConnection) -> laravel::Result<()> {
     let identity = match connection.driver() {
         Driver::Postgres => "SERIAL PRIMARY KEY",
-        Driver::MySql => "BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY",
+        Driver::MySql | Driver::MariaDb => "BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY",
         Driver::Sqlite => "INTEGER PRIMARY KEY",
     };
     connection
@@ -660,7 +660,7 @@ async fn insert_returning_contract(connection: &AnyConnection) -> laravel::Resul
         .statement()
         .await?;
     let insert = match connection.driver() {
-        Driver::MySql => "INSERT INTO neutral_insert_ids (label) VALUES (?)",
+        Driver::MySql | Driver::MariaDb => "INSERT INTO neutral_insert_ids (label) VALUES (?)",
         Driver::Postgres => "INSERT INTO neutral_insert_ids (label) VALUES ($1) RETURNING id",
         Driver::Sqlite => "INSERT INTO neutral_insert_ids (label) VALUES (?) RETURNING id",
     };
@@ -678,7 +678,7 @@ async fn insert_returning_contract(connection: &AnyConnection) -> laravel::Resul
         Some(1)
     );
 
-    if connection.driver() == Driver::MySql {
+    if matches!(connection.driver(), Driver::MySql | Driver::MariaDb) {
         assert_eq!(
             connection
                 .query("INSERT IGNORE INTO neutral_insert_ids (label) VALUES (?)")
@@ -767,7 +767,7 @@ async fn unsigned_contract(connection: &AnyConnection) -> laravel::Result<()> {
     );
     let maximum = u64::MAX;
     let beyond_signed = big + 1;
-    if connection.driver() == Driver::MySql {
+    if matches!(connection.driver(), Driver::MySql | Driver::MariaDb) {
         for value in [beyond_signed, maximum] {
             assert_eq!(
                 db::query!(connection, "SELECT {value}").scalar::<u64>().await?,
@@ -1163,7 +1163,7 @@ async fn validated_payment_contract(definition: ConnectionConfig) -> laravel::Re
     let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
     let decimal = match connection.driver() {
         Driver::Postgres => "NUMERIC",
-        Driver::MySql => "DECIMAL(60,30)",
+        Driver::MySql | Driver::MariaDb => "DECIMAL(60,30)",
         Driver::Sqlite => "TEXT",
     };
     connection.query(db::sqlx::AssertSqlSafe(format!(
@@ -1233,7 +1233,7 @@ async fn validated_payment_contract(definition: ConnectionConfig) -> laravel::Re
 }
 
 async fn json_and_identifier_contract(connection: &AnyConnection) -> laravel::Result<()> {
-    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Json)]
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Json)]
     struct Preferences {
         theme: String,
         notifications: bool,
@@ -1251,7 +1251,7 @@ async fn json_and_identifier_contract(connection: &AnyConnection) -> laravel::Re
     }
     let (uuid_type, json_type) = match connection.driver() {
         Driver::Postgres => ("UUID", "JSONB"),
-        Driver::MySql => ("VARCHAR(36)", "JSON"),
+        Driver::MySql | Driver::MariaDb => ("VARCHAR(36)", "JSON"),
         Driver::Sqlite => ("TEXT", "TEXT"),
     };
     connection.query(db::sqlx::AssertSqlSafe(format!(
@@ -1279,6 +1279,11 @@ async fn json_and_identifier_contract(connection: &AnyConnection) -> laravel::Re
     assert_eq!(row.try_get::<uuid::Uuid>("id")?, user.id);
     assert_eq!(row.try_get::<ulid::Ulid>("ulid")?, user.ulid);
     assert_eq!(row.try_get::<db::Json<Preferences>>("preferences")?.0, user.preferences);
+    assert_eq!(row.try_get::<Preferences>("preferences")?, user.preferences);
+    assert_eq!(
+        row.try_get::<Option<Preferences>>("preferences")?,
+        Some(user.preferences.clone())
+    );
     assert_eq!(
         row.try_get::<serde_json::Value>("roles")?,
         serde_json::json!(["admin", "editor"])
@@ -1399,7 +1404,7 @@ async fn json_and_identifier_contract(connection: &AnyConnection) -> laravel::Re
 async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::Result<()> {
     let (time_type, datetime_type, timestamp_type, decimal_type) = match connection.driver() {
         Driver::Postgres => ("TIME(6)", "TIMESTAMP(6)", "TIMESTAMPTZ(6)", "NUMERIC(60,30)"),
-        Driver::MySql => ("TIME(6)", "DATETIME(6)", "TIMESTAMP(6)", "DECIMAL(60,30)"),
+        Driver::MySql | Driver::MariaDb => ("TIME(6)", "DATETIME(6)", "TIMESTAMP(6)", "DECIMAL(60,30)"),
         Driver::Sqlite => ("TEXT", "TEXT", "TEXT", "TEXT"),
     };
     connection.query(db::sqlx::AssertSqlSafe(format!(
@@ -1499,7 +1504,7 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
     let result = db::query!(connection, "SELECT {past} AS before_epoch")
         .scalar::<Timestamp>()
         .await;
-    if connection.driver() == Driver::MySql && mariadb(connection).await? {
+    if matches!(connection.driver(), Driver::MySql | Driver::MariaDb) && mariadb(connection).await? {
         assert!(result.is_err(), "MariaDB reads a TIMESTAMP before the epoch as NULL");
     } else {
         assert_eq!(result?, Some(past));
@@ -1507,7 +1512,7 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
     let precise: DateTime = "1999-12-31T23:59:59.123456789".parse()?;
     let expected: DateTime = match connection.driver() {
         Driver::Postgres => "1999-12-31T23:59:59.123457".parse()?,
-        Driver::MySql => "1999-12-31T23:59:59.123456".parse()?,
+        Driver::MySql | Driver::MariaDb => "1999-12-31T23:59:59.123456".parse()?,
         Driver::Sqlite => precise,
     };
     assert_eq!(
@@ -1550,7 +1555,10 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
                 .await
                 .is_err()
         );
-        assert!(connection.query("SELECT 0.1").scalar::<Decimal>().await.is_err());
+        assert_eq!(
+            connection.query("SELECT 0.1").scalar::<Decimal>().await?,
+            Some("0.1".parse::<Decimal>()?)
+        );
         assert!(
             connection
                 .query("SELECT 'not a decimal'")

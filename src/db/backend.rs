@@ -10,6 +10,7 @@ use crate::{Error, Result};
 pub trait Backend:
     Database<Connection: Sync, Arguments: Clone> + sqlx::database::HasStatementCache + Sync + private::Sealed
 {
+    /// The backend's dialect. MariaDB shares the MySQL backend, so a connection's `driver` tells the two apart.
     #[doc(hidden)]
     const DRIVER: Driver;
     #[doc(hidden)]
@@ -135,7 +136,7 @@ impl Backend for sqlx::MySql {
 
     fn native(source: &Source) -> Option<&sqlx::mysql::MySqlConnectOptions> {
         match source {
-            Source::MySql(options) => Some(options),
+            Source::MySql(options) | Source::MariaDb(options) => Some(options),
             _ => None,
         }
     }

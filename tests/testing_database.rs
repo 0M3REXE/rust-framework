@@ -71,7 +71,7 @@ async fn statement(sql: String) -> laravel::Result<()> {
 async fn seed(table: &str) -> laravel::Result<()> {
     let (decimal, json) = match db::default_connection()?.driver() {
         Driver::Postgres => ("NUMERIC(10, 3)", "JSON"),
-        Driver::MySql => ("DECIMAL(10, 3)", "JSON"),
+        Driver::MySql | Driver::MariaDb => ("DECIMAL(10, 3)", "JSON"),
         Driver::Sqlite => ("NUMERIC", "TEXT"),
     };
     statement(format!("DROP TABLE IF EXISTS {table}")).await?;

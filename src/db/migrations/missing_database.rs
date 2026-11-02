@@ -28,7 +28,7 @@ impl MissingDatabase {
                 .and_then(|error| error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>())
                 .is_some_and(|error| error.code() == "3D000"),
             #[cfg(feature = "database-mysql")]
-            Driver::MySql => error
+            Driver::MySql | Driver::MariaDb => error
                 .and_then(|error| error.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
                 .is_some_and(|error| error.number() == 1049),
             _ => false,
@@ -55,7 +55,7 @@ impl MissingDatabase {
                 (name, Source::Postgres(options.database("postgres")))
             }
             #[cfg(feature = "database-mysql")]
-            Driver::MySql => {
+            Driver::MySql | Driver::MariaDb => {
                 let options = <sqlx::MySql as Backend>::options(&source, Path::new(""), None)?;
                 let name = database_name(options.get_database())?;
                 // Every MySQL and MariaDB account can open `information_schema`.
@@ -76,7 +76,9 @@ impl MissingDatabase {
     pub(super) async fn create(self, manager: &DatabaseManager) -> Result<()> {
         let sql = match self.driver {
             Driver::Postgres => format!("CREATE DATABASE \"{}\"", self.name.replace('"', "\"\"")),
-            Driver::MySql => format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``")),
+            Driver::MySql | Driver::MariaDb => {
+                format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``"))
+            }
             Driver::Sqlite => unreachable!("only PostgreSQL and MySQL databases are created"),
         };
         let server = manager.connect(self.server)?;

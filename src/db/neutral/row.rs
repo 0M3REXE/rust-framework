@@ -3,7 +3,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use sqlx::TypeInfo as _;
 use sqlx::types::chrono;
 use sqlx::{Column as _, Row as _, ValueRef as _};
@@ -41,6 +40,20 @@ use super::temporal;
 ///
 /// Every [`Decode`] type maps from a row with exactly one column, so `select_as::<i64>()`
 /// reads one value from each row. Use `Option<T>` when the column can be SQL NULL.
+///
+/// A tuple of 1 to 12 [`Decode`] types maps from a row with one column per element, by position.
+/// A row with a different number of columns fails.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use std::collections::HashMap;
+///
+/// use laravel::db;
+///
+/// let titles: HashMap<String, String> =
+///     db::table("roles").select(["name", "title"]).get::<(String, String)>().await?.into_iter().collect();
+/// # Ok(()) }
+/// ```
 pub trait FromRow: Sized {
     /// Decode this value from a row, returning missing-column or decoding errors.
     ///
@@ -57,9 +70,45 @@ impl<T: Decode> FromRow for T {
                 "a single-value database query must return exactly one column",
             ));
         }
-        row.try_get(0_usize)
+        let name = row.column_names()[0].to_owned();
+        row.try_get(name)
     }
 }
+
+macro_rules! tuple_from_row {
+    ($(($($item:ident $index:literal),+)),+) => { $(
+        impl<$($item: Decode),+> FromRow for ($($item,)+) {
+            fn from_row(row: &AnyRow) -> Result<Self> {
+                let expected = [$($index),+].len();
+                if row.len() != expected {
+                    return Err(crate::abort_with(
+                        500,
+                        format!(
+                            "a database query mapped to a tuple must return one column per element, {expected} expected and {} returned",
+                            row.len()
+                        ),
+                    ));
+                }
+                Ok(($(row.try_get::<$item>(ColumnIndex::Position($index))?,)+))
+            }
+        }
+    )+ };
+}
+
+tuple_from_row!(
+    (A 0),
+    (A 0, B 1),
+    (A 0, B 1, C 2),
+    (A 0, B 1, C 2, D 3),
+    (A 0, B 1, C 2, D 3, E 4),
+    (A 0, B 1, C 2, D 3, E 4, F 5),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10),
+    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11)
+);
 
 /// A native row decoded only when a column is requested.
 /// Unsupported native columns remain accessible by matching the driver's variant.
@@ -118,30 +167,31 @@ impl AnyRow {
     /// Fails for missing columns, SQL NULL without `Option`, incompatible types or integer overflow.
     /// Decoding errors identify the column as requested, by name or position.
     pub fn try_get<'a, T: Decode>(&self, index: impl Into<ColumnIndex<'a>>) -> Result<T> {
-        let (index, name) = match index.into() {
-            ColumnIndex::Position(index) => (dispatch!(self, AnyRow, row => row.try_column(index)?.ordinal()), None),
+        let (index, label) = match index.into() {
+            ColumnIndex::Position(index) => (
+                dispatch!(self, AnyRow, row => row.try_column(index)?.ordinal()),
+                index.to_string(),
+            ),
             ColumnIndex::Name(name) => (
                 dispatch!(self, AnyRow, row => row.try_column(name.as_ref())?.ordinal()),
-                Some(name),
+                name.into_owned(),
             ),
         };
 
-        self.decode(index).map_err(|error| match (error, name) {
-            (sqlx::Error::ColumnDecode { source, .. }, Some(name)) => sqlx::Error::ColumnDecode {
-                index: name.into_owned(),
-                source,
-            }
-            .into(),
-            (error, _) => error.into(),
-        })
-    }
-
-    fn decode<T: Decode>(&self, index: usize) -> sqlx::Result<T> {
         // Reject SQL NULL before native decoders can substitute an empty value...
-        if !T::NULLABLE && dispatch!(self, AnyRow, row => row.try_get_raw(index)?.is_null()) {
-            return Err(conversion_error(index, sqlx::error::UnexpectedNullError));
-        }
-        T::decode(self, index)
+        let result = if !T::NULLABLE && dispatch!(self, AnyRow, row => row.try_get_raw(index)?.is_null()) {
+            Err(sqlx::error::UnexpectedNullError.into())
+        } else {
+            T::decode(self, index)
+        };
+
+        result.map_err(|cause| {
+            sqlx::Error::ColumnDecode {
+                index: label,
+                source: cause.into(),
+            }
+            .into()
+        })
     }
 
     /// The number of columns, without decoding their values.
@@ -162,65 +212,116 @@ impl AnyRow {
 
 /// A value supported by the driver-neutral row interface.
 /// The trait is implemented for primitives, temporal types, decimals, JSON, identifiers and nullable forms.
+///
+/// Implement it for your own column types, usually by decoding a supported type and converting it.
+/// `AnyRow::try_get` rejects SQL NULL before calling `decode`, and `Option<T>` decodes NULL as `None`
+/// for every `T: Decode`. A type that implements `Decode` also maps a one-column row with
+/// [`FromRow`], so it works as a `FromRow` field and with `pluck` and `value`.
+///
+/// ```
+/// use std::net::SocketAddr;
+///
+/// use laravel::db::{AnyRow, Decode};
+///
+/// struct Email(String);
+///
+/// impl Decode for Email {
+///     fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+///         String::decode(row, index).map(Email)
+///     }
+/// }
+///
+/// struct Endpoint(SocketAddr);
+///
+/// impl Decode for Endpoint {
+///     fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+///         Ok(Endpoint(String::decode(row, index)?.parse()?))
+///     }
+/// }
+/// ```
 #[diagnostic::on_unimplemented(note = "mark a `FromRow` field `#[db(json)]` to decode it from a JSON column")]
-pub trait Decode: private::Sealed + Sized {
-    #[doc(hidden)]
+pub trait Decode: Sized {
+    /// Whether SQL NULL decodes into this type, as it does into `Option<T>`.
+    /// When `false`, `AnyRow::try_get` fails on NULL without calling [`Decode::decode`].
     const NULLABLE: bool = false;
-    #[doc(hidden)]
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self>;
-}
 
-mod private {
-    #[doc(hidden)]
-    pub trait Sealed {}
+    /// Decode the column at a zero-based position.
+    ///
+    /// # Errors
+    /// Returns an error when the column's value can't be converted into this type.
+    fn decode(row: &AnyRow, index: usize) -> Result<Self>;
 }
 
 #[doc(hidden)]
-pub use private::Sealed as __DecodeSealed;
-
-#[doc(hidden)]
-pub fn __decode_enum<T: serde::de::DeserializeOwned>(row: &AnyRow, index: usize) -> sqlx::Result<T> {
+pub fn __decode_enum<T: serde::de::DeserializeOwned>(row: &AnyRow, index: usize) -> Result<T> {
     let value = String::decode(row, index)?;
-    serde_json::from_value(serde_json::Value::String(value)).map_err(|error| conversion_error(index, error))
+    Ok(serde_json::from_value(serde_json::Value::String(value))?)
 }
 
-pub(super) fn conversion_error(index: usize, error: impl Into<sqlx::error::BoxDynError>) -> sqlx::Error {
-    sqlx::Error::ColumnDecode {
-        index: index.to_string(),
-        source: error.into(),
+/// The cause of a native decoding error, without the column `try_get` adds itself.
+pub(super) fn native(error: sqlx::Error) -> crate::Error {
+    match error {
+        sqlx::Error::ColumnDecode { source, .. } => anyhow::Error::from_boxed(source).into(),
+        error => error.into(),
     }
 }
 
-impl private::Sealed for i64 {}
 impl Decode for i64 {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-        match row {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        let value = match row {
             #[cfg(feature = "database-postgres")]
-            AnyRow::Postgres(row) => match row.try_get_raw(index)?.type_info().name() {
-                "INT2" => row.try_get::<i16, _>(index).map(Self::from),
-                "INT4" => row.try_get::<i32, _>(index).map(Self::from),
-                _ => row.try_get(index),
+            AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "INT2" => native_row.try_get::<i16, _>(index).map(Self::from),
+                "INT4" => native_row.try_get::<i32, _>(index).map(Self::from),
+                "NUMERIC" => return whole(&Decimal::decode(row, index)?),
+                _ => native_row.try_get(index),
             },
             #[cfg(feature = "database-mysql")]
-            AnyRow::MySql(row) => {
-                if row.try_get_raw(index)?.type_info().name().contains("UNSIGNED") {
-                    let value = row.try_get::<u64, _>(index)?;
-                    return Self::try_from(value).map_err(|error| conversion_error(index, error));
+            AnyRow::MySql(native_row) => {
+                let type_name = native_row.try_get_raw(index)?.type_info().name().to_owned();
+                if type_name.contains("UNSIGNED") {
+                    let value = native_row.try_get::<u64, _>(index).map_err(native)?;
+                    return Ok(Self::try_from(value)?);
                 }
-                row.try_get(index)
+                if type_name == "DECIMAL" {
+                    return whole(&Decimal::decode(row, index)?);
+                }
+                // SQLx has no Rust type for YEAR, which MySQL 8.4 reports for `year(..)`. It
+                // arrives as a two-byte integer.
+                if type_name == "YEAR" {
+                    return native_row
+                        .try_get_unchecked::<u16, _>(index)
+                        .map(Self::from)
+                        .map_err(native);
+                }
+                native_row.try_get(index)
             }
             #[cfg(feature = "database-sqlite")]
             AnyRow::Sqlite(row) => row.try_get(index),
-        }
+        };
+
+        value.map_err(native)
     }
+}
+
+/// A whole number that arrived as a decimal, such as a `sum` of integers on PostgreSQL or MySQL.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+fn whole(value: &Decimal) -> Result<i64> {
+    use bigdecimal::ToPrimitive as _;
+
+    if !value.is_integer() {
+        return Err(anyhow::anyhow!("the decimal {value} isn't a whole number").into());
+    }
+    value
+        .to_i64()
+        .ok_or_else(|| anyhow::anyhow!("the decimal {value} doesn't fit in an i64").into())
 }
 
 macro_rules! integer {
     ($($type:ty),+) => { $(
-        impl private::Sealed for $type {}
         impl Decode for $type {
-            fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-                Self::try_from(i64::decode(row, index)?).map_err(|error| conversion_error(index, error))
+            fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+                Ok(Self::try_from(i64::decode(row, index)?)?)
             }
         }
     )+ };
@@ -228,25 +329,23 @@ macro_rules! integer {
 
 integer!(i8, i16, i32);
 
-impl private::Sealed for u64 {}
 impl Decode for u64 {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         match row {
             #[cfg(feature = "database-mysql")]
-            AnyRow::MySql(native) if native.try_get_raw(index)?.type_info().name().contains("UNSIGNED") => {
-                native.try_get(index)
+            AnyRow::MySql(native_row) if native_row.try_get_raw(index)?.type_info().name().contains("UNSIGNED") => {
+                native_row.try_get(index).map_err(native)
             }
-            _ => Self::try_from(i64::decode(row, index)?).map_err(|error| conversion_error(index, error)),
+            _ => Ok(Self::try_from(i64::decode(row, index)?)?),
         }
     }
 }
 
 macro_rules! unsigned {
     ($($type:ty),+) => { $(
-        impl private::Sealed for $type {}
         impl Decode for $type {
-            fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-                Self::try_from(u64::decode(row, index)?).map_err(|error| conversion_error(index, error))
+            fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+                Ok(Self::try_from(u64::decode(row, index)?)?)
             }
         }
     )+ };
@@ -254,38 +353,54 @@ macro_rules! unsigned {
 
 unsigned!(u8, u16, u32, usize);
 
-impl private::Sealed for f64 {}
 impl Decode for f64 {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-        match row {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        let value = match row {
             #[cfg(feature = "database-postgres")]
             AnyRow::Postgres(row) if row.try_get_raw(index)?.type_info().name() == "FLOAT4" => {
                 row.try_get::<f32, _>(index).map(Self::from)
             }
             _ => dispatch!(row, AnyRow, row => row.try_get(index)),
-        }
+        };
+
+        value.map_err(native)
     }
 }
 
 macro_rules! native {
     ($($type:ty),+) => { $(
-        impl private::Sealed for $type {}
         impl Decode for $type {
-            fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-                dispatch!(row, AnyRow, row => row.try_get(index))
+            fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+                dispatch!(row, AnyRow, row => row.try_get(index)).map_err(native)
             }
         }
     )+ };
 }
 
-native!(bool, f32, String, Vec<u8>);
+native!(bool, f32, Vec<u8>);
+
+/// A PostgreSQL `uuid` reads as text too, as MySQL and SQLite store it.
+impl Decode for String {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        match row {
+            #[cfg(feature = "database-postgres")]
+            AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "UUID" => Ok(Uuid::decode(row, index)?.to_string()),
+                _ => native_row.try_get(index).map_err(native),
+            },
+            #[cfg(feature = "database-mysql")]
+            AnyRow::MySql(row) => row.try_get(index).map_err(native),
+            #[cfg(feature = "database-sqlite")]
+            AnyRow::Sqlite(row) => row.try_get(index).map_err(native),
+        }
+    }
+}
 
 macro_rules! address {
     ($($type:ty),+) => { $(
-        impl private::Sealed for $type {}
         impl Decode for $type {
-            fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-                String::decode(row, index)?.parse().map_err(|error| conversion_error(index, error))
+            fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+                Ok(String::decode(row, index)?.parse()?)
             }
         }
     )+ };
@@ -293,41 +408,75 @@ macro_rules! address {
 
 address!(IpAddr, Ipv4Addr, Ipv6Addr);
 
-impl<T: serde::de::DeserializeOwned> private::Sealed for Json<T> {}
 impl<T: serde::de::DeserializeOwned> Decode for Json<T> {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-        dispatch!(row, AnyRow, row => row.try_get(index))
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        dispatch!(row, AnyRow, row => row.try_get(index)).map_err(native)
     }
 }
 
-impl private::Sealed for serde_json::Value {}
 impl Decode for serde_json::Value {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         Json::<Self>::decode(row, index).map(|value| value.0)
     }
 }
 
-impl private::Sealed for Uuid {}
 impl Decode for Uuid {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         match row {
             #[cfg(feature = "database-postgres")]
-            AnyRow::Postgres(native) if native.try_get_raw(index)?.type_info().name() == "UUID" => {
-                native.try_get(index)
+            AnyRow::Postgres(native_row) if native_row.try_get_raw(index)?.type_info().name() == "UUID" => {
+                native_row.try_get(index).map_err(native)
             }
-            _ => String::decode(row, index)?
-                .parse()
-                .map_err(|error| conversion_error(index, error)),
+            _ => Ok(String::decode(row, index)?.parse()?),
         }
     }
 }
 
-impl private::Sealed for Ulid {}
+/// pgvector sends a vector as its dimension count, an unused word, and big-endian floats, and
+/// MariaDB as packed little-endian floats.
+impl Decode for crate::db::Vector {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        let components: Vec<f32> = match row {
+            #[cfg(feature = "database-postgres")]
+            AnyRow::Postgres(native_row) => {
+                let value = native_row.try_get_raw(index)?;
+                match value.format() {
+                    sqlx::postgres::PgValueFormat::Binary => {
+                        let bytes = value.as_bytes().map_err(anyhow::Error::from_boxed)?;
+                        bytes
+                            .get(4..)
+                            .ok_or_else(|| crate::abort_with(500, "a pgvector value is shorter than its header"))?
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|chunk| f32::from_be_bytes(*chunk))
+                            .collect()
+                    }
+                    sqlx::postgres::PgValueFormat::Text => {
+                        serde_json::from_str(value.as_str().map_err(anyhow::Error::from_boxed)?)?
+                    }
+                }
+            }
+            #[cfg(feature = "database-mysql")]
+            AnyRow::MySql(native_row) => native_row
+                .try_get_unchecked::<Vec<u8>, _>(index)
+                .map_err(native)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
+                .collect(),
+            #[cfg(feature = "database-sqlite")]
+            AnyRow::Sqlite(_) => return Err(crate::abort_with(500, "SQLite has no vector columns")),
+        };
+
+        Ok(components.into())
+    }
+}
+
 impl Decode for Ulid {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
-        String::decode(row, index)?
-            .parse()
-            .map_err(|error| conversion_error(index, error))
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        Ok(String::decode(row, index)?.parse()?)
     }
 }
 
@@ -342,21 +491,32 @@ macro_rules! temporal {
         );
     };
     ($type:ty, $native:ty, $convert:ident, $mysql:expr, $sqlite:expr) => {
-        impl private::Sealed for $type {}
+        temporal!(
+            $type,
+            $native,
+            $convert,
+            |row: &sqlx::postgres::PgRow, index| row.try_get::<$native, _>(index),
+            $mysql,
+            $sqlite
+        );
+    };
+    ($type:ty, $native:ty, $convert:ident, $postgres:expr, $mysql:expr, $sqlite:expr) => {
         impl Decode for $type {
-            fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+            fn decode(row: &AnyRow, index: usize) -> Result<Self> {
                 let value = match row {
                     #[cfg(feature = "database-postgres")]
                     AnyRow::Postgres(row) => {
-                        temporal::guard_postgres(row, index)?;
-                        row.try_get::<$native, _>(index)
+                        temporal::guard_postgres(row, index).map_err(native)?;
+                        ($postgres)(row, index)
                     }
                     #[cfg(feature = "database-mysql")]
                     AnyRow::MySql(row) => ($mysql)(row, index),
                     #[cfg(feature = "database-sqlite")]
                     AnyRow::Sqlite(row) => ($sqlite)(row, index),
-                }?;
-                temporal::$convert(value).map_err(|error| conversion_error(index, error))
+                }
+                .map_err(native)?;
+
+                temporal::$convert(value).map_err(|error| anyhow::Error::from_boxed(error.into()).into())
             }
         }
     };
@@ -370,43 +530,77 @@ temporal!(
     temporal::mysql_time,
     |row: &sqlx::sqlite::SqliteRow, index| row.try_get::<chrono::NaiveTime, _>(index)
 );
+// A date and time column with a time zone and one without both decode into `DateTime` and
+// `Timestamp`. SQLx runs every connection in UTC, so a value without a time zone is a UTC time.
 temporal!(
     DateTime,
     chrono::NaiveDateTime,
     from_datetime,
-    |row: &sqlx::mysql::MySqlRow, index| row.try_get::<chrono::NaiveDateTime, _>(index),
+    |row: &sqlx::postgres::PgRow, index| match row.try_get_raw(index)?.type_info().name() {
+        "TIMESTAMPTZ" => row
+            .try_get::<chrono::DateTime<chrono::Utc>, _>(index)
+            .map(|value| value.naive_utc()),
+        _ => row.try_get::<chrono::NaiveDateTime, _>(index),
+    },
+    |row: &sqlx::mysql::MySqlRow, index| match row.try_get_raw(index)?.type_info().name() {
+        "TIMESTAMP" => row
+            .try_get::<chrono::DateTime<chrono::Utc>, _>(index)
+            .map(|value| value.naive_utc()),
+        _ => row.try_get::<chrono::NaiveDateTime, _>(index),
+    },
     temporal::sqlite_datetime
 );
 temporal!(
     Timestamp,
     chrono::DateTime<chrono::Utc>,
     from_timestamp,
+    |row: &sqlx::postgres::PgRow, index| match row.try_get_raw(index)?.type_info().name() {
+        "TIMESTAMP" => row
+            .try_get::<chrono::NaiveDateTime, _>(index)
+            .map(|value| value.and_utc()),
+        _ => row.try_get::<chrono::DateTime<chrono::Utc>, _>(index),
+    },
     |row: &sqlx::mysql::MySqlRow, index| row.try_get::<chrono::DateTime<chrono::Utc>, _>(index),
     temporal::sqlite_timestamp
 );
 
-impl private::Sealed for Decimal {}
 impl Decode for Decimal {
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         match row {
             #[cfg(feature = "database-postgres")]
-            AnyRow::Postgres(row) => row.try_get(index),
+            AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "INT2" | "INT4" | "INT8" => Ok(i64::decode(row, index)?.into()),
+                _ => native_row.try_get(index).map_err(native),
+            },
             #[cfg(feature = "database-mysql")]
-            AnyRow::MySql(row) => row.try_get(index),
+            AnyRow::MySql(native_row) => {
+                let type_name = native_row.try_get_raw(index)?.type_info().name().to_owned();
+                match type_name.split(' ').next() {
+                    Some("TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT") if type_name.contains("UNSIGNED") => {
+                        Ok(u64::decode(row, index)?.into())
+                    }
+                    Some("TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT") => {
+                        Ok(i64::decode(row, index)?.into())
+                    }
+                    _ => native_row.try_get(index).map_err(native),
+                }
+            }
             #[cfg(feature = "database-sqlite")]
-            AnyRow::Sqlite(row) => row
-                .try_get::<String, _>(index)?
-                .parse()
-                .map_err(|error| conversion_error(index, error)),
+            // A `decimal` column has numeric affinity, so SQLite stores a fraction as a float. Its
+            // shortest representation gives back the written decimal up to 15 significant digits.
+            AnyRow::Sqlite(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "INTEGER" => Ok(i64::decode(row, index)?.into()),
+                "REAL" => Ok(f64::decode(row, index)?.to_string().parse()?),
+                _ => Ok(native_row.try_get::<String, _>(index).map_err(native)?.parse()?),
+            },
         }
     }
 }
 
-impl<T: Decode> private::Sealed for Option<T> {}
 impl<T: Decode> Decode for Option<T> {
     const NULLABLE: bool = true;
 
-    fn decode(row: &AnyRow, index: usize) -> sqlx::Result<Self> {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         if dispatch!(row, AnyRow, row => row.try_get_raw(index)?.is_null()) {
             return Ok(None);
         }

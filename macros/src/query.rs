@@ -101,6 +101,50 @@ pub fn expand(input: Input) -> syn::Result<TokenStream> {
     }})
 }
 
+/// Expand `db::raw!`. A literal follows `query!`'s template rules, binding `{value}` and
+/// `{...values}`. Any other expression is SQL the caller vouches for, such as `AssertSqlSafe(..)`.
+pub fn expand_raw(input: Expr) -> syn::Result<TokenStream> {
+    let Expr::Lit(syn::ExprLit {
+        lit: Lit::Str(literal), ..
+    }) = input
+    else {
+        return Ok(quote! {
+            ::laravel::db::Raw::__verbatim(::laravel::db::sqlx::SqlSafeStr::into_sql_str(#input))
+        });
+    };
+    let raw = Ident::new("__omega_raw", Span::mixed_site());
+    let value = Ident::new("__omega_value", Span::mixed_site());
+    let first = Ident::new("__omega_first", Span::mixed_site());
+    let steps = parse_template(&literal)?
+        .into_iter()
+        .map(|part| match part {
+            Part::Sql(text) => Ok(quote! { #raw.__sql(#text); }),
+            Part::Value(name) => Ok(quote! { #raw.__value(&#name); }),
+            Part::Spread(name, None) => Ok(quote! {
+                let mut #first = true;
+                for #value in (#name).iter() {
+                    if !#first {
+                        #raw.__sql(", ");
+                    }
+                    #first = false;
+                    #raw.__value(#value);
+                }
+                #raw.__end_list(#first);
+            }),
+            Part::Spread(_, Some(_)) => Err(syn::Error::new(
+                literal.span(),
+                "`db::raw!` expands `{...values}` but not rows; use `db::query!` for row expansion",
+            )),
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+
+    Ok(quote! {{
+        let mut #raw = ::laravel::db::Raw::__template();
+        #(#steps)*
+        #raw
+    }})
+}
+
 fn parse_template(literal: &LitStr) -> syn::Result<Vec<Part>> {
     let text = literal.value();
     let mut parts = Vec::new();

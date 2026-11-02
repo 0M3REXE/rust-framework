@@ -20,6 +20,7 @@
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
     - [Migrations](#differs-migrations)
+    - [Schema builder](#differs-schema)
     - [Cache](#differs-cache)
     - [File storage](#differs-storage)
     - [Redis](#differs-redis)
@@ -392,6 +393,61 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `DB::connection('reporting')->select(..)` | `db::query!(db::connection("reporting")?, "..").select().await?` |
 | `DB::transaction(fn () => ..)`, `DB::beginTransaction()` | `db::transaction(async \|tx\| { .. }).await?`, `db::begin().await?` |
 | `DB::listen(fn ($query) => ..)` | `db::listen(\|query\| { .. })` |
+| `DB::table('users')->where('votes', '>', 100)->get()` | `db::table("users").filter(col("votes").gt(100)).get().await?` |
+| `where('votes', 100)`, `whereColumn('a', 'b')` | `filter(col("votes").eq(100))`, `filter(col("a").eq(col("b")))` |
+| `orWhere(..)`, `where(fn ($q) => ..)`, `whereNot(..)` | `\|`, parentheses, and `!` inside one `filter`: `filter(col("a").eq(1) \| col("b").eq(2))` |
+| `whereIn('id', $ids)`, `whereNull('x')`, `whereBetween('v', [1, 9])` | `col("id").is_in(&ids)`, `col("x").is_null()`, `col("v").between(1, 9)` |
+| `whereAny(['name', 'email'], 'like', $term)` | `db::any([col("name").like(term), col("email").like(term)])` |
+| `whereDate('created_at', $day)`, `whereYear(..)` | `col("created_at").date().eq(day)`, `col("created_at").year().eq(2026)` |
+| `whereJsonContains('options->languages', 'en')`, `whereJsonDoesntContain(..)` | `filter(col("options->languages").json_contains("en"))`, `filter(!col(..).json_contains(..))` |
+| `whereJsonContainsKey('options->theme')` | `filter(col("options->theme").json_has_key())` |
+| `whereJsonLength('options->languages', '>', 1)` | `filter(col("options->languages").json_length().gt(1))` |
+| `whereFullText(['title', 'body'], $terms, ['mode' => 'websearch'])` | `filter(db::search(["title", "body"], terms).websearch())` |
+| Scout's database engine ordering by `ts_rank` | `order_by(search)` for the most relevant first, or `search.relevance()` to select the score |
+| `whereVectorSimilarTo('embedding', $vector, minSimilarity: 0.4)` | `similar_to("embedding", &embedding, 0.4)`, with a precomputed `&[f32]` embedding |
+| `selectVectorDistance`, `whereVectorDistanceLessThan`, `orderByVectorDistance` | `col("embedding").cosine_distance(&embedding)`, selected with `alias`, filtered with `le`, or passed to `order_by` |
+| `orderByDesc('created_at')`, `latest()` | `order_by(col("created_at").desc())` |
+| `selectRaw`, `whereRaw`, `DB::raw(..)` | `db::raw!("votes > {minimum}")`, accepted wherever an expression is |
+| `reorder()`, `reorder('title')` | `unordered()`, `unordered().order_by("title")` |
+| `inRandomOrder()` | `order_by(db::random())` |
+| `orderByRaw('price - discount desc')` | `order_by(db::raw!("price - discount").desc())` |
+| `pluck('title', 'name')` | `select(["name", "title"]).get::<(String, String)>().await?.into_iter().collect::<HashMap<_, _>>()` |
+| `insert([..])`, `insertGetId([..], 'tag_id')` | `insert(values! { .. })`, `insert_get_id(values! { .. }, "tag_id")` |
+| `insertUsing(['user_id', 'email'], $query)` | `insert_using(["user_id", "email"], query).await?` |
+| `chunkByIdDesc(100, ..)`, `lazyByIdDesc(500)` | `chunk_by_id(100, col("id").desc())`, `lazy_by_id(500, col("id").desc())` |
+| `update(['votes' => DB::raw('votes + 1')])` | `update(values! { votes: col("votes") + 1 })`, or `increment("votes", 1)` |
+| `Schema::create('flights', function (Blueprint $table) { .. })` | `tx.schema().create("flights", \|table\| { .. }).await?` |
+| `Schema::table('users', ..)` | `tx.schema().alter("users", \|table\| { .. }).await?` |
+| `Schema::connection('reporting')->create(..)` | `db::connection("reporting")?.schema().create(..)` |
+| `Schema::drop('flights')`, `dropIfExists`, `rename('from', 'to')` | `schema().drop("flights")`, `drop_if_exists`, `rename("from", "to")` |
+| `Schema::hasTable('users')`, `hasColumn`, `hasIndex` | `schema().has_table("users").await?`, `has_column`, `has_index` |
+| `Schema::getTables()`, `getViews()`, `getColumns('users')`, `getIndexes('users')`, `getForeignKeys('users')`, `getTypes()` | `schema().tables()`, `views()`, `columns("users")`, `indexes("users")`, `foreign_keys("users")`, `types()` |
+| `Schema::ensureVectorExtensionExists()` | `schema().ensure_vector_extension()` |
+| `$table->enum('status', [..])` | `table.enumeration("status", [..])` |
+| `$table->foreignId('user_id')->constrained()->cascadeOnDelete()` | `table.foreign_id("user_id").constrained().cascade_on_delete()` |
+| `$table->foreign('user_id')->references('id')->on('users')` | `table.foreign(["user_id"]).references("users", ["id"])` |
+| `$table->string('name', 50)` | `table.string("name").length(50)` |
+| `$table->timestamp('added_at', precision: 6)` | `table.timestamp("added_at").precision(6)` |
+| `$table->timestamps(precision: 6)` | `table.timestamps().precision(6)` |
+| `$table->after('password', function ($table) { .. })` | `table.after("password", \|table\| { .. })` |
+| `->constrained(table: 'teams', column: 'uuid')` | `.references("teams").column("uuid")` |
+| `Schema::hasIndex('users', ['email'], 'unique')` | `schema().has_unique("users", ["email"])`, or `has_index` for any index |
+| `->default(new Expression('(JSON_ARRAY())'))` | `.default(db::raw!("json_array()"))` |
+| `->storedAs('price * quantity')` | `.stored_as(col("price") * col("quantity"))` |
+| `->fulltext()->language('simple')` | `.full_text()`, or `table.full_text([..]).language("simple")` |
+| A raw `ALTER TABLE .. ADD CONSTRAINT .. CHECK` statement | `table.check("products_price_check", col("price").ge(0))` |
+| `$table->dropConstrainedForeignId('user_id')` | `table.drop_constrained_foreign_id("user_id")` |
+| `->onDelete('set default')` | `.on_delete(ReferentialAction::SetDefault)` |
+| `$table->index('attributes', algorithm: 'gin')` | `table.index("attributes").algorithm("gin")` |
+| `$table->unsignedBigInteger('user_id')`, `$table->id('user_id')` | `table.foreign_id("user_id")` or `big_integer("user_id").unsigned()`, `table.big_increments("user_id")` |
+| `$table->dropForeign(['user_id'])`, `dropUnique`, `dropIndex` | `table.drop_foreign(["user_id"])`, `drop_unique`, `drop_index` |
+| `$table->binary('data', length: 16, fixed: true)` | `table.binary("data").length(16).fixed()` |
+| `$table->string('email')->unique()->online()` | `table.unique("email").online()`. The column modifier has no `online` |
+| `->instant()`, `->lock('none')` | `.instant()`, `.lock(Lock::None)`, on columns, `drop_column`, indexes, and foreign keys |
+| `->deferrable()->initiallyImmediate(false)` | `.initially_deferred()`, or `.deferrable()` alone. SQLite supports both too |
+| `lock('for update skip locked')`, `lockForUpdate()` | `skip_locked()`, `lock_for_update()`. `no_wait()` fails instead of waiting |
+| `count(DB::raw('distinct user_id'))` | `select([col("user_id").count_distinct()])` |
+| `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
 | An exception's status | [`#[derive(Status)]`](errors.md#errors-with-their-own-status) with `#[status(402)]` on the error type, or `exceptions.status::<E>(402)` for another crate's type |
@@ -562,6 +618,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
+| The `mysql` and `mariadb` drivers are separate connection drivers. The `mysql` driver also checks the server's version to tell MariaDB apart | One `database-mysql` feature runs both. The URL scheme, `mysql://` or `mariadb://`, or `ConnectionConfig::mariadb` picks the dialect, and `driver()` returns `Driver::MySql` or `Driver::MariaDb`. Laravel Omega never asks the server, so a `mysql://` URL to a MariaDB server gets MySQL's SQL |
+| `upsert` on MySQL writes `values(column)` unless the connection sets `use_upsert_alias` | On MySQL, `upsert` always uses a row alias, which needs MySQL 8.0.19 or later. On MariaDB, it writes `values(column)` |
 | New applications default to SQLite, and every bundled driver is available | New applications default to PostgreSQL. Each driver is a Cargo feature, and none is on by default, so a build skips the drivers an application doesn't use. The skeleton enables `database-postgres`. Add `database-sqlite` or `database-mysql` for the other drivers |
 | Sticky and forced-write flags live on a mutable connection object | They're scoped to one request, command, or application scope, per logical connection, so shared pools never leak them between requests |
 | Queries through a connection join its active transaction automatically | They do too. A query from a `task::spawn` task returns an error instead, and `task::background` work runs outside the transaction |
@@ -579,9 +637,16 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | A transaction started inside another on the same connection becomes a savepoint | It does too, and `transaction_with_attempts` there runs once without retries. On another connection, it starts a separate transaction with its own callbacks and retries |
 | Callback exceptions propagate after commit | A failing callback returns an `AfterCommitError`. The data is already committed, and the transaction is never retried |
 | PDO connection state follows transaction depth | Laravel Omega holds the physical connection and uses SQLx's transaction manager. An InnoDB deadlock invalidates every savepoint, so Laravel Omega discards the connection and returns the deadlock, rather than masking it with savepoint cleanup errors |
-| Connectors apply Laravel Classic's SQL modes, isolation level, timezone, and SQLite pragmas | SQLx's defaults stand unless you configure them, with native SQLx builders and ordered `initialize` SQL that runs on each new physical connection. For example, SQLite foreign keys stay off unless you enable them |
+| Connectors apply Laravel Classic's SQL modes, isolation level, timezone, and SQLite pragmas | SQLx's defaults stand unless you configure them, with native SQLx builders and ordered `initialize` SQL that runs on each new physical connection. For example, SQLx turns SQLite foreign keys on, where Laravel Classic enables them through its `foreign_key_constraints` setting |
 | Connections keep query logs and a cumulative duration, with threshold handlers | Listeners see each query's metadata and timing. Your own tooling keeps history and totals. Bindings are redacted unless disclosed with `bind_visible` |
 | `DB::afterRollBack` registers callbacks that run when a transaction rolls back | There are no rollback callbacks. Clean up where the transaction returns its error, and give locks and claims an expiry |
+| The query builder has a top-level `orWhere` | Each `filter` call adds a condition that must also hold, and `\|` combines conditions inside one call. A filter added later can't be bypassed by an earlier `or` |
+| Operators are strings, such as `'>='` | Operators are methods, such as `ge`, so a typo doesn't compile |
+| JSON `where` clauses accept any key | JSON path keys can contain only letters, digits, `_`, and `-` |
+| `whereJsonDoesntContain` skips rows where the path is missing on PostgreSQL and MySQL | `!json_contains(..)` matches those rows on every driver |
+| `whereFullText` falls back to `english` for an unknown PostgreSQL language | `db::search(..).language(..)` uses the configuration you name, and a mode for the other driver fails instead of being ignored |
+| `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
+| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. There's no pagination yet, and updates and deletes can't join |
 
 <a name="differs-migrations"></a>
 ### Migrations
@@ -605,6 +670,29 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 | `DB::prohibitDestructiveCommands()` blocks commands in production | `migrate` and `migrate:fresh` ask for confirmation in production, and `--force` skips the question |
 | The `RefreshDatabase` trait runs `migrate:fresh` once per test process, then wraps each test in a transaction. Parallel tests use a database for each worker | `refresh_database()` gives each test that runs at the same time a database of its own, and rebuilds it only when the migrations change or a test committed to it. It creates a missing database, and wraps every connection that the application defines in a transaction, not only the default one |
 | `DatabaseMigrations` and `DatabaseTruncation` rebuild or empty the database after each test | They don't exist. Use `refresh_database()` |
+
+<a name="differs-schema"></a>
+### Schema builder
+
+The [schema guide](schema.md) explains the schema builder. These differ:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| The `Schema` facade uses the default connection, and `Schema::connection` picks another | `schema()` is a method on a connection or a migration's transaction, so a migration's changes join its transaction |
+| `Schema::table` changes a table | It's `alter`, because `table` already starts a query |
+| `ipAddress` and `macAddress` are `inet` and `macaddr` on PostgreSQL | They're `varchar(45)` and `varchar(17)` on every database, because queries bind typed values, and PostgreSQL rejects text in an `inet` column |
+| Check constraints need raw SQL | `check` and `drop_check` add and drop them. A check takes a query builder condition, and its values become literals |
+| `default` takes a string, number, boolean, or `Expression` | `default` takes any query builder expression. Values become literals, and other expressions become expression defaults |
+| `storedAs` and `virtualAs` take raw SQL | `stored_as` and `virtual_as` take a query builder expression |
+| A modifier that doesn't fit the column, such as `unsigned` on a string, is ignored on PostgreSQL and SQLite and writes invalid SQL on MySQL | The change fails and names the modifier and the column |
+| SQLite rebuilds a table with foreign keys turned off around the rebuild | The same, and the rebuild runs in a transaction that checks every foreign key with `pragma foreign_key_check` before it commits. Inside a transaction you opened, SQLite can't turn foreign keys off, so a rebuild there fails while rows in other tables reference the table |
+| On SQLite, dropping a column that an index covers fails, and adding a column with an expression default, `useCurrent`, or `storedAs` fails once the table has rows | Laravel Omega drops the column's indexes first, and rebuilds the table to add those columns |
+| On PostgreSQL, a renamed table's primary key keeps its old name, and `dropPrimary` always drops `{table}_pkey`, so it fails | `rename` renames the primary key too, and `drop_primary` takes no name |
+| `getColumns` returns arrays that also hold each column's collation and generation expression | `columns` returns `Column` values with each column's type name, nullability, default, auto-increment, and comment |
+| `char` and `string` take a length argument, and `timestamp` takes a precision | Set them with `.length(n)` and `.precision(n)` |
+| `Schema::withoutForeignKeyConstraints` turns checks off for the connection while the callback runs | `schema().without_foreign_key_constraints` runs the callback in a transaction on one connection, and SQLite checks every reference before it commits. `disableForeignKeyConstraints` and `enableForeignKeyConstraints` don't exist, because a pool would hand the setting to whichever connection ran next |
+| `Schema::createDatabase`, `dropAllTables`, `dropAllViews`, `dropAllTypes`, and `Blueprint::rawIndex` | None of these exist. `migrate:fresh` drops every table, and raw SQL covers the rest |
+| `geometry` and `geography` take a subtype and an SRID, and `from` sets a starting value | Spatial columns have no subtype, and `geography` uses SRID 4326. Use `starting_value`, which works on PostgreSQL, MySQL, and MariaDB |
 
 <a name="differs-cache"></a>
 ### Cache
@@ -1150,4 +1238,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent and a query builder, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent, query pagination, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

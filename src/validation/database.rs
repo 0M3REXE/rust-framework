@@ -188,7 +188,9 @@ impl Lookup {
         let mut template = String::from("SELECT 1 FROM {table} WHERE {column} = ?");
         let ignored = ignored
             .map(|(_, ignored)| match (ignored, connection.driver()) {
-                (Ignored::Text(id), Driver::MySql) => ("CAST({ignore} AS CHAR)", db::Value::Text(Some(id.into()))),
+                (Ignored::Text(id), Driver::MySql | Driver::MariaDb) => {
+                    ("CAST({ignore} AS CHAR)", db::Value::Text(Some(id.into())))
+                }
                 (Ignored::Text(id), _) => ("CAST({ignore} AS TEXT)", db::Value::Text(Some(id.into()))),
                 (Ignored::Value(id), _) => ("{ignore}", id),
             })
@@ -197,7 +199,7 @@ impl Lookup {
                 let (before, after) = match connection.driver() {
                     Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
                     Driver::Sqlite => (" AND ", " IS NOT ?"),
-                    Driver::MySql => (" AND NOT (", " <=> ?)"),
+                    Driver::MySql | Driver::MariaDb => (" AND NOT (", " <=> ?)"),
                 };
                 template.extend([before, key, after]);
                 id

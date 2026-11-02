@@ -45,6 +45,10 @@ mod database_neutral;
 mod database_options;
 #[cfg(feature = "database-sqlite")]
 mod database_queries;
+#[cfg(feature = "database-sqlite")]
+mod database_query_builder;
+#[cfg(feature = "database-sqlite")]
+mod database_schema;
 mod defaults;
 mod errors;
 mod event_fakes;

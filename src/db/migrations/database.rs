@@ -20,7 +20,7 @@ pub(super) async fn drop_all_tables(connection: &AnyConnection) -> Result<()> {
             connection.query(AssertSqlSafe(sql)).statement().await?;
         }
         #[cfg(feature = "database-mysql")]
-        Driver::MySql => {
+        Driver::MySql | Driver::MariaDb => {
             // Foreign key checks are a session setting, so they're turned off and back on with the
             // drop, on one physical connection.
             let mut native = connection.typed::<sqlx::MySql>()?.acquire().await?;
@@ -76,7 +76,7 @@ async fn tables(connection: &AnyConnection) -> Result<Vec<String>> {
             "SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) AS name FROM pg_tables \
              WHERE schemaname = ANY (current_schemas(false)) AND tablename <> 'spatial_ref_sys' ORDER BY name"
         }
-        Driver::MySql => {
+        Driver::MySql | Driver::MariaDb => {
             "SELECT CONCAT('`', REPLACE(table_name, '`', '``'), '`') AS name FROM information_schema.tables \
              WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY name"
         }

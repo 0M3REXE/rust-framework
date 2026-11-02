@@ -121,7 +121,7 @@ struct Notes {
 
 pub(crate) fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
     match driver {
-        Driver::MySql => [
+        Driver::MySql | Driver::MariaDb => [
             "CREATE TABLE job_batches (
                 id VARCHAR(36) PRIMARY KEY,
                 name VARCHAR(255) NULL,

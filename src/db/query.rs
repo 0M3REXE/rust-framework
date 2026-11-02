@@ -129,7 +129,7 @@ impl<DB: Backend> fmt::Debug for Query<'_, DB> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Query")
             .field("connection", &self.source.entry().name)
-            .field("driver", &DB::DRIVER)
+            .field("driver", &self.source.entry().driver::<DB>())
             .field("sql", &self.sql.as_str())
             .field("bindings", &self.bindings)
             .field("force_write", &self.force_write)
@@ -177,7 +177,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
 
         match DB::DRIVER {
             Driver::Postgres => write!(sql, "${}", self.bindings.len() + 1).expect("writing to a String cannot fail"),
-            Driver::MySql | Driver::Sqlite => sql.push('?'),
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => sql.push('?'),
         }
 
         self.bind(value)
@@ -190,6 +190,16 @@ impl<'c, DB: Backend> Query<'c, DB> {
             self.arguments = Err("SQL expansion requires at least one value or row".into());
         }
         self
+    }
+
+    /// Report this query's diagnostics and errors at `location`, for a query the framework builds for the application.
+    pub(crate) const fn at(mut self, location: &'static Location<'static>) -> Self {
+        self.location = location;
+        self
+    }
+
+    pub(crate) const fn location(&self) -> &'static Location<'static> {
+        self.location
     }
 
     /// Explicitly disclose a binding's Debug representation in diagnostics. Never use this for secrets.
@@ -237,8 +247,9 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 
     fn span(&self) -> tracing::Span {
-        let system = match DB::DRIVER {
+        let system = match self.source.entry().driver::<DB>() {
             Driver::Postgres => "postgresql",
+            Driver::MariaDb => "mariadb",
             Driver::MySql => "mysql",
             Driver::Sqlite => "sqlite",
         };

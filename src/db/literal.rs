@@ -83,41 +83,46 @@ impl<DB: Backend> Connection<DB> {
     /// # Ok(()) }
     /// ```
     pub fn escape<'a>(&self, value: impl Into<Literal<'a>>) -> Result<sqlx::SqlStr> {
-        let sql = match value.into() {
-            Literal::Null => "NULL".into(),
-            Literal::Boolean(value) => match DB::DRIVER {
-                Driver::Postgres => if value { "TRUE" } else { "FALSE" }.into(),
-                Driver::MySql | Driver::Sqlite => if value { "1" } else { "0" }.into(),
-            },
-            // Parentheses keep a negative number after a minus, as in `10-(-5)`, from starting a comment...
-            Literal::Integer(value) if value < 0 => format!("({value})"),
-            Literal::Integer(value) => value.to_string(),
-            Literal::Unsigned(value) => value.to_string(),
-            Literal::Float(value) if value.is_finite() && value.is_sign_negative() => format!("({value})"),
-            Literal::Float(value) if value.is_finite() => value.to_string(),
-            Literal::Float(_) => return Err(crate::abort_with(500, "can't escape a non-finite database literal")),
-            Literal::Text(value) => {
-                if value.contains('\0') {
-                    return Err(crate::abort_with(
-                        500,
-                        "can't escape NUL-containing text; bind or escape binary bytes",
-                    ));
-                }
-                match DB::DRIVER {
-                    // An introducer, unlike `CONVERT`, takes the collation of the column it's compared with...
-                    Driver::MySql => format!("_utf8mb4 X'{}'", hex::encode(value.as_bytes())),
-                    Driver::Postgres => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
-                    Driver::Sqlite => format!("'{}'", value.replace('\'', "''")),
-                }
-            }
-            Literal::Binary(value) => {
-                let hex = hex::encode(value);
-                match DB::DRIVER {
-                    Driver::Postgres => format!("E'\\\\x{hex}'::pg_catalog.bytea"),
-                    Driver::MySql | Driver::Sqlite => format!("X'{hex}'"),
-                }
-            }
-        };
-        Ok(sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(sql)))
+        escape(self.driver(), value.into())
     }
+}
+
+/// Escape a primitive as SQL for `driver`, where SQL can't take a parameter, such as in DDL.
+pub(crate) fn escape(driver: Driver, literal: Literal<'_>) -> Result<sqlx::SqlStr> {
+    let sql = match literal {
+        Literal::Null => "NULL".into(),
+        Literal::Boolean(value) => match driver {
+            Driver::Postgres => if value { "TRUE" } else { "FALSE" }.into(),
+            Driver::MySql | Driver::MariaDb | Driver::Sqlite => if value { "1" } else { "0" }.into(),
+        },
+        // Parentheses keep a negative number after a minus, as in `10-(-5)`, from starting a comment...
+        Literal::Integer(value) if value < 0 => format!("({value})"),
+        Literal::Integer(value) => value.to_string(),
+        Literal::Unsigned(value) => value.to_string(),
+        Literal::Float(value) if value.is_finite() && value.is_sign_negative() => format!("({value})"),
+        Literal::Float(value) if value.is_finite() => value.to_string(),
+        Literal::Float(_) => return Err(crate::abort_with(500, "can't escape a non-finite database literal")),
+        Literal::Text(value) => {
+            if value.contains('\0') {
+                return Err(crate::abort_with(
+                    500,
+                    "can't escape NUL-containing text; bind or escape binary bytes",
+                ));
+            }
+            match driver {
+                // An introducer, unlike `CONVERT`, takes the collation of the column it's compared with...
+                Driver::MySql | Driver::MariaDb => format!("_utf8mb4 X'{}'", hex::encode(value.as_bytes())),
+                Driver::Postgres => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
+                Driver::Sqlite => format!("'{}'", value.replace('\'', "''")),
+            }
+        }
+        Literal::Binary(value) => {
+            let hex = hex::encode(value);
+            match driver {
+                Driver::Postgres => format!("E'\\\\x{hex}'::pg_catalog.bytea"),
+                Driver::MySql | Driver::MariaDb | Driver::Sqlite => format!("X'{hex}'"),
+            }
+        }
+    };
+    Ok(sqlx::SqlSafeStr::into_sql_str(sqlx::AssertSqlSafe(sql)))
 }

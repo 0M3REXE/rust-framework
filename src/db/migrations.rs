@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 
-use super::{AnyConnection, AnyTransaction, Driver};
+use super::{AnyConnection, AnyTransaction};
 use crate::Result;
 
 pub(crate) use commands::register as register_commands;
@@ -130,50 +130,23 @@ struct Migrator<'m> {
 }
 
 impl<'m> Migrator<'m> {
-    /// Create the `migrations` table unless it exists. PostgreSQL logs a notice for `IF NOT EXISTS` on
-    /// an existing table, so check first.
     async fn create_table(&self) -> Result<()> {
         if self.table_exists().await? {
             return Ok(());
         }
 
-        let sql = match self.connection.driver() {
-            Driver::Postgres => {
-                "CREATE TABLE migrations \
-                 (id SERIAL PRIMARY KEY, migration VARCHAR(255) NOT NULL, batch INTEGER NOT NULL)"
-            }
-            Driver::MySql => {
-                "CREATE TABLE migrations \
-                 (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, migration VARCHAR(255) NOT NULL, batch INT NOT NULL)"
-            }
-            Driver::Sqlite => {
-                "CREATE TABLE migrations \
-                 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, migration VARCHAR NOT NULL, batch INTEGER NOT NULL)"
-            }
-        };
-        self.connection.query(sql).statement().await?;
-        Ok(())
+        self.connection
+            .schema()
+            .create("migrations", |table| {
+                table.increments("id");
+                table.string("migration");
+                table.integer("batch");
+            })
+            .await
     }
 
     async fn table_exists(&self) -> Result<bool> {
-        let sql = match self.connection.driver() {
-            Driver::Postgres => {
-                "SELECT COUNT(*) FROM information_schema.tables \
-                 WHERE table_schema = current_schema() AND table_name = 'migrations'"
-            }
-            Driver::MySql => {
-                "SELECT COUNT(*) FROM information_schema.tables \
-                 WHERE table_schema = DATABASE() AND table_name = 'migrations'"
-            }
-            Driver::Sqlite => "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'migrations'",
-        };
-        let count = self
-            .connection
-            .query(sql)
-            .use_write_connection()
-            .scalar::<i64>()
-            .await?;
-        Ok(count.unwrap_or(0) > 0)
+        self.connection.schema().has_table("migrations").await
     }
 
     /// The recorded migrations, oldest first. Without a `migrations` table, nothing has run.
@@ -214,12 +187,11 @@ impl<'m> Migrator<'m> {
         let run = async {
             match migration.step {
                 Step::Transaction(step) => {
-                    self.connection
-                        .transaction(async |tx| {
-                            step(tx).await?;
-                            record(tx, name, batch).await
-                        })
-                        .await
+                    super::schema::transaction(&self.connection, async |tx| {
+                        step(tx).await?;
+                        record(tx, name, batch).await
+                    })
+                    .await
                 }
                 Step::Connection(step) => {
                     step(&self.connection).await?;

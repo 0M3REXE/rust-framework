@@ -129,15 +129,15 @@ pub(super) fn guard_postgres(row: &sqlx::postgres::PgRow, index: usize) -> sqlx:
     let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).expect("valid PostgreSQL epoch");
     let valid = match value.type_info().name() {
         "DATE" => {
-            let days = <i32 as sqlx::Decode<sqlx::Postgres>>::decode(value)
-                .map_err(|error| super::row::conversion_error(index, error))?;
+            let days =
+                <i32 as sqlx::Decode<sqlx::Postgres>>::decode(value).map_err(|error| decode_error(index, error))?;
             epoch
                 .checked_add_signed(chrono::TimeDelta::days(i64::from(days)))
                 .is_some()
         }
         "TIMESTAMP" | "TIMESTAMPTZ" => {
-            let micros = <i64 as sqlx::Decode<sqlx::Postgres>>::decode(value)
-                .map_err(|error| super::row::conversion_error(index, error))?;
+            let micros =
+                <i64 as sqlx::Decode<sqlx::Postgres>>::decode(value).map_err(|error| decode_error(index, error))?;
             epoch
                 .and_hms_opt(0, 0, 0)
                 .expect("valid midnight")
@@ -145,18 +145,26 @@ pub(super) fn guard_postgres(row: &sqlx::postgres::PgRow, index: usize) -> sqlx:
                 .is_some()
         }
         "TIME" => {
-            let micros = <i64 as sqlx::Decode<sqlx::Postgres>>::decode(value)
-                .map_err(|error| super::row::conversion_error(index, error))?;
+            let micros =
+                <i64 as sqlx::Decode<sqlx::Postgres>>::decode(value).map_err(|error| decode_error(index, error))?;
             (0..86_400_000_000).contains(&micros)
         }
         _ => true,
     };
     if !valid {
-        return Err(super::row::conversion_error(
+        return Err(decode_error(
             index,
             "database temporal value is outside the supported finite range",
         ));
     }
 
     Ok(())
+}
+
+#[cfg(feature = "database-postgres")]
+fn decode_error(index: usize, error: impl Into<sqlx::error::BoxDynError>) -> sqlx::Error {
+    sqlx::Error::ColumnDecode {
+        index: index.to_string(),
+        source: error.into(),
+    }
 }

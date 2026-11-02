@@ -5,12 +5,25 @@ use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, Generics, parse_quote};
 
 pub(crate) fn expand_json(input: DeriveInput) -> TokenStream {
-    binding(
-        &input.ident,
-        input.generics,
-        format_ident!("json"),
-        format_ident!("Json"),
-    )
+    let name = &input.ident;
+    let (implementation, types, constraints) = input.generics.split_for_impl();
+    let predicates = constraints.into_iter().flat_map(|clause| clause.predicates.iter());
+    // A type that only serializes, such as one that borrows its fields, still binds. The bound is
+    // higher-ranked so that it isn't a trivially false bound on a type without generics.
+    let decode = quote! {
+        impl #implementation ::laravel::db::Decode for #name #types
+        where
+            #(#predicates,)*
+            for<'__decode> #name #types: ::laravel::db::__DeserializeOwned,
+        {
+            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
+                <::laravel::db::Json<Self> as ::laravel::db::Decode>::decode(row, index).map(|json| json.0)
+            }
+        }
+    };
+    let binding = binding(name, input.generics, format_ident!("json"), format_ident!("Json"));
+
+    quote!(#binding #decode)
 }
 
 pub(crate) fn expand_enum(input: DeriveInput) -> syn::Result<TokenStream> {
@@ -32,9 +45,8 @@ pub(crate) fn expand_enum(input: DeriveInput) -> syn::Result<TokenStream> {
     let name = input.ident;
     let (implementation, types, constraints) = input.generics.split_for_impl();
     let decode = quote! {
-        impl #implementation ::laravel::db::__DecodeSealed for #name #types #constraints {}
         impl #implementation ::laravel::db::Decode for #name #types #constraints {
-            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::db::sqlx::Result<Self> {
+            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
                 ::laravel::db::__decode_enum(row, index)
             }
         }
@@ -58,7 +70,7 @@ fn binding(name: &Ident, mut generics: Generics, encode: Ident, null: Ident) -> 
 
     quote! {
         impl #implementation ::laravel::db::JsonElement for #name #types #constraints {}
-        impl #implementation ::laravel::db::__Nullable for #name #types #constraints {
+        impl #implementation ::laravel::db::Nullable for #name #types #constraints {
             fn null() -> ::laravel::db::Value<'static> {
                 ::laravel::db::Value::#null(None)
             }

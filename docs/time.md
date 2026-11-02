@@ -192,6 +192,28 @@ struct Post {
 
 Dates from `chrono` or `time` serialize the same way, so the view filters work with them too.
 
+In the database, a `Timestamp` field reads the columns that the schema builder's [`timestamps()`](schema.md#column-types) and `soft_deletes()` add, on every database. A `civil::Date` reads a `date` column:
+
+```rust
+use laravel::db;
+use laravel::time::{Timestamp, civil::Date};
+
+#[derive(db::FromRow)]
+struct Post {
+    title: String,
+    published_on: Option<Date>,
+    created_at: Timestamp,
+    deleted_at: Option<Timestamp>,
+}
+
+let recent: Vec<Post> = db::table("posts")
+    .filter(col("created_at").gt(laravel::now().minus(7.days()).timestamp()))
+    .get()
+    .await?;
+```
+
+Write a `Timestamp` in `values!` the same way, such as `values! { published_at: laravel::now().timestamp() }`. A column stored without a timezone holds a UTC time. See [Dates, timestamps, and decimals](database.md#dates-timestamps-and-decimals) for how each database stores them.
+
 <a name="dates-in-views"></a>
 ## Dates in views
 

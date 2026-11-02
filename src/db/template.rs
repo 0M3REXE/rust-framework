@@ -39,14 +39,86 @@ pub(crate) fn render(driver: Driver, template: &str, identifiers: &[(&str, &str)
 
 /// Quote an identifier, optionally schema-qualified, for the driver. Check it with [`is_identifier_path`] first.
 pub(crate) fn quote(driver: Driver, identifier: &str) -> String {
-    identifier
-        .split('.')
-        .map(|part| match driver {
-            Driver::MySql => format!("`{part}`"),
-            _ => format!("\"{part}\""),
-        })
-        .collect::<Vec<_>>()
-        .join(".")
+    let mut quoted = String::with_capacity(identifier.len() + 2);
+    for (index, part) in identifier.split('.').enumerate() {
+        if index > 0 {
+            quoted.push('.');
+        }
+        push_quoted(&mut quoted, driver, part);
+    }
+
+    quoted
+}
+
+/// A table's name, with the schema it's in when the name is qualified, as in `analytics.events`.
+/// On MySQL and MariaDB, the schema is a database, and on SQLite, an attached database.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TableName {
+    pub(crate) schema: Option<String>,
+    pub(crate) name: String,
+}
+
+impl TableName {
+    pub(crate) fn parse(table: &str) -> Self {
+        match table.rsplit_once('.') {
+            Some((schema, name)) => Self {
+                schema: Some(schema.to_owned()),
+                name: name.to_owned(),
+            },
+            None => Self {
+                schema: None,
+                name: table.to_owned(),
+            },
+        }
+    }
+
+    /// The SQLite database the table is in, `main` unless the name is qualified.
+    pub(crate) fn sqlite_schema(&self) -> &str {
+        self.schema.as_deref().unwrap_or("main")
+    }
+
+    /// The name, quoted for the driver, with its schema when it has one.
+    pub(crate) fn quoted(&self, driver: Driver) -> String {
+        self.in_schema(driver, &self.name)
+    }
+
+    /// Another name in the table's schema, such as one of its indexes, quoted for the driver.
+    pub(crate) fn in_schema(&self, driver: Driver, name: &str) -> String {
+        let mut sql = self
+            .schema
+            .as_deref()
+            .map(|schema| quote(driver, schema) + ".")
+            .unwrap_or_default();
+        push_quoted(&mut sql, driver, name);
+        sql
+    }
+}
+
+impl std::fmt::Display for TableName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(schema) = &self.schema {
+            write!(f, "{schema}.")?;
+        }
+        f.write_str(&self.name)
+    }
+}
+
+/// Append one quoted identifier, doubling any quote character inside it, so a name never becomes SQL syntax.
+pub(crate) fn push_quoted(sql: &mut String, driver: Driver, name: &str) {
+    // SQLite reads a double-quoted name it can't resolve as a string literal, so a misspelled
+    // column would match nothing instead of failing. It never reads a backtick-quoted name that way.
+    let quote = match driver {
+        Driver::MySql | Driver::MariaDb | Driver::Sqlite => '`',
+        Driver::Postgres => '"',
+    };
+    sql.push(quote);
+    for c in name.chars() {
+        if c == quote {
+            sql.push(quote);
+        }
+        sql.push(c);
+    }
+    sql.push(quote);
 }
 
 pub(crate) fn is_identifier_path(table: &str) -> bool {

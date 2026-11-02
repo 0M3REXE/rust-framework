@@ -88,7 +88,7 @@ impl SessionStore for DatabaseStore {
                 "UPDATE {table} SET {user_id} = {user_id_value}, {ip_address} = ?, {user_agent} = ?, {payload} = ?, \
                  {last_activity} = ? WHERE {id} = ?"
             }
-            (Write::New, Driver::MySql) => {
+            (Write::New, Driver::MySql | Driver::MariaDb) => {
                 "INSERT INTO {table} ({user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}, {id}) \
                  VALUES ({user_id_value}, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
                  {ip_address} = VALUES({ip_address}), \

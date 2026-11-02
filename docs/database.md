@@ -35,7 +35,7 @@
 
 Laravel Omega lets you work with your database in the SQL you already know. The `db::query!` macro binds your variables safely, and named connections built on [SQLx](https://github.com/launchbadge/sqlx) take care of read replicas, transactions, and after-commit work for you.
 
-There's no query builder or ORM yet, so you write SQL yourself and map rows into plain Rust structs. To create and change tables, write [migrations](migrations.md).
+This guide covers raw SQL. To build queries in Rust instead, use the [query builder](queries.md). To create and change tables, write [migrations](migrations.md).
 
 <a name="drivers"></a>
 ### Drivers
@@ -46,7 +46,9 @@ Each driver is a Cargo feature on `laravel-omega`. A connection URL's scheme pic
 | --- | --- | --- |
 | `database-postgres` | PostgreSQL | `postgres://`, `postgresql://` |
 | `database-sqlite` | SQLite | `sqlite:` |
-| `database-mysql` | MySQL and MariaDB | `mysql://`, `mariadb://` |
+| `database-mysql` | MySQL and MariaDB | `mysql://` for MySQL, `mariadb://` for MariaDB |
+
+MySQL and MariaDB share a driver, but each accepts statements the other rejects. The scheme tells Laravel Omega which server it talks to, so use `mariadb://` for a MariaDB server. With typed options, use `ConnectionConfig::mariadb` instead of `ConnectionConfig::mysql`. `connection.driver()` returns `Driver::MariaDb` for these connections, and the query builder writes MariaDB's SQL for them.
 
 No driver is on by default. The skeleton enables `database-postgres`. To add a driver, list its feature in `Cargo.toml`:
 
@@ -124,14 +126,14 @@ let mysql = ConnectionConfig::mysql(
 ).initialize("SET time_zone = '+00:00'");
 
 let sqlite = ConnectionConfig::new("sqlite://storage/app/database.sqlite?mode=rwc")
-    .initialize("PRAGMA foreign_keys = ON");
+    .initialize("PRAGMA foreign_keys = OFF");
 ```
 
-`ConnectionConfig::sqlite(SqliteConnectOptions)` works the same way for SQLite settings such as journal mode and busy timeout. A connection's `source` is `Source::Url`, `Source::Sqlite`, `Source::Postgres`, or `Source::MySql`, and you can swap only the source of an existing definition.
+`ConnectionConfig::sqlite(SqliteConnectOptions)` works the same way for SQLite settings such as journal mode and busy timeout. A connection's `source` is `Source::Url`, `Source::Sqlite`, `Source::Postgres`, `Source::MySql`, or `Source::MariaDb`, and you can swap only the source of an existing definition.
 
 `initialize` runs trusted SQL, in order, on every newly opened physical connection, including reconnects, but not on ordinary checkouts. If it fails, the pool never hands out that connection. Wrap dynamically built initialization SQL in `AssertSqlSafe`.
 
-Laravel Omega keeps SQLx's defaults for SQL modes, isolation level, timezone, and SQLite pragmas. For example, SQLite foreign keys stay off unless you enable them as shown above.
+Laravel Omega keeps SQLx's defaults for SQL modes, isolation level, timezone, and SQLite pragmas. For example, SQLx turns SQLite foreign keys on, though SQLite itself leaves them off, and the example above turns them off again.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
@@ -374,6 +376,55 @@ SQL NULL becomes `None`, and any other value decodes as JSON wrapped in `Some`. 
 
 `cursor_as::<User>()` streams mapped rows, stopping at the first error. For custom mapping, implement `db::FromRow::from_row(&db::AnyRow)` yourself. Native SQLx `query_as` uses SQLx's own `FromRow` trait, not this one.
 
+Your own column types work with `try_get`, `FromRow` fields, and the query builder's `pluck` and `value` once they implement `db::Decode`. Decode a supported type, then convert it. Any error converts with `?`, and `try_get` adds which column failed:
+
+```rust
+use std::net::SocketAddr;
+
+use laravel::db::{self, AnyRow, Decode};
+
+struct Email(String);
+
+impl Decode for Email {
+    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+        String::decode(row, index).map(Email)
+    }
+}
+
+struct Endpoint(SocketAddr);
+
+impl Decode for Endpoint {
+    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+        Ok(Endpoint(String::decode(row, index)?.parse()?))
+    }
+}
+
+#[derive(db::FromRow)]
+struct Server {
+    id: i64,
+    endpoint: Endpoint,
+    contact: Option<Email>,
+}
+```
+
+`try_get` rejects SQL NULL before it calls `decode`, and `Option<Email>` decodes NULL as `None`. To bind your type as a value too, implement `From<Email> for db::Value` and `db::Nullable`. `Nullable` tells `Option<Email>` which kind of NULL to send:
+
+```rust
+use laravel::db::{Nullable, Value};
+
+impl From<Email> for Value<'_> {
+    fn from(email: Email) -> Self {
+        email.0.into()
+    }
+}
+
+impl Nullable for Email {
+    fn null() -> Value<'static> {
+        Value::Text(None)
+    }
+}
+```
+
 <a name="typed-and-bulk-returning-writes"></a>
 ### Inserts and returning writes
 
@@ -429,7 +480,7 @@ These methods always use the writer and track modifications like `insert`, `upda
 <a name="json-collections-and-identifiers"></a>
 ### JSON, collections, and identifiers
 
-On driver-neutral queries, `{roles}` binds a collection as a single JSON parameter, while `{...roles}` expands it into individual parameters. Byte vectors and slices stay binary. To store them as JSON instead, wrap them in `db::Json(bytes)`. Your own types opt into direct JSON binding with `#[derive(db::Json)]`:
+On driver-neutral queries, `{roles}` binds a collection as a single JSON parameter, while `{...roles}` expands it into individual parameters. Byte vectors and slices stay binary. To store them as JSON instead, wrap them in `db::Json(bytes)`. Your own types opt into JSON with `#[derive(db::Json)]`. A type that also derives `Deserialize` reads back directly, in `try_get`, a `FromRow` field, or the query builder's `value`, and nested structs and collections work as they do in serde:
 
 ```rust
 use laravel::db;
@@ -448,11 +499,11 @@ let users = db::query!("SELECT * FROM users WHERE role IN ({...roles})")
     .select().await?;
 let row = db::query!("SELECT preferences, roles FROM users LIMIT 1")
     .select_one().await?.unwrap();
-let preferences: db::Json<Preferences> = row.try_get("preferences")?;
+let preferences: Preferences = row.try_get("preferences")?;
 let roles: serde_json::Value = row.try_get("roles")?;
 ```
 
-For any other serializable value, use `db::Json(value)` or `db::Value::json(&value)`. PostgreSQL and MySQL store JSON as native JSON, and SQLite stores it as text. Serialization errors return before the query acquires a connection. Keep JSON `null` and SQL NULL apart. `serde_json::Value::Null` and `db::Json(None::<i64>)` are JSON `null`, while `None::<db::Json<i64>>` is SQL NULL.
+For a type you can't derive on, read it as `db::Json<T>` and write it with `db::Json(value)` or `db::Value::json(&value)`. PostgreSQL and MySQL store JSON as native JSON, and SQLite stores it as text. Serialization errors return before the query acquires a connection. Keep JSON `null` and SQL NULL apart. `serde_json::Value::Null` and `db::Json(None::<i64>)` are JSON `null`, while `None::<db::Json<i64>>` is SQL NULL.
 
 For UUIDs and ULIDs, add `uuid = "1"` or `ulid = "1"` to your dependencies, with their `serde` or generation features, such as `v4`, if you need them. `uuid::Uuid` binds as a native UUID on PostgreSQL and as text elsewhere. `ulid::Ulid` always binds as text. Both work in captures and list expansions, and decode with `row.try_get::<uuid::Uuid>("id")`. Binary UUID columns need [typed access](#typed-access).
 
@@ -484,7 +535,7 @@ let ip: std::net::IpAddr = row.try_get("ip")?;
 
 This stores `enabled`, not the JSON string `"enabled"`. Serde's renames and aliases apply in both directions, and unknown strings fail to decode. The derive rejects variants with data at compile time. For structured enum representations, use `db::Json` instead.
 
-`IpAddr`, `Ipv4Addr`, and `Ipv6Addr` bind and decode as text, so store them in `TEXT` or `VARCHAR` columns. There are no native PostgreSQL `inet` and `cidr` codecs, but you can write `CAST({ip} AS inet)` and select `ip::text`. Enums and IP addresses also work in validated request structs, `Option<T>` values, and `{...values}` expansions.
+`IpAddr`, `Ipv4Addr`, and `Ipv6Addr` bind and decode as text, so store them in `TEXT` or `VARCHAR` columns, as the schema builder's `ip_address` column does. On PostgreSQL, you can still write `CAST({ip} AS inet)` and select `ip::text`. Enums and IP addresses also work in validated request structs, `Option<T>` values, and `{...values}` expansions.
 
 <a name="dates-timestamps-and-decimals"></a>
 ### Dates, timestamps, and decimals
@@ -512,19 +563,20 @@ let balance: Decimal = user.try_get("balance")?;
 | --- | --- | --- | --- | --- |
 | `time::civil::Date` | Calendar date | `DATE` | `DATE` | Date text |
 | `time::civil::Time` | Time of day, not a duration | `TIME` | `TIME`, within the time-of-day range | Time text |
-| `time::civil::DateTime` | Local date-time, no timezone | `TIMESTAMP` | `DATETIME` | Date-time text |
-| `time::Timestamp` | An instant, normalized to UTC | `TIMESTAMPTZ` | `TIMESTAMP`, or UTC-valued `DATETIME` | RFC 3339 text |
-| `numeric::Decimal` | Arbitrary-precision decimal, a `BigDecimal` | `NUMERIC` or `DECIMAL` | `DECIMAL` | TEXT-affinity column |
+| `time::civil::DateTime` | Local date-time, no timezone | `TIMESTAMP` or `TIMESTAMPTZ` | `DATETIME` or `TIMESTAMP` | Date-time text |
+| `time::Timestamp` | An instant, normalized to UTC | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | RFC 3339 text |
+| `numeric::Decimal` | Arbitrary-precision decimal, a `BigDecimal` | `NUMERIC` or `DECIMAL` | `DECIMAL` | `NUMERIC`, `DECIMAL`, or text |
 
 Invalid or out-of-range values return errors rather than wrapping. Also note:
 
 - Timestamps preserve the instant, not the timezone it was displayed in.
+- Both `Timestamp` and `DateTime` decode from any date-time column. A value stored without a time zone is a UTC time, because SQLx runs connections in UTC. So `created_at: Timestamp` reads the schema builder's `timestamps()` on every database.
 - On MySQL, timestamps need a UTC session. SQLx sets `time_zone = '+00:00'` by default, so don't override it when using `Timestamp`.
 - PostgreSQL and MySQL truncate below microseconds, so choose fractional column precision explicitly, such as `DATETIME(6)`. SQLite's text format keeps nanoseconds.
 - Decimals never pass through a float. Parse them from strings. The database still rounds them to a column's declared scale.
 
 > [!WARNING]
-> SQLite has no exact decimal type. Store decimals in a `TEXT` column, because `NUMERIC` and `DECIMAL` columns can convert them to a lossy `REAL` without warning. Decimal decoding rejects `REAL` and `INTEGER` values. Text sorts lexically, so do arithmetic in Rust or use a database with native decimals. Native SQLx access on SQLite uses `sqlx::types::Text<Decimal>`.
+> SQLite has no exact decimal type. A `decimal` column stores a fraction as a floating-point `REAL`, which keeps about 15 significant digits. `Decimal` decodes it back exactly within that limit, so `decimal(8, 2)` prices round-trip. For more digits on SQLite, store the decimal in a `TEXT` column, which keeps every digit but sorts as text. Native SQLx access on SQLite uses `sqlx::types::Text<Decimal>`.
 
 `Decimal` works without database features, so validated request structs can use it directly. `Valid<T>` accepts form strings and JSON numbers or strings without rounding through `f64`, and you can bind a field such as `{input.amount}` directly. Decimals serialize to JSON as strings. See [Decimal places and multiples](validation.md#decimal-places-and-multiples) for the `decimal` rule and the cases where quoted decimal strings are required.
 

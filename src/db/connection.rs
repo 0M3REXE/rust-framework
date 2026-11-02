@@ -83,6 +83,13 @@ impl<DB: Backend> Connection<DB> {
         DB::NAME
     }
 
+    /// The selected dialect, without opening a physical connection. MySQL and MariaDB share a backend,
+    /// and the connection's source tells them apart.
+    #[must_use]
+    pub fn driver(&self) -> Driver {
+        self.entry.driver::<DB>()
+    }
+
     /// This handle's immutable definition, including any runtime registration overrides.
     /// The definition's source may contain credentials. Do not serialize or log it.
     #[must_use]
@@ -355,7 +362,7 @@ impl<DB: Backend> Connection<DB> {
     {
         let sql = match DB::DRIVER {
             Driver::Sqlite => "SELECT sqlite_version()",
-            Driver::Postgres | Driver::MySql => "SELECT version()",
+            Driver::Postgres | Driver::MySql | Driver::MariaDb => "SELECT version()",
         };
         self.query(sql)
             .use_write_connection()
@@ -381,5 +388,26 @@ impl<DB: Backend> fmt::Debug for Connection<DB> {
             .field("name", &self.entry.name)
             .field("backend", &DB::NAME)
             .finish()
+    }
+}
+
+impl<DB: Backend> Connection<DB> {
+    /// Begin a transaction on its own writer connection with foreign key checks off. Returns the
+    /// checks to restore once the transaction ends, or `None` when they were off. Inside a pending
+    /// transaction of this connection, checks can't change, so this begins a savepoint and returns
+    /// `None`.
+    pub(super) async fn begin_without_foreign_keys(
+        &self,
+    ) -> Result<(Transaction<'static, DB>, Option<super::transaction::ForeignKeysOff<DB>>)>
+    where
+        DB: super::transaction::ForeignKeyChecks,
+    {
+        if self.joined(None)?.is_some() {
+            return Ok((self.begin().await?, None));
+        }
+        self.entry.before_transaction(0)?;
+        let pinned = super::transaction::share(self.acquire().await?);
+        let off = super::transaction::ForeignKeysOff::turn_off(&pinned).await?;
+        Ok((Transaction::new(self.clone(), pinned, None).await?, off))
     }
 }

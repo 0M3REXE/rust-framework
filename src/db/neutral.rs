@@ -58,19 +58,25 @@ use super::{Backend, Connection, Entry, Literal, QueryInfo, sqlx};
 pub use json::JsonElement;
 pub use query::{AnyQuery, AnyQueryResult, AnyResultSet};
 #[doc(hidden)]
-pub use row::{__DecodeSealed, __decode_enum};
+pub use row::__decode_enum;
 pub use row::{AnyRow, ColumnIndex, Decode, FromRow};
 pub use transaction::AnyTransaction;
 pub use value::Nullable;
 pub use value::{EncodedJson, Value};
 
 /// The database dialect selected by a logical connection.
+///
+/// MySQL and MariaDB share a driver, but each has statements the other rejects, so they're separate
+/// dialects. A `mariadb://` URL or
+/// [`ConnectionConfig::mariadb`](crate::config::database::ConnectionConfig::mariadb) selects MariaDB.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Driver {
     /// PostgreSQL.
     Postgres,
-    /// MySQL or MariaDB.
+    /// MySQL.
     MySql,
+    /// MariaDB.
+    MariaDb,
     /// SQLite.
     Sqlite,
 }
@@ -154,15 +160,8 @@ impl AnyConnection {
 
     /// The selected dialect, without opening the database.
     #[must_use]
-    pub const fn driver(&self) -> Driver {
-        match self {
-            #[cfg(feature = "database-postgres")]
-            Self::Postgres(_) => Driver::Postgres,
-            #[cfg(feature = "database-mysql")]
-            Self::MySql(_) => Driver::MySql,
-            #[cfg(feature = "database-sqlite")]
-            Self::Sqlite(_) => Driver::Sqlite,
-        }
+    pub fn driver(&self) -> Driver {
+        dispatch!(self, AnyConnection, connection => connection.driver())
     }
 
     /// The native driver's name, without opening the database.

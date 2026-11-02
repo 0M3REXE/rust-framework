@@ -106,6 +106,8 @@ async fn raw_queries_bind_values_and_return_rows_counts_and_insert_ids() -> lara
         .await
         .unwrap_err();
     assert!(error.is::<sqlx::Error>());
+    let report = format!("{error:#}");
+    assert_eq!(report.matches("no such table: missing_table").count(), 1, "{report}");
     Ok(())
 }
 
@@ -382,6 +384,23 @@ async fn value(connection: &db::Connection<Sqlite>) -> laravel::Result<i64> {
         .await?
         .unwrap()
         .try_get("value")?)
+}
+
+/// A locked row must be the writer's current row, so a locking read skips the replica.
+#[tokio::test]
+async fn query_builder_locking_reads_use_the_writer() -> laravel::Result<()> {
+    let (app, _directory) = read_write_application(true).await?;
+    app.scope(async || {
+        let record = || db::table("records").filter(db::col("id").eq(1));
+        assert_eq!(record().value::<i64>("value").await?, Some(7));
+        assert_eq!(record().lock_for_update().value::<i64>("value").await?, Some(41));
+        assert_eq!(
+            record().shared_lock().skip_locked().value::<i64>("value").await?,
+            Some(41)
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]
