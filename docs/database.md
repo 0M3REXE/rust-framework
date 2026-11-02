@@ -480,7 +480,7 @@ These methods always use the writer and track modifications like `insert`, `upda
 <a name="json-collections-and-identifiers"></a>
 ### JSON, collections, and identifiers
 
-On driver-neutral queries, `{roles}` binds a collection as a single JSON parameter, while `{...roles}` expands it into individual parameters. Byte vectors and slices stay binary. To store them as JSON instead, wrap them in `db::Json(bytes)`. Your own types opt into direct JSON binding with `#[derive(db::Json)]`:
+On driver-neutral queries, `{roles}` binds a collection as a single JSON parameter, while `{...roles}` expands it into individual parameters. Byte vectors and slices stay binary. To store them as JSON instead, wrap them in `db::Json(bytes)`. Your own types opt into JSON with `#[derive(db::Json)]`. A type that also derives `Deserialize` reads back directly, in `try_get`, a `FromRow` field, or the query builder's `value`, and nested structs and collections work as they do in serde:
 
 ```rust
 use laravel::db;
@@ -499,11 +499,11 @@ let users = db::query!("SELECT * FROM users WHERE role IN ({...roles})")
     .select().await?;
 let row = db::query!("SELECT preferences, roles FROM users LIMIT 1")
     .select_one().await?.unwrap();
-let preferences: db::Json<Preferences> = row.try_get("preferences")?;
+let preferences: Preferences = row.try_get("preferences")?;
 let roles: serde_json::Value = row.try_get("roles")?;
 ```
 
-For any other serializable value, use `db::Json(value)` or `db::Value::json(&value)`. PostgreSQL and MySQL store JSON as native JSON, and SQLite stores it as text. Serialization errors return before the query acquires a connection. Keep JSON `null` and SQL NULL apart. `serde_json::Value::Null` and `db::Json(None::<i64>)` are JSON `null`, while `None::<db::Json<i64>>` is SQL NULL.
+For a type you can't derive on, read it as `db::Json<T>` and write it with `db::Json(value)` or `db::Value::json(&value)`. PostgreSQL and MySQL store JSON as native JSON, and SQLite stores it as text. Serialization errors return before the query acquires a connection. Keep JSON `null` and SQL NULL apart. `serde_json::Value::Null` and `db::Json(None::<i64>)` are JSON `null`, while `None::<db::Json<i64>>` is SQL NULL.
 
 For UUIDs and ULIDs, add `uuid = "1"` or `ulid = "1"` to your dependencies, with their `serde` or generation features, such as `v4`, if you need them. `uuid::Uuid` binds as a native UUID on PostgreSQL and as text elsewhere. `ulid::Ulid` always binds as text. Both work in captures and list expansions, and decode with `row.try_get::<uuid::Uuid>("id")`. Binary UUID columns need [typed access](#typed-access).
 

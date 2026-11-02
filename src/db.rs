@@ -95,7 +95,8 @@ pub use laravel_omega_macros::Enum;
 /// Map named struct fields from database columns, with optional `#[db(rename = "column")]` attributes.
 /// The derive uses the driver-neutral codecs. Missing columns and incompatible values return errors.
 pub use laravel_omega_macros::FromRow;
-/// Derive direct JSON binding for serializable application types.
+/// Bind a serializable application type as JSON. When the type also implements `Deserialize`,
+/// it decodes from a JSON column too, so it works as a `FromRow` field.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
@@ -257,6 +258,8 @@ pub use laravel_omega_macros::query;
 pub use laravel_omega_macros::raw;
 #[doc(hidden)]
 pub use serde::Serialize as __Serialize;
+#[doc(hidden)]
+pub use serde::de::DeserializeOwned as __DeserializeOwned;
 /// `SQLx`, re-exported so applications use the framework's driver and value types.
 pub use sqlx;
 /// Explicit JSON binding and decoding, including arbitrary serializable structs.

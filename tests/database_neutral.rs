@@ -1233,7 +1233,7 @@ async fn validated_payment_contract(definition: ConnectionConfig) -> laravel::Re
 }
 
 async fn json_and_identifier_contract(connection: &AnyConnection) -> laravel::Result<()> {
-    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Json)]
+    #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Json)]
     struct Preferences {
         theme: String,
         notifications: bool,
@@ -1279,6 +1279,11 @@ async fn json_and_identifier_contract(connection: &AnyConnection) -> laravel::Re
     assert_eq!(row.try_get::<uuid::Uuid>("id")?, user.id);
     assert_eq!(row.try_get::<ulid::Ulid>("ulid")?, user.ulid);
     assert_eq!(row.try_get::<db::Json<Preferences>>("preferences")?.0, user.preferences);
+    assert_eq!(row.try_get::<Preferences>("preferences")?, user.preferences);
+    assert_eq!(
+        row.try_get::<Option<Preferences>>("preferences")?,
+        Some(user.preferences.clone())
+    );
     assert_eq!(
         row.try_get::<serde_json::Value>("roles")?,
         serde_json::json!(["admin", "editor"])
