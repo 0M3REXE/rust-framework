@@ -82,7 +82,7 @@ head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
 head.error(404, Head::new().description("The page you are looking for could not be found."));
 ```
 
-The error handler records the status of each error it renders, so [error views](errors.md#error-pages), the Inertia error page, and your own [renderers](errors.md#rendering-errors) all get this metadata. Error metadata wins over route and handler metadata.
+The error handler records the status of each error it renders, so [error views](errors.md#error-pages), the Inertia error page, and your own [renderers](errors.md#rendering-errors) all get this metadata. Error metadata wins over route and handler metadata. On routes that run your Inertia middleware, its error page renders instead of error views. See [Error pages](errors.md#error-pages).
 
 An error page has no canonical URL, so it leaves out the canonical link that the defaults, the route, or a handler added. To give error pages one, set it in the error metadata, such as `head.error(404, Head::new().canonical_url("/not-found"))`.
 
@@ -282,6 +282,8 @@ createInertiaApp({
 ```
 
 The client owns no part of the title. Leave out the `title` callback, because it would decorate the server's title a second time. Partial reloads leave the prop out unless they ask for it, so the client keeps the last page's head. To rename the prop, call `head.inertia_prop("_head")` in `with_head`, and pass `serverHead: '_head'` to the client.
+
+The client applies a page's `<Head>` elements after the server's head. A `<title>` in `<Head>`, or an element whose `head-key` is a key the server renders, such as `description`, wins once the page hydrates. The first HTML response still carries the server's tags, so a crawler that reads the HTML sees one value and the browser shows another. Set those values with `head::merge`, and keep `<Head>` for tags the server doesn't render.
 
 <a name="metadata-from-packages"></a>
 ## Metadata from packages

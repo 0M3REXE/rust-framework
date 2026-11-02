@@ -305,6 +305,12 @@ impl inertia::Middleware for HandleInertiaRequests {
 
 The component receives the error's `status` and `message` as props, along with your shared props. The application skeleton includes an `Error` page that you can customize.
 
+The error page replaces error views on every route that runs your Inertia middleware. Error views still render for other routes, and for a URL that matches no route. To keep the error views of a server-rendered route, [exclude](middleware.md#excluding-middleware) the middleware from it:
+
+```rust
+route.get("/blog", blog::index).without_middleware::<HandleInertiaRequests>();
+```
+
 Error pages get the status reason as their title, such as `Not Found`, and the metadata you give them with `errors` and `error(status, ..)` in `with_head`. See [Head metadata](head.md#error-pages).
 
 <a name="panics"></a>
