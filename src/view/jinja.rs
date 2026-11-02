@@ -21,7 +21,7 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 /// Templates find each other with view names, as in
 /// `{% extends "layouts.app" %}`, and have Laravel Omega's helpers: the
 /// functions `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`,
-/// `vendor_asset(..)`, `csrf_token()`, `csrf_field()`, `session(name)`,
+/// `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
 /// `old(name)` and `attributes(..)`, and the filter `js`. Strings escape
 /// HTML special characters without escaping slashes, `None` prints nothing,
 /// and printing or looping over data a view wasn't given is an error.
@@ -147,6 +147,18 @@ impl MiniJinja {
         });
         environment.add_function("vite_react_refresh", || {
             Value::from_safe_string(super::vite_react_refresh().into_string())
+        });
+        environment.add_function("head", |state: &State| {
+            if state.lookup("inertia_head").is_some() {
+                return Err(minijinja::Error::new(
+                    ErrorKind::InvalidOperation,
+                    "`head()` can't be used in an Inertia root view, because `{{ inertia_head }}` already renders the head",
+                ));
+            }
+
+            crate::head::render()
+                .map(|head| Value::from_safe_string(head.into_string()))
+                .map_err(|error| helper_error(&error))
         });
         environment.add_function("url", |path: &str| crate::url::to(path));
         environment.add_function("route", routes::route);

@@ -9,6 +9,7 @@
 - [Routes](#routes)
 - [Middleware](#middleware)
 - [Views](#views)
+- [Head metadata](#head-metadata)
 - [Assets](#assets)
     - [Building assets with Vite](#building-assets-with-vite)
 - [Logging](#logging)
@@ -191,6 +192,19 @@ laravel-omega = { path = "../omega-framework", default-features = false, feature
 ```
 
 In debug mode, Laravel Omega reads views from your package's directory instead of the binary, so edits show up without a rebuild. New files need one, so touch a source file or rebuild to include them.
+
+<a name="head-metadata"></a>
+## Head metadata
+
+To give every page tags of your own, such as a theme color, merge them into the defaults through `app.head()`:
+
+```rust
+fn register(&self, app: &mut Registrar) {
+    app.head().defaults(Head::new().theme_color("#ffffff"));
+}
+```
+
+The application's `with_head` runs after every package, so its settings win. See [Head metadata](head.md).
 
 <a name="assets"></a>
 ## Assets

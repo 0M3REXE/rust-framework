@@ -18,6 +18,7 @@
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
     - [Domain routing](#domain-routing)
+    - [Head metadata](#head-metadata)
 - [Fallback routes](#fallback-routes)
 - [The health route](#the-health-route)
 - [Static files](#static-files)
@@ -457,6 +458,23 @@ The second group matches `acme.example.com/admin/users/42`. Domain parameters co
 > Domain routing doesn't change your [trusted hosts](middleware.md#trusting-hosts). When you serve domains outside your `APP_URL` and its subdomains, trust them too.
 
 See [URL generation](urls.md#domain-parameters) for linking to domain routes.
+
+<a name="head-metadata"></a>
+### Head metadata
+
+`with_head` gives a route or a group its [head metadata](head.md), such as its title:
+
+```rust
+use laravel::head::{Head, Robots};
+
+route.get("/", welcome::show).with_head(Head::new().title("Welcome"));
+
+route.with_head(Head::new().robots(Robots::None)).prefix("/admin").group(|route| {
+    route.get("/dashboard", admin::dashboard).with_head(Head::new().title("Dashboard"));
+});
+```
+
+A route's metadata wins over its groups', and a handler's `head::merge` wins over both.
 
 <a name="fallback-routes"></a>
 ## Fallback routes

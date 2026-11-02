@@ -311,6 +311,7 @@ impl ExceptionHandler {
 
     pub(crate) fn respond(&self, error: Error, request: &Request) -> Response {
         let status = self.status_of(&error);
+        record_status(status);
         let reported = self.report_with(&error, status, false);
 
         let rendered = self
@@ -346,6 +347,7 @@ impl ExceptionHandler {
 
     pub(super) fn render_failed_renderer(&self, failed: &Error, request: &Request) -> Response {
         let status = self.status_of(failed);
+        record_status(status);
         self.report_with(failed, status, false);
 
         self.render(failed, status, request)
@@ -443,6 +445,13 @@ impl ExceptionHandler {
             || (status, Html(page::simple(status, &message))).into_response(),
             |page| crate::http::IntoResponse::into_response((status, page)).into_http(),
         )
+    }
+}
+
+/// Give the request's head the error page's metadata, whichever renderer draws the page.
+fn record_status(status: StatusCode) {
+    if let Some(context) = crate::context::Context::current() {
+        context.change_head(|request| request.status = Some(status));
     }
 }
 

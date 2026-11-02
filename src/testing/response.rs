@@ -738,6 +738,57 @@ impl TestResponse {
         })
     }
 
+    /// Read the response's head for assertions on its tags: the `<head>` of an HTML document, or
+    /// the head prop of an Inertia visit's page, so one test covers both.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/posts/1")
+    ///     .await
+    ///     .assert_head()
+    ///     .title("Hello World · Laravel")
+    ///     .meta("og:title", "Hello World · Laravel")
+    ///     .link("canonical", "http://localhost/posts/1")
+    ///     .missing("robots");
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the response is neither an HTML document nor an Inertia page, or when an Inertia
+    /// visit's page has no head prop.
+    #[track_caller]
+    pub fn assert_head(&self) -> crate::head::AssertableHead {
+        #[cfg(feature = "inertia")]
+        if self.header("x-inertia").is_some() {
+            let name = self.application.head().inertia_prop_name();
+            let json = self.json();
+            let elements: Option<Vec<&str>> = json["props"][name]
+                .as_array()
+                .and_then(|elements| elements.iter().map(Value::as_str).collect());
+            let Some(elements) = elements else {
+                panic!("expected the head in the Inertia prop `{name}`\n\n{}", self.summary());
+            };
+
+            return crate::head::AssertableHead::from_markup(&elements.join("\n"));
+        }
+
+        match self.header("content-type") {
+            Some(content_type) if content_type.starts_with("text/html") => {}
+            Some(content_type) => panic!(
+                "expected an HTML document or an Inertia page, but the content type is `{content_type}`\n\n{}",
+                self.summary()
+            ),
+            None => panic!(
+                "expected an HTML document or an Inertia page, but the response has no content type\n\n{}",
+                self.summary()
+            ),
+        }
+
+        crate::head::AssertableHead::from_markup(&self.text())
+    }
+
     /// Assert that the response is the view with this name.
     ///
     /// # Panics

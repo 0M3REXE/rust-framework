@@ -17,6 +17,7 @@ use crate::error::Result;
 use crate::event::Dispatcher;
 use crate::exceptions::Exceptions;
 use crate::foundation::LogLayers;
+use crate::head::HeadConfig;
 use crate::http::MiddlewareConfig;
 use crate::routing::Routing;
 use crate::schedule::Schedule;
@@ -93,6 +94,7 @@ pub struct Registrar {
     pub(crate) views: ViewConfig,
     pub(crate) logging: LogLayers,
     pub(crate) exceptions: Exceptions,
+    pub(crate) head: HeadConfig,
     pub(crate) auth: crate::auth::AuthConfig,
     pub(crate) commands: Commands,
     pub(crate) schedule: Schedule,
@@ -123,6 +125,7 @@ impl Registrar {
             middleware: MiddlewareConfig::default(),
             logging: LogLayers::default(),
             exceptions: Exceptions::default(),
+            head: HeadConfig::default(),
             auth: crate::auth::AuthConfig::default(),
             commands: Commands::default(),
             schedule: Schedule::default(),
@@ -238,6 +241,12 @@ impl Registrar {
     /// Register error reporting and rendering before application exception callbacks.
     pub const fn exceptions(&mut self) -> &mut Exceptions {
         &mut self.exceptions
+    }
+
+    /// Set head defaults and error metadata before application head callbacks, so the
+    /// application's settings win.
+    pub const fn head(&mut self) -> &mut HeadConfig {
+        &mut self.head
     }
 
     /// Register commands before application command callbacks.

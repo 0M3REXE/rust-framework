@@ -39,6 +39,7 @@ use crate::crypt::{Encrypter, KeyError};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
 use crate::foundation::{Background, Boot, Shutdown};
+use crate::head::{HeadConfig, RequestHead};
 use crate::routing::RouteTable;
 use crate::session::Session;
 use crate::view::{ViewData, Views};
@@ -107,6 +108,7 @@ pub(crate) struct App {
     pub(crate) views: Views,
     pub(crate) assets: Arc<crate::routing::assets::Assets>,
     pub(crate) exceptions: Arc<ExceptionHandler>,
+    pub(crate) head: HeadConfig,
     pub(crate) shutdown: Shutdown,
     pub(crate) clock: Clock,
     pub(crate) process_fakes: Arc<crate::process::Fakes>,
@@ -119,25 +121,33 @@ pub(crate) struct App {
 
 pub(crate) struct RequestState {
     root: String,
+    path: String,
+    query: String,
     referer: Option<String>,
     broadcast_socket: Option<String>,
     session: Mutex<Option<Session>>,
     #[cfg(feature = "inertia")]
     inertia: Mutex<Option<crate::inertia::Inertia>>,
     input: Mutex<Option<Arc<serde_json::Map<String, serde_json::Value>>>>,
+    head: Mutex<RequestHead>,
     reports: Option<RecordReports>,
 }
 
 impl RequestState {
-    pub(crate) fn new(root: String, referer: Option<String>) -> Self {
+    /// The path is the request's, without its query or a trailing slash. The query is the
+    /// request's, still percent-encoded and without its `?`.
+    pub(crate) fn new(root: String, path: String, query: String, referer: Option<String>) -> Self {
         Self {
             root,
+            path,
+            query,
             referer,
             broadcast_socket: None,
             session: Mutex::default(),
             #[cfg(feature = "inertia")]
             inertia: Mutex::default(),
             input: Mutex::default(),
+            head: Mutex::default(),
             reports: None,
         }
     }
@@ -444,6 +454,34 @@ impl Context {
             .map_or(&self.state.app.config.app.url, |request| &request.root)
     }
 
+    /// The current page's URL without its query, and its query, or `None` outside a request.
+    pub(crate) fn page(&self) -> Option<(String, &str)> {
+        let request = self.state.request.as_ref()?;
+
+        Some((crate::routing::url::join(&request.root, &request.path), &request.query))
+    }
+
+    pub(crate) fn head_config(&self) -> &HeadConfig {
+        &self.state.app.head
+    }
+
+    /// Change the request's head layers, returning whether this is a request's context.
+    pub(crate) fn change_head(&self, change: impl FnOnce(&mut RequestHead)) -> bool {
+        let Some(request) = &self.state.request else {
+            return false;
+        };
+
+        change(&mut request.head.lock().unwrap_or_else(PoisonError::into_inner));
+        true
+    }
+
+    /// A copy of the request's head layers, to resolve outside the lock.
+    pub(crate) fn head_snapshot(&self) -> Option<RequestHead> {
+        let request = self.state.request.as_ref()?;
+
+        Some(request.head.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
+
     pub(crate) fn referer(&self) -> Option<&str> {
         self.state.request.as_ref()?.referer.as_deref()
     }
@@ -494,6 +532,7 @@ impl App {
             views: crate::view::ViewConfig::new(&config).build(&config),
             assets: Arc::new(crate::routing::assets::Assets::new(Vec::new(), false)),
             exceptions: Arc::new(ExceptionHandler::new(crate::exceptions::Exceptions::default(), false)),
+            head: HeadConfig::default(),
             shutdown: Shutdown::new(),
             clock: Clock::default(),
             process_fakes: Arc::default(),

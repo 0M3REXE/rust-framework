@@ -53,6 +53,8 @@ mod event_transactions;
 mod events;
 mod files;
 mod hashing;
+mod head;
+mod head_inertia;
 mod headers;
 mod http;
 mod http_client;

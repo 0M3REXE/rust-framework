@@ -97,7 +97,7 @@ async fn the_root_view_is_the_app_view_by_default() {
         .text();
 
     assert!(
-        html.starts_with(r#"<html data-theme="dark"><head><title>Tom &amp; Jerry</title></head>"#),
+        html.starts_with(r#"<html data-theme="dark"><head><title data-inertia="title">Tom &amp; Jerry</title></head>"#),
         "{html}"
     );
     assert!(html.contains(r#"<body data-component="Home">"#), "{html}");
@@ -112,7 +112,7 @@ async fn applications_render_the_root_view_however_they_like() {
     let html = app(&root, false, PlainRootView).get("/plain").await.assert_ok().text();
 
     assert!(
-        html.starts_with("<html><head><title>Tom &amp; Jerry</title></head>"),
+        html.starts_with(r#"<html><head><title data-inertia="title">Tom &amp; Jerry</title></head>"#),
         "{html}"
     );
     assert!(html.contains(r#"<body data-component="Home"><script"#), "{html}");

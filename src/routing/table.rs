@@ -21,8 +21,10 @@ use super::handler::{HandlerId, RouteHandler};
 use super::pattern::{Placeholder, Segment, encode_text};
 use super::router::{ANY, Route, Target, method_filter};
 use super::url::{Params, encode_segment};
+use crate::context::Context;
 use crate::error::{Error, Result, abort};
 use crate::exceptions::ResponseBoundary;
+use crate::head::Head;
 use crate::http::middleware::limits::{self, Limits, RouteLimits};
 use crate::http::{MiddlewareConfig, MiddlewareGroup};
 
@@ -48,6 +50,7 @@ struct RouteIdentity {
     uri: String,
     domain: Option<String>,
     group: Option<Group>,
+    head: Option<Arc<Head>>,
     location: &'static Location<'static>,
 }
 
@@ -644,6 +647,7 @@ fn compile_route(route: &Route, middleware: &MiddlewareConfig, boundary: &Respon
         uri: route.uri.clone(),
         domain: route.domain.clone(),
         group: route.group,
+        head: (!route.head.is_empty()).then(|| Arc::new(route.head.clone())),
         location: route.location,
     });
 
@@ -689,6 +693,10 @@ async fn with_current_route(
     span.record("http.route", route.uri.as_str());
     #[cfg(feature = "opentelemetry")]
     crate::foundation::opentelemetry::rename(&span, format!("{} {}", parts.method, route.uri));
+    // Before the route's middleware run, so pages and errors they render see the route's metadata...
+    if let (Some(head), Some(context)) = (&route.head, Context::current()) {
+        context.change_head(|request| request.route = Some(Arc::clone(head)));
+    }
     parts.extensions.insert(CurrentRoute { route, params });
     if !limits.is_empty() {
         parts.extensions.insert(RouteLimits(limits));

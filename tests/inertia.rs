@@ -574,7 +574,8 @@ async fn a_shared_prop_that_fails_is_left_out_of_the_error_page() {
         .component("Error")
         .equals("status", 404)
         .equals("eagerCount", 0)
-        .missing("missing");
+        .missing("missing")
+        .has("head");
 }
 
 #[tokio::test]

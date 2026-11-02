@@ -66,6 +66,11 @@ pub(crate) fn route_to(handler: HandlerId, parameters: impl RouteParams) -> Resu
 pub fn to(path: &str) -> String {
     let context = Context::expect("laravel::url::to()");
 
+    join(context.root(), path)
+}
+
+/// A path's absolute URL against a root, as [`to`] makes it.
+pub(crate) fn join(root: &str, path: &str) -> String {
     if is_url(path) {
         return path.to_owned();
     }
@@ -75,7 +80,7 @@ pub fn to(path: &str) -> String {
         None => (path, None),
     };
     let path = path.trim_matches('/');
-    let mut url = context.root().to_owned();
+    let mut url = root.to_owned();
     if !path.is_empty() {
         url.push('/');
         url.push_str(path);
