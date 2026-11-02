@@ -656,6 +656,22 @@ impl Blueprint {
         self.commands.push(Command::DropForeign(name));
     }
 
+    /// Drop the foreign key on `column` that [`ColumnDefinition::constrained`] adds, by its
+    /// conventional name, then drop the column.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().alter("posts", |table| {
+    ///     table.drop_constrained_foreign_id("user_id");
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn drop_constrained_foreign_id(&mut self, column: impl Into<String>) -> &mut DropColumns {
+        let column = column.into();
+        self.drop_foreign([column.as_str()]);
+        self.drop_column(column)
+    }
+
     /// Drop a check constraint by its name.
     pub fn drop_check(&mut self, name: impl Into<String>) {
         self.commands.push(Command::DropCheck(name.into()));
@@ -1157,6 +1173,7 @@ pub struct IndexDefinition {
     pub(crate) columns: Vec<String>,
     pub(crate) name: Option<String>,
     pub(crate) language: Option<String>,
+    pub(crate) algorithm: Option<String>,
     pub(crate) online: bool,
     pub(crate) lock: Option<Lock>,
 }
@@ -1192,6 +1209,7 @@ impl IndexDefinition {
             columns,
             name: None,
             language: None,
+            algorithm: None,
             online: false,
             lock: None,
         }
@@ -1208,6 +1226,21 @@ impl IndexDefinition {
     /// the index.
     pub fn language(&mut self, language: impl Into<String>) -> &mut Self {
         self.language = Some(language.into());
+        self
+    }
+
+    /// The index method of an [`index`](Blueprint::index), such as `gin` for a PostgreSQL `jsonb`
+    /// column or `hash` on MySQL and MariaDB. SQLite has one method and ignores this.
+    ///
+    /// ```no_run
+    /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    /// tx.schema().alter("products", |table| {
+    ///     table.index("attributes").algorithm("gin");
+    /// }).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn algorithm(&mut self, algorithm: impl Into<String>) -> &mut Self {
+        self.algorithm = Some(algorithm.into());
         self
     }
 
@@ -1418,52 +1451,57 @@ impl ForeignKeyDefinition {
         self
     }
 
+    /// What happens to this row when the row it references is deleted, such as
+    /// [`ReferentialAction::SetDefault`]. The methods below name the common actions.
+    pub const fn on_delete(&mut self, action: ReferentialAction) -> &mut Self {
+        self.on_delete = Some(action);
+        self
+    }
+
+    /// What happens to this row when the key it references changes.
+    pub const fn on_update(&mut self, action: ReferentialAction) -> &mut Self {
+        self.on_update = Some(action);
+        self
+    }
+
     /// Delete this row when the row it references is deleted.
     pub const fn cascade_on_delete(&mut self) -> &mut Self {
-        self.on_delete = Some(ReferentialAction::Cascade);
-        self
+        self.on_delete(ReferentialAction::Cascade)
     }
 
     /// Refuse to delete a row this row references.
     pub const fn restrict_on_delete(&mut self) -> &mut Self {
-        self.on_delete = Some(ReferentialAction::Restrict);
-        self
+        self.on_delete(ReferentialAction::Restrict)
     }
 
     /// Set the key to NULL when the row it references is deleted.
     pub const fn null_on_delete(&mut self) -> &mut Self {
-        self.on_delete = Some(ReferentialAction::SetNull);
-        self
+        self.on_delete(ReferentialAction::SetNull)
     }
 
     /// Refuse to delete a referenced row, checked at the end of the statement.
     pub const fn no_action_on_delete(&mut self) -> &mut Self {
-        self.on_delete = Some(ReferentialAction::NoAction);
-        self
+        self.on_delete(ReferentialAction::NoAction)
     }
 
     /// Change the key when the key it references changes.
     pub const fn cascade_on_update(&mut self) -> &mut Self {
-        self.on_update = Some(ReferentialAction::Cascade);
-        self
+        self.on_update(ReferentialAction::Cascade)
     }
 
     /// Refuse to change a key this row references.
     pub const fn restrict_on_update(&mut self) -> &mut Self {
-        self.on_update = Some(ReferentialAction::Restrict);
-        self
+        self.on_update(ReferentialAction::Restrict)
     }
 
     /// Set the key to NULL when the key it references changes.
     pub const fn null_on_update(&mut self) -> &mut Self {
-        self.on_update = Some(ReferentialAction::SetNull);
-        self
+        self.on_update(ReferentialAction::SetNull)
     }
 
     /// Refuse to change a referenced key, checked at the end of the statement.
     pub const fn no_action_on_update(&mut self) -> &mut Self {
-        self.on_update = Some(ReferentialAction::NoAction);
-        self
+        self.on_update(ReferentialAction::NoAction)
     }
 
     /// Let a transaction defer this key's checks to its commit, as

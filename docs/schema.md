@@ -318,6 +318,12 @@ Laravel Omega names an index `{table}_{columns}_{kind}`, such as `users_email_un
 table.unique(["team_id", "email"]).name("users_team_email_unique");
 ```
 
+`.algorithm(..)` sets an index's method, such as `gin` for a PostgreSQL `jsonb` or array column, or `hash` on MySQL and MariaDB. It applies to `index`, and SQLite ignores it:
+
+```rust
+table.index("attributes").algorithm("gin");
+```
+
 On PostgreSQL, a full-text index indexes the same expression that `db::search` compiles to, with the `english` configuration. Set another with `.language("simple")`, and pass the same one to the search's `language`, so searches use the index.
 
 Building an index locks the table against writes until it finishes. On PostgreSQL, `.online()` builds it `concurrently`, so writes continue. PostgreSQL can't do this in a transaction, so run the change in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.online()`:
@@ -388,6 +394,7 @@ These methods choose what happens when the referenced row is deleted or its key 
 | `restrict_on_delete()`, `restrict_on_update()` | Refuses the change |
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
+| `on_delete(action)`, `on_update(action)` | Takes a `ReferentialAction`, including `SetDefault`, which sets the key to its default. MySQL's InnoDB rejects `SetDefault` |
 
 On PostgreSQL and SQLite, a foreign key can check its references when the transaction commits instead, so the transaction can insert rows in any order. `.initially_deferred()` always waits for the commit. `.deferrable()` checks each statement unless the transaction defers it, as [`without_foreign_key_constraints`](#turning-foreign-key-checks-off) does on PostgreSQL. MySQL and MariaDB ignore both:
 
@@ -401,6 +408,8 @@ A foreign key is named `{table}_{columns}_foreign` unless you give it a `.name(.
 table.drop_foreign("posts_user_id_foreign");
 table.drop_foreign(["user_id"]);
 ```
+
+`drop_constrained_foreign_id("user_id")` drops the foreign key by its conventional name, then the column.
 
 <a name="turning-foreign-key-checks-off"></a>
 ### Turning foreign key checks off

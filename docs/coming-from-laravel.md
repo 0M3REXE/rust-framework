@@ -435,6 +435,10 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `->storedAs('price * quantity')` | `.stored_as(col("price") * col("quantity"))` |
 | `->fulltext()->language('simple')` | `.full_text()`, or `table.full_text([..]).language("simple")` |
 | A raw `ALTER TABLE .. ADD CONSTRAINT .. CHECK` statement | `table.check("products_price_check", col("price").ge(0))` |
+| `$table->dropConstrainedForeignId('user_id')` | `table.drop_constrained_foreign_id("user_id")` |
+| `->onDelete('set default')` | `.on_delete(ReferentialAction::SetDefault)` |
+| `$table->index('attributes', algorithm: 'gin')` | `table.index("attributes").algorithm("gin")` |
+| `$table->unsignedBigInteger('user_id')`, `$table->id('user_id')` | `table.foreign_id("user_id")` or `big_integer("user_id").unsigned()`, `table.big_increments("user_id")` |
 | `$table->dropForeign(['user_id'])`, `dropUnique`, `dropIndex` | `table.drop_foreign(["user_id"])`, `drop_unique`, `drop_index` |
 | `$table->binary('data', length: 16, fixed: true)` | `table.binary("data").length(16).fixed()` |
 | `$table->string('email')->unique()->online()` | `table.unique("email").online()`. The column modifier has no `online` |

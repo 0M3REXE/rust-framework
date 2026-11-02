@@ -913,7 +913,11 @@ async fn reads_compile_aggregates_and_exists() {
         let _ = users.count().await;
         let _ = users.clone().group_by(["team_id"]).count().await;
         let _ = users.sum::<i64>("votes").await;
-        let _ = users.clone().select([col("team_id").count_distinct()]).get::<i64>().await;
+        let _ = users
+            .clone()
+            .select([col("team_id").count_distinct()])
+            .get::<i64>()
+            .await;
         let _ = users.exists().await;
         users.value::<String>("email").await
     })

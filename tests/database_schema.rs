@@ -501,6 +501,47 @@ fn indexes_and_constraints_compile_for_mysql_and_mariadb() {
     assert_eq!(sql(&mariadb().schema().alter("users", keys)), expected("''"));
 }
 
+#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
+#[test]
+fn index_algorithms_actions_and_constrained_drops_compile_per_driver() {
+    let change = |table: &mut Blueprint| {
+        table.index("attributes").algorithm("gin");
+        table
+            .foreign_id("plan_id")
+            .default(1)
+            .references("plans")
+            .on_delete(ReferentialAction::SetDefault)
+            .on_update(ReferentialAction::Cascade);
+        table.drop_constrained_foreign_id("team_id").instant();
+    };
+    assert_eq!(
+        sql(&postgres().schema().alter("users", change)),
+        [
+            r#"alter table "users" add column "plan_id" bigint not null default 1"#,
+            r#"alter table "users" add constraint "users_plan_id_foreign" foreign key ("plan_id") references "plans" ("id") on delete set default on update cascade"#,
+            r#"create index "users_attributes_index" on "users" using gin ("attributes")"#,
+            r#"alter table "users" drop constraint "users_team_id_foreign""#,
+            r#"alter table "users" drop column "team_id""#,
+        ]
+    );
+    assert_eq!(
+        sql(&mysql().schema().alter("users", change)),
+        [
+            "alter table `users` add `plan_id` bigint unsigned not null default 1",
+            "alter table `users` add constraint `users_plan_id_foreign` foreign key (`plan_id`) references `plans` (`id`) on delete set default on update cascade",
+            "alter table `users` add index `users_attributes_index`(`attributes`) using gin",
+            "alter table `users` drop foreign key `users_team_id_foreign`",
+            "alter table `users` drop `team_id`, algorithm=instant",
+        ]
+    );
+    assert_eq!(
+        error(&postgres().schema().alter("users", |table| {
+            table.unique("email").algorithm("hash");
+        })),
+        "`algorithm` applies only to `index`, not to `users_email_unique`"
+    );
+}
+
 fn documents(table: &mut Blueprint) {
     table.id();
     table.vector("embedding", 3).index();
@@ -1027,6 +1068,22 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
         "the new values are still checked"
     );
     assert_eq!(tickets().pluck::<i64>("id").await?, [1, 2]);
+
+    db.schema()
+        .alter("sb_tickets", |table| {
+            table.foreign_id("owner_id").nullable().references("sb_users");
+            table.index("owner_id").algorithm("btree");
+        })
+        .await?;
+    assert!(db.schema().has_index("sb_tickets", ["owner_id"]).await?);
+    db.schema()
+        .alter("sb_tickets", |table| {
+            table.drop_constrained_foreign_id("owner_id");
+        })
+        .await?;
+    assert!(!db.schema().has_column("sb_tickets", "owner_id").await?);
+    assert!(!db.schema().has_index("sb_tickets", ["owner_id"]).await?);
+    assert!(db.schema().foreign_keys("sb_tickets").await?.is_empty());
     db.schema().drop("sb_tickets").await?;
 
     db.schema().drop("sb_articles").await?;

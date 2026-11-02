@@ -496,6 +496,16 @@ impl Ddl {
         let quoted = self.quote(&name);
         let columns = self.columns(&index.columns);
         let concurrently = if index.online { "concurrently " } else { "" };
+        let algorithm = match (&index.algorithm, index.kind) {
+            (None, _) => None,
+            (Some(algorithm), IndexKind::Index) => Some(sql_name(algorithm)?),
+            (Some(_), _) => {
+                return Err(crate::abort_with(
+                    500,
+                    format!("`algorithm` applies only to `index`, not to `{name}`"),
+                ));
+            }
+        };
         let mut sql = match (self.driver, index.kind) {
             (_, IndexKind::Primary) => unreachable!("primary keys aren't indexes here"),
             (Driver::Postgres, IndexKind::Unique) if index.online => {
@@ -508,7 +518,10 @@ impl Ddl {
                 format!("alter table {table} add constraint {quoted} unique ({columns})")
             }
             (Driver::Postgres, IndexKind::Index) => {
-                format!("create index {concurrently}{quoted} on {table} ({columns})")
+                let using = algorithm
+                    .map(|algorithm| format!("using {algorithm} "))
+                    .unwrap_or_default();
+                format!("create index {concurrently}{quoted} on {table} {using}({columns})")
             }
             (Driver::Postgres, IndexKind::FullText) => {
                 let language = search_language(index.language.as_deref())?;
@@ -532,7 +545,10 @@ impl Ddl {
                 format!("alter table {table} add unique {quoted}({columns})")
             }
             (Driver::MySql | Driver::MariaDb, IndexKind::Index) => {
-                format!("alter table {table} add index {quoted}({columns})")
+                let using = algorithm
+                    .map(|algorithm| format!(" using {algorithm}"))
+                    .unwrap_or_default();
+                format!("alter table {table} add index {quoted}({columns}){using}")
             }
             (Driver::MySql | Driver::MariaDb, IndexKind::FullText) => {
                 format!("alter table {table} add fulltext {quoted}({columns})")
