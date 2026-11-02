@@ -269,7 +269,9 @@ async fn a_failing_prop_renders_as_any_error_does() {
         .assert_nothing_reported()
         .assert_inertia()
         .component("Error")
-        .equals("status", 404);
+        .equals("status", 404)
+        .equals("appName", "Test")
+        .equals("path", "/stats/missing");
 
     app()
         .get("/stats/declined")
