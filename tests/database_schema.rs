@@ -301,6 +301,21 @@ fn changing_columns_compiles_for_postgres() {
     );
 }
 
+/// PostgreSQL creates a serial column's sequence in its table's schema, not on the search path.
+#[cfg(feature = "database-postgres")]
+#[test]
+fn starting_values_restart_the_sequence_in_the_tables_schema() {
+    assert_eq!(
+        sql(&postgres().schema().create("billing.invoices", |table| {
+            table.id().starting_value(1000);
+        })),
+        [
+            r#"create table "billing"."invoices" ("id" bigserial not null primary key)"#,
+            r#"alter sequence "billing"."invoices_id_seq" restart with 1000"#,
+        ]
+    );
+}
+
 #[cfg(feature = "database-mysql")]
 #[test]
 fn changing_columns_compiles_for_mysql_and_mariadb() {

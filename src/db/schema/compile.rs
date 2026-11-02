@@ -196,7 +196,7 @@ impl Ddl {
                 let table = self.table(&blueprint.table);
                 match self.driver {
                     Driver::Postgres => {
-                        let sequence = self.quote(&format!("{}_{}_seq", blueprint.table.name, column.name));
+                        let sequence = sequence(self.driver, &blueprint.table, &column.name);
                         self.sql(format!("alter sequence {sequence} restart with {value}"));
                     }
                     Driver::MySql | Driver::MariaDb => {
@@ -431,9 +431,7 @@ impl Ddl {
                     ..
                 } = column.kind
                 {
-                    let sequence = blueprint
-                        .table
-                        .in_schema(self.driver, &format!("{}_{}_seq", blueprint.table.name, column.name));
+                    let sequence = sequence(self.driver, &blueprint.table, &column.name);
                     self.sql(format!("alter sequence {sequence} as bigint"));
                 }
             }
@@ -1058,6 +1056,11 @@ fn current_timestamp(driver: Driver, kind: &Type) -> String {
         }
         _ => "current_timestamp".into(),
     }
+}
+
+/// The sequence PostgreSQL creates for a serial column, in its table's schema.
+fn sequence(driver: Driver, table: &TableName, column: &str) -> String {
+    table.in_schema(driver, &format!("{}_{column}_seq", table.name))
 }
 
 const fn postgres_integer(size: IntegerSize) -> &'static str {
