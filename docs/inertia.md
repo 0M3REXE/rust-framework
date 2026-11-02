@@ -378,7 +378,7 @@ fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
 }
 ```
 
-The client updates the head on each visit from the page's `head` prop. Turn this on with `serverHead: true` in `createInertiaApp`, and leave out the `title` callback, because the server already adds your title's suffix. A page's `<Head>` wins over the server's tags after hydration, so set the title and the server's tags with `head::merge`. See [Head metadata](head.md#in-inertia-pages).
+The client updates the head on each visit from the page's `head` prop. Turn this on with `serverHead: true` in `createInertiaApp`, and leave out the `title` callback, because the server already renders your title through its title template. A page's `<Head>` wins over the server's tags after hydration, so set the title and the server's tags with `head::merge`. See [Head metadata](head.md#in-inertia-pages).
 
 Assets come from Vite's development server while it runs, and from your build's manifest otherwise. In [debug mode](configuration.md#debug-mode), Laravel Omega checks the root view, the manifest, and Vite's `public/hot` file on every request. Outside debug mode, it reads them once, so restart your application after rebuilding your assets.
 

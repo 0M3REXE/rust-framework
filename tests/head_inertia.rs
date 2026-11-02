@@ -45,7 +45,12 @@ fn configure(root: &TempDir, debug: bool) -> ApplicationBuilder {
         .with_head(|head, config| {
             let name = &config.app.name;
 
-            head.defaults(Head::new().title(name).title_suffix(format!(" · {name}")).canonical());
+            head.defaults(
+                Head::new()
+                    .title(name)
+                    .title_template(format!("%s · {name}"))
+                    .canonical(),
+            );
             head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
         })
         .with_routing(|routing, _| {

@@ -75,17 +75,29 @@ use crate::view::Html;
 #[must_use]
 pub struct Head {
     title: Option<Title>,
-    title_prefix: Option<String>,
-    title_suffix: Option<String>,
+    title_template: Option<TitleTemplate>,
     elements: IndexMap<Key, Element>,
 }
 
 #[derive(Debug, Clone)]
 enum Title {
-    /// Decorated with the title prefix and suffix, unless it's in the defaults.
+    /// Rendered through the title template, unless it's in the defaults.
     Page(String),
     /// Rendered as written.
     Exact(String),
+}
+
+/// A title template, split at its one `%s`.
+#[derive(Debug, Clone)]
+struct TitleTemplate {
+    before: String,
+    after: String,
+}
+
+impl TitleTemplate {
+    fn render(&self, title: &str) -> String {
+        format!("{}{title}{}", self.before, self.after)
+    }
 }
 
 impl Head {
@@ -94,28 +106,43 @@ impl Head {
         Self::default()
     }
 
-    /// The `<title>`. Unless it's in the defaults, it renders with the title prefix and suffix:
-    /// `About · Laravel`.
+    /// The `<title>`. Unless it's in the defaults, it renders through the
+    /// [title template](Self::title_template): `About · Laravel`.
     pub fn title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(Title::Page(title.into()));
         self
     }
 
-    /// The `<title>`, as written, without the title prefix and suffix.
+    /// The `<title>`, as written, without the title template.
     pub fn exact_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(Title::Exact(title.into()));
         self
     }
 
-    /// Text before every title except the defaults' own and exact titles.
-    pub fn title_prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.title_prefix = Some(prefix.into());
-        self
-    }
+    /// The template that every title renders through, except the defaults' own and exact titles.
+    /// `%s` stands for the page's title, and the highest layer's template wins:
+    ///
+    /// ```
+    /// use laravel::head::Head;
+    ///
+    /// let defaults = Head::new().title("Laravel").title_template("%s · Laravel");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the template doesn't contain `%s` exactly once.
+    #[track_caller]
+    pub fn title_template(mut self, template: impl Into<String>) -> Self {
+        let template = template.into();
+        let mut parts = template.split("%s");
+        let (Some(before), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
+            panic!("the title template `{template}` must contain `%s` exactly once");
+        };
 
-    /// Text after every title except the defaults' own and exact titles, such as ` · Laravel`.
-    pub fn title_suffix(mut self, suffix: impl Into<String>) -> Self {
-        self.title_suffix = Some(suffix.into());
+        self.title_template = Some(TitleTemplate {
+            before: before.to_owned(),
+            after: after.to_owned(),
+        });
         self
     }
 
@@ -362,14 +389,13 @@ impl Head {
     /// and keys keep their first position.
     pub(crate) fn overlay(mut self, higher: Self) -> Self {
         self.title = higher.title.or(self.title);
-        self.title_prefix = higher.title_prefix.or(self.title_prefix);
-        self.title_suffix = higher.title_suffix.or(self.title_suffix);
+        self.title_template = higher.title_template.or(self.title_template);
         self.elements.extend(higher.elements);
         self
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.title.is_none() && self.title_prefix.is_none() && self.title_suffix.is_none() && self.elements.is_empty()
+        self.title.is_none() && self.title_template.is_none() && self.elements.is_empty()
     }
 }
 

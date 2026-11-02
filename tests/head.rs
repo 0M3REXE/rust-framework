@@ -29,7 +29,12 @@ fn configure(name: &str, debug: bool) -> (TempDir, ApplicationBuilder) {
         ]))
         .with_head(|head, config| {
             let name = &config.app.name;
-            head.defaults(Head::new().title(name).title_suffix(format!(" · {name}")).canonical());
+            head.defaults(
+                Head::new()
+                    .title(name)
+                    .title_template(format!("%s · {name}"))
+                    .canonical(),
+            );
         });
 
     (root, builder)
@@ -209,7 +214,7 @@ async fn route_metadata_merges_groups_outer_to_inner_and_the_runtime_layer_wins(
                     .with_head(Head::new().title("Contact Us"));
 
                 route
-                    .with_head(Head::new().robots(Robots::None).title_suffix(" · Admin"))
+                    .with_head(Head::new().robots(Robots::None).title_template("%s · Admin"))
                     .prefix("/admin")
                     .group(|route| {
                         route

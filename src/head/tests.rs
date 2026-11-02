@@ -43,7 +43,7 @@ fn keys(head: &Head) -> Vec<&str> {
 }
 
 fn suffixed() -> Head {
-    Head::new().title("Laravel").title_suffix(" · Laravel")
+    Head::new().title("Laravel").title_template("%s · Laravel")
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn the_defaults_title_renders_as_written() {
 
 #[test]
 fn without_any_title_the_application_name_is_the_title() {
-    let config = config(Head::new().title_suffix(" · Shop"));
+    let config = config(Head::new().title_template("%s · Shop"));
 
     assert_eq!(
         document_for(&config, RequestHead::default(), &URLS).html(),
@@ -78,8 +78,8 @@ fn without_any_title_the_application_name_is_the_title() {
 }
 
 #[test]
-fn page_titles_get_the_prefix_and_suffix_of_any_layer() {
-    let route = Head::new().title_prefix("Admin: ");
+fn page_titles_render_through_the_template_of_the_highest_layer() {
+    let route = Head::new().title_template("Admin: %s");
     let request = RequestHead {
         route: Some(Arc::new(route)),
         runtime: Head::new().title("Users"),
@@ -88,17 +88,29 @@ fn page_titles_get_the_prefix_and_suffix_of_any_layer() {
 
     assert_eq!(
         document_for(&config(suffixed()), request, &URLS).html(),
-        "<title>Admin: Users · Laravel</title>"
+        "<title>Admin: Users</title>"
     );
     assert_eq!(
-        html(suffixed(), Head::new().title_suffix(" | Docs").title("Install")),
+        html(suffixed(), Head::new().title_template("%s | Docs").title("Install")),
         "<title>Install | Docs</title>"
     );
 }
 
 #[test]
-fn exact_titles_skip_the_prefix_and_suffix() {
+fn exact_titles_skip_the_template() {
     assert_eq!(html(suffixed(), Head::new().exact_title("Home")), "<title>Home</title>");
+}
+
+#[test]
+fn title_templates_need_exactly_one_placeholder() {
+    for template in ["Laravel", "%s · %s"] {
+        let panic = std::panic::catch_unwind(|| Head::new().title_template(template)).unwrap_err();
+
+        assert_eq!(
+            panic.downcast_ref::<String>().map(String::as_str),
+            Some(format!("the title template `{template}` must contain `%s` exactly once").as_str())
+        );
+    }
 }
 
 #[test]

@@ -915,7 +915,7 @@ Laravel Classic has no head builder of its own. If you used an SEO package, note
 | Tag builder extensions, a tag registry, and `toArray()` | Use `meta`, `meta_tag`, `link`, and the `Schema` trait. The resolved head isn't public |
 | Inertia globals for static tags | Put `charset` and `viewport` in the root view |
 | SSR head tags are deduplicated by their markup | `inertia_head` drops SSR tags by their `data-inertia` key, and drops every SSR `<title>` when the head has one |
-| The Inertia client's `title` callback adds the site name | The server adds the suffix. Remove the callback and set `serverHead: true`, or titles get the suffix twice |
+| The Inertia client's `title` callback adds the site name | The server's title template adds it. Remove the callback and set `serverHead: true`, or titles get the site name twice |
 
 <a name="differs-console"></a>
 ### The console

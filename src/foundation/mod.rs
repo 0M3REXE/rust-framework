@@ -651,7 +651,7 @@ impl ApplicationBuilder {
     ///     .with_head(|head, config| {
     ///         let name = &config.app.name;
     ///
-    ///         head.defaults(Head::new().title(name).title_suffix(format!(" · {name}")).canonical());
+    ///         head.defaults(Head::new().title(name).title_template(format!("%s · {name}")).canonical());
     ///         head.errors(Head::new().robots([Robots::NoIndex, Robots::Follow]));
     ///         head.error(404, Head::new().description("The page you are looking for could not be found."));
     ///     })

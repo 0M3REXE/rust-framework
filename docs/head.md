@@ -52,7 +52,7 @@ Application::configure()
         head.defaults(
             Head::new()
                 .title(name)
-                .title_suffix(format!(" · {name}"))
+                .title_template(format!("%s · {name}"))
                 .description("Build something great.")
                 .canonical()
                 .og_type(OgType::Website)
@@ -70,7 +70,9 @@ Application::configure()
 <a name="titles"></a>
 ### Titles
 
-The defaults' title renders as written, so the home page's title is `Laravel`. A title from any other layer gets the title prefix and suffix, so `title("About")` renders `About · Laravel`. To skip the prefix and suffix on one page, use `exact_title`. Without any title, the head uses your application's name.
+The defaults' title renders as written, so the home page's title is `Laravel`. A title from any other layer renders through the title template, where `%s` stands for the page's title, so `title("About")` renders `About · Laravel`. The highest layer's template wins, so a route group can set `title_template("%s · Admin")`. To skip the template on one page, use `exact_title`. Without any title, the head uses your application's name.
+
+A template must contain `%s` exactly once. Otherwise, `title_template` panics.
 
 <a name="error-pages"></a>
 ### Error pages

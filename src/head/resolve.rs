@@ -19,7 +19,7 @@ pub(crate) struct RequestHead {
     pub(crate) status: Option<StatusCode>,
 }
 
-/// A head with its layers combined and its title decorated, ready to render.
+/// A head with its layers combined and its title rendered through its template, ready to render.
 #[derive(Debug, Clone)]
 pub(crate) struct Resolved {
     pub(super) title: String,
@@ -62,17 +62,15 @@ pub(crate) fn resolve(config: &HeadConfig, app_name: &str, request: RequestHead)
 fn combine(defaults: &Head, app_name: &str, page: Head) -> Resolved {
     let Head {
         title,
-        title_prefix,
-        title_suffix,
+        title_template,
         elements: page_elements,
     } = page;
 
     let title = match title {
-        Some(Title::Page(text)) => {
-            let prefix = title_prefix.as_deref().or(defaults.title_prefix.as_deref());
-            let suffix = title_suffix.as_deref().or(defaults.title_suffix.as_deref());
-            format!("{}{text}{}", prefix.unwrap_or_default(), suffix.unwrap_or_default())
-        }
+        Some(Title::Page(text)) => match title_template.as_ref().or(defaults.title_template.as_ref()) {
+            Some(template) => template.render(&text),
+            None => text,
+        },
         Some(Title::Exact(text)) => text,
         None => match &defaults.title {
             Some(Title::Page(text) | Title::Exact(text)) => text.clone(),
