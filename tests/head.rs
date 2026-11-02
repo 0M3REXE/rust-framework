@@ -248,36 +248,28 @@ async fn error_views_get_the_error_metadata_over_the_route_and_runtime_layers() 
             routing.routes(|route: &mut Router| {
                 route
                     .get("/posts/{post}", || async {
-                        head::merge(Head::new().title("Hello World").description("The first post."));
+                        head::merge(
+                            Head::new()
+                                .title("Hello World")
+                                .description("The first post.")
+                                .canonical_url("/posts/1"),
+                        );
                         Err::<(), _>(laravel::abort(404))
                     })
-                    .with_head(Head::new().title("Post"));
+                    .with_head(Head::new().title("Post").canonical_url("/posts"));
             });
         })
         .create();
 
-    let expected = |path: &str| {
-        format!(
-            concat!(
-                "<title>Not Found · Laravel</title>\n",
-                r#"<meta name="description" content="The page you are looking for could not be found.">"#,
-                "\n",
-                r#"<link rel="canonical" href="http://localhost{}">"#,
-                "\n",
-                r#"<meta name="robots" content="noindex, follow">"#,
-            ),
-            path
-        )
-    };
+    let expected = concat!(
+        "<title>Not Found · Laravel</title>\n",
+        r#"<meta name="description" content="The page you are looking for could not be found.">"#,
+        "\n",
+        r#"<meta name="robots" content="noindex, follow">"#,
+    );
 
-    app.get("/posts/1")
-        .await
-        .assert_not_found()
-        .assert_text(&expected("/posts/1"));
-    app.get("/missing")
-        .await
-        .assert_not_found()
-        .assert_text(&expected("/missing"));
+    app.get("/posts/1").await.assert_not_found().assert_text(expected);
+    app.get("/missing").await.assert_not_found().assert_text(expected);
 }
 
 #[tokio::test]
@@ -288,6 +280,9 @@ async fn error_renderers_of_the_application_see_the_error_metadata() {
 
     let (_root, builder) = configure("renderers", false);
     let app = with_error_metadata(builder)
+        .with_head(|head, _| {
+            head.error(402, Head::new().canonical_url("/pricing"));
+        })
         .with_exceptions(|exceptions, _| {
             exceptions
                 .status::<PaymentFailed>(402)
@@ -304,7 +299,7 @@ async fn error_renderers_of_the_application_see_the_error_metadata() {
 
     app.get("/checkout").await.assert_status(402).assert_text(concat!(
         "<title>Payment Required · Laravel</title>\n",
-        r#"<link rel="canonical" href="http://localhost/checkout">"#,
+        r#"<link rel="canonical" href="http://localhost/pricing">"#,
         "\n",
         r#"<meta name="robots" content="noindex, follow">"#,
     ));

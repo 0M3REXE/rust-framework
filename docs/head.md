@@ -84,6 +84,8 @@ head.error(404, Head::new().description("The page you are looking for could not 
 
 The error handler records the status of each error it renders, so [error views](errors.md#error-pages), the Inertia error page, and your own [renderers](errors.md#rendering-errors) all get this metadata. Error metadata wins over route and handler metadata.
 
+An error page has no canonical URL, so it leaves out the canonical link that the defaults, the route, or a handler added. To give error pages one, set it in the error metadata, such as `head.error(404, Head::new().canonical_url("/not-found"))`.
+
 <a name="metadata-for-routes"></a>
 ## Metadata for routes
 

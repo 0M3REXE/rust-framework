@@ -126,12 +126,16 @@ impl Head {
 
     /// A canonical link to the current page's URL, without its query string. The URL starts with
     /// the request's root, as [`url::to`](crate::url::to) does. Outside a request, no link renders.
+    ///
+    /// Error pages leave out the canonical link unless the error metadata, from
+    /// [`HeadConfig::errors`] or [`HeadConfig::error`], sets one.
     pub fn canonical(self) -> Self {
         self.link(Link::current_page("canonical"))
     }
 
     /// A canonical link to a URL. A path, such as `/about`, resolves against the request's root,
-    /// as [`url::to`](crate::url::to) does.
+    /// as [`url::to`](crate::url::to) does. Error pages leave it out, as they do
+    /// [`canonical`](Self::canonical)'s.
     pub fn canonical_url(self, url: impl Into<String>) -> Self {
         self.link(Link::new("canonical", url))
     }

@@ -27,18 +27,31 @@ pub(crate) struct Resolved {
 }
 
 /// Lowest first: the application's name as the title, the defaults, the route, the runtime layer,
-/// then for an error the status reason as the title, `errors` and `error(status)`.
+/// then for an error the status reason as the title, `errors` and `error(status)`. An error page
+/// has no canonical URL, so only the error layer's own canonical link stays.
 pub(crate) fn resolve(config: &HeadConfig, app_name: &str, request: RequestHead) -> Resolved {
     let mut page = Head::new();
     if let Some(route) = request.route {
         page = page.overlay(Arc::unwrap_or_clone(route));
     }
     page = page.overlay(request.runtime);
-    if let Some(status) = request.status {
-        page = page.overlay(config.error_layer(status));
+    let error = request.status.map(|status| config.error_layer(status));
+    let drops_canonical = error.as_ref().is_some_and(|error| {
+        !error
+            .elements
+            .values()
+            .any(|element| element.family() == Family::Canonical)
+    });
+    if let Some(error) = error {
+        page = page.overlay(error);
     }
 
     let mut resolved = combine(&config.defaults, app_name, page);
+    if drops_canonical {
+        resolved
+            .elements
+            .retain(|_, element| element.family() != Family::Canonical);
+    }
     fill_fallbacks(&mut resolved);
 
     resolved

@@ -151,7 +151,6 @@ async fn inertia_error_pages_carry_the_error_metadata() {
             "head",
             [
                 r#"<title data-inertia="title">Not Found · Laravel</title>"#,
-                r#"<link data-inertia="canonical" rel="canonical" href="http://localhost/posts/1">"#,
                 r#"<meta data-inertia="robots" name="robots" content="noindex, follow">"#,
             ],
         );
