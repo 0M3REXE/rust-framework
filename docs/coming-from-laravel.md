@@ -440,6 +440,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$table->string('email')->unique()->online()` | `table.unique("email").online()`. The column modifier has no `online` |
 | `->instant()`, `->lock('none')` | `.instant()`, `.lock(Lock::None)`, on columns, `drop_column`, indexes, and foreign keys |
 | `->deferrable()->initiallyImmediate(false)` | `.initially_deferred()`, or `.deferrable()` alone. SQLite supports both too |
+| `lock('for update skip locked')`, `lockForUpdate()` | `skip_locked()`, `lock_for_update()`. `no_wait()` fails instead of waiting |
 | `firstOrFail()` | `first().await?.or_abort(404)?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |

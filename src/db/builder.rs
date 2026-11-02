@@ -133,10 +133,27 @@ pub(crate) struct Union {
     pub(crate) query: Arc<Select>,
 }
 
+/// A row lock: how strongly it locks, and what it does with rows another transaction has locked.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Lock {
+pub(crate) struct Lock {
+    pub(crate) strength: Strength,
+    pub(crate) wait: Wait,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Strength {
     Update,
     Share,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Wait {
+    /// Wait until the other transaction ends.
+    Block,
+    /// Fail at once.
+    Fail,
+    /// Leave the locked rows out of the result.
+    SkipLocked,
 }
 
 impl Select {
@@ -318,17 +335,49 @@ impl Builder {
         self
     }
 
-    /// Lock the selected rows for update until the transaction ends. SQLite has no row locks and
-    /// leaves the clause out.
-    pub const fn lock_for_update(mut self) -> Self {
-        self.select.lock = Some(Lock::Update);
-        self
+    /// Lock the selected rows for update until the transaction ends. A locking query reads from
+    /// the writer. SQLite has no row locks and leaves the clause out.
+    pub const fn lock_for_update(self) -> Self {
+        self.lock(Strength::Update, Wait::Block)
     }
 
-    /// Lock the selected rows against writes by other transactions until the transaction ends.
-    /// SQLite leaves the clause out.
-    pub const fn shared_lock(mut self) -> Self {
-        self.select.lock = Some(Lock::Share);
+    /// Lock the selected rows against writes by other transactions until the transaction ends. A
+    /// locking query reads from the writer. SQLite leaves the clause out.
+    pub const fn shared_lock(self) -> Self {
+        self.lock(Strength::Share, Wait::Block)
+    }
+
+    /// Leave out rows that another transaction has locked, instead of waiting for them, so several
+    /// workers can each claim different rows. It applies to the query's lock, and locks for update
+    /// when the query has none. MySQL needs 8.0 or later, and MariaDB 10.6 or later.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let next_job = db::table("jobs").filter(col("reserved_at").is_null()).order_by("id").limit(1).skip_locked();
+    /// ```
+    pub const fn skip_locked(self) -> Self {
+        let strength = self.lock_strength();
+        self.lock(strength, Wait::SkipLocked)
+    }
+
+    /// Fail at once when another transaction has locked a selected row, instead of waiting for it.
+    /// It applies to the query's lock, and locks for update when the query has none. MySQL needs 8.0
+    /// or later, and MariaDB 10.3 or later.
+    pub const fn no_wait(self) -> Self {
+        let strength = self.lock_strength();
+        self.lock(strength, Wait::Fail)
+    }
+
+    const fn lock_strength(&self) -> Strength {
+        match self.select.lock {
+            Some(lock) => lock.strength,
+            None => Strength::Update,
+        }
+    }
+
+    const fn lock(mut self, strength: Strength, wait: Wait) -> Self {
+        self.select.lock = Some(Lock { strength, wait });
         self
     }
 

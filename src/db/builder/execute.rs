@@ -853,7 +853,7 @@ impl Builder {
         Ok(Execution {
             connection,
             location: Location::caller(),
-            use_write_connection: self.use_write_connection,
+            use_write_connection: self.use_write_connection || self.select.lock.is_some(),
         })
     }
 

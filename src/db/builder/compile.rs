@@ -7,7 +7,7 @@ use super::expr::{
     Aggregate, Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function,
     JsonKey, JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
 };
-use super::{Direction, JoinKind, Lock, Select};
+use super::{Direction, JoinKind, Lock, Select, Strength, Wait};
 use crate::Result;
 use crate::db::template::push_quoted;
 use crate::db::{Driver, Value};
@@ -285,12 +285,22 @@ impl Compiler<'_> {
         }
     }
 
+    /// MySQL takes `skip locked` and `nowait` only after `for share`, which MySQL 5.7 lacks, so a
+    /// plain shared lock keeps `lock in share mode`.
     fn lock(&mut self, lock: Lock) {
-        self.sql.push_str(match (self.driver, lock) {
-            (Driver::Sqlite, _) => "",
-            (Driver::Postgres | Driver::MySql | Driver::MariaDb, Lock::Update) => " for update",
-            (Driver::Postgres, Lock::Share) => " for share",
-            (Driver::MySql | Driver::MariaDb, Lock::Share) => " lock in share mode",
+        if self.driver == Driver::Sqlite {
+            return;
+        }
+        self.sql.push_str(match (self.driver, lock.strength, lock.wait) {
+            (_, Strength::Update, _) => " for update",
+            (Driver::Postgres, Strength::Share, _)
+            | (Driver::MySql, Strength::Share, Wait::Fail | Wait::SkipLocked) => " for share",
+            (_, Strength::Share, _) => " lock in share mode",
+        });
+        self.sql.push_str(match lock.wait {
+            Wait::Block => "",
+            Wait::Fail => " nowait",
+            Wait::SkipLocked => " skip locked",
         });
     }
 

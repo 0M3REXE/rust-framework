@@ -738,7 +738,7 @@ On PostgreSQL, `truncate` also empties tables with foreign keys to this one.
 <a name="pessimistic-locking"></a>
 ## Pessimistic locking
 
-Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them. SQLite has no row locks and leaves the clause out. It allows one writer at a time, so a concurrent transaction fails with a busy error when it writes. Use `db::transaction_with_attempts` to retry those transactions:
+Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them. A locking query reads from the writer, so it locks the current rows rather than a replica's copy. SQLite has no row locks and leaves the clause out. It allows one writer at a time, so a concurrent transaction fails with a busy error when it writes. Use `db::transaction_with_attempts` to retry those transactions:
 
 ```rust
 db::transaction(async |_| {
@@ -748,6 +748,22 @@ db::transaction(async |_| {
         .value("balance")
         .await?
         .or_abort(404)?;
+    // ...
+    Ok(())
+})
+.await?;
+```
+
+A lock waits for rows that another transaction has locked. `skip_locked()` leaves those rows out instead, so several workers can each claim different rows from one table. `no_wait()` fails the query at once. Both apply to the query's lock, and lock for update when the query has none. MySQL needs 8.0 or later for both. MariaDB needs 10.6 or later for `skip_locked` and 10.3 or later for `no_wait`:
+
+```rust
+db::transaction(async |_| {
+    let job: Option<Job> = db::table("jobs")
+        .filter(col("reserved_at").is_null())
+        .order_by("id")
+        .skip_locked()
+        .first()
+        .await?;
     // ...
     Ok(())
 })

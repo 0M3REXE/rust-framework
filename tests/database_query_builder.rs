@@ -475,6 +475,34 @@ fn locks_follow_each_dialect_and_sqlite_omits_them() {
         r#"select * from `accounts` where `id` = ?"#,
         &[value(1_i64)],
     );
+    for (connection, sql) in [
+        (
+            postgres(),
+            r#"select * from "accounts" where "id" = $1 for update skip locked"#,
+        ),
+        (
+            mysql(),
+            "select * from `accounts` where `id` = ? for update skip locked",
+        ),
+        (sqlite(), "select * from `accounts` where `id` = ?"),
+    ] {
+        assert_sql(&accounts(connection).skip_locked(), sql, &[value(1_i64)]);
+    }
+    assert_sql(
+        &accounts(postgres()).shared_lock().no_wait(),
+        r#"select * from "accounts" where "id" = $1 for share nowait"#,
+        &[value(1_i64)],
+    );
+    assert_sql(
+        &accounts(mysql()).shared_lock().skip_locked(),
+        "select * from `accounts` where `id` = ? for share skip locked",
+        &[value(1_i64)],
+    );
+    assert_sql(
+        &accounts(mariadb()).shared_lock().skip_locked(),
+        "select * from `accounts` where `id` = ? lock in share mode skip locked",
+        &[value(1_i64)],
+    );
     assert_error(
         &accounts(postgres()).union(db::table("accounts")).lock_for_update(),
         "a query with a `union` can't lock rows",
@@ -1743,6 +1771,15 @@ async fn transactions_and_truncation() -> laravel::Result<()> {
     .await;
     assert!(result.is_err());
     assert_eq!(users().count().await?, before);
+
+    let names: Vec<String> = users().order_by("id").pluck("name").await?;
+    let locked = db::transaction(async |_tx| {
+        let skipping: Vec<String> = users().order_by("id").skip_locked().pluck("name").await?;
+        let not_waiting: Vec<String> = users().order_by("id").shared_lock().no_wait().pluck("name").await?;
+        Ok((skipping, not_waiting))
+    })
+    .await?;
+    assert_eq!(locked, (names.clone(), names));
 
     users().truncate().await?;
     assert_eq!(users().count().await?, 0);
