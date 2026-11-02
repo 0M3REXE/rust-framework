@@ -157,7 +157,8 @@ pub trait Broadcast: __Event {
     /// Returns failures constructing the destinations.
     fn broadcast_on(&self) -> Result<Vec<Channel>>;
 
-    /// The exact wire event name. Defaults to the struct name, without its module path.
+    /// The exact wire event name. Defaults to the derive's `name`, or else the struct name
+    /// without its module path.
     fn broadcast_as(&self) -> &str {
         Self::__NAME
     }

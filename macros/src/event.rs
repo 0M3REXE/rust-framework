@@ -200,6 +200,7 @@ impl Broadcast {
         let mutable = (!payload.is_empty()).then(|| quote! { mut });
         let name = &event.ident;
         let default_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
+        let broadcast_name = self.name.as_ref().unwrap_or(&default_name);
         let now = self.now;
         let channels = self
             .channels
@@ -209,11 +210,6 @@ impl Broadcast {
                 Ok(quote! { ::laravel::broadcast::Channel::#kind(#formatted)? })
             })
             .collect::<syn::Result<Vec<_>>>()?;
-        let broadcast_name = self.name.as_ref().map(|name| {
-            quote! {
-                fn broadcast_as(&self) -> &str { #name }
-            }
-        });
         let implementation = (!channels.is_empty()).then(|| {
             quote! {
                 #[automatically_derived]
@@ -221,7 +217,6 @@ impl Broadcast {
                     fn broadcast_on(&self) -> ::laravel::Result<::std::vec::Vec<::laravel::broadcast::Channel>> {
                         ::laravel::Result::Ok(::std::vec![#(#channels),*])
                     }
-                    #broadcast_name
                 }
             }
         });
@@ -229,7 +224,7 @@ impl Broadcast {
         Ok(quote! {
             #[automatically_derived]
             impl ::laravel::broadcast::__Event for #name {
-                const __NAME: &'static str = #default_name;
+                const __NAME: &'static str = #broadcast_name;
 
                 fn __payload(&self) -> ::laravel::Result<::laravel::broadcast::__serde_json::Value> {
                     let #mutable payload = ::laravel::broadcast::__serde_json::Map::new();
@@ -342,8 +337,8 @@ mod tests {
         assert_eq!(output.matches("Channel :: public").count(), 1);
         assert_eq!(output.matches("Channel :: presence").count(), 1);
         assert!(output.contains("format ! (\"orders.{}\" , & self . order_id)"));
-        assert!(output.contains("fn broadcast_as (& self) -> & str { \"custom\" }"));
-        assert!(output.contains("const __NAME : & 'static str = \"Shipped\""));
+        assert!(output.contains("const __NAME : & 'static str = \"custom\""));
+        assert!(!output.contains("fn broadcast_as"));
         assert!(output.contains("to_value (& self . order_id) ?"));
         assert!(output.contains("from (\"status\")"));
         assert!(output.contains("to_value (& self . state) ?"));
@@ -378,7 +373,7 @@ mod tests {
             assert!(output.contains("__Registration :: new :: < Example > (true)"));
             assert!(output.contains("Value :: Object (payload)"));
             assert!(!output.contains("let mut payload"));
-            assert!(!output.contains("fn broadcast_as"));
+            assert!(output.contains("const __NAME : & 'static str = \"Example\""));
         }
     }
 
