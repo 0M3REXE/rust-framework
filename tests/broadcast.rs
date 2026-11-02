@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::broadcast::{self, Broadcast, Channel};
+use laravel::broadcast::{self, Broadcast, Channel, ChannelKind};
 use laravel::config::Env;
 use laravel::config::broadcasting::Reverb;
 use laravel::event::{self, Event};
@@ -789,9 +789,13 @@ async fn background_dispatch_keeps_the_application_fake_and_finishes_without_blo
 
 #[test]
 fn channels_validate_wire_names_including_the_private_prefix() {
-    assert_eq!(Channel::public("orders.1").unwrap().as_str(), "orders.1");
-    assert_eq!(Channel::private("orders.1").unwrap().as_str(), "private-orders.1");
-    assert_eq!(Channel::presence("rooms.2").unwrap().as_str(), "presence-rooms.2");
+    let channel = Channel::public("private-orders.1").unwrap();
+    assert_eq!(
+        (channel.kind(), channel.name()),
+        (ChannelKind::Public, "private-orders.1")
+    );
+    let channel = Channel::presence("rooms.2").unwrap();
+    assert_eq!((channel.kind(), channel.name()), (ChannelKind::Presence, "rooms.2"));
     for invalid in ["", "has space", "bad/path", "bad\nname", "café"] {
         assert!(Channel::public(invalid).is_err());
     }

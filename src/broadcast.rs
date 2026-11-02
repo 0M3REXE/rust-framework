@@ -36,7 +36,31 @@ pub use serde_json as __serde_json;
 /// A destination for a broadcast. Constructors take the logical name, without a
 /// `private-` or `presence-` prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Channel(String);
+pub struct Channel {
+    kind: ChannelKind,
+    name: String,
+}
+
+/// Who may subscribe to a [`Channel`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChannelKind {
+    /// Anyone may subscribe.
+    Public,
+    /// Subscriptions require authorization.
+    Private,
+    /// Subscriptions require authorization, and subscribers see who else is subscribed.
+    Presence,
+}
+
+impl ChannelKind {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Public => "",
+            Self::Private => "private-",
+            Self::Presence => "presence-",
+        }
+    }
+}
 
 impl Channel {
     /// A channel anyone may subscribe to.
@@ -45,7 +69,7 @@ impl Channel {
     ///
     /// Fails for an empty name, an invalid character, or a wire name longer than 200 bytes.
     pub fn public(name: impl Into<String>) -> Result<Self> {
-        Self::new("", &name.into())
+        Self::new(ChannelKind::Public, name.into())
     }
 
     /// A channel whose subscriptions require authorization.
@@ -54,7 +78,7 @@ impl Channel {
     ///
     /// Fails for an empty name, an invalid character, or a wire name longer than 200 bytes.
     pub fn private(name: impl Into<String>) -> Result<Self> {
-        Self::new("private-", &name.into())
+        Self::new(ChannelKind::Private, name.into())
     }
 
     /// A channel that shares member information with authorized subscribers.
@@ -63,10 +87,11 @@ impl Channel {
     ///
     /// Fails for an empty name, an invalid character, or a wire name longer than 200 bytes.
     pub fn presence(name: impl Into<String>) -> Result<Self> {
-        Self::new("presence-", &name.into())
+        Self::new(ChannelKind::Presence, name.into())
     }
 
-    fn new(prefix: &str, name: &str) -> Result<Self> {
+    fn new(kind: ChannelKind, name: String) -> Result<Self> {
+        let prefix = kind.prefix();
         if name.is_empty()
             || prefix.len() + name.len() > 200
             || !name
@@ -81,12 +106,21 @@ impl Channel {
                 ),
             ));
         }
-        Ok(Self(format!("{prefix}{name}")))
+        Ok(Self { kind, name })
     }
 
-    /// The complete wire name, including its private or presence prefix.
-    pub fn as_str(&self) -> &str {
-        &self.0
+    /// Who may subscribe to the channel.
+    pub fn kind(&self) -> ChannelKind {
+        self.kind
+    }
+
+    /// The logical name, without a private or presence prefix.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn into_wire_name(self) -> String {
+        format!("{}{}", self.kind.prefix(), self.name)
     }
 }
 
@@ -419,7 +453,7 @@ fn prepare<E: Broadcast>(event: &(dyn Any + Send + Sync)) -> Result<Option<Messa
     if channels.is_empty() {
         return Ok(None);
     }
-    let channels = channels.into_iter().map(|channel| channel.0).collect();
+    let channels = channels.into_iter().map(Channel::into_wire_name).collect();
 
     Message::new(event.broadcast_as().to_owned(), channels, event.broadcast_with()?).map(Some)
 }
