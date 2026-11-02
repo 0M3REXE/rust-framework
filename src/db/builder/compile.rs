@@ -898,7 +898,7 @@ impl Compiler<'_> {
                     SearchMode::Boolean => return Err(search_mode_error("boolean", "MySQL")),
                     SearchMode::Expanded => return Err(search_mode_error("expanded", "MySQL")),
                 };
-                let language = search_language(search.language.as_deref().unwrap_or("english"))?;
+                let language = search_language(search.language.as_deref())?;
                 self.sql.push_str(if relevance { "ts_rank(" } else { "(" });
                 for (index, column) in search.columns.iter().enumerate() {
                     self.separator(index, " || ");
@@ -1411,15 +1411,22 @@ fn json_key(key: &str) -> Result<&str> {
     ))
 }
 
-/// The configuration becomes an SQL string literal, so only characters that need no escaping pass.
-fn search_language(language: &str) -> Result<&str> {
-    if !language.is_empty() && language.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Ok(language);
+/// The PostgreSQL text search configuration of a search or a full-text index, `english` unless one
+/// is set. A full-text index serves a search only when both use the same configuration.
+pub(crate) fn search_language(language: Option<&str>) -> Result<&str> {
+    sql_name(language.unwrap_or("english"))
+}
+
+/// A name written into SQL without quotes or escaping, such as a search configuration, a
+/// character set, or a storage engine, so it may contain only letters, digits, and `_`.
+pub(crate) fn sql_name(name: &str) -> Result<&str> {
+    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Ok(name);
     }
 
     Err(crate::abort_with(
         500,
-        format!("the search language `{language}` must contain only letters, digits, and `_`"),
+        format!("`{name}` must contain only letters, digits, and `_`"),
     ))
 }
 

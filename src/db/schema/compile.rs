@@ -12,7 +12,7 @@ use super::blueprint::{
 use super::blueprint::{IndexKind, IntegerSize, Lock, Position, TextSize, Type, index_name};
 use super::sqlite::{Rebuild, Task};
 use crate::Result;
-use crate::db::builder::{Fragment, Parameters, render};
+use crate::db::builder::{Fragment, Parameters, render, search_language, sql_name};
 use crate::db::literal::escape;
 use crate::db::template::{TableName, push_quoted};
 use crate::db::{Condition, Driver, Expr, Literal, Value};
@@ -513,7 +513,7 @@ impl Ddl {
                 format!("create index {concurrently}{quoted} on {table} ({columns})")
             }
             (Driver::Postgres, IndexKind::FullText) => {
-                let language = sql_name(index.language.as_deref().unwrap_or("english"))?;
+                let language = search_language(index.language.as_deref())?;
                 let vectors: Vec<String> = index
                     .columns
                     .iter()
@@ -628,13 +628,7 @@ impl Ddl {
             return Err(crate::abort_with(500, misuse.clone()));
         }
         let generated = matches!(column.value, Some(ColumnValue::Stored(_) | ColumnValue::Virtual(_)));
-        let auto_increment = matches!(
-            column.kind,
-            Type::Integer {
-                auto_increment: true,
-                ..
-            }
-        );
+        let auto_increment = is_auto_increment(column);
         if column.starting_value.is_some() && !auto_increment {
             return Err(crate::abort_with(
                 500,
@@ -1161,19 +1155,6 @@ const fn command_name(command: &Command) -> &'static str {
         Command::DropCheck(_) => "drop_check",
         Command::RenameIndex { .. } => "rename_index",
     }
-}
-
-/// Character sets, collations, and engines become SQL names, so they may contain only letters,
-/// digits, and `_`.
-fn sql_name(name: &str) -> Result<&str> {
-    if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Ok(name);
-    }
-
-    Err(crate::abort_with(
-        500,
-        format!("`{name}` must contain only letters, digits, and `_`"),
-    ))
 }
 
 fn vector_error() -> crate::Error {

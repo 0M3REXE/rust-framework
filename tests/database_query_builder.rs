@@ -741,7 +741,7 @@ fn full_text_searches_follow_each_dialect() {
     );
     assert_error(
         &search(postgres(), db::search(["body"], "rust").language("english') or ('1")),
-        "the search language `english') or ('1` must contain only letters, digits, and `_`",
+        "`english') or ('1` must contain only letters, digits, and `_`",
     );
     assert_error(
         &search(postgres(), db::search(Vec::<&str>::new(), "rust")),
