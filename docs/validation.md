@@ -791,6 +791,7 @@ tag_ids: Vec<i64>,
 | `unique("users", ignore = user("uuid"))` | `Rule::unique::<String>(..).ignore_user().ignore_column("uuid")` | The rule finds the skipped row by the `uuid` column instead of `id` |
 | No attribute | `Rule::unique::<String>(..).ignore(team.id)` | No row except the one with this ID has the value. Add the rule in a [`rules` function](#adding-rules-from-the-request) or with [`validate_with`](#adding-rules-in-the-handler) |
 | `exists("categories", "id")` | `Rule::exists::<i64>("categories", "id")` | A row has the value in the column |
+| `exists("categories", "id", filter = col("active"))` | `Rule::exists::<i64>(..).filter(col("active"))` | Only rows that meet the [condition](#filtering-rows) count. `unique` takes `filter` too |
 
 The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so a form's `category_id=3` binds as the integer `3` for an `i64` field. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
 
@@ -827,6 +828,47 @@ struct UpdateTeam {
 ```
 
 If the ID comes from somewhere else, build the rule with `Rule::unique(..).ignore(id)`. Add it in the type's [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded. `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
+
+<a name="filtering-rows"></a>
+#### Filtering rows
+
+Add `filter` to count only some rows of the table. It takes a [query builder condition](queries.md#conditions), so an `exists` rule can accept only categories that aren't archived:
+
+```rust
+use laravel::db::col;
+
+#[derive(Deserialize, Validate)]
+struct NewPost {
+    #[validate(required, exists("categories", "id", filter = col("archived_at").is_null()))]
+    category_id: i64,
+}
+```
+
+The rule checks the value and the condition together, as in `where "id" = $1 and "archived_at" is null`. Combine conditions with `&`, `|`, and `!`, as in `filter = col("active") & !col("banned")`.
+
+A condition that needs a value from the request, such as another field or the logged-in user, goes in the type's [`rules` function](#adding-rules-from-the-request). This invitation's email must be unique within the submitted team, not across every team:
+
+```rust
+use laravel::db::col;
+
+impl ValidatesRequest for Invitation {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        let user: Option<User> = request.user().await?;
+
+        Ok(user.is_some())
+    }
+
+    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let team_id = request.input("team_id").and_then(Value::as_i64);
+
+        Ok(rules.field("email", [Rule::unique::<String>("members", "email").filter(col("team_id").eq(team_id))]))
+    }
+}
+```
+
+`rules` reads the input before validation, so the team ID hasn't been checked yet. A `team_id` that isn't an integer becomes `None`, and `col("team_id").eq(None)` matches rows without a team. Declare `team_id`'s own rules, such as `required` and `exists("teams", "id")`, so the request fails on that field.
+
+Each `filter` call adds a condition that must also hold, and `None` adds nothing. On `unique`, `filter` and `ignore` both apply, so `ignore = user` still skips the user's own row.
 
 The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error that points at the rule's attribute or `Rule::unique` call, as in other [asynchronous rules](#async-rules). The rules need a database driver feature, such as `database-postgres`.
 
