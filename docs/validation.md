@@ -846,27 +846,29 @@ struct NewPost {
 
 The rule's query requires both the value and the condition, as in `where "id" = $1 and "archived_at" is null`. To combine conditions, use `&`, `|`, and `!`, as in `filter = col("active") & !col("banned")`.
 
-If a condition needs a value from the request, such as another field or the logged-in user, add the rule in the type's [`rules` function](#adding-rules-from-the-request). Here, an invitation's email must be unique within the submitted team, not across all teams:
+If a condition needs a value that only the handler has, such as a route parameter, add the rule with [`request.validate_with`](#adding-rules-in-the-handler). Here, an invitation's email must be unique within the team in the route, not across all teams:
 
 ```rust
 use laravel::db::col;
 
-impl ValidatesRequest for Invitation {
-    async fn authorize(request: &Request) -> laravel::Result<bool> {
-        let user: Option<User> = request.user().await?;
+#[derive(Deserialize, Validate)]
+#[validate(public)]
+struct Invitation {
+    #[validate(required, email)]
+    email: String,
+}
 
-        Ok(user.is_some())
-    }
+// POST /teams/{team}/invitations
+async fn store(Params(team): Params<i64>, request: Request) -> laravel::Result<Redirect> {
+    let invitation: Invitation = request
+        .validate_with(|rules| {
+            rules.field("email", [Rule::unique::<String>("members", "email").filter(col("team_id").eq(team))])
+        })
+        .await?;
 
-    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        let team_id = request.integer("team_id");
-
-        Ok(rules.field("email", [Rule::unique::<String>("members", "email").filter(col("team_id").eq(team_id))]))
-    }
+    // Send the invitation...
 }
 ```
-
-`rules` runs before validation, so `team_id` is unchecked input. If `team_id` isn't an integer, `request.integer` returns `None`, and `col("team_id").eq(None)` matches the rows that have no team. Give `team_id` its own rules, such as `required` and `exists("teams", "id")`, so that the request fails on that field.
 
 Each `filter` call adds a condition that must also hold. A `None` condition adds nothing. A `unique` rule applies both `filter` and `ignore`, so `ignore = user` still skips the user's own row.
 

@@ -5,7 +5,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -98,26 +98,10 @@ struct JoinTeam {
 }
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct Invitation {
-    #[validate(required)]
-    team_id: i64,
     #[validate(required, email)]
     email: String,
-}
-
-impl ValidatesRequest for Invitation {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-
-    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        let team_id = request.integer("team_id");
-
-        Ok(rules.field(
-            "email",
-            [Rule::unique::<String>("users", "email").filter(col("team_id").eq(team_id))],
-        ))
-    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -147,8 +131,17 @@ async fn join_team(Valid(form): Valid<JoinTeam>) -> String {
     form.team_id.to_string()
 }
 
-async fn invite(Valid(form): Valid<Invitation>) -> String {
-    format!("{}: {}", form.team_id, form.email)
+async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
+    let form: Invitation = request
+        .validate_with(|rules| {
+            rules.field(
+                "email",
+                [Rule::unique::<String>("users", "email").filter(col("team_id").eq(team))],
+            )
+        })
+        .await?;
+
+    Ok(format!("{team}: {}", form.email))
 }
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
@@ -180,7 +173,7 @@ fn application(connection: ConnectionConfig) -> Application {
                 route.put("/teams/{team}", update_team);
                 route.put("/teams/{team}/name", rename_team);
                 route.post("/teams/join", join_team);
-                route.post("/invitations", invite);
+                route.post("/teams/{team}/invitations", invite);
             });
         })
         .create()
@@ -319,13 +312,13 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .assert_status(422)
         .assert_invalid_messages(&[("team_id", "The selected team id is invalid.")]);
 
-    app.post("/invitations")
-        .json(json!({ "team_id": 3, "email": "taylor@example.com" }))
+    app.post("/teams/3/invitations")
+        .json(json!({ "email": "taylor@example.com" }))
         .await
         .assert_ok()
         .assert_see("3: taylor@example.com");
-    app.post("/invitations")
-        .json(json!({ "team_id": 2, "email": "taylor@example.com" }))
+    app.post("/teams/2/invitations")
+        .json(json!({ "email": "taylor@example.com" }))
         .await
         .assert_status(422)
         .assert_invalid_messages(&[("email", "The email has already been taken.")]);
