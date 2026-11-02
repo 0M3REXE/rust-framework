@@ -6,6 +6,11 @@
 - [Rendering pages](#rendering-pages)
     - [Props](#props)
     - [Lazy, deferred, and other props](#lazy-deferred-and-other-props)
+- [Live props](#live-props)
+    - [Listen on one channel](#listen-on-one-channel)
+    - [Throttle refreshes](#throttle-refreshes)
+    - [Broadcast new values](#broadcast-new-values)
+    - [Set up the client](#set-up-the-client)
 - [Forms](#forms)
     - [Validation errors](#validation-errors)
     - [Flash data](#flash-data)
@@ -187,7 +192,7 @@ Inertia's prop types control when a prop's data loads and how the client combine
 | `inertia::defer(..)` | Left out of the first render. The page fetches it right after. |
 | `inertia::always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
 | `inertia::merge(value)` | Appended to its existing value on the page, as in "load more" lists. |
-| `inertia::once(..)` | Resolved once and remembered by the page. |
+| `inertia::once(..)` | Resolved once and remembered by the page. `.until(7.days())` makes the page forget it after that time. |
 | `inertia::scroll(paginator)` | A page of results for Inertia's `<InfiniteScroll>`. |
 
 ```rust
@@ -218,6 +223,118 @@ A callback may return a `laravel::Result` and use `?`. Its error is handled like
     Invoice::find(id).await?.or_abort(404)
 }).rescue(),
 ```
+
+<a name="live-props"></a>
+## Live props
+
+A live prop refreshes when the page receives one of its [broadcast events](broadcasting.md). Use it for values that change while the page is open, such as an order's status or an unread count. The client refreshes the prop with a partial reload, so it gets whatever your handler returns at that moment.
+
+To make a prop live, pass `inertia::on(&event)` to its `live` method:
+
+```rust
+use laravel::inertia::{self, props};
+
+inertia::render("Orders/Show", props! {
+    order => inertia::lazy(async move || order).live(inertia::on(&OrderUpdated { order_id })?),
+})
+```
+
+`on` returns one listener for each channel that the event's `broadcast_on` returns, all for the event's broadcast name. It doesn't dispatch the event, and it doesn't call `broadcast_when`. If the event broadcasts on no channels, `on` returns an error, because the client would have nothing to listen for.
+
+To refresh a prop from several events, call `live` once for each event:
+
+```rust
+order => inertia::lazy(async move || order)
+    .live(inertia::on(&OrderUpdated { order_id })?)
+    .live(inertia::on(&OrderShipped { order_id })?),
+```
+
+Props that listen for the same event refresh together in one request.
+
+Live props work with `defer`, `once`, `optional`, and `always`. The page lists a prop's listeners even when the response leaves the prop out, as it does for a deferred prop. The client refreshes an optional live prop only after the page has loaded it. A `merge` prop can't be live, and rendering one fails.
+
+<a name="listen-on-one-channel"></a>
+### Listen on one channel
+
+A prop listens on every channel its event broadcasts on. If `OrderUpdated` broadcasts on `orders.42` and `orders`, the prop refreshes when any order changes. To listen on one channel, or to listen without an event value, name the channel with `inertia::on_channel`:
+
+```rust
+use laravel::broadcast::Channel;
+
+metrics => inertia::defer(load_metrics).live(inertia::on_channel::<OrderUpdated>(Channel::private("orders")?)),
+```
+
+`on_channel` uses the event's derived name. That's the `name` from `#[event(broadcast(name = "..."))]`, or else the struct name. If the event implements `broadcast_as` itself, use `on` with an event value instead.
+
+<a name="throttle-refreshes"></a>
+### Throttle refreshes
+
+By default, the client refreshes each live prop at most once per second. To change the interval for one prop, pass a length of time to `throttle`:
+
+```rust
+use laravel::time::ToSpan;
+
+metrics => inertia::defer(load_metrics)
+    .live(inertia::on_channel::<OrderUpdated>(Channel::private("orders")?))
+    .throttle(5.seconds()),
+```
+
+The client collects the events it receives during the interval into one refresh.
+
+<a name="broadcast-new-values"></a>
+### Broadcast new values
+
+By default, every page that listens for an event requests the new value. A dashboard open in a thousand tabs turns one event into a thousand requests. To avoid those requests, send the new values with the event. In a [custom `Broadcast` implementation](broadcasting.md#custom-broadcasts), return them from `broadcast_props`, keyed by prop name:
+
+```rust
+use laravel::broadcast::{Broadcast, Channel};
+use laravel::event::Event;
+use serde_json::{Value, json};
+
+#[derive(Event)]
+#[event(broadcast)]
+pub struct OrderUpdated {
+    pub order_id: u64,
+    pub status: String,
+}
+
+impl Broadcast for OrderUpdated {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![Channel::private(format!("orders.{}", self.order_id))?])
+    }
+
+    fn broadcast_props(&self) -> laravel::Result<Value> {
+        Ok(json!({ "order": { "id": self.order_id, "status": self.status } }))
+    }
+}
+```
+
+The event's payload stays the same, and the client writes these values into the page without a request. `broadcast_props` is optional. It must return a JSON object of values that are ready to serialize, not lazy or deferred props. The client reads a dotted key such as `order.status` as a nested prop. Props that don't listen for the event ignore its values. A listening prop that the event carries no value for reloads as usual.
+
+> [!WARNING]
+> Every subscriber to a channel receives the same payload, and authorization runs only when a user subscribes. Broadcast only values that every subscriber may see. Leave values that depend on the user to a reload.
+
+Inertia's client sends the page's socket ID in the `X-Socket-Id` header. So `broadcast::event(event).to_others()` leaves out the browser whose request dispatched the event, and that page doesn't refresh. See [Dispatch options](broadcasting.md#dispatch-options).
+
+<a name="set-up-the-client"></a>
+### Set up the client
+
+Live props need Inertia's client 3.11 or later. Pass a transport to the `live` option of `createInertiaApp`. For Reverb with React, configure Echo and pass the `echo()` transport:
+
+```js
+import { createInertiaApp } from '@inertiajs/react';
+import { echo } from '@inertiajs/react/echo';
+import { configureEcho } from '@laravel/echo-react';
+
+configureEcho({ broadcaster: 'reverb' });
+
+createInertiaApp({
+    live: echo(),
+    // ...
+});
+```
+
+The client subscribes and unsubscribes as the user navigates. Private and presence channels need authorization. See [Authorizing subscriptions](broadcasting.md#authorizing-subscriptions).
 
 <a name="forms"></a>
 ## Forms

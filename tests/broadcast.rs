@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::broadcast::{self, Broadcast, Channel};
+use laravel::broadcast::{self, Broadcast, Channel, ChannelKind};
 use laravel::config::Env;
 use laravel::config::broadcasting::Reverb;
 use laravel::event::{self, Event};
@@ -789,9 +789,13 @@ async fn background_dispatch_keeps_the_application_fake_and_finishes_without_blo
 
 #[test]
 fn channels_validate_wire_names_including_the_private_prefix() {
-    assert_eq!(Channel::public("orders.1").unwrap().as_str(), "orders.1");
-    assert_eq!(Channel::private("orders.1").unwrap().as_str(), "private-orders.1");
-    assert_eq!(Channel::presence("rooms.2").unwrap().as_str(), "presence-rooms.2");
+    let channel = Channel::public("private-orders.1").unwrap();
+    assert_eq!(
+        (channel.kind(), channel.name()),
+        (ChannelKind::Public, "private-orders.1")
+    );
+    let channel = Channel::presence("rooms.2").unwrap();
+    assert_eq!((channel.kind(), channel.name()), (ChannelKind::Presence, "rooms.2"));
     for invalid in ["", "has space", "bad/path", "bad\nname", "café"] {
         assert!(Channel::public(invalid).is_err());
     }
@@ -1241,4 +1245,67 @@ mod shadowed_prelude {
     pub struct Placed {
         pub id: u64,
     }
+}
+
+#[cfg(feature = "inertia")]
+#[derive(Event)]
+#[event(broadcast_now)]
+struct OrderStatusChanged {
+    pub order_id: u64,
+    pub status: &'static str,
+}
+
+#[cfg(feature = "inertia")]
+impl Broadcast for OrderStatusChanged {
+    fn broadcast_on(&self) -> laravel::Result<Vec<Channel>> {
+        Ok(vec![Channel::private(format!("orders.{}", self.order_id))?])
+    }
+
+    fn broadcast_props(&self) -> laravel::Result<Value> {
+        if self.status == "invalid" {
+            return Ok(json!("not an object"));
+        }
+
+        Ok(json!({ "order": { "id": self.order_id, "status": self.status }, "order.total": "9.99" }))
+    }
+}
+
+#[cfg(feature = "inertia")]
+#[tokio::test]
+async fn broadcast_props_are_sent_under_the_inertia_key_beside_the_payload() {
+    let app = configure().create();
+    app.scope(async || {
+        let broadcasts = broadcast::fake();
+        OrderStatusChanged {
+            order_id: 42,
+            status: "delivered",
+        }
+        .dispatch()
+        .await
+        .unwrap();
+
+        let records = broadcasts.broadcasted::<OrderStatusChanged>();
+        assert_eq!(
+            records[0].payload,
+            json!({
+                "order_id": 42,
+                "status": "delivered",
+                "__inertia": { "props": { "order": { "id": 42, "status": "delivered" }, "order.total": "9.99" } },
+            })
+        );
+
+        let error = OrderStatusChanged {
+            order_id: 42,
+            status: "invalid",
+        }
+        .dispatch()
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "broadcast props must serialize to a JSON object, not `\"not an object\"`"
+        );
+        assert_eq!(broadcasts.broadcasted::<OrderStatusChanged>().len(), 1);
+    })
+    .await;
 }

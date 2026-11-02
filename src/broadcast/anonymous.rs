@@ -173,7 +173,7 @@ impl<'a, P: Serialize + Send + 'a> IntoFuture for PendingSend<'a, P> {
             let context = Context::expect_for("laravel::broadcast::send()", self.caller);
             let channel = self.channel?;
             self.options.socket = self.exclude.resolve(&context)?;
-            let message = Message::new(self.name, vec![channel.0], self.payload)?;
+            let message = Message::new(self.name, vec![channel.into_wire_name()], self.payload)?;
             deliver(message, self.options, self.now, None).await
         })
     }
