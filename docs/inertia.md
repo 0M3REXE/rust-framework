@@ -17,6 +17,7 @@
 - [Asset versioning](#asset-versioning)
 - [Server-side rendering](#server-side-rendering)
 - [Testing pages](#testing-pages)
+    - [Scoping assertions](#scoping-assertions)
     - [Testing partial reloads](#testing-partial-reloads)
 
 <a name="introduction"></a>
@@ -410,7 +411,40 @@ app.get("/users/1")
     .missing("user.password");
 ```
 
-You may also assert on counts with `has_count`, on deferred props with `deferred`, and on flash data with `flash`.
+Prop paths use "dot" notation, such as `user.name` or `users.0.name`. If your application has a `resources/js/pages` directory, `component` also asserts that the component has a page file there, such as `Users/Show.tsx`, so a misspelled component name fails the test.
+
+| Assertion | Asserts |
+| --- | --- |
+| `component(name)`, `url(url)`, `version(version)` | The page's component, URL, or asset version. |
+| `has(path)`, `missing(path)` | That a prop exists, or doesn't. |
+| `has_any(&[..])` | That at least one of the props exists. |
+| `equals(path, value)` | A prop's value, compared as the value serializes. Objects match in any key order. |
+| `satisfies(path, \|value: T\| ..)` | That a prop reads as a `T` and passes the check, as in `\|views: u64\| views > 10`. |
+| `contains(path, item)` | That a list or object prop has an item equal to the given one. |
+| `has_count(path, count)`, `has_count_in(path, 1..=3)` | How many items a list or object prop has. |
+| `deferred(group, &[..])` | The props deferred in a group. |
+| `flash(path, value)`, `has_flash(path)`, `missing_flash(path)` | The page's flash data. |
+| `scope(path, ..)`, `first(path, ..)`, `each(path, ..)` | The props of a nested object or list item. See [Scoping assertions](#scoping-assertions). |
+
+<a name="scoping-assertions"></a>
+### Scoping assertions
+
+To assert on a nested object, scope into it with `scope`. Paths inside the closure start at the scoped prop. `first` scopes into the first item of a list, and `each` scopes into every item:
+
+```rust
+app.get("/posts")
+    .await
+    .assert_inertia()
+    .has_count("posts", 2)
+    .first("posts", |post| {
+        post.equals("title", "Hello")
+            .satisfies("views", |views: u64| views > 10)
+            .scope("author", |author| author.equals("name", "Taylor").etc())
+    })
+    .each("posts", |post| post.has("id").missing("author.email").etc());
+```
+
+A scope fails when its closure leaves one of the scoped props unchecked, so new props can't slip into a page without a test noticing. To allow the props you don't assert on, call `etc()`.
 
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
@@ -430,3 +464,14 @@ page.reload_except(&["head"]).await.has("post");
 ```
 
 Each reload is sent as the original request was, with the cookies that its response set. Each reload also asserts that the reloaded page has the same component, URL, and asset version, and that it has the props `reload_only` asked for and lacks the props `reload_except` excluded.
+
+To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, use `load_deferred_props`, or `load_deferred_groups` for some of their groups:
+
+```rust
+let page = app.get("/dashboard").await.assert_inertia();
+page.missing("stats").deferred("default", &["stats"]);
+
+page.load_deferred_props().await.has("stats.visits");
+page.load_deferred_groups(&["sidebar"]).await.has("teams");
+```
+

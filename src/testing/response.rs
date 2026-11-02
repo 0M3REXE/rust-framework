@@ -662,7 +662,10 @@ impl TestResponse {
     }
 
     /// Assert that the response is an Inertia page, returning it for
-    /// assertions on its component and props.
+    /// assertions on its component and props. When the application has a
+    /// `resources/js/pages` directory, asserting the page's
+    /// [`component`](crate::inertia::AssertablePage::component) also asserts
+    /// that the component has a page file there.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -713,8 +716,13 @@ impl TestResponse {
     #[track_caller]
     fn inertia_page(&self) -> crate::inertia::AssertablePage {
         let client = self.request.after(self);
+        let mut page = crate::inertia::AssertablePage::from_body(&self.text());
+        let pages = self.application.config().app.base_path.join("resources/js/pages");
+        if pages.is_dir() {
+            page = page.pages_in(pages);
+        }
 
-        crate::inertia::AssertablePage::from_body(&self.text()).reloads_with(move |reload| {
+        page.reloads_with(move |reload| {
             let request = client.clone().reload(&reload);
 
             async move {

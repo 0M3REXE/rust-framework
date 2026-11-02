@@ -442,6 +442,13 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `assertJsonCount(3)`, `assertJsonCount(3, 'data')` | `assert_json_count(3)`, `assert_json_count_at("data", 3)` |
 | `assertInvalid(['name' => 'required'])` | `assert_invalid_messages(&[("name", "required")])` |
 | `$response->assertInertia(fn ($page) => $page->reloadOnly('reviews', fn ($page) => ..))` | `response.assert_inertia().reload_only(&["reviews"]).await..`, and `reload` and `reload_except` |
+| `$page->loadDeferredProps(fn ($page) => ..)`, `loadDeferredProps('sidebar', ..)` | `page.load_deferred_props().await..`, `page.load_deferred_groups(&["sidebar"]).await..` |
+| `$page->has('user', fn ($user) => ..)`, `first(..)`, `each(..)`, `etc()` | `page.scope("user", \|user\| ..)`, `first("users", ..)`, `each("users", ..)`, `etc()` |
+| `$page->where('views', fn ($views) => $views > 10)`, `whereType('id', 'integer')` | `page.satisfies("views", \|views: u64\| views > 10)`, `satisfies("id", \|_: i64\| true)` |
+| `whereNull`, `whereNot`, `whereNotNull` | `equals(path, Value::Null)`, or `satisfies` with a closure |
+| `whereContains`, `hasAny`, `countBetween(1, 3)` | `contains(path, item)`, `has_any(&[..])`, `has_count_in(path, 1..=3)` |
+| `hasAll`, `missingAll`, `whereAll`, `count` | Chained `has`, `missing`, and `equals` calls, and `has_count` |
+| `hasFlash`, `missingFlash`, `assertInertiaFlash` | `has_flash`, `missing_flash`, and `flash` on `assert_inertia()`'s page |
 | `$this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])` | `.with_ip([10, 0, 0, 1])` |
 | `now()` | `laravel::now()`, which returns a `laravel::time::Zoned`. See [Dates and time](time.md) |
 | `$this->travel(5)->minutes()`, `travelTo`, `freezeTime`, `travelBack` | `app.travel(5.minutes())`, `travel_to`, `freeze_time`, `travel_back` |
@@ -1026,6 +1033,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `withCookie` encrypts the cookie, so a route that doesn't decrypt cookies reads the encrypted value, and `getCookie` decrypts a response's cookie | [`cookie`](testing.md#cookies-and-sessions) sends the plain value, which every route reads as given, and the response's `cookie` and `cookies` both decrypt |
 | `followingRedirects` follows every redirect with a `GET`, sending only the test's own cookies | `follow_redirects` repeats the method and body for a `307` or `308`, and stops at a redirect to another scheme or host. It sends the cookies each response set, as a browser does, and `with_cookies_from` the final response sends all of them |
 | An `AssertableInertia`'s `reload`, `reloadOnly`, and `reloadExcept` send a plain `GET` with the partial reload headers and none of the test's headers or cookies, and return the original page | The [reloads](inertia.md#testing-partial-reloads) are Inertia visits, sent with the original request's headers, cookies, user, and IP address, and the cookies its response set. Awaiting one returns the reloaded page, so assertions on it chain without a closure |
+| `assertInertia` checks that the component has a page file in the `inertia.pages.paths` directories, unless `inertia.testing.ensure_pages_exist` is off | `component` checks for a page file in `resources/js/pages` when that directory exists, and skips the check when it doesn't |
 | `assertDatabaseHas` and `assertDatabaseMissing` compare in SQL, so MySQL matches `'Failed'` to `failed`, and JSON columns need `castAsJson` | [`assert_database_has`](testing.md#testing-the-database) and `assert_database_missing` are awaited and compare each column's text in Rust. Strings match exactly on every driver, numbers match by value, and JSON matches as JSON in any key order |
 | The database assertions take the connection as their last argument, accept models and lists of rows, and include `assertSoftDeleted` and `expectsDatabaseQueryCount` | Name the connection with `.connection("reporting")`, and assert each row on its own. To assert a soft delete, assert that the row exists with `assert_database_has`, and that it's missing with `"deleted_at": null`. To count queries, use [`db::listen`](database.md#query-diagnostics) |
 
