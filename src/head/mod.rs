@@ -408,6 +408,24 @@ pub fn render() -> Result<Html> {
     Ok(Html::raw(document(&context)?.html()))
 }
 
+/// The current head's tags with their `data-inertia` keys, as Inertia's `head` prop carries them.
+#[cfg(feature = "inertia")]
+pub(crate) fn keyed(context: &Context) -> Result<Vec<String>> {
+    Ok(document(context)?.keyed())
+}
+
+/// An Inertia root view's head: the keyed tags, then the SSR elements they don't own.
+#[cfg(feature = "inertia")]
+pub(crate) fn inertia_head(keyed: &[String], ssr: &[String]) -> String {
+    let elements: Vec<&str> = keyed
+        .iter()
+        .map(String::as_str)
+        .chain(render::foreign(keyed, ssr))
+        .collect();
+
+    elements.join("\n")
+}
+
 fn document(context: &Context) -> Result<Document> {
     let request = context.head_snapshot().unwrap_or_default();
     let page = context.page_url();

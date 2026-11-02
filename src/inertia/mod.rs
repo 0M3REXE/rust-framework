@@ -50,6 +50,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use axum::body::Body;
 use axum::response::IntoResponse;
 use http::request::Parts;
+use serde::Deserialize;
 
 use ::inertia::axum::InertiaLayer;
 use ::inertia::ssr::HttpGateway;
@@ -63,7 +64,6 @@ pub use ::inertia::{
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::exceptions::{ErrorPages, RenderRequest};
-use crate::html::escape;
 use crate::http::{IntoMiddleware, MiddlewareGroup, Next, Request};
 use crate::view::{Html, View, ViewData};
 
@@ -315,6 +315,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
                         .expect("InertiaLayer installs Inertia before calling its handler");
                     if let Some(context) = Context::current() {
                         context.set_inertia(Some(inertia.clone()));
+                        share_head(&inertia, &context);
                     }
 
                     for (key, prop) in shared {
@@ -350,6 +351,20 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
     }
 }
 
+/// Share the head as a lazy prop, so it resolves after the handler and sees runtime and error
+/// metadata. Partial reloads leave it out unless they ask for it, and the client keeps the last.
+fn share_head(inertia: &Inertia, context: &Context) {
+    let name = context.head_config().inertia_prop_name().to_owned();
+
+    // Look the context up when the prop resolves, since a captured one would keep the request alive...
+    inertia.share(
+        name,
+        try_lazy(|| async {
+            Context::current().map_or_else(|| Ok(Vec::new()), |context| crate::head::keyed(&context))
+        }),
+    );
+}
+
 fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
@@ -362,17 +377,14 @@ fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>
 
 struct AppRootView<M> {
     middleware: Arc<M>,
-    title: String,
     failure: Arc<Mutex<Option<Error>>>,
 }
 
 impl<M: Middleware> ::inertia::RootView for AppRootView<M> {
     fn render(&self, view: &::inertia::View<'_>) -> String {
-        let page = RootPage {
-            view,
-            title: &self.title,
-        };
-        match self.middleware.root_view(&page) {
+        let rendered = root_head(view).and_then(|head| self.middleware.root_view(&RootPage { view, head: &head }));
+
+        match rendered {
             Ok(html) => html.into_string(),
             Err(error) => {
                 let replaced = self
@@ -388,10 +400,26 @@ impl<M: Middleware> ::inertia::RootView for AppRootView<M> {
     }
 }
 
+/// The root view's head: the `head` prop's keyed tags, then the SSR elements they don't own. It
+/// reuses the prop's strings, so the document and the prop carry the same tags.
+fn root_head(view: &::inertia::View<'_>) -> Result<String> {
+    let Some(context) = Context::current() else {
+        return Ok(view.head.join("\n"));
+    };
+
+    let prop = view.page.props.get(context.head_config().inertia_prop_name());
+    let keyed = match prop.and_then(|prop| Vec::<String>::deserialize(prop).ok()) {
+        Some(keyed) => keyed,
+        None => crate::head::keyed(&context)?,
+    };
+
+    Ok(crate::head::inertia_head(&keyed, view.head))
+}
+
 /// A first visit's page: its body, head elements and data for the root view.
 pub struct RootPage<'a> {
     view: &'a ::inertia::View<'a>,
-    title: &'a str,
+    head: &'a str,
 }
 
 impl RootPage<'_> {
@@ -401,14 +429,11 @@ impl RootPage<'_> {
         self.view.page
     }
 
-    /// The page's `<head>` elements. These are the elements SSR rendered, or
-    /// else a `<title>` with the application's name for the client to replace.
+    /// The page's `<head>` elements: the [head](crate::head)'s tags with
+    /// their `data-inertia` keys, then the elements SSR rendered that the
+    /// head doesn't own.
     pub fn head(&self) -> Html {
-        if self.view.ssr {
-            Html::raw(self.view.head.join("\n"))
-        } else {
-            Html::raw(format!("<title>{}</title>", escape(self.title)))
-        }
+        Html::raw(self.head)
     }
 
     /// The page itself, with its data and the element the app mounts in.
@@ -483,7 +508,6 @@ fn config<T: Middleware>(middleware: &Arc<T>, failure: &Arc<Mutex<Option<Error>>
 
     let config = Config::new().root_view(AppRootView {
         middleware: Arc::clone(middleware),
-        title: settings.app.name.clone(),
         failure: Arc::clone(failure),
     });
 

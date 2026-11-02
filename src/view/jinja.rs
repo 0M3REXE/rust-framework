@@ -148,7 +148,14 @@ impl MiniJinja {
         environment.add_function("vite_react_refresh", || {
             Value::from_safe_string(super::vite_react_refresh().into_string())
         });
-        environment.add_function("head", || {
+        environment.add_function("head", |state: &State| {
+            if state.lookup("inertia_head").is_some() {
+                return Err(minijinja::Error::new(
+                    ErrorKind::InvalidOperation,
+                    "`head()` can't be used in an Inertia root view, because `{{ inertia_head }}` already renders the head",
+                ));
+            }
+
             crate::head::render()
                 .map(|head| Value::from_safe_string(head.into_string()))
                 .map_err(|error| helper_error(&error))

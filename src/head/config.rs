@@ -11,11 +11,23 @@ use crate::http::IntoStatusCode;
 ///
 /// Each call merges into what earlier calls set, so packages set defaults first and the
 /// application's settings win.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct HeadConfig {
     pub(super) defaults: Head,
     errors: Head,
     statuses: HashMap<StatusCode, Head>,
+    inertia_prop: String,
+}
+
+impl Default for HeadConfig {
+    fn default() -> Self {
+        Self {
+            defaults: Head::new(),
+            errors: Head::new(),
+            statuses: HashMap::new(),
+            inertia_prop: "head".to_owned(),
+        }
+    }
 }
 
 impl HeadConfig {
@@ -47,6 +59,21 @@ impl HeadConfig {
         let layer = self.statuses.remove(&status).unwrap_or_default().overlay(head);
         self.statuses.insert(status, layer);
         self
+    }
+
+    /// Name the Inertia prop that carries the head, `head` by default. Pass the same name to the
+    /// client's `serverHead` option: `head.inertia_prop("_head")` with `serverHead: '_head'`.
+    pub fn inertia_prop(&mut self, name: impl Into<String>) -> &mut Self {
+        self.inertia_prop = name.into();
+        self
+    }
+
+    #[cfg_attr(
+        not(feature = "inertia"),
+        expect(dead_code, reason = "only Inertia reads the prop's name")
+    )]
+    pub(crate) fn inertia_prop_name(&self) -> &str {
+        &self.inertia_prop
     }
 
     /// An error page's layer: the status reason as the title, then every error's metadata, then

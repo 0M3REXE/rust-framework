@@ -470,7 +470,7 @@ fn ssr_elements_the_server_owns_are_dropped_even_with_a_rewritten_title() {
     ];
 
     assert_eq!(
-        document.foreign(&ssr).collect::<Vec<_>>(),
+        render::foreign(&document.keyed(), &ssr).collect::<Vec<_>>(),
         [
             r#"<meta data-inertia="author" name="author" content="Taylor">"#,
             r#"<link rel="stylesheet" href="/app.css">"#,
@@ -484,7 +484,7 @@ fn ssr_titles_stay_when_the_server_renders_none() {
     let ssr = ["<title>From the client</title>".to_owned()];
 
     assert_eq!(
-        document.foreign(&ssr).collect::<Vec<_>>(),
+        render::foreign(&document.keyed(), &ssr).collect::<Vec<_>>(),
         ["<title>From the client</title>"]
     );
 }

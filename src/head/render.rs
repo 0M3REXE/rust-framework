@@ -138,10 +138,6 @@ impl Tag {
             }
         }
     }
-
-    fn is_title(&self) -> bool {
-        matches!(self.markup, Markup::Title(_))
-    }
 }
 
 fn attribute(out: &mut String, name: &str, value: &str) {
@@ -178,7 +174,10 @@ impl Document {
     }
 
     /// The tags with their `data-inertia` keys, one string each, for Inertia.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the Inertia `head` prop isn't wired up yet"))]
+    #[cfg_attr(
+        not(any(test, feature = "inertia")),
+        expect(dead_code, reason = "only Inertia renders keyed tags")
+    )]
     pub(crate) fn keyed(&self) -> Vec<String> {
         self.write(Stamp::Keyed)
     }
@@ -193,25 +192,25 @@ impl Document {
             })
             .collect()
     }
+}
 
-    /// The SSR head elements that this head doesn't own: those without a `data-inertia` key this
-    /// head rendered, and no `<title>` at all when this head has one. Keys are compared instead of
-    /// markup, because the client's `title` callback rewrites the SSR title's text.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the Inertia root view doesn't filter SSR elements yet")
-    )]
-    pub(crate) fn foreign<'a>(&self, ssr: &'a [String]) -> impl Iterator<Item = &'a str> {
-        let keys: HashSet<&str> = self.tags.iter().map(|tag| tag.key.as_str()).collect();
-        let has_title = self.tags.iter().any(Tag::is_title);
+/// The SSR head elements that keyed tags don't own: those without a `data-inertia` key among the
+/// tags', and no `<title>` at all when the tags have one. Keys are compared instead of markup,
+/// because the client's `title` callback rewrites the SSR title's text.
+#[cfg_attr(
+    not(any(test, feature = "inertia")),
+    expect(dead_code, reason = "only Inertia filters SSR elements")
+)]
+pub(crate) fn foreign<'a>(keyed: &[String], ssr: &'a [String]) -> impl Iterator<Item = &'a str> {
+    let keys: HashSet<&str> = keyed.iter().filter_map(|tag| data_inertia_key(tag)).collect();
+    let has_title = keyed.iter().any(|tag| is_title_element(tag));
 
-        ssr.iter().map(String::as_str).filter(move |element| {
-            let owned_key = data_inertia_key(element).is_some_and(|key| keys.contains(key));
-            let owned_title = has_title && is_title_element(element);
+    ssr.iter().map(String::as_str).filter(move |element| {
+        let owned_key = data_inertia_key(element).is_some_and(|key| keys.contains(key));
+        let owned_title = has_title && is_title_element(element);
 
-            !owned_key && !owned_title
-        })
-    }
+        !owned_key && !owned_title
+    })
 }
 
 /// The value of the `data-inertia` attribute in an element's opening tag.
