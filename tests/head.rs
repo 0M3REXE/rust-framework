@@ -8,10 +8,11 @@ use laravel::container::Registrar;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider};
 use laravel::head::schema::Thing;
 use laravel::head::{self, Head, OgType, Robots};
-use laravel::http::{Middleware, Next, Request, Response};
+use laravel::http::{Json, Middleware, Next, Request, Response, header};
 use laravel::routing::{Resource, Router};
 use laravel::testing::{MakesHttpRequests, TestResponse};
-use laravel::view::{View, view};
+use laravel::view::{Html, View, view};
+use serde_json::json;
 
 use crate::support::TempDir;
 
@@ -397,4 +398,42 @@ async fn head_assertions_read_the_tags_of_a_view() {
             .starts_with("expected the title `Hello`, but the head has `Tom & Jerry · Laravel`\n\n<title>")),
         "{panic:?}"
     );
+}
+
+#[tokio::test]
+async fn head_assertions_read_only_the_head_of_an_html_document() {
+    let (_root, builder) = configure("assertions-documents", false);
+    let app = builder
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/", || async {
+                    let head = head::render()?.into_string();
+
+                    Ok::<_, laravel::Error>(Html::raw(format!("{head}<body><svg><title>Logo</title></svg></body>")))
+                });
+                route.get("/api/users", || async { Json(json!([{ "name": "Taylor" }])) });
+                route.get("/feed.rss", || async {
+                    (
+                        [(header::CONTENT_TYPE, "application/rss+xml")],
+                        "<rss><channel><title>Blog</title><item><title>Hello</title></item></channel></rss>",
+                    )
+                });
+            });
+        })
+        .create();
+
+    app.get("/").await.assert_head().title("Laravel");
+    for (path, content_type) in [("/api/users", "application/json"), ("/feed.rss", "application/rss+xml")] {
+        let response = app.get(path).await;
+
+        let panic = std::panic::catch_unwind(AssertUnwindSafe(|| response.assert_head())).unwrap_err();
+        let expected =
+            format!("expected an HTML document or an Inertia page, but the content type is `{content_type}`\n\n");
+        assert!(
+            panic
+                .downcast_ref::<String>()
+                .is_some_and(|message| message.starts_with(&expected)),
+            "{panic:?}"
+        );
+    }
 }

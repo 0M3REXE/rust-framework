@@ -699,7 +699,8 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when an Inertia visit's page has no head prop.
+    /// Panics when the response is neither an HTML document nor an Inertia page, or when an Inertia
+    /// visit's page has no head prop.
     #[track_caller]
     pub fn assert_head(&self) -> crate::head::AssertableHead {
         #[cfg(feature = "inertia")]
@@ -714,6 +715,18 @@ impl TestResponse {
             };
 
             return crate::head::AssertableHead::from_markup(&elements.join("\n"));
+        }
+
+        match self.header("content-type") {
+            Some(content_type) if content_type.starts_with("text/html") => {}
+            Some(content_type) => panic!(
+                "expected an HTML document or an Inertia page, but the content type is `{content_type}`\n\n{}",
+                self.summary()
+            ),
+            None => panic!(
+                "expected an HTML document or an Inertia page, but the response has no content type\n\n{}",
+                self.summary()
+            ),
         }
 
         crate::head::AssertableHead::from_markup(&self.text())

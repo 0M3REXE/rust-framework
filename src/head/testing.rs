@@ -48,7 +48,7 @@ impl Tag {
     reason = "an assertion often ends its statement, so its result goes unused"
 )]
 impl AssertableHead {
-    /// Read the head of an HTML document, or the markup itself when it has no `<head>`.
+    /// Read the head of an HTML document, or of head elements such as an Inertia page's.
     pub(crate) fn from_markup(markup: &str) -> Self {
         let markup = head_section(markup);
         let mut tags = Vec::new();
@@ -170,18 +170,23 @@ impl AssertableHead {
     }
 }
 
-/// The contents of a document's `<head>` element, or all of the markup without one.
+/// The contents of a document's `<head>` element. Without one, the head is the markup before
+/// `<body>`, as HTML parsers read it.
 fn head_section(markup: &str) -> &str {
     let lower = markup.to_ascii_lowercase();
-    let opening = lower
-        .match_indices("<head")
-        .find(|(index, _)| lower[index + 5..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()));
-    let Some((index, _)) = opening else {
-        return markup;
+    let Some(index) = opening_tag(&lower, "head") else {
+        return &markup[..opening_tag(&lower, "body").unwrap_or(markup.len())];
     };
 
     let start = lower[index..].find('>').map_or(lower.len(), |end| index + end + 1);
     let end = lower[start..].find("</head").map_or(lower.len(), |end| start + end);
 
     &markup[start..end]
+}
+
+fn opening_tag(lower: &str, name: &str) -> Option<usize> {
+    lower
+        .match_indices(&format!("<{name}"))
+        .map(|(index, _)| index)
+        .find(|index| lower[index + name.len() + 1..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()))
 }
