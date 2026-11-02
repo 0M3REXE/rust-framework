@@ -93,6 +93,27 @@ async fn inertia_visits_carry_the_keyed_head_as_a_prop() {
 }
 
 #[tokio::test]
+async fn head_assertions_read_inertia_visits_and_first_visits_alike() {
+    let (_root, app) = app("assertions", ROOT_VIEW);
+
+    for inertia in [true, false] {
+        let mut request = app.get("/dashboard");
+        if inertia {
+            request = request.header("x-inertia", "true");
+        }
+
+        request
+            .await
+            .assert_ok()
+            .assert_head()
+            .title("Dashboard · Laravel")
+            .meta("description", "Your application overview.")
+            .link("canonical", "http://localhost/dashboard")
+            .missing("robots");
+    }
+}
+
+#[tokio::test]
 async fn partial_reloads_leave_the_head_out_unless_they_ask_for_it() {
     let (_root, app) = app("partial", ROOT_VIEW);
     let partial = |only: &'static str| {

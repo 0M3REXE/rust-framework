@@ -36,6 +36,7 @@ mod element;
 mod render;
 mod resolve;
 pub mod schema;
+mod testing;
 
 use indexmap::IndexMap;
 
@@ -48,6 +49,7 @@ pub use self::element::{
 use self::render::{Document, Urls};
 pub(crate) use self::resolve::RequestHead;
 use self::schema::{Schema, SchemaEntry};
+pub use self::testing::AssertableHead;
 use crate::context::Context;
 use crate::error::Result;
 use crate::view::Html;

@@ -38,7 +38,7 @@ mod pending;
 pub mod resend;
 #[cfg(feature = "ses")]
 mod ses;
-mod text;
+pub(crate) mod text;
 mod transport;
 
 use std::collections::BTreeMap;

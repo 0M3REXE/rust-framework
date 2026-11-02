@@ -245,6 +245,11 @@ impl Application {
         &self.shared.clock
     }
 
+    #[cfg(feature = "inertia")]
+    pub(crate) fn head(&self) -> &HeadConfig {
+        &self.shared.head
+    }
+
     #[cfg(test)]
     pub(crate) fn begin_shutdown(&self) {
         self.shared.shutdown.begin();

@@ -20,14 +20,14 @@ enum Node {
     Text(String),
 }
 
-struct Element {
-    name: String,
-    attributes: Vec<(String, String)>,
+pub(crate) struct Element {
+    pub(crate) name: String,
+    pub(crate) attributes: Vec<(String, String)>,
     children: Vec<Node>,
 }
 
 impl Element {
-    fn attribute(&self, name: &str) -> Option<&str> {
+    pub(crate) fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
             .find(|(attribute, _)| attribute == name)
@@ -126,7 +126,7 @@ fn push_text(stack: &mut [Element], text: &str) {
 }
 
 /// Read a start tag after its `<`: the element, whether it ends with `/>`, and what follows it.
-fn start_tag(tag: &str) -> (Element, bool, &str) {
+pub(crate) fn start_tag(tag: &str) -> (Element, bool, &str) {
     let name_end = tag
         .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
         .unwrap_or(tag.len());
@@ -200,7 +200,7 @@ fn skip_contents<'a>(html: &'a str, name: &str) -> &'a str {
 }
 
 /// Decode character references: numeric ones, and the named ones email markup uses.
-fn decode(text: &str) -> String {
+pub(crate) fn decode(text: &str) -> String {
     if !text.contains('&') {
         return text.to_owned();
     }

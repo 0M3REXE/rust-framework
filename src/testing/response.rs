@@ -681,6 +681,44 @@ impl TestResponse {
         crate::inertia::AssertablePage::from_body(&body)
     }
 
+    /// Read the response's head for assertions on its tags: the `<head>` of an HTML document, or
+    /// the head prop of an Inertia visit's page, so one test covers both.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/posts/1")
+    ///     .await
+    ///     .assert_head()
+    ///     .title("Hello World · Laravel")
+    ///     .meta("og:title", "Hello World · Laravel")
+    ///     .link("canonical", "http://localhost/posts/1")
+    ///     .missing("robots");
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when an Inertia visit's page has no head prop.
+    #[track_caller]
+    pub fn assert_head(&self) -> crate::head::AssertableHead {
+        #[cfg(feature = "inertia")]
+        if self.header("x-inertia").is_some() {
+            let name = self.application.head().inertia_prop_name();
+            let json = self.json();
+            let elements: Option<Vec<&str>> = json["props"][name]
+                .as_array()
+                .and_then(|elements| elements.iter().map(Value::as_str).collect());
+            let Some(elements) = elements else {
+                panic!("expected the head in the Inertia prop `{name}`\n\n{}", self.summary());
+            };
+
+            return crate::head::AssertableHead::from_markup(&elements.join("\n"));
+        }
+
+        crate::head::AssertableHead::from_markup(&self.text())
+    }
+
     /// Assert that the response is the view with this name.
     ///
     /// # Panics

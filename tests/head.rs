@@ -360,3 +360,41 @@ async fn invalid_schemas_are_left_out_outside_debug_mode() {
         "the `Event` schema has an empty string at `name`"
     );
 }
+
+#[tokio::test]
+async fn head_assertions_read_the_tags_of_a_view() {
+    let (_root, builder) = configure("assertions", false);
+    let app = builder
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/posts/{post}", || async {
+                    head::merge(
+                        Head::new()
+                            .title("Tom & Jerry")
+                            .og_type(OgType::Article)
+                            .robots(Robots::None),
+                    );
+
+                    page()
+                });
+            });
+        })
+        .create();
+
+    let response = app.get("/posts/1").await;
+
+    response
+        .assert_head()
+        .title("Tom & Jerry · Laravel")
+        .meta("og:title", "Tom & Jerry · Laravel")
+        .meta("robots", "none")
+        .link("canonical", "http://localhost/posts/1")
+        .has("og:type")
+        .missing("description");
+    let panic = std::panic::catch_unwind(AssertUnwindSafe(|| response.assert_head().title("Hello"))).unwrap_err();
+    assert!(
+        panic.downcast_ref::<String>().is_some_and(|message| message
+            .starts_with("expected the title `Hello`, but the head has `Tom & Jerry · Laravel`\n\n<title>")),
+        "{panic:?}"
+    );
+}

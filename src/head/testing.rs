@@ -1,0 +1,187 @@
+//! Assertions on a response's head.
+
+use crate::mail::text::{decode, start_tag};
+
+/// The `<title>`, `<meta>` and `<link>` tags of a response's head, from
+/// [`TestResponse::assert_head`](crate::testing::TestResponse::assert_head).
+///
+/// A key names a tag the way [`has`](Self::has) and [`missing`](Self::missing) read it. A tag
+/// matches a key when its `data-inertia` key is the key, when it's the `<title>` and the key is
+/// `title`, when it's a `<meta>` whose `name` or `property` is the key, or when it's a `<link>`
+/// whose `rel` is the key. So `robots`, `og:title` and `canonical` work for plain views and
+/// Inertia pages alike.
+#[derive(Debug)]
+pub struct AssertableHead {
+    tags: Vec<Tag>,
+    markup: String,
+}
+
+#[derive(Debug)]
+struct Tag {
+    name: String,
+    attributes: Vec<(String, String)>,
+    text: String,
+}
+
+impl Tag {
+    fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(attribute, _)| attribute == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn is(&self, key: &str) -> bool {
+        let named = match self.name.as_str() {
+            "title" => key == "title",
+            "meta" => self.attribute("name").or_else(|| self.attribute("property")) == Some(key),
+            "link" => self.attribute("rel") == Some(key),
+            _ => false,
+        };
+
+        named || self.attribute("data-inertia") == Some(key)
+    }
+}
+
+#[expect(
+    clippy::return_self_not_must_use,
+    reason = "an assertion often ends its statement, so its result goes unused"
+)]
+impl AssertableHead {
+    /// Read the head of an HTML document, or the markup itself when it has no `<head>`.
+    pub(crate) fn from_markup(markup: &str) -> Self {
+        let markup = head_section(markup);
+        let mut tags = Vec::new();
+
+        let mut rest = markup;
+        while let Some(start) = rest.find('<') {
+            let (element, _, after) = start_tag(&rest[start + 1..]);
+            rest = after;
+
+            let text = if element.name == "title" {
+                let end = after.to_ascii_lowercase().find("</title").unwrap_or(after.len());
+                rest = &after[end..];
+                decode(&after[..end])
+            } else {
+                String::new()
+            };
+
+            if matches!(element.name.as_str(), "title" | "meta" | "link") {
+                tags.push(Tag {
+                    name: element.name,
+                    attributes: element.attributes,
+                    text,
+                });
+            }
+        }
+
+        Self {
+            tags,
+            markup: markup.trim().to_owned(),
+        }
+    }
+
+    /// Assert that the head has one `<title>`, with this text.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn title(self, expected: &str) -> Self {
+        let titles: Vec<&str> = self.named("title").map(|tag| tag.text.as_str()).collect();
+        assert!(
+            titles == [expected],
+            "expected the title `{expected}`, but the head has {}\n\n{}",
+            match titles.as_slice() {
+                [] => "none".to_owned(),
+                [title] => format!("`{title}`"),
+                titles => format!("{} titles", titles.len()),
+            },
+            self.markup
+        );
+        self
+    }
+
+    /// Assert that the head has a `<meta>` tag with this `name` or `property` and content.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn meta(self, name: &str, content: &str) -> Self {
+        let found = self
+            .named("meta")
+            .filter(|tag| tag.attribute("name").or_else(|| tag.attribute("property")) == Some(name))
+            .any(|tag| tag.attribute("content") == Some(content));
+        assert!(
+            found,
+            "expected the meta tag `{name}` with `{content}`\n\n{}",
+            self.markup
+        );
+        self
+    }
+
+    /// Assert that the head has a `<link>` tag with this `rel` and URL.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn link(self, rel: &str, href: &str) -> Self {
+        let found = self
+            .named("link")
+            .any(|tag| tag.attribute("rel") == Some(rel) && tag.attribute("href") == Some(href));
+        assert!(found, "expected the `{rel}` link to `{href}`\n\n{}", self.markup);
+        self
+    }
+
+    /// Assert that a tag matches the key. See [`AssertableHead`] for how keys match.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn has(self, key: &str) -> Self {
+        assert!(
+            self.tags.iter().any(|tag| tag.is(key)),
+            "expected a head tag `{key}`\n\n{}",
+            self.markup
+        );
+        self
+    }
+
+    /// Assert that no tag matches the key. See [`AssertableHead`] for how keys match.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn missing(self, key: &str) -> Self {
+        assert!(
+            !self.tags.iter().any(|tag| tag.is(key)),
+            "expected no head tag `{key}`\n\n{}",
+            self.markup
+        );
+        self
+    }
+
+    fn named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Tag> {
+        self.tags.iter().filter(move |tag| tag.name == name)
+    }
+}
+
+/// The contents of a document's `<head>` element, or all of the markup without one.
+fn head_section(markup: &str) -> &str {
+    let lower = markup.to_ascii_lowercase();
+    let opening = lower
+        .match_indices("<head")
+        .find(|(index, _)| lower[index + 5..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()));
+    let Some((index, _)) = opening else {
+        return markup;
+    };
+
+    let start = lower[index..].find('>').map_or(lower.len(), |end| index + end + 1);
+    let end = lower[start..].find("</head").map_or(lower.len(), |end| start + end);
+
+    &markup[start..end]
+}
