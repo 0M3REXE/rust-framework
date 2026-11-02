@@ -701,7 +701,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
-| The default store is `database` | `memory`, which needs no table. The database cache table has no migration yet, so create it from the [schema](cache.md#the-database-cache-table) |
+| The default store is `database` | `memory`, which needs no table. The framework ships no cache table migration, so write the [one in the cache guide](cache.md#the-database-cache-table) |
 | The default `CACHE_PREFIX` is `Str::slug(APP_NAME)` followed by `-cache-`, as in `laravel-cache-` | It's the app's name as `slug_with("_")`, without letters outside ASCII, followed by `_cache_`, as in `laravel_cache_` |
 | The `array` driver keeps values in a PHP array for one request, unserialized by default | The `memory` driver keeps them as JSON for as long as the application runs, so it caches across requests within one process |
 | Values are PHP-serialized | Values are JSON, through Serde. Reading a value as another type is an error, not a miss |
@@ -1063,7 +1063,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | --- | --- |
 | A job is a class implementing `ShouldQueue`, with `Queueable` and a `handle` method | A job is a struct deriving `Serialize` and `Deserialize`, with `#[job]` on the `impl` holding its async `handle`. Services are `Inject<T>` arguments |
 | `$tries`, `$maxExceptions`, `$backoff`, `$timeout`, `retryUntil()`, and `#[Queue]` are properties, methods, or attributes | They're `#[job(tries = 3, max_errors = 2, backoff = [..], timeout = 2.minutes(), retry_for = 1.hours(), queue = "..")]` options, read from the job's type when it runs rather than stored with it. `$maxExceptions` is `max_errors`, since Rust has errors, not exceptions |
-| The `jobs` and `failed_jobs` tables come from migrations | There's no migration yet, so create the tables from the [jobs](queues.md#the-jobs-table) and [failed jobs](queues.md#the-failed-jobs-table) schemas. `failed_jobs` has `job_id` and `error` where Laravel Classic has `uuid` and `exception`, with `failed_at` as a Unix timestamp |
+| The `jobs` and `failed_jobs` tables come from migrations | The framework ships no migrations for them, so write the [jobs](queues.md#the-jobs-table) and [failed jobs](queues.md#the-failed-jobs-table) migrations from the queue guide. `failed_jobs` has `job_id` and `error` where Laravel Classic has `uuid` and `exception`, with `failed_at` as a Unix timestamp |
 | Jobs are stored with PHP's serialization, under their class name | Jobs are stored as JSON, under their type's path or the `#[job(name = "..")]` you give them. Payloads aren't compatible with Laravel Classic's workers |
 | `ProcessPodcast::dispatch($podcast)` dispatches when the pending dispatch is destroyed | `ProcessPodcast { .. }.dispatch().await?` dispatches when it's awaited, and returns the job's ID |
 | `afterCommit`, `beforeCommit`, and the connection's `after_commit` choose whether jobs wait for transactions | Every dispatch inside a transaction waits for it to commit, and is discarded on rollback. `dispatch_sync` doesn't wait |

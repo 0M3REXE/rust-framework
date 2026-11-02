@@ -126,26 +126,21 @@ A failover store can list only configured stores, and it can't lead back to itse
 <a name="the-database-cache-table"></a>
 ### The database cache table
 
-The `database` driver needs a table, and Laravel Omega doesn't create it for you. Create the table with the schema for your database. If you changed `DB_CACHE_TABLE`, use your table name:
+The `database` driver needs a table, and Laravel Omega doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_CACHE_TABLE`, use your table name:
 
-```sql
--- SQLite and PostgreSQL
-CREATE TABLE cache (
-    "key" VARCHAR(255) NOT NULL PRIMARY KEY,
-    "value" TEXT NOT NULL,
-    expiration BIGINT NOT NULL
-);
-CREATE INDEX cache_expiration_index ON cache (expiration);
-```
+```rust
+// database/migrations/2026_01_01_000000_create_cache_table.rs
+use laravel::db::AnyTransaction;
 
-```sql
--- MySQL and MariaDB
-CREATE TABLE cache (
-    `key` VARCHAR(255) NOT NULL PRIMARY KEY,
-    `value` MEDIUMTEXT NOT NULL,
-    expiration BIGINT NOT NULL,
-    INDEX cache_expiration_index (expiration)
-);
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("cache", |table| {
+            table.string("key").primary();
+            table.medium_text("value");
+            table.big_integer("expiration").index();
+        })
+        .await
+}
 ```
 
 Keys include the prefix and must fit the `key` column. You can qualify the table name with its schema, such as `cache.entries`. The name can contain only letters, digits, and underscores.
@@ -445,24 +440,14 @@ A restored lock has no duration of its own, so refresh it with `refresh_for`.
 
 The `database` store keeps locks in their own table, and flushing the cache leaves that table alone. Create the lock table alongside the [cache table](#the-database-cache-table). If you changed `DB_CACHE_LOCK_TABLE`, use your table name:
 
-```sql
--- SQLite and PostgreSQL
-CREATE TABLE cache_locks (
-    "key" VARCHAR(255) NOT NULL PRIMARY KEY,
-    owner VARCHAR(255) NOT NULL,
-    expiration BIGINT NOT NULL
-);
-CREATE INDEX cache_locks_expiration_index ON cache_locks (expiration);
-```
-
-```sql
--- MySQL and MariaDB
-CREATE TABLE cache_locks (
-    `key` VARCHAR(255) NOT NULL PRIMARY KEY,
-    owner VARCHAR(255) NOT NULL,
-    expiration BIGINT NOT NULL,
-    INDEX cache_locks_expiration_index (expiration)
-);
+```rust
+tx.schema()
+    .create("cache_locks", |table| {
+        table.string("key").primary();
+        table.string("owner");
+        table.big_integer("expiration").index();
+    })
+    .await?;
 ```
 
 Lock names include the cache prefix. To protect a transaction with a lock, take the lock first, so it's released only after the commit:

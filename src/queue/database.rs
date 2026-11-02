@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::payload::unix_now;
 use super::{Driver, JobId, LEASE, QueueSizes, Reservation, ReservedJob};
 use crate::config::queue::{DatabaseFailedJobs, DatabaseQueue};
-use crate::db::{AnyConnection, AnyQuery, AnyRow, DatabaseManager};
+use crate::db::{AnyConnection, Builder, Condition, DatabaseManager, Expr, Values, col, values};
 use crate::error::Result;
 
 const LEASE_SECONDS: i64 = LEASE.as_secs().cast_signed();
@@ -12,7 +12,7 @@ const LEASE_SECONDS: i64 = LEASE.as_secs().cast_signed();
 /// How many jobs one `INSERT` adds at most, which keeps its bound values under every database's limit.
 const BULK_ROWS: usize = 500;
 
-const CANDIDATES: i64 = 5;
+const CANDIDATES: u64 = 5;
 
 pub(crate) struct Jobs {
     database: Arc<DatabaseManager>,
@@ -29,8 +29,8 @@ impl Jobs {
         }
     }
 
-    fn connection(&self) -> Result<AnyConnection> {
-        connection(&self.database, self.connection.as_deref())
+    fn table(&self) -> Result<Builder> {
+        Ok(connection(&self.database, self.connection.as_deref())?.table(self.table.as_str()))
     }
 }
 
@@ -39,24 +39,14 @@ impl Driver for Jobs {
 
     async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
         let now = unix_now();
-
-        Table::new(self.connection()?, &self.table)
-            .query(
-                "INSERT INTO {table} ({queue}, {payload}, {attempts}, {reserved_at}, {available_at}, {created_at}) \
-                 VALUES (?, ?, 0, NULL, ?, ?)",
-            )
-            .bind(queue)
-            .bind(payload)
-            .bind(now.saturating_add(seconds(delay)))
-            .bind(now)
-            .insert()
-            .await?;
+        let available_at = now.saturating_add(seconds(delay));
+        self.table()?.insert(job(queue, payload, available_at, now)).await?;
 
         Ok(())
     }
 
     async fn reserve(&self, queues: &[String]) -> Result<Option<Reserved>> {
-        let table = Table::new(self.connection()?, &self.table);
+        let table = Table(self.table()?);
         for queue in queues {
             if let Some(job) = table.reserve(queue).await? {
                 return Ok(Some(job));
@@ -67,119 +57,92 @@ impl Driver for Jobs {
     }
 
     async fn clear(&self, queue: &str) -> Result<u64> {
-        Table::new(self.connection()?, &self.table)
-            .query("DELETE FROM {table} WHERE {queue} = ?")
-            .bind(queue)
-            .delete()
-            .await
+        self.table()?.filter(col("queue").eq(queue)).delete().await
     }
 
     async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
-        let table = Table::new(self.connection()?, &self.table);
+        let table = self.table()?;
         let now = unix_now();
         let mut payloads = payloads.into_iter().peekable();
         while payloads.peek().is_some() {
-            let rows: Vec<_> = payloads.by_ref().take(BULK_ROWS).collect();
-            let values = vec!["(?, ?, 0, NULL, ?, ?)"; rows.len()].join(", ");
-            let mut insert = table.query(&format!(
-                "INSERT INTO {{table}} ({{queue}}, {{payload}}, {{attempts}}, {{reserved_at}}, {{available_at}}, {{created_at}}) \
-                 VALUES {values}"
-            ));
-            for payload in rows {
-                insert = insert.bind(queue).bind(payload).bind(now).bind(now);
-            }
-            insert.insert().await?;
+            let rows: Vec<Values> = payloads
+                .by_ref()
+                .take(BULK_ROWS)
+                .map(|payload| job(queue, payload, now, now))
+                .collect();
+            table.insert(rows).await?;
         }
 
         Ok(())
     }
 
     async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
-        let table = Table::new(self.connection()?, &self.table);
         let now = unix_now();
-        let lapsed = now - LEASE_SECONDS;
-        let counts = table
-            .query(
-                "SELECT \
-                 COUNT(CASE WHEN ({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ? THEN 1 END), \
-                 COUNT(CASE WHEN {reserved_at} IS NULL AND {available_at} > ? THEN 1 END), \
-                 COUNT(CASE WHEN {reserved_at} > ? THEN 1 END) \
-                 FROM {table} WHERE {queue} = ?",
-            )
-            .bind(now)
-            .bind(lapsed)
-            .bind(now)
-            .bind(lapsed)
-            .bind(queue)
-            .use_write_connection()
-            .select()
-            .await?;
-        let Some(counts) = counts.first() else {
-            return Ok(Some(QueueSizes::default()));
-        };
-        let oldest = table
-            .query(
-                "SELECT {created_at} FROM {table} \
-                 WHERE {queue} = ? AND (({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ?) \
-                 ORDER BY {id} LIMIT 1",
-            )
-            .bind(queue)
-            .bind(now)
-            .bind(lapsed)
-            .use_write_connection()
-            .scalar::<i64>()
-            .await?;
+        let jobs = self.table()?.filter(col("queue").eq(queue)).use_write_connection();
+        let pending = jobs.clone().filter(available(now));
+        let delayed = jobs
+            .clone()
+            .filter(col("reserved_at").is_null() & col("available_at").gt(now));
+        let reserved = jobs.filter(col("reserved_at").gt(now - LEASE_SECONDS));
 
         Ok(Some(QueueSizes {
-            pending: int(counts, 0)?.cast_unsigned(),
-            delayed: int(counts, 1)?.cast_unsigned(),
-            reserved: int(counts, 2)?.cast_unsigned(),
-            oldest_pending: oldest.and_then(|seconds| jiff::Timestamp::from_second(seconds).ok()),
+            pending: pending.count().await?,
+            delayed: delayed.count().await?,
+            reserved: reserved.count().await?,
+            oldest_pending: pending
+                .order_by("id")
+                .value::<i64>("created_at")
+                .await?
+                .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok()),
             approximate: false,
         }))
     }
 }
 
-#[derive(Clone)]
-struct Table {
-    connection: AnyConnection,
-    table: Arc<str>,
+/// A new job's row, available to workers from `available_at`.
+fn job(queue: &str, payload: String, available_at: i64, created_at: i64) -> Values {
+    values! {
+        queue: queue,
+        payload: payload,
+        attempts: 0,
+        available_at: available_at,
+        created_at: created_at,
+    }
 }
 
-impl Table {
-    fn new(connection: AnyConnection, table: &str) -> Self {
-        Self {
-            connection,
-            table: table.into(),
-        }
-    }
+/// Whether a worker can take a job now: it's past its delay and unreserved, or its reservation lapsed.
+fn available(now: i64) -> Condition {
+    (col("reserved_at").is_null() & col("available_at").le(now)) | col("reserved_at").le(now - LEASE_SECONDS)
+}
 
-    fn query(&self, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(&self.connection, template, &[("table", &*self.table)])
+#[derive(Clone)]
+struct Table(Builder);
+
+impl Table {
+    /// The job with `id`, while it's on its `attempts`th attempt. A worker that claims it moves it to the next
+    /// attempt, so a stale reservation matches nothing.
+    fn attempt(&self, id: i64, attempts: i64) -> Builder {
+        self.0.clone().filter(col("id").eq(id) & col("attempts").eq(attempts))
     }
 
     async fn reserve(&self, queue: &str) -> Result<Option<Reserved>> {
         loop {
             let now = unix_now();
-            let candidates = self
-                .query(
-                    "SELECT {id}, {attempts} FROM {table} \
-                     WHERE {queue} = ? AND (({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ?) \
-                     ORDER BY {id} LIMIT ?",
-                )
-                .bind(queue)
-                .bind(now)
-                .bind(now - LEASE_SECONDS)
-                .bind(CANDIDATES)
+            let candidates: Vec<(i64, i64)> = self
+                .0
+                .clone()
+                .select(["id", "attempts"])
+                .filter(col("queue").eq(queue) & available(now))
+                .order_by("id")
+                .limit(CANDIDATES)
                 .use_write_connection()
-                .select()
+                .get()
                 .await?;
             if candidates.is_empty() {
                 return Ok(None);
             }
 
-            for candidate in &candidates {
-                let (id, attempts) = (int(candidate, 0)?, int(candidate, 1)?);
+            for (id, attempts) in candidates {
                 if let Some(reserved) = self.claim(id, attempts, now).await? {
                     return Ok(Some(reserved));
                 }
@@ -189,38 +152,29 @@ impl Table {
 
     async fn claim(&self, id: i64, attempts: i64, now: i64) -> Result<Option<Reserved>> {
         let claimed = self
-            .query(
-                "UPDATE {table} SET {attempts} = {attempts} + 1, {reserved_at} = ? \
-                 WHERE {id} = ? AND {attempts} = ? \
-                 AND (({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ?)",
-            )
-            .bind(now)
-            .bind(id)
-            .bind(attempts)
-            .bind(now)
-            .bind(now - LEASE_SECONDS)
-            .update()
+            .attempt(id, attempts)
+            .filter(available(now))
+            .update(values! { attempts: col("attempts") + 1, reserved_at: now })
             .await?;
         if claimed == 0 {
             return Ok(None);
         }
 
         let row = self
-            .query("SELECT {queue}, {payload} FROM {table} WHERE {id} = ? AND {attempts} = ?")
-            .bind(id)
-            .bind(attempts + 1)
+            .attempt(id, attempts + 1)
+            .select(["queue", "payload"])
             .use_write_connection()
-            .select_one()
+            .first::<(String, String)>()
             .await?;
-        let Some(row) = row else {
+        let Some((queue, payload)) = row else {
             return Ok(None);
         };
 
         Ok(Some(Reserved {
             table: self.clone(),
             id,
-            queue: row.try_get(0_usize)?,
-            payload: row.try_get(1_usize)?,
+            queue,
+            payload,
             attempts: count(attempts + 1),
         }))
     }
@@ -232,6 +186,12 @@ pub(crate) struct Reserved {
     queue: String,
     payload: String,
     attempts: u32,
+}
+
+impl Reserved {
+    fn reservation(&self) -> Builder {
+        self.table.attempt(self.id, i64::from(self.attempts))
+    }
 }
 
 impl ReservedJob for Reserved {
@@ -249,43 +209,27 @@ impl ReservedJob for Reserved {
 
     async fn renew(&self) -> Result<Reservation> {
         let renewed = self
-            .table
-            .query(
-                "UPDATE {table} SET {reserved_at} = ? \
-                 WHERE {id} = ? AND {attempts} = ? AND {reserved_at} IS NOT NULL",
-            )
-            .bind(unix_now())
-            .bind(self.id)
-            .bind(i64::from(self.attempts))
-            .update()
+            .reservation()
+            .filter(!col("reserved_at").is_null())
+            .update(values! { reserved_at: unix_now() })
             .await?;
 
         Ok(Reservation::held_if(renewed > 0))
     }
 
     async fn delete(&self) -> Result<Reservation> {
-        let deleted = self
-            .table
-            .query("DELETE FROM {table} WHERE {id} = ? AND {attempts} = ?")
-            .bind(self.id)
-            .bind(i64::from(self.attempts))
-            .delete()
-            .await?;
+        let deleted = self.reservation().delete().await?;
 
         Ok(Reservation::held_if(deleted > 0))
     }
 
     async fn release(&self, delay: Duration) -> Result<Reservation> {
         let released = self
-            .table
-            .query(
-                "UPDATE {table} SET {reserved_at} = NULL, {available_at} = ? \
-                 WHERE {id} = ? AND {attempts} = ?",
-            )
-            .bind(unix_now().saturating_add(seconds(delay)))
-            .bind(self.id)
-            .bind(i64::from(self.attempts))
-            .update()
+            .reservation()
+            .update(values! {
+                reserved_at: None::<Expr>,
+                available_at: unix_now().saturating_add(seconds(delay)),
+            })
             .await?;
 
         Ok(Reservation::held_if(released > 0))
@@ -302,98 +246,85 @@ pub(crate) struct FailedJob {
     pub(crate) failed_at: i64,
 }
 
-pub(crate) struct Failed {
-    connection: AnyConnection,
-    table: String,
-}
+type FailedRow = (String, String, String, String, String, i64);
+
+pub(crate) struct Failed(Builder);
 
 impl Failed {
+    const COLUMNS: [&str; 6] = ["job_id", "connection", "queue", "payload", "error", "failed_at"];
+
     pub(crate) fn new(database: &DatabaseManager, config: &DatabaseFailedJobs) -> Result<Self> {
-        Ok(Self {
-            connection: connection(database, config.connection.as_deref())?,
-            table: config.table.clone(),
-        })
+        let connection = connection(database, config.connection.as_deref())?;
+
+        Ok(Self(connection.table(config.table.as_str())))
     }
 
-    fn query(&self, template: &str) -> AnyQuery<'static> {
-        crate::db::template::prepare(&self.connection, template, &[("table", &*self.table)])
+    fn job(&self, id: JobId) -> Builder {
+        self.0.clone().filter(col("job_id").eq(id.to_string()))
     }
-
-    const COLUMNS: &str = "{job_id}, {connection}, {queue}, {payload}, {error}, {failed_at}";
 
     pub(crate) async fn record(&self, job: &FailedJob) -> Result<()> {
         self.forget(job.id).await?;
-        self.query(&format!(
-            "INSERT INTO {{table}} ({}) VALUES (?, ?, ?, ?, ?, ?)",
-            Self::COLUMNS
-        ))
-        .bind(job.id.to_string())
-        .bind(job.connection.as_str())
-        .bind(job.queue.as_str())
-        .bind(job.payload.as_str())
-        .bind(job.error.as_str())
-        .bind(job.failed_at)
-        .insert()
-        .await?;
+        self.0
+            .insert(values! {
+                job_id: job.id.to_string(),
+                connection: job.connection.as_str(),
+                queue: job.queue.as_str(),
+                payload: job.payload.as_str(),
+                error: job.error.as_str(),
+                failed_at: job.failed_at,
+            })
+            .await?;
 
         Ok(())
     }
 
     pub(crate) async fn all(&self) -> Result<Vec<FailedJob>> {
-        let rows = self
-            .query(&format!("SELECT {} FROM {{table}} ORDER BY {{id}} DESC", Self::COLUMNS))
-            .select()
+        let rows: Vec<FailedRow> = self
+            .0
+            .clone()
+            .select(Self::COLUMNS)
+            .order_by(col("id").desc())
+            .get()
             .await?;
 
-        rows.iter().map(failed_job).collect()
+        rows.into_iter().map(failed_job).collect()
     }
 
     pub(crate) async fn find(&self, id: JobId) -> Result<Option<FailedJob>> {
-        let row = self
-            .query(&format!("SELECT {} FROM {{table}} WHERE {{job_id}} = ?", Self::COLUMNS))
-            .bind(id.to_string())
+        let row: Option<FailedRow> = self
+            .job(id)
+            .select(Self::COLUMNS)
             .use_write_connection()
-            .select_one()
+            .first()
             .await?;
 
-        row.as_ref().map(failed_job).transpose()
+        row.map(failed_job).transpose()
     }
 
     pub(crate) async fn forget(&self, id: JobId) -> Result<bool> {
-        let deleted = self
-            .query("DELETE FROM {table} WHERE {job_id} = ?")
-            .bind(id.to_string())
-            .delete()
-            .await?;
-
-        Ok(deleted > 0)
+        Ok(self.job(id).delete().await? > 0)
     }
 
     pub(crate) async fn flush(&self, before: Option<i64>) -> Result<u64> {
-        match before {
-            Some(before) => {
-                self.query("DELETE FROM {table} WHERE {failed_at} < ?")
-                    .bind(before)
-                    .delete()
-                    .await
-            }
-            None => self.query("DELETE FROM {table}").delete().await,
-        }
+        self.0
+            .clone()
+            .filter(before.map(|before| col("failed_at").lt(before)))
+            .delete()
+            .await
     }
 }
 
-fn failed_job(row: &AnyRow) -> Result<FailedJob> {
-    let id: String = row.try_get(0_usize)?;
-
+fn failed_job((id, connection, queue, payload, error, failed_at): FailedRow) -> Result<FailedJob> {
     Ok(FailedJob {
         id: id
             .parse()
             .map_err(|error| crate::abort_with(500, format!("the failed job ID `{id}` isn't a job ID: {error}")))?,
-        connection: row.try_get(1_usize)?,
-        queue: row.try_get(2_usize)?,
-        payload: row.try_get(3_usize)?,
-        error: row.try_get(4_usize)?,
-        failed_at: int(row, 5)?,
+        connection,
+        queue,
+        payload,
+        error,
+        failed_at,
     })
 }
 
@@ -403,10 +334,6 @@ fn connection(database: &DatabaseManager, name: Option<&str>) -> Result<AnyConne
 
 pub(super) fn is_valid_table(table: &str) -> bool {
     crate::db::template::is_identifier_path(table)
-}
-
-fn int(row: &AnyRow, index: usize) -> Result<i64> {
-    row.try_get::<i64>(index)
 }
 
 fn count(value: i64) -> u32 {

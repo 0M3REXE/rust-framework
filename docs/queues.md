@@ -150,48 +150,25 @@ The `sync` connection runs jobs without a worker, which suits tests and local de
 <a name="the-jobs-table"></a>
 ### The jobs table
 
-The `database` driver needs a table, and Laravel Omega doesn't create it for you. Create the table with the schema for your database. If you changed `DB_QUEUE_TABLE`, use your table name:
+The `database` driver needs a table, and Laravel Omega doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_QUEUE_TABLE`, use your table name:
 
-```sql
--- SQLite
-CREATE TABLE jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    queue VARCHAR(255) NOT NULL,
-    payload TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    reserved_at BIGINT,
-    available_at BIGINT NOT NULL,
-    created_at BIGINT NOT NULL
-);
-CREATE INDEX jobs_queue_index ON jobs (queue);
-```
+```rust
+// database/migrations/2026_01_01_000000_create_jobs_table.rs
+use laravel::db::AnyTransaction;
 
-```sql
--- PostgreSQL
-CREATE TABLE jobs (
-    id BIGSERIAL PRIMARY KEY,
-    queue VARCHAR(255) NOT NULL,
-    payload TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    reserved_at BIGINT,
-    available_at BIGINT NOT NULL,
-    created_at BIGINT NOT NULL
-);
-CREATE INDEX jobs_queue_index ON jobs (queue);
-```
-
-```sql
--- MySQL and MariaDB
-CREATE TABLE jobs (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    queue VARCHAR(255) NOT NULL,
-    payload LONGTEXT NOT NULL,
-    attempts INT NOT NULL DEFAULT 0,
-    reserved_at BIGINT NULL,
-    available_at BIGINT NOT NULL,
-    created_at BIGINT NOT NULL,
-    INDEX jobs_queue_index (queue)
-);
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("jobs", |table| {
+            table.id();
+            table.string("queue").index();
+            table.long_text("payload");
+            table.integer("attempts").default(0);
+            table.big_integer("reserved_at").nullable();
+            table.big_integer("available_at");
+            table.big_integer("created_at");
+        })
+        .await
+}
 ```
 
 Times are Unix timestamps in seconds, on the application's clock, so [time travel](testing.md#time-travel) in tests moves them too. A connection without its own database `connection` uses whichever connection is the default when the job is pushed, including a scoped default from [`db::using_connection`](database.md#scoped-default-connections).
@@ -201,43 +178,18 @@ Times are Unix timestamps in seconds, on the application's clock, so [time trave
 
 When a job fails for good, the worker moves it to the failed jobs table, so you can [retry it](#failed-jobs) later. Create this table too, with your table name if you changed `DB_QUEUE_FAILED_TABLE`:
 
-```sql
--- SQLite
-CREATE TABLE failed_jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id VARCHAR(36) NOT NULL UNIQUE,
-    connection VARCHAR(255) NOT NULL,
-    queue VARCHAR(255) NOT NULL,
-    payload TEXT NOT NULL,
-    error TEXT NOT NULL,
-    failed_at BIGINT NOT NULL
-);
-```
-
-```sql
--- PostgreSQL
-CREATE TABLE failed_jobs (
-    id BIGSERIAL PRIMARY KEY,
-    job_id VARCHAR(36) NOT NULL UNIQUE,
-    connection VARCHAR(255) NOT NULL,
-    queue VARCHAR(255) NOT NULL,
-    payload TEXT NOT NULL,
-    error TEXT NOT NULL,
-    failed_at BIGINT NOT NULL
-);
-```
-
-```sql
--- MySQL and MariaDB
-CREATE TABLE failed_jobs (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    job_id VARCHAR(36) NOT NULL UNIQUE,
-    connection VARCHAR(255) NOT NULL,
-    queue VARCHAR(255) NOT NULL,
-    payload LONGTEXT NOT NULL,
-    error LONGTEXT NOT NULL,
-    failed_at BIGINT NOT NULL
-);
+```rust
+tx.schema()
+    .create("failed_jobs", |table| {
+        table.id();
+        table.string("job_id").length(36).unique();
+        table.string("connection");
+        table.string("queue");
+        table.long_text("payload");
+        table.long_text("error");
+        table.big_integer("failed_at");
+    })
+    .await?;
 ```
 
 `job_id` is the `JobId` the dispatch returned. If this table is missing when a job fails for good, the worker reports that it couldn't keep the job, and the job is lost.
@@ -247,46 +199,30 @@ CREATE TABLE failed_jobs (
 
 [Batches](#job-batches) keep their state in two tables: `job_batches` has a row for each batch, and `job_batch_jobs` has a row for each job of a batch. Create both tables if you use batches:
 
-```sql
--- SQLite and PostgreSQL
-CREATE TABLE job_batches (
-    id VARCHAR(36) PRIMARY KEY,
-    name VARCHAR(255),
-    total_jobs INTEGER NOT NULL,
-    pending_jobs INTEGER NOT NULL,
-    failed_jobs INTEGER NOT NULL,
-    options TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    cancelled_at BIGINT,
-    finished_at BIGINT
-);
-CREATE TABLE job_batch_jobs (
-    batch_id VARCHAR(36) NOT NULL,
-    job_id VARCHAR(36) NOT NULL,
-    status VARCHAR(16) NOT NULL,
-    PRIMARY KEY (batch_id, job_id)
-);
-```
+```rust
+tx.schema()
+    .create("job_batches", |table| {
+        table.string("id").length(36).primary();
+        table.string("name").nullable();
+        table.integer("total_jobs");
+        table.integer("pending_jobs");
+        table.integer("failed_jobs");
+        table.long_text("options");
+        table.big_integer("created_at");
+        table.big_integer("cancelled_at").nullable();
+        table.big_integer("finished_at").nullable();
+    })
+    .await?;
 
-```sql
--- MySQL and MariaDB
-CREATE TABLE job_batches (
-    id VARCHAR(36) PRIMARY KEY,
-    name VARCHAR(255) NULL,
-    total_jobs INT NOT NULL,
-    pending_jobs INT NOT NULL,
-    failed_jobs INT NOT NULL,
-    options LONGTEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    cancelled_at BIGINT NULL,
-    finished_at BIGINT NULL
-);
-CREATE TABLE job_batch_jobs (
-    batch_id VARCHAR(36) NOT NULL,
-    job_id VARCHAR(36) NOT NULL,
-    status VARCHAR(16) NOT NULL,
-    PRIMARY KEY (batch_id, job_id)
-);
+tx.schema()
+    .create("job_batch_jobs", |table| {
+        table.string("batch_id").length(36);
+        table.string("job_id").length(36);
+        table.string("status").length(16);
+
+        table.primary(["batch_id", "job_id"]);
+    })
+    .await?;
 ```
 
 A job's `status` is `pending`, `succeeded`, `failed`, or `skipped`. The tables are on the default database connection. To use other tables or another connection, set `queue.batches` in `src/config/queue.rs`:
