@@ -50,6 +50,7 @@ struct Attributes {
     prefix: String,
     domain: Option<String>,
     middleware: MiddlewareGroup,
+    excluded: Vec<TypeId>,
 }
 
 impl Router {
@@ -327,9 +328,16 @@ impl Router {
         RouteGroup::new(self).middleware(middleware)
     }
 
+    /// Start a group of routes that opt out of middleware of the given type.
+    /// See [`RouteGroup::without_middleware`].
+    pub fn without_middleware<M: 'static>(&mut self) -> RouteGroup<'_> {
+        RouteGroup::new(self).without_middleware::<M>()
+    }
+
     /// Group routes, sharing the attributes of the group they're in. Start a
-    /// group with [`prefix`](Self::prefix), [`domain`](Self::domain) or
-    /// [`middleware`](Self::middleware) to add attributes.
+    /// group with [`prefix`](Self::prefix), [`domain`](Self::domain),
+    /// [`middleware`](Self::middleware) or
+    /// [`without_middleware`](Self::without_middleware) to add attributes.
     pub fn group(&mut self, routes: impl FnOnce(&mut Self)) {
         RouteGroup::new(self).group(routes);
     }
@@ -349,7 +357,7 @@ impl Router {
             domain: self.attributes.domain.clone(),
             group: None,
             middleware: self.attributes.middleware.clone(),
-            excluded: Vec::new(),
+            excluded: self.attributes.excluded.clone(),
             target,
             problem: None,
             handler,
@@ -414,6 +422,27 @@ impl<'a> RouteGroup<'a> {
     /// Add middleware to the group's routes.
     pub fn middleware(mut self, middleware: impl IntoMiddleware) -> Self {
         self.attributes.middleware.append(middleware);
+        self
+    }
+
+    /// Opt the group's routes out of middleware of the given type, even if it
+    /// comes from an enclosing group or the `web` and `api` groups. Nested
+    /// groups inherit the exclusion.
+    ///
+    /// ```
+    /// use laravel::http::middleware::PreventRequestForgery;
+    /// use laravel::routing::Router;
+    ///
+    /// fn routes(route: &mut Router) {
+    ///     route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|route| {
+    ///         route.post("/stripe", || async { "Received" });
+    ///         route.post("/github", || async { "Received" });
+    ///     });
+    /// }
+    /// ```
+    pub fn without_middleware<M: 'static>(mut self) -> Self {
+        self.attributes.middleware.remove::<M>();
+        self.attributes.excluded.push(TypeId::of::<M>());
         self
     }
 
