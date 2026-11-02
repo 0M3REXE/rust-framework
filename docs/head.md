@@ -327,4 +327,19 @@ async fn post_pages_have_social_tags(app: Application) {
 
 A tag matches a key when its `data-inertia` key is the key, when it's the `<title>` and the key is `title`, when it's a `<meta>` tag whose `name` or `property` is the key, or when it's a `<link>` tag whose `rel` is the key. So `robots`, `og:title`, and `canonical` work for views and Inertia pages alike.
 
+There is no request helper for Inertia visits, so send the headers that the Inertia client sends. A visit needs `x-inertia` and the current asset version, which a first visit's page carries. Without the version, the response is `409 Conflict`:
+
+```rust
+let version = app.get("/").await.assert_inertia().page().version.clone();
+
+app.get("/posts/1")
+    .header("x-inertia", "true")
+    .header("x-inertia-version", &version)
+    .await
+    .assert_head()
+    .title("Hello World · Laravel");
+```
+
+A partial reload also sends `x-inertia-partial-component` with the page's component and `x-inertia-partial-data` with the props it asks for, such as `head`.
+
 `assert_head` fails on a response that's neither a `text/html` document nor an Inertia page, such as JSON or a feed. In an HTML document, it reads only the `<head>`, so a `<title>` inside an SVG in the body doesn't count.
