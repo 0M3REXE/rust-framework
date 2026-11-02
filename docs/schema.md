@@ -27,9 +27,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-The schema builder creates and changes tables from Rust. You describe a table once, and Laravel Omega writes the DDL for the connection's database. A migration that uses it runs unchanged on PostgreSQL, MySQL, MariaDB, and SQLite.
+The schema builder lets you create and change tables in Rust instead of writing `CREATE TABLE` by hand. You describe a table once, and Laravel Omega writes the SQL for your connection's database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
-Call `schema()` on a migration's transaction or on a connection, then `.await` the change:
+Most of the time you'll use it in a [migration](migrations.md). Call `schema()` on the migration's transaction, then `.await` the change:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -52,16 +52,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-The closure receives a `Blueprint`. Each column method returns the new column, so modifiers such as `nullable` chain onto it. Nothing runs until you `.await` the change.
-
-Each method on `schema()` takes the schema, so call `schema()` again for the next change:
+The closure receives a `Blueprint`. Each column method returns the new column, so modifiers such as `nullable` chain onto it. Nothing runs until you `.await` the change. For the next change, call `schema()` again:
 
 ```rust
 tx.schema().drop_if_exists("drafts").await?;
 tx.schema().rename("articles", "posts").await?;
 ```
 
-On a connection, each change commits as it runs. On SQLite, a change runs in one transaction, so a change that fails leaves the tables as they were. In a transaction, the changes commit or roll back with it on PostgreSQL and SQLite. MySQL and MariaDB commit every DDL statement as it runs, as the [migrations guide](migrations.md#writing-migrations) explains.
+In a migration's transaction, PostgreSQL and SQLite roll back every change if the migration fails. MySQL and MariaDB commit each statement as it runs, as the [migrations guide](migrations.md#writing-migrations) explains. You can also call `schema()` on a connection, where each change commits as it runs.
 
 <a name="tables"></a>
 ## Tables
@@ -82,12 +80,12 @@ tx.schema()
     .await?;
 ```
 
-A name such as `"analytics.events"` creates the table in another PostgreSQL schema, MySQL or MariaDB database, or attached SQLite database.
+A name such as `"analytics.events"` creates the table in another PostgreSQL schema, or another MySQL or MariaDB database.
 
 <a name="changing-tables"></a>
 ### Changing tables
 
-`alter` takes the same closure. New columns are added, and the closure's other methods change or drop what the table already has:
+`alter` takes the same closure. It adds the new columns, and the closure's other methods change or drop what the table already has:
 
 ```rust
 tx.schema()
@@ -99,7 +97,7 @@ tx.schema()
     .await?;
 ```
 
-SQLite can't change some things in place. For those, Laravel Omega rebuilds the table, as [How SQLite changes tables](#how-sqlite-changes-tables) explains.
+SQLite can't make some changes in place. For those, Laravel Omega rebuilds the table for you, as [How SQLite changes tables](#how-sqlite-changes-tables) explains.
 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
@@ -110,7 +108,7 @@ tx.schema().drop("articles").await?;
 tx.schema().drop_if_exists("drafts").await?;
 ```
 
-`drop` fails when the table doesn't exist. `drop_if_exists` doesn't. A renamed table keeps the names of its indexes and foreign keys. On PostgreSQL, its primary key takes the new table's name, `{table}_pkey`, so `drop_primary` still finds it.
+`drop` fails when the table doesn't exist, and `drop_if_exists` doesn't. A renamed table keeps the names of its indexes and foreign keys.
 
 <a name="table-options"></a>
 ### Table options
@@ -125,7 +123,7 @@ These blueprint methods apply to `create`:
 | `table.collation("utf8mb4_unicode_ci")` | Sets the MySQL and MariaDB default collation |
 | `table.comment("Blog posts")` | Adds a comment on PostgreSQL, MySQL, and MariaDB. It works in `alter` too |
 
-The other databases ignore the options that are only for MySQL and MariaDB. `alter` fails if you set `temporary`, `engine`, `charset`, or `collation`.
+Other databases ignore the options that are only for MySQL and MariaDB.
 
 <a name="columns"></a>
 ## Columns
@@ -133,7 +131,7 @@ The other databases ignore the options that are only for MySQL and MariaDB. `alt
 <a name="column-types"></a>
 ### Column types
 
-Each column type is a blueprint method that takes the column's name:
+Each column type is a blueprint method that takes the column's name. Here's the full list:
 
 | Method | Column |
 | --- | --- |
@@ -201,7 +199,7 @@ table.after("password", |table| {
 });
 ```
 
-A modifier that doesn't apply to the column's type, such as `.unsigned()` on a string, fails when the change runs. The error names the modifier and the column.
+If a modifier doesn't fit the column's type, such as `.unsigned()` on a string, the change fails with an error that names the modifier and the column.
 
 <a name="defaults"></a>
 ### Defaults
@@ -223,9 +221,7 @@ tx.schema()
     .await?;
 ```
 
-An expression is SQL that Laravel Omega doesn't translate, so write one that each of your databases runs. For example, PostgreSQL has `json_array()` only from version 16.
-
-DDL can't take parameters, so Laravel Omega escapes each value for the database it writes for. Text that contains NUL fails. On MariaDB, text with a backslash also fails in checks, generated columns, and the defaults of text and JSON columns. MariaDB stores these as expressions, and it reads a backslash in an expression by the session's SQL mode. MySQL accepts only expression defaults on text, binary, and JSON columns, so Laravel Omega wraps those literals in parentheses there.
+Laravel Omega escapes values for each database. An expression is SQL that it copies as written, so write one that each of your databases runs.
 
 <a name="generated-columns"></a>
 ### Generated columns
@@ -245,7 +241,7 @@ tx.schema()
     .await?;
 ```
 
-`stored_as` computes the value when a row is written and stores it. `virtual_as` computes it when the column is read. PostgreSQL added virtual generated columns in version 18, and earlier versions reject them.
+`stored_as` computes the value when a row is written and stores it. `virtual_as` computes it each time the column is read. On PostgreSQL, `virtual_as` needs version 18 or later.
 
 <a name="changing-columns"></a>
 ### Changing columns
@@ -260,7 +256,7 @@ tx.schema()
     .await?;
 ```
 
-The new definition replaces the old one whole, so list every modifier the column keeps. A column that was `nullable` and isn't marked `nullable` again becomes `not null`, and a default or comment that the new definition doesn't repeat is dropped. Its indexes and its primary key stay.
+The new definition replaces the old one, so list every modifier the column should keep. If a `nullable` column isn't marked `nullable` again, it becomes `not null`. The column keeps its indexes.
 
 When the type changes on PostgreSQL, `.using` converts the existing values:
 
@@ -280,7 +276,7 @@ tx.schema()
     .await?;
 ```
 
-`drop_column` takes one name or a list. Dropping a column drops the indexes on it too, except that MySQL and MariaDB take the column out of an index on several columns and keep the index. `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` drop the columns their counterparts add.
+`drop_column` takes one name or a list, and drops the indexes on those columns too. `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` drop the columns their counterparts add.
 
 <a name="indexes"></a>
 ## Indexes
@@ -318,15 +314,15 @@ Laravel Omega names an index `{table}_{columns}_{kind}`, such as `users_email_un
 table.unique(["team_id", "email"]).name("users_team_email_unique");
 ```
 
-`.algorithm(..)` sets an index's method, such as `gin` for a PostgreSQL `jsonb` or array column, or `hash` on MySQL and MariaDB. It applies to `index`, and SQLite ignores it:
+`.algorithm(..)` picks the kind of index, such as `gin` for a PostgreSQL `jsonb` or array column:
 
 ```rust
 table.index("attributes").algorithm("gin");
 ```
 
-On PostgreSQL, a full-text index indexes the same expression that `db::search` compiles to, with the `english` configuration. Set another with `.language("simple")`, and pass the same one to the search's `language`, so searches use the index.
+A full-text index on PostgreSQL uses the `english` text search configuration. To use another, set it with `.language("simple")` and pass the same one to the search's `language`, so searches use the index.
 
-Building an index locks the table against writes until it finishes. On PostgreSQL, `.online()` builds it `concurrently`, so writes continue. PostgreSQL can't do this in a transaction, so run the change in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.online()`:
+Building an index blocks writes to the table until it finishes, which can take a while on a big table. On PostgreSQL, `.online()` builds it `concurrently`, so writes continue. PostgreSQL can't do this inside a transaction, so make the change in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.online()`:
 
 ```rust
 db.schema()
@@ -339,7 +335,9 @@ db.schema()
 <a name="changing-large-tables"></a>
 ### Changing large tables
 
-On MySQL and MariaDB, `.instant()` adds or changes a column by changing only the table's metadata, without copying its rows. `drop_column(..)` takes both too. `.lock(..)` sets how much a column, index, or foreign key change may lock: `Lock::None` lets reads and writes continue, `Lock::Shared` lets reads continue, and `Lock::Exclusive` blocks both. When the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both:
+On MySQL and MariaDB, changing a big table can copy every row and block writes while it does. Two options help.
+
+`.instant()` adds, changes, or drops a column by updating only the table's metadata. `.lock(..)` limits what a column, index, or foreign key change may block: `Lock::None` keeps reads and writes going, `Lock::Shared` keeps reads going, and `Lock::Exclusive` blocks both. If the database can't make the change that way, the statement fails rather than copying or locking the table. Other databases ignore both options:
 
 ```rust
 use laravel::db::schema::Lock;
@@ -394,9 +392,9 @@ These methods choose what happens when the referenced row is deleted or its key 
 | `restrict_on_delete()`, `restrict_on_update()` | Refuses the change |
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
-| `on_delete(action)`, `on_update(action)` | Takes a `ReferentialAction`, including `SetDefault`, which sets the key to its default. MySQL's InnoDB rejects `SetDefault` |
+| `on_delete(action)`, `on_update(action)` | Takes any `ReferentialAction`, including `SetDefault` |
 
-On PostgreSQL and SQLite, a foreign key can check its references when the transaction commits instead, so the transaction can insert rows in any order. `.initially_deferred()` always waits for the commit. `.deferrable()` checks each statement unless the transaction defers it, as [`without_foreign_key_constraints`](#turning-foreign-key-checks-off) does on PostgreSQL. MySQL and MariaDB ignore both:
+On PostgreSQL and SQLite, a foreign key can wait until the transaction commits to check its references, so the transaction can insert rows in any order. `.initially_deferred()` always waits. `.deferrable()` waits only when the transaction asks it to, as [`without_foreign_key_constraints`](#turning-foreign-key-checks-off) does. MySQL and MariaDB ignore both:
 
 ```rust
 table.foreign_id("manager_id").references("employees").initially_deferred();
@@ -414,7 +412,7 @@ table.drop_foreign(["user_id"]);
 <a name="turning-foreign-key-checks-off"></a>
 ### Turning foreign key checks off
 
-To truncate or seed tables in any order, run the work in `without_foreign_key_constraints` on a connection's schema. The work runs in a transaction on one connection with foreign key checks off, and queries on that connection join the transaction. The checks come back on when the transaction ends, even when the work fails:
+When you truncate or seed tables, foreign keys can force an awkward order. `without_foreign_key_constraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails:
 
 ```rust
 db.schema()
@@ -427,11 +425,11 @@ db.schema()
 
 The databases differ in what they allow:
 
-- SQLite checks every reference before the transaction commits, so the work must leave no row that references a missing row.
-- MySQL and MariaDB check nothing until the checks come back on, and they don't check the rows the work changed.
-- PostgreSQL can't turn checks off. It defers foreign keys created `deferrable` to the commit, and checks others on each statement. `truncate` on PostgreSQL removes the rows that reference the table itself.
+- SQLite checks every reference before the transaction commits, so the work must leave every reference valid.
+- MySQL and MariaDB don't check the rows the work changed.
+- PostgreSQL can't turn checks off. It waits until the commit to check [deferrable](#foreign-keys) foreign keys, and checks the others on each statement.
 
-Inside a transaction, the checks can't change, so `without_foreign_key_constraints` fails there.
+Call it outside a transaction. Inside one, it fails.
 
 <a name="check-constraints"></a>
 ## Check constraints
@@ -450,12 +448,12 @@ tx.schema()
     .await?;
 ```
 
-Values in the condition become literals, as in [defaults](#defaults). Drop a check with `table.drop_check("products_price_check")`.
+Drop a check with `table.drop_check("products_price_check")`.
 
 <a name="vector-columns"></a>
 ## Vector columns
 
-A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) queries. It runs on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later. MySQL and SQLite fail.
+A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) search. Vector columns work on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later.
 
 ```rust
 tx.schema().ensure_vector_extension().await?;
@@ -468,12 +466,12 @@ tx.schema()
     .await?;
 ```
 
-`ensure_vector_extension` creates pgvector on PostgreSQL if it's missing, and fails on other databases. `.index()` on a vector column adds a cosine-distance index, which `vector_index` adds too. PostgreSQL builds an HNSW index. MariaDB indexes only a `not null` vector column, and only one vector column per table.
+`ensure_vector_extension` installs pgvector on PostgreSQL if it's missing. `.index()` on a vector column adds a cosine-distance index, as `vector_index` does. MariaDB can index only one vector column per table, and only a `not null` one.
 
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
 
-These methods read what a database has:
+Sometimes a migration or a command needs to know what's already there. These methods read the database's current schema:
 
 ```rust
 let db = laravel::db::default_connection()?;
@@ -506,31 +504,25 @@ for column in db.schema().columns("users").await? {
 | `foreign_keys(table)` | The table's `ForeignKey`s, with each one's columns, the table and columns they reference, and their `ReferentialAction`s. SQLite doesn't report their names |
 | `types()` | The `UserType`s of the PostgreSQL search path, such as enums and domains. Other databases have none, so it fails there |
 
-Types and defaults are SQL, as the database reports them, so they differ between databases.
+Types and defaults come back as each database reports them, so they differ between databases.
 
 <a name="how-sqlite-changes-tables"></a>
 ## How SQLite changes tables
 
-SQLite can rename columns in place, and add columns whose default is a value. It drops a column in place after Laravel Omega drops the indexes on it. SQLite needs a new table for these changes:
+You don't need to think about this section to use SQLite. It explains what happens behind the scenes.
 
-- Changing a column.
-- Adding a primary key, foreign key, or check, or dropping one.
-- Adding a column with an expression default, `use_current`, or `stored_as`. SQLite adds these columns in place only to an empty table, so Laravel Omega always rebuilds the table, and the change works the same with or without rows.
+SQLite can add, rename, and drop most columns in place. For other changes, such as changing a column or adding a foreign key, it needs a new table. Laravel Omega follows SQLite's own procedure in one transaction:
 
-Laravel Omega follows SQLite's procedure in the change's transaction:
-
-1. It reads the table's definition from `sqlite_master` and applies the blueprint's changes to it.
-2. It creates the new table under a temporary name and copies the rows into it. An `autoincrement` key keeps counting from the old table's last key, so the keys of deleted rows aren't used again.
+1. It reads the table's definition and applies your changes to it.
+2. It creates the new table under a temporary name and copies the rows into it. An `autoincrement` key keeps counting where it left off.
 3. It drops the old table, renames the new one, and recreates the indexes and triggers. Views that select from the table keep working.
 
-SQLx turns on SQLite's foreign key enforcement by default. Dropping the old table deletes its rows, which would run the `on delete` actions of rows in other tables that reference it. SQLite ignores the enforcement setting inside a transaction, so Laravel Omega turns enforcement off before the change's transaction begins and back on after it ends. Before the transaction commits, it runs `pragma foreign_key_check`, so a change that leaves a row referencing a missing row fails and rolls back. Migrations that take a transaction work the same way.
-
-A change inside a transaction you opened can't turn enforcement off. There, a rebuild fails while rows in other tables reference the table, and the error names the referencing table. Make such a change outside the transaction.
+Foreign key checks are off while the table is rebuilt, so rows in other tables that reference it stay put. Before the transaction commits, Laravel Omega checks every reference, so a change that breaks one rolls back. SQLite can't turn the checks off inside a transaction you opened yourself. There, a rebuild of a table that other rows reference fails, and the error names the referencing table.
 
 <a name="seeing-the-sql"></a>
 ## Seeing the SQL
 
-`to_sql` returns the statements a change runs, without running them:
+To see exactly what a change will do, `to_sql` returns its statements without running them:
 
 ```rust
 let statements = db.schema()
@@ -541,4 +533,4 @@ let statements = db.schema()
     .to_sql()?;
 ```
 
-On SQLite, a change that rebuilds the table, renames an index, or drops a column has no SQL until it runs, because it reads the table's definition from the database. `to_sql` fails for those.
+On SQLite, `to_sql` fails for changes that rebuild a table, rename an index, or drop a column, because those read the table's definition when they run.

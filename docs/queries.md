@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The query builder writes SQL for you. You describe a query in Rust, and Laravel Omega compiles it for the connection's driver, binds every value as a parameter, and runs it through the same connections, read and write routing, and transactions as [raw queries](database.md#raw-queries). One query runs on PostgreSQL, MySQL, MariaDB, and SQLite.
+The query builder lets you write database queries in Rust and get typed rows back. You describe what you want, and Laravel Omega writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read and write routing, and transactions as [raw queries](database.md#raw-queries).
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it:
 
@@ -52,7 +52,7 @@ let users: Vec<User> = db::table("users")
     .await?;
 ```
 
-A query is an ordinary value. It owns its values, so you can store it, return it from a function, clone it, and send it to another task. Nothing reaches the database until you await a method such as `get`, `count`, or `update`. Running a query borrows it, so one query can count rows and then fetch them:
+A query is an ordinary Rust value. You can store it, return it from a function, clone it, and send it to another task. Nothing reaches the database until you await a method such as `get`, `count`, or `update`. Running a query only borrows it, so one query can count rows and then fetch them:
 
 ```rust
 let paid = db::table("orders").filter(col("status").eq("paid"));
@@ -82,8 +82,17 @@ let orders: Vec<Order> = paid.order_by("id").limit(20).get().await?;
 
 ```rust
 let user: Option<User> = db::table("users").find(42).await?;
-let email: Option<String> = db::table("users").filter(col("name").eq("Taylor")).value("email").await?;
-let titles: Vec<String> = db::table("posts").filter(col("featured").eq(true)).pluck("title").await?;
+
+let email: Option<String> = db::table("users")
+    .filter(col("name").eq("Taylor"))
+    .value("email")
+    .await?;
+
+let titles: Vec<String> = db::table("posts")
+    .filter(col("featured").eq(true))
+    .pluck("title")
+    .await?;
+
 let ids: Vec<i64> = db::table("users").select(["id"]).get().await?;
 ```
 
@@ -93,23 +102,20 @@ Give the row type with a type annotation, as above, or a turbofish, such as `fir
 let user: User = db::table("users").find(id).await?.or_abort(404)?;
 ```
 
-When the query's `select` returns the column, `pluck` and `value` keep that select, so they can read an alias it defines:
-
-```rust
-let loud: Vec<String> = db::table("posts").select([db::raw!("upper(title)").alias("loud")]).pluck("loud").await?;
-```
-
-A tuple of values maps a row by position, one column per element. Collect pairs into a map to key one column by another:
+A tuple maps a row by position, one column per element. Collect pairs into a map to key one column by another:
 
 ```rust
 use std::collections::HashMap;
 
-let titles: HashMap<String, String> = db::table("roles").select(["name", "title"]).get::<(String, String)>().await?.into_iter().collect();
+let titles: HashMap<String, String> = db::table("roles")
+    .select(["name", "title"])
+    .get::<(String, String)>()
+    .await?
+    .into_iter()
+    .collect();
 ```
 
-A column of [your own type](database.md#mapping-rows-to-structs) works in `pluck`, `value`, and `FromRow` structs once it implements `db::Decode`.
-
-For rows whose columns you only know at run time, `into_query()` returns the compiled [`AnyQuery`](database.md#driver-neutral-connections), whose `select` returns `AnyRow`s.
+Your [own column types](database.md#mapping-rows-to-structs) work in `pluck`, `value`, and `FromRow` structs once they implement `db::Decode`. For rows whose columns you only know at run time, `into_query()` returns the compiled [`AnyQuery`](database.md#driver-neutral-connections), whose `select` returns `AnyRow`s.
 
 <a name="aggregates"></a>
 ### Aggregates
@@ -124,18 +130,21 @@ let highest: Option<i64> = db::table("users").max("votes").await?;
 let revenue: Option<Decimal> = db::table("orders").filter(col("status").eq("paid")).sum("total").await?;
 ```
 
-To count different values, select `col("user_id").count_distinct()`, which writes `count(distinct "user_id")`. As an expression, it also works in `having` and as a subquery's value:
+`avg` decodes into `f64` on every driver. A `sum` of integers decodes into `i64` or `Decimal`, and a sum of decimals into `Decimal`. When a query has `distinct`, groups, unions, or a limit, the aggregate works over the rows the query returns.
+
+To count distinct values, select `col("user_id").count_distinct()`. It's an expression, so it also works in `having`:
 
 ```rust
-let buyers: Option<i64> = db::table("orders").select([col("user_id").count_distinct().alias("buyers")]).value("buyers").await?;
+let buyers: Option<i64> = db::table("orders")
+    .select([col("user_id").count_distinct().alias("buyers")])
+    .value("buyers")
+    .await?;
 ```
-
-`avg` averages as a float on every driver, so it decodes into `f64`. Each driver returns the other aggregates as its own numeric type. A `sum` of integers decodes into `i64` or `Decimal` on every driver, and a decimal with a fraction fails to decode into `i64` instead of rounding. For an exact average of decimals, select `db::raw!("avg(price)")` and decode it on each driver. When a query has `distinct`, groups, unions, a limit, or an offset, the aggregate counts or sums the rows that the query returns.
 
 <a name="chunking-and-streaming"></a>
 ### Chunking and streaming
 
-To work through many rows without loading them all, use `chunk_by_id`. It returns a stream of pages of `size` rows, ordered by an integer column. Each page starts after the last key of the previous one, so pages stay correct when the loop body updates or deletes rows:
+When you need to work through thousands of rows, you don't want them all in memory at once. `chunk_by_id` returns a stream of pages of `size` rows, ordered by an integer key. Each page starts after the last key of the previous one, so the loop can safely update or delete the rows it reads:
 
 ```rust
 use laravel::db::{self, col, values};
@@ -149,9 +158,9 @@ while let Some(users) = pages.try_next().await? {
 }
 ```
 
-The stream fetches each page when the loop asks for it, so the loop body can borrow and change local variables. The query must select the key column. For descending keys, pass `col("id").desc()` instead of `"id"`.
+The stream fetches each page when the loop asks for it, so the loop body can borrow and change local variables. The query must select the key column. To walk the keys from highest to lowest, pass `col("id").desc()` instead of `"id"`.
 
-`lazy_by_id` takes the same arguments and streams one row at a time, still fetching a page per query:
+`lazy_by_id` takes the same arguments and hands you one row at a time, while still fetching a page per query:
 
 ```rust
 let mut newest_first = db::table("users").lazy_by_id::<User>(500, col("id").desc());
@@ -160,7 +169,7 @@ while let Some(user) = newest_first.try_next().await? {
 }
 ```
 
-The key must be an integer column. `chunk(size)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the loop body doesn't change which rows match.
+`chunk(size)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the loop doesn't change which rows match.
 
 `cursor` streams the rows of one query and holds its connection until the stream ends:
 
@@ -193,7 +202,7 @@ let totals = db::table("orders")
     .group_by(["user_id"]);
 ```
 
-Laravel Omega quotes every table and column name and escapes the quote characters inside it. A name can't run as SQL. A misspelled name fails when the database runs the query.
+Laravel Omega quotes every table and column name, so a name can never run as SQL. A misspelled name fails when the database runs the query.
 
 > [!WARNING]
 > Quoting stops SQL injection, but a column name from a request can still read data it shouldn't. Ordering by `password`, for example, reveals the order of everyone's password hashes. Check request input against a list of allowed columns before you use it as a name.
@@ -232,7 +241,7 @@ let manager_id: Option<i64> = None;
 db::table("employees").filter(col("manager_id").eq(manager_id)); // where "manager_id" is null
 ```
 
-`like` matches a pattern. PostgreSQL compares the column as text with `ilike`, so the match ignores case. MySQL and SQLite use `like`, which ignores case with MySQL's default collations and for ASCII letters on SQLite.
+`like` matches a pattern, ignoring case with each database's default settings. On PostgreSQL, it compiles to `ilike`.
 
 <a name="combining-conditions"></a>
 ### Combining conditions
@@ -255,7 +264,7 @@ The right side of `&` and `|` can also be a boolean column or raw SQL:
 db::table("posts").filter(col("votes").ge(50) & col("featured") | db::raw!("pinned_until > current_timestamp"));
 ```
 
-Each `filter` call adds a condition that must also hold. An `or` inside one call never changes how another call groups, so a filter added later, such as one from a shared helper, always applies.
+Each `filter` call adds a condition that must also hold. An `or` inside one call never leaks into another, so a filter that a shared helper adds later always applies.
 
 A condition is a value, so you can name it, pass it to a function, and build it in a loop. `db::any` and `db::all` combine a list of conditions:
 
@@ -280,7 +289,7 @@ let search = db::any([
 
 `db::any` skips the `None` items, so a search with only a name matches on the name. When every item is `None`, `db::any` matches no rows and `db::all` matches every row.
 
-For a search form where an empty form should show every row, collect the conditions first, and filter only when there are some:
+On a search form, you usually want an empty form to show everything. Collect the conditions first, and filter only when there are some:
 
 ```rust
 let terms: Vec<Condition> = [
@@ -317,7 +326,7 @@ db::table("users").filter(!col("email_verified_at").is_null());
 
 ```rust
 db::table("users").filter(col("votes").between(1, 100));
-db::table("patients").filter(col("weight").between(col("minimum_allowed_weight"), col("maximum_allowed_weight")));
+db::table("patients").filter(col("weight").between(col("min_weight"), col("max_weight")));
 ```
 
 <a name="subqueries-and-exists"></a>
@@ -368,7 +377,7 @@ db::table("users").filter(col("options->languages[0]").eq("en"));
 db::table("users").filter(col("options->notifications->mentions").eq(true));
 ```
 
-Text values compare with the value as text. Numbers and booleans compare as JSON on PostgreSQL, so `col("options->count").gt(5)` works on every driver. On SQLite, a JSON number never equals a text value, so `col("options->size").eq("3")` doesn't match `{"size": 3}`. Bind the type the document holds. JSON keys can contain only letters, digits, `_`, and `-`. A query with any other key fails when it runs.
+Compare with the type the document holds: a number for a JSON number, and a string for a JSON string. On SQLite, `col("options->size").eq("3")` doesn't match `{"size": 3}`. Keys in a path can contain letters, digits, `_`, and `-`.
 
 Two methods check JSON values beyond equality. Negate each one with `!`:
 
@@ -386,9 +395,9 @@ db::table("users").filter(!col("options->theme").json_has_key());
 db::table("users").filter(col("options->languages").json_length().gt(1));
 ```
 
-`json_contains` takes a string, a number, a boolean, an array, or a `serde_json::Value`. The column can also be a whole JSON document, without a path: `col("roles").json_contains("admin")`. `json_has_key` needs a path, and a query without one fails when it runs. Where the path is missing or the column is NULL, `json_contains` doesn't match, so its negation does.
+`json_contains` takes a string, a number, a boolean, an array, or a `serde_json::Value`. It also works on a whole JSON column, without a path: `col("roles").json_contains("admin")`.
 
-A selected JSON path returns text on PostgreSQL and MySQL, and the JSON value's own type on SQLite. A text value selects into a `String` on every driver. A number or boolean selects as text on PostgreSQL and MySQL, but as a number on SQLite, so compare it in a condition instead of selecting it.
+A selected JSON path decodes into a `String` on every driver when it holds text. Numbers and booleans come back as text on some drivers and as numbers on others, so compare them in a condition rather than selecting them.
 
 <a name="dates"></a>
 ### Dates
@@ -427,7 +436,7 @@ A query with a method for the other driver fails when it runs. MySQL ignores `la
 
 Each database needs a full-text index on exactly the searched columns, with the same language on PostgreSQL. Create it with [`table.full_text`](schema.md#creating-indexes), such as `table.full_text(["title", "body"])` for `db::search(["title", "body"], ..)`. Without the index, PostgreSQL still runs the search but reads every row, and MySQL fails with error 1191.
 
-The drivers match words differently. PostgreSQL stems words, so "running" finds "run". MySQL doesn't stem, so search for `run*` with `boolean()` to match word beginnings. MySQL's full-text index also doesn't see rows that aren't committed yet, so a test that inserts rows inside a rolled-back transaction finds nothing. Seed those rows outside the test's transaction.
+The drivers match words differently. PostgreSQL stems words, so "running" finds "run". MySQL doesn't stem, so search for `run*` with `boolean()` to match word beginnings. MySQL also can't search rows that aren't committed yet, so a test that inserts rows inside its own transaction finds nothing there. Seed those rows outside the test's transaction, such as in a migration.
 
 > [!WARNING]
 > MySQL's `boolean()` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode on MySQL, or `websearch()` on PostgreSQL, which accepts any input.
@@ -449,17 +458,21 @@ let articles = db::table("articles")
     .order_by(search);
 ```
 
-MySQL can return matches in relevance order without an `order_by`, but another clause can change that order. `order_by(search)` makes the order the same on every driver.
+Always order by the search when relevance matters. MySQL sometimes returns matches in relevance order without one, but other clauses can change that.
 
 <a name="vector-similarity"></a>
 ### Vector similarity
 
-Vector methods compare embeddings, such as the ones an AI model returns for a piece of text. They run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later. On MySQL and SQLite, a query with a vector fails before it runs. Pass embeddings as `&[f32]`.
+Vector search finds rows by meaning rather than by matching words. You store an embedding for each row, such as the one an AI model returns for a piece of text, and then look for the rows closest to another embedding. Vector queries run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later. Pass embeddings as `&[f32]`.
 
 `similar_to(column, embedding, min_similarity)` keeps the rows whose cosine similarity to the embedding is at least `min_similarity`, and orders the most similar first. Similarity runs from 0 to 1, where 1 means the same direction:
 
 ```rust
-let documents = db::table("documents").similar_to("embedding", &embedding, 0.4).limit(10).get::<Document>().await?;
+let documents: Vec<Document> = db::table("documents")
+    .similar_to("embedding", &embedding, 0.4)
+    .limit(10)
+    .get()
+    .await?;
 ```
 
 For more control, `cosine_distance` is an expression you can select, filter, and order by. The distance is 1 minus the similarity:
@@ -473,17 +486,22 @@ let documents = db::table("documents")
     .limit(10);
 ```
 
-A row whose vector column is NULL has no distance. `similar_to` and filters on the distance leave it out, and `order_by` puts it after every other row in both directions.
+Rows without an embedding have no distance. `similar_to` leaves them out, and `order_by` puts them last.
 
-PostgreSQL fails when the embedding has a different number of dimensions than the column, or contains NaN or infinity. MariaDB returns no rows instead, so check the embedding's length before you search. A vector of all zeros has no direction, so its distance to anything is NaN and it matches no rows.
+The embedding you search with must have as many dimensions as the column. PostgreSQL fails when it doesn't, but MariaDB returns no rows, so check the length before you search.
 
 To store an embedding, wrap it in `db::vector`. An `Option` of one writes NULL for `None`:
 
 ```rust
-db::table("documents").insert(values! { title: "Napa Valley wineries", embedding: db::vector(&embedding) }).await?;
+db::table("documents")
+    .insert(values! { title: "Napa Valley wineries", embedding: db::vector(&embedding) })
+    .await?;
 
 let embedding: Option<Vec<f32>> = None;
-db::table("documents").filter(col("id").eq(id)).update(values! { embedding: embedding.as_deref().map(db::vector) }).await?;
+db::table("documents")
+    .filter(col("id").eq(id))
+    .update(values! { embedding: embedding.as_deref().map(db::vector) })
+    .await?;
 ```
 
 To read a vector back, decode it into `db::Vector`, or `Option<db::Vector>` for a nullable column. A `Vector` derefs to `[f32]`, so it works as a search embedding, and it writes as a value without `db::vector`:
@@ -493,7 +511,11 @@ use laravel::db::Vector;
 
 let embedding: Option<Vector> = db::table("documents").filter(col("id").eq(id)).value("embedding").await?;
 if let Some(embedding) = embedding {
-    let related: Vec<Document> = db::table("documents").similar_to("embedding", &embedding, 0.8).limit(5).get().await?;
+    let related: Vec<Document> = db::table("documents")
+        .similar_to("embedding", &embedding, 0.8)
+        .limit(5)
+        .get()
+        .await?;
     db::table("archive").insert(values! { document_id: id, embedding: embedding }).await?;
 }
 ```
@@ -501,7 +523,7 @@ if let Some(embedding) = embedding {
 <a name="raw-expressions"></a>
 ## Raw expressions
 
-`db::raw!` writes SQL that the builder doesn't model. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. The builder numbers placeholders for the connection's driver. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
+Sometimes you need SQL the builder doesn't model, such as a window function. `db::raw!` drops it in. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
 
 ```rust
 let (multiplier, minimum) = (1.5, 1000);
@@ -517,9 +539,9 @@ let ranked = db::table("players")
 
 A raw ordering sorts ascending. Call `desc()` on it to sort descending, and leave the direction out of the SQL.
 
-The template rules match `db::query!`. Captures sit outside SQL quotes and comments, `{{` and `}}` are literal braces, and an empty `{...list}` makes the query fail when it runs. When the builder combines a fragment with other conditions or arithmetic, it wraps the fragment in parentheses, so `col("total") * db::raw!("1 - {rate}")` multiplies by the whole fragment.
+The template rules match `db::query!`, and `{{` and `}}` write literal braces. The builder wraps each fragment in parentheses when it combines it with other SQL, so `col("total") * db::raw!("1 - {rate}")` multiplies by the whole fragment.
 
-For SQL that you build at run time, pass it wrapped in `AssertSqlSafe`, after you have checked that no input becomes part of it. The builder copies that SQL as written, without bindings, so it can use PostgreSQL's `?` JSON operators:
+For SQL that you build at run time, wrap it in `AssertSqlSafe` once you've checked that no user input ends up in it. The builder copies that SQL as written, without bindings, so it can use PostgreSQL's `?` JSON operators:
 
 ```rust
 use laravel::db::sqlx::AssertSqlSafe;
@@ -664,9 +686,7 @@ let inactive = db::table("users").select(["id", "email"]).filter(col("active").e
 db::table("archived_users").insert_using(["user_id", "email"], inactive).await?;
 ```
 
-With an empty column list, such as `Vec::<&str>::new()`, the selected columns fill the table's columns in order.
-
-Each value is one bound parameter. PostgreSQL and MySQL allow 65,535 parameters in a statement, and SQLite allows 32,766, so split a large insert into several calls.
+Each value is one bound parameter, and databases limit how many a statement can have: 65,535 on PostgreSQL and MySQL, and 32,766 on SQLite. Split a large insert into several calls.
 
 <a name="upserts"></a>
 ### Upserts
@@ -686,7 +706,9 @@ db::table("flights")
     .await?;
 ```
 
-PostgreSQL and SQLite need a unique index on exactly the identifying columns. MySQL and MariaDB update a row that conflicts on any unique index, and count each updated row as two affected rows. Without a unique index, they insert every row and update nothing. On MySQL, the upsert names the incoming row with a row alias, which needs MySQL 8.0.19 or later. To compute the update, pass `values!` as the third argument, with `db::excluded(column)` for the incoming value. Name the existing row's column with its table, because PostgreSQL can't tell a bare `views` from the incoming one:
+The identifying columns need a unique index. PostgreSQL and SQLite need one on exactly those columns, while MySQL and MariaDB update a row that conflicts on any unique index. MySQL needs version 8.0.19 or later.
+
+To compute the update from the existing row, pass `values!` as the third argument, and use `db::excluded(column)` for the incoming value. Prefix the existing row's columns with the table name, so PostgreSQL can tell them apart from the incoming ones:
 
 ```rust
 db::table("page_views")
@@ -723,9 +745,9 @@ A JSON path key sets one key of a JSON column and leaves the rest:
 db::table("users").filter(col("id").eq(1)).update(values! { "options->theme": "dark" }).await?;
 ```
 
-The path's parent must exist. On PostgreSQL and MySQL, setting `options->notifications->email` when `options` has no `notifications` key leaves the document unchanged, but the update still counts the row as changed.
+The path's parent key must already exist. Setting `options->notifications->email` when there's no `notifications` key leaves the document unchanged.
 
-`update_or_insert(attributes, values)` updates the rows that match `attributes`, or inserts a row with both when none match. It checks, then writes, so two concurrent calls can both insert. Use `upsert` when the write must be atomic.
+`update_or_insert(attributes, values)` updates the rows that match `attributes`, or inserts a row with both when none match. It checks first and writes second, so two requests at the same moment can both insert. Use `upsert` when that matters.
 
 An update or delete can't have joins, an ordering, a limit, or an offset. Filter with a subquery instead, such as `col("id").is_in(db::table(..))`.
 
@@ -744,7 +766,7 @@ On PostgreSQL, `truncate` also empties tables with foreign keys to this one.
 <a name="pessimistic-locking"></a>
 ## Pessimistic locking
 
-Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them. A locking query reads from the writer, so it locks the current rows rather than a replica's copy. SQLite has no row locks and leaves the clause out. It allows one writer at a time, so a concurrent transaction fails with a busy error when it writes. Use `db::transaction_with_attempts` to retry those transactions:
+When two requests read and then change the same row, such as an account balance, one can overwrite the other. Locking prevents that. Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them. Locking queries always read from the writer. SQLite has no row locks, but it allows only one writer at a time, so retry its transactions with `db::transaction_with_attempts`:
 
 ```rust
 db::transaction(async |_| {
@@ -760,7 +782,7 @@ db::transaction(async |_| {
 .await?;
 ```
 
-A lock waits for rows that another transaction has locked. `skip_locked()` leaves those rows out instead, so several workers can each claim different rows from one table. `no_wait()` fails the query at once. Both apply to the query's lock, and lock for update when the query has none. MySQL needs 8.0 or later for both. MariaDB needs 10.6 or later for `skip_locked` and 10.3 or later for `no_wait`:
+Normally a query waits for rows that another transaction has locked. `skip_locked()` leaves those rows out instead, which lets several workers each claim different rows from one table, as a job queue does. `no_wait()` fails the query right away. Both lock for update when the query has no lock of its own. They need MySQL 8.0, or MariaDB 10.6 for `skip_locked`:
 
 ```rust
 db::transaction(async |_| {
@@ -779,15 +801,19 @@ db::transaction(async |_| {
 <a name="connections-and-transactions"></a>
 ## Connections and transactions
 
-`db::table` runs on the default connection, resolved when the query runs, so [scoped defaults](database.md#scoped-default-connections) apply. To use another connection, name it. The name resolves when the query runs, and a name the application doesn't define fails the query:
+`db::table` runs on the default connection, and [scoped defaults](database.md#scoped-default-connections) apply. To use another connection, name it:
 
 ```rust
-let signups = db::table("events").connection("reporting").filter(col("kind").eq("signup")).count().await?;
+let signups = db::table("events")
+    .connection("reporting")
+    .filter(col("kind").eq("signup"))
+    .count()
+    .await?;
 ```
 
 A connection you already hold, such as one from `db::connection("reporting")?`, starts queries with `table` too.
 
-Inside `db::transaction`, every query on the transaction's connection joins the transaction. Write `db::table` as usual, and its queries commit or roll back with the transaction:
+Inside `db::transaction`, every query on that connection joins the transaction. Write `db::table` as usual, and the queries commit or roll back together:
 
 ```rust
 db::transaction(async |_| {
@@ -814,4 +840,4 @@ assert_eq!(sql.text(), r#"select * from "users" where "votes" > $1"#); // On Pos
 println!("{:?}", sql.bindings());
 ```
 
-Every query also reaches [query listeners](database.md#query-diagnostics). A query that fails to compile, such as an insert whose rows have different columns, returns its error when it runs, with the line of your code that ran it.
+Every query also reaches [query listeners](database.md#query-diagnostics). When a query can't compile, such as an insert whose rows have different columns, its error names the line of your code that ran it.
