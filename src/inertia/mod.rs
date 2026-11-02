@@ -121,6 +121,7 @@ pub trait Middleware: Send + Sync + 'static {
     ///
     /// When a prop fails to resolve and [`error_page`](Self::error_page) is
     /// set, this method runs again, so the error page has the shared props too.
+    /// A shared prop that fails on the error page is left out of it.
     ///
     /// ```
     /// use laravel::http::Request;
@@ -164,7 +165,9 @@ pub trait Middleware: Send + Sync + 'static {
     }
 
     /// The page component that renders errors, such as `Error`, with
-    /// `status` and `message` props and the shared props. `None`, the
+    /// `status` and `message` props and the shared props. A shared prop that
+    /// fails to resolve is left out of the error page, so read shared props
+    /// there as optional. `None`, the
     /// default, renders errors as they render outside Inertia, with the
     /// application's error views or the built-in page. Requests that expect
     /// JSON still get JSON, and server errors in debug mode still get the
@@ -369,8 +372,9 @@ async fn render_prop_failure<M: Middleware>(
     {
         match middleware.share(&request).await {
             Ok(shared) => {
+                // A shared prop that failed once can fail again, and the error page must still render...
                 for (key, prop) in shared {
-                    inertia.share(key, prop);
+                    inertia.share(key, prop.rescue());
                 }
             }
             Err(share_error) => crate::report(share_error),

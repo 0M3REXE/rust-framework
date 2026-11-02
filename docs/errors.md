@@ -303,7 +303,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-The component receives the error's `status` and `message` as props, along with your shared props. The application skeleton includes an `Error` page that you can customize.
+The component receives the error's `status` and `message` as props, along with your shared props. A shared prop that fails to resolve is left out of the error page, so read shared props as optional there. The application skeleton includes an `Error` page that you can customize.
 
 <a name="panics"></a>
 ### Panics

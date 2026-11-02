@@ -293,7 +293,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page. To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(async || laravel::abort(404))`.
+The `Error` component receives `status` and `message` props, along with your shared props. A shared prop that fails to resolve is left out of the error page, so read shared props as optional there. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page. To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(async || laravel::abort(404))`.
 
 <a name="rendering-an-error-as-a-page"></a>
 ### Rendering an error as a page
