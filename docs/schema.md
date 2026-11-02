@@ -153,13 +153,35 @@ Each column type is a blueprint method that takes the column's name. Here's the 
 | `binary` | Binary data. With `.length(n)`, MySQL and MariaDB store `varbinary(n)`. Add `.fixed()` for `binary(n)` |
 | `uuid`, `ulid` | A UUID or ULID |
 | `foreign_id`, `foreign_uuid`, `foreign_ulid` | A key of another table, ready for [a foreign key](#foreign-keys) |
-| `ip_address`, `mac_address` | A network address. PostgreSQL uses `inet` and `macaddr` |
+| `ip_address`, `mac_address` | A network address, stored as text |
 | `geometry`, `geography` | A spatial value. PostgreSQL needs the PostGIS extension |
 | `vector(name, dimensions)` | An embedding. See [Vector columns](#vector-columns) |
 | `morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id` columns with an index on both |
 | `remember_token()` | A nullable `remember_token` of 100 characters |
 
 PostgreSQL and SQLite have no unsigned integers, so `id()` and `foreign_id` are signed there.
+
+Each column reads into the same Rust type on every database, in a [`FromRow`](database.md#mapping-rows-to-structs) field or with `value` and `pluck`:
+
+| Columns | Rust type |
+| --- | --- |
+| `id`, `foreign_id`, and the integers | `i64`, or a smaller integer such as `i32` |
+| `float`, `double` | `f64` |
+| `decimal` | `laravel::numeric::Decimal` |
+| `boolean` | `bool` |
+| `char`, `string`, the text types, `enumeration`, `set`, and `mac_address` | `String` |
+| `json`, `jsonb` | `serde_json::Value`, or your own type in `db::Json<T>` |
+| `date` | `laravel::time::civil::Date` |
+| `time`, `time_tz` | `laravel::time::civil::Time` |
+| `timestamps()`, `soft_deletes()`, and the other date and time types | `laravel::time::Timestamp`, or `civil::DateTime` for a wall-clock time |
+| `year` | `i32` |
+| `binary` | `Vec<u8>` |
+| `uuid`, `foreign_uuid` | `laravel::str::Uuid` |
+| `ulid`, `foreign_ulid` | `laravel::str::Ulid` |
+| `ip_address` | `std::net::IpAddr` |
+| `vector` | `laravel::db::Vector` |
+
+A nullable column reads into an `Option` of its type.
 
 <a name="column-modifiers"></a>
 ### Column modifiers

@@ -377,7 +377,24 @@ macro_rules! native {
     )+ };
 }
 
-native!(bool, f32, String, Vec<u8>);
+native!(bool, f32, Vec<u8>);
+
+/// A PostgreSQL `uuid` reads as text too, as MySQL and SQLite store it.
+impl Decode for String {
+    fn decode(row: &AnyRow, index: usize) -> Result<Self> {
+        match row {
+            #[cfg(feature = "database-postgres")]
+            AnyRow::Postgres(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
+                "UUID" => Ok(Uuid::decode(row, index)?.to_string()),
+                _ => native_row.try_get(index).map_err(native),
+            },
+            #[cfg(feature = "database-mysql")]
+            AnyRow::MySql(row) => row.try_get(index).map_err(native),
+            #[cfg(feature = "database-sqlite")]
+            AnyRow::Sqlite(row) => row.try_get(index).map_err(native),
+        }
+    }
+}
 
 macro_rules! address {
     ($($type:ty),+) => { $(
@@ -474,13 +491,23 @@ macro_rules! temporal {
         );
     };
     ($type:ty, $native:ty, $convert:ident, $mysql:expr, $sqlite:expr) => {
+        temporal!(
+            $type,
+            $native,
+            $convert,
+            |row: &sqlx::postgres::PgRow, index| row.try_get::<$native, _>(index),
+            $mysql,
+            $sqlite
+        );
+    };
+    ($type:ty, $native:ty, $convert:ident, $postgres:expr, $mysql:expr, $sqlite:expr) => {
         impl Decode for $type {
             fn decode(row: &AnyRow, index: usize) -> Result<Self> {
                 let value = match row {
                     #[cfg(feature = "database-postgres")]
                     AnyRow::Postgres(row) => {
                         temporal::guard_postgres(row, index).map_err(native)?;
-                        row.try_get::<$native, _>(index)
+                        ($postgres)(row, index)
                     }
                     #[cfg(feature = "database-mysql")]
                     AnyRow::MySql(row) => ($mysql)(row, index),
@@ -503,17 +530,36 @@ temporal!(
     temporal::mysql_time,
     |row: &sqlx::sqlite::SqliteRow, index| row.try_get::<chrono::NaiveTime, _>(index)
 );
+// A date and time column with a time zone and one without both decode into `DateTime` and
+// `Timestamp`. SQLx runs every connection in UTC, so a value without a time zone is a UTC time.
 temporal!(
     DateTime,
     chrono::NaiveDateTime,
     from_datetime,
-    |row: &sqlx::mysql::MySqlRow, index| row.try_get::<chrono::NaiveDateTime, _>(index),
+    |row: &sqlx::postgres::PgRow, index| match row.try_get_raw(index)?.type_info().name() {
+        "TIMESTAMPTZ" => row
+            .try_get::<chrono::DateTime<chrono::Utc>, _>(index)
+            .map(|value| value.naive_utc()),
+        _ => row.try_get::<chrono::NaiveDateTime, _>(index),
+    },
+    |row: &sqlx::mysql::MySqlRow, index| match row.try_get_raw(index)?.type_info().name() {
+        "TIMESTAMP" => row
+            .try_get::<chrono::DateTime<chrono::Utc>, _>(index)
+            .map(|value| value.naive_utc()),
+        _ => row.try_get::<chrono::NaiveDateTime, _>(index),
+    },
     temporal::sqlite_datetime
 );
 temporal!(
     Timestamp,
     chrono::DateTime<chrono::Utc>,
     from_timestamp,
+    |row: &sqlx::postgres::PgRow, index| match row.try_get_raw(index)?.type_info().name() {
+        "TIMESTAMP" => row
+            .try_get::<chrono::NaiveDateTime, _>(index)
+            .map(|value| value.and_utc()),
+        _ => row.try_get::<chrono::DateTime<chrono::Utc>, _>(index),
+    },
     |row: &sqlx::mysql::MySqlRow, index| row.try_get::<chrono::DateTime<chrono::Utc>, _>(index),
     temporal::sqlite_timestamp
 );
@@ -540,8 +586,11 @@ impl Decode for Decimal {
                 }
             }
             #[cfg(feature = "database-sqlite")]
+            // A `decimal` column has numeric affinity, so SQLite stores a fraction as a float. Its
+            // shortest representation gives back the written decimal up to 15 significant digits.
             AnyRow::Sqlite(native_row) => match native_row.try_get_raw(index)?.type_info().name() {
                 "INTEGER" => Ok(i64::decode(row, index)?.into()),
+                "REAL" => Ok(f64::decode(row, index)?.to_string().parse()?),
                 _ => Ok(native_row.try_get::<String, _>(index).map_err(native)?.parse()?),
             },
         }

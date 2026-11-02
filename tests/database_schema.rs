@@ -171,7 +171,7 @@ fn column_types_compile_for_postgres() {
     assert_eq!(
         sql(&postgres().schema().create("types", types)),
         [
-            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(0) with time zone not null, "q" time(0) without time zone not null, "r" time(0) with time zone not null, "s" timestamp(0) with time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" inet not null, "z" macaddr not null, "aa" uuid not null, "ab" bytea not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
+            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(0) with time zone not null, "q" time(0) without time zone not null, "r" time(0) with time zone not null, "s" timestamp(0) with time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" varchar(45) not null, "z" varchar(17) not null, "aa" uuid not null, "ab" bytea not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
             r#"create index "types_taggable_type_taggable_id_index" on "types" ("taggable_type", "taggable_id")"#,
         ]
     );
@@ -1289,4 +1289,79 @@ async fn vector_columns_run_on_postgres_with_pgvector() -> laravel::Result<()> {
     db.schema().drop("sb_documents").await?;
 
     Ok(())
+}
+
+/// Each column type reads back as its Rust type on every database. Timestamps read as both
+/// `Timestamp` and `DateTime`, whether or not the column stores a time zone.
+async fn column_values_round_trip(db: AnyConnection) -> laravel::Result<()> {
+    use laravel::numeric::Decimal;
+    use laravel::time::Timestamp;
+    use laravel::time::civil::DateTime;
+    use std::net::IpAddr;
+
+    db.schema().drop_if_exists("sb_values").await?;
+    db.schema()
+        .create("sb_values", |table| {
+            table.decimal("price", 8, 2);
+            table.date_time("starts_at");
+            table.timestamp_tz("ends_at");
+            table.timestamps();
+            table.uuid("token");
+            table.ip_address("ip");
+            table.mac_address("mac");
+        })
+        .await?;
+    let at: Timestamp = "2026-11-02T13:45:10Z".parse()?;
+    db.table("sb_values")
+        .insert(values! {
+            price: "19.99".parse::<Decimal>()?,
+            starts_at: at,
+            ends_at: at,
+            created_at: at,
+            updated_at: at,
+            token: "67e55044-10b1-426f-9247-bb680e5fe0c8".parse::<uuid::Uuid>()?,
+            ip: "192.168.1.1".parse::<IpAddr>()?,
+            mac: "00:1b:44:11:3a:b7",
+        })
+        .await?;
+    let row = || db.table("sb_values");
+    let civil: DateTime = "2026-11-02T13:45:10".parse()?;
+
+    assert_eq!(row().value::<Decimal>("price").await?, Some("19.99".parse()?));
+    for column in ["starts_at", "ends_at", "created_at", "updated_at"] {
+        assert_eq!(row().value::<Timestamp>(column).await?, Some(at), "{column}");
+        assert_eq!(row().value::<DateTime>(column).await?, Some(civil), "{column}");
+    }
+    assert_eq!(
+        row().value::<String>("token").await?.as_deref(),
+        Some("67e55044-10b1-426f-9247-bb680e5fe0c8")
+    );
+    assert_eq!(row().value::<IpAddr>("ip").await?, Some("192.168.1.1".parse()?));
+    assert_eq!(row().value::<String>("ip").await?.as_deref(), Some("192.168.1.1"));
+    assert_eq!(
+        row().value::<String>("mac").await?.as_deref(),
+        Some("00:1b:44:11:3a:b7")
+    );
+    db.schema().drop("sb_values").await
+}
+
+#[tokio::test]
+async fn column_values_round_trip_on_sqlite() -> laravel::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let url = format!("sqlite://{}?mode=rwc", directory.path().join("values.sqlite").display());
+    column_values_round_trip(connect(&url)).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn column_values_round_trip_on_postgres() -> laravel::Result<()> {
+    column_values_round_trip(connect(&std::env::var("OMEGA_TEST_POSTGRES_URL")?)).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn column_values_round_trip_on_mysql() -> laravel::Result<()> {
+    column_values_round_trip(connect(&crate::support::mysql_or_mariadb_url().await?)).await
 }

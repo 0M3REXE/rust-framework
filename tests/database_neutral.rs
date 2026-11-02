@@ -1550,7 +1550,10 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
                 .await
                 .is_err()
         );
-        assert!(connection.query("SELECT 0.1").scalar::<Decimal>().await.is_err());
+        assert_eq!(
+            connection.query("SELECT 0.1").scalar::<Decimal>().await?,
+            Some("0.1".parse::<Decimal>()?)
+        );
         assert!(
             connection
                 .query("SELECT 'not a decimal'")

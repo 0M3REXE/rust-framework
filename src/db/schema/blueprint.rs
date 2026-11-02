@@ -386,12 +386,13 @@ impl Blueprint {
         self.ulid(name)
     }
 
-    /// An IPv4 or IPv6 address: `inet` on PostgreSQL, and `varchar(45)` elsewhere.
+    /// An IPv4 or IPv6 address, as `varchar(45)` text, which [`IpAddr`](std::net::IpAddr) reads and
+    /// writes on every database.
     pub fn ip_address(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.column(name, Type::IpAddress)
     }
 
-    /// A MAC address: `macaddr` on PostgreSQL, and `varchar(17)` elsewhere.
+    /// A MAC address, as `varchar(17)` text.
     pub fn mac_address(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.column(name, Type::MacAddress)
     }

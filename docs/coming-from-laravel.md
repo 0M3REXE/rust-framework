@@ -671,6 +671,7 @@ The [schema guide](schema.md) explains the schema builder. These differ:
 | --- | --- |
 | The `Schema` facade uses the default connection, and `Schema::connection` picks another | `schema()` is a method on a connection or a migration's transaction, so a migration's changes join its transaction |
 | `Schema::table` changes a table | It's `alter`, because `table` already starts a query |
+| `ipAddress` and `macAddress` are `inet` and `macaddr` on PostgreSQL | They're `varchar(45)` and `varchar(17)` on every database, because queries bind typed values, and PostgreSQL rejects text in an `inet` column |
 | Check constraints need raw SQL | `check` and `drop_check` add and drop them. A check takes a query builder condition, and its values become literals |
 | `default` takes a string, number, boolean, or `Expression` | `default` takes any query builder expression. Values become literals, and other expressions become expression defaults |
 | `storedAs` and `virtualAs` take raw SQL | `stored_as` and `virtual_as` take a query builder expression |

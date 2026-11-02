@@ -535,7 +535,7 @@ let ip: std::net::IpAddr = row.try_get("ip")?;
 
 This stores `enabled`, not the JSON string `"enabled"`. Serde's renames and aliases apply in both directions, and unknown strings fail to decode. The derive rejects variants with data at compile time. For structured enum representations, use `db::Json` instead.
 
-`IpAddr`, `Ipv4Addr`, and `Ipv6Addr` bind and decode as text, so store them in `TEXT` or `VARCHAR` columns. There are no native PostgreSQL `inet` and `cidr` codecs, but you can write `CAST({ip} AS inet)` and select `ip::text`. Enums and IP addresses also work in validated request structs, `Option<T>` values, and `{...values}` expansions.
+`IpAddr`, `Ipv4Addr`, and `Ipv6Addr` bind and decode as text, so store them in `TEXT` or `VARCHAR` columns, as the schema builder's `ip_address` column does. On PostgreSQL, you can still write `CAST({ip} AS inet)` and select `ip::text`. Enums and IP addresses also work in validated request structs, `Option<T>` values, and `{...values}` expansions.
 
 <a name="dates-timestamps-and-decimals"></a>
 ### Dates, timestamps, and decimals
@@ -563,19 +563,20 @@ let balance: Decimal = user.try_get("balance")?;
 | --- | --- | --- | --- | --- |
 | `time::civil::Date` | Calendar date | `DATE` | `DATE` | Date text |
 | `time::civil::Time` | Time of day, not a duration | `TIME` | `TIME`, within the time-of-day range | Time text |
-| `time::civil::DateTime` | Local date-time, no timezone | `TIMESTAMP` | `DATETIME` | Date-time text |
-| `time::Timestamp` | An instant, normalized to UTC | `TIMESTAMPTZ` | `TIMESTAMP`, or UTC-valued `DATETIME` | RFC 3339 text |
-| `numeric::Decimal` | Arbitrary-precision decimal, a `BigDecimal` | `NUMERIC` or `DECIMAL` | `DECIMAL` | TEXT-affinity column |
+| `time::civil::DateTime` | Local date-time, no timezone | `TIMESTAMP` or `TIMESTAMPTZ` | `DATETIME` or `TIMESTAMP` | Date-time text |
+| `time::Timestamp` | An instant, normalized to UTC | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | RFC 3339 text |
+| `numeric::Decimal` | Arbitrary-precision decimal, a `BigDecimal` | `NUMERIC` or `DECIMAL` | `DECIMAL` | `NUMERIC`, `DECIMAL`, or text |
 
 Invalid or out-of-range values return errors rather than wrapping. Also note:
 
 - Timestamps preserve the instant, not the timezone it was displayed in.
+- Both `Timestamp` and `DateTime` decode from any date-time column. A value stored without a time zone is a UTC time, because SQLx runs connections in UTC. So `created_at: Timestamp` reads the schema builder's `timestamps()` on every database.
 - On MySQL, timestamps need a UTC session. SQLx sets `time_zone = '+00:00'` by default, so don't override it when using `Timestamp`.
 - PostgreSQL and MySQL truncate below microseconds, so choose fractional column precision explicitly, such as `DATETIME(6)`. SQLite's text format keeps nanoseconds.
 - Decimals never pass through a float. Parse them from strings. The database still rounds them to a column's declared scale.
 
 > [!WARNING]
-> SQLite has no exact decimal type. Store decimals in a `TEXT` column, because `NUMERIC` and `DECIMAL` columns can convert them to a lossy `REAL` without warning. Decimal decoding rejects `REAL` and `INTEGER` values. Text sorts lexically, so do arithmetic in Rust or use a database with native decimals. Native SQLx access on SQLite uses `sqlx::types::Text<Decimal>`.
+> SQLite has no exact decimal type. A `decimal` column stores a fraction as a floating-point `REAL`, which keeps about 15 significant digits. `Decimal` decodes it back exactly within that limit, so `decimal(8, 2)` prices round-trip. For more digits on SQLite, store the decimal in a `TEXT` column, which keeps every digit but sorts as text. Native SQLx access on SQLite uses `sqlx::types::Text<Decimal>`.
 
 `Decimal` works without database features, so validated request structs can use it directly. `Valid<T>` accepts form strings and JSON numbers or strings without rounding through `f64`, and you can bind a field such as `{input.amount}` directly. Decimals serialize to JSON as strings. See [Decimal places and multiples](validation.md#decimal-places-and-multiples) for the `decimal` rule and the cases where quoted decimal strings are required.
 
