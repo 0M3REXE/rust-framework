@@ -257,6 +257,39 @@ async fn create_returns_the_stored_row_with_its_key_timestamps_and_defaults() ->
 }
 
 #[tokio::test]
+async fn writes_set_timestamps_to_whole_seconds() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:33.954Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut user = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        assert_eq!(user.created_at, at("2026-11-03T09:00:33Z"));
+        assert_eq!(user.updated_at, at("2026-11-03T09:00:33Z"));
+
+        app.travel_to(at("2026-11-03T10:00:12.5Z"));
+        update!(user { name: "Taylor Otwell" }).await?;
+        assert_eq!(user.updated_at, at("2026-11-03T10:00:12Z"));
+        assert_eq!(user.fresh().await?, Some(user.clone()));
+
+        app.travel_to(at("2026-11-03T11:00:07.25Z"));
+        user.increment(User::votes, 1).await?;
+        assert_eq!(user.updated_at, at("2026-11-03T11:00:07Z"));
+        assert_eq!(user.fresh().await?, Some(user.clone()));
+
+        User::upsert([register("Jess", "jess@laravel.com")], [User::email], (User::name,)).await?;
+        let jess = User::first_where(User::email.eq("jess@laravel.com")).await?.unwrap();
+        assert_eq!(jess.created_at, at("2026-11-03T11:00:07Z"));
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn find_uses_the_key_and_find_or_fail_is_a_404() -> laravel::Result<()> {
     let app = app();
 

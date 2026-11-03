@@ -408,7 +408,7 @@ pub fn __upsert<M: Model, V: IntoCreate<M>>(
     }
 
     async move {
-        let now = crate::now().timestamp();
+        let now = super::now();
         let key = M::META.key.name();
         let mut values = Vec::with_capacity(rows.len());
         for row in rows {

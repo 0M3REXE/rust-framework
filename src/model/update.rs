@@ -233,7 +233,7 @@ async fn save<M: Model>(
         .updated_at
         .filter(|stamp| !changes.changed_by(model, stamp.name))
         .map(|stamp| {
-            let now = crate::now().timestamp();
+            let now = super::now();
             (stamp.set)(model, now);
             (stamp.name, now)
         });

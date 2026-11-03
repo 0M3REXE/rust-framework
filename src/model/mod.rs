@@ -43,7 +43,7 @@ use std::fmt;
 use std::hash::Hash;
 
 use crate::db::{Decode, FromRow, IntoExpr, Value};
-use crate::time::Timestamp;
+use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
 pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
@@ -299,6 +299,14 @@ pub struct Stamp<M> {
     pub name: &'static str,
     /// Set the model's field to a time.
     pub set: fn(&mut M, Timestamp),
+}
+
+/// The time that writes set timestamp columns to: now, truncated to whole seconds, the precision of
+/// the columns that `timestamps()` defines.
+pub(crate) fn now() -> Timestamp {
+    let now = crate::now().timestamp();
+    now.round(TimestampRound::new().smallest(Unit::Second).mode(RoundMode::Trunc))
+        .expect("truncating a timestamp to seconds stays in range")
 }
 
 impl<M: Model> fmt::Debug for Meta<M> {

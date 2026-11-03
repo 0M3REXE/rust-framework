@@ -393,7 +393,7 @@ impl<M: Model> Builder<M> {
 /// Insert the draft with the timestamps and a key. Read the row back from the writer, so the model
 /// holds the database's defaults, and dispatch `Created`.
 async fn insert<M: Model>(draft: Draft<M>, location: &'static Location<'static>) -> Result<M> {
-    let mut values = with_timestamps::<M>(draft.values(), crate::now().timestamp());
+    let mut values = with_timestamps::<M>(draft.values(), super::now());
     let key = M::META.key.name();
     let missing = missing_columns::<M>(&values);
     if !missing.is_empty() {
