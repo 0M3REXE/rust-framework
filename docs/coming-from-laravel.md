@@ -674,7 +674,6 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
 | `withCount` adds a `posts_count` attribute | `with_count` stores the count in the relationship field. It serializes as `posts_count` too |
 | A `select` without the foreign key returns empty relationships | A model query has no `select`, and always selects the model's columns. `add_select` adds values |
-| A `limit` inside `with` applies per parent since Laravel 11 | The same |
 | `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
 | `associate($user)`, `dissociate()` | `post.update(\|post\| post.user_id = user.id).await?` |

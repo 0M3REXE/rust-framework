@@ -62,7 +62,7 @@ impl Parse for Options {
 }
 
 /// The methods `#[model]` adds to the struct. A field can't share their names.
-const GENERATED: [&str; 19] = [
+const GENERATED: [&str; 24] = [
     "query",
     "all",
     "find",
@@ -82,6 +82,11 @@ const GENERATED: [&str; 19] = [
     "fresh",
     "refresh",
     "load",
+    "create_quietly",
+    "update_quietly",
+    "update_with_quietly",
+    "increment_quietly",
+    "delete_quietly",
 ];
 
 /// A field that's a column of the model's table.
@@ -628,6 +633,11 @@ mod tests {
             ("", "struct User(i64);", "requires a struct with named fields"),
             ("", "struct User<T> { id: T }", "without generic parameters"),
             ("", "struct User { name: String }", "a model needs a key"),
+            (
+                "",
+                "struct User { id: i64, delete_quietly: bool }",
+                "`delete_quietly` is the name of a method",
+            ),
             (
                 "",
                 "struct User { #[key] a: i64, #[key] b: i64 }",
