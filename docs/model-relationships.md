@@ -189,6 +189,8 @@ A `limit` or `offset` applies to each user's posts, so every user gets their own
 
 `with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's 3 posts.
 
+When `with` or `load` names one relationship more than once, one query loads it, with the nested relationships of every mention and the clauses of the last mention that has `query` clauses.
+
 <a name="counting-related-rows"></a>
 ### Counting related rows
 

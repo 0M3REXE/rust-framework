@@ -672,6 +672,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `$user->posts` lazy loads the posts on first read | There's no lazy loading. Reading a relationship that no query loaded panics with ``User::posts isn't loaded; add `.with(User::posts)` to the query``. `try_loaded()` returns `None` instead |
 | `preventLazyLoading()`, `automaticallyEagerLoadRelationships()` | Not needed, because a field read never runs a query |
 | `with('posts')`, `with('posts.comments')`, `with(['posts' => fn ($q) => ..])` | `with(User::posts)`, `with(User::posts.with(Post::comments))`, `with(User::posts.query(\|q\| ..))`. A relationship of another model fails to compile |
+| A later `with('posts')` replaces the constraint of an earlier `with(['posts' => fn ..])` | A later `with(User::posts)` keeps the clauses of an earlier `with(User::posts.query(..))`. Only later `query` clauses replace them |
 | `$users->load('posts')`, `$user->load('posts')` | `users.load(User::posts).await?`, `user.load(User::posts).await?` |
 | `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
 | `withCount` adds a `posts_count` attribute | `with_count` stores the count in the relationship field. It serializes as `posts_count` too |

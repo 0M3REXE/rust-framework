@@ -328,6 +328,61 @@ async fn each_level_of_a_nested_eager_load_runs_one_query() -> laravel::Result<(
 }
 
 #[tokio::test]
+async fn repeated_eager_loads_of_a_relation_load_it_once_with_every_nested_relation() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let (users, sql) = statements(async || {
+                User::query()
+                    .with(User::posts.with(Post::comments))
+                    .with(User::posts.with(Post::tags))
+                    .with(User::posts)
+                    .order_by(User::id)
+                    .get()
+                    .await
+            })
+            .await?;
+            assert_eq!(sql.len(), 4, "users, posts, comments, and tags: {sql:#?}");
+            let post = &users[0].posts[0];
+            assert_eq!((post.comments.len(), post.tags.len()), (3, 2));
+
+            let users = User::query()
+                .with(User::posts.query(|posts| posts.filter(Post::votes.gt(10))))
+                .with(User::posts.with(Post::comments))
+                .order_by(User::id)
+                .get()
+                .await?;
+            assert_eq!(
+                titles(&users[0].posts),
+                ["Two", "Three"],
+                "a load without clauses keeps them"
+            );
+            assert_eq!(users[0].posts[0].comments.len(), 1);
+
+            let users = User::query()
+                .with(User::posts.query(|posts| posts.filter(Post::votes.gt(10))))
+                .with(User::posts.query(|posts| posts.filter(Post::votes.le(10))))
+                .order_by(User::id)
+                .get()
+                .await?;
+            assert_eq!(titles(&users[0].posts), ["One"], "the later clauses apply");
+
+            let mut users = User::query().order_by(User::id).get().await?;
+            let ((), sql) = statements(async || {
+                users
+                    .load(User::posts.with(Post::tags).with(Post::tags.with(Tag::posts)))
+                    .await
+            })
+            .await?;
+            assert_eq!(sql.len(), 3, "posts, tags, and the tags' posts: {sql:#?}");
+            assert_eq!(titles(&users[0].posts[0].tags[0].posts), ["One"]);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn a_limit_in_a_constrained_eager_load_applies_to_each_parent() -> laravel::Result<()> {
     app()
         .scope(async || {
