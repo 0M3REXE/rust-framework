@@ -21,6 +21,8 @@ pub use self::files::Routing;
 pub(crate) use self::handler::HandlerId;
 pub use self::handler::{__debug, Handler, RouteHandler};
 pub(crate) use self::model::find as find_model;
+#[cfg(feature = "database")]
+pub(crate) use self::model::find_parent as find_parent_model;
 pub use self::model::{Bound, RouteModel};
 pub use self::params::Params;
 pub(crate) use self::params::parse as parse_params;

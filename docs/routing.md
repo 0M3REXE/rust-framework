@@ -263,6 +263,8 @@ let post: Post = request.model("draft").await?;
 
 A request finds each record once. `Bound`, `request.model`, and a form type's [`authorize`](validation.md#authorizing-the-request) share the record that the first of them finds, so [authorizing](authorization.md) a post and then handling it runs one query.
 
+A [model](models.md#route-model-binding) implements `RouteModel` for you, and a handler takes it as an argument without `Bound`: `pub async fn show(post: Post)`.
+
 <a name="resource-routes"></a>
 ## Resource routes
 

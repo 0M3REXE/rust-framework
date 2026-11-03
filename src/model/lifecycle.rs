@@ -1,0 +1,433 @@
+//! What runs around a model's writes: hooks and events.
+
+use std::any::Any;
+use std::fmt;
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use super::{Column, Model};
+use crate::Result;
+use crate::db::{Expr, IntoExpr, Value, Values};
+
+/// Code that runs before a model's writes.
+///
+/// Every method has a default that does nothing. `#[model]` implements the defaults unless the
+/// model is declared `#[model(hooks)]`, which says that you implement `Hooks` yourself:
+///
+/// ```no_run
+/// use laravel::model::{Changes, Draft, Hooks, model};
+/// use laravel::str::Str;
+///
+/// #[model(hooks)]
+/// #[derive(Clone)]
+/// pub struct Post {
+///     pub id: i64,
+///     pub title: String,
+///     pub slug: String,
+///     pub locked: bool,
+/// }
+///
+/// impl Hooks for Post {
+///     async fn creating(post: &mut Draft<Self>) -> laravel::Result<()> {
+///         if let Some(slug) = post.get(Post::title).map(|title| title.slug()) {
+///             post.set(Post::slug, slug);
+///         }
+///         Ok(())
+///     }
+///
+///     async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
+///         if changes.has(Post::title) {
+///             self.slug = self.title.slug();
+///         }
+///         Ok(())
+///     }
+///
+///     async fn deleting(&self) -> laravel::Result<()> {
+///         laravel::abort_if(self.locked, 409)
+///     }
+/// }
+/// ```
+///
+/// An `Err` from `creating`, `updating`, or `deleting` stops the write, and the caller gets the
+/// error. Hooks run for one model's writes: creates, updates, `delete`, and `destroy`. Query writes
+/// such as `User::query().filter(..).delete()`, `insert`, and `upsert` run no hooks.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is declared `#[model(hooks)]` but doesn't implement `Hooks`",
+    label = "expected `impl Hooks for {Self}`",
+    note = "implement `laravel::model::Hooks` for `{Self}`, or remove `hooks` from `#[model(..)]`"
+)]
+pub trait Hooks: Sized + Send + Sync + 'static {
+    /// Runs before a create inserts a row, with the columns about to be inserted. Change them
+    /// with [`Draft::set`].
+    ///
+    /// The key, when the database or Rust generates it, and the timestamps aren't in the draft.
+    ///
+    /// # Errors
+    /// An error stops the insert, and the caller gets it.
+    fn creating(_draft: &mut Draft<Self>) -> impl Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Runs before an update writes, with the model as changed and the columns that changed.
+    /// Changes the hook makes to `self` are written too. When the hook undoes every change,
+    /// nothing is written.
+    ///
+    /// # Errors
+    /// An error stops the write, and the caller gets it. The model keeps its changes.
+    fn updating(&mut self, _changes: &Changes<Self>) -> impl Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Runs before `delete` or `destroy` deletes the model's row.
+    ///
+    /// # Errors
+    /// An error stops the delete, and `delete` returns it.
+    fn deleting(&self) -> impl Future<Output = Result<()>> + Send {
+        async { Ok(()) }
+    }
+}
+
+/// The columns that a create is about to insert into a row of a model `M`, which
+/// [`Hooks::creating`] reads and changes.
+///
+/// It holds the columns that the create's setters and `fill` set, and the foreign key when the
+/// model is created through a relation, such as `user.posts().create()`.
+pub struct Draft<M>(Entries<M>);
+
+/// Values for columns, by name, such as the foreign key that `create` through a relation sets.
+pub(crate) struct Entries<M>(Vec<Entry<M>>);
+
+struct Entry<M> {
+    column: &'static str,
+    /// The Rust value, which `Draft::get` reads, or `()` when only the expression is known.
+    value: Arc<dyn Any + Send + Sync>,
+    expr: Expr,
+    model: PhantomData<fn() -> M>,
+}
+
+impl<M> Draft<M> {
+    /// The value the insert gives `column`, or `None` when it doesn't insert the column. A value
+    /// from a find-or-create's condition counts when a typed column compared it, as in
+    /// `User::email.eq(email)`, and not when `col(..)` or `db::raw!` did.
+    #[must_use]
+    pub fn get<T: 'static>(&self, column: Column<M, T>) -> Option<&T> {
+        self.0.find(column.name()).and_then(|entry| entry.value.downcast_ref())
+    }
+
+    /// Insert `value` into `column`, replacing a value the draft already has.
+    pub fn set<T>(&mut self, column: Column<M, T>, value: T)
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.0.put(column.name(), value);
+    }
+
+    pub(crate) fn values(&self) -> Values {
+        self.0.0.iter().fold(Values::new(), |values, entry| {
+            values.set(entry.column, entry.expr.clone())
+        })
+    }
+
+    /// Set each column of `entries`, replacing a column the draft already has.
+    pub(crate) fn merge(&mut self, entries: Entries<M>) {
+        self.0.extend(entries);
+    }
+}
+
+impl<M> Entries<M> {
+    pub(crate) fn put<T: IntoExpr + Clone + Send + Sync + 'static>(&mut self, column: &'static str, value: T) {
+        self.insert(Entry {
+            column,
+            expr: value.clone().into_expr(),
+            value: Arc::new(value),
+            model: PhantomData,
+        });
+    }
+
+    /// Set `column` to `expr`, with `value`, its Rust value, when it's known.
+    pub(crate) fn put_expr(&mut self, column: &'static str, expr: Expr, value: Option<Arc<dyn Any + Send + Sync>>) {
+        self.insert(Entry {
+            column,
+            value: value.unwrap_or_else(|| Arc::new(())),
+            expr,
+            model: PhantomData,
+        });
+    }
+
+    /// Set each column of `entries`, replacing a column these entries already have.
+    pub(crate) fn extend(&mut self, entries: Self) {
+        for entry in entries.0 {
+            self.insert(entry);
+        }
+    }
+
+    fn find(&self, column: &str) -> Option<&Entry<M>> {
+        self.0.iter().find(|entry| entry.column == column)
+    }
+
+    fn insert(&mut self, entry: Entry<M>) {
+        match self.0.iter_mut().find(|existing| existing.column == entry.column) {
+            Some(existing) => *existing = entry,
+            None => self.0.push(entry),
+        }
+    }
+}
+
+impl<M> Default for Draft<M> {
+    fn default() -> Self {
+        Self(Entries::default())
+    }
+}
+
+impl<M> Default for Entries<M> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<M> Clone for Entries<M> {
+    fn clone(&self) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|entry| Entry {
+                    column: entry.column,
+                    value: Arc::clone(&entry.value),
+                    expr: entry.expr.clone(),
+                    model: PhantomData,
+                })
+                .collect(),
+        )
+    }
+}
+
+impl<M> fmt::Debug for Draft<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl<M> fmt::Debug for Entries<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_list()
+            .entries(self.0.iter().map(|entry| entry.column))
+            .finish()
+    }
+}
+
+/// The columns that an update of a model `M` changes, with the model before and after.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
+/// use laravel::event::{Event, listener};
+/// use laravel::model::Updated;
+///
+/// #[listener]
+/// async fn reverify(event: Event<Updated<User>>) -> laravel::Result<()> {
+///     if event.changes.has(User::email) {
+///         let previous: &str = event.changes.old(User::email);
+///         // ...
+///     }
+///     Ok(())
+/// }
+/// ```
+pub struct Changes<M> {
+    before: M,
+    after: M,
+    changes: Vec<Change>,
+}
+
+/// One column of [`Changes`], with its values as the database stores them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// The column's name.
+    pub column: &'static str,
+    /// The value before the update.
+    pub old: Value<'static>,
+    /// The value the update writes.
+    pub new: Value<'static>,
+}
+
+impl<M: Model> Changes<M> {
+    /// The columns whose values in `after` differ from `before`.
+    pub(crate) fn between(before: M, after: M) -> Self {
+        let changes = M::META
+            .columns
+            .iter()
+            .filter_map(|field| {
+                let (old, new) = ((field.value)(&before), (field.value)(&after));
+                (old != new).then(|| Change {
+                    column: field.name,
+                    old: old.into_owned(),
+                    new: new.into_owned(),
+                })
+            })
+            .collect();
+
+        Self { before, after, changes }
+    }
+
+    /// The changes from the same model before to `after`.
+    pub(crate) fn to(self, after: M) -> Self {
+        Self::between(self.before, after)
+    }
+
+    /// Whether every column of `model` has its value from before.
+    pub(crate) fn undone_by(&self, model: &M) -> bool {
+        M::META.columns.iter().all(|field| !self.differs(field, model))
+    }
+
+    /// Whether `model`'s value of `column` differs from its value before.
+    pub(crate) fn changed_by(&self, model: &M, column: &str) -> bool {
+        M::META
+            .columns
+            .iter()
+            .find(|field| field.name == column)
+            .is_some_and(|field| self.differs(field, model))
+    }
+
+    fn differs(&self, field: &super::Field<M>, model: &M) -> bool {
+        (field.value)(&self.before) != (field.value)(model)
+    }
+}
+
+impl<M> Changes<M> {
+    /// Whether `column` changed.
+    #[must_use]
+    pub fn has<T>(&self, column: Column<M, T>) -> bool {
+        self.changes.iter().any(|change| change.column == column.name())
+    }
+
+    /// The value `column` had before the update.
+    #[must_use]
+    pub fn old<T>(&self, column: Column<M, T>) -> &T {
+        column.get(&self.before)
+    }
+
+    /// The value `column` has after the update.
+    #[must_use]
+    #[expect(
+        clippy::new_ret_no_self,
+        reason = "`new` reads the new value, as `old` reads the old one"
+    )]
+    pub fn new<T>(&self, column: Column<M, T>) -> &T {
+        column.get(&self.after)
+    }
+
+    /// Whether no column changed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    /// The changed columns, in field order, such as to record them in an audit log.
+    pub fn iter(&self) -> std::slice::Iter<'_, Change> {
+        self.changes.iter()
+    }
+
+    pub(crate) fn values(&self) -> Values {
+        self.changes.iter().fold(Values::new(), |values, change| {
+            values.set(change.column, change.new.clone())
+        })
+    }
+}
+
+impl<'a, M> IntoIterator for &'a Changes<M> {
+    type Item = &'a Change;
+    type IntoIter = std::slice::Iter<'a, Change>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<M: Clone> Clone for Changes<M> {
+    fn clone(&self) -> Self {
+        Self {
+            before: self.before.clone(),
+            after: self.after.clone(),
+            changes: self.changes.clone(),
+        }
+    }
+}
+
+impl<M> fmt::Debug for Changes<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(&self.changes).finish()
+    }
+}
+
+/// The event that a create dispatches after inserting a model.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
+/// use laravel::event::{Event, listener};
+/// use laravel::model::Created;
+///
+/// #[listener(after_commit)]
+/// async fn send_welcome(event: Event<Created<User>>) -> laravel::Result<()> {
+///     let address = &event.model.email;
+///     Ok(())
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct Created<M> {
+    /// The model, as the database stored it.
+    pub model: M,
+}
+
+/// The event that an update dispatches after writing changes. It dispatches none when nothing
+/// changed.
+#[derive(Clone, Debug)]
+pub struct Updated<M> {
+    /// The model with its changes.
+    pub model: M,
+    /// The columns whose values changed, including `updated_at` when the update moved it.
+    pub changes: Changes<M>,
+}
+
+/// The event that `delete` and `destroy` dispatch after deleting a model's row.
+#[derive(Clone, Debug)]
+pub struct Deleted<M> {
+    /// The model whose row was deleted.
+    pub model: M,
+}
+
+tokio::task_local! {
+    static MUTED: ();
+}
+
+/// Run `future` without dispatching model events, such as to seed rows without sending email.
+/// Hooks still run.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::model::{self, create};
+///
+/// model::without_events(async {
+///     create!(User { name: "Taylor" }).await?;
+///     create!(User { name: "Abigail" }).await?;
+///     Ok::<_, laravel::Error>(())
+/// })
+/// .await?;
+/// # Ok(()) }
+/// ```
+///
+/// Work that `future` spawns with `tokio::spawn` dispatches events as usual.
+pub fn without_events<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    MUTED.scope((), future)
+}
+
+/// Dispatch a model event, unless `without_events` muted them.
+pub(super) async fn fire<E: Send + Sync + 'static>(event: E) -> Result<()> {
+    if MUTED.try_with(|()| ()).is_ok() {
+        return Ok(());
+    }
+
+    crate::event::dispatch(event).await
+}

@@ -1,10 +1,10 @@
 //! Columns, values, and conditions as values that queries take.
 
+use std::any::Any;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use super::Builder;
-use super::Select;
+use super::{Builder, JoinKind, Select};
 use crate::db::Value;
 use crate::db::sqlx::{SqlSafeStr, SqlStr};
 use crate::db::template::TableName;
@@ -268,7 +268,7 @@ impl IntoCondition for Search {
 ///
 /// let has_orders = db::exists(db::table("orders").filter(col("orders.user_id").eq(col("users.id"))));
 /// ```
-pub fn exists(query: Builder) -> Condition {
+pub fn exists<M>(query: Builder<M>) -> Condition {
     Condition(ConditionKind::Exists(Arc::new(query.select)))
 }
 
@@ -400,6 +400,108 @@ impl ColumnRef {
     }
 }
 
+/// Rewrites column references qualified with a table to use an alias, as when a subquery reads
+/// the same table as its outer query under another name.
+pub(crate) struct Requalify<'a> {
+    pub(crate) table: &'a [String],
+    pub(crate) alias: &'a str,
+}
+
+impl Requalify<'_> {
+    pub(crate) fn select(&self, query: &mut Select) {
+        for selection in &mut query.columns {
+            self.expr(&mut selection.expr);
+        }
+        if let SourceKind::Subquery { query, .. } = &mut query.from.0 {
+            self.select(Arc::make_mut(query));
+        }
+        for join in &mut query.joins {
+            if let SourceKind::Subquery { query, .. } = &mut join.source.0 {
+                self.select(Arc::make_mut(query));
+            }
+            if let JoinKind::Inner(on) | JoinKind::Left(on) | JoinKind::Right(on) = &mut join.kind {
+                self.condition(on);
+            }
+        }
+        query.filter.iter_mut().for_each(|condition| self.condition(condition));
+        query.group_by.iter_mut().for_each(|expr| self.expr(expr));
+        query.having.iter_mut().for_each(|condition| self.condition(condition));
+        query.order_by.iter_mut().for_each(|order| self.expr(&mut order.expr));
+        for union in &mut query.unions {
+            self.select(Arc::make_mut(&mut union.query));
+        }
+    }
+
+    fn column(&self, column: &mut ColumnRef) {
+        if column.qualifiers == self.table {
+            column.qualifiers = vec![self.alias.to_owned()];
+        }
+    }
+
+    pub(crate) fn expr(&self, expr: &mut Expr) {
+        match &mut expr.0 {
+            ExprKind::Column(column) => self.column(column),
+            ExprKind::Json(path) => self.column(&mut path.column),
+            ExprKind::Binary(left, _, right) | ExprKind::CosineDistance(left, right) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            ExprKind::Function(_, expr) | ExprKind::Aggregate(_, expr) | ExprKind::JsonLength(expr) => self.expr(expr),
+            ExprKind::Subquery(query) => self.select(Arc::make_mut(query)),
+            ExprKind::Condition(condition) => self.condition(condition),
+            ExprKind::Relevance(search) => self.search(search),
+            ExprKind::RowNumber(partition, order) => {
+                partition.iter_mut().for_each(|expr| self.expr(expr));
+                order.iter_mut().for_each(|order| self.expr(&mut order.expr));
+            }
+            ExprKind::Value(_)
+            | ExprKind::Excluded(_)
+            | ExprKind::Null
+            | ExprKind::Vector(_)
+            | ExprKind::Random
+            | ExprKind::Raw(_) => {}
+        }
+    }
+
+    fn condition(&self, condition: &mut Condition) {
+        match &mut condition.0 {
+            ConditionKind::All(conditions) | ConditionKind::Any(conditions) => {
+                conditions.iter_mut().for_each(|condition| self.condition(condition));
+            }
+            ConditionKind::Not(condition) => self.condition(condition),
+            ConditionKind::Compare(left, _, right)
+            | ConditionKind::Distinct(left, right)
+            | ConditionKind::Like(left, right, _) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            ConditionKind::In(expr, list) => {
+                self.expr(expr);
+                match list {
+                    List::Items(items) => items.iter_mut().for_each(|item| self.expr(item)),
+                    List::Subquery(query) => self.select(Arc::make_mut(query)),
+                }
+            }
+            ConditionKind::Null(expr)
+            | ConditionKind::JsonContains(expr, _)
+            | ConditionKind::JsonHasKey(expr)
+            | ConditionKind::Expr(expr) => self.expr(expr),
+            ConditionKind::Between(expr, low, high) => {
+                self.expr(expr);
+                self.expr(low);
+                self.expr(high);
+            }
+            ConditionKind::Exists(query) => self.select(Arc::make_mut(query)),
+            ConditionKind::Search(search) => self.search(search),
+            ConditionKind::Typed(condition, _) => self.condition(condition),
+        }
+    }
+
+    fn search(&self, search: &mut Search) {
+        search.columns.iter_mut().for_each(|column| self.expr(column));
+    }
+}
+
 /// Split `languages[0][1]` into a key and its array indexes. Anything else stays one key, which the
 /// compiler rejects unless it's a plain key.
 fn parse_json_segment(segment: &str) -> Vec<JsonKey> {
@@ -445,6 +547,8 @@ pub(crate) enum ExprKind {
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
+    /// `row_number() over (partition by .. order by ..)`.
+    RowNumber(Vec<Expr>, Vec<Order>),
     Raw(Raw),
 }
 
@@ -588,7 +692,21 @@ impl Expr {
     /// text with `ilike`, so the match ignores case. MySQL and SQLite use `like`, which ignores
     /// case with MySQL's default collations and for ASCII letters on SQLite.
     pub fn like(self, pattern: impl IntoExpr) -> Condition {
-        Condition(ConditionKind::Like(self, pattern.into_expr()))
+        Condition(ConditionKind::Like(self, pattern.into_expr(), Escape::Driver))
+    }
+
+    /// A `like` match of `prefix`, `text`, and `suffix`, where `%` and `_` in `text` match only themselves.
+    pub(crate) fn like_text(self, prefix: &str, text: &str, suffix: &str) -> Condition {
+        let mut pattern = String::with_capacity(prefix.len() + text.len() + suffix.len());
+        pattern.push_str(prefix);
+        for character in text.chars() {
+            if matches!(character, '\\' | '%' | '_') {
+                pattern.push('\\');
+            }
+            pattern.push(character);
+        }
+        pattern.push_str(suffix);
+        Condition(ConditionKind::Like(self, pattern.into_expr(), Escape::Backslash))
     }
 
     /// True when the JSON value at this column's path contains `value`. A scalar matches an
@@ -812,12 +930,44 @@ pub(crate) enum ConditionKind {
     Null(Expr),
     Distinct(Expr, Expr),
     Between(Expr, Expr, Expr),
-    Like(Expr, Expr),
+    Like(Expr, Expr, Escape),
     Exists(Arc<Select>),
     JsonContains(Expr, Value<'static>),
     JsonHasKey(Expr),
     Search(Search),
     Expr(Expr),
+    /// A condition on a model's column, with the Rust value it compares the column with, which a
+    /// find-or-create's create reads.
+    Typed(Box<Condition>, Arc<dyn Any + Send + Sync>),
+}
+
+/// A `column = value` comparison of a condition, with the comparison's Rust value when a typed
+/// column built it.
+pub(crate) struct Equality<'a> {
+    pub(crate) qualifiers: &'a [String],
+    pub(crate) column: &'a str,
+    pub(crate) value: Expr,
+    pub(crate) typed: Option<Arc<dyn Any + Send + Sync>>,
+}
+
+impl<'a> Equality<'a> {
+    fn new(column: &'a ColumnRef, name: &'a str, value: Expr) -> Self {
+        Self {
+            qualifiers: &column.qualifiers,
+            column: name,
+            value,
+            typed: None,
+        }
+    }
+}
+
+/// What escapes `%` and `_` in a `like` pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Escape {
+    /// The driver's default: `\\` on MySQL and PostgreSQL, and nothing on SQLite.
+    Driver,
+    /// `\\` on every driver.
+    Backslash,
 }
 
 #[derive(Clone, Debug)]
@@ -827,9 +977,56 @@ pub(crate) enum List {
 }
 
 impl Condition {
+    /// The `column = value` comparisons that this condition ANDs together at its top level, as each
+    /// column's qualifiers and name with its value. `column is null` counts as `column = null`,
+    /// because `eq(None)` builds it.
+    pub(crate) fn equalities(&self) -> Vec<Equality<'_>> {
+        match &self.0 {
+            ConditionKind::All(conditions) => conditions.iter().flat_map(Self::equalities).collect(),
+            ConditionKind::Typed(condition, typed) => condition
+                .equalities()
+                .into_iter()
+                .map(|equality| Equality {
+                    typed: Some(Arc::clone(typed)),
+                    ..equality
+                })
+                .collect(),
+            ConditionKind::Compare(
+                Expr(ExprKind::Column(column)),
+                Comparison::Eq,
+                value @ Expr(ExprKind::Value(_)),
+            ) => column
+                .named()
+                .map(|name| Equality::new(column, name, value.clone()))
+                .into_iter()
+                .collect(),
+            ConditionKind::Null(Expr(ExprKind::Column(column))) => column
+                .named()
+                .map(|name| Equality::new(column, name, Expr(ExprKind::Null)))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// This condition, with `value`, the Rust value that it compares a model's column with.
+    pub(crate) fn typed(self, value: Arc<dyn Any + Send + Sync>) -> Self {
+        Self(ConditionKind::Typed(Box::new(self), value))
+    }
+
     const fn always() -> Self {
         Self(ConditionKind::All(Vec::new()))
     }
+
+    /// A condition that no row meets.
+    pub(crate) const fn never() -> Self {
+        Self(ConditionKind::Any(Vec::new()))
+    }
+}
+
+/// `row_number() over (partition by .. order by ..)`, which numbers each partition's rows from 1.
+pub(crate) const fn row_number(partition: Vec<Expr>, order: Vec<Order>) -> Expr {
+    Expr(ExprKind::RowNumber(partition, order))
 }
 
 impl<T: Into<Self>> std::ops::BitAnd<T> for Condition {
@@ -1056,7 +1253,7 @@ impl IntoExpr for Option<Expr> {
 }
 
 /// A query in a value position is a subquery that returns one value.
-impl IntoExpr for Builder {
+impl<M> IntoExpr for Builder<M> {
     fn into_expr(self) -> Expr {
         Expr(ExprKind::Subquery(Arc::new(self.select)))
     }
@@ -1121,7 +1318,7 @@ impl<I: IntoIterator<Item: IntoExpr>> IntoList for I {
     }
 }
 
-impl IntoList for Builder {
+impl<M> IntoList for Builder<M> {
     fn __in(self, expr: Expr) -> Condition {
         Condition(ConditionKind::In(expr, List::Subquery(Arc::new(self.select))))
     }
@@ -1365,6 +1562,15 @@ impl Values {
             Some((_, existing)) => *existing = value,
             None => self.0.push((column, value)),
         }
+    }
+
+    /// The value set for `column`, a plain column name.
+    pub(crate) fn get(&self, column: &str) -> Option<&Expr> {
+        let column = Target::parse(column);
+        self.0
+            .iter()
+            .find(|(existing, _)| *existing == column)
+            .map(|(_, value)| value)
     }
 
     pub(crate) fn conditions(&self) -> impl Iterator<Item = Condition> {

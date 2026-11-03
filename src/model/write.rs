@@ -1,0 +1,487 @@
+//! Writing models: the values that creates and updates set, `delete`, and the functions that find
+//! or create a row.
+
+use std::panic::Location;
+
+use super::create::{CreateBuilder, IntoCreate};
+use super::lifecycle::{Deleted, Draft, Entries, fire};
+use super::query::{__query, key_is, on};
+use super::update::UpdateBuilder;
+use super::{Column, KeySource, Model, ModelKey};
+use crate::Result;
+use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
+use crate::hash::PasswordHash;
+use crate::numeric::Decimal;
+use crate::time::{Timestamp, Zoned};
+use futures_util::future::BoxFuture;
+
+/// Column values for a model `M` from a struct's fields, which a create or an update's `fill` sets.
+/// Derive it with [`#[derive(Fill)]`](macro@super::Fill).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't fill a `{M}`",
+    label = "expected a struct that derives `Fill`",
+    note = "derive `Fill` with `#[fills({M})]`"
+)]
+pub trait Fill<M: Model>: Send {
+    /// Set each field's value on its column.
+    #[doc(hidden)]
+    fn __fill(self, values: &mut Assignments<M>);
+}
+
+/// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T`, a
+/// reference to one, a `T` for an `Option<T>` column, a `&str` for a `String` column, a `Zoned`,
+/// such as `laravel::now()`, for a `Timestamp` column, or a `String` or `&str` for a
+/// [`PasswordHash`] column, which stores its hash.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` can't fill a `{T}` column",
+    label = "expected a value of the column's type",
+    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`"
+)]
+pub trait FillValue<T>: Send {
+    /// The column's value.
+    ///
+    /// # Errors
+    /// Fails when the value can't be prepared, such as when a password can't be hashed.
+    fn fill(self) -> impl Future<Output = Result<T>> + Send + 'static;
+}
+
+impl<T: Send + 'static> FillValue<T> for T {
+    async fn fill(self) -> Result<T> {
+        Ok(self)
+    }
+}
+
+impl<T: Clone + Send + Sync + 'static> FillValue<T> for &T {
+    fn fill(self) -> impl Future<Output = Result<T>> + Send + 'static {
+        FillValue::<T>::fill(self.clone())
+    }
+}
+
+impl<T: Send + 'static> FillValue<Option<T>> for T {
+    async fn fill(self) -> Result<Option<T>> {
+        Ok(Some(self))
+    }
+}
+
+impl FillValue<String> for &str {
+    fn fill(self) -> impl Future<Output = Result<String>> + Send + 'static {
+        FillValue::<String>::fill(self.to_owned())
+    }
+}
+
+impl FillValue<Option<String>> for &str {
+    fn fill(self) -> impl Future<Output = Result<Option<String>>> + Send + 'static {
+        FillValue::<Option<String>>::fill(self.to_owned())
+    }
+}
+
+impl FillValue<PasswordHash> for String {
+    fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
+        crate::hash::make(self)
+    }
+}
+
+impl FillValue<PasswordHash> for &str {
+    fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
+        crate::hash::make(self.to_owned())
+    }
+}
+
+impl FillValue<Timestamp> for Zoned {
+    fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
+        FillValue::<Timestamp>::fill(self.timestamp())
+    }
+}
+
+impl FillValue<Option<Timestamp>> for Zoned {
+    fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
+        FillValue::<Option<Timestamp>>::fill(self.timestamp())
+    }
+}
+
+/// A value for a column of type `T`, which an update's setters take: anything [`FillValue`] takes.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` can't update a `{T}` column",
+    label = "expected a value of the column's type",
+    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`"
+)]
+pub trait UpdateValue<T>: Send {
+    #[doc(hidden)]
+    fn __update<M: Model>(self, column: Column<M, T>, update: UpdateBuilder<'_, M>) -> UpdateBuilder<'_, M>
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static;
+}
+
+impl<T, V: FillValue<T>> UpdateValue<T> for V {
+    fn __update<M: Model>(self, column: Column<M, T>, update: UpdateBuilder<'_, M>) -> UpdateBuilder<'_, M>
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+    {
+        update.set(column, self)
+    }
+}
+
+/// `+=` in `update!`: add the amount in the database.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Increment<T>(pub T);
+
+/// `-=` in `update!`: subtract the amount in the database.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Decrement<T>(pub T);
+
+macro_rules! arithmetic_values {
+    ($($column:ty),*) => { $(
+        impl UpdateValue<$column> for Increment<$column> {
+            fn __update<M: Model>(
+                self,
+                column: Column<M, $column>,
+                update: UpdateBuilder<'_, M>,
+            ) -> UpdateBuilder<'_, M> {
+                update.increment(column, self.0)
+            }
+        }
+
+        impl UpdateValue<$column> for Decrement<$column> {
+            fn __update<M: Model>(
+                self,
+                column: Column<M, $column>,
+                update: UpdateBuilder<'_, M>,
+            ) -> UpdateBuilder<'_, M> {
+                update.decrement(column, self.0)
+            }
+        }
+    )* };
+}
+
+arithmetic_values!(i16, i32, i64, u16, u32, u64, f32, f64, Decimal);
+
+/// The column values that a create or an update sets, in the order the code set them. A later
+/// value for a column replaces an earlier one.
+#[doc(hidden)]
+pub struct Assignments<M> {
+    pending: Vec<BoxFuture<'static, Result<Box<dyn Assign<M>>>>>,
+    /// Whether a value creates a row before it's known, such as a `#[belongs_to]` parent.
+    pub(super) creates_rows: bool,
+}
+
+/// A column's value, ready to insert into a draft or set on a model.
+pub(super) trait Assign<M>: Send {
+    fn column(&self) -> &'static str;
+
+    fn duplicate(&self) -> Box<dyn Assign<M>>;
+
+    fn put(self: Box<Self>, draft: &mut Draft<M>);
+
+    fn apply(self: Box<Self>, model: &mut M);
+}
+
+struct Assigned<M, T> {
+    column: Column<M, T>,
+    value: T,
+}
+
+impl<M: 'static, T: IntoExpr + Clone + Send + Sync + 'static> Assign<M> for Assigned<M, T> {
+    fn column(&self) -> &'static str {
+        self.column.name()
+    }
+
+    fn duplicate(&self) -> Box<dyn Assign<M>> {
+        Box::new(Self {
+            column: self.column,
+            value: self.value.clone(),
+        })
+    }
+
+    fn put(self: Box<Self>, draft: &mut Draft<M>) {
+        draft.set(self.column, self.value);
+    }
+
+    fn apply(self: Box<Self>, model: &mut M) {
+        *self.column.__get_mut(model) = self.value;
+    }
+}
+
+impl<M: Model> Assignments<M> {
+    /// Set `column` to `value`.
+    pub fn __set<T, V>(&mut self, column: Column<M, T>, value: V)
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>,
+    {
+        self.push(column, value.fill());
+    }
+
+    /// Set `column` to the value that `value` resolves to.
+    pub(super) fn push<T>(&mut self, column: Column<M, T>, value: impl Future<Output = Result<T>> + Send + 'static)
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.pending.push(Box::pin(async move {
+            let value = value.await?;
+            Ok(Box::new(Assigned { column, value }) as Box<dyn Assign<M>>)
+        }));
+    }
+
+    /// Resolve each value, in order.
+    pub(super) async fn resolve(self) -> Result<Vec<Box<dyn Assign<M>>>> {
+        let mut resolved = Vec::with_capacity(self.pending.len());
+        for value in self.pending {
+            resolved.push(value.await?);
+        }
+
+        Ok(resolved)
+    }
+
+    /// Values that `resolve` already resolved.
+    pub(super) fn resolved(values: Vec<Box<dyn Assign<M>>>) -> Self {
+        Self {
+            pending: values
+                .into_iter()
+                .map(|value| Box::pin(async { Ok(value) }) as _)
+                .collect(),
+            creates_rows: false,
+        }
+    }
+}
+
+impl<M> Default for Assignments<M> {
+    fn default() -> Self {
+        Self {
+            pending: Vec::new(),
+            creates_rows: false,
+        }
+    }
+}
+
+impl<M> std::fmt::Debug for Assignments<M> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Assignments")
+            .field("values", &self.pending.len())
+            .finish()
+    }
+}
+
+/// Columns of model `M` for [`upsert`](super::model): an array of columns of one type, or a
+/// tuple, such as `(User::email, User::votes)`.
+pub trait Columns<M> {
+    /// The columns' names.
+    fn names(self) -> Vec<&'static str>;
+}
+
+impl<M, T, const N: usize> Columns<M> for [Column<M, T>; N] {
+    fn names(self) -> Vec<&'static str> {
+        self.iter().map(Column::name).collect()
+    }
+}
+
+macro_rules! column_tuples {
+    ($(($($item:ident $index:tt),+)),+) => { $(
+        impl<M, $($item),+> Columns<M> for ($(Column<M, $item>,)+) {
+            fn names(self) -> Vec<&'static str> {
+                vec![$(self.$index.name()),+]
+            }
+        }
+    )+ };
+}
+
+column_tuples!(
+    (A 0),
+    (A 0, B 1),
+    (A 0, B 1, C 2),
+    (A 0, B 1, C 2, D 3),
+    (A 0, B 1, C 2, D 3, E 4),
+    (A 0, B 1, C 2, D 3, E 4, F 5)
+);
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __delete<M: Model>(model: M) -> impl Future<Output = Result<()>> + Send {
+    let location = Location::caller();
+    async move {
+        delete(model, location).await?;
+        Ok(())
+    }
+}
+
+/// Delete the model's row after the `deleting` hook, dispatch `Deleted`, and return how many rows
+/// were deleted.
+async fn delete<M: Model>(model: M, location: &'static Location<'static>) -> Result<u64> {
+    model.deleting().await?;
+    let deleted = __query::<M>()
+        .called_at(location)
+        .filter(key_is::<M>(key_of(&model)))
+        .delete()
+        .await?;
+    fire(Deleted { model }).await?;
+
+    Ok(deleted)
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __destroy<M: Model>(keys: impl IntoIterator<Item = M::Key>) -> impl Future<Output = Result<u64>> + Send {
+    let location = Location::caller();
+    let models = __query::<M>().find_many(keys);
+    async move {
+        let mut deleted = 0;
+        for model in models.await? {
+            deleted += delete(model, location).await?;
+        }
+
+        Ok(deleted)
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __fresh<M: Model>(model: &M) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
+    __query::<M>().find(key_of(model))
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __refresh<M: Model>(model: &M) -> impl Future<Output = Result<M>> + Send + use<M> {
+    __query::<M>().find_or_fail(key_of(model))
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __first_or_create<M: Model>(
+    condition: impl IntoCondition,
+    values: impl IntoCreate<M>,
+) -> impl Future<Output = Result<M>> + Send {
+    let location = Location::caller();
+    let condition = condition.into_condition();
+    let create = values
+        .__into_create(location)
+        .with_attributes(attributes(condition.as_ref()));
+    let query = __query::<M>().called_at(location).filter(condition);
+    let existing = query.first();
+    async move {
+        match existing.await? {
+            Some(model) => Ok(model),
+            None => Ok(insert_or_first(create, query).await?.into_model()),
+        }
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __update_or_create<M: Model>(
+    condition: impl IntoCondition,
+    values: impl IntoCreate<M>,
+) -> impl Future<Output = Result<M>> + Send {
+    let location = Location::caller();
+    let condition = condition.into_condition();
+    let create = values
+        .__into_create(location)
+        .with_attributes(attributes(condition.as_ref()));
+    let query = __query::<M>().called_at(location).filter(condition);
+    let existing = query.first();
+    async move {
+        if let Some(mut model) = existing.await? {
+            create.into_update(&mut model, "update_or_create")?.await?;
+            return Ok(model);
+        }
+        let (create, update) = create.with_update().await?;
+        let Some(update) = update else {
+            return create.await;
+        };
+        match insert_or_first(create, query).await? {
+            Row::Created(model) => Ok(model),
+            Row::Existing(mut model) => {
+                update.into_update(&mut model, "update_or_create")?.await?;
+                Ok(model)
+            }
+        }
+    }
+}
+
+/// The row of a find-or-create's insert, or the row that took its place first.
+enum Row<M> {
+    Created(M),
+    Existing(M),
+}
+
+impl<M> Row<M> {
+    fn into_model(self) -> M {
+        match self {
+            Self::Created(model) | Self::Existing(model) => model,
+        }
+    }
+}
+
+/// Insert the row of `create`. When the insert violates a unique index, return the first row that
+/// `query` finds instead, from the writer.
+async fn insert_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) -> Result<Row<M>> {
+    let connection = on::<M>().connection()?;
+    // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
+    let created = if connection.in_transaction() {
+        connection.transaction(async move |_| create.await).await
+    } else {
+        create.await
+    };
+    match created {
+        Ok(model) => Ok(Row::Created(model)),
+        Err(error) if crate::db::is_unique_violation(&error) => {
+            let existing = query.use_write_connection().first().await?;
+            existing.map(Row::Existing).ok_or(error)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The `column = value` pairs of the model's own columns that `condition` ANDs together at its top
+/// level, which a find-or-create's create starts from.
+fn attributes<M: Model>(condition: Option<&Condition>) -> Entries<M> {
+    let mut attributes = Entries::default();
+    for equality in condition.map(Condition::equalities).unwrap_or_default() {
+        let own_table = equality.qualifiers.is_empty() || equality.qualifiers.join(".") == M::META.table;
+        if let Some(field) = M::META.columns.iter().find(|field| field.name == equality.column)
+            && own_table
+        {
+            attributes.put_expr(field.name, equality.value, equality.typed);
+        }
+    }
+
+    attributes
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __upsert<M: Model, V: IntoCreate<M>>(
+    rows: impl IntoIterator<Item = V>,
+    unique_by: impl Columns<M>,
+    updates: impl Columns<M>,
+) -> impl Future<Output = Result<u64>> + Send {
+    let location = Location::caller();
+    let rows: Vec<CreateBuilder<M>> = rows.into_iter().map(|row| row.__into_create(location)).collect();
+    let unique_by = unique_by.names();
+    let updates = updates.names();
+
+    async move {
+        let key = M::META.key.name();
+        let mut values = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut row = row.into_draft("upsert").await?.values();
+            if row.get(key).is_none()
+                && let KeySource::Generated(generated) = M::Key::source()
+            {
+                row = row.set(key, generated);
+            }
+            values.push(row);
+        }
+
+        __query::<M>()
+            .called_at(location)
+            .upsert(values, unique_by, updates)
+            .await
+    }
+}
+
+pub(super) fn key_of<M: Model>(model: &M) -> M::Key {
+    M::META.key.get(model).clone()
+}

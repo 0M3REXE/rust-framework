@@ -51,6 +51,7 @@ struct RouteIdentity {
     domain: Option<String>,
     group: Option<Group>,
     head: Option<Arc<Head>>,
+    scoped_bindings: bool,
     location: &'static Location<'static>,
 }
 
@@ -107,6 +108,12 @@ impl CurrentRoute {
 
     pub(crate) fn group(&self) -> Option<Group> {
         self.route.group
+    }
+
+    /// Whether a model that a parameter names must belong to the models that earlier parameters
+    /// name. See [`Route::without_scoped_bindings`](super::Route::without_scoped_bindings).
+    pub(crate) fn scopes_bindings(&self) -> bool {
+        self.route.scoped_bindings
     }
 
     pub(crate) fn location(&self) -> &'static Location<'static> {
@@ -648,6 +655,7 @@ fn compile_route(route: &Route, middleware: &MiddlewareConfig, boundary: &Respon
         domain: route.domain.clone(),
         group: route.group,
         head: (!route.head.is_empty()).then(|| Arc::new(route.head.clone())),
+        scoped_bindings: !route.unscoped_bindings,
         location: route.location,
     });
 

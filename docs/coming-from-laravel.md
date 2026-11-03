@@ -19,6 +19,7 @@
 - [Behavior that differs](#behavior-that-differs)
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
+    - [Models](#differs-models)
     - [Migrations](#differs-migrations)
     - [Schema builder](#differs-schema)
     - [Cache](#differs-cache)
@@ -649,6 +650,50 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
 | `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. There's no pagination yet, and updates and deletes can't join |
 
+<a name="differs-models"></a>
+### Models
+
+[Models](models.md) cover retrieving, creating, updating, and deleting rows, route model binding, and [relationships](model-relationships.md). Polymorphic and "through" relationships, `latestOfMany`, custom pivot models, and `withPivot` aren't built yet. These differ from Eloquent:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A model is a class that extends `Model`, with attributes in an array | A struct with `#[model]`, with one field per column. The field's type replaces `$casts` |
+| `where('email', ...)` with a column name | `filter(User::email.eq(..))`. A misspelled column or a value of the wrong type fails to compile |
+| `Post::create(['title' => ..])` and `$post->update(['title' => ..])` with arrays | `create!(Post { title: .. })` and `update!(post { title: .. })`. A misspelled column fails to compile, and so does a `create!` that leaves out a required column. `Post::create()` and `post.update()` return builders with a typed setter per column |
+| `$fillable` and `$guarded` filter request arrays | A struct that derives `Fill` lists the columns that `..input` in `create!` and `update!` writes. A field with no column fails to compile |
+| `$user->votes++; $user->save();` | `update!(user { votes += 1 }).await?`, which runs `votes = votes + 1`. There's no `save()`, because a model keeps no copy of the values it was read with |
+| `save()` fires `saving` and `saved` with no changes | An update runs no query, no hook, and no event when nothing changed |
+| `Post::create(['user_id' => $user->id, ..])`, and `$user->posts()->createMany([..])` that isn't atomic | `create!(Post { user: &user, .. })`. `create!(User { posts: [Post { .. }] })` and `create!([Post { .. }, Post { .. }])` create every row in one transaction |
+| `createOrFirst` inserts first, and on a unique violation finds the row | `first_or_create` does the same after a lookup, as `firstOrCreate` does. There's no `create_or_first`, because the lookup avoids a failed insert when the row exists |
+| `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
+| `firstOrCreate` and `updateOrCreate` take `$attributes`, an array of column values | They take a condition, such as `User::email.eq(email)`. A new row takes the comparisons that the condition joins with `&`, as it would take `$attributes`. `eq(None)` and `is_null()` give the column `NULL`. Other parts of the condition only find the row |
+| `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
+| Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
+| Implicit binding scopes a nested model to its parent only with a custom key such as `{post:slug}`, or with `scopeBindings()` | A nested model is scoped by default. `/users/{user}/posts/{post}` binds only a post whose `#[belongs_to]` relation points at the user. `without_scoped_bindings()` on a route or group turns scoping off |
+| `$user->posts` lazy loads the posts on first read | There's no lazy loading. Reading a relationship that no query loaded panics with ``User::posts isn't loaded; add `.with(User::posts)` to the query``. `try_loaded()` returns `None` instead |
+| `preventLazyLoading()`, `automaticallyEagerLoadRelationships()` | Not needed, because a field read never runs a query |
+| `with('posts')`, `with('posts.comments')`, `with(['posts' => fn ($q) => ..])` | `with(User::posts)`, `with(User::posts.with(Post::comments))`, `with(User::posts.query(\|q\| ..))`. A relationship of another model fails to compile |
+| A later `with('posts')` replaces the constraint of an earlier `with(['posts' => fn ..])` | A later `with(User::posts)` keeps the clauses of an earlier `with(User::posts.query(..))`. Only later `query` clauses replace them |
+| `$users->load('posts')`, `$user->load('posts')` | `users.load(User::posts).await?`, `user.load(User::posts).await?` |
+| `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
+| `withCount` adds a `posts_count` attribute | `with_count` stores the count in the relationship field. It serializes as `posts_count` too |
+| A `select` without the foreign key returns empty relationships | A model query has no `select`, and always selects the model's columns. `add_select` adds values |
+| `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
+| `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
+| `associate($user)`, `dissociate()` | `update!(post { user: &user }).await?`, and `update!(post { editor_id: None })` for an `Option` foreign key |
+| A pivot table, configured with `belongsToMany(Role::class, 'role_user', 'user_id', 'role_id')` | A join table, configured with `#[belongs_to_many(table = "role_user", parent_column = "user_id", related_column = "role_id")]`. `user.roles()` returns a `model::ManyToMany`, and `updateExistingPivot` is `update_join_row` |
+| `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. It takes only models or keys, so it updates no join row |
+| `creating`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
+| `creating` receives the model | `creating` receives a `Draft` of the columns about to be inserted. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)` |
+| `saving` runs before inserts and updates | There's no `saving` hook. Put a rule for both writes in `creating` and in `updating` |
+| `getOriginal('email')` and `getChanges()` in an `updated` listener | `event.changes.old(User::email)` and `event.changes.new(User::email)` return typed values. Iterating `event.changes` gives each changed column |
+| The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `creating` or `updating` hook, or the `Created` or `Updated` event |
+| Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
+| `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
+| `Model::withoutEvents(fn ..)`, `saveQuietly()`, and the other quiet methods | `model::without_events(async { .. })`, `.quietly()` on a create or an update, or `delete_quietly()`. They mute events only, and hooks still run |
+| `scopePopular($query)` called as `->popular()` | `fn popular() -> Condition` called as `filter(User::popular())`. Scopes combine with `&` and `\|` and work inside `has_where` |
+| `addGlobalScope` and `withoutGlobalScope` | There are no global scopes. Call a scope such as `Document::for_team(&team)` in each query that needs it, so every filter shows where the query is built |
+
 <a name="differs-migrations"></a>
 ### Migrations
 
@@ -809,7 +854,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | The fallback route answers `GET` requests only | It answers every method |
 | Routes match in registration order, so an earlier `/users/{user}` hides `/users/create` | The most specific route matches, whatever the order. Static segments beat parameters, and domain routes beat routes on any host |
 | `where` constraints restrict route matching | Not yet. A parameter that doesn't parse into its `Params` type is a `404` |
-| Implicit route model binding resolves `Post $post` from `{post}` | Implement [`RouteModel`](routing.md#records-in-route-parameters) for the type, and take `Bound<Post>`. Each request finds a record once. Scoped bindings and `{post:slug}` aren't built yet |
+| Implicit route model binding resolves `Post $post` from `{post}` | A [model](models.md#route-model-binding) binds as `post: Post`. For another type, implement [`RouteModel`](routing.md#records-in-route-parameters) and take `Bound<Post>`. Each request finds a record once. Only models scope nested bindings. `{post:slug}` isn't built yet |
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Positional parameters without a placeholder are added to the query string | They're an error, since the link would be wrong. Pass query parameters by name |
 | Query strings encode spaces as `%20`, and parameters keep `/` and `@` | Spaces are `+`, and `/` and `@` in a parameter are encoded |
@@ -1243,4 +1288,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent, query pagination, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: polymorphic relationships, query pagination, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

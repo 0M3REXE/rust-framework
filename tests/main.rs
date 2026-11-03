@@ -69,6 +69,12 @@ mod mail;
 mod middleware_functions;
 #[cfg(feature = "database-sqlite")]
 mod migrations;
+#[cfg(feature = "database-sqlite")]
+mod model_lifecycle;
+#[cfg(feature = "database-sqlite")]
+mod model_relations;
+#[cfg(feature = "database-sqlite")]
+mod models;
 mod notifications;
 mod once_attribute;
 #[cfg(all(feature = "database-sqlite", feature = "database-postgres"))]

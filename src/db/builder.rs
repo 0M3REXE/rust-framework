@@ -4,9 +4,13 @@ mod compile;
 mod execute;
 mod expr;
 
+use std::fmt;
+use std::marker::PhantomData;
+use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
+use crate::model::{Entries, Loader, Timestamps};
 
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
@@ -16,7 +20,7 @@ pub use self::expr::{
     Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
-use self::expr::SourceKind;
+pub(crate) use self::expr::{Requalify, SourceKind, row_number};
 
 /// Start a query on a table of the default connection. The connection is resolved when the query
 /// runs, so `db::using_connection` and open transactions apply.
@@ -50,7 +54,7 @@ pub fn table(source: impl Into<Source>) -> Builder {
 ///     .group_by(["user_id"]);
 /// let authors = db::table("users").join(db::sub(latest, "latest"), col("latest.user_id").eq(col("users.id")));
 /// ```
-pub fn sub(query: Builder, alias: impl Into<String>) -> Source {
+pub fn sub<M>(query: Builder<M>, alias: impl Into<String>) -> Source {
     Source(SourceKind::Subquery {
         query: Arc::new(query.select),
         alias: alias.into(),
@@ -76,22 +80,66 @@ impl AnyConnection {
 /// can both count and fetch. A query owns its values, so it's `Send` and `'static`: store it, clone
 /// it to build on it in several directions, or return it from a function. The future that runs a
 /// query doesn't borrow it.
-#[derive(Clone, Debug)]
+///
+/// `M` is the model a query returns, such as `User` for `User::query()`. A query from
+/// [`db::table`](table) has no model, so it maps rows into the type each terminal method names.
 #[must_use = "a query does nothing until it runs"]
-pub struct Builder {
+pub struct Builder<M = ()> {
     on: On,
     pub(crate) select: Select,
     use_write_connection: bool,
+    /// The application call site that queries report, when it isn't where the query runs.
+    called_at: Option<&'static Location<'static>>,
+    /// The relations that a model query loads into the models it returns.
+    pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
+    /// The columns that `create` through this query sets, such as a relation's foreign key.
+    pub(crate) creates: Entries<M>,
+    /// The model's timestamp columns, which `update` and `upsert` set when the values don't.
+    pub(crate) timestamps: Timestamps,
+    model: PhantomData<fn() -> M>,
+}
+
+impl<M> Clone for Builder<M> {
+    fn clone(&self) -> Self {
+        Self {
+            eager: self.eager.clone(),
+            creates: self.creates.clone(),
+            timestamps: self.timestamps,
+            ..self.retyped()
+        }
+    }
+}
+
+impl<M> fmt::Debug for Builder<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Builder")
+            .field("on", &self.on)
+            .field("select", &self.select)
+            .field("use_write_connection", &self.use_write_connection)
+            .finish()
+    }
 }
 
 /// Where a query runs.
 #[derive(Clone, Debug)]
-enum On {
+pub(crate) enum On {
     /// Resolve the default connection when the query runs.
     Default,
     /// Resolve the named connection when the query runs.
     Named(String),
     Connection(AnyConnection),
+}
+
+impl On {
+    /// The connection, resolved now, so the default connection and scoped overrides apply.
+    pub(crate) fn connection(&self) -> crate::Result<AnyConnection> {
+        match self {
+            Self::Default => crate::db::default_connection(),
+            Self::Named(name) => crate::db::connection(name),
+            Self::Connection(connection) => Ok(connection.clone()),
+        }
+    }
 }
 
 /// The statement tree of a select. Writes use its source and filter.
@@ -175,24 +223,73 @@ impl Select {
     }
 }
 
+/// Methods of queries that map rows themselves, rather than into a model.
 impl Builder {
-    fn new(on: On, from: Source) -> Self {
-        Self {
-            on,
-            select: Select::new(from),
-            use_write_connection: false,
-        }
-    }
-
     /// Replace the selected columns. Strings are names, with an optional alias:
     /// `["id", "users.name as author"]`. A tuple mixes item types:
     /// `("user_id", col("votes").sum().alias("total"))`.
+    ///
+    /// A model query has no `select`, because a model needs every column. Use
+    /// [`add_select`](Self::add_select) to select more.
     pub fn select(mut self, columns: impl IntoSelections) -> Self {
         self.select.columns = columns.into_selections();
         self
     }
+}
 
-    /// Add columns to the selection.
+impl<M> Builder<M> {
+    pub(crate) fn new(on: On, from: Source) -> Self {
+        Self {
+            on,
+            select: Select::new(from),
+            use_write_connection: false,
+            called_at: None,
+            eager: Vec::new(),
+            creates: Entries::default(),
+            timestamps: Timestamps::default(),
+            model: PhantomData,
+        }
+    }
+
+    /// This query with another model type, such as `Builder<()>` to map a model's rows. It loads no
+    /// relations and creates no rows.
+    pub(crate) fn retyped<N>(&self) -> Builder<N> {
+        Builder {
+            on: self.on.clone(),
+            select: self.select.clone(),
+            use_write_connection: self.use_write_connection,
+            called_at: self.called_at,
+            eager: Vec::new(),
+            creates: Entries::default(),
+            timestamps: Timestamps::default(),
+            model: PhantomData,
+        }
+    }
+
+    /// A query of this query's rows, as a subquery under `alias`, on the same connection.
+    pub(crate) fn wrapped(&self, alias: &str) -> Self {
+        let mut outer = self.clone();
+        outer.select = Select::new(sub(self.clone(), alias));
+        outer
+    }
+
+    /// Where the queries this runs report that they were called.
+    #[track_caller]
+    pub(crate) fn call_site(&self) -> &'static Location<'static> {
+        match self.called_at {
+            Some(location) => location,
+            None => Location::caller(),
+        }
+    }
+
+    /// Report `location` as the call site of the queries this runs, for queries that run after an `.await`.
+    pub(crate) const fn called_at(mut self, location: &'static Location<'static>) -> Self {
+        self.called_at = Some(location);
+        self
+    }
+
+    /// Add columns to the selection. On a model query, the model's columns stay selected, and
+    /// the added columns are extra values, such as a subquery under an alias.
     pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
         self.select.columns.extend(columns.into_selections());
         self
