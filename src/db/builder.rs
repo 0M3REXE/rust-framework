@@ -6,6 +6,7 @@ mod expr;
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
@@ -86,17 +87,14 @@ pub struct Builder<M = ()> {
     on: On,
     pub(crate) select: Select,
     use_write_connection: bool,
+    /// The application call site that queries report, when it isn't where the query runs.
+    called_at: Option<&'static Location<'static>>,
     model: PhantomData<fn() -> M>,
 }
 
 impl<M> Clone for Builder<M> {
     fn clone(&self) -> Self {
-        Self {
-            on: self.on.clone(),
-            select: self.select.clone(),
-            use_write_connection: self.use_write_connection,
-            model: PhantomData,
-        }
+        self.retyped()
     }
 }
 
@@ -208,8 +206,26 @@ impl<M> Builder<M> {
             on,
             select: Select::new(from),
             use_write_connection: false,
+            called_at: None,
             model: PhantomData,
         }
+    }
+
+    /// This query with another model type, such as `Builder<()>` to map a model's rows.
+    pub(crate) fn retyped<N>(&self) -> Builder<N> {
+        Builder {
+            on: self.on.clone(),
+            select: self.select.clone(),
+            use_write_connection: self.use_write_connection,
+            called_at: self.called_at,
+            model: PhantomData,
+        }
+    }
+
+    /// Report `location` as the call site of the queries this runs, for queries that run after an `.await`.
+    pub(crate) const fn called_at(mut self, location: &'static Location<'static>) -> Self {
+        self.called_at = Some(location);
+        self
     }
 
     /// Replace the selected columns. Strings are names, with an optional alias:

@@ -46,6 +46,7 @@ use self::pools::{Lifecycle, Mode, Pools};
 use self::routing::RoutingState;
 
 pub use self::backend::Backend;
+pub(crate) use self::builder::On;
 pub use self::builder::{
     Builder, Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections,
     IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql, Values, Vector, all,

@@ -588,7 +588,21 @@ impl Expr {
     /// text with `ilike`, so the match ignores case. MySQL and SQLite use `like`, which ignores
     /// case with MySQL's default collations and for ASCII letters on SQLite.
     pub fn like(self, pattern: impl IntoExpr) -> Condition {
-        Condition(ConditionKind::Like(self, pattern.into_expr()))
+        Condition(ConditionKind::Like(self, pattern.into_expr(), Escape::Driver))
+    }
+
+    /// A `like` match of `prefix`, `text`, and `suffix`, where `%` and `_` in `text` match only themselves.
+    pub(crate) fn like_text(self, prefix: &str, text: &str, suffix: &str) -> Condition {
+        let mut pattern = String::with_capacity(prefix.len() + text.len() + suffix.len());
+        pattern.push_str(prefix);
+        for character in text.chars() {
+            if matches!(character, '\\' | '%' | '_') {
+                pattern.push('\\');
+            }
+            pattern.push(character);
+        }
+        pattern.push_str(suffix);
+        Condition(ConditionKind::Like(self, pattern.into_expr(), Escape::Backslash))
     }
 
     /// True when the JSON value at this column's path contains `value`. A scalar matches an
@@ -812,12 +826,21 @@ pub(crate) enum ConditionKind {
     Null(Expr),
     Distinct(Expr, Expr),
     Between(Expr, Expr, Expr),
-    Like(Expr, Expr),
+    Like(Expr, Expr, Escape),
     Exists(Arc<Select>),
     JsonContains(Expr, Value<'static>),
     JsonHasKey(Expr),
     Search(Search),
     Expr(Expr),
+}
+
+/// What escapes `%` and `_` in a `like` pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Escape {
+    /// The driver's default: `\\` on MySQL and PostgreSQL, and nothing on SQLite.
+    Driver,
+    /// `\\` on every driver.
+    Backslash,
 }
 
 #[derive(Clone, Debug)]
@@ -1365,6 +1388,15 @@ impl Values {
             Some((_, existing)) => *existing = value,
             None => self.0.push((column, value)),
         }
+    }
+
+    /// The value set for `column`, a plain column name.
+    pub(crate) fn get(&self, column: &str) -> Option<&Expr> {
+        let column = Target::parse(column);
+        self.0
+            .iter()
+            .find(|(existing, _)| *existing == column)
+            .map(|(_, value)| value)
     }
 
     pub(crate) fn conditions(&self) -> impl Iterator<Item = Condition> {

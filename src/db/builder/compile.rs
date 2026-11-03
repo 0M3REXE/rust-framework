@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 
 use super::expr::{
-    Aggregate, Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Expr, ExprKind, Function,
-    JsonKey, JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
+    Aggregate, Arithmetic, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Escape, Expr, ExprKind,
+    Function, JsonKey, JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
 };
 use super::{Direction, JoinKind, Lock, Select, Strength, Wait};
 use crate::Result;
@@ -354,7 +354,7 @@ impl Compiler<'_> {
             ConditionKind::Null(expr) => self.is_null(expr, false),
             ConditionKind::Distinct(left, right) => self.distinct(left, right, false),
             ConditionKind::Between(expr, low, high) => self.between(expr, low, high, false),
-            ConditionKind::Like(expr, pattern) => self.like(expr, pattern, false),
+            ConditionKind::Like(expr, pattern, escape) => self.like(expr, pattern, *escape, false),
             ConditionKind::Exists(query) => self.exists(query, false),
             ConditionKind::JsonContains(expr, value) => self.json_contains(expr, value, group),
             ConditionKind::JsonHasKey(expr) => self.json_has_key(expr),
@@ -398,7 +398,7 @@ impl Compiler<'_> {
             ConditionKind::Null(expr) => self.is_null(expr, true),
             ConditionKind::Distinct(left, right) => self.distinct(left, right, true),
             ConditionKind::Between(expr, low, high) => self.between(expr, low, high, true),
-            ConditionKind::Like(expr, pattern) => self.like(expr, pattern, true),
+            ConditionKind::Like(expr, pattern, escape) => self.like(expr, pattern, *escape, true),
             ConditionKind::Exists(query) => self.exists(query, true),
             _ => {
                 self.sql.push_str("not (");
@@ -484,7 +484,7 @@ impl Compiler<'_> {
         self.operand(high, operand)
     }
 
-    fn like(&mut self, expr: &Expr, pattern: &Expr, negated: bool) -> Result<()> {
+    fn like(&mut self, expr: &Expr, pattern: &Expr, escape: Escape, negated: bool) -> Result<()> {
         match self.driver {
             Driver::Postgres => {
                 self.cast_operand(expr)?;
@@ -496,7 +496,12 @@ impl Compiler<'_> {
                 self.sql.push_str(if negated { " not like " } else { " like " });
             }
         }
-        self.expr(pattern)
+        self.expr(pattern)?;
+        if escape == Escape::Backslash && self.driver == Driver::Sqlite {
+            self.sql.push_str(" escape '\\'");
+        }
+
+        Ok(())
     }
 
     fn exists(&mut self, query: &Select, negated: bool) -> Result<()> {
