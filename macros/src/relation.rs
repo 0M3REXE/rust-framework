@@ -250,11 +250,21 @@ impl Relation {
                         Self(self.0.belongs_to(#model::#foreign, #owner, #ident))
                     }
                 };
-                let doc = format!("Set `{}` to the key of the `{field}` model.", foreign.unraw());
+                let doc = format!(
+                    "Set `{}` to the key of the `{field}` model, and hold the model in `{field}`.",
+                    foreign.unraw()
+                );
+                let name = self.name(model);
                 let update = quote! {
                     #[doc = #doc]
                     #vis fn #ident(self, #ident: impl ::core::borrow::Borrow<#related>) -> Self {
-                        Self(self.0.belongs_to(#model::#foreign, #owner, ::core::borrow::Borrow::borrow(&#ident)))
+                        Self(self.0.belongs_to(
+                            #model::#foreign,
+                            #owner,
+                            ::core::borrow::Borrow::borrow(&#ident),
+                            |model| &mut model.#ident,
+                            #name,
+                        ))
                     }
                 };
                 (setter, Some(update))

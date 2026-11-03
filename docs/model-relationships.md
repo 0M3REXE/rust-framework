@@ -333,6 +333,8 @@ use laravel::model::update;
 update!(post { user: &user }).await?;
 ```
 
+The update sets `user_id` to the user's key, and `post.user` then holds the user, so reading it runs no query.
+
 <a name="attaching-and-syncing-join-rows"></a>
 ## Attaching and syncing join rows
 

@@ -4,6 +4,7 @@ use std::ops::{Add, Sub};
 use std::panic::Location;
 
 use super::lifecycle::{Changes, Updated, fire};
+use super::loaded::Slot;
 use super::query::{__query, key_is};
 use super::write::{Assignments, FillValue, key_of};
 use super::{Column, Fill, ForeignKey, Model};
@@ -20,11 +21,15 @@ pub struct UpdateBuilder<'a, M: Model> {
     values: Assignments<M>,
     /// The columns to add to or subtract from in the database, after the values are set.
     arithmetic: Vec<ApplyArithmetic<M>>,
+    /// The `#[belongs_to]` relations to hold the models that the update refers to.
+    parents: Vec<SetParent<M>>,
     quietly: bool,
     location: &'static Location<'static>,
 }
 
 type ApplyArithmetic<M> = Box<dyn FnOnce(&mut M) -> Arithmetic + Send>;
+
+type SetParent<M> = Box<dyn FnOnce(&mut M) -> Result<()> + Send>;
 
 /// A column that an update adds to or subtracts from in the database, with the value it gave the
 /// model's field.
@@ -45,6 +50,7 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
             model,
             values,
             arithmetic: Vec::new(),
+            parents: Vec::new(),
             quietly: false,
             location,
         }
@@ -66,13 +72,25 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
         self
     }
 
-    /// Set `foreign`, the column of a `#[belongs_to]` relation, to the key of `parent`.
-    pub fn belongs_to<N, K, F>(self, foreign: Column<M, F>, owner: Column<N, K>, parent: &N) -> Self
+    /// Set `foreign`, the column of a `#[belongs_to]` relation, to the key of `parent`, and put
+    /// `parent` into the relation's `field`.
+    pub fn belongs_to<N, K, F, S>(
+        mut self,
+        foreign: Column<M, F>,
+        owner: Column<N, K>,
+        parent: &N,
+        field: fn(&mut M) -> &mut S,
+        relation: &'static str,
+    ) -> Self
     where
         N: Model,
         K: Clone + Send + Sync + 'static,
         F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
+        S: Slot<N>,
     {
+        let loaded = parent.clone();
+        self.parents
+            .push(Box::new(move |model| field(model).fill(vec![loaded], relation)));
         self.set(foreign, F::__from_key(owner.get(parent).clone()))
     }
 
@@ -148,6 +166,7 @@ impl<'a, M: Model> IntoFuture for UpdateBuilder<'a, M> {
             model,
             values,
             arithmetic,
+            parents,
             quietly,
             location,
         } = self;
@@ -158,6 +177,9 @@ impl<'a, M: Model> IntoFuture for UpdateBuilder<'a, M> {
             for value in values.resolve().await? {
                 set.push(value.column());
                 value.apply(model);
+            }
+            for parent in parents {
+                parent(model)?;
             }
             let arithmetic = arithmetic
                 .into_iter()
@@ -182,6 +204,7 @@ impl<M: Model> std::fmt::Debug for UpdateBuilder<'_, M> {
             .field("model", &M::META.name)
             .field("values", &self.values)
             .field("arithmetic", &self.arithmetic.len())
+            .field("parents", &self.parents.len())
             .field("quietly", &self.quietly)
             .finish()
     }

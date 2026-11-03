@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
 use laravel::model::{
-    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, create, model,
+    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, create, model, update,
 };
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
@@ -960,6 +960,33 @@ async fn serialization_writes_loaded_relations_and_counts() -> laravel::Result<(
             assert!(!james.posts.is_loaded());
             assert_eq!(serde_json::to_value(&james)?, json!({ "id": 3, "name": "James" }));
 
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn updating_a_belongs_to_relation_replaces_the_loaded_model() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let abigail = User::find_or_fail(2).await?;
+            let mut post = Post::query()
+                .with(Post::user)
+                .with(Post::editor)
+                .find_or_fail(2)
+                .await?;
+            assert_eq!(post.user.name, "Taylor");
+
+            update!(post {
+                user: &abigail,
+                editor: &abigail
+            })
+            .await?;
+
+            assert_eq!(post.user_id, 2);
+            assert_eq!(post.user.name, "Abigail");
+            assert_eq!(post.editor.as_ref().map(|editor| editor.name.as_str()), Some("Abigail"));
             Ok(())
         })
         .await
