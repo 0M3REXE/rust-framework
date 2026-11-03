@@ -188,7 +188,7 @@ impl<M: Model> std::fmt::Debug for UpdateBuilder<'_, M> {
 }
 
 /// Write the columns whose values differ from `before`, after the `updating` hook, with
-/// `updated_at`, and dispatch `Updated`. A column of `arithmetic` is written as its expression
+/// `updated_at` unless the update or the hook set it, and dispatch `Updated`. A column of `arithmetic` is written as its expression
 /// instead, unless the hook changed the column's value.
 async fn save<M: Model>(
     model: &mut M,
@@ -206,14 +206,18 @@ async fn save<M: Model>(
         return Ok(());
     }
 
-    let now = crate::now().timestamp();
-    if let Some(stamp) = M::META.updated_at {
-        (stamp.set)(model, now);
-    }
+    let stamp = M::META
+        .updated_at
+        .filter(|stamp| !changes.changed_by(model, stamp.name))
+        .map(|stamp| {
+            let now = crate::now().timestamp();
+            (stamp.set)(model, now);
+            (stamp.name, now)
+        });
     let changes = changes.to(model.clone());
     let mut values = changes.values();
-    if let Some(stamp) = M::META.updated_at {
-        values = values.set(stamp.name, now);
+    if let Some((column, now)) = stamp {
+        values = values.set(column, now);
     }
     for arithmetic in arithmetic {
         let unchanged_by_hook = changes

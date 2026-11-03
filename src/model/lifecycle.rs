@@ -271,10 +271,20 @@ impl<M: Model> Changes<M> {
 
     /// Whether every column of `model` has its value from before.
     pub(crate) fn undone_by(&self, model: &M) -> bool {
+        M::META.columns.iter().all(|field| !self.differs(field, model))
+    }
+
+    /// Whether `model`'s value of `column` differs from its value before.
+    pub(crate) fn changed_by(&self, model: &M, column: &str) -> bool {
         M::META
             .columns
             .iter()
-            .all(|field| (field.value)(&self.before) == (field.value)(model))
+            .find(|field| field.name == column)
+            .is_some_and(|field| self.differs(field, model))
+    }
+
+    fn differs(&self, field: &super::Field<M>, model: &M) -> bool {
+        (field.value)(&self.before) != (field.value)(model)
     }
 }
 

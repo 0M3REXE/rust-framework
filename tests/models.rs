@@ -1040,3 +1040,27 @@ async fn a_policy_and_the_handler_share_one_lookup_of_the_bound_model() -> larav
 
     Ok(())
 }
+
+#[tokio::test]
+async fn an_update_keeps_an_updated_at_that_the_code_sets() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            create_tables().await?;
+            let mut user = create!(User {
+                ..register("Taylor", "taylor@example.com")
+            })
+            .await?;
+            let imported: Timestamp = "2020-01-01T00:00:00Z".parse().unwrap();
+
+            update!(user {
+                name: "Taylor Otwell",
+                updated_at: imported
+            })
+            .await?;
+
+            assert_eq!(user.updated_at, imported);
+            assert_eq!(user.fresh().await?.map(|user| user.updated_at), Some(imported));
+            Ok(())
+        })
+        .await
+}

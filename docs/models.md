@@ -113,7 +113,7 @@ The key field's type decides where a new row's key comes from:
 <a name="timestamps"></a>
 ### Timestamps
 
-When a model has `created_at` and `updated_at` fields, `create` sets both, and every update sets `updated_at`. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them.
+When a model has `created_at` and `updated_at` fields, `create` sets both, and every update sets `updated_at`. A create or an update that sets a timestamp itself, such as an import that keeps the original times, keeps that value. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
