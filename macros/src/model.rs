@@ -183,7 +183,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
     let mut scopes = Vec::new();
     for relation in &relations {
-        scopes.extend(relation.route_scope(&columns)?);
+        scopes.extend(relation.route_scope(&columns, &relations)?);
     }
     let find_in_route = (!scopes.is_empty()).then(|| {
         quote! {

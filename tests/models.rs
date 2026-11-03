@@ -66,7 +66,10 @@ pub struct NewPerson {
 pub struct BlogPost {
     pub id: i64,
     pub user_id: i64,
+    pub editor_id: Option<i64>,
     pub title: String,
+    #[belongs_to]
+    pub editor: BelongsTo<Option<User>>,
     #[belongs_to]
     pub user: BelongsTo<User>,
 }
@@ -185,6 +188,7 @@ async fn create_tables() -> laravel::Result<()> {
         .create("blog_posts", |table| {
             table.id();
             table.big_integer("user_id");
+            table.big_integer("editor_id").nullable();
             table.string("title");
         })
         .await?;
@@ -708,6 +712,7 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
             title: "Abigail's post".into(),
         })
         .await?;
+        db::table("blog_posts").update(db::values! { editor_id: 2 }).await?;
         let ada = Person::create(NewPerson {
             slug: "ada".into(),
             admin: false,
@@ -754,6 +759,7 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
         "the user is read once, for the handler and the post's scope"
     );
     app.get("/users/1/posts/2").await.assert_not_found();
+    app.get("/users/2/posts/1").await.assert_not_found();
     app.get("/users/1/posts/3").await.assert_not_found();
     app.get("/users/3/posts/1").await.assert_not_found();
     app.get("/posts/2").await.assert_ok().assert_see("Abigail's post");

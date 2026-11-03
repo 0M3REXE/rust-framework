@@ -312,10 +312,11 @@ impl Relation {
         })
     }
 
-    /// For a `#[belongs_to]` relation, the statement of `RouteModel::__find_in_route` that narrows
-    /// `query` to the rows of the related model that an earlier route parameter names.
-    pub(crate) fn route_scope(&self, columns: &[Column]) -> syn::Result<Option<TokenStream>> {
-        if self.kind != Kind::BelongsTo {
+    /// For the `#[belongs_to]` relation that scopes route bindings to its related model, the
+    /// statement of `RouteModel::__find_in_route` that narrows `query` to the rows of the related
+    /// model that an earlier route parameter names.
+    pub(crate) fn route_scope(&self, columns: &[Column], relations: &[Self]) -> syn::Result<Option<TokenStream>> {
+        if !self.scopes_bindings(relations) {
             return Ok(None);
         }
         let foreign = &self.foreign_key(columns)?.name;
@@ -324,6 +325,25 @@ impl Relation {
         Ok(Some(quote! {
             let query = ::laravel::model::__owned_by(query, #foreign, #owner, parents).await?;
         }))
+    }
+
+    /// Whether this relation scopes route bindings to its related model. Of the model's
+    /// `#[belongs_to]` relations to one model, only one does: the one named after that model, such
+    /// as `user` for `User`, or else the first.
+    fn scopes_bindings(&self, relations: &[Self]) -> bool {
+        if self.kind != Kind::BelongsTo {
+            return false;
+        }
+        let mut rivals = relations
+            .iter()
+            .filter(|other| other.kind == Kind::BelongsTo && other.related_name == self.related_name);
+        let parameter = snake_case(&self.related_name);
+        let scoping = rivals
+            .clone()
+            .find(|other| other.ident.unraw() == parameter)
+            .or_else(|| rivals.next());
+
+        scoping.is_some_and(|scoping| std::ptr::eq(scoping, self))
     }
 
     /// The related model's column that a `#[belongs_to]` relation's foreign key holds.
