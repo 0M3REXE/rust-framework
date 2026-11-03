@@ -1,0 +1,289 @@
+//! Models: structs that are rows of a table, with typed columns and queries.
+//!
+//! ```no_run
+//! # async fn example() -> laravel::Result<()> {
+//! use laravel::model::model;
+//! use laravel::time::Timestamp;
+//!
+//! #[model]
+//! #[derive(Clone, Debug)]
+//! pub struct User {
+//!     pub id: i64,
+//!     pub name: String,
+//!     pub email: String,
+//!     pub votes: i64,
+//!     pub created_at: Timestamp,
+//!     pub updated_at: Timestamp,
+//! }
+//!
+//! let popular: Vec<User> = User::query()
+//!     .filter(User::votes.gt(100) & User::email.ends_with("@laravel.com"))
+//!     .order_by(User::name)
+//!     .get()
+//!     .await?;
+//! # Ok(()) }
+//! ```
+//!
+//! The [models guide](https://github.com/laravel/omega-framework/blob/main/docs/models.md) covers
+//! declaring, querying, and writing models.
+
+mod column;
+mod query;
+mod route;
+mod write;
+
+use std::fmt;
+
+use crate::db::{FromRow, IntoExpr, Value};
+use crate::time::Timestamp;
+
+pub use self::column::{Column, ComparableTo};
+#[doc(hidden)]
+pub use self::query::__query;
+#[doc(hidden)]
+pub use self::route::{__bind, __find_by_route_key};
+#[doc(hidden)]
+pub use self::write::{
+    __create, __create_or_first, __delete, __destroy, __first_or_create, __fresh, __increment, __refresh, __update,
+    __update_or_create, __upsert,
+};
+pub use self::write::{Columns, Fill, FillValue, IntoChanges};
+/// Fill a model's columns from a struct's fields of the same names, for `create` and `update`.
+///
+/// `#[fill(User)]` names the model. Each field fills the model's column of the same name, or the
+/// one that `#[fill(column = "..")]` names. A field with no such column, or with a type that
+/// can't fill the column, is a compile error. A `String` field fills a
+/// [`PasswordHash`](crate::hash::PasswordHash) column with its hash.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # use laravel::hash::PasswordHash;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, pub email: String, pub password: PasswordHash }
+/// use laravel::model::Fill;
+/// use laravel::validation::Validate;
+/// use serde::Deserialize;
+///
+/// #[derive(Deserialize, Validate, Fill)]
+/// #[fill(User)]
+/// pub struct Register {
+///     #[validate(required, max_length = 255)]
+///     pub name: String,
+///     #[validate(required, email)]
+///     #[fill(column = "email")]
+///     pub address: String,
+///     #[validate(required, min_length = 8)]
+///     pub password: String,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// # use laravel::model::{Fill, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// #[derive(Fill)]
+/// #[fill(User)]
+/// pub struct Rename {
+///     pub nickname: String,
+/// }
+/// ```
+pub use laravel_omega_macros::Fill;
+/// Make a struct a model: a row of a table, with a typed column per field.
+///
+/// ```no_run
+/// use laravel::model::model;
+/// use laravel::time::Timestamp;
+/// use uuid::Uuid;
+///
+/// #[model(table = "people", connection = "reporting", route_key = "slug")]
+/// #[derive(Clone, Debug)]
+/// pub struct Person {
+///     #[key]
+///     pub uuid: Uuid,
+///     pub slug: String,
+///     #[column("is_admin")]
+///     pub admin: bool,
+///     #[default]
+///     pub votes: i64,
+///     pub created_at: Timestamp,
+///     pub updated_at: Timestamp,
+/// }
+/// ```
+///
+/// | Option or attribute | Meaning |
+/// | --- | --- |
+/// | `table = ".."` | The table. By default, the plural of the struct's name in snake case, so `BlogPost` is `blog_posts` |
+/// | `connection = ".."` | The connection queries run on, instead of the default connection |
+/// | `route_key = ".."` | The field that route model binding finds the model by, instead of the key |
+/// | `#[key]` | The key field, instead of `id` |
+/// | `#[column("..")]` | The field's column, instead of the field's name |
+/// | `#[default]` | The database supplies the column's value when an insert leaves it out |
+///
+/// The macro implements [`Model`], [`FromRow`], and
+/// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
+/// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
+/// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
+/// `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `increment`,
+/// `delete`, `fresh`, and `refresh`. A field can't take one of those names. Give it another name,
+/// and keep the column's name with `#[column("..")]`.
+///
+/// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
+/// that `create` and `update` set.
+pub use laravel_omega_macros::model;
+
+/// A struct whose values are rows of a table. Implement it with [`#[model]`](model).
+pub trait Model: FromRow + Send + Sync + Sized + 'static {
+    /// The key's type.
+    type Key: ModelKey;
+
+    /// The table, key, and columns.
+    const META: Meta<Self>;
+}
+
+/// What a query needs to know about a [`Model`].
+pub struct Meta<M: Model> {
+    /// The struct's name, for error messages.
+    pub name: &'static str,
+    /// The table.
+    pub table: &'static str,
+    /// The connection to run on, or `None` for the default connection.
+    pub connection: Option<&'static str>,
+    /// The key column.
+    pub key: Column<M, M::Key>,
+    /// The column that route model binding finds the model by.
+    pub route_key: &'static str,
+    /// Every column, in field order.
+    pub columns: &'static [Field<M>],
+    /// The column that holds when the row was created, if the model has one.
+    pub created_at: Option<Stamp<M>>,
+    /// The column that holds when the row last changed, if the model has one.
+    pub updated_at: Option<Stamp<M>>,
+}
+
+/// A column of a [`Meta`], with how to read its value from a model.
+pub struct Field<M> {
+    /// The column's name.
+    pub name: &'static str,
+    /// The model's value for the column.
+    pub value: for<'a> fn(&'a M) -> Value<'a>,
+}
+
+/// A timestamp column of a [`Meta`], with how to set it on a model.
+pub struct Stamp<M> {
+    /// The column's name.
+    pub name: &'static str,
+    /// Set the model's field to a time.
+    pub set: fn(&mut M, Timestamp),
+}
+
+impl<M: Model> fmt::Debug for Meta<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Meta")
+            .field("name", &self.name)
+            .field("table", &self.table)
+            .field("connection", &self.connection)
+            .field("key", &self.key)
+            .field("route_key", &self.route_key)
+            .field("columns", &self.columns)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+impl<M> fmt::Debug for Field<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("Field").field(&self.name).finish()
+    }
+}
+
+impl<M> fmt::Debug for Stamp<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("Stamp").field(&self.name).finish()
+    }
+}
+
+#[doc(hidden)]
+pub fn __value<'a, T>(value: &'a T) -> Value<'a>
+where
+    &'a T: Into<Value<'a>>,
+{
+    value.into()
+}
+
+#[doc(hidden)]
+pub fn __stamp<T: From<Timestamp>>(now: Timestamp) -> T {
+    T::from(now)
+}
+
+/// A type that can be a model's key.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be a model key",
+    label = "expected an integer, `Uuid`, `Ulid`, or `String` key",
+    note = "implement `laravel::model::ModelKey` for your own key type"
+)]
+pub trait ModelKey: Clone + fmt::Debug + fmt::Display + IntoExpr + Send + Sync + 'static {
+    /// Where `create` gets a new row's key, when the `Fill` value doesn't set it.
+    fn source() -> KeySource<Self>;
+}
+
+/// Where `create` gets a new row's key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeySource<K> {
+    /// The database assigns it, such as an auto-incrementing integer.
+    Database,
+    /// The application generated this key.
+    Generated(K),
+    /// The `Fill` value must set it.
+    Input,
+}
+
+macro_rules! database_keys {
+    ($($key:ty),*) => { $(
+        impl ModelKey for $key {
+            fn source() -> KeySource<Self> {
+                KeySource::Database
+            }
+        }
+    )* };
+}
+
+database_keys!(i16, i32, i64, u16, u32, u64);
+
+/// A version 7 UUID, which sorts by creation time.
+impl ModelKey for uuid::Uuid {
+    fn source() -> KeySource<Self> {
+        KeySource::Generated(crate::str::uuid7())
+    }
+}
+
+impl ModelKey for ulid::Ulid {
+    fn source() -> KeySource<Self> {
+        KeySource::Generated(crate::str::ulid())
+    }
+}
+
+impl ModelKey for String {
+    fn source() -> KeySource<Self> {
+        KeySource::Input
+    }
+}
+
+/// No row has the key that a lookup such as `User::find_or_fail` needed. It responds with a 404.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
+#[error("no `{model}` has the key `{key}`")]
+#[status(404)]
+pub struct ModelNotFound {
+    /// The model's name, such as `User`.
+    pub model: &'static str,
+    /// The key that matched no row.
+    pub key: String,
+}
+
+impl ModelNotFound {
+    pub(crate) fn new<M: Model>(key: &M::Key) -> Self {
+        Self {
+            model: M::META.name,
+            key: key.to_string(),
+        }
+    }
+}

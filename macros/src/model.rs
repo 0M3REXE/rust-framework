@@ -1,0 +1,498 @@
+use proc_macro2::TokenStream;
+use quote::{ToTokens, quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::parse::{Parse, ParseStream};
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::{Field, Fields, Ident, ItemStruct, LitStr, Meta, Token};
+
+use crate::syntax;
+
+/// `#[model(table = "..", connection = "..", route_key = "..")]`.
+#[derive(Default)]
+pub(crate) struct Options {
+    table: Option<LitStr>,
+    connection: Option<LitStr>,
+    route_key: Option<LitStr>,
+}
+
+impl Parse for Options {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let mut options = Self::default();
+        for option in Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
+            let Meta::NameValue(option) = option else {
+                return Err(syn::Error::new_spanned(
+                    option,
+                    "expected an option such as `table = \"people\"`: `table`, `connection` or `route_key`",
+                ));
+            };
+            let key = option.path.get_ident().map(ToString::to_string).unwrap_or_default();
+            let slot = match key.as_str() {
+                "table" => &mut options.table,
+                "connection" => &mut options.connection,
+                "route_key" => &mut options.route_key,
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        &option.path,
+                        "`#[model]` takes `table`, `connection` and `route_key`",
+                    ));
+                }
+            };
+            if slot.is_some() {
+                return Err(syn::Error::new_spanned(&option.path, format!("`{key}` is given twice")));
+            }
+            *slot = Some(syntax::string(&option.value, &key)?);
+        }
+
+        Ok(options)
+    }
+}
+
+/// The methods `#[model]` adds to the struct. A column constant can't share their names.
+const GENERATED: [&str; 17] = [
+    "query",
+    "all",
+    "find",
+    "find_or_fail",
+    "find_many",
+    "first_where",
+    "create",
+    "destroy",
+    "first_or_create",
+    "create_or_first",
+    "update_or_create",
+    "upsert",
+    "update",
+    "increment",
+    "delete",
+    "fresh",
+    "refresh",
+];
+
+/// A field that's a column of the model's table.
+struct Column {
+    ident: Ident,
+    ty: TokenStream,
+    name: LitStr,
+    is_key: bool,
+}
+
+pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<TokenStream> {
+    if !item.generics.params.is_empty() || item.generics.where_clause.is_some() {
+        return Err(syn::Error::new_spanned(
+            &item.generics,
+            "`#[model]` requires a struct without generic parameters",
+        ));
+    }
+    let Fields::Named(fields) = &mut item.fields else {
+        return Err(syn::Error::new_spanned(
+            &item.ident,
+            "`#[model]` requires a struct with named fields",
+        ));
+    };
+    let columns = fields
+        .named
+        .iter_mut()
+        .map(Column::of)
+        .collect::<syn::Result<Vec<_>>>()?;
+    let key = key(&columns, &item.ident)?;
+
+    let name = &item.ident;
+    let vis = &item.vis;
+    let name_text = name.to_string();
+    let snake = snake_case(&name_text);
+    let table = options
+        .table
+        .unwrap_or_else(|| LitStr::new(&plural(&snake), name.span()));
+    let connection = match &options.connection {
+        Some(connection) => quote!(::core::option::Option::Some(#connection)),
+        None => quote!(::core::option::Option::None),
+    };
+    let route_key = match &options.route_key {
+        Some(route_key) => columns
+            .iter()
+            .find(|column| column.ident.unraw() == route_key.value())
+            .ok_or_else(|| syn::Error::new_spanned(route_key, format!("no field is named `{}`", route_key.value())))?,
+        None => key,
+    };
+    let parameter = LitStr::new(&snake, name.span());
+
+    let key_ident = &key.ident;
+    let key_ty = &key.ty;
+    let route_key_name = &route_key.name;
+    let route_key_ty = &route_key.ty;
+    let fields_meta = columns.iter().map(|Column { ident, ty, name, .. }| {
+        quote_spanned!(ty.span()=> ::laravel::model::Field::<Self> {
+            name: #name,
+            value: |model| ::laravel::model::__value::<#ty>(&model.#ident),
+        })
+    });
+    let created_at = stamp(&columns, "created_at");
+    let updated_at = stamp(&columns, "updated_at");
+    let decoded = columns
+        .iter()
+        .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: row.try_get::<#ty>(#name)?));
+    let constants = columns.iter().map(|Column { ident, ty, name, .. }| {
+        let lint = ident.unraw().to_string().chars().any(char::is_lowercase).then(
+            || quote!(#[expect(non_upper_case_globals, reason = "a column's constant is named after its field")]),
+        );
+        let doc = format!("The `{}` column.", name.value());
+        quote_spanned! {ty.span()=>
+            #[doc = #doc]
+            #lint
+            #vis const #ident: ::laravel::model::Column<Self, #ty> =
+                ::laravel::model::Column::__new(#name, |model| &model.#ident, |model| &mut model.#ident);
+        }
+    });
+
+    let result = quote!(::laravel::Result);
+    let future = quote!(impl ::core::future::Future);
+    let send = quote!(::core::marker::Send);
+
+    Ok(quote! {
+        #item
+
+        impl ::laravel::model::Model for #name {
+            type Key = #key_ty;
+
+            const META: ::laravel::model::Meta<Self> = ::laravel::model::Meta {
+                name: #name_text,
+                table: #table,
+                connection: #connection,
+                key: Self::#key_ident,
+                route_key: #route_key_name,
+                columns: &[#(#fields_meta),*],
+                created_at: #created_at,
+                updated_at: #updated_at,
+            };
+        }
+
+        impl ::laravel::db::FromRow for #name {
+            fn from_row(row: &::laravel::db::AnyRow) -> #result<Self> {
+                ::core::result::Result::Ok(Self { #(#decoded),* })
+            }
+        }
+
+        impl #name {
+            #(#constants)*
+
+            /// Start a query on the model's table.
+            #vis fn query() -> ::laravel::db::Builder<Self> {
+                ::laravel::model::__query()
+            }
+
+            /// Every row of the table.
+            #[track_caller]
+            #vis fn all() -> #future<Output = #result<::std::vec::Vec<Self>>> + #send {
+                Self::query().get()
+            }
+
+            /// The row whose key is `key`, or `None`.
+            #[track_caller]
+            #vis fn find(key: #key_ty) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
+                Self::query().find(key)
+            }
+
+            /// The row whose key is `key`, or a `ModelNotFound` error, a 404.
+            #[track_caller]
+            #vis fn find_or_fail(key: #key_ty) -> #future<Output = #result<Self>> + #send {
+                Self::query().find_or_fail(key)
+            }
+
+            /// The rows whose keys are in `keys`.
+            #[track_caller]
+            #vis fn find_many(
+                keys: impl ::core::iter::IntoIterator<Item = #key_ty>,
+            ) -> #future<Output = #result<::std::vec::Vec<Self>>> + #send {
+                Self::query().find_many(keys)
+            }
+
+            /// The first row that meets `condition`, or `None`.
+            #[track_caller]
+            #vis fn first_where(
+                condition: impl ::laravel::db::IntoCondition,
+            ) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
+                Self::query().filter(condition).first()
+            }
+
+            /// Insert a row from `input`, and return it as the database stored it.
+            #[track_caller]
+            #vis fn create(input: impl ::laravel::model::Fill<Self>) -> #future<Output = #result<Self>> + #send {
+                ::laravel::model::__create(input)
+            }
+
+            /// Delete the rows whose keys are in `keys`, one model at a time, and return how many were deleted.
+            #[track_caller]
+            #vis fn destroy(
+                keys: impl ::core::iter::IntoIterator<Item = #key_ty>,
+            ) -> #future<Output = #result<u64>> + #send {
+                ::laravel::model::__destroy::<Self>(keys)
+            }
+
+            /// The first row that meets `condition`, or a new row from `input` when none does.
+            #[track_caller]
+            #vis fn first_or_create(
+                condition: impl ::laravel::db::IntoCondition,
+                input: impl ::laravel::model::Fill<Self>,
+            ) -> #future<Output = #result<Self>> + #send {
+                ::laravel::model::__first_or_create(condition, input)
+            }
+
+            /// A new row from `input`, or the first row that meets `condition` when the insert
+            /// violates a unique index.
+            #[track_caller]
+            #vis fn create_or_first(
+                condition: impl ::laravel::db::IntoCondition,
+                input: impl ::laravel::model::Fill<Self>,
+            ) -> #future<Output = #result<Self>> + #send {
+                ::laravel::model::__create_or_first(condition, input)
+            }
+
+            /// The first row that meets `condition`, updated with `input`, or a new row from
+            /// `input` when none does.
+            #[track_caller]
+            #vis fn update_or_create(
+                condition: impl ::laravel::db::IntoCondition,
+                input: impl ::laravel::model::Fill<Self>,
+            ) -> #future<Output = #result<Self>> + #send {
+                ::laravel::model::__update_or_create(condition, input)
+            }
+
+            /// Insert `rows`, and update the `updates` columns of rows that conflict on the
+            /// `unique_by` columns instead.
+            #[track_caller]
+            #vis fn upsert<F: ::laravel::model::Fill<Self>>(
+                rows: impl ::core::iter::IntoIterator<Item = F>,
+                unique_by: impl ::laravel::model::Columns<Self>,
+                updates: impl ::laravel::model::Columns<Self>,
+            ) -> #future<Output = #result<u64>> + #send {
+                ::laravel::model::__upsert(rows, unique_by, updates)
+            }
+
+            /// Apply `changes`, then write the columns that changed.
+            #[track_caller]
+            #vis fn update<'a>(
+                &'a mut self,
+                changes: impl ::laravel::model::IntoChanges<Self> + 'a,
+            ) -> #future<Output = #result<()>> + #send + 'a {
+                ::laravel::model::__update(self, changes)
+            }
+
+            /// Add `amount` to `column` in the database and in this model.
+            #[track_caller]
+            #vis fn increment<'a, T>(
+                &'a mut self,
+                column: ::laravel::model::Column<Self, T>,
+                amount: T,
+            ) -> #future<Output = #result<()>> + #send + 'a
+            where
+                T: ::core::ops::Add<Output = T> + ::core::clone::Clone + ::laravel::db::IntoExpr + #send + 'a,
+            {
+                ::laravel::model::__increment(self, column, amount)
+            }
+
+            /// Delete the model's row.
+            #[track_caller]
+            #vis fn delete(self) -> #future<Output = #result<()>> + #send {
+                ::laravel::model::__delete(&self)
+            }
+
+            /// The model's row as the database has it now, or `None` when it's gone.
+            #[track_caller]
+            #vis fn fresh(&self) -> #future<Output = #result<::core::option::Option<Self>>> + #send + use<> {
+                ::laravel::model::__fresh(self)
+            }
+
+            /// Reload the model from its row, or fail with `ModelNotFound` when it's gone.
+            #[track_caller]
+            #vis fn refresh(&mut self) -> #future<Output = #result<()>> + #send + '_ {
+                ::laravel::model::__refresh(self)
+            }
+        }
+
+        impl ::laravel::routing::RouteModel for #name {
+            const PARAMETER: &'static str = #parameter;
+            type Key = #route_key_ty;
+
+            fn find(key: #route_key_ty) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
+                ::laravel::model::__find_by_route_key(key)
+            }
+        }
+
+        impl<S: #send + ::core::marker::Sync> ::laravel::axum::extract::FromRequestParts<S> for #name {
+            type Rejection = ::laravel::Error;
+
+            fn from_request_parts(
+                parts: &mut ::laravel::axum::http::request::Parts,
+                _state: &S,
+            ) -> #future<Output = #result<Self>> + #send {
+                ::laravel::model::__bind::<Self>(parts)
+            }
+        }
+    })
+}
+
+impl Column {
+    /// Read and remove the field's `#[key]`, `#[column("..")]`, and `#[default]` attributes.
+    fn of(field: &mut Field) -> syn::Result<Self> {
+        let ident = field.ident.clone().expect("named fields have names");
+        let mut is_key = false;
+        let mut name = None;
+        let mut error = None;
+        field.attrs.retain(|attr| {
+            let result = if attr.path().is_ident("key") {
+                attr.meta.require_path_only().map(|_| is_key = true)
+            } else if attr.path().is_ident("column") {
+                attr.parse_args::<LitStr>().map(|column| name = Some(column))
+            } else if attr.path().is_ident("default") {
+                attr.meta.require_path_only().map(drop)
+            } else {
+                return true;
+            };
+            if let Err(cause) = result {
+                error.get_or_insert(cause);
+            }
+            false
+        });
+        if let Some(error) = error {
+            return Err(error);
+        }
+
+        let field_name = ident.unraw().to_string();
+        if GENERATED.contains(&field_name.as_str()) {
+            return Err(syn::Error::new_spanned(
+                &ident,
+                format!(
+                    "`{field_name}` is the name of a method that `#[model]` generates; rename the field and keep \
+                     its column with `#[column(\"{field_name}\")]`"
+                ),
+            ));
+        }
+
+        Ok(Self {
+            name: name.unwrap_or_else(|| LitStr::new(&field_name, ident.span())),
+            ty: field.ty.to_token_stream(),
+            ident,
+            is_key,
+        })
+    }
+}
+
+/// The field marked `#[key]`, or the `id` field.
+fn key<'a>(columns: &'a [Column], name: &Ident) -> syn::Result<&'a Column> {
+    let mut marked = columns.iter().filter(|column| column.is_key);
+    match (marked.next(), marked.next()) {
+        (Some(_), Some(second)) => Err(syn::Error::new_spanned(
+            &second.ident,
+            "a model has one key; mark only one field `#[key]`",
+        )),
+        (Some(key), None) => Ok(key),
+        (None, _) => columns.iter().find(|column| column.ident == "id").ok_or_else(|| {
+            syn::Error::new_spanned(
+                name,
+                "a model needs a key: add an `id` field, or mark the key field `#[key]`",
+            )
+        }),
+    }
+}
+
+/// The `Stamp` for the field named `field`, if the model has one.
+fn stamp(columns: &[Column], field: &str) -> TokenStream {
+    match columns.iter().find(|column| column.ident == field) {
+        Some(Column { ident, ty, name, .. }) => quote_spanned! {ty.span()=>
+            ::core::option::Option::Some(::laravel::model::Stamp::<Self> {
+                name: #name,
+                set: |model, now| model.#ident = ::laravel::model::__stamp(now),
+            })
+        },
+        None => quote!(::core::option::Option::None),
+    }
+}
+
+/// `BlogPost` as `blog_post`.
+fn snake_case(name: &str) -> String {
+    let mut snake = String::with_capacity(name.len() + 4);
+    for (index, character) in name.chars().enumerate() {
+        if character.is_uppercase() && index > 0 {
+            snake.push('_');
+        }
+        snake.extend(character.to_lowercase());
+    }
+
+    snake
+}
+
+/// The plural of a snake_case name's last word, as `laravel::str` forms it: `blog_post` as `blog_posts`.
+fn plural(snake: &str) -> String {
+    let (stem, word) = snake.rsplit_once('_').map_or(("", snake), |(stem, word)| (stem, word));
+    let word = pluralizer::pluralize(word, 2, false);
+    if stem.is_empty() {
+        word
+    } else {
+        format!("{stem}_{word}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tables_are_plural_snake_case_names() {
+        for (name, table) in [
+            ("User", "users"),
+            ("BlogPost", "blog_posts"),
+            ("Category", "categories"),
+            ("Box", "boxes"),
+            ("Match", "matches"),
+            ("Wish", "wishes"),
+            ("Key", "keys"),
+            ("Person", "people"),
+        ] {
+            assert_eq!(plural(&snake_case(name)), table, "{name}");
+        }
+    }
+
+    #[test]
+    fn invalid_models_have_actionable_errors() {
+        for (options, input, message) in [
+            ("", "struct User(i64);", "requires a struct with named fields"),
+            ("", "struct User<T> { id: T }", "without generic parameters"),
+            ("", "struct User { name: String }", "a model needs a key"),
+            (
+                "",
+                "struct User { #[key] a: i64, #[key] b: i64 }",
+                "mark only one field `#[key]`",
+            ),
+            ("", "struct User { id: i64, find: String }", "#[column(\"find\")]"),
+            (
+                "",
+                "struct User { id: i64, #[column] name: String }",
+                "expected attribute arguments",
+            ),
+            ("", "struct User { #[key = 1] id: i64 }", "unexpected token"),
+            ("table = 1", "struct User { id: i64 }", "`table` is a string"),
+            (
+                "tables = \"users\"",
+                "struct User { id: i64 }",
+                "takes `table`, `connection` and `route_key`",
+            ),
+            (
+                "table = \"a\", table = \"b\"",
+                "struct User { id: i64 }",
+                "`table` is given twice",
+            ),
+            (
+                "route_key = \"slug\"",
+                "struct User { id: i64 }",
+                "no field is named `slug`",
+            ),
+        ] {
+            let error = syn::parse_str::<Options>(options)
+                .and_then(|options| expand(options, syn::parse_str(input).unwrap()))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(message), "{input}: {error}");
+        }
+    }
+}

@@ -9,6 +9,7 @@
 //! - `laravel::db::{query!, migrations!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `laravel::mail::Mailable`
+//! - `#[laravel::model::model]` and `laravel::model::Fill`
 //! - `#[laravel::notification]` and `#[laravel::notification::channel]`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
@@ -24,6 +25,7 @@ mod command;
 mod debug_handler;
 mod embed;
 mod event;
+mod fill;
 mod from_row;
 mod job;
 mod job_middleware;
@@ -31,6 +33,7 @@ mod listener;
 mod mailable;
 mod middleware;
 mod migrations;
+mod model;
 mod notification;
 mod once;
 mod policy;
@@ -87,6 +90,16 @@ pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(FromRow, attributes(db))]
 pub fn from_row(input: TokenStream) -> TokenStream {
     expand(input, from_row::expand)
+}
+
+#[proc_macro_attribute]
+pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(input, |item| model::expand(syn::parse(args)?, item))
+}
+
+#[proc_macro_derive(Fill, attributes(fill))]
+pub fn fill(input: TokenStream) -> TokenStream {
+    expand(input, fill::expand)
 }
 
 #[proc_macro_derive(Json)]

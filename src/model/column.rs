@@ -1,0 +1,282 @@
+//! Typed column tokens: `User::email` as a `Column<User, String>`.
+
+use std::fmt;
+use std::marker::PhantomData;
+
+use super::Model;
+use crate::db::{Condition, Expr, IntoColumn, IntoExpr, Order, Selection, col};
+
+/// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
+/// per field.
+///
+/// It works wherever a query takes a column, such as `order_by`, `select`, and `pluck`, as the
+/// column qualified with the model's table. Its comparisons take only values of the column's type:
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::model::model;
+/// use laravel::time::Timestamp;
+///
+/// #[model]
+/// #[derive(Clone)]
+/// pub struct Post {
+///     pub id: i64,
+///     pub title: String,
+///     pub votes: i64,
+///     pub published_at: Option<Timestamp>,
+///     pub created_at: Timestamp,
+///     pub updated_at: Timestamp,
+/// }
+///
+/// let posts = Post::query()
+///     .filter(Post::title.starts_with("Laravel") & Post::votes.ge(10))
+///     .filter(!Post::published_at.is_null() & Post::updated_at.gt(Post::created_at))
+///     .order_by(Post::votes.desc())
+///     .get()
+///     .await?;
+/// # Ok(()) }
+/// ```
+///
+/// A value of another type doesn't compile:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+/// let condition = User::id.eq("x");
+/// ```
+///
+/// Only a column of an `Option` type has `is_null`:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// let condition = User::name.is_null();
+/// ```
+///
+/// Only a text column has `like` and its relatives:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub votes: i64 }
+/// let condition = User::votes.contains("1");
+/// ```
+pub struct Column<M, T> {
+    name: &'static str,
+    get: fn(&M) -> &T,
+    get_mut: fn(&mut M) -> &mut T,
+    model: PhantomData<fn() -> (M, T)>,
+}
+
+impl<M, T> Clone for Column<M, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M, T> Copy for Column<M, T> {}
+
+impl<M, T> fmt::Debug for Column<M, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("Column").field(&self.name).finish()
+    }
+}
+
+impl<M, T> Column<M, T> {
+    #[doc(hidden)]
+    pub const fn __new(name: &'static str, get: fn(&M) -> &T, get_mut: fn(&mut M) -> &mut T) -> Self {
+        Self {
+            name,
+            get,
+            get_mut,
+            model: PhantomData,
+        }
+    }
+
+    /// The column's name, without the table.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The model's value of this column.
+    pub(crate) fn get<'a>(&self, model: &'a M) -> &'a T {
+        (self.get)(model)
+    }
+
+    #[doc(hidden)]
+    pub fn __get_mut<'a>(&self, model: &'a mut M) -> &'a mut T {
+        (self.get_mut)(model)
+    }
+}
+
+impl<M: Model, T> Column<M, T> {
+    /// `=`.
+    pub fn eq(self, value: impl ComparableTo<T>) -> Condition {
+        self.expr().eq(value.into_expr())
+    }
+
+    /// `<>`.
+    pub fn ne(self, value: impl ComparableTo<T>) -> Condition {
+        self.expr().ne(value.into_expr())
+    }
+
+    /// `<`.
+    pub fn lt(self, value: impl ComparableTo<T>) -> Condition {
+        self.expr().lt(value.into_expr())
+    }
+
+    /// `<=`.
+    pub fn le(self, value: impl ComparableTo<T>) -> Condition {
+        self.expr().le(value.into_expr())
+    }
+
+    /// `>`.
+    pub fn gt(self, value: impl ComparableTo<T>) -> Condition {
+        self.expr().gt(value.into_expr())
+    }
+
+    /// `>=`.
+    pub fn ge(self, value: impl ComparableTo<T>) -> Condition {
+        self.expr().ge(value.into_expr())
+    }
+
+    /// `in (...)`. An empty list matches no rows.
+    pub fn is_in(self, values: impl IntoIterator<Item: ComparableTo<T>>) -> Condition {
+        let values: Vec<Expr> = values.into_iter().map(IntoExpr::into_expr).collect();
+        self.expr().is_in(values)
+    }
+
+    /// `between low and high`.
+    pub fn between(self, low: impl ComparableTo<T>, high: impl ComparableTo<T>) -> Condition {
+        self.expr().between(low.into_expr(), high.into_expr())
+    }
+
+    /// Order by this column, ascending.
+    pub fn asc(self) -> Order {
+        self.expr().asc()
+    }
+
+    /// Order by this column, descending.
+    pub fn desc(self) -> Order {
+        self.expr().desc()
+    }
+
+    /// The column as an expression, qualified with the model's table, such as `"users"."email"`.
+    pub fn expr(self) -> Expr {
+        col(format!("{}.{}", M::META.table, self.name))
+    }
+}
+
+impl<M: Model, T> Column<M, Option<T>> {
+    /// `is null`. Negate it with `!` for `is not null`.
+    pub fn is_null(self) -> Condition {
+        self.expr().is_null()
+    }
+}
+
+macro_rules! text_matches {
+    ($($column:ty),*) => { $(
+        impl<M: Model> Column<M, $column> {
+            /// A `like` match with a pattern in which `%` matches any text and `_` matches one
+            /// character. PostgreSQL ignores case. MySQL and SQLite ignore case with their default
+            /// collations, and SQLite only for ASCII letters.
+            pub fn like(self, pattern: impl AsRef<str>) -> Condition {
+                self.expr().like(pattern.as_ref().to_owned())
+            }
+
+            /// Whether the value starts with `text`. `%` and `_` in `text` match only themselves,
+            /// and case is ignored as for [`Self::like`].
+            pub fn starts_with(self, text: impl AsRef<str>) -> Condition {
+                self.expr().like_text("", text.as_ref(), "%")
+            }
+
+            /// Whether the value ends with `text`, as for [`Self::starts_with`].
+            pub fn ends_with(self, text: impl AsRef<str>) -> Condition {
+                self.expr().like_text("%", text.as_ref(), "")
+            }
+
+            /// Whether the value contains `text`, as for [`Self::starts_with`].
+            pub fn contains(self, text: impl AsRef<str>) -> Condition {
+                self.expr().like_text("%", text.as_ref(), "%")
+            }
+        }
+    )* };
+}
+
+text_matches!(String, Option<String>);
+
+impl<M: Model, T> IntoExpr for Column<M, T> {
+    fn into_expr(self) -> Expr {
+        self.expr()
+    }
+}
+
+impl<M: Model, T> IntoColumn for Column<M, T> {
+    fn into_column(self) -> Expr {
+        self.expr()
+    }
+}
+
+impl<M: Model, T> From<Column<M, T>> for Expr {
+    fn from(column: Column<M, T>) -> Self {
+        column.expr()
+    }
+}
+
+impl<M: Model, T> From<Column<M, T>> for Order {
+    fn from(column: Column<M, T>) -> Self {
+        column.asc()
+    }
+}
+
+impl<M: Model, T> From<Column<M, T>> for Selection {
+    fn from(column: Column<M, T>) -> Self {
+        column.expr().into()
+    }
+}
+
+/// A value that a column of type `T` compares with: a `T`, a reference to one, or another column
+/// of type `T`. A column of `Option<T>` also compares with a `T` and with `None`. Text columns
+/// take `&str`, and integer columns take any integer type.
+#[diagnostic::on_unimplemented(
+    message = "a `{T}` column can't be compared with `{Self}`",
+    label = "expected a value of the column's type",
+    note = "compare a column with a value of its own type, or use `col(..)` for an untyped comparison"
+)]
+pub trait ComparableTo<T>: IntoExpr {}
+
+impl<T: IntoExpr> ComparableTo<T> for T {}
+
+impl<'a, T> ComparableTo<T> for &'a T where &'a T: IntoExpr {}
+
+impl<T: IntoExpr> ComparableTo<Option<T>> for T {}
+
+impl<'a, T> ComparableTo<Option<T>> for &'a T where &'a T: IntoExpr {}
+
+impl ComparableTo<String> for &str {}
+
+impl ComparableTo<Option<String>> for &str {}
+
+impl<N: Model, T> ComparableTo<T> for Column<N, T> {}
+
+impl<N: Model, T> ComparableTo<Option<T>> for Column<N, T> {}
+
+impl<N: Model, T> ComparableTo<T> for Column<N, Option<T>> {}
+
+macro_rules! comparable_integers {
+    ($($column:ty: $($value:ty),*;)*) => { $( $(
+        impl ComparableTo<$column> for $value {}
+        impl ComparableTo<Option<$column>> for $value {}
+    )* )* };
+}
+
+comparable_integers! {
+    i16: i8, i32, i64, u8, u16, u32, u64;
+    i32: i8, i16, i64, u8, u16, u32, u64;
+    i64: i8, i16, i32, u8, u16, u32, u64;
+    u16: i8, i16, i32, i64, u8, u32, u64;
+    u32: i8, i16, i32, i64, u8, u16, u64;
+    u64: i8, i16, i32, i64, u8, u16, u32;
+    f32: f64;
+    f64: f32;
+}

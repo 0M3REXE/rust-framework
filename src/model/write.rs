@@ -1,0 +1,394 @@
+//! Writing models: `Fill` values, `create`, `update`, and `delete`.
+
+use std::ops::Add;
+use std::panic::Location;
+
+use super::query::{__query, key_is};
+use super::{Column, KeySource, Model, ModelKey};
+use crate::Result;
+use crate::db::{IntoCondition, IntoExpr, Values, col};
+use crate::hash::PasswordHash;
+use crate::time::Timestamp;
+
+/// A change that [`update`](super::model) applies to a model: a [`Fill`] value, or a closure
+/// that changes the model.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub votes: i64, pub nickname: Option<String> }
+/// # async fn example(mut user: User) -> laravel::Result<()> {
+/// user.update(|user: &mut User| user.votes += 1).await?;
+/// user.update(|user: &mut User| user.nickname = None).await?;
+/// # Ok(()) }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't change a `{M}`",
+    label = "expected a `Fill` value or a closure",
+    note = "pass a struct that derives `Fill` with `#[fill({M})]`, or a closure such as `|model: &mut {M}| ..`"
+)]
+pub trait IntoChanges<M>: Send {
+    /// Apply the change to `model`.
+    ///
+    /// # Errors
+    /// Fails when a value can't be prepared, such as when a password can't be hashed.
+    fn apply(self, model: &mut M) -> impl Future<Output = Result<()>> + Send;
+}
+
+impl<M: Send, C: FnOnce(&mut M) + Send> IntoChanges<M> for C {
+    async fn apply(self, model: &mut M) -> Result<()> {
+        self(model);
+        Ok(())
+    }
+}
+
+/// Column values for a model `M`, which [`create`](super::model) inserts and `update` applies.
+/// Derive it with [`#[derive(Fill)]`](macro@super::Fill).
+pub trait Fill<M: Model>: IntoChanges<M> {
+    /// The values to insert, by column name.
+    ///
+    /// # Errors
+    /// Fails when a value can't be prepared, such as when a password can't be hashed.
+    fn values(self) -> impl Future<Output = Result<Values>> + Send;
+}
+
+/// A [`Fill`] field's value, as the value of a column of type `T`: a `T`, a `T` for an
+/// `Option<T>` column, or a `String` for a [`PasswordHash`] column, which stores its hash.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` field can't fill a `{T}` column",
+    label = "expected a field of the column's type",
+    note = "a field fills a column of its own type, a column of `Option` of its type, or, as a `String`, a `PasswordHash` column"
+)]
+pub trait FillValue<T>: Send {
+    /// The column's value.
+    ///
+    /// # Errors
+    /// Fails when the value can't be prepared, such as when a password can't be hashed.
+    fn fill(self) -> impl Future<Output = Result<T>> + Send;
+}
+
+impl<T: Send> FillValue<T> for T {
+    async fn fill(self) -> Result<T> {
+        Ok(self)
+    }
+}
+
+impl<T: Send> FillValue<Option<T>> for T {
+    async fn fill(self) -> Result<Option<T>> {
+        Ok(Some(self))
+    }
+}
+
+impl FillValue<PasswordHash> for String {
+    async fn fill(self) -> Result<PasswordHash> {
+        crate::hash::make(self).await
+    }
+}
+
+impl<M, T> Column<M, T> {
+    #[doc(hidden)]
+    pub fn __fill<V: FillValue<T>>(self, value: V) -> impl Future<Output = Result<T>> + Send {
+        value.fill()
+    }
+}
+
+/// Columns of model `M` for [`upsert`](super::model): an array of columns of one type, or a
+/// tuple, such as `(User::email, User::votes)`.
+pub trait Columns<M> {
+    /// The columns' names.
+    fn names(self) -> Vec<&'static str>;
+}
+
+impl<M, T, const N: usize> Columns<M> for [Column<M, T>; N] {
+    fn names(self) -> Vec<&'static str> {
+        self.iter().map(Column::name).collect()
+    }
+}
+
+macro_rules! column_tuples {
+    ($(($($item:ident $index:tt),+)),+) => { $(
+        impl<M, $($item),+> Columns<M> for ($(Column<M, $item>,)+) {
+            fn names(self) -> Vec<&'static str> {
+                vec![$(self.$index.name()),+]
+            }
+        }
+    )+ };
+}
+
+column_tuples!(
+    (A 0),
+    (A 0, B 1),
+    (A 0, B 1, C 2),
+    (A 0, B 1, C 2, D 3),
+    (A 0, B 1, C 2, D 3, E 4),
+    (A 0, B 1, C 2, D 3, E 4, F 5)
+);
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __create<M: Model>(input: impl Fill<M>) -> impl Future<Output = Result<M>> + Send {
+    create(input, Location::caller())
+}
+
+/// Insert `input` with the timestamps and a key, then read the row back from the writer, so the
+/// model holds the database's defaults.
+async fn create<M: Model>(input: impl Fill<M>, location: &'static Location<'static>) -> Result<M> {
+    let mut values = with_timestamps::<M>(input.values().await?, crate::now().timestamp());
+    let key = M::META.key.name();
+    let query = __query::<M>().called_at(location);
+    let inserted = match values.get(key).cloned() {
+        Some(inserted) => {
+            query.insert(values).await?;
+            inserted
+        }
+        None => match M::Key::source() {
+            KeySource::Database => query.insert_get_id(values, key).await?.into_expr(),
+            KeySource::Generated(generated) => {
+                values = values.set(key, generated.clone());
+                query.insert(values).await?;
+                generated.into_expr()
+            }
+            KeySource::Input => {
+                let message = format!("can't create a `{}` without its key `{key}`", M::META.name);
+                return Err(crate::abort_with(500, message).at(location));
+            }
+        },
+    };
+
+    query
+        .use_write_connection()
+        .filter(key_is::<M>(inserted))
+        .first()
+        .await?
+        .ok_or_else(|| {
+            let message = format!("can't read the new `{}` back by its key", M::META.name);
+            crate::abort_with(500, message).at(location)
+        })
+}
+
+/// Set the model's timestamp columns to `now`, unless the values already set them.
+fn with_timestamps<M: Model>(mut values: Values, now: Timestamp) -> Values {
+    for stamp in [M::META.created_at, M::META.updated_at].iter().flatten() {
+        if values.get(stamp.name).is_none() {
+            values = values.set(stamp.name, now);
+        }
+    }
+
+    values
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __update<'a, M: Model>(
+    model: &'a mut M,
+    changes: impl IntoChanges<M> + 'a,
+) -> impl Future<Output = Result<()>> + Send + 'a {
+    update(model, changes, Location::caller())
+}
+
+/// Apply `changes`, then write the columns whose encoded values changed, and `updated_at`.
+async fn update<M: Model>(
+    model: &mut M,
+    changes: impl IntoChanges<M>,
+    location: &'static Location<'static>,
+) -> Result<()> {
+    let key = key_of(model);
+    let before: Vec<_> = M::META
+        .columns
+        .iter()
+        .map(|field| (field.value)(model).into_owned())
+        .collect();
+    changes.apply(model).await?;
+
+    let mut changed = Values::new();
+    for (field, before) in M::META.columns.iter().zip(before) {
+        let after = (field.value)(model);
+        if after != before {
+            changed = changed.set(field.name, after.into_owned());
+        }
+    }
+    if changed.0.is_empty() {
+        return Ok(());
+    }
+
+    if let Some(stamp) = M::META.updated_at {
+        let now = crate::now().timestamp();
+        (stamp.set)(model, now);
+        changed = changed.set(stamp.name, now);
+    }
+    __query::<M>()
+        .called_at(location)
+        .filter(key_is::<M>(key))
+        .update(changed)
+        .await?;
+
+    Ok(())
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __increment<'a, M: Model, T>(
+    model: &'a mut M,
+    column: Column<M, T>,
+    amount: T,
+) -> impl Future<Output = Result<()>> + Send + 'a
+where
+    T: Add<Output = T> + Clone + IntoExpr + Send + 'a,
+{
+    let now = crate::now().timestamp();
+    let mut values = Values::new().set(column.name(), col(column.name()) + amount.clone());
+    if let Some(stamp) = M::META.updated_at {
+        values = values.set(stamp.name, now);
+    }
+    let incremented = __query::<M>().filter(key_is::<M>(key_of(model))).update(values);
+
+    async move {
+        incremented.await?;
+        let field = column.__get_mut(model);
+        *field = field.clone() + amount;
+        if let Some(stamp) = M::META.updated_at {
+            (stamp.set)(model, now);
+        }
+
+        Ok(())
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __delete<M: Model>(model: &M) -> impl Future<Output = Result<()>> + Send + use<M> {
+    let deleted = __query::<M>().filter(key_is::<M>(key_of(model))).delete();
+    async move {
+        deleted.await?;
+        Ok(())
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __destroy<M: Model>(keys: impl IntoIterator<Item = M::Key>) -> impl Future<Output = Result<u64>> + Send {
+    let location = Location::caller();
+    let models = __query::<M>().find_many(keys);
+    async move {
+        let mut deleted = 0;
+        for model in models.await? {
+            deleted += __query::<M>()
+                .called_at(location)
+                .filter(key_is::<M>(key_of(&model)))
+                .delete()
+                .await?;
+        }
+
+        Ok(deleted)
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __fresh<M: Model>(model: &M) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
+    __query::<M>().find(key_of(model))
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __refresh<M: Model>(model: &mut M) -> impl Future<Output = Result<()>> + Send + '_ {
+    let fresh = __query::<M>().find_or_fail(key_of(model));
+    async move {
+        *model = fresh.await?;
+        Ok(())
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __first_or_create<M: Model>(
+    condition: impl IntoCondition,
+    input: impl Fill<M>,
+) -> impl Future<Output = Result<M>> + Send {
+    let location = Location::caller();
+    let existing = __query::<M>().filter(condition).first();
+    async move {
+        match existing.await? {
+            Some(model) => Ok(model),
+            None => create(input, location).await,
+        }
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __create_or_first<M: Model>(
+    condition: impl IntoCondition,
+    input: impl Fill<M>,
+) -> impl Future<Output = Result<M>> + Send {
+    let location = Location::caller();
+    let existing = __query::<M>()
+        .called_at(location)
+        .use_write_connection()
+        .filter(condition);
+    async move {
+        match create(input, location).await {
+            Err(error) if crate::db::is_unique_violation(&error) => existing.first().await?.ok_or(error),
+            created => created,
+        }
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __update_or_create<M: Model>(
+    condition: impl IntoCondition,
+    input: impl Fill<M>,
+) -> impl Future<Output = Result<M>> + Send {
+    let location = Location::caller();
+    let existing = __query::<M>().filter(condition).first();
+    async move {
+        let Some(mut model) = existing.await? else {
+            return create(input, location).await;
+        };
+        update(&mut model, input, location).await?;
+
+        Ok(model)
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __upsert<M: Model, F: Fill<M>>(
+    rows: impl IntoIterator<Item = F>,
+    unique_by: impl Columns<M>,
+    updates: impl Columns<M>,
+) -> impl Future<Output = Result<u64>> + Send {
+    let location = Location::caller();
+    let rows: Vec<F> = rows.into_iter().collect();
+    let unique_by = unique_by.names();
+    let mut updates = updates.names();
+    if let Some(stamp) = M::META.updated_at
+        && !updates.contains(&stamp.name)
+    {
+        updates.push(stamp.name);
+    }
+
+    async move {
+        let now = crate::now().timestamp();
+        let key = M::META.key.name();
+        let mut values = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut row = with_timestamps::<M>(row.values().await?, now);
+            if row.get(key).is_none()
+                && let KeySource::Generated(generated) = M::Key::source()
+            {
+                row = row.set(key, generated);
+            }
+            values.push(row);
+        }
+
+        __query::<M>()
+            .called_at(location)
+            .upsert(values, unique_by, updates)
+            .await
+    }
+}
+
+fn key_of<M: Model>(model: &M) -> M::Key {
+    M::META.key.get(model).clone()
+}

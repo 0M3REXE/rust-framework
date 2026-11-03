@@ -1,0 +1,143 @@
+use proc_macro2::TokenStream;
+use quote::{quote, quote_spanned};
+use syn::spanned::Spanned;
+use syn::{Attribute, Data, DataStruct, DeriveInput, Field, Fields, Ident, LitStr, Path};
+
+pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
+    if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
+        return Err(syn::Error::new_spanned(
+            &input.generics,
+            "`Fill` requires a struct without generic parameters",
+        ));
+    }
+    let model = model(&input.attrs, &input.ident)?;
+    let Data::Struct(DataStruct {
+        fields: Fields::Named(fields),
+        ..
+    }) = &input.data
+    else {
+        return Err(syn::Error::new_spanned(
+            &input.ident,
+            "`Fill` requires a struct with named fields",
+        ));
+    };
+
+    let mut values = Vec::new();
+    let mut changes = Vec::new();
+    for field in &fields.named {
+        let ident = field.ident.as_ref().expect("named fields have names");
+        let column = column(field)?;
+        let span = field.ty.span();
+        values.push(quote_spanned! {span=>
+            values = values.set(#model::#column.name(), #model::#column.__fill(self.#ident).await?);
+        });
+        changes.push(quote_spanned! {span=>
+            let value = #model::#column.__fill(self.#ident).await?;
+            *#model::#column.__get_mut(model) = value;
+        });
+    }
+    let name = &input.ident;
+
+    Ok(quote! {
+        impl ::laravel::model::Fill<#model> for #name {
+            async fn values(self) -> ::laravel::Result<::laravel::db::Values> {
+                let mut values = ::laravel::db::Values::new();
+                #(#values)*
+                ::core::result::Result::Ok(values)
+            }
+        }
+
+        impl ::laravel::model::IntoChanges<#model> for #name {
+            async fn apply(self, model: &mut #model) -> ::laravel::Result<()> {
+                #(#changes)*
+                ::core::result::Result::Ok(())
+            }
+        }
+    })
+}
+
+/// The model that the container's `#[fill(Model)]` names.
+fn model(attrs: &[Attribute], name: &Ident) -> syn::Result<Path> {
+    let mut models = attrs.iter().filter(|attr| attr.path().is_ident("fill"));
+    let (Some(attr), None) = (models.next(), models.next()) else {
+        return Err(syn::Error::new_spanned(
+            name,
+            "name the model that `Fill` fills once, such as `#[fill(User)]`",
+        ));
+    };
+
+    attr.parse_args()
+}
+
+/// The model column that a field fills: the field's own name, or the one `#[fill(column = "..")]` names.
+fn column(field: &Field) -> syn::Result<Ident> {
+    let ident = field.ident.as_ref().expect("named fields have names");
+    let mut column: Option<LitStr> = None;
+    for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("fill")) {
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("column") {
+                return Err(meta.error("`Fill` fields take `#[fill(column = \"..\")]`"));
+            }
+            if column.is_some() {
+                return Err(meta.error("`column` is given twice"));
+            }
+            column = Some(meta.value()?.parse()?);
+            Ok(())
+        })?;
+    }
+
+    let Some(column) = column else {
+        return Ok(ident.clone());
+    };
+    let value = column.value();
+    if syn::parse_str::<Ident>(&value).is_ok() {
+        return Ok(Ident::new(&value, column.span()));
+    }
+    if syn::parse_str::<Ident>(&format!("r#{value}")).is_ok() {
+        return Ok(Ident::new_raw(&value, column.span()));
+    }
+
+    Err(syn::Error::new_spanned(
+        &column,
+        "`column` names a field of the model, such as `\"email\"`",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_fills_have_actionable_errors() {
+        for (input, message) in [
+            ("struct Register { name: String }", "such as `#[fill(User)]`"),
+            (
+                "#[fill(User)] #[fill(Post)] struct Register { name: String }",
+                "such as `#[fill(User)]`",
+            ),
+            (
+                "#[fill(User)] struct Register(String);",
+                "requires a struct with named fields",
+            ),
+            (
+                "#[fill(User)] struct Register<T> { name: T }",
+                "without generic parameters",
+            ),
+            (
+                "#[fill(User)] struct Register { #[fill(rename = \"a\")] name: String }",
+                "`#[fill(column",
+            ),
+            (
+                "#[fill(User)] struct Register { #[fill(column = \"a\", column = \"b\")] name: String }",
+                "`column` is given twice",
+            ),
+            (
+                "#[fill(User)] struct Register { #[fill(column = \"two words\")] name: String }",
+                "names a field of the model",
+            ),
+        ] {
+            let error = expand(syn::parse_str(input).unwrap()).unwrap_err().to_string();
+            assert!(error.contains(message), "{input}: {error}");
+        }
+    }
+}

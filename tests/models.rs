@@ -1,0 +1,637 @@
+use std::sync::{Arc, Mutex};
+
+use laravel::auth::{Access, Authenticatable, UserProvider, policy};
+use laravel::config::database::ConnectionConfig;
+use laravel::db::{self, Value};
+use laravel::hash::PasswordHash;
+use laravel::model::{Fill, ModelNotFound, model};
+use laravel::str::Uuid;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+use serde_json::json;
+
+#[model]
+#[derive(Clone, Debug, PartialEq)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub password: PasswordHash,
+    #[default]
+    pub votes: i64,
+    pub nickname: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[derive(Fill)]
+#[fill(User)]
+pub struct Register {
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Deserialize, Validate, Fill)]
+#[fill(User)]
+pub struct UpdateProfile {
+    #[validate(required, max_length = 255)]
+    pub name: String,
+    #[validate(required)]
+    #[fill(column = "nickname")]
+    pub handle: String,
+}
+
+#[model(table = "people", connection = "directory", route_key = "slug")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Person {
+    #[key]
+    pub uuid: Uuid,
+    pub slug: String,
+    #[column("is_admin")]
+    pub admin: bool,
+}
+
+#[derive(Fill)]
+#[fill(Person)]
+pub struct NewPerson {
+    pub slug: String,
+    pub admin: bool,
+}
+
+#[model]
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlogPost {
+    pub id: i64,
+    pub user_id: i64,
+    pub title: String,
+}
+
+#[derive(Deserialize, Validate, Fill)]
+#[fill(BlogPost)]
+#[validate(authorize(BlogPostPolicy::update, route("blog_post")))]
+pub struct Retitle {
+    #[validate(required)]
+    pub title: String,
+}
+
+#[derive(Fill)]
+#[fill(BlogPost)]
+pub struct NewPost {
+    pub user_id: i64,
+    pub title: String,
+}
+
+fn register(name: &str, email: &str) -> Register {
+    Register {
+        name: name.into(),
+        email: email.into(),
+        password: "secret".into(),
+    }
+}
+
+fn connection() -> ConnectionConfig {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+    connection
+}
+
+fn app() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(|config, _| {
+            config.database.default = "app".into();
+            config.database.add_connection("app", connection());
+            config.database.add_connection("directory", connection());
+        })
+        .with_services(|app| {
+            app.instance(Accounts);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Accounts>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/users/{user}", |user: User| async move { user.name });
+                route.get("/people/{person}", |person: Person| async move { person.slug });
+                route.put("/blog-posts/{blog_post}", retitle);
+            });
+        })
+        .create()
+}
+
+async fn retitle(mut post: BlogPost, Valid(input): Valid<Retitle>) -> laravel::Result<String> {
+    post.update(input).await?;
+
+    Ok(post.title)
+}
+
+async fn create_tables() -> laravel::Result<()> {
+    db::default_connection()?
+        .schema()
+        .create("users", |table| {
+            table.id();
+            table.string("name");
+            table.string("email").unique();
+            table.string("password");
+            table.big_integer("votes").default(0);
+            table.string("nickname").nullable();
+            table.timestamps();
+        })
+        .await?;
+    db::default_connection()?
+        .schema()
+        .create("blog_posts", |table| {
+            table.id();
+            table.big_integer("user_id");
+            table.string("title");
+        })
+        .await?;
+    db::connection("directory")?
+        .schema()
+        .create("people", |table| {
+            table.uuid("uuid").primary();
+            table.string("slug").unique();
+            table.boolean("is_admin");
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// The SQL of every query that runs while `run` does.
+async fn statements<T>(run: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<(T, Vec<String>)> {
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let listening = Arc::new(Mutex::new(true));
+    db::listen({
+        let statements = Arc::clone(&statements);
+        let listening = Arc::clone(&listening);
+        move |query| {
+            if *listening.lock().unwrap() {
+                statements.lock().unwrap().push(query.sql.clone());
+            }
+        }
+    });
+    let result = run().await?;
+    *listening.lock().unwrap() = false;
+    let statements = statements.lock().unwrap().clone();
+
+    Ok((result, statements))
+}
+
+fn value(value: impl Into<Value<'static>>) -> Value<'static> {
+    value.into()
+}
+
+fn at(time: &str) -> Timestamp {
+    time.parse().unwrap()
+}
+
+#[tokio::test]
+async fn create_returns_the_stored_row_with_its_key_timestamps_and_defaults() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+
+        assert_eq!((taylor.id, abigail.id), (1, 2));
+        assert_eq!(taylor.name, "Taylor");
+        assert_eq!(taylor.votes, 0, "the database supplies the default");
+        assert_eq!(taylor.nickname, None);
+        assert_eq!(taylor.created_at, at("2026-11-03T09:00:00Z"));
+        assert_eq!(taylor.updated_at, at("2026-11-03T09:00:00Z"));
+        assert!(
+            laravel::hash::check("secret", &taylor.password).await,
+            "the password is hashed"
+        );
+        assert_eq!(User::all().await?, [taylor, abigail]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn find_uses_the_key_and_find_or_fail_is_a_404() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+
+        assert_eq!(User::find(1).await?, Some(taylor.clone()));
+        assert_eq!(User::find(3).await?, None);
+        assert_eq!(User::find_or_fail(2).await?, abigail);
+        assert_eq!(User::find_many([2, 1]).await?.len(), 2);
+        assert_eq!(
+            User::first_where(User::email.eq("abigail@laravel.com")).await?,
+            Some(abigail.clone())
+        );
+        assert_eq!(User::query().filter(User::name.eq("Taylor")).sole().await?, taylor);
+
+        let missing = User::find_or_fail(3).await.unwrap_err();
+        assert_eq!(missing.status(), 404);
+        assert_eq!(missing.to_string(), "no `User` has the key `3`");
+        assert!(missing.is::<ModelNotFound>());
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn typed_columns_compile_to_qualified_sql() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        let query = User::query()
+            .filter(User::votes.gt(100) & User::email.ends_with("@laravel.com") | User::nickname.is_null())
+            .filter(User::updated_at.gt(User::created_at))
+            .filter(User::id.is_in([1, 2]))
+            .order_by(User::name.desc())
+            .order_by(User::id);
+        let sql = query.to_sql()?;
+        assert_eq!(
+            sql.text(),
+            "select * from `users` where ((`users`.`votes` > ? and `users`.`email` like ? escape '\\') or \
+             `users`.`nickname` is null) and `users`.`updated_at` > `users`.`created_at` and `users`.`id` in \
+             (?, ?) order by `users`.`name` desc, `users`.`id` asc"
+        );
+        assert_eq!(
+            sql.bindings(),
+            [value(100_i32), value("%@laravel.com"), value(1_i32), value(2_i32)]
+        );
+
+        let sql = User::query()
+            .select([User::id, User::votes])
+            .filter(User::nickname.eq("taylor") & User::name.contains("50%_off"))
+            .to_sql()?;
+        assert_eq!(
+            sql.text(),
+            "select `users`.`id`, `users`.`votes` from `users` where `users`.`nickname` = ? and `users`.`name` \
+             like ? escape '\\'"
+        );
+        assert_eq!(sql.bindings(), [value("taylor"), value("%50\\%\\_off%")]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn text_matches_treat_wildcards_in_the_text_literally() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        User::create(register("50% off", "sale@laravel.com")).await?;
+        User::create(register("500 off", "bulk@laravel.com")).await?;
+
+        let names: Vec<String> = User::query()
+            .filter(User::name.contains("0%"))
+            .pluck(User::name)
+            .await?;
+        assert_eq!(names, ["50% off"]);
+        let names: Vec<String> = User::query()
+            .filter(User::name.like("50%"))
+            .order_by(User::id)
+            .pluck(User::name)
+            .await?;
+        assert_eq!(names, ["50% off", "500 off"]);
+        assert_eq!(User::query().filter(User::email.starts_with("bulk@")).count().await?, 1);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut user = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        app.travel_to(at("2026-11-03T10:00:00Z"));
+
+        let input = UpdateProfile {
+            name: "Taylor Otwell".into(),
+            handle: "taylor".into(),
+        };
+        let ((), sql) = statements(async || user.update(input).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `name` = ?, `nickname` = ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        assert_eq!(user.name, "Taylor Otwell");
+        assert_eq!(user.nickname.as_deref(), Some("taylor"));
+        assert_eq!(user.updated_at, at("2026-11-03T10:00:00Z"));
+        assert_eq!(user.created_at, at("2026-11-03T09:00:00Z"));
+        assert_eq!(user.fresh().await?, Some(user.clone()));
+
+        let unchanged = UpdateProfile {
+            name: "Taylor Otwell".into(),
+            handle: "taylor".into(),
+        };
+        let ((), sql) = statements(async || user.update(unchanged).await).await?;
+        assert_eq!(sql, Vec::<String>::new(), "no query runs when nothing changed");
+
+        let ((), sql) = statements(async || user.update(|user: &mut User| user.votes += 2).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `votes` = ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        user.update(|user: &mut User| user.nickname = None).await?;
+        assert_eq!(User::find_or_fail(user.id).await?, user);
+        assert_eq!(user.votes, 2);
+        assert_eq!(user.nickname, None);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn increment_adds_in_the_database_and_on_the_model() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut user = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        app.travel(laravel::time::ToSpan::minutes(5));
+
+        let ((), sql) = statements(async || user.increment(User::votes, 5).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        assert_eq!(user.votes, 5);
+        user.increment(User::votes, -2).await?;
+        assert_eq!(user.votes, 3);
+        assert_eq!(User::find_or_fail(user.id).await?, user);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn delete_destroy_and_refresh() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let mut abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+        for (name, email) in [("James", "james@laravel.com"), ("Jess", "jess@laravel.com")] {
+            User::create(register(name, email)).await?;
+        }
+
+        db::table("users")
+            .filter(db::col("id").eq(abigail.id))
+            .update(db::values! { votes: 7 })
+            .await?;
+        abigail.refresh().await?;
+        assert_eq!(abigail.votes, 7);
+
+        let id = taylor.id;
+        taylor.delete().await?;
+        assert_eq!(User::find(id).await?, None);
+        assert_eq!(User::destroy([3, 4, 99]).await?, 2);
+        assert_eq!(User::all().await?, [abigail.clone()]);
+
+        abigail.clone().delete().await?;
+        assert_eq!(abigail.fresh().await?, None);
+        assert_eq!(abigail.refresh().await.unwrap_err().status(), 404);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn uuid_keys_custom_tables_columns_and_connections() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let ada = Person::create(NewPerson {
+            slug: "ada".into(),
+            admin: true,
+        })
+        .await?;
+
+        assert_eq!(ada.uuid.get_version_num(), 7);
+        assert_eq!((ada.slug.as_str(), ada.admin), ("ada", true));
+        assert_eq!(Person::find(ada.uuid).await?, Some(ada.clone()));
+        assert_eq!(
+            Person::query().filter(Person::admin.eq(true)).to_sql()?.text(),
+            "select * from `people` where `people`.`is_admin` = ?"
+        );
+        let admins: Vec<bool> = db::connection("directory")?.table("people").pluck("is_admin").await?;
+        assert_eq!(admins, [true]);
+        assert!(
+            db::table("people").count().await.is_err(),
+            "the default connection has no people table"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn first_or_create_update_or_create_create_or_first_and_upsert() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let taylor = User::first_or_create(
+            User::email.eq("taylor@laravel.com"),
+            register("Taylor", "taylor@laravel.com"),
+        )
+        .await?;
+        let again = User::first_or_create(
+            User::email.eq("taylor@laravel.com"),
+            register("Someone else", "taylor@laravel.com"),
+        )
+        .await?;
+        assert_eq!(again, taylor);
+
+        let existing = User::create_or_first(
+            User::email.eq("taylor@laravel.com"),
+            register("Duplicate", "taylor@laravel.com"),
+        )
+        .await?;
+        assert_eq!(existing, taylor, "the unique violation finds the existing row");
+
+        let updated = User::update_or_create(
+            User::email.eq("taylor@laravel.com"),
+            register("Taylor Otwell", "taylor@laravel.com"),
+        )
+        .await?;
+        assert_eq!((updated.id, updated.name.as_str()), (taylor.id, "Taylor Otwell"));
+        let created =
+            User::update_or_create(User::email.eq("jess@laravel.com"), register("Jess", "jess@laravel.com")).await?;
+        assert_eq!(created.id, 2);
+
+        let written = User::upsert(
+            [
+                register("Jess Archer", "jess@laravel.com"),
+                register("James", "james@laravel.com"),
+            ],
+            [User::email],
+            (User::name,),
+        )
+        .await?;
+        assert_eq!(written, 2);
+        let names: Vec<String> = User::query().order_by(User::id).pluck(User::name).await?;
+        assert_eq!(names, ["Taylor Otwell", "Jess Archer", "James"]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Clone, Debug, Authenticatable)]
+pub struct Account {
+    id: i64,
+    password: Option<PasswordHash>,
+    remember_token: Option<String>,
+}
+
+struct Accounts;
+
+impl UserProvider for Accounts {
+    type User = Account;
+
+    async fn find(&self, id: &i64) -> laravel::Result<Option<Account>> {
+        Ok(Some(Account {
+            id: *id,
+            password: None,
+            remember_token: None,
+        }))
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<Account>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &Account, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &Account, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+struct BlogPostPolicy;
+
+#[policy]
+impl BlogPostPolicy {
+    fn update(account: &Account, post: &BlogPost) -> Access {
+        if account.id == post.user_id {
+            Access::allow()
+        } else {
+            Access::deny("You do not own this post.")
+        }
+    }
+}
+
+fn account(id: i64) -> Account {
+    Account {
+        id,
+        password: None,
+        remember_token: None,
+    }
+}
+
+#[tokio::test]
+async fn handlers_take_models_bound_by_their_route_key() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || {
+        create_tables().await?;
+        User::create(register("Taylor", "taylor@laravel.com")).await?;
+        Person::create(NewPerson {
+            slug: "ada".into(),
+            admin: false,
+        })
+        .await?;
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    app.get("/users/1").await.assert_ok().assert_see("Taylor");
+    app.get("/users/2").await.assert_not_found();
+    app.get("/users/taylor").await.assert_not_found();
+    app.get("/people/ada").await.assert_ok().assert_see("ada");
+    app.get("/people/grace").await.assert_not_found();
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_policy_and_the_handler_share_one_lookup_of_the_bound_model() -> laravel::Result<()> {
+    let app = app();
+    let selects = Arc::new(Mutex::new(Vec::new()));
+    app.scope(async || {
+        create_tables().await?;
+        BlogPost::create(NewPost {
+            user_id: 1,
+            title: "Hello".into(),
+        })
+        .await?;
+        db::listen({
+            let selects = Arc::clone(&selects);
+            move |query| {
+                if query.sql.starts_with("select") {
+                    selects.lock().unwrap().push(query.sql.clone());
+                }
+            }
+        });
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    app.put("/blog-posts/1")
+        .acting_as(&account(2))
+        .json(json!({ "title": "Mine now" }))
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", "You do not own this post.");
+    selects.lock().unwrap().clear();
+
+    app.put("/blog-posts/1")
+        .acting_as(&account(1))
+        .json(json!({ "title": "Hello, world" }))
+        .await
+        .assert_ok()
+        .assert_see("Hello, world");
+    assert_eq!(
+        *selects.lock().unwrap(),
+        ["select * from `blog_posts` where `blog_posts`.`id` = ? limit 1"],
+        "`authorize` and the handler share one lookup"
+    );
+    app.put("/blog-posts/2")
+        .acting_as(&account(1))
+        .json(json!({ "title": "Hello" }))
+        .await
+        .assert_not_found();
+
+    let title = app
+        .scope(async || Ok::<_, laravel::Error>(BlogPost::find_or_fail(1).await?.title))
+        .await?;
+    assert_eq!(title, "Hello, world");
+
+    Ok(())
+}
