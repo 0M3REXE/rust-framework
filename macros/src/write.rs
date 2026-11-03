@@ -18,8 +18,15 @@ enum Write {
 struct Literal {
     target: Target,
     fields: Vec<Field>,
-    /// The `..input` that fills the columns before the fields set theirs.
-    rest: Option<Expr>,
+    rest: Option<Rest>,
+}
+
+/// The `..` that ends a literal's fields.
+enum Rest {
+    /// `..input`, which fills the columns before the fields set theirs.
+    Fill(Expr),
+    /// A bare `..`: other columns come from elsewhere, such as a find-or-create's condition.
+    Elsewhere,
 }
 
 enum Target {
@@ -77,7 +84,7 @@ pub(crate) fn expand_update(input: TokenStream) -> syn::Result<TokenStream> {
     // The values are read before `update` borrows the model mutably, so they can read the model...
     let mut values = Vec::new();
     let mut calls = Vec::new();
-    if let Some(rest) = &literal.rest {
+    if let Some(Rest::Fill(rest)) = &literal.rest {
         let local = Ident::new("__laravel_fill", Span::mixed_site());
         values.push(quote!(let #local = #rest;));
         calls.push(quote!(.fill(#local)));
@@ -99,13 +106,16 @@ pub(crate) fn expand_update(input: TokenStream) -> syn::Result<TokenStream> {
 }
 
 /// The builder calls of a create literal. `checked` adds the compile-time check for required
-/// columns, which only applies to a model type without `..input`.
+/// columns, which only applies to a model type without `..`.
 fn create(literal: &Literal, checked: bool) -> TokenStream {
     let start = match &literal.target {
         Target::Model(path) => quote_spanned!(path.span()=> #path::create()),
         Target::Expr(relation) => quote!(#relation.create()),
     };
-    let fill = literal.rest.as_ref().map(|rest| quote!(.fill(#rest)));
+    let fill = match &literal.rest {
+        Some(Rest::Fill(rest)) => Some(quote!(.fill(#rest))),
+        Some(Rest::Elsewhere) | None => None,
+    };
     let setters = literal.fields.iter().map(|Field { ident, value }| match value {
         Value::Expr(value) => quote!(.#ident(#value)),
         Value::Shorthand => quote!(.#ident(#ident)),
@@ -197,16 +207,12 @@ fn postfix(expr: Expr) -> Expr {
     }
 }
 
-fn parse_fields(input: ParseStream, write: Write) -> syn::Result<(Vec<Field>, Option<Expr>)> {
+fn parse_fields(input: ParseStream, write: Write) -> syn::Result<(Vec<Field>, Option<Rest>)> {
     let mut fields: Vec<Field> = Vec::new();
     let mut rest = None;
     while !input.is_empty() {
         if input.peek(Token![..]) {
-            input.parse::<Token![..]>()?;
-            rest = Some(input.parse()?);
-            if !input.is_empty() {
-                return Err(input.error("`..input` comes after the other fields"));
-            }
+            rest = Some(parse_rest(input, write)?);
             break;
         }
 
@@ -238,6 +244,38 @@ fn parse_fields(input: ParseStream, write: Write) -> syn::Result<(Vec<Field>, Op
     }
 
     Ok((fields, rest))
+}
+
+/// The `..input` or bare `..` after the fields, which must end the literal.
+fn parse_rest(input: ParseStream, write: Write) -> syn::Result<Rest> {
+    let dots = input.parse::<Token![..]>()?;
+    let rest = if input.is_empty() || input.peek(Token![,]) {
+        if write == Write::Update {
+            return Err(syn::Error::new(
+                dots.span(),
+                "a bare `..` only works in `create!`; list the columns to change, or fill them with `..input`",
+            ));
+        }
+        Rest::Elsewhere
+    } else {
+        Rest::Fill(input.parse()?)
+    };
+    if input.is_empty() {
+        return Ok(rest);
+    }
+    input.parse::<Token![,]>()?;
+
+    Err(if input.peek(Token![..]) {
+        input.error(
+            "use either `..` or `..input`, not both; `..input` already skips the compile-time check for required \
+             columns",
+        )
+    } else {
+        match rest {
+            Rest::Fill(_) => input.error("`..input` comes after the other fields"),
+            Rest::Elsewhere => input.error("`..` comes after the other fields"),
+        }
+    })
 }
 
 /// `+= amount` or `-= amount`, which only an update takes.
@@ -300,7 +338,11 @@ fn struct_literal(literal: syn::ExprStruct) -> syn::Result<Literal> {
     Ok(Literal {
         target: Target::Model(literal.path),
         fields,
-        rest: literal.rest.map(|rest| *rest),
+        rest: match (literal.dot2_token, literal.rest) {
+            (_, Some(rest)) => Some(Rest::Fill(*rest)),
+            (Some(_), None) => Some(Rest::Elsewhere),
+            (None, None) => None,
+        },
     })
 }
 
@@ -319,6 +361,18 @@ mod tests {
         assert_eq!(
             expanded.to_string(),
             quote!({ Post::create().fill(input).title("Hello").body(body) }).to_string()
+        );
+    }
+
+    #[test]
+    fn a_bare_rest_skips_the_compile_time_check() {
+        let checked = expand_create(quote!(User { name, password })).unwrap().to_string();
+        assert!(checked.contains("__require_columns"), "{checked}");
+
+        let expanded = expand_create(quote!(User { name, password, .. })).unwrap();
+        assert_eq!(
+            expanded.to_string(),
+            quote!({ User::create().name(name).password(password) }).to_string()
         );
     }
 
@@ -357,6 +411,26 @@ mod tests {
                 Write::Create,
                 quote!(Post { ..input, title: "Hello" }),
                 "`..input` comes after the other fields",
+            ),
+            (
+                Write::Create,
+                quote!(User { .., name }),
+                "`..` comes after the other fields",
+            ),
+            (
+                Write::Create,
+                quote!(User { name, .., ..input }),
+                "use either `..` or `..input`, not both",
+            ),
+            (
+                Write::Create,
+                quote!(User { name, ..input, .. }),
+                "use either `..` or `..input`, not both",
+            ),
+            (
+                Write::Update,
+                quote!(user { name, .. }),
+                "a bare `..` only works in `create!`",
             ),
             (Write::Create, quote!(Post { views += 1 }), "only work in `update!`"),
             (

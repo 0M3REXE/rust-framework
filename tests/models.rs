@@ -1240,6 +1240,28 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn a_bare_rest_in_create_takes_required_columns_from_the_condition() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let (email, name, password) = ("taylor@laravel.com", "Taylor", "secret");
+        let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
+        assert_eq!((user.email.as_str(), user.name.as_str()), (email, name));
+
+        let error = create!(User { name, password, .. }).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "can't create a `User` without `email`",
+            "the runtime check still runs"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn find_or_create_functions_create_from_the_conditions_equalities_and_the_values() -> laravel::Result<()> {
     let app = app();
 

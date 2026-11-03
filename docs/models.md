@@ -249,6 +249,12 @@ The message names the `#[belongs_to]` relationship that sets a missing foreign k
 
 A [`creating` hook](#hooks) or a [fill struct](#fill-structs) can set columns that `create!` doesn't list. So a model with hooks, declared `#[model(hooks)]`, gets only the runtime check, and so does a `create!` with `..input`. A create through a relationship does too. The runtime check runs when you await the create, and the create fails with the same message before it runs any query.
 
+When the other columns come from somewhere else, such as the condition of [`first_or_create`](#finding-or-creating-models), end the fields with a bare `..`. It skips the compile-time check, and the runtime check still runs:
+
+```rust
+let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
+```
+
 <a name="building-a-create-in-steps"></a>
 ### Building a create in steps
 
@@ -340,13 +346,13 @@ These functions take a condition that finds an existing row, and the values for 
 | `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from the condition and `values` |
 
 ```rust
-let user = User::first_or_create(User::email.eq(email), User::create().name(name).password(password)).await?;
-let user = User::update_or_create(User::email.eq(email), User::create().name(name)).await?;
+let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
+let user = User::update_or_create(User::email.eq(email), create!(User { name, .. })).await?;
 ```
 
 Both lines create a user with the email. A new row takes the comparisons of the model's columns that the condition joins with `&`, such as `User::email.eq(email)`. `eq(None)` and `is_null()` give the column `NULL`. A value in `values` replaces the condition's value for the same column. Other parts of the condition, such as `|`, `gt`, and `like`, only find the row.
 
-`create!` checks its required columns when it compiles, before it knows the condition. Use the `User::create()` builder or a fill struct when the condition holds a required column.
+`create!` checks its required columns when it compiles, before it knows the condition. The bare `..` at the end of each create above [skips that check](#required-columns), because the condition sets `email`. The create still checks its columns when it runs.
 
 `first_or_create` and `update_or_create` look for the row before they write. Two requests that run at the same time can both find no row and both insert. When a unique index covers the column, use `create_or_first`. It inserts first, so the second request finds the first request's row:
 

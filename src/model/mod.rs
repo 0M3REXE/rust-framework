@@ -140,6 +140,7 @@ pub use laravel_omega_macros::Fill;
 /// | `body` | `.body(body)` |
 /// | `user: &user` | `.user(&user)`, which sets `user_id` |
 /// | `..input` | `.fill(input)`, before the other fields, so they replace its values |
+/// | `title, ..`, with a bare `..` last | `.title(title)`, without the compile-time check for required columns |
 /// | `posts: [Post { .. }, ..]` | `.posts([..])`, which creates the posts after the user |
 /// | `user: User { .. }` | `.user(..)`, which creates the user before the post |
 /// | `[Post { .. }, ..]` | [`CreateMany`], which returns a `Vec` |
@@ -147,7 +148,7 @@ pub use laravel_omega_macros::Fill;
 /// A create with related models, and a list, run in one transaction, or in a savepoint inside one.
 /// To give a field the value of a struct literal, put it in parentheses.
 ///
-/// When the model has no `hooks` and the syntax has no `..input`, leaving out a required column
+/// When the model has no `hooks` and the syntax has no `..input` or bare `..`, leaving out a required column
 /// is a compile error, such as ``can't create a `Post` without `user` (or `user_id`) and `title` ``.
 /// Otherwise the create fails with that error when awaited, before it inserts the row.
 ///
