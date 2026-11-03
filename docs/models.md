@@ -24,8 +24,6 @@
     - [Muting events](#muting-events)
     - [Which writes run hooks and events](#which-writes-run-hooks-and-events)
 - [Scopes](#scopes)
-    - [Local scopes](#local-scopes)
-    - [Global scopes](#global-scopes)
 
 Relationships between models have their own guide, [model relationships](model-relationships.md).
 
@@ -546,12 +544,10 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 An `update` or `update_with` with no changes runs no query, no hook, and no event.
 
 <a name="scopes"></a>
+<a name="local-scopes"></a>
 ## Scopes
 
-<a name="local-scopes"></a>
-### Local scopes
-
-A local scope is a function that returns a condition. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relationship queries:
+A scope is a function that returns a condition. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relationship queries:
 
 ```rust
 use laravel::db::Condition;
@@ -586,27 +582,14 @@ impl Post {
 let posts = Post::trending(Post::query()).get().await?;
 ```
 
-<a name="global-scopes"></a>
-### Global scopes
-
-A global scope adds clauses to every query of a model. Implement `global_scope` in the model's [`Hooks`](#hooks):
+To keep a team's documents to that team, pass the team to a scope and call it in each query that needs it:
 
 ```rust
-impl Hooks for Document {
-    fn global_scope(query: Builder<Self>) -> Builder<Self> {
-        query.filter(Document::archived.eq(false))
+impl Document {
+    pub fn for_team(team: &Team) -> Condition {
+        Document::team_id.eq(team.id)
     }
 }
-```
 
-The scope applies to `Document::query()` and everything built on it: `all`, `find`, `first_where`, `destroy`, relationship queries such as `team.documents()`, eager loads, relationship filters such as `has`, and route model binding. A route key that the scope hides is a 404. A global scope can add filters, joins, and orderings.
-
-`without_global_scope()` removes the scope from one query, including a relationship's query or an eager load's query:
-
-```rust
-let every_document = Document::query().without_global_scope().get().await?;
-let teams = Team::query()
-    .with(Team::documents.query(|documents| documents.without_global_scope()))
-    .get()
-    .await?;
+let documents = Document::query().filter(Document::for_team(&team)).get().await?;
 ```

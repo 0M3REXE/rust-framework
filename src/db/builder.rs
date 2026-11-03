@@ -94,17 +94,7 @@ pub struct Builder<M = ()> {
     pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
     /// The columns that `create` through this query sets, such as a relation's foreign key.
     pub(crate) creates: Entries<M>,
-    /// The clauses that the model's global scope added, which `without_global_scope` removes.
-    pub(crate) global_scope: Option<ScopeClauses>,
     model: PhantomData<fn() -> M>,
-}
-
-/// How many filters, joins, and orderings at the start of a model query's lists its global scope added.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ScopeClauses {
-    pub(crate) filter: usize,
-    pub(crate) joins: usize,
-    pub(crate) order_by: usize,
 }
 
 impl<M> Clone for Builder<M> {
@@ -253,7 +243,6 @@ impl<M> Builder<M> {
             called_at: None,
             eager: Vec::new(),
             creates: Entries::default(),
-            global_scope: None,
             model: PhantomData,
         }
     }
@@ -268,7 +257,6 @@ impl<M> Builder<M> {
             called_at: self.called_at,
             eager: Vec::new(),
             creates: Entries::default(),
-            global_scope: self.global_scope,
             model: PhantomData,
         }
     }
@@ -277,7 +265,6 @@ impl<M> Builder<M> {
     pub(crate) fn wrapped(&self, alias: &str) -> Self {
         let mut outer = self.clone();
         outer.select = Select::new(sub(self.clone(), alias));
-        outer.global_scope = None;
         outer
     }
 
@@ -400,9 +387,6 @@ impl<M> Builder<M> {
     /// ```
     pub fn unordered(mut self) -> Self {
         self.select.order_by.clear();
-        if let Some(scope) = &mut self.global_scope {
-            scope.order_by = 0;
-        }
         self
     }
 

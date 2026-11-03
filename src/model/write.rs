@@ -4,7 +4,7 @@ use std::ops::Add;
 use std::panic::Location;
 
 use super::lifecycle::{Changes, Created, Deleted, Draft, Entries, Updated, fire};
-use super::query::{__query, key_is, on, unscoped};
+use super::query::{__query, key_is, on};
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
 use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
@@ -253,7 +253,7 @@ async fn create<M: Model>(creates: Entries<M>, input: impl Fill<M>, location: &'
 
     let mut values = with_timestamps::<M>(draft.values(), crate::now().timestamp());
     let key = M::META.key.name();
-    let query = unscoped::<M>().called_at(location);
+    let query = __query::<M>().called_at(location);
     let inserted = match values.get(key).cloned() {
         Some(inserted) => {
             query.insert(values).await?;
@@ -366,7 +366,7 @@ async fn save<M: Model>(
     {
         values = values.set(increment.column, increment.expr);
     }
-    unscoped::<M>()
+    __query::<M>()
         .called_at(location)
         .filter(key_is::<M>(key))
         .update(values)
@@ -432,7 +432,7 @@ pub fn __delete<M: Model>(model: M) -> impl Future<Output = Result<()>> + Send {
 /// were deleted.
 async fn delete<M: Model>(model: M, location: &'static Location<'static>) -> Result<u64> {
     model.deleting().await?;
-    let deleted = unscoped::<M>()
+    let deleted = __query::<M>()
         .called_at(location)
         .filter(key_is::<M>(key_of(&model)))
         .delete()
@@ -460,13 +460,13 @@ pub fn __destroy<M: Model>(keys: impl IntoIterator<Item = M::Key>) -> impl Futur
 #[doc(hidden)]
 #[track_caller]
 pub fn __fresh<M: Model>(model: &M) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
-    unscoped::<M>().find(key_of(model))
+    __query::<M>().find(key_of(model))
 }
 
 #[doc(hidden)]
 #[track_caller]
 pub fn __refresh<M: Model>(model: &mut M) -> impl Future<Output = Result<()>> + Send + '_ {
-    let fresh = unscoped::<M>().find_or_fail(key_of(model));
+    let fresh = __query::<M>().find_or_fail(key_of(model));
     async move {
         *model = fresh.await?;
         Ok(())
@@ -566,7 +566,7 @@ pub fn __upsert<M: Model, F: Fill<M>>(
             values.push(row);
         }
 
-        unscoped::<M>()
+        __query::<M>()
             .called_at(location)
             .upsert(values, unique_by, updates)
             .await

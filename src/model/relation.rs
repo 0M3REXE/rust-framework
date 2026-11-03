@@ -701,15 +701,10 @@ where
     fn exists(&self, query: Builder<N>) -> Condition {
         let mut query = self.related(query);
         let mut through = self.through();
-        // When the subquery reads the outer query's table, as a self-relation does or as a global
-        // scope's join can, it names it differently, so the outer table's columns stay correlated.
+        // A self-relation's subquery reads the outer query's table, so it names it differently, and
+        // the outer table's columns stay correlated.
         let parent = TableName::parse(P::META.table);
-        let reads_parent =
-            |source: &Source| matches!(&source.0, SourceKind::Table { name, alias: None } if *name == parent);
-        let joins: Vec<usize> = (0..query.select.joins.len())
-            .filter(|&index| reads_parent(&query.select.joins[index].source))
-            .collect();
-        if reads_parent(&query.select.from) || !joins.is_empty() {
+        if matches!(&query.select.from.0, SourceKind::Table { name, alias: None } if *name == parent) {
             static ALIASES: AtomicU64 = AtomicU64::new(0);
             let alias = format!("laravel_reserved_{}", ALIASES.fetch_add(1, Ordering::Relaxed));
             let table: Vec<String> = P::META.table.split('.').map(str::to_owned).collect();
@@ -719,13 +714,7 @@ where
             };
             requalify.select(&mut query.select);
             requalify.expr(&mut through);
-            let aliased = || Source::from(format!("{} as {alias}", P::META.table));
-            if reads_parent(&query.select.from) {
-                query.select.from = aliased();
-            }
-            for index in joins {
-                query.select.joins[index].source = aliased();
-            }
+            query.select.from = Source::from(format!("{} as {alias}", P::META.table));
         }
 
         exists(query.filter(through.eq(self.parent_column())))

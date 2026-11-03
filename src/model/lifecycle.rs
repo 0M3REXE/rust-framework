@@ -1,4 +1,4 @@
-//! What runs around a model's writes: hooks, events, and the global scope.
+//! What runs around a model's writes: hooks and events.
 
 use std::any::Any;
 use std::fmt;
@@ -7,15 +7,14 @@ use std::sync::Arc;
 
 use super::{Column, Model};
 use crate::Result;
-use crate::db::{Builder, Expr, IntoExpr, Value, Values};
+use crate::db::{Expr, IntoExpr, Value, Values};
 
-/// Code that runs before a model's writes, and a filter on every query of the model.
+/// Code that runs before a model's writes.
 ///
 /// Every method has a default that does nothing. `#[model]` implements the defaults unless the
 /// model is declared `#[model(hooks)]`, which says that you implement `Hooks` yourself:
 ///
 /// ```no_run
-/// use laravel::db::Builder;
 /// use laravel::model::{Changes, Draft, Hooks, model};
 /// use laravel::str::Str;
 ///
@@ -23,7 +22,6 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
 /// #[derive(Clone)]
 /// pub struct Post {
 ///     pub id: i64,
-///     pub team_id: i64,
 ///     pub title: String,
 ///     pub slug: String,
 ///     pub locked: bool,
@@ -46,10 +44,6 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
 ///
 ///     async fn deleting(&self) -> laravel::Result<()> {
 ///         laravel::abort_if(self.locked, 409)
-///     }
-///
-///     fn global_scope(query: Builder<Self>) -> Builder<Self> {
-///         query.filter(Post::team_id.eq(1))
 ///     }
 /// }
 /// ```
@@ -91,17 +85,6 @@ pub trait Hooks: Sized + Send + Sync + 'static {
     /// An error stops the delete, and `delete` returns it.
     fn deleting(&self) -> impl Future<Output = Result<()>> + Send {
         async { Ok(()) }
-    }
-
-    /// Add clauses to every query of the model: `query()`, `find`, relation queries, eager loads,
-    /// relation filters such as `has`, and route model binding. `without_global_scope()` removes
-    /// them from one query. Writes by key, `fresh`, and `refresh` skip the scope.
-    ///
-    /// # Panics
-    /// A model query panics when the scope adds anything besides filters, joins, and orderings,
-    /// because `without_global_scope()` couldn't remove it.
-    fn global_scope(query: Builder<Self>) -> Builder<Self> {
-        query
     }
 }
 

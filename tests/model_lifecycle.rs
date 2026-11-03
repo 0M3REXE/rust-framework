@@ -2,11 +2,9 @@ use std::sync::Mutex;
 
 use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
-use laravel::db::{self, Builder, Condition, Value, col};
+use laravel::db::{self, Condition, Value, col};
 use laravel::event::{Event, listener};
-use laravel::model::{
-    self, BelongsTo, Changes, Created, Deleted, Draft, Fill, HasMany, Hooks, Relation, Updated, model,
-};
+use laravel::model::{self, BelongsTo, Changes, Created, Deleted, Draft, Fill, HasMany, Hooks, Updated, model};
 use laravel::str::Str;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -24,8 +22,6 @@ pub struct User {
     pub updated_at: Timestamp,
     #[has_many]
     pub articles: HasMany<Article>,
-    #[has_many]
-    pub notes: HasMany<Note>,
 }
 
 impl Hooks for User {
@@ -115,10 +111,6 @@ impl Hooks for Article {
     async fn deleting(&self) -> laravel::Result<()> {
         laravel::abort_if(self.locked, 409)
     }
-
-    fn global_scope(query: Builder<Self>) -> Builder<Self> {
-        query.filter(Article::archived.eq(false))
-    }
 }
 
 async fn record(write: String) -> laravel::Result<()> {
@@ -131,22 +123,6 @@ fn slug(author: i64, title: &str) -> laravel::Result<String> {
         return Err(laravel::abort_with(422, "That title is forbidden."));
     }
     Ok(format!("{author}-{}", title.slug()))
-}
-
-/// A note whose global scope hides the notes of banned users, by joining their table.
-#[model(hooks)]
-#[derive(Clone, Debug)]
-pub struct Note {
-    pub id: i64,
-    pub user_id: i64,
-}
-
-impl Hooks for Note {
-    fn global_scope(query: Builder<Self>) -> Builder<Self> {
-        query
-            .join("users", User::id.eq(Note::user_id))
-            .filter(User::kind.ne("banned"))
-    }
 }
 
 #[model]
@@ -270,11 +246,6 @@ fn app() -> Application {
                 },
             );
         })
-        .with_routing(|routing, _| {
-            routing.web(|route| {
-                route.get("/articles/{article}", |article: Article| async move { article.title });
-            });
-        })
         .create()
 }
 
@@ -300,13 +271,6 @@ async fn create_tables() -> laravel::Result<()> {
             table.string("slug");
             table.boolean("locked");
             table.boolean("archived");
-        })
-        .await?;
-    connection
-        .schema()
-        .create("notes", |table| {
-            table.id();
-            table.big_integer("user_id");
         })
         .await?;
     connection
@@ -596,7 +560,7 @@ async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::R
             .await?;
         assert_eq!(article.title, "Second Draft", "`updating` changes what's written");
         assert_eq!(article.slug, "1-second-draft");
-        let stored = Article::query().without_global_scope().find_or_fail(article.id).await?;
+        let stored = Article::query().find_or_fail(article.id).await?;
         assert_eq!(
             (stored.title.as_str(), stored.slug.as_str()),
             ("Second Draft", "1-second-draft")
@@ -613,7 +577,7 @@ async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::R
             ["updated 1-second-draft"],
             "the undone update dispatches nothing"
         );
-        let stored = Article::query().without_global_scope().find_or_fail(article.id).await?;
+        let stored = Article::query().find_or_fail(article.id).await?;
         assert!(stored.locked);
 
         article.update(|article| article.archived = true).await?;
@@ -641,7 +605,7 @@ async fn a_hook_error_stops_the_write_and_reaches_the_caller() -> laravel::Resul
         let error = taylor.articles().create(new_article("Forbidden")).await.unwrap_err();
         assert_eq!(error.status(), 422);
         assert_eq!(error.to_string(), "That title is forbidden.");
-        assert_eq!(Article::query().without_global_scope().count().await?, 0);
+        assert_eq!(Article::query().count().await?, 0);
 
         let mut article = taylor.articles().create(new_article("Hello")).await?;
         let error = article
@@ -663,106 +627,6 @@ async fn a_hook_error_stops_the_write_and_reaches_the_caller() -> laravel::Resul
         Ok(())
     })
     .await
-}
-
-#[tokio::test]
-async fn the_global_scope_applies_to_every_query_until_removed() -> laravel::Result<()> {
-    let app = app();
-
-    app.scope(async || {
-        create_tables().await?;
-        let taylor = User::create(new_user("Taylor")).await?;
-        taylor.articles().create(new_article("Visible")).await?;
-        let mut archived = new_article("Archived");
-        archived.archived = true;
-        let archived = taylor.articles().create(archived).await?;
-        let abigail = User::create(new_user("Abigail")).await?;
-        let mut hidden = new_article("Hidden");
-        hidden.archived = true;
-        abigail.articles().create(hidden).await?;
-
-        let titles = |articles: &[Article]| articles.iter().map(|article| article.title.clone()).collect::<Vec<_>>();
-        assert_eq!(titles(&Article::all().await?), ["Visible"]);
-        assert_eq!(Article::query().count().await?, 1);
-        assert!(Article::find(archived.id).await?.is_none());
-        assert_eq!(titles(&taylor.articles().get().await?), ["Visible"]);
-        let users = User::query().with(User::articles).order_by(User::id).get().await?;
-        assert_eq!(titles(&users[0].articles), ["Visible"]);
-        assert_eq!(titles(&users[1].articles), Vec::<String>::new());
-        let authors = User::query().has(User::articles).get().await?;
-        assert_eq!(authors.iter().map(|user| user.id).collect::<Vec<_>>(), [taylor.id]);
-
-        assert_eq!(
-            titles(
-                &Article::query()
-                    .without_global_scope()
-                    .order_by(Article::id)
-                    .get()
-                    .await?
-            ),
-            ["Visible", "Archived", "Hidden"]
-        );
-        assert_eq!(
-            Article::query()
-                .without_global_scope()
-                .find_or_fail(archived.id)
-                .await?
-                .title,
-            "Archived"
-        );
-        assert_eq!(taylor.articles().without_global_scope().count().await?, 2);
-        let users = User::query()
-            .with(User::articles.query(|articles| articles.without_global_scope()))
-            .order_by(User::id)
-            .get()
-            .await?;
-        assert_eq!(titles(&users[1].articles), ["Hidden"]);
-        assert_eq!(
-            Article::query()
-                .filter(Article::id.gt(0))
-                .without_global_scope()
-                .to_sql()?
-                .text(),
-            "select * from `articles` where `articles`.`id` > ?"
-        );
-        assert_eq!(
-            archived.fresh().await?.map(|article| article.title),
-            Some("Archived".into())
-        );
-
-        Ok::<_, laravel::Error>(())
-    })
-    .await?;
-
-    app.get("/articles/1").await.assert_ok().assert_see("Visible");
-    app.get("/articles/2").await.assert_not_found();
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_global_scope_that_joins_the_parents_table_keeps_relation_filters_correlated() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            create_tables().await?;
-            let taylor = User::create(new_user("Taylor")).await?;
-            let abigail = User::create(new_user("Abigail")).await?;
-            let mut banned = new_user("Banned");
-            banned.kind = "banned".into();
-            let banned = User::create(banned).await?;
-            for user in [taylor.id, banned.id] {
-                db::table("notes").insert(db::values! { user_id: user }).await?;
-            }
-
-            let ids = |users: Vec<User>| users.iter().map(|user| user.id).collect::<Vec<_>>();
-            let with_notes = User::query().has(User::notes).order_by(User::id).get().await?;
-            assert_eq!(ids(with_notes), [taylor.id], "only Taylor has a note the scope keeps");
-            let without = User::query().doesnt_have(User::notes).order_by(User::id).get().await?;
-            assert_eq!(ids(without), [abigail.id, banned.id]);
-
-            Ok(())
-        })
-        .await
 }
 
 #[tokio::test]

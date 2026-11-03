@@ -11,37 +11,11 @@ use super::relation::{Loader, load_all};
 use super::{Column, Model, ModelNotFound};
 use crate::Result;
 use crate::db::{Builder, Condition, Decode, IntoExpr, col};
-use crate::db::{On, ScopeClauses, Source};
+use crate::db::{On, Source};
 
-/// A query of `M` with its global scope.
+/// A query of `M`.
 #[doc(hidden)]
 pub fn __query<M: Model>() -> Builder<M> {
-    let mut query = M::global_scope(unscoped::<M>());
-    let select = &query.select;
-    assert!(
-        select.columns.is_empty()
-            && !select.distinct
-            && select.group_by.is_empty()
-            && select.having.is_empty()
-            && select.limit.is_none()
-            && select.offset.is_none()
-            && select.unions.is_empty()
-            && select.lock.is_none()
-            && query.eager.is_empty(),
-        "`{}`'s global scope may add only filters, joins, and orderings",
-        M::META.name,
-    );
-    query.global_scope = Some(ScopeClauses {
-        filter: select.filter.len(),
-        joins: select.joins.len(),
-        order_by: select.order_by.len(),
-    });
-
-    query
-}
-
-/// A query of `M` without its global scope, for writes by key and for reading a row back.
-pub(crate) fn unscoped<M: Model>() -> Builder<M> {
     Builder::new(on::<M>(), Source::from(M::META.table))
 }
 
@@ -70,24 +44,6 @@ pub(crate) fn key_is<M: Model>(key: impl IntoExpr) -> Condition {
 
 /// Methods that map rows into the query's model.
 impl<M: Model> Builder<M> {
-    /// The query without the clauses that the model's [global scope](super::Hooks::global_scope) added.
-    ///
-    /// ```no_run
-    /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct Document { pub id: i64 }
-    /// # async fn example() -> laravel::Result<()> {
-    /// let every_team: Vec<Document> = Document::query().without_global_scope().get().await?;
-    /// # Ok(()) }
-    /// ```
-    pub fn without_global_scope(mut self) -> Self {
-        if let Some(scope) = self.global_scope.take() {
-            self.select.filter.drain(..scope.filter);
-            self.select.joins.drain(..scope.joins);
-            self.select.order_by.drain(..scope.order_by);
-        }
-        self
-    }
-
     /// Run the query and return every matching model.
     ///
     /// ```no_run

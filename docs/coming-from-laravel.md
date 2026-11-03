@@ -688,7 +688,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
 | `Model::withoutEvents(fn ..)`, `saveQuietly()`, and the other quiet methods | `model::without_events(async { .. })`, or `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, and `delete_quietly`. They mute events only, and hooks still run |
 | `scopePopular($query)` called as `->popular()` | `fn popular() -> Condition` called as `filter(User::popular())`. Scopes combine with `&` and `\|` and work inside `has_where` |
-| `addGlobalScope` with named scopes, and `withoutGlobalScope(Name::class)` | One `global_scope` function per model. `without_global_scope()` removes all of it from one query |
+| `addGlobalScope` and `withoutGlobalScope` | There are no global scopes. Call a scope such as `Document::for_team(&team)` in each query that needs it, so every filter shows where the query is built |
 
 <a name="differs-migrations"></a>
 ### Migrations
