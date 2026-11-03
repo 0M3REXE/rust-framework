@@ -182,10 +182,14 @@ impl<M: Model> CreateBuilder<M> {
     }
 
     fn reject_related(&self, writer: &str) -> Result<()> {
-        if self.after.is_empty() {
+        if !self.writes_related() {
             return Ok(());
         }
-        let message = format!("`{writer}` can't create the related models of a `{}`", M::META.name);
+        let message = format!(
+            "`{writer}` can't create the related models of a `{}`; create a parent first and pass it by reference, \
+             such as `user: &user`, or pass its foreign key, and create children on their own",
+            M::META.name
+        );
         Err(crate::abort_with(500, message).at(self.location))
     }
 

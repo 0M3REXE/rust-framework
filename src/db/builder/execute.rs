@@ -554,10 +554,12 @@ impl<M> Builder<M> {
     /// and SQLite need a unique index on exactly the `unique_by` columns.
     ///
     /// A model query also sets the model's timestamps on each row and `updated_at` on each updated
-    /// row, unless the rows or `updates` set them.
+    /// row, unless the rows or `updates` set them. With empty `updates`, it updates only
+    /// `updated_at`.
     ///
     /// # Errors
-    /// Fails when `unique_by` or `updates` is empty, when rows have different columns, or on query errors.
+    /// Fails when `unique_by` is empty, when `updates` is empty and the query sets no `updated_at`,
+    /// when rows have different columns, or on query errors.
     #[track_caller]
     pub fn upsert<R, K, U>(
         &self,

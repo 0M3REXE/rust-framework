@@ -377,7 +377,7 @@ let affected = User::upsert(rows, [User::email], (User::name, User::votes)).awai
 
 A row with a new email is inserted, with both timestamps set. A row whose email already exists updates only `name`, `votes`, and `updated_at`. Its other columns and its `created_at` keep their values.
 
-`upsert` runs no hooks and dispatches no events. A row with related models to create after it, such as `posts: [..]`, is an error. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
+`upsert` runs no hooks and dispatches no events. A row that creates related models, such as a parent in `user: User { .. }` or children in `posts: [..]`, fails before `upsert` runs any query, so pass a parent that exists, such as `user: &user`, or its foreign key. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
 
 `upsert` returns the number of affected rows. MySQL counts an updated row twice.
 

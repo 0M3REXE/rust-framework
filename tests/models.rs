@@ -1262,6 +1262,73 @@ async fn a_bare_rest_in_create_takes_required_columns_from_the_condition() -> la
 }
 
 #[tokio::test]
+async fn writes_that_cant_create_a_parent_with_the_row_reject_a_nested_parent() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let message = "`upsert` can't create the related models of a `BlogPost`; create a parent first and pass it \
+                       by reference, such as `user: &user`, or pass its foreign key, and create children on their own";
+        let (error, sql) = statements(async || {
+            let row = create!(BlogPost {
+                title: "Hello",
+                user: User {
+                    ..register("Taylor", "taylor@laravel.com")
+                },
+            });
+            Ok(BlogPost::upsert([row], [BlogPost::id], (BlogPost::title,))
+                .await
+                .unwrap_err())
+        })
+        .await?;
+        assert_eq!((error.to_string().as_str(), sql.len()), (message, 0), "{sql:#?}");
+        assert_eq!(User::query().count().await?, 0, "the parent isn't created");
+
+        let jess = create!(User {
+            ..register("Jess", "jess@laravel.com")
+        })
+        .await?;
+        let post = create!(BlogPost {
+            title: "Hello",
+            user: &jess
+        })
+        .await?;
+        let error = BlogPost::update_or_create(
+            BlogPost::id.eq(post.id),
+            create!(BlogPost {
+                title: "Retitled",
+                user: User {
+                    ..register("James", "james@laravel.com")
+                },
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), message.replace("upsert", "update_or_create"));
+
+        let existing = BlogPost::create_or_first(
+            BlogPost::id.eq(post.id),
+            create!(BlogPost {
+                title: "Duplicate",
+                user: User {
+                    ..register("Nuno", "nuno@laravel.com")
+                },
+            }),
+        )
+        .await?;
+        assert_eq!((existing.id, existing.title.as_str()), (post.id, "Hello"));
+        assert_eq!(
+            User::query().pluck(User::name).await?,
+            ["Jess"],
+            "a rejected write creates no parent, and a failed insert rolls its parent back"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn find_or_create_functions_create_from_the_conditions_equalities_and_the_values() -> laravel::Result<()> {
     let app = app();
 
