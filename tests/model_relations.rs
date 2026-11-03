@@ -380,6 +380,21 @@ async fn the_loader_selects_the_keys_it_matches_by() -> laravel::Result<()> {
                 "the parent query also selects `users`.`id`"
             );
 
+            let user = User::query()
+                .with(
+                    User::posts
+                        .with(Post::comments)
+                        .query(|posts| posts.order_by(Post::id).limit(1)),
+                )
+                .find_or_fail(1)
+                .await?;
+            let bodies: Vec<&str> = user.posts[0]
+                .comments
+                .iter()
+                .map(|comment| comment.body.as_str())
+                .collect();
+            assert_eq!((titles(&user.posts), bodies), (vec!["One"], vec!["a", "b", "c"]));
+
             Ok(())
         })
         .await

@@ -191,6 +191,12 @@ impl<M: Model, N: Model> Eager<M, N> {
         self
     }
 
+    /// Add clauses to the related query, as [`Relation::query`] does.
+    pub fn query(mut self, clauses: impl FnOnce(Builder<N>) -> Builder<N>) -> Self {
+        self.query = clauses(self.query);
+        self
+    }
+
     fn counted(self) -> Counted<M, N> {
         Counted(self)
     }
