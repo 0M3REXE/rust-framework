@@ -354,10 +354,18 @@ let user = User::create_or_first(User::email.eq(&input.email), input).await?;
 `upsert` inserts several rows in one statement, from creates or fill structs. A row that conflicts on the `unique_by` columns updates the `updates` columns instead. Pass columns of one type as an array, or columns of several types as a tuple:
 
 ```rust
-User::upsert(rows, [User::email], (User::name, User::votes)).await?;
+let rows = [
+    create!(User { email: "taylor@laravel.com", name: "Taylor", votes: 10 }),
+    create!(User { email: "abigail@laravel.com", name: "Abigail", votes: 4 }),
+];
+let affected = User::upsert(rows, [User::email], (User::name, User::votes)).await?;
 ```
 
-`upsert` sets the timestamps on new rows and `updated_at` on updated ones. It runs no hooks. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
+A row with a new email is inserted, with both timestamps set. A row whose email already exists updates only `name`, `votes`, and `updated_at`. Its other columns and its `created_at` keep their values.
+
+`upsert` runs no hooks and dispatches no events. A row with related models to create after it, such as `posts: [..]`, is an error. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
+
+`upsert` returns the number of affected rows. MySQL counts an updated row twice.
 
 <a name="updating-models"></a>
 ## Updating models
