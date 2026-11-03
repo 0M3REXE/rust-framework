@@ -146,6 +146,11 @@ impl AnyConnection {
         dispatch!(self, AnyConnection, connection => connection.outside_transaction().into())
     }
 
+    /// Whether this task's queries on this connection join an open transaction.
+    pub(crate) fn in_transaction(&self) -> bool {
+        dispatch!(self, AnyConnection, connection => connection.in_transaction())
+    }
+
     /// Where writes go: a test's own database, the writer's URL, or the connection's source.
     #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
     pub(crate) fn writer_source(&self) -> crate::config::database::Source {

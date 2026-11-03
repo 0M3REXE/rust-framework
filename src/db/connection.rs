@@ -189,10 +189,15 @@ impl<DB: Backend> Connection<DB> {
         }
     }
 
+    /// Whether this task's queries on this handle join an open transaction.
+    pub(super) fn in_transaction(&self) -> bool {
+        matches!(self.joined(None), Ok(Some(_)))
+    }
+
     /// How many attempts a transaction gets, and which errors retry it. Inside a pending transaction of
     /// this connection, it runs once in a savepoint, because a deadlock aborts the whole transaction.
     pub(super) fn retry_policy(&self, attempts: u32) -> (u32, fn(&Error) -> bool) {
-        let attempts = if matches!(self.joined(None), Ok(Some(_))) {
+        let attempts = if self.in_transaction() {
             attempts.min(1)
         } else {
             attempts

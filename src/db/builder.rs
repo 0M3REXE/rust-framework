@@ -139,6 +139,17 @@ pub(crate) enum On {
     Connection(AnyConnection),
 }
 
+impl On {
+    /// The connection, resolved now, so the default connection and scoped overrides apply.
+    pub(crate) fn connection(&self) -> crate::Result<AnyConnection> {
+        match self {
+            Self::Default => crate::db::default_connection(),
+            Self::Named(name) => crate::db::connection(name),
+            Self::Connection(connection) => Ok(connection.clone()),
+        }
+    }
+}
+
 /// The statement tree of a select. Writes use its source and filter.
 #[derive(Clone, Debug)]
 pub(crate) struct Select {

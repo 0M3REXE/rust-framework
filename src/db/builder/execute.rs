@@ -11,7 +11,7 @@ use super::compile::{Conflict, Sql, Statement, compile};
 use super::expr::{
     Aggregate, Direction, Expr, ExprKind, IntoColumn, IntoExpr, Order, Selection, Source, SourceKind, Values, col,
 };
-use super::{Builder, On, Select};
+use super::{Builder, Select};
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
@@ -856,14 +856,8 @@ impl<M> Builder<M> {
     /// Resolve the connection now, so the default connection and scoped overrides at the call site apply.
     #[track_caller]
     fn execution(&self) -> Result<Execution> {
-        let connection = match &self.on {
-            On::Default => crate::db::default_connection()?,
-            On::Named(name) => crate::db::connection(name)?,
-            On::Connection(connection) => connection.clone(),
-        };
-
         Ok(Execution {
-            connection,
+            connection: self.on.connection()?,
             location: match self.called_at {
                 Some(location) => location,
                 None => Location::caller(),

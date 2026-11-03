@@ -4,7 +4,7 @@ use std::ops::Add;
 use std::panic::Location;
 
 use super::lifecycle::{Changes, Created, Deleted, Draft, Updated, fire};
-use super::query::{__query, key_is, unscoped};
+use super::query::{__query, key_is, on, unscoped};
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
 use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
@@ -408,7 +408,16 @@ pub fn __create_or_first<M: Model>(
         .use_write_connection()
         .filter(condition);
     async move {
-        match create(Draft::default(), input, location).await {
+        let connection = on::<M>().connection()?;
+        // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint.
+        let created = if connection.in_transaction() {
+            connection
+                .transaction(async move |_| create(Draft::default(), input, location).await)
+                .await
+        } else {
+            create(Draft::default(), input, location).await
+        };
+        match created {
             Err(error) if crate::db::is_unique_violation(&error) => existing.first().await?.ok_or(error),
             created => created,
         }

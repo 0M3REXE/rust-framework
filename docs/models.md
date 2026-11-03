@@ -264,6 +264,8 @@ These functions take a condition that finds an existing row and a fill struct fo
 let user = User::create_or_first(User::email.eq(&input.email), input).await?;
 ```
 
+Inside a transaction, `create_or_first` inserts in a savepoint, so a unique violation doesn't end the transaction.
+
 <a name="upserts"></a>
 ### Upserts
 

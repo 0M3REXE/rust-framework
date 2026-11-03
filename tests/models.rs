@@ -99,9 +99,13 @@ fn connection() -> ConnectionConfig {
 }
 
 fn app() -> Application {
+    app_on(connection)
+}
+
+fn app_on(connection: fn() -> ConnectionConfig) -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_config(|config, _| {
+        .with_config(move |config, _| {
             config.database.default = "app".into();
             config.database.add_connection("app", connection());
             config.database.add_connection("directory", connection());
@@ -520,6 +524,37 @@ async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> 
             .get()
             .await?;
         assert_eq!(posts, [post], "`users`.`id` doesn't replace the post's key");
+
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn create_or_first_finds_the_row_inside_a_postgres_transaction() -> laravel::Result<()> {
+    let app = app_on(|| ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()));
+
+    app.scope(async || {
+        for table in ["users", "blog_posts", "people"] {
+            db::default_connection()?.schema().drop_if_exists(table).await?;
+        }
+        create_tables().await?;
+        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
+
+        let (existing, jess) = db::transaction(async |_| {
+            let existing = User::create_or_first(
+                User::email.eq("taylor@laravel.com"),
+                register("Duplicate", "taylor@laravel.com"),
+            )
+            .await?;
+            let jess = User::create(register("Jess", "jess@laravel.com")).await?;
+            Ok((existing, jess))
+        })
+        .await?;
+        assert_eq!(existing, taylor, "the unique violation doesn't abort the transaction");
+        assert_eq!(User::find(jess.id).await?, Some(jess), "the transaction commits");
 
         Ok(())
     })
