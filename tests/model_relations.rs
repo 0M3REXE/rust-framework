@@ -302,7 +302,7 @@ async fn each_level_of_a_nested_eager_load_runs_one_query() -> laravel::Result<(
             assert_eq!(
                 sql,
                 [
-                    "select * from `users` order by `users`.`id` asc",
+                    "select `users`.* from `users` order by `users`.`id` asc",
                     "select `posts`.*, `posts`.`user_id` as `laravel_through_key` from `posts` where `posts`.`user_id` \
                      in (?, ?, ?)",
                     "select `comments`.*, `comments`.`post_id` as `laravel_through_key` from `comments` where \

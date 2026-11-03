@@ -8,7 +8,7 @@ use futures_util::stream::BoxStream;
 use super::relation::{Loader, load_all};
 use super::{Model, ModelNotFound};
 use crate::Result;
-use crate::db::{Builder, Condition, IntoExpr};
+use crate::db::{Builder, Condition, IntoExpr, col};
 use crate::db::{On, ScopeClauses, Source};
 
 /// A query of `M` with its global scope.
@@ -102,7 +102,7 @@ impl<M: Model> Builder<M> {
     pub fn get(&self) -> impl Future<Output = Result<Vec<M>>> + Send + use<M> {
         let location = self.call_site();
         let loaders = self.eager.clone();
-        let rows = self.selecting_keys().get::<M>();
+        let rows = self.model_rows().get::<M>();
         async move { loaded(loaders, rows.await?, location).await }
     }
 
@@ -114,7 +114,7 @@ impl<M: Model> Builder<M> {
     pub fn first(&self) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
         let location = self.call_site();
         let loaders = self.eager.clone();
-        let row = self.selecting_keys().first::<M>();
+        let row = self.model_rows().first::<M>();
         async move {
             let mut model = row.await?;
             load_all(&loaders, model.as_mut_slice(), location).await?;
@@ -175,7 +175,7 @@ impl<M: Model> Builder<M> {
     pub fn sole(&self) -> impl Future<Output = Result<M>> + Send + use<M> {
         let location = self.call_site();
         let loaders = self.eager.clone();
-        let row = self.selecting_keys().sole::<M>();
+        let row = self.model_rows().sole::<M>();
         async move {
             let mut model = row.await?;
             load_all(&loaders, std::slice::from_mut(&mut model), location).await?;
@@ -183,9 +183,14 @@ impl<M: Model> Builder<M> {
         }
     }
 
-    /// The query without its relations, selecting the columns their loaders match by.
-    fn selecting_keys(&self) -> Builder {
+    /// The query that reads the models' rows: the model's own columns unless the query selects
+    /// others, and the columns its loaders match by.
+    pub(super) fn model_rows(&self) -> Builder {
         let mut query = self.retyped::<()>();
+        if query.select.columns.is_empty() {
+            // A joined table's columns would replace the model's columns of the same names, such as `id`.
+            query.select.columns.push(col(format!("{}.*", M::META.table)).into());
+        }
         for loader in &self.eager {
             query.select.select_missing(loader.parent_column());
         }
@@ -195,7 +200,7 @@ impl<M: Model> Builder<M> {
     /// Stream the matching models from one query, without loading them all.
     #[track_caller]
     pub fn cursor(&self) -> BoxStream<'static, Result<M>> {
-        self.retyped::<()>().cursor::<M>()
+        self.model_rows().cursor::<M>()
     }
 
     /// Stream pages of `size` models, fetched with a limit and an offset. The query needs an
@@ -205,7 +210,7 @@ impl<M: Model> Builder<M> {
     /// Fails as [`Builder::chunk`] does.
     #[track_caller]
     pub fn chunk(&self, size: u64) -> BoxStream<'static, Result<Vec<M>>> {
-        self.retyped::<()>().chunk::<M>(size)
+        self.model_rows().chunk::<M>(size)
     }
 
     /// Stream pages of `size` models ordered by their integer key, each page starting after the
@@ -231,7 +236,7 @@ impl<M: Model> Builder<M> {
     /// Fails as [`Builder::chunk_by_id`] does, and when the key isn't an integer.
     #[track_caller]
     pub fn chunk_by_id(&self, size: u64) -> BoxStream<'static, Result<Vec<M>>> {
-        self.retyped::<()>().chunk_by_id::<M>(size, M::META.key.expr())
+        self.model_rows().chunk_by_id::<M>(size, M::META.key.expr())
     }
 
     /// Stream models one at a time, fetched in pages of `size` like [`Self::chunk_by_id`].
@@ -240,6 +245,6 @@ impl<M: Model> Builder<M> {
     /// Fails as [`Self::chunk_by_id`] does.
     #[track_caller]
     pub fn lazy_by_id(&self, size: u64) -> BoxStream<'static, Result<M>> {
-        self.retyped::<()>().lazy_by_id::<M>(size, M::META.key.expr())
+        self.model_rows().lazy_by_id::<M>(size, M::META.key.expr())
     }
 }

@@ -500,6 +500,32 @@ async fn first_or_create_update_or_create_create_or_first_and_upsert() -> larave
     .await
 }
 
+#[tokio::test]
+async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+        let post = BlogPost::create(NewPost {
+            user_id: abigail.id,
+            title: "Hello".into(),
+        })
+        .await?;
+
+        let posts = BlogPost::query()
+            .join("users", User::id.eq(BlogPost::user_id))
+            .filter(User::name.eq("Abigail"))
+            .get()
+            .await?;
+        assert_eq!(posts, [post], "`users`.`id` doesn't replace the post's key");
+
+        Ok(())
+    })
+    .await
+}
+
 #[derive(Clone, Debug, Authenticatable)]
 pub struct Account {
     id: i64,
@@ -619,7 +645,7 @@ async fn a_policy_and_the_handler_share_one_lookup_of_the_bound_model() -> larav
         .assert_see("Hello, world");
     assert_eq!(
         *selects.lock().unwrap(),
-        ["select * from `blog_posts` where `blog_posts`.`id` = ? limit 1"],
+        ["select `blog_posts`.* from `blog_posts` where `blog_posts`.`id` = ? limit 1"],
         "`authorize` and the handler share one lookup"
     );
     app.put("/blog-posts/2")

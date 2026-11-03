@@ -609,12 +609,7 @@ where
         };
         let on =
             col(format!("{table}.{related_pivot_key}")).eq(col(format!("{}.{}", N::META.table, self.related_column)));
-        let query = query.join(table, on);
-        if query.select.columns.is_empty() {
-            query.select([col(format!("{}.*", N::META.table))])
-        } else {
-            query
-        }
+        query.join(table, on)
     }
 
     /// The distinct keys of `parents`, in order.
@@ -780,14 +775,8 @@ where
         return Ok(Vec::new());
     }
     let loaders = query.eager.clone();
-    let mut rows = query.retyped::<()>().called_at(location);
-    if rows.select.columns.is_empty() {
-        rows.select.columns = vec![col(format!("{}.*", N::META.table)).into()];
-    }
+    let mut rows = query.model_rows().called_at(location);
     rows.select.select_missing(column);
-    for loader in &loaders {
-        rows.select.select_missing(loader.parent_column());
-    }
     rows.select.columns.push(through.clone().alias(THROUGH));
     let per_parent = rows.select.limit.is_some() || rows.select.offset.is_some();
 
