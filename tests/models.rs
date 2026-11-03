@@ -257,6 +257,45 @@ async fn create_returns_the_stored_row_with_its_key_timestamps_and_defaults() ->
 }
 
 #[tokio::test]
+async fn create_reads_the_new_row_back_from_its_insert() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
+
+        let (taylor, sql) = statements(async || {
+            create!(User {
+                ..register("Taylor", "taylor@laravel.com")
+            })
+            .await
+        })
+        .await?;
+        assert_eq!(
+            sql,
+            [
+                "insert into `users` (`name`, `email`, `password`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?) \
+                 returning *"
+            ]
+        );
+        assert_eq!(taylor.id, 2, "the database generates the key");
+        assert_eq!(taylor.votes, 0, "the database supplies the default");
+        assert_eq!(User::find(2).await?, Some(taylor));
+
+        let (person, sql) = statements(async || Person::create().slug("taylor").admin(true).await).await?;
+        assert_eq!(sql.len(), 1, "a generated key needs no second query: {sql:#?}");
+        assert_eq!(Person::query().find(person.uuid).await?, Some(person));
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn writes_set_timestamps_to_whole_seconds() -> laravel::Result<()> {
     let app = app();
     app.travel_to(at("2026-11-03T09:00:33.954Z"));

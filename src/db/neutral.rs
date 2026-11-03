@@ -81,6 +81,14 @@ pub enum Driver {
     Sqlite,
 }
 
+impl Driver {
+    /// Whether an insert can return the row it inserted, with `returning`. MariaDB can from 10.5,
+    /// and the bundled SQLite from 3.35.
+    pub(crate) const fn returns_inserted_rows(self) -> bool {
+        !matches!(self, Self::MySql)
+    }
+}
+
 /// A cloneable, driver-neutral handle that shares the typed connection's pools and identity.
 ///
 /// ```no_run

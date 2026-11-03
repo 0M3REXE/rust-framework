@@ -7,7 +7,7 @@ use futures_util::TryStreamExt as _;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
-use super::compile::{Conflict, Sql, Statement, compile};
+use super::compile::{Conflict, Returning, Sql, Statement, compile};
 use super::expr::{
     Aggregate, Direction, Expr, ExprKind, IntoColumn, IntoExpr, Order, Selection, Source, SourceKind, Values, col,
 };
@@ -593,7 +593,7 @@ impl<M> Builder<M> {
                 table: &self.select.from,
                 rows,
                 conflict,
-                returning: None,
+                returning: Returning::Nothing,
             }))
         };
         async move {
@@ -661,7 +661,7 @@ impl<M> Builder<M> {
             table: &self.select.from,
             rows: std::slice::from_ref(&row),
             conflict: Conflict::Fail,
-            returning: Some(column),
+            returning: Returning::Id(column),
         });
         let missing = format!("the insert didn't return `{column}`");
         async move {
@@ -669,6 +669,26 @@ impl<M> Builder<M> {
                 .insert_returning_id()
                 .await?
                 .ok_or_else(|| crate::abort_with(500, missing).at(location))
+        }
+    }
+
+    /// Insert one row and return it as the database stored it, with its defaults and generated key.
+    /// Only a driver that [returns inserted rows](Driver::returns_inserted_rows) can.
+    #[track_caller]
+    pub(crate) fn insert_returning<T: FromRow>(&self, row: &Values) -> impl Future<Output = Result<T>> + use<M, T> {
+        let location = Location::caller();
+        let query = self.prepare(Statement::Insert {
+            table: &self.select.from,
+            rows: std::slice::from_ref(row),
+            conflict: Conflict::Fail,
+            returning: Returning::Row,
+        });
+        async move {
+            let row = query
+                .insert_returning()
+                .await?
+                .ok_or_else(|| crate::abort_with(500, "the insert returned no row").at(location))?;
+            T::from_row(&row)
         }
     }
 
@@ -757,7 +777,7 @@ impl<M> Builder<M> {
                     table: &matching.from,
                     rows: &rows,
                     conflict: Conflict::Fail,
-                    returning: None,
+                    returning: Returning::Nothing,
                 };
                 execution.query(insert).insert().await?;
             } else if !values.0.is_empty() {

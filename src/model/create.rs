@@ -389,8 +389,9 @@ impl<M: Model> Builder<M> {
     }
 }
 
-/// Insert the draft with the timestamps and a key. Read the row back from the writer, so the model
-/// holds the database's defaults, and dispatch `Created`.
+/// Insert the draft with the timestamps and a key, and read the row back, so the model holds the
+/// database's defaults, and dispatch `Created`. A driver that returns inserted rows reads it back
+/// from the insert. MySQL reads it from the writer by its key.
 async fn insert<M: Model>(draft: Draft<M>, location: &'static Location<'static>) -> Result<M> {
     let mut values = draft.values();
     Timestamps::of::<M>().inserting(std::slice::from_mut(&mut values));
@@ -400,33 +401,33 @@ async fn insert<M: Model>(draft: Draft<M>, location: &'static Location<'static>)
         let message = format!("can't create a `{}` without {}", M::META.name, listed(&missing));
         return Err(crate::abort_with(500, message).at(location));
     }
+    if values.get(key).is_none()
+        && let KeySource::Generated(generated) = M::Key::source()
+    {
+        values = values.set(key, generated);
+    }
 
     let query = __query::<M>().called_at(location);
-    let inserted = match values.get(key).cloned() {
-        Some(inserted) => {
-            query.insert(values).await?;
-            inserted
-        }
-        None => match M::Key::source() {
-            KeySource::Database => query.insert_get_id(values, key).await?.into_expr(),
-            KeySource::Generated(generated) => {
-                values = values.set(key, generated.clone());
+    let model = if on::<M>().connection()?.driver().returns_inserted_rows() {
+        query.insert_returning::<M>(&values).await?
+    } else {
+        let inserted = match values.get(key).cloned() {
+            Some(inserted) => {
                 query.insert(values).await?;
-                generated.into_expr()
+                inserted
             }
-            KeySource::Input => unreachable!("a missing key is a missing column"),
-        },
+            None => query.insert_get_id(values, key).await?.into_expr(),
+        };
+        query
+            .use_write_connection()
+            .filter(key_is::<M>(inserted))
+            .first()
+            .await?
+            .ok_or_else(|| {
+                let message = format!("can't read the new `{}` back by its key", M::META.name);
+                crate::abort_with(500, message).at(location)
+            })?
     };
-
-    let model = query
-        .use_write_connection()
-        .filter(key_is::<M>(inserted))
-        .first()
-        .await?
-        .ok_or_else(|| {
-            let message = format!("can't read the new `{}` back by its key", M::META.name);
-            crate::abort_with(500, message).at(location)
-        })?;
     fire(Created { model: model.clone() }).await?;
 
     Ok(model)

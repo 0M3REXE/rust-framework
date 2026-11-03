@@ -42,7 +42,7 @@ pub(crate) enum Statement<'a> {
         table: &'a Source,
         rows: &'a [Values],
         conflict: Conflict<'a>,
-        returning: Option<&'a str>,
+        returning: Returning<'a>,
     },
     /// `insert into <table> (<columns>) <source>`. No columns means the source's columns fill the
     /// table's columns in order.
@@ -58,6 +58,16 @@ pub(crate) enum Statement<'a> {
     Delete(&'a Select),
     /// On SQLite this deletes the rows. Resetting the table's sequence is a separate statement.
     Truncate(&'a Source),
+}
+
+/// What an insert returns besides its affected row count.
+#[derive(Clone, Copy)]
+pub(crate) enum Returning<'a> {
+    Nothing,
+    /// The integer key column. MySQL and MariaDB report it as the last insert ID instead.
+    Id(&'a str),
+    /// Every column of the inserted row, on a driver that [returns inserted rows](Driver::returns_inserted_rows).
+    Row,
 }
 
 /// `insert`, `insert_or_ignore`, and `upsert` are three states of one insert.
@@ -1173,7 +1183,7 @@ impl Compiler<'_> {
         table: &Source,
         rows: &[Values],
         conflict: Conflict<'_>,
-        returning: Option<&str>,
+        returning: Returning<'_>,
     ) -> Result<()> {
         let columns: Vec<&Target> = rows
             .first()
@@ -1275,11 +1285,15 @@ impl Compiler<'_> {
                 self.assignments(updates)?;
             }
         }
-        if let Some(column) = returning
-            && !matches!(self.driver, Driver::MySql | Driver::MariaDb)
-        {
-            self.sql.push_str(" returning ");
-            self.identifier(column);
+        match returning {
+            Returning::Nothing => {}
+            Returning::Id(_) if matches!(self.driver, Driver::MySql | Driver::MariaDb) => {}
+            Returning::Id(column) => {
+                self.sql.push_str(" returning ");
+                self.identifier(column);
+            }
+            Returning::Row if self.driver.returns_inserted_rows() => self.sql.push_str(" returning *"),
+            Returning::Row => return Err(crate::abort_with(500, "MySQL can't return an inserted row")),
         }
 
         Ok(())

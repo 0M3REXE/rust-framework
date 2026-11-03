@@ -222,6 +222,8 @@ use laravel::model::create;
 let post = create!(Post { title: "Hello", body, user: &user }).await?;
 ```
 
+The insert returns the stored row with `returning *`, so a create runs one query. MySQL can't return the row, so there a create also selects it by its key. MariaDB needs version 10.5 or later.
+
 Each field sets the column of the same name. A name alone, such as `body`, takes the variable of that name, as in a Rust struct literal. A [`#[belongs_to]` relationship](model-relationships.md#belongs-to) takes the related model, by value or by reference, so `user: &user` sets `user_id` to the user's key.
 
 A column takes a value of its type, or one of these:
