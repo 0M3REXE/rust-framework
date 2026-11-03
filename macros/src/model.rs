@@ -6,7 +6,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token, Type};
 
-use crate::relation::Relation;
+use crate::relation::{Relation, Serde};
 use crate::syntax;
 
 /// `#[model(table = "..", connection = "..", route_key = "..", hooks)]`.
@@ -112,7 +112,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut relations = Vec::new();
     for field in &mut fields.named {
         check_name(field)?;
-        match Relation::of(field, serde)? {
+        match Relation::of(field, &item.ident, serde)? {
             Some(relation) => relations.push(relation),
             None => columns.push(Column::of(field)?),
         }
@@ -163,6 +163,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         let (definition, method, lookup) = relation.expand(name, &columns, key)?;
         definitions.push(definition);
         methods.push(method);
+        methods.push(relation.serde(name));
         lookups.push(lookup);
     }
     let lookup = (!relations.is_empty()).then(|| {
@@ -480,21 +481,21 @@ fn is_option(ty: &Type) -> bool {
     matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Option"))
 }
 
-/// Whether the struct derives serde's `Serialize` or `Deserialize`.
-fn derives_serde(attrs: &[Attribute]) -> syn::Result<bool> {
+/// Which of serde's `Serialize` and `Deserialize` the struct derives.
+fn derives_serde(attrs: &[Attribute]) -> syn::Result<Serde> {
+    let mut serde = Serde {
+        serialize: false,
+        deserialize: false,
+    };
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
         let derives = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)?;
-        if derives.iter().any(|derive| {
-            derive
-                .segments
-                .last()
-                .is_some_and(|segment| segment.ident == "Serialize" || segment.ident == "Deserialize")
-        }) {
-            return Ok(true);
+        for segment in derives.iter().filter_map(|derive| derive.segments.last()) {
+            serde.serialize |= segment.ident == "Serialize";
+            serde.deserialize |= segment.ident == "Deserialize";
         }
     }
 
-    Ok(false)
+    Ok(serde)
 }
 
 /// The field marked `#[key]`, or the `id` field.

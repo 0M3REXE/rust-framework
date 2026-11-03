@@ -6,6 +6,13 @@ use syn::{Field, GenericArgument, Ident, LitStr, Meta, PathArguments, Type, pars
 
 use crate::model::{Column, snake_case};
 
+/// Which of serde's traits a model derives.
+#[derive(Clone, Copy)]
+pub(crate) struct Serde {
+    pub(crate) serialize: bool,
+    pub(crate) deserialize: bool,
+}
+
 /// What a relation attribute declares.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -72,12 +79,14 @@ pub(crate) struct Relation {
     related_name: String,
     optional: bool,
     options: Vec<(String, LitStr)>,
+    serde: Serde,
 }
 
 impl Relation {
     /// The relation that `field` declares, if it has a relation attribute, which this removes. When
-    /// the model derives serde's traits, it marks the field to serialize only when loaded.
-    pub(crate) fn of(field: &mut Field, serde: bool) -> syn::Result<Option<Self>> {
+    /// the model derives serde's traits, it marks the field to flatten into the model's map
+    /// through the functions that [`Self::serde`] generates.
+    pub(crate) fn of(field: &mut Field, model: &Ident, serde: Serde) -> syn::Result<Option<Self>> {
         let Some((kind, attr)) = Kind::of(field) else {
             return Ok(None);
         };
@@ -92,11 +101,19 @@ impl Relation {
 
         let ident = field.ident.clone().expect("named fields have names");
         let (related, related_name, optional) = related(&field.ty, kind)?;
-        if serde {
-            let skip = format!("::laravel::model::{}::__not_loaded", kind.field_type());
+        let field_name = ident.unraw().to_string();
+        if serde.serialize || serde.deserialize {
+            let serialize = serde.serialize.then(|| {
+                let path = format!("{model}::__serialize_{field_name}");
+                quote!(serialize_with = #path,)
+            });
+            let deserialize = serde.deserialize.then(|| {
+                let path = format!("{model}::__deserialize_{field_name}");
+                quote!(deserialize_with = #path,)
+            });
             field
                 .attrs
-                .push(parse_quote!(#[serde(default, skip_serializing_if = #skip)]));
+                .push(parse_quote!(#[serde(flatten, #serialize #deserialize)]));
         }
 
         Ok(Some(Self {
@@ -108,7 +125,45 @@ impl Relation {
             related_name,
             optional,
             options,
+            serde,
         }))
+    }
+
+    /// The functions that serialize the field as the entries `posts` and `posts_count` of the
+    /// model's map, and read them back, for the serde traits the model derives.
+    pub(crate) fn serde(&self, model: &Ident) -> TokenStream {
+        let Self { ident, ty, serde, .. } = self;
+        let field = ident.unraw().to_string();
+        let keys = [
+            LitStr::new(&field, ident.span()),
+            LitStr::new(&format!("{field}_count"), ident.span()),
+        ];
+        let serialize = serde.serialize.then(|| {
+            let function = format_ident!("__serialize_{field}");
+            quote! {
+                #[doc(hidden)]
+                fn #function<S: ::laravel::model::__serde::Serializer>(
+                    field: &#ty,
+                    serializer: S,
+                ) -> ::core::result::Result<S::Ok, S::Error> {
+                    field.__serialize(&[#(#keys),*], serializer)
+                }
+            }
+        });
+        let deserialize = serde.deserialize.then(|| {
+            let function = format_ident!("__deserialize_{field}");
+            let name = self.name(model);
+            quote! {
+                #[doc(hidden)]
+                fn #function<'de, D: ::laravel::model::__serde::Deserializer<'de>>(
+                    deserializer: D,
+                ) -> ::core::result::Result<#ty, D::Error> {
+                    <#ty>::__deserialize(deserializer, #name, &[#(#keys),*])
+                }
+            }
+        });
+
+        quote!(#serialize #deserialize)
     }
 
     /// The field's value in a model read from a row: not loaded.

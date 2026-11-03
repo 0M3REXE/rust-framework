@@ -347,13 +347,17 @@ post.tags().update_existing_pivot(2, db::values! { pinned: true }).await?;
 <a name="serialization"></a>
 ## Serialization
 
-When a model derives `Serialize`, `#[model]` leaves unloaded relationships out of the output. A loaded relationship serializes as its value:
+When a model derives `Serialize`, `#[model]` leaves unloaded relationships out of the output. A loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added:
 
 ```rust
-let user = User::query().with(User::posts).find_or_fail(1).await?;
+let user = User::query()
+    .with(User::posts)
+    .with_count(User::posts)
+    .find_or_fail(1)
+    .await?;
 
-// {"id":1,"name":"Taylor","posts":[{"id":1,"user_id":1,"title":"Hello"}]}
+// {"id":1,"name":"Taylor","posts":[{"id":1,"user_id":1,"title":"Hello"}],"posts_count":1}
 serde_json::to_string(&user)?;
 ```
 
-A `with_count` count doesn't serialize. To send it, select it into a response struct. When a model derives `Deserialize`, a missing relationship deserializes as unloaded.
+When a model derives `Deserialize`, it reads both keys back, so the restored model has the same relationships loaded and counted. A missing key leaves the relationship unloaded or uncounted.

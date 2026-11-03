@@ -657,7 +657,7 @@ async fn a_required_relation_with_no_row_fails_to_load_at_the_query() -> laravel
 }
 
 #[tokio::test]
-async fn serialization_includes_only_loaded_relations() -> laravel::Result<()> {
+async fn serialization_writes_loaded_relations_and_counts() -> laravel::Result<()> {
     app()
         .scope(async || {
             seed().await?;
@@ -669,9 +669,8 @@ async fn serialization_includes_only_loaded_relations() -> laravel::Result<()> {
                 .with(User::profile)
                 .find_or_fail(2)
                 .await?;
-            let serialized = serde_json::to_value(&user)?;
             assert_eq!(
-                serialized,
+                serde_json::to_value(&user)?,
                 json!({
                     "id": 2,
                     "name": "Abigail",
@@ -680,10 +679,67 @@ async fn serialization_includes_only_loaded_relations() -> laravel::Result<()> {
                 })
             );
 
-            let restored: User = serde_json::from_value(serialized)?;
+            let user = User::query()
+                .with_count(User::posts)
+                .with_count(User::profile)
+                .find_or_fail(1)
+                .await?;
+            let counted = serde_json::to_value(&user)?;
+            assert_eq!(
+                counted,
+                json!({ "id": 1, "name": "Taylor", "posts_count": 3, "profile_count": 0 })
+            );
+
+            let post = Post::query()
+                .with_count(Post::user)
+                .with_count(Post::editor)
+                .with_count(Post::tags)
+                .find_or_fail(2)
+                .await?;
+            assert_eq!(
+                serde_json::to_value(&post)?,
+                json!({
+                    "id": 2,
+                    "user_id": 1,
+                    "editor_id": null,
+                    "title": "Two",
+                    "votes": 30,
+                    "user_count": 1,
+                    "editor_count": 0,
+                    "tags_count": 1,
+                })
+            );
+
+            let user = User::query()
+                .with(User::posts)
+                .with_count(User::posts)
+                .find_or_fail(2)
+                .await?;
+            let both = serde_json::to_value(&user)?;
+            assert_eq!(
+                both,
+                json!({
+                    "id": 2,
+                    "name": "Abigail",
+                    "posts": [{ "id": 4, "user_id": 2, "editor_id": null, "title": "Four", "votes": 5 }],
+                    "posts_count": 1,
+                })
+            );
+
+            let restored: User = serde_json::from_value(both.clone())?;
             assert_eq!(titles(&restored.posts), ["Four"]);
+            assert_eq!(restored.posts.count(), 1);
+            assert!(!restored.profile.is_loaded());
+            assert_eq!(serde_json::to_value(&restored)?, both);
+
+            let restored: User = serde_json::from_value(counted.clone())?;
+            assert!(!restored.posts.is_loaded());
+            assert_eq!(restored.posts.count(), 3);
+            assert_eq!(serde_json::to_value(&restored)?, counted);
+
             let james: User = serde_json::from_value(json!({ "id": 3, "name": "James" }))?;
             assert!(!james.posts.is_loaded());
+            assert_eq!(serde_json::to_value(&james)?, json!({ "id": 3, "name": "James" }));
 
             Ok(())
         })

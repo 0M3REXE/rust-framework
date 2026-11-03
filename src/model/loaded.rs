@@ -4,6 +4,8 @@ use std::any::type_name;
 use std::fmt;
 use std::ops::Deref;
 
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Model;
@@ -29,6 +31,67 @@ fn not_loaded(relation: &str, field: &str) -> ! {
         panic!("this `{field}` isn't loaded; add `.with(..)` for its relation to the query")
     }
     panic!("{relation} isn't loaded; add `.with({relation})` to the query")
+}
+
+/// Write a relation field into its model's map: the loaded value under `keys[0]`, such as
+/// `posts`, and the count under `keys[1]`, such as `posts_count`, leaving out what the field
+/// doesn't hold.
+fn serialize_entries<S: Serializer, V: Serialize + ?Sized>(
+    serializer: S,
+    keys: &[&str; 2],
+    value: Option<&V>,
+    count: Option<u64>,
+) -> std::result::Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(None)?;
+    if let Some(value) = value {
+        map.serialize_entry(keys[0], value)?;
+    }
+    if let Some(count) = count {
+        map.serialize_entry(keys[1], &count)?;
+    }
+    map.end()
+}
+
+/// Read the entries that [`serialize_entries`] writes from a model's map.
+fn deserialize_entries<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+    deserializer: D,
+    keys: &'static [&'static str; 2],
+) -> std::result::Result<(Option<V>, Option<u64>), D::Error> {
+    struct Entries<V> {
+        keys: &'static [&'static str; 2],
+        value: std::marker::PhantomData<V>,
+    }
+
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Entries<V> {
+        type Value = (Option<V>, Option<u64>);
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(formatter, "a map with `{}` or `{}`", self.keys[0], self.keys[1])
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
+            let (mut value, mut count) = (None, None);
+            while let Some(key) = map.next_key::<String>()? {
+                if key == self.keys[0] {
+                    value = Some(map.next_value()?);
+                } else if key == self.keys[1] {
+                    count = Some(map.next_value()?);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok((value, count))
+        }
+    }
+
+    deserializer.deserialize_struct(
+        "Relation",
+        keys,
+        Entries {
+            keys,
+            value: std::marker::PhantomData,
+        },
+    )
 }
 
 macro_rules! single {
@@ -74,8 +137,28 @@ macro_rules! single {
             }
 
             #[doc(hidden)]
-            pub const fn __not_loaded(&self) -> bool {
-                self.value.is_none()
+            pub fn __serialize<S: Serializer>(
+                &self,
+                keys: &'static [&'static str; 2],
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error>
+            where
+                T: Serialize,
+            {
+                serialize_entries(serializer, keys, self.value.as_deref(), self.count)
+            }
+
+            #[doc(hidden)]
+            pub fn __deserialize<'de, D: Deserializer<'de>>(
+                deserializer: D,
+                relation: &'static str,
+                keys: &'static [&'static str; 2],
+            ) -> std::result::Result<Self, D::Error>
+            where
+                T: Deserialize<'de>,
+            {
+                let (value, count) = deserialize_entries(deserializer, keys)?;
+                Ok(Self { value: value.map(Box::new), count, relation })
             }
         }
 
@@ -121,20 +204,6 @@ macro_rules! single {
                     (None, Some(count)) => formatter.debug_tuple("Counted").field(&count).finish(),
                     (None, None) => formatter.write_str("NotLoaded"),
                 }
-            }
-        }
-
-        /// The loaded value, or `null` when the relation isn't loaded. `#[model]` leaves an
-        /// unloaded relation out of the model's fields.
-        impl<T: Serialize> Serialize for $name<T> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-                self.value.serialize(serializer)
-            }
-        }
-
-        impl<'de, T: Deserialize<'de>> Deserialize<'de> for $name<T> {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-                Ok(Self { value: Some(Box::new(T::deserialize(deserializer)?)), count: None, relation: "" })
             }
         }
 
@@ -219,8 +288,28 @@ macro_rules! list {
             }
 
             #[doc(hidden)]
-            pub const fn __not_loaded(&self) -> bool {
-                self.models.is_none()
+            pub fn __serialize<S: Serializer>(
+                &self,
+                keys: &'static [&'static str; 2],
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error>
+            where
+                T: Serialize,
+            {
+                serialize_entries(serializer, keys, self.models.as_deref(), self.count)
+            }
+
+            #[doc(hidden)]
+            pub fn __deserialize<'de, D: Deserializer<'de>>(
+                deserializer: D,
+                relation: &'static str,
+                keys: &'static [&'static str; 2],
+            ) -> std::result::Result<Self, D::Error>
+            where
+                T: Deserialize<'de>,
+            {
+                let (models, count) = deserialize_entries(deserializer, keys)?;
+                Ok(Self { models, count, relation })
             }
         }
 
@@ -276,20 +365,6 @@ macro_rules! list {
                     (None, Some(count)) => formatter.debug_tuple("Counted").field(&count).finish(),
                     (None, None) => formatter.write_str("NotLoaded"),
                 }
-            }
-        }
-
-        /// The loaded models, or `null` when the relation isn't loaded. `#[model]` leaves an
-        /// unloaded relation out of the model's fields.
-        impl<T: Serialize> Serialize for $name<T> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-                self.models.serialize(serializer)
-            }
-        }
-
-        impl<'de, T: Deserialize<'de>> Deserialize<'de> for $name<T> {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-                Ok(Self { models: Some(Vec::deserialize(deserializer)?), count: None, relation: "" })
             }
         }
 

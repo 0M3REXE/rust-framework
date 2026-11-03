@@ -139,8 +139,9 @@ pub use laravel_omega_macros::Fill;
 /// A relation field isn't a column. Rows read from the database leave it unloaded, and `update`
 /// doesn't write it. For each relation field, the macro adds a method of the same name that
 /// starts a query of the related rows, such as `user.posts()`, and that names the relation as
-/// a value, such as `User::posts` in `with`. When the struct derives `Serialize`, an unloaded
-/// relation is left out of the output.
+/// a value, such as `User::posts` in `with`. When the struct derives `Serialize`, a loaded
+/// relation serializes under the field's name, such as `posts`, and a `with_count` count under
+/// the name with `_count` added, such as `posts_count`. An unloaded relation is left out.
 ///
 /// The macro implements [`Model`], [`Hooks`] unless the model has `hooks`, [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
@@ -153,6 +154,8 @@ pub use laravel_omega_macros::Fill;
 /// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
 /// that `create` and `update` set.
 pub use laravel_omega_macros::model;
+#[doc(hidden)]
+pub use serde as __serde;
 
 /// A struct whose values are rows of a table. Implement it with [`#[model]`](model).
 pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {

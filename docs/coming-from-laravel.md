@@ -672,7 +672,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `with('posts')`, `with('posts.comments')`, `with(['posts' => fn ($q) => ..])` | `with(User::posts)`, `with(User::posts.with(Post::comments))`, `with(User::posts.query(\|q\| ..))`. A relationship of another model fails to compile |
 | `$users->load('posts')`, `$user->load('posts')` | `users.load(User::posts).await?`, `user.load(User::posts).await?` |
 | `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
-| `withCount` adds a `posts_count` attribute that serializes | `with_count` stores the count in the relationship field, and it doesn't serialize |
+| `withCount` adds a `posts_count` attribute | `with_count` stores the count in the relationship field. It serializes as `posts_count` too |
 | A `select` without the foreign key returns empty relationships | `with` adds the key columns it needs |
 | A `limit` inside `with` applies per parent since Laravel 11 | The same, through `row_number()` |
 | `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
