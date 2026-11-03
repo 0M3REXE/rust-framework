@@ -217,6 +217,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         }
     });
 
+    let relation_idents: Vec<&Ident> = relations.iter().map(Relation::ident).collect();
+    let loaded_flags: Vec<Ident> = relation_idents
+        .iter()
+        .map(|ident| format_ident!("__loaded_{}", ident.unraw()))
+        .collect();
     let result = quote!(::laravel::Result);
     let future = quote!(impl ::core::future::Future);
     let send = quote!(::core::marker::Send);
@@ -460,10 +465,22 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__fresh(self)
             }
 
-            /// Reload the model from its row, or fail with `ModelNotFound` when it's gone.
+            /// Reload the model from its row, and reload the relations that were loaded, or fail
+            /// with `ModelNotFound` when the row is gone.
             #[track_caller]
             #vis fn refresh(&mut self) -> #future<Output = #result<()>> + #send + '_ {
-                ::laravel::model::__refresh(self)
+                let fresh = ::laravel::model::__refresh(self);
+                #(let #loaded_flags = self.#relation_idents.is_loaded();)*
+                async move {
+                    let mut fresh = fresh.await?;
+                    #(
+                        if #loaded_flags {
+                            fresh.load(Self::#relation_idents).await?;
+                        }
+                    )*
+                    *self = fresh;
+                    ::core::result::Result::Ok(())
+                }
             }
 
             /// Load `relation` into this model.

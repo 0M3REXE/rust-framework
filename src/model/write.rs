@@ -323,12 +323,8 @@ pub fn __fresh<M: Model>(model: &M) -> impl Future<Output = Result<Option<M>>> +
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __refresh<M: Model>(model: &mut M) -> impl Future<Output = Result<()>> + Send + '_ {
-    let fresh = __query::<M>().find_or_fail(key_of(model));
-    async move {
-        *model = fresh.await?;
-        Ok(())
-    }
+pub fn __refresh<M: Model>(model: &M) -> impl Future<Output = Result<M>> + Send + use<M> {
+    __query::<M>().find_or_fail(key_of(model))
 }
 
 #[doc(hidden)]

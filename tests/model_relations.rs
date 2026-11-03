@@ -1033,3 +1033,21 @@ async fn updating_a_belongs_to_relation_replaces_the_loaded_model() -> laravel::
         .await
 }
 
+#[tokio::test]
+async fn refresh_reloads_the_relations_that_were_loaded() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let mut user = User::query().with(User::posts).find_or_fail(2).await?;
+            db::table("posts")
+                .insert(db::values! { user_id: 2, title: "Five" })
+                .await?;
+
+            user.refresh().await?;
+
+            assert_eq!(titles(&user.posts), ["Four", "Five"]);
+            assert!(!user.profile.is_loaded());
+            Ok(())
+        })
+        .await
+}

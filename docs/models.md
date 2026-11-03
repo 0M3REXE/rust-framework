@@ -408,7 +408,7 @@ post.update().title(title).decrement(Post::stock, 1).await?;
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database
 
-`fresh` reads the model's row again and returns it, or `None` when the row is gone. `refresh` replaces the model with its row, and fails with `ModelNotFound` when the row is gone:
+`fresh` reads the model's row again and returns it, or `None` when the row is gone. `refresh` replaces the model with its row, and loads its loaded [relationships](model-relationships.md#eager-loading) again, with one query each. It fails with `ModelNotFound` when the row is gone, and leaves the model as it was:
 
 ```rust
 let latest: Option<User> = user.fresh().await?;
