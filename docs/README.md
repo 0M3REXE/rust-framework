@@ -56,6 +56,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Tracing](tracing.md)
 - [Database](database.md)
 - [Query builder](queries.md)
+- [Models](models.md)
 - [Schema builder](schema.md)
 - [Migrations](migrations.md)
 - [Redis](redis.md)
@@ -100,4 +101,4 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 <a name="whats-next"></a>
 ## What's next
 
-Some features aren't built yet: implicit and scoped route model binding, route parameter constraints, an ORM, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx, the [query builder](queries.md) writes SQL for you, and the [schema builder](schema.md) creates and changes tables. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.
+Some features aren't built yet: scoped route model binding, route parameter constraints, model relations, events, and scopes, query pagination, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx, the [query builder](queries.md) writes SQL for you, [models](models.md) map rows to structs, and the [schema builder](schema.md) creates and changes tables. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.

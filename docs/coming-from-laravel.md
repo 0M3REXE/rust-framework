@@ -19,6 +19,7 @@
 - [Behavior that differs](#behavior-that-differs)
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
+    - [Models](#differs-models)
     - [Migrations](#differs-migrations)
     - [Schema builder](#differs-schema)
     - [Cache](#differs-cache)
@@ -649,6 +650,23 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
 | `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. There's no pagination yet, and updates and deletes can't join |
 
+<a name="differs-models"></a>
+### Models
+
+[Models](models.md) cover retrieving, creating, updating, and deleting rows, and route model binding. Relationships, model events, observers, and scopes aren't built yet. These differ from Eloquent:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A model is a class that extends `Model`, with attributes in an array | A struct with `#[model]`, with one field per column. The field's type replaces `$casts` |
+| `where('email', ...)` with a column name | `filter(User::email.eq(..))`. A misspelled column or a value of the wrong type fails to compile |
+| `$fillable` and `$guarded` filter request arrays | A struct that derives `Fill` lists the columns `create` and `update` write. A field with no column fails to compile |
+| `$user->votes++; $user->save();` | `user.update(\|user: &mut User\| user.votes += 1).await?`. There's no `save()`, because a model keeps no copy of the values it was read with |
+| `save()` fires `saving` and `saved` with no changes | `update` runs no query when nothing changed |
+| `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
+| `createOrFirst($attributes, $values)` | `create_or_first(condition, input)`. The condition finds the existing row after a unique violation |
+| `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
+| Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
+
 <a name="differs-migrations"></a>
 ### Migrations
 
@@ -1243,4 +1261,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent, query pagination, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent relationships, model events, observers, and scopes, query pagination, scoped route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
