@@ -19,6 +19,8 @@
 - [Deleting models](#deleting-models)
 - [Route model binding](#route-model-binding)
 
+Relationships between models have their own guide, [model relationships](model-relationships.md).
+
 <a name="introduction"></a>
 ## Introduction
 
@@ -82,7 +84,7 @@ pub struct Person {
 
 Mark a field `#[default]` when the database has a default for its column. A [fill struct](#fill-structs) without that field leaves the column out of the insert, and the created model holds the database's value.
 
-`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `increment`, `delete`, `fresh`, and `refresh`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
+`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `increment`, `delete`, `fresh`, `refresh`, and `load`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
 <a name="keys"></a>
 ### Keys

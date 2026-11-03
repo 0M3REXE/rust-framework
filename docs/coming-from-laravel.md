@@ -653,7 +653,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 <a name="differs-models"></a>
 ### Models
 
-[Models](models.md) cover retrieving, creating, updating, and deleting rows, and route model binding. Relationships, model events, observers, and scopes aren't built yet. These differ from Eloquent:
+[Models](models.md) cover retrieving, creating, updating, and deleting rows, route model binding, and [relationships](model-relationships.md). Model events, observers, and scopes aren't built yet. Polymorphic and "through" relationships, `latestOfMany`, custom pivot models, and `withPivot` aren't built either. These differ from Eloquent:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -666,6 +666,18 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `createOrFirst($attributes, $values)` | `create_or_first(condition, input)`. The condition finds the existing row after a unique violation |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
 | Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
+| `$user->posts` lazy loads the posts on first read | There's no lazy loading. Reading a relationship that no query loaded panics with ``User::posts isn't loaded; add `.with(User::posts)` to the query``. `try_loaded()` returns `None` instead |
+| `preventLazyLoading()`, `automaticallyEagerLoadRelationships()` | Not needed, because a field read never runs a query |
+| `with('posts')`, `with('posts.comments')`, `with(['posts' => fn ($q) => ..])` | `with(User::posts)`, `with(User::posts.with(Post::comments))`, `with(User::posts.query(\|q\| ..))`. A relationship of another model fails to compile |
+| `$users->load('posts')`, `$user->load('posts')` | `users.load(User::posts).await?`, `user.load(User::posts).await?` |
+| `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
+| `withCount` adds a `posts_count` attribute that serializes | `with_count` stores the count in the relationship field, and it doesn't serialize |
+| A `select` without the foreign key returns empty relationships | `with` adds the key columns it needs |
+| A `limit` inside `with` applies per parent since Laravel 11 | The same, through `row_number()` |
+| `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
+| `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
+| `associate($user)`, `dissociate()` | `post.update(\|post: &mut Post\| post.user_id = user.id).await?` |
+| `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Pivot columns beyond the keys aren't built, so nothing is updated |
 
 <a name="differs-migrations"></a>
 ### Migrations
@@ -1261,4 +1273,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent relationships, model events, observers, and scopes, query pagination, scoped route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: model events, observers, and scopes, polymorphic relationships, query pagination, scoped route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
