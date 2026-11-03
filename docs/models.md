@@ -514,7 +514,7 @@ An error from a hook stops the write, and the caller gets the error. When `updat
 <a name="local-scopes"></a>
 ### Local scopes
 
-A local scope is a function that returns a condition. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relation queries:
+A local scope is a function that returns a condition. `#[model]` adds a constant per column, so a scope can't take a column's name. Name a scope for a `published` column `is_published`, not `published`. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relation queries:
 
 ```rust
 use laravel::db::Condition;
@@ -536,6 +536,8 @@ let posts = Post::query().has_where(Post::user, User::popular()).get().await?;
 A scope that orders or limits takes the query and returns it:
 
 ```rust
+use laravel::db::Builder;
+
 impl Post {
     pub fn trending(query: Builder<Post>) -> Builder<Post> {
         query.filter(Post::votes.gt(10)).order_by(Post::votes.desc()).limit(10)

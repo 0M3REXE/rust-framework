@@ -186,11 +186,7 @@ let users = User::query().with(User::posts).get().await?;
 
 The query of users runs first. Then one query loads the posts of all of those users, with `where "posts"."user_id" in (...)`, and the posts go into the matching users' `posts` fields. Two queries load the posts of 25 users, not 26. A key list longer than 1,000 keys runs as several queries, so no query exceeds a database's limit on bound parameters.
 
-`with` adds the key columns it matches by. A `select` that leaves out `users.id` still loads the posts:
-
-```rust
-let users = User::query().select([User::name]).with(User::posts).get().await?;
-```
+A model is built from every column of its row, so a `select` on a model query must keep every column of the model. `with` adds the key columns it matches by.
 
 `with` takes only relationships of the query's model. `User::query().with(Post::comments)` fails to compile.
 
@@ -219,6 +215,8 @@ let users = User::query()
     .get()
     .await?;
 ```
+
+`with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's 3 posts.
 
 A `limit` or `offset` applies to each user's posts, so every user gets their own 3 newest posts. The query numbers each user's rows with `row_number() over (partition by ..)`, which needs SQLite 3.25, PostgreSQL, MySQL 8.0, or MariaDB 10.2 or later. Without an `order_by`, the rows are numbered by key.
 
