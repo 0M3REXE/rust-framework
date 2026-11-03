@@ -659,11 +659,13 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | --- | --- |
 | A model is a class that extends `Model`, with attributes in an array | A struct with `#[model]`, with one field per column. The field's type replaces `$casts` |
 | `where('email', ...)` with a column name | `filter(User::email.eq(..))`. A misspelled column or a value of the wrong type fails to compile |
-| `$fillable` and `$guarded` filter request arrays | A struct that derives `Fill` lists the columns `create` and `update_with` write. A field with no column fails to compile |
-| `$user->votes++; $user->save();` | `user.update(\|user\| user.votes += 1).await?`. There's no `save()`, because a model keeps no copy of the values it was read with |
-| `save()` fires `saving` and `saved` with no changes | `update` and `update_with` run no query, no hook, and no event when nothing changed |
+| `Post::create(['title' => ..])` and `$post->update(['title' => ..])` with arrays | `create!(Post { title: .. })` and `update!(post { title: .. })`. A misspelled column fails to compile, and so does a `create!` that leaves out a required column. `Post::create()` and `post.update()` return builders with a typed setter per column |
+| `$fillable` and `$guarded` filter request arrays | A struct that derives `Fill` lists the columns that `..input` in `create!` and `update!` writes. A field with no column fails to compile |
+| `$user->votes++; $user->save();` | `update!(user { votes += 1 }).await?`, which runs `votes = votes + 1`. There's no `save()`, because a model keeps no copy of the values it was read with |
+| `save()` fires `saving` and `saved` with no changes | An update runs no query, no hook, and no event when nothing changed |
+| `Post::create(['user_id' => $user->id, ..])`, and `$user->posts()->createMany([..])` that isn't atomic | `create!(Post { user: &user, .. })`. `create!(User { posts: [Post { .. }] })` and `create!([Post { .. }, Post { .. }])` create every row in one transaction |
 | `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
-| `createOrFirst($attributes, $values)` | `create_or_first(condition, input)`. The condition finds the existing row after a unique violation |
+| `createOrFirst($attributes, $values)` | `create_or_first(condition, values)`, where `values` is a create or a fill struct. The condition finds the existing row after a unique violation |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
 | Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
 | Implicit binding scopes a nested model to its parent only with a custom key such as `{post:slug}`, or with `scopeBindings()` | A nested model is scoped by default. `/users/{user}/posts/{post}` binds only a post whose `#[belongs_to]` relation points at the user. `without_scoped_bindings()` on a route or group turns scoping off |
@@ -676,7 +678,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | A `select` without the foreign key returns empty relationships | A model query has no `select`, and always selects the model's columns. `add_select` adds values |
 | `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
-| `associate($user)`, `dissociate()` | `post.update(\|post\| post.user_id = user.id).await?` |
+| `associate($user)`, `dissociate()` | `update!(post { user: &user }).await?`, and `update!(post { editor_id: None })` for an `Option` foreign key |
 | A pivot table, configured with `belongsToMany(Role::class, 'role_user', 'user_id', 'role_id')` | A join table, configured with `#[belongs_to_many(table = "role_user", parent_column = "user_id", related_column = "role_id")]`. `user.roles()` returns a `model::ManyToMany`, and `updateExistingPivot` is `update_join_row` |
 | `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Reading join table columns beyond the keys isn't built, so nothing is updated |
 | `creating`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
@@ -686,7 +688,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `creating` or `updating` hook, or the `Created` or `Updated` event |
 | Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
 | `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
-| `Model::withoutEvents(fn ..)`, `saveQuietly()`, and the other quiet methods | `model::without_events(async { .. })`, or `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, and `delete_quietly`. They mute events only, and hooks still run |
+| `Model::withoutEvents(fn ..)`, `saveQuietly()`, and the other quiet methods | `model::without_events(async { .. })`, `.quietly()` on a create or an update, or `delete_quietly()`. They mute events only, and hooks still run |
 | `scopePopular($query)` called as `->popular()` | `fn popular() -> Condition` called as `filter(User::popular())`. Scopes combine with `&` and `\|` and work inside `has_where` |
 | `addGlobalScope` and `withoutGlobalScope` | There are no global scopes. Call a scope such as `Document::for_team(&team)` in each query that needs it, so every filter shows where the query is built |
 

@@ -296,20 +296,41 @@ let users = User::query().filter(User::posts.exists() | User::admin.eq(true)).ge
 <a name="creating-related-models"></a>
 ## Creating related models
 
-`create` and `create_many` on a relationship query insert [fill structs](models.md#fill-structs) and set the foreign key. `set` works as it does on `create`:
+`create!` through a relationship query creates a related model and sets the foreign key. Write the query, then the fields:
 
 ```rust
-let comment = post.comments().create(NewComment { body: "First".into() }).await?;
+use laravel::model::create;
+
+let comment = create!(post.comments() { body: "First", user: &user }).await?;
 assert_eq!(comment.post_id, post.id);
 
-let comment = post.comments().create(input).set(Comment::user_id, user.id).await?;
-let comments = post.comments().create_many([first, second]).await?;
+let comment = create!(post.comments() { ..input }).await?;
+let comments = create!([post.comments() { body: "One" }, post.comments() { body: "Two" }]).await?;
 ```
 
-To change which model a `#[belongs_to]` relationship refers to, set the foreign key with `update`:
+Through a `#[belongs_to_many]` relationship, the create inserts the row, then attaches it with a join row, in one transaction:
 
 ```rust
-post.update(|post| post.user_id = user.id).await?;
+let tag = create!(post.tags() { name: "Rust" }).await?;
+```
+
+On the builder, `post.comments().create()` returns the related model's create builder with the foreign key set. `create_many` takes a list of creates or [fill structs](models.md#fill-structs), and inserts them in one transaction:
+
+```rust
+let comment = post.comments().create().body(&input.body).user(&user).await?;
+let tags = post.tags().create_many([Tag::create().name("Rust"), Tag::create().name("PHP")]).await?;
+```
+
+The relationship's foreign key replaces a value that the create sets for the same column.
+
+To create a model with its related models in one call, see [creating related models together](models.md#creating-related-models-together).
+
+To change which model a `#[belongs_to]` relationship refers to, update the relationship's field with the model:
+
+```rust
+use laravel::model::update;
+
+update!(post { user: &user }).await?;
 ```
 
 <a name="attaching-and-syncing-join-rows"></a>

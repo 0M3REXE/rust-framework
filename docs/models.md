@@ -9,11 +9,15 @@
     - [Chunking and streaming](#chunking-and-streaming)
 - [Filtering with typed columns](#filtering-with-typed-columns)
 - [Creating models](#creating-models)
+    - [Required columns](#required-columns)
+    - [Building a create in steps](#building-a-create-in-steps)
     - [Fill structs](#fill-structs)
     - [Hashing passwords](#hashing-passwords)
+    - [Creating related models together](#creating-related-models-together)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
 - [Updating models](#updating-models)
+    - [Building an update in steps](#building-an-update-in-steps)
     - [Incrementing a column](#incrementing-a-column)
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
@@ -88,9 +92,9 @@ pub struct Person {
 }
 ```
 
-Mark a field `#[default]` when the database has a default for its column. A [fill struct](#fill-structs) without that field leaves the column out of the insert, and the created model holds the database's value.
+Mark a field `#[default]` when the database has a default for its column. A create that doesn't set the column leaves it out of the insert, and the created model holds the database's value.
 
-`#[model]` adds associated functions and methods to the struct, such as `query`, `find`, `create`, `update`, and `delete`. A field with the same name as one of them fails to compile. To keep a column named `query`, give the field another name and add `#[column("query")]`.
+`#[model]` adds associated functions and methods to the struct, such as `query`, `find`, `create`, `update`, and `delete`. A field with the same name as one of them, or as the builder methods `fill` and `quietly`, fails to compile. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
 <a name="primary-keys"></a>
 ### Primary keys
@@ -102,7 +106,7 @@ The key field's type decides where a new row's key comes from:
 | `i64`, `i32`, and the other integer types | The database assigns them, such as with an auto-incrementing column |
 | `Uuid` | `create` generates a version 7 UUID, which sorts by creation time |
 | `Ulid` | `create` generates a ULID |
-| `String` | The fill struct must set the key |
+| `String` | The create must set the key |
 
 `User::find` takes the key's type, so `User::find("1")` doesn't compile for an `i64` key.
 
@@ -210,78 +214,131 @@ To give a condition a name and reuse it, write a [local scope](#local-scopes).
 <a name="creating-models"></a>
 ## Creating models
 
+`create!` inserts a row and returns the model as the database stored it, with its key, its [timestamps](#timestamps), and its database defaults:
+
+```rust
+use laravel::model::create;
+
+let post = create!(Post { title: "Hello", body, user: &user }).await?;
+```
+
+Each field sets the column of the same name. A name alone, such as `body`, takes the variable of that name, as in a Rust struct literal. A [`#[belongs_to]` relationship](model-relationships.md#belongs-to) takes the related model, by value or by reference, so `user: &user` sets `user_id` to the user's key.
+
+A column takes a value of its type, or one of these:
+
+| Column | Also takes |
+| --- | --- |
+| Every column | A reference, which it clones |
+| `String` | A `&str` |
+| `Option<T>` | A `T` |
+| `Timestamp` and `Option<Timestamp>` | A `Zoned`, such as `laravel::now()` |
+| `PasswordHash` | A `String` or `&str` password, which it [hashes](#hashing-passwords) |
+
+<a name="required-columns"></a>
+### Required columns
+
+A column is required unless it's an `Option`, it has `#[default]`, it's a key that the database or `create` generates, or it's a timestamp. When `create!` leaves out a required column, the code doesn't compile:
+
+```text
+error[E0080]: evaluation panicked: can't create a `Post` without `title` and `user_id`
+```
+
+A [`creating` hook](#hooks) or a [fill struct](#fill-structs) can set columns that `create!` doesn't list. So for a model with `hooks`, a create with `..input`, and a create through a relationship, the check runs when you await the create instead. The create fails with the same message before it runs any query.
+
+<a name="building-a-create-in-steps"></a>
+### Building a create in steps
+
+`Post::create()` returns the builder that `create!` calls, a `PostCreate` with a setter for each column and each relationship. Use it when code decides which columns to set:
+
+```rust
+let mut create = Post::create().title(&input.title).user(&user);
+if input.publish {
+    create = create.published_at(laravel::now());
+}
+let post = create.await?;
+```
+
+A later setter replaces an earlier value for the same column.
+
 <a name="fill-structs"></a>
 ### Fill structs
 
-`create` takes a struct that derives `Fill`. `#[fill(User)]` names the model, and each field fills the model's column of the same name:
+A struct that derives `Fill` holds the columns that a request can write. `#[fill(Post)]` names the model, and each field fills the model's column of the same name. `..input` in `create!` fills the columns from one:
 
 ```rust
-use laravel::model::Fill;
+use laravel::model::{Fill, create};
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate, Fill)]
-#[fill(User)]
-pub struct Register {
+#[fill(Post)]
+pub struct NewPost {
     #[validate(required, max_length = 255)]
-    pub name: String,
-    #[validate(required, email)]
-    pub email: String,
-    #[validate(required, min_length = 8)]
-    pub password: String,
+    pub title: String,
+    #[validate(required)]
+    pub body: String,
 }
 
-pub async fn store(Valid(input): Valid<Register>) -> laravel::Result<Redirect> {
-    let user = User::create(input).await?;
+pub async fn store(user: User, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
+    let post = create!(Post { user: &user, ..input }).await?;
 
-    Ok(Redirect::route(users::show, &user))
+    Ok(Redirect::route(posts::show, &post))
 }
 ```
 
-`create` inserts the struct's fields and sets the [timestamps](#timestamps) and a generated [key](#primary-keys). It returns the row as the database stored it, with its key and its database defaults.
+The fields before `..input` replace its values, as in Rust's struct update syntax. On the builder, `..input` is `.fill(input)`, and a setter after it replaces its values.
 
-The fill struct lists the columns that a request can write. A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column.
+A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column.
 
 Two field attributes change how a field fills:
 
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
 
-To insert a value that doesn't come from the request, such as the signed-in user's key, call `set` before you await `create`. A value from `set` replaces the struct's value for the same column, and the [`creating` hook](#hooks) sees it:
-
-```rust
-pub async fn store(user: User, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
-    let post = Post::create(input).set(Post::user_id, user.id).await?;
-
-    Ok(Redirect::route(posts::show, &post))
-}
-```
-
-A fill struct is a plain struct, so a seeder or a test can build one directly:
-
-```rust
-let user = User::create(Register {
-    name: "Taylor".into(),
-    email: "taylor@laravel.com".into(),
-    password: "secret".into(),
-})
-.await?;
-```
-
 <a name="hashing-passwords"></a>
 ### Hashing passwords
 
-A `String` field that fills a `PasswordHash` column stores the password's hash, from `laravel::hash::make`. The plain password never reaches the database.
+A `String` or `&str` that fills a `PasswordHash` column stores the password's hash, from `laravel::hash::make`. The plain password never reaches the database. That holds for a setter and for a fill struct's `String` field.
+
+<a name="creating-related-models-together"></a>
+### Creating related models together
+
+A field that holds another model's struct syntax creates that model too. `create!` creates a `#[belongs_to]` parent before the row, and `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` models after it:
+
+```rust
+let user = create!(User {
+    name: "Taylor",
+    posts: [Post { title: "One" }, Post { title: "Two" }],
+})
+.await?;
+
+let post = create!(Post { title: "Hello", user: User { name: "Abigail" } }).await?;
+```
+
+To create several rows of one model, list them. The list returns a `Vec` of the models, in order:
+
+```rust
+let posts = create!([Post { title: "One", user: &user }, Post { title: "Two", user: &user }]).await?;
+```
+
+Both forms insert every row in one transaction, so an error rolls back all of them. Inside `db::transaction`, they run in a savepoint, so the error rolls back only their rows. Each row runs its `creating` hook and dispatches `Created`.
+
+`create!` treats a struct literal as a model to create. To give a column the value of a struct literal instead, put the value in parentheses.
 
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
 
-These functions take a condition that finds an existing row and a fill struct for a new one:
+These functions take a condition that finds an existing row, and the values for a new one: a create, such as `create!(User { .. })` or `User::create()`, or a fill struct:
 
 | Function | What it does |
 | --- | --- |
-| `first_or_create(condition, input)` | Returns the first row that meets `condition`, or creates one from `input` |
-| `create_or_first(condition, input)` | Creates a row from `input`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
-| `update_or_create(condition, input)` | Updates the first row that meets `condition` with `input`, or creates one from `input` |
+| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates one from `values` |
+| `create_or_first(condition, values)` | Creates a row from `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
+| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from `values` |
+
+```rust
+let user = User::first_or_create(User::email.eq(email), create!(User { name, email, password })).await?;
+let user = User::update_or_create(User::email.eq(email), User::create().name(name)).await?;
+```
 
 `first_or_create` and `update_or_create` look for the row before they write. Two requests that run at the same time can both find no row and both insert. When a unique index covers the column, use `create_or_first`. It inserts first, so the second request finds the first request's row:
 
@@ -292,42 +349,60 @@ let user = User::create_or_first(User::email.eq(&input.email), input).await?;
 <a name="upserts"></a>
 ### Upserts
 
-`upsert` inserts several fill structs in one statement. A row that conflicts on the `unique_by` columns updates the `updates` columns instead. Pass columns of one type as an array, or columns of several types as a tuple:
+`upsert` inserts several rows in one statement, from creates or fill structs. A row that conflicts on the `unique_by` columns updates the `updates` columns instead. Pass columns of one type as an array, or columns of several types as a tuple:
 
 ```rust
 User::upsert(rows, [User::email], (User::name, User::votes)).await?;
 ```
 
-`upsert` sets the timestamps on new rows and `updated_at` on updated ones. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
+`upsert` sets the timestamps on new rows and `updated_at` on updated ones. It runs no hooks. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
 
 <a name="updating-models"></a>
 ## Updating models
 
-`update` takes a closure that changes the model, and `update_with` takes a fill struct:
+`update!` sets columns on a model, then writes the columns that changed, plus `updated_at`:
 
 ```rust
-pub async fn update(mut user: User, Valid(input): Valid<UpdateProfile>) -> laravel::Result<Redirect> {
-    user.update_with(input).await?;
+use laravel::model::update;
 
-    Ok(Redirect::back())
-}
-
-user.update(|user| user.votes += 1).await?;
-user.update(|user| user.nickname = None).await?;
+update!(post { title: "New title" }).await?;
+update!(post { published_at: laravel::now(), ..input }).await?;
 ```
 
-Both write only the columns that changed, plus `updated_at`. When nothing changed, they run no query.
+The fields work as they do in `create!`, and `..input` takes a [fill struct](#fill-structs). When nothing changed, the update runs no query, no hook, and no event. The model holds the new values when the update finishes. If the write fails, the model keeps them, and `refresh` reloads its row.
+
+A `#[belongs_to]` relationship takes the related model, so `update!(post { user: &other })` sets `user_id`.
 
 To update many rows at once, use the query builder: `User::query().filter(..).update(values! { .. })`.
+
+<a name="building-an-update-in-steps"></a>
+### Building an update in steps
+
+`post.update()` returns the builder that `update!` calls, a `PostUpdate` with a setter for each column, `fill`, `increment`, and `decrement`:
+
+```rust
+let mut update = post.update().title(&input.title);
+if input.unpublish {
+    update = update.published_at(None);
+}
+update.await?;
+```
 
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
 
-`increment` adds an amount in the database, as `votes = votes + 5`, so concurrent increments don't overwrite each other. It then adds the same amount to the model. To subtract, pass a negative amount:
+`+=` and `-=` add and subtract in the database, as `views = views + 1`, so concurrent increments don't overwrite each other. The update then applies the same change to the model:
 
 ```rust
-user.increment(User::votes, 5).await?;
-user.increment(User::votes, -1).await?;
+update!(post { views += 1 }).await?;
+update!(account { balance -= amount }).await?;
+```
+
+`+=` and `-=` work on integer, float, and `Decimal` columns. `increment` and `decrement` do the same for any column whose type adds and subtracts. Call them on the model, or on an update builder:
+
+```rust
+post.increment(Post::views, 1).await?;
+post.update().title(title).decrement(Post::stock, 1).await?;
 ```
 
 <a name="reloading-from-the-database"></a>
@@ -385,7 +460,7 @@ pub struct UpdatePost {
 }
 
 pub async fn update(mut post: Post, Valid(input): Valid<UpdatePost>) -> laravel::Result<Redirect> {
-    post.update_with(input).await?;
+    update!(post { ..input }).await?;
 
     Ok(Redirect::back())
 }
@@ -466,7 +541,7 @@ impl Hooks for Post {
 
 The slug above needs both hooks. `creating` sets it from the new row's title, and `updating` sets it again when the title changes.
 
-`creating` receives a `Draft` instead of the model, because there's no model until the row is inserted. The draft holds the fill struct's values and the values from `set`. These `Draft` methods read and change it:
+`creating` receives a `Draft` instead of the model, because there's no model until the row is inserted. The draft holds the values that the create sets, and the foreign key of the relationship it goes through. These `Draft` methods read and change it:
 
 | Method | What it does |
 | --- | --- |
@@ -516,16 +591,18 @@ A listener's error reaches the code that wrote the model, after the write. Insid
 use laravel::model;
 
 model::without_events(async {
-    User::create(admin).await?;
+    create!(User { ..admin }).await?;
     Ok::<_, laravel::Error>(())
 })
 .await?;
 ```
 
-To mute the events of one write, call its quiet form: `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, or `delete_quietly`. A relationship query also has `create_quietly`:
+To mute the events of one write, call `quietly` on its create or update, or call `delete_quietly`. On a create with related models, `quietly` mutes the events of every row:
 
 ```rust
-post.increment_quietly(Post::views, 1).await?;
+create!(Post { ..input }).quietly().await?;
+update!(post { views += 1 }).quietly().await?;
+post.delete_quietly().await?;
 ```
 
 <a name="which-writes-run-hooks-and-events"></a>
@@ -535,13 +612,13 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 
 | Write | Hooks | Event |
 | --- | --- | --- |
-| `create`, `create_many`, and `create` through a relationship, such as `user.posts().create(..)` | `creating` | `Created` |
+| Creates, including `create!`, lists, related models, `create_many`, and creates through a relationship | `creating` for each row | `Created` for each row |
 | `first_or_create`, `create_or_first`, and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
-| `update`, `update_with`, and `increment` | `updating` | `Updated` |
+| Updates, including `update!`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
 
-An `update` or `update_with` with no changes runs no query, no hook, and no event.
+An update with no changes runs no query, no hook, and no event.
 
 <a name="scopes"></a>
 <a name="local-scopes"></a>
