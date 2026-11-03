@@ -149,7 +149,7 @@ To map a model query's rows into another type, use `db::table` with `get::<T>()`
 <a name="chunking-and-streaming"></a>
 ### Chunking and streaming
 
-`cursor`, `chunk`, `chunk_by_id`, and `lazy_by_id` stream models. `chunk_by_id` and `lazy_by_id` page by the model's key, which must be an integer, so they take only a page size:
+`cursor`, `chunk`, `chunk_by_id`, and `lazy_by_id` stream models. `chunk_by_id` and `lazy_by_id` page by the model's key, which must be an integer, so they take only a page size. `chunk`, `chunk_by_id`, and `lazy_by_id` load the query's relations into each page with one query per relation. `cursor` reads one row at a time, so it can't load relations, and a query with `with` fails:
 
 ```rust
 use laravel::stream::TryStreamExt;

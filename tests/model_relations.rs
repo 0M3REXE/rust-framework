@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::model::{BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, model};
+use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -403,6 +404,35 @@ async fn with_count_and_load() -> laravel::Result<()> {
             assert_eq!(post.comments.try_loaded().map(<[_]>::len), None);
             post.load(Post::comments).await?;
             assert_eq!(post.comments.try_loaded().map(<[_]>::len), Some(3));
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn chunked_reads_load_relations_into_each_page() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let query = User::query().with(User::posts);
+
+            let pages: Vec<Vec<User>> = query.chunk_by_id(2).try_collect().await?;
+            let posts: Vec<Vec<usize>> = pages
+                .iter()
+                .map(|page| page.iter().map(|user| user.posts.len()).collect())
+                .collect();
+            assert_eq!(posts, [vec![3, 1], vec![0]]);
+
+            let pages: Vec<Vec<User>> = query.clone().order_by(User::id).chunk(2).try_collect().await?;
+            assert_eq!(pages[0][0].posts.len(), 3);
+
+            let users: Vec<User> = query.lazy_by_id(2).try_collect().await?;
+            let posts: Vec<usize> = users.iter().map(|user| user.posts.len()).collect();
+            assert_eq!(posts, [3, 1, 0]);
+
+            let error = query.cursor().try_collect::<Vec<User>>().await.unwrap_err();
+            assert!(error.to_string().contains("lazy_by_id"), "{error}");
 
             Ok(())
         })

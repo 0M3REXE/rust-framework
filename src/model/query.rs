@@ -3,6 +3,7 @@
 use std::panic::Location;
 use std::sync::Arc;
 
+use futures_util::TryStreamExt;
 use futures_util::stream::BoxStream;
 
 use super::relation::{Loader, load_all};
@@ -198,8 +199,17 @@ impl<M: Model> Builder<M> {
     }
 
     /// Stream the matching models from one query, without loading them all.
+    ///
+    /// # Errors
+    /// Fails when the query loads relations, which `cursor` can't do because it reads one row at a
+    /// time; use [`Self::lazy_by_id`] instead. Also fails as [`Builder::cursor`] does.
     #[track_caller]
     pub fn cursor(&self) -> BoxStream<'static, Result<M>> {
+        if !self.eager.is_empty() {
+            let message = "`cursor` reads one row at a time, so it can't load relations; use `lazy_by_id` instead";
+            let error = crate::abort_with(500, message).at(Location::caller());
+            return Box::pin(futures_util::stream::once(async { Err(error) }));
+        }
         self.model_rows().cursor::<M>()
     }
 
@@ -210,7 +220,7 @@ impl<M: Model> Builder<M> {
     /// Fails as [`Builder::chunk`] does.
     #[track_caller]
     pub fn chunk(&self, size: u64) -> BoxStream<'static, Result<Vec<M>>> {
-        self.model_rows().chunk::<M>(size)
+        self.loading(self.model_rows().chunk::<M>(size))
     }
 
     /// Stream pages of `size` models ordered by their integer key, each page starting after the
@@ -236,7 +246,7 @@ impl<M: Model> Builder<M> {
     /// Fails as [`Builder::chunk_by_id`] does, and when the key isn't an integer.
     #[track_caller]
     pub fn chunk_by_id(&self, size: u64) -> BoxStream<'static, Result<Vec<M>>> {
-        self.model_rows().chunk_by_id::<M>(size, M::META.key.expr())
+        self.loading(self.model_rows().chunk_by_id::<M>(size, M::META.key.expr()))
     }
 
     /// Stream models one at a time, fetched in pages of `size` like [`Self::chunk_by_id`].
@@ -245,6 +255,21 @@ impl<M: Model> Builder<M> {
     /// Fails as [`Self::chunk_by_id`] does.
     #[track_caller]
     pub fn lazy_by_id(&self, size: u64) -> BoxStream<'static, Result<M>> {
-        self.model_rows().lazy_by_id::<M>(size, M::META.key.expr())
+        let mut pages = self.chunk_by_id(size);
+        Box::pin(async_stream::try_stream! {
+            while let Some(page) = pages.try_next().await? {
+                for model in page {
+                    yield model;
+                }
+            }
+        })
+    }
+
+    /// `pages` with the query's relations loaded into each page.
+    #[track_caller]
+    fn loading(&self, pages: BoxStream<'static, Result<Vec<M>>>) -> BoxStream<'static, Result<Vec<M>>> {
+        let loaders = self.eager.clone();
+        let location = self.call_site();
+        Box::pin(pages.and_then(move |models| loaded(loaders.clone(), models, location)))
     }
 }
