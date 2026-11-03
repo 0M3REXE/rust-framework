@@ -248,7 +248,7 @@ Two field attributes change how a field fills:
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
 
-To insert a value that doesn't come from the request, such as the signed-in user's key, call `set` before you await `create`. A value from `set` replaces the struct's value for the same column, and the [`saving` hook](#hooks) sees it:
+To insert a value that doesn't come from the request, such as the signed-in user's key, call `set` before you await `create`. A value from `set` replaces the struct's value for the same column, and the [`creating` hook](#hooks) sees it:
 
 ```rust
 pub async fn store(user: User, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
@@ -439,7 +439,7 @@ pub struct Post {
 }
 
 impl Hooks for Post {
-    async fn saving(post: &mut Draft<Self>) -> laravel::Result<()> {
+    async fn creating(post: &mut Draft<Self>) -> laravel::Result<()> {
         if let Some(slug) = post.get(Post::title).map(|title| title.slug()) {
             post.set(Post::slug, slug);
         }
@@ -447,7 +447,11 @@ impl Hooks for Post {
     }
 
     async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
-        laravel::abort_if(self.locked && changes.has(Post::title), 409)
+        if changes.has(Post::title) {
+            laravel::abort_if(self.locked, 409)?;
+            self.slug = self.title.slug();
+        }
+        Ok(())
     }
 
     async fn deleting(&self) -> laravel::Result<()> {
@@ -458,20 +462,18 @@ impl Hooks for Post {
 
 | Hook | Receives | Runs |
 | --- | --- | --- |
-| `saving` | The `Draft` of the columns about to be written | Before an insert, and before an update after `updating` |
+| `creating` | The `Draft` of the columns about to be inserted | Before an insert |
 | `updating` | The model with its changes, and the `Changes` with the old values | Before an update. Changes the hook makes to the model are written too |
 | `deleting` | The model | Before the delete |
 
-Use `saving` for a rule that applies to inserts and updates alike, such as the slug above. Use `updating` when the rule needs the old values.
+The slug above needs both hooks. `creating` sets it from the new row's title, and `updating` sets it again when the title changes.
 
-`saving` receives a `Draft` instead of the model, because there's no model until the row is inserted. For `create`, the draft holds the fill struct's values. For an update, it holds only the columns that changed, so the hook above sets the slug only when the title changes. These `Draft` methods read and change it:
+`creating` receives a `Draft` instead of the model, because there's no model until the row is inserted. The draft holds the fill struct's values and the values from `set`. These `Draft` methods read and change it:
 
 | Method | What it does |
 | --- | --- |
-| `get(Post::title)` | Returns the value the write gives the column, or `None` when the write leaves the column alone |
-| `set(Post::slug, value)` | Writes the column. On an update, it also sets the model's field |
-| `is_creating()` | Returns `true` for an insert |
-| `model()` | On an update, returns the model with its changes, to read columns that the update doesn't write |
+| `get(Post::title)` | Returns the value the insert gives the column, or `None` when the insert leaves the column out |
+| `set(Post::slug, value)` | Inserts `value` into the column |
 
 <a name="events"></a>
 ## Events
@@ -510,7 +512,7 @@ A listener's error reaches the code that wrote the model, after the write. Insid
 <a name="muting-events"></a>
 ### Muting events
 
-`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `saving` sets is still written:
+`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `creating` sets is still written:
 
 ```rust
 use laravel::model;
@@ -535,9 +537,9 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 
 | Write | Hooks | Event |
 | --- | --- | --- |
-| `create`, `create_many`, and `create` through a relationship, such as `user.posts().create(..)` | `saving` | `Created` |
-| `first_or_create`, `create_or_first`, and `update_or_create` | `saving` when they insert, `updating` then `saving` when they update | `Created` when they insert, `Updated` when they change a row |
-| `update`, `update_with`, and `increment` | `updating`, then `saving` | `Updated` |
+| `create`, `create_many`, and `create` through a relationship, such as `user.posts().create(..)` | `creating` | `Created` |
+| `first_or_create`, `create_or_first`, and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
+| `update`, `update_with`, and `increment` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
 

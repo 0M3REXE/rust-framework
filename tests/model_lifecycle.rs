@@ -11,7 +11,7 @@ use laravel::str::Str;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 
-#[model]
+#[model(hooks)]
 #[derive(Clone, Debug)]
 pub struct User {
     pub id: i64,
@@ -26,6 +26,13 @@ pub struct User {
     pub articles: HasMany<Article>,
     #[has_many]
     pub notes: HasMany<Note>,
+}
+
+impl Hooks for User {
+    async fn updating(&mut self, _changes: &Changes<Self>) -> laravel::Result<()> {
+        self.votes = self.votes.min(1000);
+        Ok(())
+    }
 }
 
 impl User {
@@ -84,37 +91,24 @@ pub struct NewArticle {
 }
 
 impl Hooks for Article {
-    async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
-        if changes.has(Article::title) {
-            self.title = self.title.trim().to_owned();
-        }
+    async fn creating(article: &mut Draft<Self>) -> laravel::Result<()> {
+        record(format!("create {article:?}")).await?;
+        let title = article.get(Article::title).cloned().unwrap_or_default();
+        let author = article.get(Article::user_id).copied().unwrap_or_default();
+        article.set(Article::slug, slug(author, &title)?);
         Ok(())
     }
 
-    async fn saving(article: &mut Draft<Self>) -> laravel::Result<()> {
-        let write = if article.is_creating() { "create" } else { "update" };
-        laravel::resolve::<Recorded>()
-            .await?
-            .saves
-            .lock()
-            .unwrap()
-            .push(format!("{write} {article:?}"));
-        if !article.is_creating() && article.get(Article::locked) == Some(&false) {
-            article.set(Article::locked, true);
+    async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
+        let columns: Vec<&str> = changes.iter().map(|change| change.column).collect();
+        record(format!("update {columns:?}")).await?;
+        if changes.has(Article::locked) && !self.locked {
+            self.locked = true;
         }
-        let Some(title) = article.get(Article::title).cloned() else {
-            return Ok(());
-        };
-        if title == "Forbidden" {
-            return Err(laravel::abort_with(422, "That title is forbidden."));
+        if changes.has(Article::title) {
+            self.title = self.title.trim().to_owned();
+            self.slug = slug(self.user_id, &self.title)?;
         }
-        let author = article
-            .get(Article::user_id)
-            .or(article.model().map(|model| &model.user_id));
-        article.set(
-            Article::slug,
-            format!("{}-{}", author.copied().unwrap_or_default(), title.slug()),
-        );
         Ok(())
     }
 
@@ -125,6 +119,18 @@ impl Hooks for Article {
     fn global_scope(query: Builder<Self>) -> Builder<Self> {
         query.filter(Article::archived.eq(false))
     }
+}
+
+async fn record(write: String) -> laravel::Result<()> {
+    laravel::resolve::<Recorded>().await?.hooks.lock().unwrap().push(write);
+    Ok(())
+}
+
+fn slug(author: i64, title: &str) -> laravel::Result<String> {
+    if title == "Forbidden" {
+        return Err(laravel::abort_with(422, "That title is forbidden."));
+    }
+    Ok(format!("{author}-{}", title.slug()))
 }
 
 /// A note whose global scope hides the notes of banned users, by joining their table.
@@ -185,7 +191,7 @@ pub struct NewTask {
 struct Recorded {
     events: Mutex<Vec<String>>,
     updates: Mutex<Vec<Updated<User>>>,
-    saves: Mutex<Vec<String>>,
+    hooks: Mutex<Vec<String>>,
     tasks: Mutex<Vec<Updated<Task>>>,
 }
 
@@ -388,6 +394,15 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert_eq!(*update.changes.old(User::votes), 0);
         assert_eq!(*update.changes.new(User::votes), 5);
         assert_eq!(User::find_or_fail(taylor.id).await?.votes, 5);
+        taylor.increment(User::votes, 5000).await?;
+        assert_eq!(taylor.votes, 1000);
+        assert_eq!(
+            User::find_or_fail(taylor.id).await?.votes,
+            1000,
+            "the `updating` hook's value replaces the increment"
+        );
+        recorded.take();
+        recorded.updates.lock().unwrap().clear();
 
         taylor.delete().await?;
         assert_eq!(recorded.take(), ["deleted Otwell"]);
@@ -558,10 +573,10 @@ async fn after_commit_listeners_wait_for_the_transaction_and_skip_rollbacks() ->
 }
 
 #[tokio::test]
-async fn saving_sets_columns_on_create_and_on_updates_that_change_them() -> laravel::Result<()> {
+async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::Result<()> {
     let app = app();
     let recorded = app.resolve::<Recorded>().await;
-    let saves = || std::mem::take(&mut *recorded.saves.lock().unwrap());
+    let hooks = || std::mem::take(&mut *recorded.hooks.lock().unwrap());
 
     app.scope(async || {
         create_tables().await?;
@@ -569,30 +584,30 @@ async fn saving_sets_columns_on_create_and_on_updates_that_change_them() -> lara
         let mut article = taylor.articles().create(new_article("Hello World")).await?;
         assert_eq!(article.slug, "1-hello-world");
         assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-hello-world");
-        assert_eq!(saves(), [r#"create ["title", "locked", "archived", "user_id"]"#]);
+        assert_eq!(hooks(), [r#"create ["title", "locked", "archived", "user_id"]"#]);
 
         recorded.take();
         article.update(|article| article.archived = true).await?;
         assert_eq!(article.slug, "1-hello-world");
-        assert_eq!(saves(), [r#"update ["archived"]"#]);
+        assert_eq!(hooks(), [r#"update ["archived"]"#]);
 
         article
             .update(|article| article.title = "  Second Draft ".into())
             .await?;
-        assert_eq!(article.title, "Second Draft", "`updating` runs before `saving`");
+        assert_eq!(article.title, "Second Draft", "`updating` changes what's written");
         assert_eq!(article.slug, "1-second-draft");
         let stored = Article::query().without_global_scope().find_or_fail(article.id).await?;
         assert_eq!(
             (stored.title.as_str(), stored.slug.as_str()),
             ("Second Draft", "1-second-draft")
         );
-        assert_eq!(saves(), [r#"update ["title"]"#]);
+        assert_eq!(hooks(), [r#"update ["title"]"#]);
         assert_eq!(recorded.take(), ["updated 1-hello-world", "updated 1-second-draft"]);
 
         article.update(|article| article.locked = true).await?;
         article.update(|article| article.locked = false).await?;
-        assert!(article.locked, "`saving` set the column back, so nothing changed");
-        assert_eq!(saves(), [r#"update ["locked"]"#, r#"update ["locked"]"#]);
+        assert!(article.locked, "`updating` set the column back, so nothing changed");
+        assert_eq!(hooks(), [r#"update ["locked"]"#, r#"update ["locked"]"#]);
         assert_eq!(
             recorded.take(),
             ["updated 1-second-draft"],
@@ -603,9 +618,9 @@ async fn saving_sets_columns_on_create_and_on_updates_that_change_them() -> lara
 
         article.update(|article| article.archived = true).await?;
         assert_eq!(
-            saves(),
+            hooks(),
             Vec::<String>::new(),
-            "an update that changes nothing doesn't save"
+            "an update that changes nothing runs no hook"
         );
 
         Ok(())
@@ -788,7 +803,7 @@ async fn quiet_writes_skip_their_own_event_but_run_hooks() -> laravel::Result<()
         taylor.update_quietly(|user| user.kind = "admin".into()).await?;
         taylor.increment_quietly(User::votes, 3).await?;
         let article = taylor.articles().create_quietly(new_article("Quiet")).await?;
-        assert_eq!(article.slug, "1-quiet", "`saving` still runs");
+        assert_eq!(article.slug, "1-quiet", "`creating` still runs");
         article.delete_quietly().await?;
         assert_eq!(recorded.take(), Vec::<String>::new());
 
@@ -845,7 +860,7 @@ async fn create_sets_columns_the_input_lacks() -> laravel::Result<()> {
         assert_eq!(
             (article.user_id, article.slug.as_str()),
             (user.id, "1-final"),
-            "`saving` sees it"
+            "`creating` sees it"
         );
 
         Ok(())

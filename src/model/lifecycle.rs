@@ -2,6 +2,7 @@
 
 use std::any::Any;
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::{Column, Model};
@@ -15,7 +16,7 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
 ///
 /// ```no_run
 /// use laravel::db::Builder;
-/// use laravel::model::{Draft, Hooks, model};
+/// use laravel::model::{Changes, Draft, Hooks, model};
 /// use laravel::str::Str;
 ///
 /// #[model(hooks)]
@@ -29,9 +30,16 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
 /// }
 ///
 /// impl Hooks for Post {
-///     async fn saving(post: &mut Draft<Self>) -> laravel::Result<()> {
+///     async fn creating(post: &mut Draft<Self>) -> laravel::Result<()> {
 ///         if let Some(slug) = post.get(Post::title).map(|title| title.slug()) {
 ///             post.set(Post::slug, slug);
+///         }
+///         Ok(())
+///     }
+///
+///     async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
+///         if changes.has(Post::title) {
+///             self.slug = self.title.slug();
 ///         }
 ///         Ok(())
 ///     }
@@ -46,7 +54,7 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
 /// }
 /// ```
 ///
-/// An `Err` from `saving`, `updating`, or `deleting` stops the write, and the caller gets the
+/// An `Err` from `creating`, `updating`, or `deleting` stops the write, and the caller gets the
 /// error. Hooks run for one model's writes: `create` and the functions built on it, `update_with`,
 /// `update`, `increment`, `delete`, and `destroy`. Query writes such as `User::query().filter(..).delete()`,
 /// `insert`, and `upsert` run no hooks.
@@ -56,15 +64,14 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
     note = "implement `laravel::model::Hooks` for `{Self}`, or remove `hooks` from `#[model(..)]`"
 )]
 pub trait Hooks: Sized + Send + Sync + 'static {
-    /// Runs before `create` inserts a row and before `update`, `update_with`, or `increment`
-    /// writes changes, with the columns about to be written. Change them with [`Draft::set`].
-    /// An update runs it after [`Self::updating`], and only when it writes something.
+    /// Runs before `create`, and the functions built on it, insert a row, with the columns about
+    /// to be inserted. Change them with [`Draft::set`].
     ///
     /// The key, when the database or Rust generates it, and the timestamps aren't in the draft.
     ///
     /// # Errors
-    /// An error stops the write, and the caller gets it. An update's model keeps its changes.
-    fn saving(_draft: &mut Draft<Self>) -> impl Future<Output = Result<()>> + Send {
+    /// An error stops the insert, and the caller gets it.
+    fn creating(_draft: &mut Draft<Self>) -> impl Future<Output = Result<()>> + Send {
         async { Ok(()) }
     }
 
@@ -98,23 +105,12 @@ pub trait Hooks: Sized + Send + Sync + 'static {
     }
 }
 
-/// The columns that a write of a model `M` is about to write, which [`Hooks::saving`] reads and
-/// changes.
+/// The columns that `create` is about to insert into a row of a model `M`, which
+/// [`Hooks::creating`] reads and changes.
 ///
-/// For `create`, it holds the columns that the `Fill` value fills, and the foreign key when the
-/// model is created through a relation, such as `user.posts().create(..)`. For an update, it
-/// holds the columns that changed, and [`model`](Self::model) returns the model as changed.
-pub struct Draft<M> {
-    entries: Entries<M>,
-    write: Write<M>,
-}
-
-/// What a [`Draft`] is for.
-enum Write<M> {
-    Create,
-    /// An update, with the changes it writes.
-    Update(Changes<M>),
-}
+/// It holds the columns that the `Fill` value fills, the values that `set` gives, and the foreign
+/// key when the model is created through a relation, such as `user.posts().create(..)`.
+pub struct Draft<M>(Entries<M>);
 
 /// Values for columns, by name, such as the foreign key that `create` through a relation sets.
 pub(crate) struct Entries<M>(Vec<Entry<M>>);
@@ -123,97 +119,34 @@ struct Entry<M> {
     column: &'static str,
     value: Arc<dyn Any + Send + Sync>,
     encode: fn(&(dyn Any + Send + Sync)) -> Expr,
-    /// Set the model's field to the value, for an update.
-    assign: Option<Assign<M>>,
+    model: PhantomData<fn() -> M>,
 }
 
-type Assign<M> = Arc<dyn Fn(&mut M) + Send + Sync>;
-
 impl<M> Draft<M> {
-    pub(crate) fn creating(entries: Entries<M>) -> Self {
-        Self {
-            entries,
-            write: Write::Create,
-        }
-    }
-
-    pub(crate) fn updating(changes: Changes<M>) -> Self {
-        Self {
-            entries: Entries::default(),
-            write: Write::Update(changes),
-        }
-    }
-
-    /// Whether the write is a `create`, rather than an update.
-    #[must_use]
-    pub const fn is_creating(&self) -> bool {
-        matches!(self.write, Write::Create)
-    }
-
-    /// For an update, the model with its changes, before `saving` sets anything. `None` for
-    /// `create`.
-    #[must_use]
-    pub fn model(&self) -> Option<&M> {
-        self.changes().map(|changes| &changes.after)
-    }
-
-    fn changes(&self) -> Option<&Changes<M>> {
-        match &self.write {
-            Write::Create => None,
-            Write::Update(changes) => Some(changes),
-        }
-    }
-
-    /// The value the write gives `column`, or `None` when it doesn't write the column.
+    /// The value the insert gives `column`, or `None` when it doesn't insert the column.
     #[must_use]
     pub fn get<T: 'static>(&self, column: Column<M, T>) -> Option<&T> {
-        match self.entries.find(column.name()) {
-            Some(entry) => entry.value.downcast_ref(),
-            None => self
-                .changes()
-                .filter(|changes| changes.has(column))
-                .map(|changes| changes.new(column)),
-        }
+        self.0.find(column.name()).and_then(|entry| entry.value.downcast_ref())
     }
 
-    /// Write `value` to `column`, replacing a value the draft already has. An update also sets
-    /// the model's field, so the model matches its row.
+    /// Insert `value` into `column`, replacing a value the draft already has.
     pub fn set<T>(&mut self, column: Column<M, T>, value: T)
     where
         T: IntoExpr + Clone + Send + Sync + 'static,
-        M: 'static,
     {
-        let value = Arc::new(value);
-        let field = Arc::clone(&value);
-        let assign: Assign<M> = Arc::new(move |model: &mut M| *column.__get_mut(model) = T::clone(&field));
-        self.entries.insert(Entry {
-            column: column.name(),
-            value,
-            encode: encode::<T>,
-            assign: Some(assign),
-        });
+        self.0.put(column.name(), value);
     }
 
     pub(crate) fn values(&self) -> Values {
-        self.entries.0.iter().fold(Values::new(), |values, entry| {
+        self.0.0.iter().fold(Values::new(), |values, entry| {
             values.set(entry.column, (entry.encode)(&*entry.value))
         })
-    }
-
-    /// Whether `saving` set `column`.
-    pub(crate) fn sets(&self, column: &str) -> bool {
-        self.entries.find(column).is_some()
-    }
-
-    /// The values that `saving` set, to set on the model an update writes.
-    pub(crate) fn into_entries(self) -> Entries<M> {
-        self.entries
     }
 
     /// Set each column of `entries`, replacing a column the draft already has.
     pub(crate) fn merge(&mut self, entries: Entries<M>) {
         for entry in entries.0 {
-            self.entries.insert(entry);
+            self.0.insert(entry);
         }
     }
 }
@@ -224,15 +157,8 @@ impl<M> Entries<M> {
             column,
             value: Arc::new(value),
             encode: encode::<T>,
-            assign: None,
+            model: PhantomData,
         });
-    }
-
-    /// Set the model's fields to the values that `Draft::set` gave them.
-    pub(crate) fn assign(self, model: &mut M) {
-        for assign in self.0.into_iter().filter_map(|entry| entry.assign) {
-            assign(model);
-        }
     }
 
     fn find(&self, column: &str) -> Option<&Entry<M>> {
@@ -257,7 +183,7 @@ fn encode<T: IntoExpr + Clone + 'static>(value: &(dyn Any + Send + Sync)) -> Exp
 
 impl<M> Default for Draft<M> {
     fn default() -> Self {
-        Self::creating(Entries::default())
+        Self(Entries::default())
     }
 }
 
@@ -276,7 +202,7 @@ impl<M> Clone for Entries<M> {
                     column: entry.column,
                     value: Arc::clone(&entry.value),
                     encode: entry.encode,
-                    assign: entry.assign.clone(),
+                    model: PhantomData,
                 })
                 .collect(),
         )
@@ -285,12 +211,7 @@ impl<M> Clone for Entries<M> {
 
 impl<M> fmt::Debug for Draft<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let changed = self.changes().into_iter().flatten().map(|change| change.column);
-        let set = self.entries.0.iter().map(|entry| entry.column);
-        formatter
-            .debug_list()
-            .entries(changed.filter(|column| !self.sets(column)).chain(set))
-            .finish()
+        self.0.fmt(formatter)
     }
 }
 

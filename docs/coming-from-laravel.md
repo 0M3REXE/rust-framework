@@ -679,10 +679,11 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `associate($user)`, `dissociate()` | `post.update(\|post\| post.user_id = user.id).await?` |
 | A pivot table, configured with `belongsToMany(Role::class, 'role_user', 'user_id', 'role_id')` | A join table, configured with `#[belongs_to_many(table = "role_user", parent_column = "user_id", related_column = "role_id")]`. `user.roles()` returns a `model::ManyToMany`, and `updateExistingPivot` is `update_join_row` |
 | `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Reading join table columns beyond the keys isn't built, so nothing is updated |
-| `saving`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
-| `saving` and `creating` receive the model | `saving` runs before inserts and updates, and receives a `Draft` of the columns about to be written. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)`. There's no `creating` hook. `draft.is_creating()` tells an insert from an update |
+| `creating`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
+| `creating` receives the model | `creating` receives a `Draft` of the columns about to be inserted. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)` |
+| `saving` runs before inserts and updates | There's no `saving` hook. Put a rule for both writes in `creating` and in `updating` |
 | `getOriginal('email')` and `getChanges()` in an `updated` listener | `event.changes.old(User::email)` and `event.changes.new(User::email)` return typed values. Iterating `event.changes` gives each changed column |
-| The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `saving` or `updating` hook, or the `Created` or `Updated` event |
+| The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `creating` or `updating` hook, or the `Created` or `Updated` event |
 | Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
 | `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
 | `Model::withoutEvents(fn ..)`, `saveQuietly()`, and the other quiet methods | `model::without_events(async { .. })`, or `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, and `delete_quietly`. They mute events only, and hooks still run |

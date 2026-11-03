@@ -7,7 +7,7 @@ use super::lifecycle::{Changes, Created, Deleted, Draft, Entries, Updated, fire}
 use super::query::{__query, key_is, on, unscoped};
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
-use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Values, col};
+use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
 use futures_util::future::BoxFuture;
@@ -142,8 +142,8 @@ impl<M: Model, F: Fill<M>> PendingCreate<M, F> {
         }
     }
 
-    /// Insert `value` into `column`, replacing the value the input gives it. The `saving` hook
-    /// sees it.
+    /// Insert `value` into `column`, replacing the value the input gives it. The `creating`
+    /// hook sees it.
     pub fn set<T>(mut self, column: Column<M, T>, value: T) -> Self
     where
         T: IntoExpr + Clone + Send + Sync + 'static,
@@ -206,7 +206,7 @@ impl<M: Model> Builder<M> {
     /// ```
     ///
     /// # Errors
-    /// Fails when a value can't be prepared, when the `saving` hook or a `Created` listener
+    /// Fails when a value can't be prepared, when the `creating` hook or a `Created` listener
     /// fails, on query errors, and when a `String` key isn't set.
     #[track_caller]
     pub fn create<F: Fill<M>>(&self, input: F) -> PendingCreate<M, F> {
@@ -244,12 +244,12 @@ impl<M: Model> Builder<M> {
     }
 }
 
-/// Insert `input` and `creates` after the `saving` hook, with the timestamps and a key. Read the
+/// Insert `input` and `creates` after the `creating` hook, with the timestamps and a key. Read the
 /// row back from the writer, so the model holds the database's defaults, and dispatch `Created`.
 async fn create<M: Model>(creates: Entries<M>, input: impl Fill<M>, location: &'static Location<'static>) -> Result<M> {
     let mut draft = input.draft().await?;
     draft.merge(creates);
-    M::saving(&mut draft).await?;
+    M::creating(&mut draft).await?;
 
     let mut values = with_timestamps::<M>(draft.values(), crate::now().timestamp());
     let key = M::META.key.name();
@@ -331,14 +331,14 @@ pub fn __update<'a, M: Model>(
     }
 }
 
-/// Write the columns whose values differ from `before`, after the `updating` and `saving` hooks,
-/// with `updated_at`, and dispatch `Updated`. `increment` writes one column as an expression
-/// instead, unless `saving` set the column.
+/// Write the columns whose values differ from `before`, after the `updating` hook, with
+/// `updated_at`, and dispatch `Updated`. `increment` writes its column as an expression instead,
+/// unless the hook changed the column's value.
 async fn save<M: Model>(
     model: &mut M,
     key: M::Key,
     before: M,
-    mut increment: Option<(&'static str, Expr)>,
+    increment: Option<Increment>,
     location: &'static Location<'static>,
 ) -> Result<()> {
     let changes = Changes::between(before, model.clone());
@@ -346,17 +346,6 @@ async fn save<M: Model>(
         return Ok(());
     }
     model.updating(&changes).await?;
-    let changes = changes.to(model.clone());
-    if changes.is_empty() {
-        return Ok(());
-    }
-
-    let mut draft = Draft::updating(changes.clone());
-    M::saving(&mut draft).await?;
-    if increment.as_ref().is_some_and(|(column, _)| draft.sets(column)) {
-        increment = None;
-    }
-    draft.into_entries().assign(model);
     if changes.undone_by(model) {
         return Ok(());
     }
@@ -370,8 +359,12 @@ async fn save<M: Model>(
     if let Some(stamp) = M::META.updated_at {
         values = values.set(stamp.name, now);
     }
-    if let Some((column, expr)) = increment {
-        values = values.set(column, expr);
+    if let Some(increment) = increment
+        && changes
+            .iter()
+            .any(|change| change.column == increment.column && change.new == increment.value)
+    {
+        values = values.set(increment.column, increment.expr);
     }
     unscoped::<M>()
         .called_at(location)
@@ -384,6 +377,13 @@ async fn save<M: Model>(
         changes,
     })
     .await
+}
+
+/// The column that `increment` adds to in the database, with the value it gave the model's field.
+struct Increment {
+    column: &'static str,
+    expr: Expr,
+    value: Value<'static>,
 }
 
 #[doc(hidden)]
@@ -402,7 +402,17 @@ where
         let before = model.clone();
         let field = column.__get_mut(model);
         *field = field.clone() + amount.clone();
-        let increment = (column.name(), col(column.name()) + amount);
+        let value = M::META
+            .columns
+            .iter()
+            .find(|field| field.name == column.name())
+            .map(|field| (field.value)(model).into_owned())
+            .expect("a model's column is in its `META`");
+        let increment = Increment {
+            column: column.name(),
+            expr: col(column.name()) + amount,
+            value,
+        };
 
         save(model, key, before, Some(increment), location).await
     }
