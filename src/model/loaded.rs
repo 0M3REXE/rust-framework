@@ -12,6 +12,9 @@ use crate::Result;
 /// Where eager loading puts what it found: one of the relation field types.
 #[doc(hidden)]
 pub trait Slot<N>: Send + Sync + 'static {
+    /// Whether the field holds a list, which `with_count` can count.
+    const LIST: bool;
+
     /// Hold `related`, the related models of one parent, in the query's order.
     ///
     /// # Errors
@@ -122,6 +125,8 @@ macro_rules! single {
         }
 
         impl<N: Model> Slot<N> for $name<N> {
+            const LIST: bool = false;
+
             fn fill(&mut self, related: Vec<N>, relation: &'static str) -> Result<()> {
                 let Some(model) = related.into_iter().next() else {
                     return Err(crate::abort_with(
@@ -140,6 +145,8 @@ macro_rules! single {
         }
 
         impl<N: Model> Slot<N> for $name<Option<N>> {
+            const LIST: bool = false;
+
             fn fill(&mut self, related: Vec<N>, _relation: &'static str) -> Result<()> {
                 self.value = Some(Box::new(related.into_iter().next()));
                 Ok(())
@@ -269,6 +276,8 @@ macro_rules! list {
         }
 
         impl<N: Model> Slot<N> for $name<N> {
+            const LIST: bool = true;
+
             fn fill(&mut self, related: Vec<N>, _relation: &'static str) -> Result<()> {
                 self.models = Some(related);
                 Ok(())
