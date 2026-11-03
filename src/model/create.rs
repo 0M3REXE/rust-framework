@@ -7,10 +7,9 @@ use super::query::{__query, key_is, on};
 use super::relation::RelationQuery;
 use super::update::UpdateBuilder;
 use super::write::{Assignments, FillValue};
-use super::{Column, Fill, ForeignKey, KeySource, Model, ModelKey};
+use super::{Column, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
 use crate::Result;
 use crate::db::{Builder, IntoExpr, Values};
-use crate::time::Timestamp;
 use futures_util::future::BoxFuture;
 
 /// The values of a row to insert, and what to do around the insert. `#[model]` wraps it in the
@@ -393,7 +392,8 @@ impl<M: Model> Builder<M> {
 /// Insert the draft with the timestamps and a key. Read the row back from the writer, so the model
 /// holds the database's defaults, and dispatch `Created`.
 async fn insert<M: Model>(draft: Draft<M>, location: &'static Location<'static>) -> Result<M> {
-    let mut values = with_timestamps::<M>(draft.values(), super::now());
+    let mut values = draft.values();
+    Timestamps::of::<M>().inserting(std::slice::from_mut(&mut values));
     let key = M::META.key.name();
     let missing = missing_columns::<M>(&values);
     if !missing.is_empty() {
@@ -547,15 +547,4 @@ const fn write(buffer: &mut [u8], mut length: usize, text: &str) -> usize {
         index += 1;
     }
     length
-}
-
-/// Set the model's timestamp columns to `now`, unless the values already set them.
-pub(super) fn with_timestamps<M: Model>(mut values: Values, now: Timestamp) -> Values {
-    for stamp in [M::META.created_at, M::META.updated_at].iter().flatten() {
-        if values.get(stamp.name).is_none() {
-            values = values.set(stamp.name, now);
-        }
-    }
-
-    values
 }

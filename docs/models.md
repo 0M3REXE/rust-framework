@@ -373,7 +373,7 @@ The fields work as they do in `create!`, and `..input` takes a [fill struct](#fi
 
 A `#[belongs_to]` relationship takes the related model, so `update!(post { user: &other })` sets `user_id`.
 
-To update many rows at once, use the query builder: `User::query().filter(..).update(values! { .. })`.
+To update many rows at once, use the query builder: `User::query().filter(..).update(values! { .. })`. A model query's `update`, `increment`, and `decrement` also set `updated_at`, unless the values set it.
 
 <a name="building-an-update-in-steps"></a>
 ### Building an update in steps
@@ -617,6 +617,8 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | Updates, including `update!`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
+
+A model query's `update`, `increment`, and `decrement` still set `updated_at`, unless the values set it. Its `upsert` sets both timestamps on new rows and `updated_at` on updated ones. Its `insert` sets no timestamps, and a `db::table` query sets none.
 
 An update with no changes runs no query, no hook, and no event.
 

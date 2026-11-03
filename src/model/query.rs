@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
 use super::relation::{Loader, load_all};
-use super::{Column, Model, ModelNotFound};
+use super::{Column, Model, ModelNotFound, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Condition, Decode, IntoExpr, col};
 use crate::db::{On, Source};
@@ -16,7 +16,9 @@ use crate::db::{On, Source};
 /// A query of `M`.
 #[doc(hidden)]
 pub fn __query<M: Model>() -> Builder<M> {
-    Builder::new(on::<M>(), Source::from(M::META.table))
+    let mut query = Builder::new(on::<M>(), Source::from(M::META.table));
+    query.timestamps = Timestamps::of::<M>();
+    query
 }
 
 /// The connection that queries of `M` run on.

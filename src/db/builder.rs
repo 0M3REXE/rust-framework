@@ -10,7 +10,7 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
-use crate::model::{Entries, Loader};
+use crate::model::{Entries, Loader, Timestamps};
 
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
@@ -94,6 +94,8 @@ pub struct Builder<M = ()> {
     pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
     /// The columns that `create` through this query sets, such as a relation's foreign key.
     pub(crate) creates: Entries<M>,
+    /// The model's timestamp columns, which `update` and `upsert` set when the values don't.
+    pub(crate) timestamps: Timestamps,
     model: PhantomData<fn() -> M>,
 }
 
@@ -102,6 +104,7 @@ impl<M> Clone for Builder<M> {
         Self {
             eager: self.eager.clone(),
             creates: self.creates.clone(),
+            timestamps: self.timestamps,
             ..self.retyped()
         }
     }
@@ -243,6 +246,7 @@ impl<M> Builder<M> {
             called_at: None,
             eager: Vec::new(),
             creates: Entries::default(),
+            timestamps: Timestamps::default(),
             model: PhantomData,
         }
     }
@@ -257,6 +261,7 @@ impl<M> Builder<M> {
             called_at: self.called_at,
             eager: Vec::new(),
             creates: Entries::default(),
+            timestamps: Timestamps::default(),
             model: PhantomData,
         }
     }

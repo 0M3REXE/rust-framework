@@ -3,7 +3,7 @@
 
 use std::panic::Location;
 
-use super::create::{CreateBuilder, IntoCreate, with_timestamps};
+use super::create::{CreateBuilder, IntoCreate};
 use super::lifecycle::{Deleted, Draft, fire};
 use super::query::{__query, key_is, on};
 use super::update::UpdateBuilder;
@@ -400,19 +400,13 @@ pub fn __upsert<M: Model, V: IntoCreate<M>>(
     let location = Location::caller();
     let rows: Vec<CreateBuilder<M>> = rows.into_iter().map(|row| row.__into_create(location)).collect();
     let unique_by = unique_by.names();
-    let mut updates = updates.names();
-    if let Some(stamp) = M::META.updated_at
-        && !updates.contains(&stamp.name)
-    {
-        updates.push(stamp.name);
-    }
+    let updates = updates.names();
 
     async move {
-        let now = super::now();
         let key = M::META.key.name();
         let mut values = Vec::with_capacity(rows.len());
         for row in rows {
-            let mut row = with_timestamps::<M>(row.into_draft("upsert").await?.values(), now);
+            let mut row = row.into_draft("upsert").await?.values();
             if row.get(key).is_none()
                 && let KeySource::Generated(generated) = M::Key::source()
             {

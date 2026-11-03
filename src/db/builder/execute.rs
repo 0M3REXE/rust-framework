@@ -553,6 +553,9 @@ impl<M> Builder<M> {
     /// MySQL updates rows that conflict on any unique index, whatever `unique_by` says. PostgreSQL
     /// and SQLite need a unique index on exactly the `unique_by` columns.
     ///
+    /// A model query also sets the model's timestamps on each row and `updated_at` on each updated
+    /// row, unless the rows or `updates` set them.
+    ///
     /// # Errors
     /// Fails when `unique_by` or `updates` is empty, when rows have different columns, or on query errors.
     #[track_caller]
@@ -567,9 +570,11 @@ impl<M> Builder<M> {
         K: IntoIterator<Item: IntoColumn>,
         U: IntoUpdates,
     {
-        let rows = rows.into_rows();
+        let mut rows = rows.into_rows();
         let unique_by: Vec<Expr> = unique_by.into_iter().map(IntoColumn::into_column).collect();
-        let updates = updates.into_updates();
+        let mut updates = updates.into_updates();
+        self.timestamps.inserting(&mut rows);
+        self.timestamps.upserting(&mut updates);
         self.insert_rows(
             &rows,
             Conflict::Update {
@@ -668,7 +673,8 @@ impl<M> Builder<M> {
     }
 
     /// Update matching rows and return how many changed. Values are expressions, so
-    /// `col("votes") + 1` increments, and a JSON path key sets one key of a JSON column.
+    /// `col("votes") + 1` increments, and a JSON path key sets one key of a JSON column. A model
+    /// query also sets the model's `updated_at`, unless `values` sets it.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -685,11 +691,8 @@ impl<M> Builder<M> {
     /// Fails when `values` is empty, when the query has joins, an ordering, a limit, or an offset,
     /// or on query errors.
     #[track_caller]
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "callers pass `values!` without a reference"
-    )]
-    pub fn update(&self, values: Values) -> impl Future<Output = Result<u64>> + use<M> {
+    pub fn update(&self, mut values: Values) -> impl Future<Output = Result<u64>> + use<M> {
+        self.timestamps.updating(&mut values);
         let query = self.prepare(Statement::Update {
             query: &self.select,
             values: &values,
@@ -697,7 +700,8 @@ impl<M> Builder<M> {
         async move { query.update().await }
     }
 
-    /// Add `amount` to a column of matching rows, and return how many changed.
+    /// Add `amount` to a column of matching rows, and return how many changed. A model query also
+    /// sets the model's `updated_at`.
     ///
     /// # Errors
     /// Fails like [`Self::update`].
@@ -706,7 +710,8 @@ impl<M> Builder<M> {
         self.update(Values::new().set(column, col(column) + amount))
     }
 
-    /// Subtract `amount` from a column of matching rows, and return how many changed.
+    /// Subtract `amount` from a column of matching rows, and return how many changed. A model query
+    /// also sets the model's `updated_at`.
     ///
     /// # Errors
     /// Fails like [`Self::update`].

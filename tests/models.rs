@@ -1097,3 +1097,83 @@ async fn an_update_keeps_an_updated_at_that_the_code_sets() -> laravel::Result<(
         })
         .await
 }
+
+#[tokio::test]
+async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        let user = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        app.travel_to(at("2026-11-03T10:00:00.5Z"));
+        let taylor = User::query().filter(User::id.eq(user.id));
+
+        let (_, sql) = statements(async || taylor.update(db::values! { name: "Taylor Otwell" }).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `name` = ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        let updated_at = async || Ok::<_, laravel::Error>(User::find_or_fail(user.id).await?.updated_at);
+        assert_eq!(updated_at().await?, at("2026-11-03T10:00:00Z"));
+
+        let imported = at("2020-01-01T00:00:00Z");
+        taylor.update(db::values! { updated_at: imported }).await?;
+        assert_eq!(updated_at().await?, imported, "the values' updated_at is kept");
+
+        let (_, sql) = statements(async || {
+            taylor.increment("votes", 2).await?;
+            taylor.decrement("votes", 1).await
+        })
+        .await?;
+        assert_eq!(
+            sql,
+            [
+                "update `users` set `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?",
+                "update `users` set `votes` = `votes` - ?, `updated_at` = ? where `users`.`id` = ?",
+            ]
+        );
+        assert_eq!(updated_at().await?, at("2026-11-03T10:00:00Z"));
+
+        app.travel_to(at("2026-11-03T11:00:00Z"));
+        User::query()
+            .upsert(
+                [
+                    db::values! { name: "Taylor", email: "taylor@laravel.com", password: "x" },
+                    db::values! { name: "Jess", email: "jess@laravel.com", password: "x" },
+                ],
+                ["email"],
+                ["name"],
+            )
+            .await?;
+        let jess = User::first_where(User::email.eq("jess@laravel.com")).await?.unwrap();
+        assert_eq!(
+            (jess.created_at, jess.updated_at),
+            (at("2026-11-03T11:00:00Z"), at("2026-11-03T11:00:00Z"))
+        );
+        assert_eq!(
+            updated_at().await?,
+            at("2026-11-03T11:00:00Z"),
+            "the conflicting row's updated_at"
+        );
+
+        let (_, sql) = statements(async || {
+            db::table("users")
+                .filter(db::col("id").eq(user.id))
+                .update(db::values! { name: "Taylor" })
+                .await
+        })
+        .await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `name` = ? where `id` = ?"],
+            "a table query sets no timestamp"
+        );
+
+        Ok(())
+    })
+    .await
+}

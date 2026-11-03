@@ -42,7 +42,7 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::hash::Hash;
 
-use crate::db::{Decode, FromRow, IntoExpr, Value};
+use crate::db::{Decode, FromRow, IntoExpr, Value, Values};
 use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
 pub use self::column::{Column, ComparableTo};
@@ -307,6 +307,58 @@ pub(crate) fn now() -> Timestamp {
     let now = crate::now().timestamp();
     now.round(TimestampRound::new().smallest(Unit::Second).mode(RoundMode::Trunc))
         .expect("truncating a timestamp to seconds stays in range")
+}
+
+/// The timestamp columns of a model's table, which inserts and the model's query writes set.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Timestamps {
+    created_at: Option<&'static str>,
+    updated_at: Option<&'static str>,
+}
+
+impl Timestamps {
+    pub(crate) fn of<M: Model>() -> Self {
+        Self {
+            created_at: M::META.created_at.map(|stamp| stamp.name),
+            updated_at: M::META.updated_at.map(|stamp| stamp.name),
+        }
+    }
+
+    /// Set each timestamp of each row to now, unless the row sets it.
+    pub(crate) fn inserting(self, rows: &mut [Values]) {
+        let columns = [self.created_at, self.updated_at];
+        if columns.iter().all(Option::is_none) {
+            return;
+        }
+
+        let now = now();
+        for row in rows {
+            for column in columns.into_iter().flatten() {
+                if row.get(column).is_none() {
+                    *row = std::mem::take(row).set(column, now);
+                }
+            }
+        }
+    }
+
+    /// Set `updated_at` to now, unless `values` sets it.
+    pub(crate) fn updating(self, values: &mut Values) {
+        if let Some(column) = self.updated_at
+            && values.get(column).is_none()
+        {
+            *values = std::mem::take(values).set(column, now());
+        }
+    }
+
+    /// Set `updated_at` to the inserted row's value when an upsert updates a row, unless `updates`
+    /// sets it.
+    pub(crate) fn upserting(self, updates: &mut Values) {
+        if let Some(column) = self.updated_at
+            && updates.get(column).is_none()
+        {
+            *updates = std::mem::take(updates).set(column, crate::db::excluded(column));
+        }
+    }
 }
 
 impl<M: Model> fmt::Debug for Meta<M> {
