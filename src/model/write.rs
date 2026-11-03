@@ -403,12 +403,12 @@ pub fn __update_or_create<M: Model>(
 /// level, which a find-or-create's create starts from.
 fn attributes<M: Model>(condition: Option<&Condition>) -> Entries<M> {
     let mut attributes = Entries::default();
-    for (qualifiers, name, value) in condition.map(Condition::equalities).unwrap_or_default() {
-        let own_table = qualifiers.is_empty() || qualifiers.join(".") == M::META.table;
-        if let Some(field) = M::META.columns.iter().find(|field| field.name == name)
+    for equality in condition.map(Condition::equalities).unwrap_or_default() {
+        let own_table = equality.qualifiers.is_empty() || equality.qualifiers.join(".") == M::META.table;
+        if let Some(field) = M::META.columns.iter().find(|field| field.name == equality.column)
             && own_table
         {
-            attributes.put(field.name, value);
+            attributes.put_expr(field.name, equality.value, equality.typed);
         }
     }
 

@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use super::Model;
 use crate::db::{Condition, Expr, IntoColumn, IntoExpr, Order, Selection, col};
@@ -111,8 +112,16 @@ impl<M, T> Column<M, T> {
 
 impl<M: Model, T> Column<M, T> {
     /// `=`.
-    pub fn eq(self, value: impl ComparableTo<T>) -> Condition {
-        self.expr().eq(value.into_expr())
+    pub fn eq(self, value: impl ComparableTo<T>) -> Condition
+    where
+        T: Send + Sync + 'static,
+    {
+        let typed = value.__typed();
+        let condition = self.expr().eq(value.into_expr());
+        match typed {
+            Some(typed) => condition.typed(Arc::new(typed)),
+            None => condition,
+        }
     }
 
     /// `<>`.
@@ -243,19 +252,55 @@ impl<M: Model, T> From<Column<M, T>> for Selection {
     label = "expected a value of the column's type",
     note = "compare a column with a value of its own type, or use `col(..)` for an untyped comparison"
 )]
-pub trait ComparableTo<T>: IntoExpr {}
+pub trait ComparableTo<T>: IntoExpr {
+    /// The value as the column's type, when it is one, which a find-or-create's create reads.
+    #[doc(hidden)]
+    fn __typed(&self) -> Option<T> {
+        None
+    }
+}
 
-impl<T: IntoExpr> ComparableTo<T> for T {}
+impl<T: IntoExpr + Clone> ComparableTo<T> for T {
+    fn __typed(&self) -> Option<T> {
+        Some(self.clone())
+    }
+}
 
-impl<'a, T> ComparableTo<T> for &'a T where &'a T: IntoExpr {}
+impl<'a, T: Clone> ComparableTo<T> for &'a T
+where
+    &'a T: IntoExpr,
+{
+    fn __typed(&self) -> Option<T> {
+        Some((*self).clone())
+    }
+}
 
-impl<T: IntoExpr> ComparableTo<Option<T>> for T {}
+impl<T: IntoExpr + Clone> ComparableTo<Option<T>> for T {
+    fn __typed(&self) -> Option<Option<T>> {
+        Some(Some(self.clone()))
+    }
+}
 
-impl<'a, T> ComparableTo<Option<T>> for &'a T where &'a T: IntoExpr {}
+impl<'a, T: Clone> ComparableTo<Option<T>> for &'a T
+where
+    &'a T: IntoExpr,
+{
+    fn __typed(&self) -> Option<Option<T>> {
+        Some(Some((*self).clone()))
+    }
+}
 
-impl ComparableTo<String> for &str {}
+impl ComparableTo<String> for &str {
+    fn __typed(&self) -> Option<String> {
+        Some((*self).to_owned())
+    }
+}
 
-impl ComparableTo<Option<String>> for &str {}
+impl ComparableTo<Option<String>> for &str {
+    fn __typed(&self) -> Option<Option<String>> {
+        Some(Some((*self).to_owned()))
+    }
+}
 
 impl<N: Model, T> ComparableTo<T> for Column<N, T> {}
 
@@ -265,8 +310,16 @@ impl<N: Model, T> ComparableTo<T> for Column<N, Option<T>> {}
 
 macro_rules! comparable_integers {
     ($($column:ty: $($value:ty),*;)*) => { $( $(
-        impl ComparableTo<$column> for $value {}
-        impl ComparableTo<Option<$column>> for $value {}
+        impl ComparableTo<$column> for $value {
+            fn __typed(&self) -> Option<$column> {
+                <$column>::try_from(*self).ok()
+            }
+        }
+        impl ComparableTo<Option<$column>> for $value {
+            fn __typed(&self) -> Option<Option<$column>> {
+                <$column>::try_from(*self).ok().map(Some)
+            }
+        }
     )* )* };
 }
 
@@ -277,6 +330,17 @@ comparable_integers! {
     u16: i8, i16, i32, i64, u8, u32, u64;
     u32: i8, i16, i32, i64, u8, u16, u64;
     u64: i8, i16, i32, i64, u8, u16, u32;
-    f32: f64;
-    f64: f32;
+}
+
+impl ComparableTo<f32> for f64 {}
+impl ComparableTo<Option<f32>> for f64 {}
+impl ComparableTo<f64> for f32 {
+    fn __typed(&self) -> Option<f64> {
+        Some(f64::from(*self))
+    }
+}
+impl ComparableTo<Option<f64>> for f32 {
+    fn __typed(&self) -> Option<Option<f64>> {
+        Some(Some(f64::from(*self)))
+    }
 }

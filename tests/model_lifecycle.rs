@@ -782,3 +782,26 @@ async fn local_scopes_combine_in_filters_and_relation_filters() -> laravel::Resu
     })
     .await
 }
+
+#[tokio::test]
+async fn creating_reads_the_columns_that_a_find_or_create_condition_sets() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            create_tables().await?;
+            let taylor = create!(User { ..new_user("Taylor") }).await?;
+            let condition = || Article::title.eq("Hello World") & Article::user_id.eq(taylor.id);
+            let values = || Article::create().locked(false).archived(false);
+
+            let created = Article::first_or_create(condition(), values()).await?;
+            let found = Article::first_or_create(condition(), values()).await?;
+            let other =
+                Article::create_or_first(Article::title.eq("Second") & Article::user_id.eq(taylor.id), values())
+                    .await?;
+
+            assert_eq!(created.slug, "1-hello-world");
+            assert_eq!(found.id, created.id);
+            assert_eq!(other.slug, "1-second");
+            Ok(())
+        })
+        .await
+}

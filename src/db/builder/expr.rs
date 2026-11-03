@@ -1,5 +1,6 @@
 //! Columns, values, and conditions as values that queries take.
 
+use std::any::Any;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -492,6 +493,7 @@ impl Requalify<'_> {
             }
             ConditionKind::Exists(query) => self.select(Arc::make_mut(query)),
             ConditionKind::Search(search) => self.search(search),
+            ConditionKind::Typed(condition, _) => self.condition(condition),
         }
     }
 
@@ -934,6 +936,29 @@ pub(crate) enum ConditionKind {
     JsonHasKey(Expr),
     Search(Search),
     Expr(Expr),
+    /// A condition on a model's column, with the Rust value it compares the column with, which a
+    /// find-or-create's create reads.
+    Typed(Box<Condition>, Arc<dyn Any + Send + Sync>),
+}
+
+/// A `column = value` comparison of a condition, with the comparison's Rust value when a typed
+/// column built it.
+pub(crate) struct Equality<'a> {
+    pub(crate) qualifiers: &'a [String],
+    pub(crate) column: &'a str,
+    pub(crate) value: Expr,
+    pub(crate) typed: Option<Arc<dyn Any + Send + Sync>>,
+}
+
+impl<'a> Equality<'a> {
+    fn new(column: &'a ColumnRef, name: &'a str, value: Expr) -> Self {
+        Self {
+            qualifiers: &column.qualifiers,
+            column: name,
+            value,
+            typed: None,
+        }
+    }
 }
 
 /// What escapes `%` and `_` in a `like` pattern.
@@ -955,25 +980,38 @@ impl Condition {
     /// The `column = value` comparisons that this condition ANDs together at its top level, as each
     /// column's qualifiers and name with its value. `column is null` counts as `column = null`,
     /// because `eq(None)` builds it.
-    pub(crate) fn equalities(&self) -> Vec<(&[String], &str, Expr)> {
+    pub(crate) fn equalities(&self) -> Vec<Equality<'_>> {
         match &self.0 {
             ConditionKind::All(conditions) => conditions.iter().flat_map(Self::equalities).collect(),
+            ConditionKind::Typed(condition, typed) => condition
+                .equalities()
+                .into_iter()
+                .map(|equality| Equality {
+                    typed: Some(Arc::clone(typed)),
+                    ..equality
+                })
+                .collect(),
             ConditionKind::Compare(
                 Expr(ExprKind::Column(column)),
                 Comparison::Eq,
                 value @ Expr(ExprKind::Value(_)),
             ) => column
                 .named()
-                .map(|name| (column.qualifiers.as_slice(), name, value.clone()))
+                .map(|name| Equality::new(column, name, value.clone()))
                 .into_iter()
                 .collect(),
             ConditionKind::Null(Expr(ExprKind::Column(column))) => column
                 .named()
-                .map(|name| (column.qualifiers.as_slice(), name, Expr(ExprKind::Null)))
+                .map(|name| Equality::new(column, name, Expr(ExprKind::Null)))
                 .into_iter()
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// This condition, with `value`, the Rust value that it compares a model's column with.
+    pub(crate) fn typed(self, value: Arc<dyn Any + Send + Sync>) -> Self {
+        Self(ConditionKind::Typed(Box::new(self), value))
     }
 
     const fn always() -> Self {

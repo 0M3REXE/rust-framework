@@ -99,15 +99,16 @@ pub(crate) struct Entries<M>(Vec<Entry<M>>);
 
 struct Entry<M> {
     column: &'static str,
+    /// The Rust value, which `Draft::get` reads, or `()` when only the expression is known.
     value: Arc<dyn Any + Send + Sync>,
-    encode: fn(&(dyn Any + Send + Sync)) -> Expr,
+    expr: Expr,
     model: PhantomData<fn() -> M>,
 }
 
 impl<M> Draft<M> {
     /// The value the insert gives `column`, or `None` when it doesn't insert the column. A value
-    /// that comes from a find-or-create's condition, such as `User::email.eq(email)`, has no Rust
-    /// type here, so `get` returns `None` for it too.
+    /// from a find-or-create's condition counts when a typed column compared it, as in
+    /// `User::email.eq(email)`, and not when `col(..)` or `db::raw!` did.
     #[must_use]
     pub fn get<T: 'static>(&self, column: Column<M, T>) -> Option<&T> {
         self.0.find(column.name()).and_then(|entry| entry.value.downcast_ref())
@@ -123,7 +124,7 @@ impl<M> Draft<M> {
 
     pub(crate) fn values(&self) -> Values {
         self.0.0.iter().fold(Values::new(), |values, entry| {
-            values.set(entry.column, (entry.encode)(&*entry.value))
+            values.set(entry.column, entry.expr.clone())
         })
     }
 
@@ -137,8 +138,18 @@ impl<M> Entries<M> {
     pub(crate) fn put<T: IntoExpr + Clone + Send + Sync + 'static>(&mut self, column: &'static str, value: T) {
         self.insert(Entry {
             column,
+            expr: value.clone().into_expr(),
             value: Arc::new(value),
-            encode: encode::<T>,
+            model: PhantomData,
+        });
+    }
+
+    /// Set `column` to `expr`, with `value`, its Rust value, when it's known.
+    pub(crate) fn put_expr(&mut self, column: &'static str, expr: Expr, value: Option<Arc<dyn Any + Send + Sync>>) {
+        self.insert(Entry {
+            column,
+            value: value.unwrap_or_else(|| Arc::new(())),
+            expr,
             model: PhantomData,
         });
     }
@@ -162,14 +173,6 @@ impl<M> Entries<M> {
     }
 }
 
-fn encode<T: IntoExpr + Clone + 'static>(value: &(dyn Any + Send + Sync)) -> Expr {
-    value
-        .downcast_ref::<T>()
-        .expect("an entry encodes the type it holds")
-        .clone()
-        .into_expr()
-}
-
 impl<M> Default for Draft<M> {
     fn default() -> Self {
         Self(Entries::default())
@@ -190,7 +193,7 @@ impl<M> Clone for Entries<M> {
                 .map(|entry| Entry {
                     column: entry.column,
                     value: Arc::clone(&entry.value),
-                    encode: entry.encode,
+                    expr: entry.expr.clone(),
                     model: PhantomData,
                 })
                 .collect(),

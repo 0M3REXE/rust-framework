@@ -376,6 +376,7 @@ impl Compiler<'_> {
                 Ok(())
             }
             ConditionKind::Expr(expr) => self.expr(expr),
+            ConditionKind::Typed(condition, _) => self.condition(condition, group),
         }
     }
 
@@ -404,6 +405,7 @@ impl Compiler<'_> {
 
     fn negation(&mut self, inner: &Condition) -> Result<()> {
         match &inner.0 {
+            ConditionKind::Typed(condition, _) => self.negation(condition),
             ConditionKind::In(expr, list) => self.is_in(expr, list, true),
             ConditionKind::Null(expr) => self.is_null(expr, true),
             ConditionKind::Distinct(left, right) => self.distinct(left, right, true),

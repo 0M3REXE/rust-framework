@@ -557,7 +557,7 @@ impl Hooks for Post {
 
 The slug above needs both hooks. `creating` sets it from the new row's title, and `updating` sets it again when the title changes.
 
-`creating` receives a `Draft` instead of the model, because there's no model until the row is inserted. The draft holds the values that the create sets, and the foreign key of the relationship it goes through. These `Draft` methods read and change it:
+`creating` receives a `Draft` instead of the model, because there's no model until the row is inserted. The draft holds the values that the create sets, the foreign key of the relationship it goes through, and the comparisons that a [find-or-create](#finding-or-creating-models) condition makes with typed columns, such as `Post::title.eq(title)`. These `Draft` methods read and change it:
 
 | Method | What it does |
 | --- | --- |
