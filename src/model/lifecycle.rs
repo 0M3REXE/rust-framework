@@ -106,8 +106,14 @@ pub trait Hooks: Sized + Send + Sync + 'static {
 /// holds the columns that changed, and [`model`](Self::model) returns the model as changed.
 pub struct Draft<M> {
     entries: Entries<M>,
-    /// The changes an update writes, or `None` for `create`.
-    update: Option<Changes<M>>,
+    write: Write<M>,
+}
+
+/// What a [`Draft`] is for.
+enum Write<M> {
+    Create,
+    /// An update, with the changes it writes.
+    Update(Changes<M>),
 }
 
 /// Values for columns, by name, such as the foreign key that `create` through a relation sets.
@@ -125,27 +131,37 @@ type Assign<M> = Arc<dyn Fn(&mut M) + Send + Sync>;
 
 impl<M> Draft<M> {
     pub(crate) fn creating(entries: Entries<M>) -> Self {
-        Self { entries, update: None }
+        Self {
+            entries,
+            write: Write::Create,
+        }
     }
 
     pub(crate) fn updating(changes: Changes<M>) -> Self {
         Self {
             entries: Entries::default(),
-            update: Some(changes),
+            write: Write::Update(changes),
         }
     }
 
     /// Whether the write is a `create`, rather than an update.
     #[must_use]
     pub const fn is_creating(&self) -> bool {
-        self.update.is_none()
+        matches!(self.write, Write::Create)
     }
 
     /// For an update, the model with its changes, before `saving` sets anything. `None` for
     /// `create`.
     #[must_use]
     pub fn model(&self) -> Option<&M> {
-        self.update.as_ref().map(|changes| &changes.after)
+        self.changes().map(|changes| &changes.after)
+    }
+
+    fn changes(&self) -> Option<&Changes<M>> {
+        match &self.write {
+            Write::Create => None,
+            Write::Update(changes) => Some(changes),
+        }
     }
 
     /// The value the write gives `column`, or `None` when it doesn't write the column.
@@ -154,8 +170,7 @@ impl<M> Draft<M> {
         match self.entries.find(column.name()) {
             Some(entry) => entry.value.downcast_ref(),
             None => self
-                .update
-                .as_ref()
+                .changes()
                 .filter(|changes| changes.has(column))
                 .map(|changes| changes.new(column)),
         }
@@ -190,10 +205,9 @@ impl<M> Draft<M> {
         self.entries.find(column).is_some()
     }
 
-    /// The values that `saving` set, to set on the model an update writes, and the update's
-    /// changes.
-    pub(crate) fn into_update(self) -> (Entries<M>, Option<Changes<M>>) {
-        (self.entries, self.update)
+    /// The values that `saving` set, to set on the model an update writes.
+    pub(crate) fn into_entries(self) -> Entries<M> {
+        self.entries
     }
 
     /// Set each column of `entries`, replacing a column the draft already has.
@@ -271,7 +285,7 @@ impl<M> Clone for Entries<M> {
 
 impl<M> fmt::Debug for Draft<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let changed = self.update.iter().flatten().map(|change| change.column);
+        let changed = self.changes().into_iter().flatten().map(|change| change.column);
         let set = self.entries.0.iter().map(|entry| entry.column);
         formatter
             .debug_list()

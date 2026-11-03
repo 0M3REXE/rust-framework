@@ -141,7 +141,7 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.get("/users/{user}", |user: User| async move { user.name });
-                route.get("/people/{person}", |person: Person| async move { person.slug });
+                route.get("/people/{person}", show_person);
                 route.put("/blog-posts/{blog_post}", retitle);
                 route.get("/posts/{blog_post}", |post: BlogPost| async move { post.title });
                 route.get("/users/{user}/posts/{blog_post}", user_post);
@@ -164,6 +164,10 @@ async fn retitle(mut post: BlogPost, Valid(input): Valid<Retitle>) -> laravel::R
     post.update_with(input).await?;
 
     Ok(post.title)
+}
+
+async fn show_person(person: Person) -> String {
+    person.slug
 }
 
 async fn user_post(user: User, post: BlogPost) -> String {
@@ -320,13 +324,11 @@ async fn typed_columns_compile_to_qualified_sql() -> laravel::Result<()> {
         );
 
         let sql = User::query()
-            .select([User::id, User::votes])
             .filter(User::nickname.eq("taylor") & User::name.contains("50%_off"))
             .to_sql()?;
         assert_eq!(
             sql.text(),
-            "select `users`.`id`, `users`.`votes` from `users` where `users`.`nickname` = ? and `users`.`name` \
-             like ? escape '\\'"
+            "select * from `users` where `users`.`nickname` = ? and `users`.`name` like ? escape '\\'"
         );
         assert_eq!(sql.bindings(), [value("taylor"), value("%50\\%\\_off%")]);
 
@@ -692,6 +694,31 @@ async fn handlers_take_models_bound_by_their_route_key() -> laravel::Result<()> 
     app.get("/people/grace").await.assert_not_found();
 
     Ok(())
+}
+
+#[tokio::test]
+async fn models_are_route_parameters_by_their_route_key() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || {
+        create_tables().await?;
+        User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let post = BlogPost::create(NewPost {
+            user_id: 1,
+            title: "Hello".into(),
+        })
+        .await?;
+        let ada = Person::create(NewPerson {
+            slug: "ada".into(),
+            admin: false,
+        })
+        .await?;
+
+        assert_eq!(laravel::url::route(retitle, &post)?, "http://localhost/blog-posts/1");
+        assert_eq!(laravel::url::route(show_person, &ada)?, "http://localhost/people/ada");
+
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

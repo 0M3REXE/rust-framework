@@ -81,7 +81,7 @@ impl<P: Model, N: Model> Pivot<P, N> {
     /// Fails as [`Builder::create`] and [`Self::attach`] do. When attaching fails, the related row
     /// stays.
     #[track_caller]
-    pub fn create<F: Fill<N>>(&self, input: F) -> impl Future<Output = Result<N>> + Send + use<P, N, F> {
+    pub fn create<F: Fill<N> + 'static>(&self, input: F) -> impl Future<Output = Result<N>> + Send + use<P, N, F> {
         let location = Location::caller();
         let created = self.query.create(input);
         let pivot = self.clone();

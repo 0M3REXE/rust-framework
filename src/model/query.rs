@@ -226,13 +226,12 @@ impl<M: Model> Builder<M> {
     /// others, and the columns its loaders match by.
     pub(super) fn model_rows(&self) -> Builder {
         let mut query = self.retyped::<()>();
-        if query.select.columns.is_empty() {
-            // A joined table's columns would replace the model's columns of the same names, such as `id`.
-            query.select.columns.push(col(format!("{}.*", M::META.table)).into());
-        }
-        for loader in &self.eager {
-            query.select.select_missing(loader.parent_column());
-        }
+        // Qualified, because a joined table's columns would replace the model's columns of the same
+        // names, such as `id`. Columns from `add_select` follow the model's.
+        query
+            .select
+            .columns
+            .insert(0, col(format!("{}.*", M::META.table)).into());
         query
     }
 

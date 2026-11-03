@@ -10,6 +10,7 @@ use crate::Result;
 use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
+use futures_util::future::BoxFuture;
 
 /// Column values for a model `M`, which [`create`](super::model) inserts and `update_with` writes to an existing model.
 /// Derive it with [`#[derive(Fill)]`](macro@super::Fill). To change a model with a closure
@@ -107,22 +108,99 @@ column_tuples!(
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __create<M: Model>(input: impl Fill<M>) -> impl Future<Output = Result<M>> + Send {
-    create(Entries::default(), input, Location::caller())
+pub fn __create<M: Model, F: Fill<M>>(input: F) -> PendingCreate<M, F> {
+    PendingCreate::new(Entries::default(), input, Location::caller())
+}
+
+/// A `create` to await, which [`set`](Self::set) can give values that the [`Fill`] input
+/// doesn't have, such as the signed-in user's key.
+///
+/// ```no_run
+/// # use laravel::model::{Fill, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
+/// # #[derive(Fill)] #[fill(Post)] pub struct NewPost { pub title: String }
+/// # async fn example(user: User, input: NewPost) -> laravel::Result<()> {
+/// let post = Post::create(input).set(Post::user_id, user.id).await?;
+/// # Ok(()) }
+/// ```
+#[must_use = "a create does nothing until it's awaited"]
+pub struct PendingCreate<M, F> {
+    creates: Entries<M>,
+    input: F,
+    quietly: bool,
+    location: &'static Location<'static>,
+}
+
+impl<M: Model, F: Fill<M>> PendingCreate<M, F> {
+    pub(crate) const fn new(creates: Entries<M>, input: F, location: &'static Location<'static>) -> Self {
+        Self {
+            creates,
+            input,
+            quietly: false,
+            location,
+        }
+    }
+
+    /// Insert `value` into `column`, replacing the value the input gives it. The `saving` hook
+    /// sees it.
+    pub fn set<T>(mut self, column: Column<M, T>, value: T) -> Self
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.creates.put(column.name(), value);
+        self
+    }
+
+    /// Create without dispatching `Created`, as [`without_events`](super::without_events) does.
+    pub(crate) const fn quietly(mut self) -> Self {
+        self.quietly = true;
+        self
+    }
+}
+
+impl<M, F> std::fmt::Debug for PendingCreate<M, F> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PendingCreate")
+            .field("sets", &self.creates)
+            .field("quietly", &self.quietly)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<M: Model, F: Fill<M> + 'static> IntoFuture for PendingCreate<M, F> {
+    type Output = Result<M>;
+    type IntoFuture = BoxFuture<'static, Result<M>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let created = create(self.creates, self.input, self.location);
+        if self.quietly {
+            Box::pin(super::without_events(created))
+        } else {
+            Box::pin(created)
+        }
+    }
 }
 
 /// Methods that write through a model query, such as the query of a relation.
 impl<M: Model> Builder<M> {
     /// Insert a row from `input`, and return it as the database stored it. Through a relation's
-    /// query, such as `post.comments()`, it also sets the foreign key.
+    /// query, such as `post.comments()`, it also sets the foreign key. [`PendingCreate::set`]
+    /// sets columns that `input` doesn't have.
     ///
     /// ```no_run
     /// # use laravel::model::{Fill, HasMany, model};
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
     /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[has_many] pub comments: HasMany<Comment> }
-    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, pub body: String }
+    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, pub user_id: i64, pub body: String }
     /// # #[derive(Fill)] #[fill(Comment)] pub struct NewComment { pub body: String }
-    /// # async fn example(post: Post) -> laravel::Result<()> {
-    /// let comment = post.comments().create(NewComment { body: "First".into() }).await?;
+    /// # async fn example(post: Post, user: User) -> laravel::Result<()> {
+    /// let comment = post
+    ///     .comments()
+    ///     .create(NewComment { body: "First".into() })
+    ///     .set(Comment::user_id, user.id)
+    ///     .await?;
     /// assert_eq!(comment.post_id, post.id);
     /// # Ok(()) }
     /// ```
@@ -131,8 +209,17 @@ impl<M: Model> Builder<M> {
     /// Fails when a value can't be prepared, when the `saving` hook or a `Created` listener
     /// fails, on query errors, and when a `String` key isn't set.
     #[track_caller]
-    pub fn create<F: Fill<M>>(&self, input: F) -> impl Future<Output = Result<M>> + Send + use<M, F> {
-        create(self.creates.clone(), input, Location::caller())
+    pub fn create<F: Fill<M>>(&self, input: F) -> PendingCreate<M, F> {
+        PendingCreate::new(self.creates.clone(), input, Location::caller())
+    }
+
+    /// [`Self::create`] without dispatching `Created`.
+    ///
+    /// # Errors
+    /// Fails as [`Self::create`] does.
+    #[track_caller]
+    pub fn create_quietly<F: Fill<M>>(&self, input: F) -> PendingCreate<M, F> {
+        self.create(input).quietly()
     }
 
     /// Insert a row from each of `inputs`, one at a time, as [`Self::create`] does.
@@ -264,14 +351,12 @@ async fn save<M: Model>(
         return Ok(());
     }
 
-    let mut draft = Draft::updating(changes);
+    let mut draft = Draft::updating(changes.clone());
     M::saving(&mut draft).await?;
     if increment.as_ref().is_some_and(|(column, _)| draft.sets(column)) {
         increment = None;
     }
-    let (set, changes) = draft.into_update();
-    let changes = changes.expect("an update's draft holds its changes");
-    set.assign(model);
+    draft.into_entries().assign(model);
     if changes.undone_by(model) {
         return Ok(());
     }

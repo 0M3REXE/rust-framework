@@ -673,7 +673,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `$users->load('posts')`, `$user->load('posts')` | `users.load(User::posts).await?`, `user.load(User::posts).await?` |
 | `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
 | `withCount` adds a `posts_count` attribute | `with_count` stores the count in the relationship field. It serializes as `posts_count` too |
-| A `select` without the foreign key returns empty relationships | `with` adds the key columns it needs |
+| A `select` without the foreign key returns empty relationships | A model query has no `select`, and always selects the model's columns. `add_select` adds values |
 | A `limit` inside `with` applies per parent since Laravel 11 | The same, through `row_number()` |
 | `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
@@ -686,7 +686,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `saving` or `updating` hook, or the `Created` or `Updated` event |
 | Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
 | `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
-| `Model::withoutEvents(fn ..)` and `saveQuietly()` | `model::without_events(async { .. })`. It mutes events only, and hooks still run |
+| `Model::withoutEvents(fn ..)`, `saveQuietly()`, and the other quiet methods | `model::without_events(async { .. })`, or `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, and `delete_quietly`. They mute events only, and hooks still run |
 | `scopePopular($query)` called as `->popular()` | `fn popular() -> Condition` called as `filter(User::popular())`. Scopes combine with `&` and `\|` and work inside `has_where` |
 | `addGlobalScope` with named scopes, and `withoutGlobalScope(Name::class)` | One `global_scope` function per model. `without_global_scope()` removes all of it from one query |
 

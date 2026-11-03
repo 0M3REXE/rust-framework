@@ -9,7 +9,7 @@ use crate::db::{Condition, Expr, IntoColumn, IntoExpr, Order, Selection, col};
 /// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
 /// per field.
 ///
-/// It works wherever a query takes a column, such as `order_by`, `select`, and `pluck`, as the
+/// It works wherever a query takes a column, such as `order_by`, `add_select`, and `pluck`, as the
 /// column qualified with the model's table. Its comparisons take only values of the column's type:
 ///
 /// ```no_run

@@ -63,13 +63,13 @@ pub use self::write::{
     __create, __create_or_first, __delete, __destroy, __first_or_create, __fresh, __increment, __refresh, __update,
     __update_or_create, __update_with, __upsert,
 };
-pub use self::write::{Columns, Fill, FillValue};
+pub use self::write::{Columns, Fill, FillValue, PendingCreate};
 /// Fill a model's columns from a struct's fields of the same names, for `create` and `update_with`.
 ///
 /// `#[fill(User)]` names the model. Each field fills the model's column of the same name, or the
-/// one that `#[fill(column = "..")]` names. A field with no such column, or with a type that
-/// can't fill the column, is a compile error. A `String` field fills a
-/// [`PasswordHash`](crate::hash::PasswordHash) column with its hash.
+/// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
+/// field with no such column, or with a type that can't fill the column, is a compile error. A
+/// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -89,6 +89,8 @@ pub use self::write::{Columns, Fill, FillValue};
 ///     pub address: String,
 ///     #[validate(required, min_length = 8)]
 ///     pub password: String,
+///     #[fill(skip)]
+///     pub newsletter: bool,
 /// }
 /// ```
 ///

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use laravel::config::database::ConnectionConfig;
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::model::{BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, model};
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
@@ -357,27 +357,23 @@ async fn a_limit_in_a_constrained_eager_load_applies_to_each_parent() -> laravel
 }
 
 #[tokio::test]
-async fn the_loader_selects_the_keys_it_matches_by() -> laravel::Result<()> {
+async fn add_select_keeps_the_model_columns_and_its_relations() -> laravel::Result<()> {
     app()
         .scope(async || {
             seed().await?;
-            let post = Post::query()
-                .with(Post::tags.query(|tags| tags.select((Tag::id, Tag::name)).order_by(Tag::name)))
-                .find_or_fail(1)
-                .await?;
-            let tags: Vec<&str> = post.tags.iter().map(|tag| tag.name.as_str()).collect();
-            assert_eq!(tags, ["php", "rust"]);
-
+            let post_count = db::table("posts")
+                .select([col("*").count()])
+                .filter(col("posts.user_id").eq(col("users.id")));
             let users = User::query()
-                .select([User::name])
+                .add_select([post_count.alias("total")])
                 .with(User::posts)
                 .order_by(User::id)
                 .get()
                 .await?;
             assert_eq!(
-                titles(&users[1].posts),
-                ["Four"],
-                "the parent query also selects `users`.`id`"
+                (users[1].name.as_str(), titles(&users[1].posts)),
+                ("Abigail", vec!["Four"]),
+                "the model's columns stay selected"
             );
 
             let user = User::query()

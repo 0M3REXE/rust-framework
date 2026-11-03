@@ -52,6 +52,16 @@ pub struct Rename {
     pub name: String,
 }
 
+#[derive(Fill)]
+#[fill(User)]
+pub struct SignUp {
+    pub name: String,
+    pub email: String,
+    pub kind: String,
+    #[fill(skip)]
+    pub newsletter: bool,
+}
+
 #[model(hooks)]
 #[derive(Clone, Debug)]
 pub struct Article {
@@ -760,6 +770,83 @@ async fn without_events_mutes_events_but_runs_hooks() -> laravel::Result<()> {
 
         User::create(new_user("James")).await?;
         assert_eq!(recorded.events(), ["created James"]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn quiet_writes_skip_their_own_event_but_run_hooks() -> laravel::Result<()> {
+    let app = app();
+    let recorded = app.resolve::<Recorded>().await;
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut taylor = User::create_quietly(new_user("Taylor")).await?;
+        taylor.update_with_quietly(Rename { name: "Otwell".into() }).await?;
+        taylor.update_quietly(|user| user.kind = "admin".into()).await?;
+        taylor.increment_quietly(User::votes, 3).await?;
+        let article = taylor.articles().create_quietly(new_article("Quiet")).await?;
+        assert_eq!(article.slug, "1-quiet", "`saving` still runs");
+        article.delete_quietly().await?;
+        assert_eq!(recorded.take(), Vec::<String>::new());
+
+        let taylor = User::find_or_fail(taylor.id).await?;
+        assert_eq!(
+            (taylor.name.as_str(), taylor.kind.as_str(), taylor.votes),
+            ("Otwell", "admin", 3)
+        );
+        User::create(new_user("James")).await?;
+        assert_eq!(recorded.take(), ["created James"]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_sets_columns_the_input_lacks() -> laravel::Result<()> {
+    let app = app();
+    let recorded = app.resolve::<Recorded>().await;
+
+    app.scope(async || {
+        create_tables().await?;
+        let user = User::create(Rename { name: "Taylor".into() })
+            .set(User::email, "taylor@laravel.com".to_owned())
+            .set(User::kind, "admin".to_owned())
+            .await?;
+        assert_eq!(
+            (user.email.as_str(), user.kind.as_str()),
+            ("taylor@laravel.com", "admin")
+        );
+        assert_eq!(recorded.take(), ["created Taylor"]);
+
+        let sign_up = SignUp {
+            name: "James".into(),
+            email: "james@laravel.com".into(),
+            kind: "member".into(),
+            newsletter: true,
+        };
+        assert!(sign_up.newsletter);
+        let james = User::create(sign_up).await?;
+        assert_eq!(james.name, "James", "a skipped field fills no column");
+
+        let renamed = User::create(new_user("Abigail"))
+            .set(User::name, "Abby".to_owned())
+            .await?;
+        assert_eq!(renamed.name, "Abby", "`set` replaces the input's value");
+
+        let article = user
+            .articles()
+            .create(new_article("Draft"))
+            .set(Article::title, "Final".to_owned())
+            .await?;
+        assert_eq!(
+            (article.user_id, article.slug.as_str()),
+            (user.id, "1-final"),
+            "`saving` sees it"
+        );
 
         Ok(())
     })

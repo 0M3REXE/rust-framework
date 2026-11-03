@@ -90,7 +90,7 @@ pub struct Person {
 
 Mark a field `#[default]` when the database has a default for its column. A [fill struct](#fill-structs) without that field leaves the column out of the insert, and the created model holds the database's value.
 
-`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `update_with`, `increment`, `delete`, `fresh`, `refresh`, and `load`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
+`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `create_quietly`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `update_quietly`, `update_with`, `update_with_quietly`, `increment`, `increment_quietly`, `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
 <a name="keys"></a>
 ### Keys
@@ -178,7 +178,7 @@ while let Some(users) = pages.try_next().await? {
 <a name="typed-columns"></a>
 ## Typed columns
 
-`#[model]` adds one constant per field, such as `User::email`, of type `model::Column<User, String>`. A column works wherever the query builder takes a column name, such as `order_by`, `select`, `group_by`, and `pluck`. It compiles to the column with its table, as in `"users"."email"`, so it stays unambiguous in a join.
+`#[model]` adds one constant per field, such as `User::email`, of type `model::Column<User, String>`. A column works wherever the query builder takes a column name, such as `order_by`, `add_select`, `group_by`, and `pluck`. It compiles to the column with its table, as in `"users"."email"`, so it stays unambiguous in a join.
 
 Its comparisons take only values that fit the column's type:
 
@@ -236,13 +236,23 @@ pub struct Register {
 pub async fn store(Valid(input): Valid<Register>) -> laravel::Result<Redirect> {
     let user = User::create(input).await?;
 
-    Ok(Redirect::to(format!("/users/{}", user.id)))
+    Ok(Redirect::route(users::show, &user))
 }
 ```
 
 `create` inserts the struct's fields, sets the [timestamps](#timestamps) and a generated [key](#keys), and returns the row as the database stored it, with its key and its database defaults.
 
-The fill struct is the list of columns that a request can write. A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column. To fill a column under another field name, add `#[fill(column = "nickname")]` to the field.
+The fill struct is the list of columns that a request can write. A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column. To fill a column under another field name, add `#[fill(column = "nickname")]` to the field. To keep a form field that fills no column, such as `tag_ids`, add `#[fill(skip)]` to the field.
+
+To insert a value that doesn't come from the request, such as the signed-in user's key, call `set` before awaiting `create`. A value from `set` replaces the struct's value for the same column, and the [`saving` hook](#hooks) sees it:
+
+```rust
+pub async fn store(user: User, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
+    let post = Post::create(input).set(Post::user_id, user.id).await?;
+
+    Ok(Redirect::route(posts::show, &post))
+}
+```
 
 A fill struct is a plain struct, so a seeder or a test can build one directly:
 
@@ -397,6 +407,12 @@ A route with no parameter for the parent, such as `/posts/{post}`, binds any pos
 route.get("/users/{user}/posts/{post}", posts::show).without_scoped_bindings();
 ```
 
+A model is also a route parameter, by its route key, so `url::route` and `Redirect::route` take it in place of its key:
+
+```rust
+Redirect::route(posts::show, &post) // "/posts/42", or "/posts/hello-world" with route_key = "slug"
+```
+
 To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend")`.
 
 <a name="events"></a>
@@ -455,6 +471,12 @@ model::without_events(async {
 ```
 
 Work that the future starts with `tokio::spawn` dispatches events as usual.
+
+To mute the events of one write, call its quiet form: `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, or `delete_quietly`. A relationship query also has `create_quietly`:
+
+```rust
+post.increment_quietly(Post::views, 1).await?;
+```
 
 <a name="hooks"></a>
 ## Hooks

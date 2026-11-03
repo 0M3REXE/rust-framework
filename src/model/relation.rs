@@ -237,18 +237,11 @@ impl<M: Model, R: Relation<M>> IntoEager<M> for R {
 /// Puts what one `with` or `with_count` asked for into the models a query returned.
 pub(crate) trait Loader<M>: Send + Sync {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>>;
-
-    /// The column of `M` that holds the key the relation matches, which a query's `select` needs.
-    fn parent_column(&self) -> Expr;
 }
 
 impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.relation.load(models, self.query.clone(), location)
-    }
-
-    fn parent_column(&self) -> Expr {
-        self.relation.parent_column()
     }
 }
 
@@ -257,10 +250,6 @@ struct Counted<M: 'static, N: 'static>(Eager<M, N>);
 impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.0.relation.count(models, self.0.query.clone(), location)
-    }
-
-    fn parent_column(&self) -> Expr {
-        self.0.relation.parent_column()
     }
 }
 
@@ -686,8 +675,7 @@ where
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let keys = self.keys(parents);
-            let column = col(format!("{}.{}", N::META.table, self.related_column));
-            let rows = related_rows(self.related(query), self.through(), column, keys, location).await?;
+            let rows = related_rows(self.related(query), self.through(), keys, location).await?;
             self.distribute(parents, rows).map_err(|error| error.at(location))
         })
     }
@@ -769,7 +757,6 @@ where
 async fn related_rows<N: Model, K>(
     query: Builder<N>,
     through: Expr,
-    column: Expr,
     keys: Vec<K>,
     location: &'static Location<'static>,
 ) -> Result<Vec<(K, N)>>
@@ -781,7 +768,6 @@ where
     }
     let loaders = query.eager.clone();
     let mut rows = query.model_rows().called_at(location);
-    rows.select.select_missing(column);
     rows.select.columns.push(through.clone().alias(THROUGH));
     let per_parent = rows.select.limit.is_some() || rows.select.offset.is_some();
 

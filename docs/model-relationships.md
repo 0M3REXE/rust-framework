@@ -186,7 +186,7 @@ let users = User::query().with(User::posts).get().await?;
 
 The query of users runs first. Then one query loads the posts of all of those users, with `where "posts"."user_id" in (...)`, and the posts go into the matching users' `posts` fields. Two queries load the posts of 25 users, not 26. A key list longer than 1,000 keys runs as several queries, so no query exceeds a database's limit on bound parameters.
 
-A model is built from every column of its row, so a `select` on a model query must keep every column of the model. `with` adds the key columns it matches by.
+A model is built from every column of its row, so a model query always selects every column of its table. It has no `select`. `add_select` adds values after the model's columns, such as a subquery under an alias.
 
 `with` takes only relationships of the query's model. `User::query().with(Post::comments)` fails to compile.
 
@@ -308,6 +308,12 @@ let comment = post.comments().create(NewComment { body: "First".into() }).await?
 assert_eq!(comment.post_id, post.id);
 
 let comments = post.comments().create_many([first, second]).await?;
+```
+
+`set` gives `create` a value that the fill struct lacks:
+
+```rust
+let comment = post.comments().create(input).set(Comment::user_id, user.id).await?;
 ```
 
 To change which model a `#[belongs_to]` relationship refers to, set the foreign key with `update`:

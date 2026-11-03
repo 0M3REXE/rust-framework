@@ -26,7 +26,9 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut changes = Vec::new();
     for field in &fields.named {
         let ident = field.ident.as_ref().expect("named fields have names");
-        let column = column(field)?;
+        let Some(column) = column(field)? else {
+            continue;
+        };
         let span = field.ty.span();
         draft.push(quote_spanned! {span=>
             draft.set(#model::#column, #model::#column.__fill(self.#ident).await?);
@@ -67,14 +69,20 @@ fn model(attrs: &[Attribute], name: &Ident) -> syn::Result<Path> {
     attr.parse_args()
 }
 
-/// The model column that a field fills: the field's own name, or the one `#[fill(column = "..")]` names.
-fn column(field: &Field) -> syn::Result<Ident> {
+/// The model column that a field fills: the field's own name, or the one `#[fill(column = "..")]`
+/// names. `None` for a field marked `#[fill(skip)]`, which fills no column.
+fn column(field: &Field) -> syn::Result<Option<Ident>> {
     let ident = field.ident.as_ref().expect("named fields have names");
     let mut column: Option<LitStr> = None;
+    let mut skip = false;
     for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("fill")) {
         attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("skip") {
+                skip = true;
+                return Ok(());
+            }
             if !meta.path.is_ident("column") {
-                return Err(meta.error("`Fill` fields take `#[fill(column = \"..\")]`"));
+                return Err(meta.error("`Fill` fields take `#[fill(column = \"..\")]` or `#[fill(skip)]`"));
             }
             if column.is_some() {
                 return Err(meta.error("`column` is given twice"));
@@ -83,8 +91,16 @@ fn column(field: &Field) -> syn::Result<Ident> {
             Ok(())
         })?;
     }
+    if skip {
+        return match column {
+            Some(column) => Err(syn::Error::new_spanned(column, "a skipped field fills no column")),
+            None => Ok(None),
+        };
+    }
 
-    column.map_or_else(|| Ok(ident.clone()), |column| crate::syntax::field_ident(&column))
+    column
+        .map_or_else(|| Ok(ident.clone()), |column| crate::syntax::field_ident(&column))
+        .map(Some)
 }
 
 #[cfg(test)]
@@ -114,6 +130,10 @@ mod tests {
             (
                 "#[fill(User)] struct Register { #[fill(column = \"a\", column = \"b\")] name: String }",
                 "`column` is given twice",
+            ),
+            (
+                "#[fill(User)] struct Register { #[fill(skip, column = \"a\")] name: String }",
+                "a skipped field fills no column",
             ),
             (
                 "#[fill(User)] struct Register { #[fill(column = \"two words\")] name: String }",

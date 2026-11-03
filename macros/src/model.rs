@@ -142,6 +142,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
     let key_ident = &key.ident;
     let key_ty = &key.ty;
+    let route_key_ident = &route_key.ident;
     let route_key_name = &route_key.name;
     let route_key_ty = &route_key.ty;
     let fields_meta = columns.iter().map(|Column { ident, ty, name, .. }| {
@@ -288,8 +289,14 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// Insert a row from `input`, and return it as the database stored it.
             #[track_caller]
-            #vis fn create(input: impl ::laravel::model::Fill<Self>) -> #future<Output = #result<Self>> + #send {
+            #vis fn create<F: ::laravel::model::Fill<Self>>(input: F) -> ::laravel::model::PendingCreate<Self, F> {
                 ::laravel::model::__create(input)
+            }
+
+            /// Insert a row from `input`, as `create` does, without dispatching `Created`.
+            #[track_caller]
+            #vis fn create_quietly<F: ::laravel::model::Fill<Self>>(input: F) -> ::laravel::model::PendingCreate<Self, F> {
+                Self::query().create_quietly(input)
             }
 
             /// Delete the rows whose keys are in `keys`, one model at a time, and return how many were deleted.
@@ -349,6 +356,15 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__update_with(self, input)
             }
 
+            /// Set the values of `input`, then write the columns that changed, without dispatching `Updated`.
+            #[track_caller]
+            #vis fn update_with_quietly<'a>(
+                &'a mut self,
+                input: impl ::laravel::model::Fill<Self> + 'a,
+            ) -> #future<Output = #result<()>> + #send + 'a {
+                ::laravel::model::without_events(::laravel::model::__update_with(self, input))
+            }
+
             /// Change the model with `change`, then write the columns that changed.
             #[track_caller]
             #vis fn update<'a>(
@@ -356,6 +372,15 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 change: impl ::core::ops::FnOnce(&mut Self) + #send + 'a,
             ) -> #future<Output = #result<()>> + #send + 'a {
                 ::laravel::model::__update(self, change)
+            }
+
+            /// Change the model with `change`, then write the columns that changed, without dispatching `Updated`.
+            #[track_caller]
+            #vis fn update_quietly<'a>(
+                &'a mut self,
+                change: impl ::core::ops::FnOnce(&mut Self) + #send + 'a,
+            ) -> #future<Output = #result<()>> + #send + 'a {
+                ::laravel::model::without_events(::laravel::model::__update(self, change))
             }
 
             /// Add `amount` to `column` in the database and in this model.
@@ -371,10 +396,29 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__increment(self, column, amount)
             }
 
+            /// Add `amount` to `column` in the database and in this model, without dispatching `Updated`.
+            #[track_caller]
+            #vis fn increment_quietly<'a, T>(
+                &'a mut self,
+                column: ::laravel::model::Column<Self, T>,
+                amount: T,
+            ) -> #future<Output = #result<()>> + #send + 'a
+            where
+                T: ::core::ops::Add<Output = T> + ::core::clone::Clone + ::laravel::db::IntoExpr + #send + 'a,
+            {
+                ::laravel::model::without_events(::laravel::model::__increment(self, column, amount))
+            }
+
             /// Delete the model's row.
             #[track_caller]
             #vis fn delete(self) -> #future<Output = #result<()>> + #send {
                 ::laravel::model::__delete(self)
+            }
+
+            /// Delete the model's row without dispatching `Deleted`.
+            #[track_caller]
+            #vis fn delete_quietly(self) -> #future<Output = #result<()>> + #send {
+                ::laravel::model::without_events(::laravel::model::__delete(self))
             }
 
             /// The model's row as the database has it now, or `None` when it's gone.
@@ -396,6 +440,12 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 relation: impl ::laravel::model::IntoEager<Self> + 'a,
             ) -> #future<Output = #result<()>> + #send + 'a {
                 ::laravel::model::__load(::core::slice::from_mut(self), relation)
+            }
+        }
+
+        impl ::laravel::url::RouteParam for #name {
+            fn to_route_param(&self) -> ::std::string::String {
+                ::laravel::url::RouteParam::to_route_param(&self.#route_key_ident)
             }
         }
 

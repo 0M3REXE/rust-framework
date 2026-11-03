@@ -20,7 +20,6 @@ pub use self::expr::{
     Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
-use self::expr::{ColumnName, ExprKind};
 pub(crate) use self::expr::{Requalify, SourceKind, row_number};
 
 /// Start a query on a table of the default connection. The connection is resolved when the query
@@ -231,26 +230,17 @@ impl Select {
     }
 }
 
-impl Select {
-    /// Add `column` unless the select list already returns it, by its name or its table's `*`. An
-    /// empty list selects `*`, which returns it.
-    pub(crate) fn select_missing(&mut self, column: Expr) {
-        let ExprKind::Column(wanted) = &column.0 else {
-            return self.columns.push(column.into());
-        };
-        let returned = self.columns.is_empty()
-            || self
-                .columns
-                .iter()
-                .any(|selection| match (&selection.alias, &selection.expr.0) {
-                    (None, ExprKind::Column(selected)) if matches!(selected.name, ColumnName::Star) => {
-                        selected.qualifiers.is_empty() || selected.qualifiers == wanted.qualifiers
-                    }
-                    _ => selection.output_name().is_some() && selection.output_name() == wanted.named(),
-                });
-        if !returned {
-            self.columns.push(column.into());
-        }
+/// Methods of queries that map rows themselves, rather than into a model.
+impl Builder {
+    /// Replace the selected columns. Strings are names, with an optional alias:
+    /// `["id", "users.name as author"]`. A tuple mixes item types:
+    /// `("user_id", col("votes").sum().alias("total"))`.
+    ///
+    /// A model query has no `select`, because a model needs every column. Use
+    /// [`add_select`](Self::add_select) to select more.
+    pub fn select(mut self, columns: impl IntoSelections) -> Self {
+        self.select.columns = columns.into_selections();
+        self
     }
 }
 
@@ -306,15 +296,8 @@ impl<M> Builder<M> {
         self
     }
 
-    /// Replace the selected columns. Strings are names, with an optional alias:
-    /// `["id", "users.name as author"]`. A tuple mixes item types:
-    /// `("user_id", col("votes").sum().alias("total"))`.
-    pub fn select(mut self, columns: impl IntoSelections) -> Self {
-        self.select.columns = columns.into_selections();
-        self
-    }
-
-    /// Add columns to the selection.
+    /// Add columns to the selection. On a model query, the model's columns stay selected, and
+    /// the added columns are extra values, such as a subquery under an alias.
     pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
         self.select.columns.extend(columns.into_selections());
         self
