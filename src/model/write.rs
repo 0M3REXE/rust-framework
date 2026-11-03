@@ -6,7 +6,7 @@ use std::panic::Location;
 use super::query::{__query, key_is};
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
-use crate::db::{IntoCondition, IntoExpr, Values, col};
+use crate::db::{Builder, IntoCondition, IntoExpr, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
 
@@ -129,10 +129,64 @@ pub fn __create<M: Model>(input: impl Fill<M>) -> impl Future<Output = Result<M>
     create(input, Location::caller())
 }
 
-/// Insert `input` with the timestamps and a key, then read the row back from the writer, so the
-/// model holds the database's defaults.
+/// Methods that write through a model query, such as the query of a relation.
+impl<M: Model> Builder<M> {
+    /// Insert a row from `input`, and return it as the database stored it. Through a relation's
+    /// query, such as `post.comments()`, it also sets the foreign key.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{Fill, HasMany, model};
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[has_many] pub comments: HasMany<Comment> }
+    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, pub body: String }
+    /// # #[derive(Fill)] #[fill(Comment)] pub struct NewComment { pub body: String }
+    /// # async fn example(post: Post) -> laravel::Result<()> {
+    /// let comment = post.comments().create(NewComment { body: "First".into() }).await?;
+    /// assert_eq!(comment.post_id, post.id);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when a value can't be prepared, on query errors, and when a `String` key isn't set.
+    #[track_caller]
+    pub fn create<F: Fill<M>>(&self, input: F) -> impl Future<Output = Result<M>> + Send + use<M, F> {
+        create_with(self.creates.clone(), input, Location::caller())
+    }
+
+    /// Insert a row from each of `inputs`, one at a time, as [`Self::create`] does.
+    ///
+    /// # Errors
+    /// Fails as [`Self::create`] does. Rows inserted before the error stay.
+    #[track_caller]
+    pub fn create_many<F: Fill<M>, I: IntoIterator<Item = F>>(
+        &self,
+        inputs: I,
+    ) -> impl Future<Output = Result<Vec<M>>> + Send + use<M, F, I> {
+        let location = Location::caller();
+        let creates = self.creates.clone();
+        let inputs: Vec<F> = inputs.into_iter().collect();
+        async move {
+            let mut created = Vec::with_capacity(inputs.len());
+            for input in inputs {
+                created.push(create_with(creates.clone(), input, location).await?);
+            }
+            Ok(created)
+        }
+    }
+}
+
 async fn create<M: Model>(input: impl Fill<M>, location: &'static Location<'static>) -> Result<M> {
+    create_with(Values::new(), input, location).await
+}
+
+/// Insert `input` and `creates` with the timestamps and a key, then read the row back from the
+/// writer, so the model holds the database's defaults.
+async fn create_with<M: Model>(
+    creates: Values,
+    input: impl Fill<M>,
+    location: &'static Location<'static>,
+) -> Result<M> {
     let mut values = with_timestamps::<M>(input.values().await?, crate::now().timestamp());
+    values.merge(&creates);
     let key = M::META.key.name();
     let query = __query::<M>().called_at(location);
     let inserted = match values.get(key).cloned() {

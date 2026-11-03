@@ -3,8 +3,7 @@
 use std::str::FromStr;
 use std::sync::Arc;
 
-use super::Builder;
-use super::Select;
+use super::{Builder, JoinKind, Select};
 use crate::db::Value;
 use crate::db::sqlx::{SqlSafeStr, SqlStr};
 use crate::db::template::TableName;
@@ -400,6 +399,107 @@ impl ColumnRef {
     }
 }
 
+/// Rewrites column references qualified with a table to use an alias, as when a subquery reads
+/// the same table as its outer query under another name.
+pub(crate) struct Requalify<'a> {
+    pub(crate) table: &'a [String],
+    pub(crate) alias: &'a str,
+}
+
+impl Requalify<'_> {
+    pub(crate) fn select(&self, query: &mut Select) {
+        for selection in &mut query.columns {
+            self.expr(&mut selection.expr);
+        }
+        if let SourceKind::Subquery { query, .. } = &mut query.from.0 {
+            self.select(Arc::make_mut(query));
+        }
+        for join in &mut query.joins {
+            if let SourceKind::Subquery { query, .. } = &mut join.source.0 {
+                self.select(Arc::make_mut(query));
+            }
+            if let JoinKind::Inner(on) | JoinKind::Left(on) | JoinKind::Right(on) = &mut join.kind {
+                self.condition(on);
+            }
+        }
+        query.filter.iter_mut().for_each(|condition| self.condition(condition));
+        query.group_by.iter_mut().for_each(|expr| self.expr(expr));
+        query.having.iter_mut().for_each(|condition| self.condition(condition));
+        query.order_by.iter_mut().for_each(|order| self.expr(&mut order.expr));
+        for union in &mut query.unions {
+            self.select(Arc::make_mut(&mut union.query));
+        }
+    }
+
+    fn column(&self, column: &mut ColumnRef) {
+        if column.qualifiers == self.table {
+            column.qualifiers = vec![self.alias.to_owned()];
+        }
+    }
+
+    pub(crate) fn expr(&self, expr: &mut Expr) {
+        match &mut expr.0 {
+            ExprKind::Column(column) => self.column(column),
+            ExprKind::Json(path) => self.column(&mut path.column),
+            ExprKind::Binary(left, _, right) | ExprKind::CosineDistance(left, right) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            ExprKind::Function(_, expr) | ExprKind::Aggregate(_, expr) | ExprKind::JsonLength(expr) => self.expr(expr),
+            ExprKind::Subquery(query) => self.select(Arc::make_mut(query)),
+            ExprKind::Condition(condition) => self.condition(condition),
+            ExprKind::Relevance(search) => self.search(search),
+            ExprKind::RowNumber(partition, order) => {
+                partition.iter_mut().for_each(|expr| self.expr(expr));
+                order.iter_mut().for_each(|order| self.expr(&mut order.expr));
+            }
+            ExprKind::Value(_)
+            | ExprKind::Excluded(_)
+            | ExprKind::Null
+            | ExprKind::Vector(_)
+            | ExprKind::Random
+            | ExprKind::Raw(_) => {}
+        }
+    }
+
+    fn condition(&self, condition: &mut Condition) {
+        match &mut condition.0 {
+            ConditionKind::All(conditions) | ConditionKind::Any(conditions) => {
+                conditions.iter_mut().for_each(|condition| self.condition(condition));
+            }
+            ConditionKind::Not(condition) => self.condition(condition),
+            ConditionKind::Compare(left, _, right)
+            | ConditionKind::Distinct(left, right)
+            | ConditionKind::Like(left, right, _) => {
+                self.expr(left);
+                self.expr(right);
+            }
+            ConditionKind::In(expr, list) => {
+                self.expr(expr);
+                match list {
+                    List::Items(items) => items.iter_mut().for_each(|item| self.expr(item)),
+                    List::Subquery(query) => self.select(Arc::make_mut(query)),
+                }
+            }
+            ConditionKind::Null(expr)
+            | ConditionKind::JsonContains(expr, _)
+            | ConditionKind::JsonHasKey(expr)
+            | ConditionKind::Expr(expr) => self.expr(expr),
+            ConditionKind::Between(expr, low, high) => {
+                self.expr(expr);
+                self.expr(low);
+                self.expr(high);
+            }
+            ConditionKind::Exists(query) => self.select(Arc::make_mut(query)),
+            ConditionKind::Search(search) => self.search(search),
+        }
+    }
+
+    fn search(&self, search: &mut Search) {
+        search.columns.iter_mut().for_each(|column| self.expr(column));
+    }
+}
+
 /// Split `languages[0][1]` into a key and its array indexes. Anything else stays one key, which the
 /// compiler rejects unless it's a plain key.
 fn parse_json_segment(segment: &str) -> Vec<JsonKey> {
@@ -445,6 +545,8 @@ pub(crate) enum ExprKind {
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
+    /// `row_number() over (partition by .. order by ..)`.
+    RowNumber(Vec<Expr>, Vec<Order>),
     Raw(Raw),
 }
 
@@ -853,6 +955,16 @@ impl Condition {
     const fn always() -> Self {
         Self(ConditionKind::All(Vec::new()))
     }
+
+    /// A condition that no row meets.
+    pub(crate) const fn never() -> Self {
+        Self(ConditionKind::Any(Vec::new()))
+    }
+}
+
+/// `row_number() over (partition by .. order by ..)`, which numbers each partition's rows from 1.
+pub(crate) const fn row_number(partition: Vec<Expr>, order: Vec<Order>) -> Expr {
+    Expr(ExprKind::RowNumber(partition, order))
 }
 
 impl<T: Into<Self>> std::ops::BitAnd<T> for Condition {

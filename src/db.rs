@@ -46,12 +46,12 @@ use self::pools::{Lifecycle, Mode, Pools};
 use self::routing::RoutingState;
 
 pub use self::backend::Backend;
-pub(crate) use self::builder::On;
 pub use self::builder::{
     Builder, Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections,
     IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql, Values, Vector, all,
     any, col, excluded, exists, expr, random, search, sub, table, vector,
 };
+pub(crate) use self::builder::{On, Requalify, row_number};
 pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};

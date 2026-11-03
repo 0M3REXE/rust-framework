@@ -4,8 +4,9 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Field, Fields, Ident, ItemStruct, LitStr, Meta, Token};
+use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token, Type};
 
+use crate::relation::Relation;
 use crate::syntax;
 
 /// `#[model(table = "..", connection = "..", route_key = "..")]`.
@@ -48,8 +49,8 @@ impl Parse for Options {
     }
 }
 
-/// The methods `#[model]` adds to the struct. A column constant can't share their names.
-const GENERATED: [&str; 17] = [
+/// The methods `#[model]` adds to the struct. A field can't share their names.
+const GENERATED: [&str; 18] = [
     "query",
     "all",
     "find",
@@ -67,13 +68,16 @@ const GENERATED: [&str; 17] = [
     "delete",
     "fresh",
     "refresh",
+    "load",
 ];
 
 /// A field that's a column of the model's table.
-struct Column {
-    ident: Ident,
-    ty: TokenStream,
-    name: LitStr,
+pub(crate) struct Column {
+    pub(crate) ident: Ident,
+    pub(crate) ty: TokenStream,
+    pub(crate) name: LitStr,
+    /// Whether the field's type is an `Option`.
+    pub(crate) optional: bool,
     is_key: bool,
 }
 
@@ -90,11 +94,16 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             "`#[model]` requires a struct with named fields",
         ));
     };
-    let columns = fields
-        .named
-        .iter_mut()
-        .map(Column::of)
-        .collect::<syn::Result<Vec<_>>>()?;
+    let serde = derives_serde(&item.attrs)?;
+    let mut columns = Vec::new();
+    let mut relations = Vec::new();
+    for field in &mut fields.named {
+        check_name(field)?;
+        match Relation::of(field, serde)? {
+            Some(relation) => relations.push(relation),
+            None => columns.push(Column::of(field)?),
+        }
+    }
     let key = key(&columns, &item.ident)?;
 
     let name = &item.ident;
@@ -131,7 +140,27 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let updated_at = stamp(&columns, "updated_at");
     let decoded = columns
         .iter()
-        .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: row.try_get::<#ty>(#name)?));
+        .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: row.try_get::<#ty>(#name)?))
+        .chain(relations.iter().map(|relation| relation.unloaded(name)));
+    let mut definitions = Vec::new();
+    let mut methods = Vec::new();
+    let mut lookups = Vec::new();
+    for relation in &relations {
+        let (definition, method, lookup) = relation.expand(name, &columns, key)?;
+        definitions.push(definition);
+        methods.push(method);
+        lookups.push(lookup);
+    }
+    let lookup = (!relations.is_empty()).then(|| {
+        quote! {
+            fn __relation(
+                method: ::core::any::TypeId,
+            ) -> ::core::option::Option<&'static dyn ::core::any::Any> {
+                #(#lookups)*
+                ::core::option::Option::None
+            }
+        }
+    });
     let constants = columns.iter().map(|Column { ident, ty, name, .. }| {
         let lint = ident.unraw().to_string().chars().any(char::is_lowercase).then(
             || quote!(#[expect(non_upper_case_globals, reason = "a column's constant is named after its field")]),
@@ -152,6 +181,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     Ok(quote! {
         #item
 
+        #(#definitions)*
+
         impl ::laravel::model::Model for #name {
             type Key = #key_ty;
 
@@ -165,6 +196,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 created_at: #created_at,
                 updated_at: #updated_at,
             };
+
+            #lookup
         }
 
         impl ::laravel::db::FromRow for #name {
@@ -175,6 +208,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         impl #name {
             #(#constants)*
+
+            #(#methods)*
 
             /// Start a query on the model's table.
             #vis fn query() -> ::laravel::db::Builder<Self> {
@@ -308,6 +343,15 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             #vis fn refresh(&mut self) -> #future<Output = #result<()>> + #send + '_ {
                 ::laravel::model::__refresh(self)
             }
+
+            /// Load `relation` into this model.
+            #[track_caller]
+            #vis fn load<'a>(
+                &'a mut self,
+                relation: impl ::laravel::model::IntoEager<Self> + 'a,
+            ) -> #future<Output = #result<()>> + #send + 'a {
+                ::laravel::model::__load(::core::slice::from_mut(self), relation)
+            }
         }
 
         impl ::laravel::routing::RouteModel for #name {
@@ -359,23 +403,52 @@ impl Column {
         }
 
         let field_name = ident.unraw().to_string();
-        if GENERATED.contains(&field_name.as_str()) {
-            return Err(syn::Error::new_spanned(
-                &ident,
-                format!(
-                    "`{field_name}` is the name of a method that `#[model]` generates; rename the field and keep \
-                     its column with `#[column(\"{field_name}\")]`"
-                ),
-            ));
-        }
-
         Ok(Self {
             name: name.unwrap_or_else(|| LitStr::new(&field_name, ident.span())),
             ty: field.ty.to_token_stream(),
+            optional: is_option(&field.ty),
             ident,
             is_key,
         })
     }
+}
+
+/// Fail when a field has the name of a method that `#[model]` generates.
+fn check_name(field: &Field) -> syn::Result<()> {
+    let ident = field.ident.as_ref().expect("named fields have names");
+    let field_name = ident.unraw().to_string();
+    if GENERATED.contains(&field_name.as_str()) {
+        return Err(syn::Error::new_spanned(
+            ident,
+            format!(
+                "`{field_name}` is the name of a method that `#[model]` generates; rename the field and keep \
+                 its column with `#[column(\"{field_name}\")]`"
+            ),
+        ));
+    }
+
+    Ok(())
+}
+
+fn is_option(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Option"))
+}
+
+/// Whether the struct derives serde's `Serialize` or `Deserialize`.
+fn derives_serde(attrs: &[Attribute]) -> syn::Result<bool> {
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
+        let derives = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)?;
+        if derives.iter().any(|derive| {
+            derive
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "Serialize" || segment.ident == "Deserialize")
+        }) {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
 }
 
 /// The field marked `#[key]`, or the `id` field.
@@ -410,7 +483,7 @@ fn stamp(columns: &[Column], field: &str) -> TokenStream {
 }
 
 /// `BlogPost` as `blog_post`.
-fn snake_case(name: &str) -> String {
+pub(crate) fn snake_case(name: &str) -> String {
     let mut snake = String::with_capacity(name.len() + 4);
     for (index, character) in name.chars().enumerate() {
         if character.is_uppercase() && index > 0 {
@@ -486,6 +559,51 @@ mod tests {
                 "route_key = \"slug\"",
                 "struct User { id: i64 }",
                 "no field is named `slug`",
+            ),
+            (
+                "",
+                "struct Post { id: i64, #[belongs_to] user: BelongsTo<User> }",
+                "needs its foreign key field `user_id`",
+            ),
+            (
+                "",
+                "struct Post { id: i64, user_id: Option<i64>, #[belongs_to] user: BelongsTo<User> }",
+                "declare the field `BelongsTo<Option<User>>`",
+            ),
+            (
+                "",
+                "struct Post { id: i64, user_id: i64, #[belongs_to] user: BelongsTo<Option<User>> }",
+                "declare the field `BelongsTo<User>`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many] posts: Vec<Post> }",
+                "a `#[has_many]` field's type is `HasMany<Model>`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many] posts: HasMany<Option<Post>> }",
+                "a `#[has_many]` field's type is `HasMany<Model>`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many(owner_key = \"id\")] posts: HasMany<Post> }",
+                "`#[has_many]` takes `foreign_key`, `local_key`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_one] #[has_many] posts: HasMany<Post> }",
+                "takes one relation attribute",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many(local_key = \"uuid\")] posts: HasMany<Post> }",
+                "no field is named `uuid`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many] load: HasMany<Post> }",
+                "#[column(\"load\")]",
             ),
         ] {
             let error = syn::parse_str::<Options>(options)

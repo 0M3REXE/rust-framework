@@ -1,0 +1,391 @@
+use proc_macro2::TokenStream;
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::spanned::Spanned;
+use syn::{Field, GenericArgument, Ident, LitStr, Meta, PathArguments, Type, parse_quote};
+
+use crate::model::{Column, snake_case};
+
+/// What a relation attribute declares.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    BelongsTo,
+    HasOne,
+    HasMany,
+    BelongsToMany,
+}
+
+impl Kind {
+    fn of(field: &Field) -> Option<(Self, &syn::Attribute)> {
+        field.attrs.iter().find_map(|attr| {
+            let kind = if attr.path().is_ident("belongs_to") {
+                Self::BelongsTo
+            } else if attr.path().is_ident("has_one") {
+                Self::HasOne
+            } else if attr.path().is_ident("has_many") {
+                Self::HasMany
+            } else if attr.path().is_ident("belongs_to_many") {
+                Self::BelongsToMany
+            } else {
+                return None;
+            };
+            Some((kind, attr))
+        })
+    }
+
+    const fn attribute(self) -> &'static str {
+        match self {
+            Self::BelongsTo => "belongs_to",
+            Self::HasOne => "has_one",
+            Self::HasMany => "has_many",
+            Self::BelongsToMany => "belongs_to_many",
+        }
+    }
+
+    const fn field_type(self) -> &'static str {
+        match self {
+            Self::BelongsTo => "BelongsTo",
+            Self::HasOne => "HasOne",
+            Self::HasMany => "HasMany",
+            Self::BelongsToMany => "BelongsToMany",
+        }
+    }
+
+    const fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::BelongsTo => &["foreign_key", "owner_key"],
+            Self::HasOne | Self::HasMany => &["foreign_key", "local_key"],
+            Self::BelongsToMany => &["table", "foreign_pivot_key", "related_pivot_key"],
+        }
+    }
+}
+
+/// A relation field, such as `#[has_many] pub posts: HasMany<Post>`.
+pub(crate) struct Relation {
+    ident: Ident,
+    vis: TokenStream,
+    ty: TokenStream,
+    kind: Kind,
+    /// The related model, without the `Option` of a relation that can be empty.
+    related: TokenStream,
+    /// The related model's name, such as `BlogPost`.
+    related_name: String,
+    optional: bool,
+    options: Vec<(String, LitStr)>,
+}
+
+impl Relation {
+    /// The relation that `field` declares, if it has a relation attribute, which this removes. When
+    /// the model derives serde's traits, it marks the field to serialize only when loaded.
+    pub(crate) fn of(field: &mut Field, serde: bool) -> syn::Result<Option<Self>> {
+        let Some((kind, attr)) = Kind::of(field) else {
+            return Ok(None);
+        };
+        let options = options(kind, attr)?;
+        if field.attrs.iter().filter(|attr| Kind::of_attr(attr)).count() > 1 {
+            return Err(syn::Error::new_spanned(
+                &field.ty,
+                "a relation field takes one relation attribute",
+            ));
+        }
+        field.attrs.retain(|attr| !Kind::of_attr(attr));
+
+        let ident = field.ident.clone().expect("named fields have names");
+        let (related, related_name, optional) = related(&field.ty, kind)?;
+        if serde {
+            let skip = format!("::laravel::model::{}::__not_loaded", kind.field_type());
+            field
+                .attrs
+                .push(parse_quote!(#[serde(default, skip_serializing_if = #skip)]));
+        }
+
+        Ok(Some(Self {
+            ident,
+            vis: field.vis.to_token_stream(),
+            ty: field.ty.to_token_stream(),
+            kind,
+            related,
+            related_name,
+            optional,
+            options,
+        }))
+    }
+
+    /// The field's value in a model read from a row: not loaded.
+    pub(crate) fn unloaded(&self, model: &Ident) -> TokenStream {
+        let Self { ident, ty, .. } = self;
+        let name = self.name(model);
+        quote_spanned!(ty.span()=> #ident: <#ty>::__named(#name))
+    }
+
+    /// The static that holds the relation's definition, the relation method, and the arm of
+    /// `Model::__relation` that finds the definition by the method.
+    pub(crate) fn expand(
+        &self,
+        model: &Ident,
+        columns: &[Column],
+        key: &Column,
+    ) -> syn::Result<(TokenStream, TokenStream, TokenStream)> {
+        let Self {
+            ident,
+            vis,
+            ty,
+            related,
+            ..
+        } = self;
+        let definition = self.definition(model, columns, key)?;
+        let field = ident.unraw().to_string();
+        let static_name = format_ident!(
+            "__LARAVEL_{}_{}",
+            snake_case(&model.to_string()).to_uppercase(),
+            field.to_uppercase()
+        );
+        let relation = quote!(::laravel::model::AnyRelation<#model, #related>);
+
+        let definition = quote! {
+            #[doc(hidden)]
+            static #static_name: &'static dyn #relation = &#definition;
+        };
+        let method = if self.kind == Kind::BelongsToMany {
+            let doc =
+                format!("The `{field}` relation: a query of the related models, and the writes to its pivot table.");
+            quote! {
+                #[doc = #doc]
+                #vis fn #ident(&self) -> ::laravel::model::Pivot<Self, #related> {
+                    ::laravel::model::Pivot::__new(#static_name, self)
+                }
+            }
+        } else {
+            let doc = format!("The `{field}` relation: a query of this model's related rows.");
+            quote! {
+                #[doc = #doc]
+                #vis fn #ident(&self) -> ::laravel::db::Builder<#related> {
+                    <dyn #relation>::query(#static_name, self)
+                }
+            }
+        };
+        let lookup = quote_spanned! {ty.span()=>
+            if method == ::laravel::model::__method_id(&Self::#ident) {
+                return ::core::option::Option::Some(&#static_name);
+            }
+        };
+
+        Ok((definition, method, lookup))
+    }
+
+    /// The relation's name in messages, such as `User::posts`.
+    fn name(&self, model: &Ident) -> LitStr {
+        LitStr::new(&format!("{model}::{}", self.ident.unraw()), self.ident.span())
+    }
+
+    fn option(&self, name: &str) -> Option<&LitStr> {
+        self.options
+            .iter()
+            .find(|(option, _)| option == name)
+            .map(|(_, value)| value)
+    }
+
+    /// A `Definition` constructor call for this relation.
+    fn definition(&self, model: &Ident, columns: &[Column], key: &Column) -> syn::Result<TokenStream> {
+        let Self { ident, ty, related, .. } = self;
+        let name = self.name(model);
+        let parent = snake_case(&model.to_string());
+        let related_name = snake_case(&self.related_name);
+        let definition = quote!(::laravel::model::Definition::<#model, #related, _, #ty>);
+        let field = quote!(|model| &mut model.#ident);
+        let key_of = |column: &Column| {
+            let ident = &column.ident;
+            quote!(|model| ::laravel::model::ForeignKey::key(&model.#ident))
+        };
+
+        Ok(match self.kind {
+            Kind::BelongsTo => {
+                let foreign = self.foreign_key(columns)?;
+                let foreign_name = &foreign.name;
+                let parent_key = key_of(foreign);
+                let owner = match self.option("owner_key") {
+                    Some(owner) => {
+                        let owner = field_ident(owner)?;
+                        quote!(#related::#owner)
+                    }
+                    None => quote!(<#related as ::laravel::model::Model>::META.key),
+                };
+                quote!(#definition::belongs_to(#name, #foreign_name, #parent_key, #owner, #field))
+            }
+            Kind::HasOne | Kind::HasMany => {
+                let local = match self.option("local_key") {
+                    Some(local) => columns
+                        .iter()
+                        .find(|column| column.ident.unraw() == local.value())
+                        .ok_or_else(|| {
+                            syn::Error::new_spanned(local, format!("no field is named `{}`", local.value()))
+                        })?,
+                    None => key,
+                };
+                let foreign = match self.option("foreign_key") {
+                    Some(foreign) => field_ident(foreign)?,
+                    None => Ident::new(&format!("{parent}_id"), ident.span()),
+                };
+                let local_name = &local.name;
+                let local_ty = &local.ty;
+                let parent_key = key_of(local);
+                quote! {
+                    ::laravel::model::Definition::<#model, #related, #local_ty, #ty>::has(
+                        #name, #local_name, #parent_key, #related::#foreign, #field,
+                    )
+                }
+            }
+            Kind::BelongsToMany => {
+                let option = |name: &str, default: String| {
+                    let value = self.option(name).map_or(default, LitStr::value);
+                    LitStr::new(&value, ident.span())
+                };
+                let mut names = [parent.clone(), related_name.clone()];
+                names.sort();
+                let table = option("table", names.join("_"));
+                let foreign_pivot_key = option("foreign_pivot_key", format!("{parent}_id"));
+                let related_pivot_key = option("related_pivot_key", format!("{related_name}_id"));
+                let key_ident = &key.ident;
+                let model_trait = quote!(::laravel::model::Model);
+                quote! {
+                    ::laravel::model::Definition::<#model, #related, <#model as #model_trait>::Key, #ty>::belongs_to_many(
+                        #name,
+                        #table,
+                        #foreign_pivot_key,
+                        #related_pivot_key,
+                        <#model as #model_trait>::META.key.name(),
+                        |model| ::core::option::Option::Some(&model.#key_ident),
+                        <#related as #model_trait>::META.key.name(),
+                        #field,
+                    )
+                }
+            }
+        })
+    }
+
+    /// The column that a `#[belongs_to]` relation's foreign key is in, checked against whether
+    /// the relation can be empty.
+    fn foreign_key<'a>(&self, columns: &'a [Column]) -> syn::Result<&'a Column> {
+        let field = self.ident.unraw().to_string();
+        let (name, span) = match self.option("foreign_key") {
+            Some(foreign) => (foreign.value(), foreign.span()),
+            None => (format!("{field}_id"), self.ident.span()),
+        };
+        let foreign = columns
+            .iter()
+            .find(|column| column.ident.unraw() == name)
+            .ok_or_else(|| {
+                syn::Error::new(
+                    span,
+                    format!(
+                        "`#[belongs_to]` on `{field}` needs its foreign key field `{name}`; add the field, or name \
+                         another with `#[belongs_to(foreign_key = \"..\")]`"
+                    ),
+                )
+            })?;
+        let related = &self.related_name;
+        match (self.optional, foreign.optional) {
+            (false, true) => Err(syn::Error::new_spanned(
+                &self.ty,
+                format!(
+                    "`{name}` is an `Option`, so `{field}` can be empty; declare the field `BelongsTo<Option<{related}>>`"
+                ),
+            )),
+            (true, false) => Err(syn::Error::new_spanned(
+                &self.ty,
+                format!(
+                    "`{name}` isn't an `Option`, so `{field}` always has a row; declare the field `BelongsTo<{related}>`"
+                ),
+            )),
+            _ => Ok(foreign),
+        }
+    }
+}
+
+impl Kind {
+    fn of_attr(attr: &syn::Attribute) -> bool {
+        ["belongs_to", "has_one", "has_many", "belongs_to_many"]
+            .iter()
+            .any(|name| attr.path().is_ident(name))
+    }
+}
+
+/// The options of a relation attribute, such as `#[has_many(foreign_key = "author_id")]`.
+fn options(kind: Kind, attr: &syn::Attribute) -> syn::Result<Vec<(String, LitStr)>> {
+    let mut options: Vec<(String, LitStr)> = Vec::new();
+    if let Meta::Path(_) = attr.meta {
+        return Ok(options);
+    }
+    attr.parse_nested_meta(|meta| {
+        let option = meta.path.get_ident().map(ToString::to_string).unwrap_or_default();
+        if !kind.options().contains(&option.as_str()) {
+            let names: Vec<String> = kind.options().iter().map(|name| format!("`{name}`")).collect();
+            return Err(meta.error(format!("`#[{}]` takes {}", kind.attribute(), names.join(", "))));
+        }
+        if options.iter().any(|(existing, _)| *existing == option) {
+            return Err(meta.error(format!("`{option}` is given twice")));
+        }
+        options.push((option, meta.value()?.parse()?));
+        Ok(())
+    })?;
+
+    Ok(options)
+}
+
+/// The related model of a relation field's type, its name, and whether the relation can be empty.
+fn related(ty: &Type, kind: Kind) -> syn::Result<(TokenStream, String, bool)> {
+    let wrong = || {
+        let expected = match kind {
+            Kind::BelongsTo | Kind::HasOne => format!("`{0}<Model>` or `{0}<Option<Model>>`", kind.field_type()),
+            Kind::HasMany | Kind::BelongsToMany => format!("`{}<Model>`", kind.field_type()),
+        };
+        syn::Error::new_spanned(ty, format!("a `#[{}]` field's type is {expected}", kind.attribute()))
+    };
+    let inner = generic(ty, kind.field_type()).ok_or_else(wrong)?;
+    let (related, optional) = match generic(inner, "Option") {
+        Some(_) if matches!(kind, Kind::HasMany | Kind::BelongsToMany) => return Err(wrong()),
+        Some(related) => (related, true),
+        None => (inner, false),
+    };
+    let Type::Path(path) = related else { return Err(wrong()) };
+    let name = path
+        .path
+        .segments
+        .last()
+        .map(|segment| segment.ident.to_string())
+        .unwrap_or_default();
+
+    Ok((related.to_token_stream(), name, optional))
+}
+
+/// `T` in `Wrapper<T>`, when `ty` is `Wrapper<T>` by the last segment of its path.
+fn generic<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
+    let Type::Path(path) = ty else { return None };
+    let segment = path.path.segments.last()?;
+    if segment.ident != wrapper {
+        return None;
+    }
+    let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return None;
+    };
+    match arguments.args.iter().collect::<Vec<_>>()[..] {
+        [GenericArgument::Type(inner)] => Some(inner),
+        _ => None,
+    }
+}
+
+/// The field that an option such as `foreign_key = "author_id"` names.
+fn field_ident(name: &LitStr) -> syn::Result<Ident> {
+    let value = name.value();
+    if syn::parse_str::<Ident>(&value).is_ok() {
+        return Ok(Ident::new(&value, name.span()));
+    }
+    if syn::parse_str::<Ident>(&format!("r#{value}")).is_ok() {
+        return Ok(Ident::new_raw(&value, name.span()));
+    }
+
+    Err(syn::Error::new(
+        name.span(),
+        "name a field of the model, such as `\"author_id\"`",
+    ))
+}

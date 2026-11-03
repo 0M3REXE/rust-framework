@@ -40,6 +40,7 @@ mod policy;
 mod query;
 mod queue;
 mod queue_callback;
+mod relation;
 mod resource;
 mod schedule;
 mod section;

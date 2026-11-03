@@ -29,6 +29,8 @@ pub use crate::auth::Authorizable;
 pub use crate::container::Inject;
 pub use crate::foundation::Application;
 pub use crate::http::{IntoResponse, Json, Redirect, Request, Response, StatusCode};
+#[cfg(feature = "database")]
+pub use crate::model::{LoadRelations as _, Relation as _};
 pub use crate::routing::{Params, Router};
 pub use crate::session::Session;
 pub use crate::str::Str;

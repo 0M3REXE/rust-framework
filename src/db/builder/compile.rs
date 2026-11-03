@@ -625,6 +625,15 @@ impl Compiler<'_> {
                 Driver::Postgres | Driver::Sqlite => "random()",
                 Driver::MySql | Driver::MariaDb => "rand()",
             }),
+            ExprKind::RowNumber(partition, order) => {
+                self.sql.push_str("row_number() over (partition by ");
+                for (index, expr) in partition.iter().enumerate() {
+                    self.separator(index, ", ");
+                    self.expr(expr)?;
+                }
+                self.order_by(order)?;
+                self.sql.push(')');
+            }
             ExprKind::Raw(raw) => self.raw(raw)?,
         }
 

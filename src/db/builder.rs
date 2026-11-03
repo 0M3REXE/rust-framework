@@ -10,6 +10,7 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
+use crate::model::Loader;
 
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
@@ -19,7 +20,8 @@ pub use self::expr::{
     Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
-use self::expr::SourceKind;
+use self::expr::{ColumnName, ExprKind, SourceKind};
+pub(crate) use self::expr::{Requalify, row_number};
 
 /// Start a query on a table of the default connection. The connection is resolved when the query
 /// runs, so `db::using_connection` and open transactions apply.
@@ -89,12 +91,19 @@ pub struct Builder<M = ()> {
     use_write_connection: bool,
     /// The application call site that queries report, when it isn't where the query runs.
     called_at: Option<&'static Location<'static>>,
+    /// The relations that a model query loads into the models it returns.
+    pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
+    /// The columns that `create` through this query sets, such as a relation's foreign key.
+    pub(crate) creates: Values,
     model: PhantomData<fn() -> M>,
 }
 
 impl<M> Clone for Builder<M> {
     fn clone(&self) -> Self {
-        self.retyped()
+        Self {
+            eager: self.eager.clone(),
+            ..self.retyped()
+        }
     }
 }
 
@@ -200,6 +209,29 @@ impl Select {
     }
 }
 
+impl Select {
+    /// Add `column` unless the select list already returns it, by its name or its table's `*`. An
+    /// empty list selects `*`, which returns it.
+    pub(crate) fn select_missing(&mut self, column: Expr) {
+        let ExprKind::Column(wanted) = &column.0 else {
+            return self.columns.push(column.into());
+        };
+        let returned = self.columns.is_empty()
+            || self
+                .columns
+                .iter()
+                .any(|selection| match (&selection.alias, &selection.expr.0) {
+                    (None, ExprKind::Column(selected)) if matches!(selected.name, ColumnName::Star) => {
+                        selected.qualifiers.is_empty() || selected.qualifiers == wanted.qualifiers
+                    }
+                    _ => selection.output_name().is_some() && selection.output_name() == wanted.named(),
+                });
+        if !returned {
+            self.columns.push(column.into());
+        }
+    }
+}
+
 impl<M> Builder<M> {
     pub(crate) fn new(on: On, from: Source) -> Self {
         Self {
@@ -207,18 +239,39 @@ impl<M> Builder<M> {
             select: Select::new(from),
             use_write_connection: false,
             called_at: None,
+            eager: Vec::new(),
+            creates: Values::new(),
             model: PhantomData,
         }
     }
 
-    /// This query with another model type, such as `Builder<()>` to map a model's rows.
+    /// This query with another model type, such as `Builder<()>` to map a model's rows. It loads no
+    /// relations.
     pub(crate) fn retyped<N>(&self) -> Builder<N> {
         Builder {
             on: self.on.clone(),
             select: self.select.clone(),
             use_write_connection: self.use_write_connection,
             called_at: self.called_at,
+            eager: Vec::new(),
+            creates: self.creates.clone(),
             model: PhantomData,
+        }
+    }
+
+    /// A query of this query's rows, as a subquery under `alias`, on the same connection.
+    pub(crate) fn wrapped(&self, alias: &str) -> Self {
+        let mut outer = self.clone();
+        outer.select = Select::new(sub(self.clone(), alias));
+        outer
+    }
+
+    /// Where the queries this runs report that they were called.
+    #[track_caller]
+    pub(crate) fn call_site(&self) -> &'static Location<'static> {
+        match self.called_at {
+            Some(location) => location,
+            None => Location::caller(),
         }
     }
 

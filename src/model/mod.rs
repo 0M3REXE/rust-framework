@@ -28,18 +28,31 @@
 //! declaring, querying, and writing models.
 
 mod column;
+mod loaded;
+mod pivot;
 mod query;
+mod relation;
 mod route;
 mod write;
 
+use std::any::{Any, TypeId};
 use std::fmt;
+use std::hash::Hash;
 
-use crate::db::{FromRow, IntoExpr, Value};
+use crate::db::{Decode, FromRow, IntoExpr, Value};
 use crate::time::Timestamp;
 
 pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
+pub use self::loaded::Slot;
+pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne};
+pub use self::pivot::{Pivot, SyncChanges};
+#[doc(hidden)]
 pub use self::query::__query;
+pub(crate) use self::relation::Loader;
+#[doc(hidden)]
+pub use self::relation::{__load, __method_id, AnyRelation, Definition, PivotTable};
+pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, RelationQuery};
 #[doc(hidden)]
 pub use self::route::{__bind, __find_by_route_key};
 #[doc(hidden)]
@@ -116,13 +129,22 @@ pub use laravel_omega_macros::Fill;
 /// | `#[key]` | The key field, instead of `id` |
 /// | `#[column("..")]` | The field's column, instead of the field's name |
 /// | `#[default]` | The database supplies the column's value when an insert leaves it out |
+/// | `#[belongs_to]` | A [`BelongsTo`] field. Takes `foreign_key` and `owner_key` |
+/// | `#[has_one]`, `#[has_many]` | A [`HasOne`] or [`HasMany`] field. Takes `foreign_key` and `local_key` |
+/// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `foreign_pivot_key`, and `related_pivot_key` |
+///
+/// A relation field isn't a column. Rows read from the database leave it unloaded, and `update`
+/// doesn't write it. For each relation field, the macro adds a method of the same name that
+/// starts a query of the related rows, such as `user.posts()`, and that names the relation as
+/// a value, such as `User::posts` in `with`. When the struct derives `Serialize`, an unloaded
+/// relation is left out of the output.
 ///
 /// The macro implements [`Model`], [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
 /// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
 /// `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `increment`,
-/// `delete`, `fresh`, and `refresh`. A field can't take one of those names. Give it another name,
+/// `delete`, `fresh`, `refresh`, and `load`. A field can't take one of those names. Give it another name,
 /// and keep the column's name with `#[column("..")]`.
 ///
 /// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
@@ -130,12 +152,18 @@ pub use laravel_omega_macros::Fill;
 pub use laravel_omega_macros::model;
 
 /// A struct whose values are rows of a table. Implement it with [`#[model]`](model).
-pub trait Model: FromRow + Send + Sync + Sized + 'static {
+pub trait Model: FromRow + Clone + Send + Sync + Sized + 'static {
     /// The key's type.
     type Key: ModelKey;
 
     /// The table, key, and columns.
     const META: Meta<Self>;
+
+    /// The relation whose method has the type `method`, as a `&'static dyn AnyRelation<Self, N>`.
+    #[doc(hidden)]
+    fn __relation(_method: TypeId) -> Option<&'static dyn Any> {
+        None
+    }
 }
 
 /// What a query needs to know about a [`Model`].
@@ -221,7 +249,7 @@ pub fn __stamp<T: From<Timestamp>>(now: Timestamp) -> T {
     label = "expected an integer, `Uuid`, `Ulid`, or `String` key",
     note = "implement `laravel::model::ModelKey` for your own key type"
 )]
-pub trait ModelKey: Clone + fmt::Debug + fmt::Display + IntoExpr + Send + Sync + 'static {
+pub trait ModelKey: Clone + Eq + Hash + fmt::Debug + fmt::Display + Decode + IntoExpr + Send + Sync + 'static {
     /// Where `create` gets a new row's key, when the `Fill` value doesn't set it.
     fn source() -> KeySource<Self>;
 }

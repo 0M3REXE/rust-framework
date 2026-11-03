@@ -1,9 +1,11 @@
 //! Queries that return models: the terminal methods of `Builder<M>`.
 
 use std::panic::Location;
+use std::sync::Arc;
 
 use futures_util::stream::BoxStream;
 
+use super::relation::{Loader, load_all};
 use super::{Model, ModelNotFound};
 use crate::Result;
 use crate::db::{Builder, Condition, IntoExpr};
@@ -11,12 +13,25 @@ use crate::db::{On, Source};
 
 #[doc(hidden)]
 pub fn __query<M: Model>() -> Builder<M> {
-    let on = match M::META.connection {
+    Builder::new(on::<M>(), Source::from(M::META.table))
+}
+
+/// The connection that queries of `M` run on.
+pub(crate) fn on<M: Model>() -> On {
+    match M::META.connection {
         Some(name) => On::Named(name.to_owned()),
         None => On::Default,
-    };
+    }
+}
 
-    Builder::new(on, Source::from(M::META.table))
+/// `models` with the relations of `loaders` loaded.
+async fn loaded<M>(
+    loaders: Vec<Arc<dyn Loader<M>>>,
+    mut models: Vec<M>,
+    location: &'static Location<'static>,
+) -> Result<Vec<M>> {
+    load_all(&loaders, &mut models, location).await?;
+    Ok(models)
 }
 
 /// The condition that matches the row with `key`.
@@ -40,7 +55,10 @@ impl<M: Model> Builder<M> {
     /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
     pub fn get(&self) -> impl Future<Output = Result<Vec<M>>> + Send + use<M> {
-        self.retyped::<()>().get::<M>()
+        let location = self.call_site();
+        let loaders = self.eager.clone();
+        let rows = self.selecting_keys().get::<M>();
+        async move { loaded(loaders, rows.await?, location).await }
     }
 
     /// The first matching model, or `None` when no row matches.
@@ -49,7 +67,14 @@ impl<M: Model> Builder<M> {
     /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
     pub fn first(&self) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
-        self.retyped::<()>().first::<M>()
+        let location = self.call_site();
+        let loaders = self.eager.clone();
+        let row = self.selecting_keys().first::<M>();
+        async move {
+            let mut model = row.await?;
+            load_all(&loaders, model.as_mut_slice(), location).await?;
+            Ok(model)
+        }
     }
 
     /// The model whose key is `key`, or `None`.
@@ -103,7 +128,23 @@ impl<M: Model> Builder<M> {
     /// match. Also fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
     pub fn sole(&self) -> impl Future<Output = Result<M>> + Send + use<M> {
-        self.retyped::<()>().sole::<M>()
+        let location = self.call_site();
+        let loaders = self.eager.clone();
+        let row = self.selecting_keys().sole::<M>();
+        async move {
+            let mut model = row.await?;
+            load_all(&loaders, std::slice::from_mut(&mut model), location).await?;
+            Ok(model)
+        }
+    }
+
+    /// The query without its relations, selecting the columns their loaders match by.
+    fn selecting_keys(&self) -> Builder {
+        let mut query = self.retyped::<()>();
+        for loader in &self.eager {
+            query.select.select_missing(loader.parent_column());
+        }
+        query
     }
 
     /// Stream the matching models from one query, without loading them all.
