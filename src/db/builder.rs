@@ -10,7 +10,7 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
-use crate::model::Loader;
+use crate::model::{Draft, Loader};
 
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
@@ -94,14 +94,25 @@ pub struct Builder<M = ()> {
     /// The relations that a model query loads into the models it returns.
     pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
     /// The columns that `create` through this query sets, such as a relation's foreign key.
-    pub(crate) creates: Values,
+    pub(crate) creates: Draft<M>,
+    /// The clauses that the model's global scope added, which `without_global_scope` removes.
+    pub(crate) global_scope: Option<ScopeClauses>,
     model: PhantomData<fn() -> M>,
+}
+
+/// How many filters, joins, and orderings at the start of a model query's lists its global scope added.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScopeClauses {
+    pub(crate) filter: usize,
+    pub(crate) joins: usize,
+    pub(crate) order_by: usize,
 }
 
 impl<M> Clone for Builder<M> {
     fn clone(&self) -> Self {
         Self {
             eager: self.eager.clone(),
+            creates: self.creates.clone(),
             ..self.retyped()
         }
     }
@@ -240,13 +251,14 @@ impl<M> Builder<M> {
             use_write_connection: false,
             called_at: None,
             eager: Vec::new(),
-            creates: Values::new(),
+            creates: Draft::default(),
+            global_scope: None,
             model: PhantomData,
         }
     }
 
     /// This query with another model type, such as `Builder<()>` to map a model's rows. It loads no
-    /// relations.
+    /// relations and creates no rows.
     pub(crate) fn retyped<N>(&self) -> Builder<N> {
         Builder {
             on: self.on.clone(),
@@ -254,7 +266,8 @@ impl<M> Builder<M> {
             use_write_connection: self.use_write_connection,
             called_at: self.called_at,
             eager: Vec::new(),
-            creates: self.creates.clone(),
+            creates: Draft::default(),
+            global_scope: self.global_scope,
             model: PhantomData,
         }
     }
@@ -263,6 +276,7 @@ impl<M> Builder<M> {
     pub(crate) fn wrapped(&self, alias: &str) -> Self {
         let mut outer = self.clone();
         outer.select = Select::new(sub(self.clone(), alias));
+        outer.global_scope = None;
         outer
     }
 
@@ -392,6 +406,9 @@ impl<M> Builder<M> {
     /// ```
     pub fn unordered(mut self) -> Self {
         self.select.order_by.clear();
+        if let Some(scope) = &mut self.global_scope {
+            scope.order_by = 0;
+        }
         self
     }
 

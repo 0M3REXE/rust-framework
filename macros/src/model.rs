@@ -9,23 +9,35 @@ use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token
 use crate::relation::Relation;
 use crate::syntax;
 
-/// `#[model(table = "..", connection = "..", route_key = "..")]`.
+/// `#[model(table = "..", connection = "..", route_key = "..", hooks)]`.
 #[derive(Default)]
 pub(crate) struct Options {
     table: Option<LitStr>,
     connection: Option<LitStr>,
     route_key: Option<LitStr>,
+    /// The application implements `Hooks` for the model.
+    hooks: bool,
 }
 
 impl Parse for Options {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let mut options = Self::default();
         for option in Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
-            let Meta::NameValue(option) = option else {
-                return Err(syn::Error::new_spanned(
-                    option,
-                    "expected an option such as `table = \"people\"`: `table`, `connection` or `route_key`",
-                ));
+            let option = match option {
+                Meta::NameValue(option) => option,
+                Meta::Path(path) if path.is_ident("hooks") => {
+                    if options.hooks {
+                        return Err(syn::Error::new_spanned(path, "`hooks` is given twice"));
+                    }
+                    options.hooks = true;
+                    continue;
+                }
+                option => {
+                    return Err(syn::Error::new_spanned(
+                        option,
+                        "expected an option such as `table = \"people\"`: `table`, `connection`, `route_key` or `hooks`",
+                    ));
+                }
             };
             let key = option.path.get_ident().map(ToString::to_string).unwrap_or_default();
             let slot = match key.as_str() {
@@ -35,7 +47,7 @@ impl Parse for Options {
                 _ => {
                     return Err(syn::Error::new_spanned(
                         &option.path,
-                        "`#[model]` takes `table`, `connection` and `route_key`",
+                        "`#[model]` takes `table`, `connection`, `route_key` and `hooks`",
                     ));
                 }
             };
@@ -125,6 +137,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         None => key,
     };
     let parameter = LitStr::new(&snake, name.span());
+    let hooks = (!options.hooks).then(|| quote!(impl ::laravel::model::Hooks for #name {}));
 
     let key_ident = &key.ident;
     let key_ty = &key.ty;
@@ -199,6 +212,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             #lookup
         }
+
+        #hooks
 
         impl ::laravel::db::FromRow for #name {
             fn from_row(row: &::laravel::db::AnyRow) -> #result<Self> {
@@ -329,7 +344,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             /// Delete the model's row.
             #[track_caller]
             #vis fn delete(self) -> #future<Output = #result<()>> + #send {
-                ::laravel::model::__delete(&self)
+                ::laravel::model::__delete(self)
             }
 
             /// The model's row as the database has it now, or `None` when it's gone.
@@ -548,12 +563,18 @@ mod tests {
             (
                 "tables = \"users\"",
                 "struct User { id: i64 }",
-                "takes `table`, `connection` and `route_key`",
+                "takes `table`, `connection`, `route_key` and `hooks`",
             ),
             (
                 "table = \"a\", table = \"b\"",
                 "struct User { id: i64 }",
                 "`table` is given twice",
+            ),
+            ("hooks, hooks", "struct User { id: i64 }", "`hooks` is given twice"),
+            (
+                "hooks = true",
+                "struct User { id: i64 }",
+                "takes `table`, `connection`, `route_key` and `hooks`",
             ),
             (
                 "route_key = \"slug\"",

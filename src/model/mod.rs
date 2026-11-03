@@ -28,6 +28,7 @@
 //! declaring, querying, and writing models.
 
 mod column;
+mod lifecycle;
 mod loaded;
 mod pivot;
 mod query;
@@ -43,6 +44,7 @@ use crate::db::{Decode, FromRow, IntoExpr, Value};
 use crate::time::Timestamp;
 
 pub use self::column::{Column, ComparableTo};
+pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
 pub use self::loaded::Slot;
 pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne};
@@ -126,6 +128,7 @@ pub use laravel_omega_macros::Fill;
 /// | `table = ".."` | The table. By default, the plural of the struct's name in snake case, so `BlogPost` is `blog_posts` |
 /// | `connection = ".."` | The connection queries run on, instead of the default connection |
 /// | `route_key = ".."` | The field that route model binding finds the model by, instead of the key |
+/// | `hooks` | You implement [`Hooks`] for the model. Without it, the macro implements the defaults |
 /// | `#[key]` | The key field, instead of `id` |
 /// | `#[column("..")]` | The field's column, instead of the field's name |
 /// | `#[default]` | The database supplies the column's value when an insert leaves it out |
@@ -139,7 +142,7 @@ pub use laravel_omega_macros::Fill;
 /// a value, such as `User::posts` in `with`. When the struct derives `Serialize`, an unloaded
 /// relation is left out of the output.
 ///
-/// The macro implements [`Model`], [`FromRow`], and
+/// The macro implements [`Model`], [`Hooks`] unless the model has `hooks`, [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
 /// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
@@ -152,7 +155,7 @@ pub use laravel_omega_macros::Fill;
 pub use laravel_omega_macros::model;
 
 /// A struct whose values are rows of a table. Implement it with [`#[model]`](model).
-pub trait Model: FromRow + Clone + Send + Sync + Sized + 'static {
+pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
     /// The key's type.
     type Key: ModelKey;
 

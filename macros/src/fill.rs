@@ -22,14 +22,14 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         ));
     };
 
-    let mut values = Vec::new();
+    let mut draft = Vec::new();
     let mut changes = Vec::new();
     for field in &fields.named {
         let ident = field.ident.as_ref().expect("named fields have names");
         let column = column(field)?;
         let span = field.ty.span();
-        values.push(quote_spanned! {span=>
-            values = values.set(#model::#column.name(), #model::#column.__fill(self.#ident).await?);
+        draft.push(quote_spanned! {span=>
+            draft.set(#model::#column, #model::#column.__fill(self.#ident).await?);
         });
         changes.push(quote_spanned! {span=>
             let value = #model::#column.__fill(self.#ident).await?;
@@ -40,10 +40,10 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
 
     Ok(quote! {
         impl ::laravel::model::Fill<#model> for #name {
-            async fn values(self) -> ::laravel::Result<::laravel::db::Values> {
-                let mut values = ::laravel::db::Values::new();
-                #(#values)*
-                ::core::result::Result::Ok(values)
+            async fn draft(self) -> ::laravel::Result<::laravel::model::Draft<#model>> {
+                let mut draft = ::laravel::model::Draft::default();
+                #(#draft)*
+                ::core::result::Result::Ok(draft)
             }
         }
 

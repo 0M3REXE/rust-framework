@@ -13,11 +13,9 @@ use futures_util::future::BoxFuture;
 
 use super::loaded::Slot;
 use super::query::__query;
-use super::{Column, Model, Pivot};
+use super::{Column, Draft, Model, Pivot};
 use crate::Result;
-use crate::db::{
-    AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source, Values,
-};
+use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
 use crate::db::{col, exists, row_number};
 
 /// The most keys that one eager-loading query binds. Larger key lists run as several queries, so
@@ -429,14 +427,31 @@ pub trait AnyRelation<P, N>: Send + Sync + 'static {
 }
 
 /// How a relation's parent and related rows share a key.
-#[derive(Debug)]
-enum Kind {
-    /// The related table's column holds the parent's key.
-    Has,
+enum Kind<N, K> {
+    /// The related table's column holds the parent's key. The function puts the key into a draft
+    /// of a related row, as the column's type.
+    Has(fn(&mut Draft<N>, &'static str, K)),
     /// The parent's column holds the related row's key.
     BelongsTo,
     /// A pivot table's rows hold both keys.
     BelongsToMany(PivotTable),
+}
+
+impl<N, K> fmt::Debug for Kind<N, K> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Has(_) => formatter.write_str("Has"),
+            Self::BelongsTo => formatter.write_str("BelongsTo"),
+            Self::BelongsToMany(table) => formatter.debug_tuple("BelongsToMany").field(table).finish(),
+        }
+    }
+}
+
+fn fill_foreign_key<N, K, F>(draft: &mut Draft<N>, column: &'static str, key: K)
+where
+    F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
+{
+    draft.put(column, F::__from_key(key));
 }
 
 /// The table that links the rows of a `#[belongs_to_many]` relation.
@@ -455,7 +470,7 @@ pub struct PivotTable {
 #[doc(hidden)]
 pub struct Definition<P, N, K, S> {
     name: &'static str,
-    kind: Kind,
+    kind: Kind<N, K>,
     /// The column of the parent's table that holds the shared key.
     parent_column: &'static str,
     parent_key: fn(&P) -> Option<&K>,
@@ -490,16 +505,19 @@ impl<M, N> fmt::Debug for Eager<M, N> {
 impl<P, N, K, S> Definition<P, N, K, S> {
     /// `#[has_one]` and `#[has_many]`: `foreign`, a column of the related model, holds the key in
     /// the parent's `local` column.
-    pub const fn has<F: ForeignKey<K>>(
+    pub const fn has<F>(
         name: &'static str,
         local: &'static str,
         parent_key: fn(&P) -> Option<&K>,
         foreign: Column<N, F>,
         field: fn(&mut P) -> &mut S,
-    ) -> Self {
+    ) -> Self
+    where
+        F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
+    {
         Self {
             name,
-            kind: Kind::Has,
+            kind: Kind::Has(fill_foreign_key::<N, K, F>),
             parent_column: local,
             parent_key,
             related_column: foreign.name(),
@@ -570,7 +588,7 @@ where
     /// The related-side column that holds the parent's key.
     fn through(&self) -> Expr {
         match self.kind {
-            Kind::Has | Kind::BelongsTo => col(format!("{}.{}", N::META.table, self.related_column)),
+            Kind::Has(_) | Kind::BelongsTo => col(format!("{}.{}", N::META.table, self.related_column)),
             Kind::BelongsToMany(PivotTable {
                 table,
                 foreign_pivot_key,
@@ -666,8 +684,8 @@ where
             return query.filter(Condition::never());
         };
         let mut query = query.filter(self.through().eq(key.clone()));
-        if let Kind::Has = self.kind {
-            query.creates = Values::new().set(self.related_column, key.clone());
+        if let Kind::Has(fill) = self.kind {
+            fill(&mut query.creates, self.related_column, key.clone());
         }
 
         query
@@ -741,7 +759,7 @@ where
     fn pivot_table(&self) -> Option<&PivotTable> {
         match &self.kind {
             Kind::BelongsToMany(table) => Some(table),
-            Kind::Has | Kind::BelongsTo => None,
+            Kind::Has(_) | Kind::BelongsTo => None,
         }
     }
 }
@@ -837,16 +855,27 @@ impl<K: Decode> FromRow for Count<K> {
 pub trait ForeignKey<K> {
     /// The key, or `None` when the field holds none.
     fn key(&self) -> Option<&K>;
+
+    #[doc(hidden)]
+    fn __from_key(key: K) -> Self;
 }
 
 impl<K> ForeignKey<K> for K {
     fn key(&self) -> Option<&K> {
         Some(self)
     }
+
+    fn __from_key(key: K) -> Self {
+        key
+    }
 }
 
 impl<K> ForeignKey<K> for Option<K> {
     fn key(&self) -> Option<&K> {
         self.as_ref()
+    }
+
+    fn __from_key(key: K) -> Self {
+        Some(key)
     }
 }
