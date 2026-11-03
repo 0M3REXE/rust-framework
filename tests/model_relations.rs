@@ -2,7 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
-use laravel::model::{BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, model};
+use laravel::model::{
+    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, create, model,
+};
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -79,18 +81,6 @@ pub struct Category {
 #[fill(Post)]
 pub struct NewPost {
     pub title: String,
-}
-
-#[derive(Fill)]
-#[fill(Comment)]
-pub struct NewComment {
-    pub body: String,
-}
-
-#[derive(Fill)]
-#[fill(Tag)]
-pub struct NewTag {
-    pub name: String,
 }
 
 fn app() -> Application {
@@ -554,16 +544,13 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
         .scope(async || {
             seed().await?;
             let james = User::find_or_fail(3).await?;
-            let post = james.posts().create(NewPost { title: "Hello".into() }).await?;
+            let post = create!(james.posts() { ..NewPost { title: "Hello".into() } }).await?;
             assert_eq!(
                 (post.id, post.user_id, post.title.as_str(), post.votes),
                 (5, 3, "Hello", 0)
             );
 
-            let comments = post
-                .comments()
-                .create_many([NewComment { body: "x".into() }, NewComment { body: "y".into() }])
-                .await?;
+            let comments = create!([post.comments() { body: "x" }, post.comments() { body: "y" }]).await?;
             let created: Vec<(i64, &str)> = comments
                 .iter()
                 .map(|comment| (comment.post_id, comment.body.as_str()))
@@ -571,10 +558,10 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
             assert_eq!(created, [(5, "x"), (5, "y")]);
             assert_eq!(post.comments().count().await?, 2);
 
-            let tag = post.tags().create(NewTag { name: "new".into() }).await?;
+            let tag = create!(post.tags() { name: "new" }).await?;
             let tags = post
                 .tags()
-                .create_many([NewTag { name: "x".into() }, NewTag { name: "y".into() }])
+                .create_many([Tag::create().name("x"), Tag::create().name("y")])
                 .await?;
             let linked = post.tags().query().order_by(Tag::id).pluck(Tag::name).await?;
             assert_eq!((tag.id, tags.len()), (4, 2));
@@ -583,6 +570,174 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
                 ["new", "x", "y"],
                 "creating through a join table attaches the new rows"
             );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_nested_create_makes_parents_first_and_children_after() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let jess = create!(User {
+                name: "Jess",
+                profile: Profile { bio: "Hi" },
+                posts: [
+                    Post {
+                        title: "One",
+                        tags: [Tag { name: "rust" }]
+                    },
+                    Post { title: "Two" }
+                ],
+            })
+            .await?;
+            let mut posts = jess.posts().order_by(Post::id).get().await?;
+            posts.load(Post::tags).await?;
+            let titles: Vec<(&str, Vec<&str>)> = posts
+                .iter()
+                .map(|post| {
+                    (
+                        post.title.as_str(),
+                        post.tags.iter().map(|tag| tag.name.as_str()).collect(),
+                    )
+                })
+                .collect();
+            assert_eq!(titles, [("One", vec!["rust"]), ("Two", vec![])]);
+            assert_eq!(jess.profile().value(Profile::bio).await?.as_deref(), Some("Hi"));
+
+            let post = create!(Post {
+                title: "Hi",
+                user: User { name: "Dries" }
+            })
+            .await?;
+            let author = post.user().sole().await?;
+            assert_eq!((author.name.as_str(), post.user_id), ("Dries", author.id));
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_nested_create_rolls_back_every_row_when_a_child_fails() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let counts = async || {
+                Ok::<_, laravel::Error>((
+                    User::query().count().await?,
+                    Post::query().count().await?,
+                    Comment::query().count().await?,
+                ))
+            };
+            let before = counts().await?;
+
+            let error = create!(User {
+                name: "Jess",
+                posts: [
+                    Post {
+                        title: "One",
+                        comments: [Comment { body: "Kept?" }]
+                    },
+                    Post {
+                        title: "Two",
+                        comments: [Comment {}]
+                    },
+                ],
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.to_string(), "can't create a `Comment` without `body`");
+            assert_eq!(
+                counts().await?,
+                before,
+                "the user, both posts, and the first comment roll back"
+            );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_batch_creates_every_row_or_none() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let james = User::find_or_fail(3).await?;
+
+            let error = create!([james.posts() { title: "One" }, james.posts() {}])
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "can't create a `Post` without `title`");
+            assert_eq!(james.posts().count().await?, 0, "the first post rolls back");
+
+            let posts = create!([
+                Post {
+                    title: "One",
+                    user: &james
+                },
+                Post {
+                    title: "Two",
+                    user: &james
+                }
+            ])
+            .await?;
+            let titles: Vec<&str> = posts.iter().map(|post| post.title.as_str()).collect();
+            assert_eq!(titles, ["One", "Two"]);
+            assert_eq!(james.posts().count().await?, 2);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_nested_create_inside_a_transaction_uses_a_savepoint() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let users = User::query().count().await?;
+
+            db::transaction(async |_| {
+                create!(User {
+                    name: "Jess",
+                    posts: [Post { title: "Jess's post" }]
+                })
+                .await?;
+                let failed = create!(User {
+                    name: "Nuno",
+                    posts: [Post { title: "Nuno's post" }, Post {}]
+                })
+                .await;
+                assert!(failed.is_err());
+                Ok(())
+            })
+            .await?;
+            let names = User::query().order_by(User::id).pluck(User::name).await?;
+            assert_eq!(names.len(), users as usize + 1);
+            assert_eq!(
+                names.last().map(String::as_str),
+                Some("Jess"),
+                "only the failed create rolls back"
+            );
+            assert_eq!(Post::query().filter(Post::title.eq("Jess's post")).count().await?, 1);
+            assert_eq!(Post::query().filter(Post::title.eq("Nuno's post")).count().await?, 0);
+
+            let rolled_back = db::transaction(async |_| {
+                create!(User {
+                    name: "Dries",
+                    posts: [Post { title: "Dries's post" }]
+                })
+                .await?;
+                Err::<(), _>(laravel::abort_with(409, "Rolled back."))
+            })
+            .await;
+            assert!(rolled_back.is_err());
+            assert_eq!(User::query().filter(User::name.eq("Dries")).count().await?, 0);
+            assert_eq!(Post::query().filter(Post::title.eq("Dries's post")).count().await?, 0);
 
             Ok(())
         })

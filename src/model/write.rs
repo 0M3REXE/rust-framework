@@ -1,76 +1,246 @@
-//! Writing models: `Fill` values, `create`, `update`, and `delete`.
+//! Writing models: the values that creates and updates set, `delete`, and the functions that find
+//! or create a row.
 
-use std::ops::Add;
 use std::panic::Location;
 
-use super::lifecycle::{Changes, Created, Deleted, Draft, Entries, Updated, fire};
+use super::create::{CreateBuilder, IntoCreate, with_timestamps};
+use super::lifecycle::{Deleted, Draft, fire};
 use super::query::{__query, key_is, on};
+use super::update::UpdateBuilder;
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
-use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
+use crate::db::{IntoCondition, IntoExpr};
 use crate::hash::PasswordHash;
-use crate::time::Timestamp;
+use crate::numeric::Decimal;
+use crate::time::{Timestamp, Zoned};
 use futures_util::future::BoxFuture;
 
-/// Column values for a model `M`, which [`create`](super::model) inserts and `update_with` writes to an existing model.
-/// Derive it with [`#[derive(Fill)]`](macro@super::Fill). To change a model with a closure
-/// instead, use `update`.
+/// Column values for a model `M` from a struct's fields, which a create or an update's `fill` sets.
+/// Derive it with [`#[derive(Fill)]`](macro@super::Fill).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't fill a `{M}`",
     label = "expected a struct that derives `Fill`",
-    note = "derive `Fill` with `#[fill({M})]`, or pass a closure to `update` instead"
+    note = "derive `Fill` with `#[fill({M})]`"
 )]
 pub trait Fill<M: Model>: Send {
-    /// The values to insert.
-    ///
-    /// # Errors
-    /// Fails when a value can't be prepared, such as when a password can't be hashed.
-    fn draft(self) -> impl Future<Output = Result<Draft<M>>> + Send;
-
-    /// Set the values on `model`.
-    ///
-    /// # Errors
-    /// Fails when a value can't be prepared, such as when a password can't be hashed.
-    fn apply(self, model: &mut M) -> impl Future<Output = Result<()>> + Send;
+    /// Set each field's value on its column.
+    #[doc(hidden)]
+    fn __fill(self, values: &mut Assignments<M>);
 }
 
-/// A [`Fill`] field's value, as the value of a column of type `T`: a `T`, a `T` for an
-/// `Option<T>` column, or a `String` for a [`PasswordHash`] column, which stores its hash.
+/// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T`, a
+/// reference to one, a `T` for an `Option<T>` column, a `&str` for a `String` column, a `Zoned`,
+/// such as `laravel::now()`, for a `Timestamp` column, or a `String` or `&str` for a
+/// [`PasswordHash`] column, which stores its hash.
 #[diagnostic::on_unimplemented(
-    message = "a `{Self}` field can't fill a `{T}` column",
-    label = "expected a field of the column's type",
-    note = "a field fills a column of its own type, a column of `Option` of its type, or, as a `String`, a `PasswordHash` column"
+    message = "a `{Self}` can't fill a `{T}` column",
+    label = "expected a value of the column's type",
+    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
     ///
     /// # Errors
     /// Fails when the value can't be prepared, such as when a password can't be hashed.
-    fn fill(self) -> impl Future<Output = Result<T>> + Send;
+    fn fill(self) -> impl Future<Output = Result<T>> + Send + 'static;
 }
 
-impl<T: Send> FillValue<T> for T {
+impl<T: Send + 'static> FillValue<T> for T {
     async fn fill(self) -> Result<T> {
         Ok(self)
     }
 }
 
-impl<T: Send> FillValue<Option<T>> for T {
+impl<T: Clone + Send + Sync + 'static> FillValue<T> for &T {
+    fn fill(self) -> impl Future<Output = Result<T>> + Send + 'static {
+        FillValue::<T>::fill(self.clone())
+    }
+}
+
+impl<T: Send + 'static> FillValue<Option<T>> for T {
     async fn fill(self) -> Result<Option<T>> {
         Ok(Some(self))
     }
 }
 
-impl FillValue<PasswordHash> for String {
-    async fn fill(self) -> Result<PasswordHash> {
-        crate::hash::make(self).await
+impl FillValue<String> for &str {
+    fn fill(self) -> impl Future<Output = Result<String>> + Send + 'static {
+        FillValue::<String>::fill(self.to_owned())
     }
 }
 
-impl<M, T> Column<M, T> {
+impl FillValue<Option<String>> for &str {
+    fn fill(self) -> impl Future<Output = Result<Option<String>>> + Send + 'static {
+        FillValue::<Option<String>>::fill(self.to_owned())
+    }
+}
+
+impl FillValue<PasswordHash> for String {
+    fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
+        crate::hash::make(self)
+    }
+}
+
+impl FillValue<PasswordHash> for &str {
+    fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
+        crate::hash::make(self.to_owned())
+    }
+}
+
+impl FillValue<Timestamp> for Zoned {
+    fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
+        FillValue::<Timestamp>::fill(self.timestamp())
+    }
+}
+
+impl FillValue<Option<Timestamp>> for Zoned {
+    fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
+        FillValue::<Option<Timestamp>>::fill(self.timestamp())
+    }
+}
+
+/// A value for a column of type `T`, which an update's setters take: anything [`FillValue`] takes.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` can't update a `{T}` column",
+    label = "expected a value of the column's type",
+    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`"
+)]
+pub trait UpdateValue<T>: Send {
     #[doc(hidden)]
-    pub fn __fill<V: FillValue<T>>(self, value: V) -> impl Future<Output = Result<T>> + Send {
-        value.fill()
+    fn __update<M: Model>(self, column: Column<M, T>, update: UpdateBuilder<'_, M>) -> UpdateBuilder<'_, M>
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static;
+}
+
+impl<T, V: FillValue<T>> UpdateValue<T> for V {
+    fn __update<M: Model>(self, column: Column<M, T>, update: UpdateBuilder<'_, M>) -> UpdateBuilder<'_, M>
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+    {
+        update.set(column, self)
+    }
+}
+
+/// `+=` in `update!`: add the amount in the database.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Increment<T>(pub T);
+
+/// `-=` in `update!`: subtract the amount in the database.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Decrement<T>(pub T);
+
+macro_rules! arithmetic_values {
+    ($($column:ty),*) => { $(
+        impl UpdateValue<$column> for Increment<$column> {
+            fn __update<M: Model>(
+                self,
+                column: Column<M, $column>,
+                update: UpdateBuilder<'_, M>,
+            ) -> UpdateBuilder<'_, M> {
+                update.increment(column, self.0)
+            }
+        }
+
+        impl UpdateValue<$column> for Decrement<$column> {
+            fn __update<M: Model>(
+                self,
+                column: Column<M, $column>,
+                update: UpdateBuilder<'_, M>,
+            ) -> UpdateBuilder<'_, M> {
+                update.decrement(column, self.0)
+            }
+        }
+    )* };
+}
+
+arithmetic_values!(i16, i32, i64, u16, u32, u64, f32, f64, Decimal);
+
+/// The column values that a create or an update sets, in the order the code set them. A later
+/// value for a column replaces an earlier one.
+#[doc(hidden)]
+pub struct Assignments<M> {
+    pending: Vec<BoxFuture<'static, Result<Box<dyn Assign<M>>>>>,
+    /// Whether a value creates a row before it's known, such as a `#[belongs_to]` parent.
+    pub(super) creates_rows: bool,
+}
+
+/// A column's value, ready to insert into a draft or set on a model.
+pub(super) trait Assign<M>: Send {
+    fn column(&self) -> &'static str;
+
+    fn put(self: Box<Self>, draft: &mut Draft<M>);
+
+    fn apply(self: Box<Self>, model: &mut M);
+}
+
+struct Assigned<M, T> {
+    column: Column<M, T>,
+    value: T,
+}
+
+impl<M: 'static, T: IntoExpr + Clone + Send + Sync + 'static> Assign<M> for Assigned<M, T> {
+    fn column(&self) -> &'static str {
+        self.column.name()
+    }
+
+    fn put(self: Box<Self>, draft: &mut Draft<M>) {
+        draft.set(self.column, self.value);
+    }
+
+    fn apply(self: Box<Self>, model: &mut M) {
+        *self.column.__get_mut(model) = self.value;
+    }
+}
+
+impl<M: Model> Assignments<M> {
+    /// Set `column` to `value`.
+    pub fn __set<T, V>(&mut self, column: Column<M, T>, value: V)
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>,
+    {
+        self.push(column, value.fill());
+    }
+
+    /// Set `column` to the value that `value` resolves to.
+    pub(super) fn push<T>(&mut self, column: Column<M, T>, value: impl Future<Output = Result<T>> + Send + 'static)
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.pending.push(Box::pin(async move {
+            let value = value.await?;
+            Ok(Box::new(Assigned { column, value }) as Box<dyn Assign<M>>)
+        }));
+    }
+
+    /// Resolve each value, in order.
+    pub(super) async fn resolve(self) -> Result<Vec<Box<dyn Assign<M>>>> {
+        let mut resolved = Vec::with_capacity(self.pending.len());
+        for value in self.pending {
+            resolved.push(value.await?);
+        }
+
+        Ok(resolved)
+    }
+}
+
+impl<M> Default for Assignments<M> {
+    fn default() -> Self {
+        Self {
+            pending: Vec::new(),
+            creates_rows: false,
+        }
+    }
+}
+
+impl<M> std::fmt::Debug for Assignments<M> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Assignments")
+            .field("values", &self.pending.len())
+            .finish()
     }
 }
 
@@ -105,318 +275,6 @@ column_tuples!(
     (A 0, B 1, C 2, D 3, E 4),
     (A 0, B 1, C 2, D 3, E 4, F 5)
 );
-
-#[doc(hidden)]
-#[track_caller]
-pub fn __create<M: Model, F: Fill<M>>(input: F) -> PendingCreate<M, F> {
-    PendingCreate::new(Entries::default(), input, Location::caller())
-}
-
-/// A `create` to await, which [`set`](Self::set) can give values that the [`Fill`] input
-/// doesn't have, such as the signed-in user's key.
-///
-/// ```no_run
-/// # use laravel::model::{Fill, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
-/// # #[derive(Fill)] #[fill(Post)] pub struct NewPost { pub title: String }
-/// # async fn example(user: User, input: NewPost) -> laravel::Result<()> {
-/// let post = Post::create(input).set(Post::user_id, user.id).await?;
-/// # Ok(()) }
-/// ```
-#[must_use = "a create does nothing until it's awaited"]
-pub struct PendingCreate<M, F> {
-    creates: Entries<M>,
-    input: F,
-    quietly: bool,
-    location: &'static Location<'static>,
-}
-
-impl<M: Model, F: Fill<M>> PendingCreate<M, F> {
-    pub(crate) const fn new(creates: Entries<M>, input: F, location: &'static Location<'static>) -> Self {
-        Self {
-            creates,
-            input,
-            quietly: false,
-            location,
-        }
-    }
-
-    /// Insert `value` into `column`, replacing the value the input gives it. The `creating`
-    /// hook sees it.
-    pub fn set<T>(mut self, column: Column<M, T>, value: T) -> Self
-    where
-        T: IntoExpr + Clone + Send + Sync + 'static,
-    {
-        self.creates.put(column.name(), value);
-        self
-    }
-
-    /// Create without dispatching `Created`, as [`without_events`](super::without_events) does.
-    pub(crate) const fn quietly(mut self) -> Self {
-        self.quietly = true;
-        self
-    }
-}
-
-impl<M, F> std::fmt::Debug for PendingCreate<M, F> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("PendingCreate")
-            .field("sets", &self.creates)
-            .field("quietly", &self.quietly)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<M: Model, F: Fill<M> + 'static> IntoFuture for PendingCreate<M, F> {
-    type Output = Result<M>;
-    type IntoFuture = BoxFuture<'static, Result<M>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        let created = create(self.creates, self.input, self.location);
-        if self.quietly {
-            Box::pin(super::without_events(created))
-        } else {
-            Box::pin(created)
-        }
-    }
-}
-
-/// Methods that write through a model query, such as the query of a relation.
-impl<M: Model> Builder<M> {
-    /// Insert a row from `input`, and return it as the database stored it. Through a relation's
-    /// query, such as `post.comments()`, it also sets the foreign key. [`PendingCreate::set`]
-    /// sets columns that `input` doesn't have.
-    ///
-    /// ```no_run
-    /// # use laravel::model::{Fill, HasMany, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[has_many] pub comments: HasMany<Comment> }
-    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, pub user_id: i64, pub body: String }
-    /// # #[derive(Fill)] #[fill(Comment)] pub struct NewComment { pub body: String }
-    /// # async fn example(post: Post, user: User) -> laravel::Result<()> {
-    /// let comment = post
-    ///     .comments()
-    ///     .create(NewComment { body: "First".into() })
-    ///     .set(Comment::user_id, user.id)
-    ///     .await?;
-    /// assert_eq!(comment.post_id, post.id);
-    /// # Ok(()) }
-    /// ```
-    ///
-    /// # Errors
-    /// Fails when a value can't be prepared, when the `creating` hook or a `Created` listener
-    /// fails, on query errors, and when a `String` key isn't set.
-    #[track_caller]
-    pub fn create<F: Fill<M>>(&self, input: F) -> PendingCreate<M, F> {
-        PendingCreate::new(self.creates.clone(), input, Location::caller())
-    }
-
-    /// [`Self::create`] without dispatching `Created`.
-    ///
-    /// # Errors
-    /// Fails as [`Self::create`] does.
-    #[track_caller]
-    pub fn create_quietly<F: Fill<M>>(&self, input: F) -> PendingCreate<M, F> {
-        self.create(input).quietly()
-    }
-
-    /// Insert a row from each of `inputs`, one at a time, as [`Self::create`] does.
-    ///
-    /// # Errors
-    /// Fails as [`Self::create`] does. Rows inserted before the error stay.
-    #[track_caller]
-    pub fn create_many<F: Fill<M>, I: IntoIterator<Item = F>>(
-        &self,
-        inputs: I,
-    ) -> impl Future<Output = Result<Vec<M>>> + Send + use<M, F, I> {
-        let location = Location::caller();
-        let creates = self.creates.clone();
-        let inputs: Vec<F> = inputs.into_iter().collect();
-        async move {
-            let mut created = Vec::with_capacity(inputs.len());
-            for input in inputs {
-                created.push(create(creates.clone(), input, location).await?);
-            }
-            Ok(created)
-        }
-    }
-}
-
-/// Insert `input` and `creates` after the `creating` hook, with the timestamps and a key. Read the
-/// row back from the writer, so the model holds the database's defaults, and dispatch `Created`.
-async fn create<M: Model>(creates: Entries<M>, input: impl Fill<M>, location: &'static Location<'static>) -> Result<M> {
-    let mut draft = input.draft().await?;
-    draft.merge(creates);
-    M::creating(&mut draft).await?;
-
-    let mut values = with_timestamps::<M>(draft.values(), crate::now().timestamp());
-    let key = M::META.key.name();
-    let query = __query::<M>().called_at(location);
-    let inserted = match values.get(key).cloned() {
-        Some(inserted) => {
-            query.insert(values).await?;
-            inserted
-        }
-        None => match M::Key::source() {
-            KeySource::Database => query.insert_get_id(values, key).await?.into_expr(),
-            KeySource::Generated(generated) => {
-                values = values.set(key, generated.clone());
-                query.insert(values).await?;
-                generated.into_expr()
-            }
-            KeySource::Input => {
-                let message = format!("can't create a `{}` without its key `{key}`", M::META.name);
-                return Err(crate::abort_with(500, message).at(location));
-            }
-        },
-    };
-
-    let model = query
-        .use_write_connection()
-        .filter(key_is::<M>(inserted))
-        .first()
-        .await?
-        .ok_or_else(|| {
-            let message = format!("can't read the new `{}` back by its key", M::META.name);
-            crate::abort_with(500, message).at(location)
-        })?;
-    fire(Created { model: model.clone() }).await?;
-
-    Ok(model)
-}
-
-/// Set the model's timestamp columns to `now`, unless the values already set them.
-fn with_timestamps<M: Model>(mut values: Values, now: Timestamp) -> Values {
-    for stamp in [M::META.created_at, M::META.updated_at].iter().flatten() {
-        if values.get(stamp.name).is_none() {
-            values = values.set(stamp.name, now);
-        }
-    }
-
-    values
-}
-
-#[doc(hidden)]
-#[track_caller]
-pub fn __update_with<'a, M: Model>(
-    model: &'a mut M,
-    input: impl Fill<M> + 'a,
-) -> impl Future<Output = Result<()>> + Send + 'a {
-    update_with(model, input, Location::caller())
-}
-
-async fn update_with<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
-    let key = key_of(model);
-    let before = model.clone();
-    input.apply(model).await?;
-
-    save(model, key, before, None, location).await
-}
-
-#[doc(hidden)]
-#[track_caller]
-pub fn __update<'a, M: Model>(
-    model: &'a mut M,
-    change: impl FnOnce(&mut M) + Send + 'a,
-) -> impl Future<Output = Result<()>> + Send + 'a {
-    let location = Location::caller();
-    async move {
-        let key = key_of(model);
-        let before = model.clone();
-        change(model);
-
-        save(model, key, before, None, location).await
-    }
-}
-
-/// Write the columns whose values differ from `before`, after the `updating` hook, with
-/// `updated_at`, and dispatch `Updated`. `increment` writes its column as an expression instead,
-/// unless the hook changed the column's value.
-async fn save<M: Model>(
-    model: &mut M,
-    key: M::Key,
-    before: M,
-    increment: Option<Increment>,
-    location: &'static Location<'static>,
-) -> Result<()> {
-    let changes = Changes::between(before, model.clone());
-    if changes.is_empty() {
-        return Ok(());
-    }
-    model.updating(&changes).await?;
-    if changes.undone_by(model) {
-        return Ok(());
-    }
-
-    let now = crate::now().timestamp();
-    if let Some(stamp) = M::META.updated_at {
-        (stamp.set)(model, now);
-    }
-    let changes = changes.to(model.clone());
-    let mut values = changes.values();
-    if let Some(stamp) = M::META.updated_at {
-        values = values.set(stamp.name, now);
-    }
-    if let Some(increment) = increment
-        && changes
-            .iter()
-            .any(|change| change.column == increment.column && change.new == increment.value)
-    {
-        values = values.set(increment.column, increment.expr);
-    }
-    __query::<M>()
-        .called_at(location)
-        .filter(key_is::<M>(key))
-        .update(values)
-        .await?;
-
-    fire(Updated {
-        model: model.clone(),
-        changes,
-    })
-    .await
-}
-
-/// The column that `increment` adds to in the database, with the value it gave the model's field.
-struct Increment {
-    column: &'static str,
-    expr: Expr,
-    value: Value<'static>,
-}
-
-#[doc(hidden)]
-#[track_caller]
-pub fn __increment<'a, M: Model, T>(
-    model: &'a mut M,
-    column: Column<M, T>,
-    amount: T,
-) -> impl Future<Output = Result<()>> + Send + 'a
-where
-    T: Add<Output = T> + Clone + IntoExpr + Send + 'a,
-{
-    let location = Location::caller();
-    async move {
-        let key = key_of(model);
-        let before = model.clone();
-        let field = column.__get_mut(model);
-        *field = field.clone() + amount.clone();
-        let value = M::META
-            .columns
-            .iter()
-            .find(|field| field.name == column.name())
-            .map(|field| (field.value)(model).into_owned())
-            .expect("a model's column is in its `META`");
-        let increment = Increment {
-            column: column.name(),
-            expr: col(column.name()) + amount,
-            value,
-        };
-
-        save(model, key, before, Some(increment), location).await
-    }
-}
 
 #[doc(hidden)]
 #[track_caller]
@@ -477,14 +335,15 @@ pub fn __refresh<M: Model>(model: &mut M) -> impl Future<Output = Result<()>> + 
 #[track_caller]
 pub fn __first_or_create<M: Model>(
     condition: impl IntoCondition,
-    input: impl Fill<M>,
+    values: impl IntoCreate<M>,
 ) -> impl Future<Output = Result<M>> + Send {
     let location = Location::caller();
     let existing = __query::<M>().filter(condition).first();
+    let create = values.__into_create(location);
     async move {
         match existing.await? {
             Some(model) => Ok(model),
-            None => create(Entries::default(), input, location).await,
+            None => create.await,
         }
     }
 }
@@ -493,22 +352,21 @@ pub fn __first_or_create<M: Model>(
 #[track_caller]
 pub fn __create_or_first<M: Model>(
     condition: impl IntoCondition,
-    input: impl Fill<M>,
+    values: impl IntoCreate<M>,
 ) -> impl Future<Output = Result<M>> + Send {
     let location = Location::caller();
     let existing = __query::<M>()
         .called_at(location)
         .use_write_connection()
         .filter(condition);
+    let create = values.__into_create(location);
     async move {
         let connection = on::<M>().connection()?;
-        // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint.
+        // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
         let created = if connection.in_transaction() {
-            connection
-                .transaction(async move |_| create(Entries::default(), input, location).await)
-                .await
+            connection.transaction(async move |_| create.await).await
         } else {
-            create(Entries::default(), input, location).await
+            create.await
         };
         match created {
             Err(error) if crate::db::is_unique_violation(&error) => existing.first().await?.ok_or(error),
@@ -521,15 +379,16 @@ pub fn __create_or_first<M: Model>(
 #[track_caller]
 pub fn __update_or_create<M: Model>(
     condition: impl IntoCondition,
-    input: impl Fill<M>,
+    values: impl IntoCreate<M>,
 ) -> impl Future<Output = Result<M>> + Send {
     let location = Location::caller();
     let existing = __query::<M>().filter(condition).first();
+    let create = values.__into_create(location);
     async move {
         let Some(mut model) = existing.await? else {
-            return create(Entries::default(), input, location).await;
+            return create.await;
         };
-        update_with(&mut model, input, location).await?;
+        create.into_update(&mut model, "update_or_create")?.await?;
 
         Ok(model)
     }
@@ -537,13 +396,13 @@ pub fn __update_or_create<M: Model>(
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __upsert<M: Model, F: Fill<M>>(
-    rows: impl IntoIterator<Item = F>,
+pub fn __upsert<M: Model, V: IntoCreate<M>>(
+    rows: impl IntoIterator<Item = V>,
     unique_by: impl Columns<M>,
     updates: impl Columns<M>,
 ) -> impl Future<Output = Result<u64>> + Send {
     let location = Location::caller();
-    let rows: Vec<F> = rows.into_iter().collect();
+    let rows: Vec<CreateBuilder<M>> = rows.into_iter().map(|row| row.__into_create(location)).collect();
     let unique_by = unique_by.names();
     let mut updates = updates.names();
     if let Some(stamp) = M::META.updated_at
@@ -557,7 +416,7 @@ pub fn __upsert<M: Model, F: Fill<M>>(
         let key = M::META.key.name();
         let mut values = Vec::with_capacity(rows.len());
         for row in rows {
-            let mut row = with_timestamps::<M>(row.draft().await?.values(), now);
+            let mut row = with_timestamps::<M>(row.into_draft("upsert").await?.values(), now);
             if row.get(key).is_none()
                 && let KeySource::Generated(generated) = M::Key::source()
             {
@@ -573,6 +432,6 @@ pub fn __upsert<M: Model, F: Fill<M>>(
     }
 }
 
-fn key_of<M: Model>(model: &M) -> M::Key {
+pub(super) fn key_of<M: Model>(model: &M) -> M::Key {
     M::META.key.get(model).clone()
 }

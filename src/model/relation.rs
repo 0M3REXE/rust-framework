@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 
 use super::loaded::Slot;
 use super::query::__query;
-use super::{Column, Entries, ManyToMany, Model};
+use super::{Column, CreateBuilder, Entries, ManyToMany, Model};
 use crate::Result;
 use crate::db::template::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
@@ -164,14 +164,26 @@ impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> 
 pub trait RelationQuery {
     /// The model the query returns.
     type Related: Model;
+
+    /// `create` with what creating through the relation sets, such as its foreign key.
+    #[doc(hidden)]
+    fn __through(self, create: CreateBuilder<Self::Related>) -> CreateBuilder<Self::Related>;
 }
 
 impl<N: Model> RelationQuery for Builder<N> {
     type Related = N;
+
+    fn __through(self, create: CreateBuilder<N>) -> CreateBuilder<N> {
+        create.with_creates(self.creates)
+    }
 }
 
 impl<P: Model, N: Model> RelationQuery for ManyToMany<P, N> {
     type Related = N;
+
+    fn __through(self, create: CreateBuilder<N>) -> CreateBuilder<N> {
+        self.attaching(create)
+    }
 }
 
 /// A relation to load into the models of a query, with the clauses of its own query. Build one

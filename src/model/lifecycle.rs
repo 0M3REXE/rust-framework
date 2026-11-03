@@ -49,17 +49,16 @@ use crate::db::{Expr, IntoExpr, Value, Values};
 /// ```
 ///
 /// An `Err` from `creating`, `updating`, or `deleting` stops the write, and the caller gets the
-/// error. Hooks run for one model's writes: `create` and the functions built on it, `update_with`,
-/// `update`, `increment`, `delete`, and `destroy`. Query writes such as `User::query().filter(..).delete()`,
-/// `insert`, and `upsert` run no hooks.
+/// error. Hooks run for one model's writes: creates, updates, `delete`, and `destroy`. Query writes
+/// such as `User::query().filter(..).delete()`, `insert`, and `upsert` run no hooks.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is declared `#[model(hooks)]` but doesn't implement `Hooks`",
     label = "expected `impl Hooks for {Self}`",
     note = "implement `laravel::model::Hooks` for `{Self}`, or remove `hooks` from `#[model(..)]`"
 )]
 pub trait Hooks: Sized + Send + Sync + 'static {
-    /// Runs before `create`, and the functions built on it, insert a row, with the columns about
-    /// to be inserted. Change them with [`Draft::set`].
+    /// Runs before a create inserts a row, with the columns about to be inserted. Change them
+    /// with [`Draft::set`].
     ///
     /// The key, when the database or Rust generates it, and the timestamps aren't in the draft.
     ///
@@ -69,9 +68,9 @@ pub trait Hooks: Sized + Send + Sync + 'static {
         async { Ok(()) }
     }
 
-    /// Runs before `update`, `update_with`, or `increment` writes, with the model as changed and the columns that
-    /// changed. Changes the hook makes to `self` are written too. When the hook undoes every
-    /// change, nothing is written.
+    /// Runs before an update writes, with the model as changed and the columns that changed.
+    /// Changes the hook makes to `self` are written too. When the hook undoes every change,
+    /// nothing is written.
     ///
     /// # Errors
     /// An error stops the write, and the caller gets it. The model keeps its changes.
@@ -88,11 +87,11 @@ pub trait Hooks: Sized + Send + Sync + 'static {
     }
 }
 
-/// The columns that `create` is about to insert into a row of a model `M`, which
+/// The columns that a create is about to insert into a row of a model `M`, which
 /// [`Hooks::creating`] reads and changes.
 ///
-/// It holds the columns that the `Fill` value fills, the values that `set` gives, and the foreign
-/// key when the model is created through a relation, such as `user.posts().create(..)`.
+/// It holds the columns that the create's setters and `fill` set, and the foreign key when the
+/// model is created through a relation, such as `user.posts().create()`.
 pub struct Draft<M>(Entries<M>);
 
 /// Values for columns, by name, such as the foreign key that `create` through a relation sets.
@@ -128,9 +127,7 @@ impl<M> Draft<M> {
 
     /// Set each column of `entries`, replacing a column the draft already has.
     pub(crate) fn merge(&mut self, entries: Entries<M>) {
-        for entry in entries.0 {
-            self.0.insert(entry);
-        }
+        self.0.extend(entries);
     }
 }
 
@@ -142,6 +139,13 @@ impl<M> Entries<M> {
             encode: encode::<T>,
             model: PhantomData,
         });
+    }
+
+    /// Set each column of `entries`, replacing a column these entries already have.
+    pub(crate) fn extend(&mut self, entries: Self) {
+        for entry in entries.0 {
+            self.insert(entry);
+        }
     }
 
     fn find(&self, column: &str) -> Option<&Entry<M>> {
@@ -340,8 +344,7 @@ impl<M> fmt::Debug for Changes<M> {
     }
 }
 
-/// The event that `create`, and the functions that create through it, dispatch after inserting
-/// a model.
+/// The event that a create dispatches after inserting a model.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -361,8 +364,8 @@ pub struct Created<M> {
     pub model: M,
 }
 
-/// The event that `update`, `update_with`, and `increment` dispatch after writing changes. They dispatch none
-/// when nothing changed.
+/// The event that an update dispatches after writing changes. It dispatches none when nothing
+/// changed.
 #[derive(Clone, Debug)]
 pub struct Updated<M> {
     /// The model with its changes.
@@ -386,14 +389,14 @@ tokio::task_local! {
 /// Hooks still run.
 ///
 /// ```no_run
-/// # use laravel::model::{Fill, model};
+/// # use laravel::model::model;
 /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
-/// # #[derive(Fill)] #[fill(User)] pub struct NewUser { pub name: String }
 /// # async fn example() -> laravel::Result<()> {
-/// use laravel::model;
+/// use laravel::model::{self, create};
 ///
 /// model::without_events(async {
-///     User::create(NewUser { name: "Taylor".into() }).await?;
+///     create!(User { name: "Taylor" }).await?;
+///     create!(User { name: "Abigail" }).await?;
 ///     Ok::<_, laravel::Error>(())
 /// })
 /// .await?;

@@ -7,7 +7,7 @@ use std::panic::Location;
 
 use super::query::on;
 use super::relation::{AnyRelation, JoinTable};
-use super::{Fill, Model};
+use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model};
 use crate::Result;
 use crate::db::{Builder, Source, Values, col};
 
@@ -76,47 +76,45 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         self.query
     }
 
-    /// Insert a related row from `input`, as [`Builder::create`] does, and attach it.
+    /// Start a create of a related row, as [`Builder::create`] does, which attaches the row after
+    /// inserting it. The insert and the attach run in one transaction.
     ///
-    /// # Errors
-    /// Fails as [`Builder::create`] and [`Self::attach`] do. When attaching fails, the related row
-    /// stays.
+    /// ```no_run
+    /// # use laravel::model::{BelongsToMany, model};
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+    /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64, pub name: String }
+    /// # async fn example(post: Post) -> laravel::Result<()> {
+    /// let tag = post.tags().create().name("Rust").await?;
+    /// # Ok(()) }
+    /// ```
     #[track_caller]
-    pub fn create<F: Fill<N> + 'static>(&self, input: F) -> impl Future<Output = Result<N>> + Send + use<P, N, F> {
-        let location = Location::caller();
-        let created = self.query.create(input);
-        let relation = self.clone();
-        async move {
-            let model = created.await?;
-            relation
-                .table(location)
-                .insert(relation.rows([N::META.key.get(&model).clone()]))
-                .await?;
-            Ok(model)
-        }
+    pub fn create(&self) -> N::Create {
+        self.attaching(CreateBuilder::new()).into()
     }
 
-    /// Insert a related row from each of `inputs`, one at a time, and attach each, as
-    /// [`Self::create`] does.
+    /// Create a related row from each of `creates`, and attach each, as [`Self::create`] does, in
+    /// one transaction.
     ///
     /// # Errors
-    /// Fails as [`Self::create`] does. Rows inserted and attached before the error stay.
+    /// Fails as a create and [`Self::attach`] do. An error rolls back every row.
     #[track_caller]
-    pub fn create_many<F: Fill<N>, I: IntoIterator<Item = F>>(
-        &self,
-        inputs: I,
-    ) -> impl Future<Output = Result<Vec<N>>> + Send + use<P, N, F, I> {
-        let location = Location::caller();
-        let created = self.query.create_many(inputs);
+    pub fn create_many<V: IntoCreate<N>>(&self, creates: impl IntoIterator<Item = V>) -> CreateMany<N> {
+        __create_many(creates).through(|create| self.attaching(create))
+    }
+
+    /// `create` with a join row for the new model, after the insert.
+    pub(super) fn attaching(&self, create: CreateBuilder<N>) -> CreateBuilder<N> {
         let relation = self.clone();
-        async move {
-            let models = created.await?;
-            let rows = relation.rows(models.iter().map(|model| N::META.key.get(model).clone()));
-            if !rows.is_empty() {
-                relation.table(location).insert(rows).await?;
-            }
-            Ok(models)
-        }
+        let location = create.location();
+        create.after(move |model| {
+            let insert = relation
+                .table(location)
+                .insert(relation.rows([N::META.key.get(model).clone()]));
+            Box::pin(async move {
+                insert.await?;
+                Ok(())
+            })
+        })
     }
 
     /// Insert a join row for each of `related`, in one statement. It doesn't check for existing

@@ -22,35 +22,22 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         ));
     };
 
-    let mut draft = Vec::new();
-    let mut changes = Vec::new();
+    let mut sets = Vec::new();
     for field in &fields.named {
         let ident = field.ident.as_ref().expect("named fields have names");
         let Some(column) = column(field)? else {
             continue;
         };
-        let span = field.ty.span();
-        draft.push(quote_spanned! {span=>
-            draft.set(#model::#column, #model::#column.__fill(self.#ident).await?);
-        });
-        changes.push(quote_spanned! {span=>
-            let value = #model::#column.__fill(self.#ident).await?;
-            *#model::#column.__get_mut(model) = value;
+        sets.push(quote_spanned! {field.ty.span()=>
+            values.__set(#model::#column, self.#ident);
         });
     }
     let name = &input.ident;
 
     Ok(quote! {
         impl ::laravel::model::Fill<#model> for #name {
-            async fn draft(self) -> ::laravel::Result<::laravel::model::Draft<#model>> {
-                let mut draft = ::laravel::model::Draft::default();
-                #(#draft)*
-                ::core::result::Result::Ok(draft)
-            }
-
-            async fn apply(self, model: &mut #model) -> ::laravel::Result<()> {
-                #(#changes)*
-                ::core::result::Result::Ok(())
+            fn __fill(self, values: &mut ::laravel::model::Assignments<#model>) {
+                #(#sets)*
             }
         }
     })

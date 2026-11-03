@@ -4,7 +4,7 @@ use laravel::auth::{Access, Authenticatable, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Value};
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsTo, Fill, ModelNotFound, model};
+use laravel::model::{BelongsTo, Fill, ModelNotFound, create, model, update};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -54,13 +54,6 @@ pub struct Person {
     pub admin: bool,
 }
 
-#[derive(Fill)]
-#[fill(Person)]
-pub struct NewPerson {
-    pub slug: String,
-    pub admin: bool,
-}
-
 #[model]
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlogPost {
@@ -82,13 +75,6 @@ pub struct Retitle {
     pub title: String,
 }
 
-#[derive(Fill)]
-#[fill(BlogPost)]
-pub struct NewPost {
-    pub user_id: i64,
-    pub title: String,
-}
-
 #[model]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Badge {
@@ -97,13 +83,6 @@ pub struct Badge {
     pub name: String,
     #[belongs_to(foreign_key = "person_uuid")]
     pub person: BelongsTo<Person>,
-}
-
-#[derive(Fill)]
-#[fill(Badge)]
-pub struct NewBadge {
-    pub person_uuid: Uuid,
-    pub name: String,
 }
 
 fn register(name: &str, email: &str) -> Register {
@@ -161,7 +140,7 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
 }
 
 async fn retitle(mut post: BlogPost, Valid(input): Valid<Retitle>) -> laravel::Result<String> {
-    post.update_with(input).await?;
+    update!(post { ..input }).await?;
 
     Ok(post.title)
 }
@@ -251,8 +230,14 @@ async fn create_returns_the_stored_row_with_its_key_timestamps_and_defaults() ->
 
     app.scope(async || {
         create_tables().await?;
-        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
-        let abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+        let taylor = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let abigail = create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
 
         assert_eq!((taylor.id, abigail.id), (1, 2));
         assert_eq!(taylor.name, "Taylor");
@@ -277,8 +262,14 @@ async fn find_uses_the_key_and_find_or_fail_is_a_404() -> laravel::Result<()> {
 
     app.scope(async || {
         create_tables().await?;
-        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
-        let abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+        let taylor = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let abigail = create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
 
         assert_eq!(User::find(1).await?, Some(taylor.clone()));
         assert_eq!(User::find(3).await?, None);
@@ -343,8 +334,14 @@ async fn text_matches_treat_wildcards_in_the_text_literally() -> laravel::Result
 
     app.scope(async || {
         create_tables().await?;
-        User::create(register("50% off", "sale@laravel.com")).await?;
-        User::create(register("500 off", "bulk@laravel.com")).await?;
+        create!(User {
+            ..register("50% off", "sale@laravel.com")
+        })
+        .await?;
+        create!(User {
+            ..register("500 off", "bulk@laravel.com")
+        })
+        .await?;
 
         let names = User::query()
             .filter(User::name.contains("0%"))
@@ -371,14 +368,17 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
 
     app.scope(async || {
         create_tables().await?;
-        let mut user = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let mut user = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
         app.travel_to(at("2026-11-03T10:00:00Z"));
 
         let input = UpdateProfile {
             name: "Taylor Otwell".into(),
             handle: "taylor".into(),
         };
-        let ((), sql) = statements(async || user.update_with(input).await).await?;
+        let ((), sql) = statements(async || update!(user { ..input }).await).await?;
         assert_eq!(
             sql,
             ["update `users` set `name` = ?, `nickname` = ?, `updated_at` = ? where `users`.`id` = ?"]
@@ -393,18 +393,98 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
             name: "Taylor Otwell".into(),
             handle: "taylor".into(),
         };
-        let ((), sql) = statements(async || user.update_with(unchanged).await).await?;
+        let ((), sql) = statements(async || update!(user { ..unchanged }).await).await?;
         assert_eq!(sql, Vec::<String>::new(), "no query runs when nothing changed");
 
-        let ((), sql) = statements(async || user.update(|user| user.votes += 2).await).await?;
+        let ((), sql) = statements(async || user.update().votes(2).await).await?;
         assert_eq!(
             sql,
             ["update `users` set `votes` = ?, `updated_at` = ? where `users`.`id` = ?"]
         );
-        user.update(|user| user.nickname = None).await?;
+        update!(user { nickname: None }).await?;
         assert_eq!(User::find_or_fail(user.id).await?, user);
         assert_eq!(user.votes, 2);
         assert_eq!(user.nickname, None);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn listed_fields_replace_the_values_of_the_input() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut user = create!(User {
+            name: "Abigail",
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        assert_eq!(
+            (user.name.as_str(), user.email.as_str()),
+            ("Abigail", "taylor@laravel.com"),
+            "`name` replaces the input's name, and the input still fills `email`"
+        );
+
+        let input = UpdateProfile {
+            name: "Taylor Otwell".into(),
+            handle: "taylor".into(),
+        };
+        update!(user {
+            nickname: "otwell",
+            ..input
+        })
+        .await?;
+        assert_eq!(
+            (user.name.as_str(), user.nickname.as_deref()),
+            ("Taylor Otwell", Some("otwell"))
+        );
+        assert_eq!(User::find_or_fail(user.id).await?, user);
+
+        let renamed = User::create()
+            .name("Jess")
+            .fill(register("James", "james@laravel.com"))
+            .await?;
+        assert_eq!(
+            renamed.name, "James",
+            "with the builder, a later `fill` replaces an earlier setter"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_create_without_required_columns_names_them_all_and_runs_no_query() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let (error, sql) = statements(async || Ok(User::create().nickname("taylor").await.unwrap_err())).await?;
+        assert_eq!(
+            error.to_string(),
+            "can't create a `User` without `name`, `email`, and `password`"
+        );
+        assert_eq!(error.status(), 500);
+        assert_eq!(sql, Vec::<String>::new());
+
+        let error = create!(BlogPost {
+            ..Retitle { title: "Hello".into() }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "can't create a `BlogPost` without `user_id`");
+
+        let error = Person::create().admin(true).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "can't create a `Person` without `slug`",
+            "`create` generates a `Uuid` key"
+        );
+        assert_eq!(User::query().count().await? + BlogPost::query().count().await?, 0);
 
         Ok(())
     })
@@ -417,7 +497,10 @@ async fn increment_adds_in_the_database_and_on_the_model() -> laravel::Result<()
 
     app.scope(async || {
         create_tables().await?;
-        let mut user = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let mut user = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
         app.travel(laravel::time::ToSpan::minutes(5));
 
         let ((), sql) = statements(async || user.increment(User::votes, 5).await).await?;
@@ -426,9 +509,54 @@ async fn increment_adds_in_the_database_and_on_the_model() -> laravel::Result<()
             ["update `users` set `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?"]
         );
         assert_eq!(user.votes, 5);
-        user.increment(User::votes, -2).await?;
+        user.decrement(User::votes, 2).await?;
         assert_eq!(user.votes, 3);
         assert_eq!(User::find_or_fail(user.id).await?, user);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn update_arithmetic_writes_sql_arithmetic() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut user = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let mut stale = user.clone();
+        app.travel(laravel::time::ToSpan::minutes(5));
+
+        let ((), sql) = statements(async || update!(user { votes += 5, name: "Otwell" }).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `name` = ?, `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        assert_eq!(user.votes, 5);
+
+        let ((), sql) = statements(async || update!(stale { votes -= 2 }).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `votes` = `votes` - ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        assert_eq!(stale.votes, -2, "the stale copy subtracts from the value it read");
+        assert_eq!(
+            User::find_or_fail(user.id).await?.votes,
+            3,
+            "the database subtracts from the value it holds"
+        );
+
+        user.update().votes(10).increment(User::votes, 1).await?;
+        assert_eq!(user.votes, 11);
+        assert_eq!(
+            User::find_or_fail(user.id).await?.votes,
+            11,
+            "a column that the update also sets is written as the value"
+        );
 
         Ok(())
     })
@@ -441,10 +569,19 @@ async fn delete_destroy_and_refresh() -> laravel::Result<()> {
 
     app.scope(async || {
         create_tables().await?;
-        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
-        let mut abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
+        let taylor = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let mut abigail = create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
         for (name, email) in [("James", "james@laravel.com"), ("Jess", "jess@laravel.com")] {
-            User::create(register(name, email)).await?;
+            create!(User {
+                ..register(name, email)
+            })
+            .await?;
         }
 
         db::table("users")
@@ -475,9 +612,9 @@ async fn uuid_keys_custom_tables_columns_and_connections() -> laravel::Result<()
 
     app.scope(async || {
         create_tables().await?;
-        let ada = Person::create(NewPerson {
-            slug: "ada".into(),
-            admin: true,
+        let ada = create!(Person {
+            slug: "ada",
+            admin: true
         })
         .await?;
 
@@ -513,7 +650,11 @@ async fn first_or_create_update_or_create_create_or_first_and_upsert() -> larave
         .await?;
         let again = User::first_or_create(
             User::email.eq("taylor@laravel.com"),
-            register("Someone else", "taylor@laravel.com"),
+            create!(User {
+                name: "Someone else",
+                email: "taylor@laravel.com",
+                password: "secret"
+            }),
         )
         .await?;
         assert_eq!(again, taylor);
@@ -527,18 +668,30 @@ async fn first_or_create_update_or_create_create_or_first_and_upsert() -> larave
 
         let updated = User::update_or_create(
             User::email.eq("taylor@laravel.com"),
-            register("Taylor Otwell", "taylor@laravel.com"),
+            User::create().name("Taylor Otwell"),
         )
         .await?;
         assert_eq!((updated.id, updated.name.as_str()), (taylor.id, "Taylor Otwell"));
+        assert_eq!(
+            updated.password, taylor.password,
+            "an update sets only the builder's columns"
+        );
         let created =
             User::update_or_create(User::email.eq("jess@laravel.com"), register("Jess", "jess@laravel.com")).await?;
         assert_eq!(created.id, 2);
 
         let written = User::upsert(
             [
-                register("Jess Archer", "jess@laravel.com"),
-                register("James", "james@laravel.com"),
+                create!(User {
+                    name: "Jess Archer",
+                    email: "jess@laravel.com",
+                    password: "secret"
+                }),
+                create!(User {
+                    name: "James",
+                    email: "james@laravel.com",
+                    password: "secret"
+                }),
             ],
             [User::email],
             (User::name,),
@@ -566,11 +719,17 @@ async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> 
 
     app.scope(async || {
         create_tables().await?;
-        User::create(register("Taylor", "taylor@laravel.com")).await?;
-        let abigail = User::create(register("Abigail", "abigail@laravel.com")).await?;
-        let post = BlogPost::create(NewPost {
-            user_id: abigail.id,
-            title: "Hello".into(),
+        create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let abigail = create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
+        let post = create!(BlogPost {
+            user: &abigail,
+            title: "Hello"
         })
         .await?;
 
@@ -597,7 +756,10 @@ async fn create_or_first_finds_the_row_inside_a_postgres_transaction() -> larave
             db::default_connection()?.schema().drop_if_exists(table).await?;
         }
         create_tables().await?;
-        let taylor = User::create(register("Taylor", "taylor@laravel.com")).await?;
+        let taylor = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
 
         let (existing, jess) = db::transaction(async |_| {
             let existing = User::create_or_first(
@@ -605,7 +767,10 @@ async fn create_or_first_finds_the_row_inside_a_postgres_transaction() -> larave
                 register("Duplicate", "taylor@laravel.com"),
             )
             .await?;
-            let jess = User::create(register("Jess", "jess@laravel.com")).await?;
+            let jess = create!(User {
+                ..register("Jess", "jess@laravel.com")
+            })
+            .await?;
             Ok((existing, jess))
         })
         .await?;
@@ -676,10 +841,13 @@ async fn handlers_take_models_bound_by_their_route_key() -> laravel::Result<()> 
     let app = app();
     app.scope(async || {
         create_tables().await?;
-        User::create(register("Taylor", "taylor@laravel.com")).await?;
-        Person::create(NewPerson {
-            slug: "ada".into(),
-            admin: false,
+        create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        create!(Person {
+            slug: "ada",
+            admin: false
         })
         .await?;
 
@@ -701,15 +869,18 @@ async fn models_are_route_parameters_by_their_route_key() -> laravel::Result<()>
     let app = app();
     app.scope(async || {
         create_tables().await?;
-        User::create(register("Taylor", "taylor@laravel.com")).await?;
-        let post = BlogPost::create(NewPost {
-            user_id: 1,
-            title: "Hello".into(),
+        create!(User {
+            ..register("Taylor", "taylor@laravel.com")
         })
         .await?;
-        let ada = Person::create(NewPerson {
-            slug: "ada".into(),
-            admin: false,
+        let post = create!(BlogPost {
+            user_id: 1,
+            title: "Hello"
+        })
+        .await?;
+        let ada = create!(Person {
+            slug: "ada",
+            admin: false
         })
         .await?;
 
@@ -727,37 +898,43 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
     let selects = Arc::new(Mutex::new(Vec::new()));
     app.scope(async || {
         create_tables().await?;
-        User::create(register("Taylor", "taylor@laravel.com")).await?;
-        User::create(register("Abigail", "abigail@laravel.com")).await?;
-        BlogPost::create(NewPost {
-            user_id: 1,
-            title: "Taylor's post".into(),
+        create!(User {
+            ..register("Taylor", "taylor@laravel.com")
         })
         .await?;
-        BlogPost::create(NewPost {
+        create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
+        create!(BlogPost {
+            user_id: 1,
+            title: "Taylor's post"
+        })
+        .await?;
+        create!(BlogPost {
             user_id: 2,
-            title: "Abigail's post".into(),
+            title: "Abigail's post"
         })
         .await?;
         db::table("blog_posts").update(db::values! { editor_id: 2 }).await?;
-        let ada = Person::create(NewPerson {
-            slug: "ada".into(),
-            admin: false,
+        let ada = create!(Person {
+            slug: "ada",
+            admin: false
         })
         .await?;
-        let grace = Person::create(NewPerson {
-            slug: "grace".into(),
-            admin: false,
+        let grace = create!(Person {
+            slug: "grace",
+            admin: false
         })
         .await?;
-        Badge::create(NewBadge {
-            person_uuid: ada.uuid,
-            name: "Pioneer".into(),
+        create!(Badge {
+            person: &ada,
+            name: "Pioneer"
         })
         .await?;
-        Badge::create(NewBadge {
-            person_uuid: grace.uuid,
-            name: "Admiral".into(),
+        create!(Badge {
+            person: &grace,
+            name: "Admiral"
         })
         .await?;
         db::listen({
@@ -813,9 +990,9 @@ async fn a_policy_and_the_handler_share_one_lookup_of_the_bound_model() -> larav
     let selects = Arc::new(Mutex::new(Vec::new()));
     app.scope(async || {
         create_tables().await?;
-        BlogPost::create(NewPost {
+        create!(BlogPost {
             user_id: 1,
-            title: "Hello".into(),
+            title: "Hello"
         })
         .await?;
         db::listen({

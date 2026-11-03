@@ -9,7 +9,7 @@
 //! - `laravel::db::{query!, migrations!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `laravel::mail::Mailable`
-//! - `#[laravel::model::model]` and `laravel::model::Fill`
+//! - `#[laravel::model::model]`, `laravel::model::Fill`, and `laravel::model::{create!, update!}`
 //! - `#[laravel::notification]` and `#[laravel::notification::channel]`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
@@ -49,6 +49,7 @@ mod status;
 mod syntax;
 mod testing;
 mod validation;
+mod write;
 
 use proc_macro::TokenStream;
 use syn::parse::Parse;
@@ -101,6 +102,20 @@ pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Fill, attributes(fill))]
 pub fn fill(input: TokenStream) -> TokenStream {
     expand(input, fill::expand)
+}
+
+#[proc_macro]
+pub fn create(input: TokenStream) -> TokenStream {
+    write::expand_create(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+#[proc_macro]
+pub fn update(input: TokenStream) -> TokenStream {
+    write::expand_update(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 #[proc_macro_derive(Json)]

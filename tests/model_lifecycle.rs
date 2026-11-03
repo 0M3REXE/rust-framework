@@ -4,7 +4,9 @@ use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::db::{self, Condition, Value, col};
 use laravel::event::{Event, listener};
-use laravel::model::{self, BelongsTo, Changes, Created, Deleted, Draft, Fill, HasMany, Hooks, Updated, model};
+use laravel::model::{
+    self, BelongsTo, Changes, Created, Deleted, Draft, Fill, HasMany, Hooks, Updated, create, model, update,
+};
 use laravel::str::Str;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -132,12 +134,6 @@ pub struct Member {
     pub name: String,
 }
 
-#[derive(Fill)]
-#[fill(Member)]
-pub struct NewMember {
-    pub name: String,
-}
-
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -152,14 +148,6 @@ pub struct Task {
     pub title: String,
     pub priority: i64,
     pub due_at: Option<Timestamp>,
-    pub status: Status,
-}
-
-#[derive(Fill)]
-#[fill(Task)]
-pub struct NewTask {
-    pub title: String,
-    pub priority: i64,
     pub status: Status,
 }
 
@@ -326,11 +314,11 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
 
     app.scope(async || {
         create_tables().await?;
-        let mut taylor = User::create(new_user("Taylor")).await?;
+        let mut taylor = create!(User { ..new_user("Taylor") }).await?;
         assert_eq!(recorded.take(), ["created Taylor"]);
 
         app.travel_to(at("2026-11-03T10:00:00Z"));
-        taylor.update_with(Rename { name: "Otwell".into() }).await?;
+        update!(taylor { name: "Otwell" }).await?;
         assert_eq!(recorded.take(), [r#"updated Otwell ["name", "updated_at"]"#]);
         let update = recorded.updates.lock().unwrap().remove(0);
         assert!(update.changes.has(User::name));
@@ -344,8 +332,8 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert_eq!(update.model.name, "Otwell");
         assert_eq!(update.model.updated_at, at("2026-11-03T10:00:00Z"));
 
-        taylor.update_with(Rename { name: "Otwell".into() }).await?;
-        taylor.update(|user| user.votes += 0).await?;
+        update!(taylor { name: "Otwell" }).await?;
+        update!(taylor { votes: taylor.votes }).await?;
         assert_eq!(recorded.take(), Vec::<String>::new(), "nothing changed");
 
         taylor.increment(User::votes, 5).await?;
@@ -371,8 +359,8 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         taylor.delete().await?;
         assert_eq!(recorded.take(), ["deleted Otwell"]);
 
-        User::create(new_user("Abigail")).await?;
-        User::create(new_user("James")).await?;
+        create!(User { ..new_user("Abigail") }).await?;
+        create!(User { ..new_user("James") }).await?;
         recorded.take();
         assert_eq!(User::destroy([2, 3, 4]).await?, 2);
         assert_eq!(recorded.take(), ["deleted Abigail", "deleted James"]);
@@ -389,17 +377,17 @@ async fn changes_read_typed_values_from_before_and_after_the_update() -> laravel
 
     app.scope(async || {
         create_tables().await?;
-        let mut task = Task::create(NewTask {
-            title: "Write docs".into(),
+        let mut task = create!(Task {
+            title: "Write docs",
             priority: 1,
-            status: Status::Open,
+            status: Status::Open
         })
         .await?;
-        task.update(|task| {
-            task.title = "Ship docs".into();
-            task.priority = 3;
-            task.due_at = Some(at("2026-11-04T17:00:00Z"));
-            task.status = Status::Done;
+        update!(task {
+            title: "Ship docs",
+            priority: 3,
+            due_at: at("2026-11-04T17:00:00Z"),
+            status: Status::Done,
         })
         .await?;
 
@@ -431,7 +419,7 @@ async fn changes_read_typed_values_from_before_and_after_the_update() -> laravel
             ]
         );
 
-        task.update(|task| task.priority = 2).await?;
+        update!(task { priority: 2 }).await?;
         let update = recorded.tasks.lock().unwrap().remove(0);
         assert!(!update.changes.has(Task::title));
         assert_eq!(
@@ -468,7 +456,7 @@ async fn creating_functions_dispatch_created_only_when_they_insert() -> laravel:
         User::update_or_create(User::email.eq("james@laravel.com"), renamed).await?;
         assert_eq!(recorded.take(), ["created James", r#"updated James ["kind"]"#]);
 
-        let article = taylor.articles().create(new_article("Hello World")).await?;
+        let article = taylor.articles().create().fill(new_article("Hello World")).await?;
         taylor.articles().create_many([new_article("Second")]).await?;
         assert_eq!(recorded.take(), ["created 1-hello-world", "created 1-second"]);
         assert_eq!(article.user_id, taylor.id);
@@ -515,7 +503,7 @@ async fn after_commit_listeners_wait_for_the_transaction_and_skip_rollbacks() ->
     app.scope(async || {
         create_tables().await?;
         db::transaction(async |_| {
-            Member::create(NewMember { name: "Ada".into() }).await?;
+            create!(Member { name: "Ada" }).await?;
             assert_eq!(recorded.events(), ["created Ada"]);
             Ok(())
         })
@@ -523,7 +511,7 @@ async fn after_commit_listeners_wait_for_the_transaction_and_skip_rollbacks() ->
         assert_eq!(recorded.take(), ["created Ada", "welcome Ada"]);
 
         let rolled_back = db::transaction(async |_| {
-            Member::create(NewMember { name: "Grace".into() }).await?;
+            create!(Member { name: "Grace" }).await?;
             Err::<(), _>(laravel::abort_with(409, "Rolled back."))
         })
         .await;
@@ -544,20 +532,21 @@ async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::R
 
     app.scope(async || {
         create_tables().await?;
-        let taylor = User::create(new_user("Taylor")).await?;
-        let mut article = taylor.articles().create(new_article("Hello World")).await?;
+        let taylor = create!(User { ..new_user("Taylor") }).await?;
+        let mut article = taylor.articles().create().fill(new_article("Hello World")).await?;
         assert_eq!(article.slug, "1-hello-world");
         assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-hello-world");
         assert_eq!(hooks(), [r#"create ["title", "locked", "archived", "user_id"]"#]);
 
         recorded.take();
-        article.update(|article| article.archived = true).await?;
+        update!(article { archived: true }).await?;
         assert_eq!(article.slug, "1-hello-world");
         assert_eq!(hooks(), [r#"update ["archived"]"#]);
 
-        article
-            .update(|article| article.title = "  Second Draft ".into())
-            .await?;
+        update!(article {
+            title: "  Second Draft "
+        })
+        .await?;
         assert_eq!(article.title, "Second Draft", "`updating` changes what's written");
         assert_eq!(article.slug, "1-second-draft");
         let stored = Article::query().find_or_fail(article.id).await?;
@@ -568,8 +557,8 @@ async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::R
         assert_eq!(hooks(), [r#"update ["title"]"#]);
         assert_eq!(recorded.take(), ["updated 1-hello-world", "updated 1-second-draft"]);
 
-        article.update(|article| article.locked = true).await?;
-        article.update(|article| article.locked = false).await?;
+        update!(article { locked: true }).await?;
+        update!(article { locked: false }).await?;
         assert!(article.locked, "`updating` set the column back, so nothing changed");
         assert_eq!(hooks(), [r#"update ["locked"]"#, r#"update ["locked"]"#]);
         assert_eq!(
@@ -580,7 +569,7 @@ async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::R
         let stored = Article::query().find_or_fail(article.id).await?;
         assert!(stored.locked);
 
-        article.update(|article| article.archived = true).await?;
+        update!(article { archived: true }).await?;
         assert_eq!(
             hooks(),
             Vec::<String>::new(),
@@ -599,25 +588,27 @@ async fn a_hook_error_stops_the_write_and_reaches_the_caller() -> laravel::Resul
 
     app.scope(async || {
         create_tables().await?;
-        let taylor = User::create(new_user("Taylor")).await?;
+        let taylor = create!(User { ..new_user("Taylor") }).await?;
         recorded.take();
 
-        let error = taylor.articles().create(new_article("Forbidden")).await.unwrap_err();
+        let error = taylor
+            .articles()
+            .create()
+            .fill(new_article("Forbidden"))
+            .await
+            .unwrap_err();
         assert_eq!(error.status(), 422);
         assert_eq!(error.to_string(), "That title is forbidden.");
         assert_eq!(Article::query().count().await?, 0);
 
-        let mut article = taylor.articles().create(new_article("Hello")).await?;
-        let error = article
-            .update(|article| article.title = "Forbidden".into())
-            .await
-            .unwrap_err();
+        let mut article = taylor.articles().create().fill(new_article("Hello")).await?;
+        let error = update!(article { title: "Forbidden" }).await.unwrap_err();
         assert_eq!(error.status(), 422);
         assert_eq!(Article::find_or_fail(article.id).await?.title, "Hello");
 
         let mut locked = new_article("Locked");
         locked.locked = true;
-        let locked = taylor.articles().create(locked).await?;
+        let locked = create!(taylor.articles() { ..locked }).await?;
         let id = locked.id;
         assert_eq!(locked.delete().await.unwrap_err().status(), 409);
         assert_eq!(Article::destroy([id]).await.unwrap_err().status(), 409);
@@ -637,17 +628,17 @@ async fn without_events_mutes_events_but_runs_hooks() -> laravel::Result<()> {
     app.scope(async || {
         create_tables().await?;
         let article = model::without_events(async {
-            let mut taylor = User::create(new_user("Taylor")).await?;
-            taylor.update_with(Rename { name: "Otwell".into() }).await?;
-            let article = taylor.articles().create(new_article("Muted")).await?;
-            User::create(new_user("Abigail")).await?.delete().await?;
+            let mut taylor = create!(User { ..new_user("Taylor") }).await?;
+            update!(taylor { name: "Otwell" }).await?;
+            let article = taylor.articles().create().fill(new_article("Muted")).await?;
+            create!(User { ..new_user("Abigail") }).await?.delete().await?;
             Ok::<_, laravel::Error>(article)
         })
         .await?;
         assert_eq!(article.slug, "1-muted");
         assert_eq!(recorded.events(), Vec::<String>::new());
 
-        User::create(new_user("James")).await?;
+        create!(User { ..new_user("James") }).await?;
         assert_eq!(recorded.events(), ["created James"]);
 
         Ok(())
@@ -656,28 +647,50 @@ async fn without_events_mutes_events_but_runs_hooks() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn quiet_writes_skip_their_own_event_but_run_hooks() -> laravel::Result<()> {
+async fn quietly_mutes_events_but_runs_hooks() -> laravel::Result<()> {
     let app = app();
     let recorded = app.resolve::<Recorded>().await;
+    let hooks = || std::mem::take(&mut *recorded.hooks.lock().unwrap());
 
     app.scope(async || {
         create_tables().await?;
-        let mut taylor = User::create_quietly(new_user("Taylor")).await?;
-        taylor.update_with_quietly(Rename { name: "Otwell".into() }).await?;
-        taylor.update_quietly(|user| user.kind = "admin".into()).await?;
-        taylor.increment_quietly(User::votes, 3).await?;
-        let article = taylor.articles().create_quietly(new_article("Quiet")).await?;
+        let mut taylor = create!(User { ..new_user("Taylor") }).quietly().await?;
+        update!(taylor { name: "Otwell" }).quietly().await?;
+        taylor.update().kind("admin").quietly().await?;
+        taylor.increment(User::votes, 5000).quietly().await?;
+        assert_eq!(taylor.votes, 1000, "`updating` still runs");
+        let mut article = create!(taylor.articles() { ..new_article("Quiet") }).quietly().await?;
         assert_eq!(article.slug, "1-quiet", "`creating` still runs");
+        update!(article { title: " Still quiet " }).quietly().await?;
+        assert_eq!(article.slug, "1-still-quiet", "`updating` still runs");
+        assert_eq!(
+            hooks(),
+            [
+                r#"create ["title", "locked", "archived", "user_id"]"#,
+                r#"update ["title"]"#
+            ]
+        );
         article.delete_quietly().await?;
-        assert_eq!(recorded.take(), Vec::<String>::new());
+        let james = create!(User {
+            articles: [Article {
+                title: "One",
+                locked: false,
+                archived: false
+            }],
+            ..new_user("James")
+        })
+        .quietly()
+        .await?;
+        assert_eq!(james.articles().count().await?, 1);
+        assert_eq!(recorded.take(), Vec::<String>::new(), "no write dispatched an event");
 
         let taylor = User::find_or_fail(taylor.id).await?;
         assert_eq!(
             (taylor.name.as_str(), taylor.kind.as_str(), taylor.votes),
-            ("Otwell", "admin", 3)
+            ("Otwell", "admin", 1000)
         );
-        User::create(new_user("James")).await?;
-        assert_eq!(recorded.take(), ["created James"]);
+        create!(User { ..new_user("Abigail") }).await?;
+        assert_eq!(recorded.take(), ["created Abigail"]);
 
         Ok(())
     })
@@ -691,9 +704,10 @@ async fn create_sets_columns_the_input_lacks() -> laravel::Result<()> {
 
     app.scope(async || {
         create_tables().await?;
-        let user = User::create(Rename { name: "Taylor".into() })
-            .set(User::email, "taylor@laravel.com".to_owned())
-            .set(User::kind, "admin".to_owned())
+        let user = User::create()
+            .fill(Rename { name: "Taylor".into() })
+            .email("taylor@laravel.com")
+            .kind("admin")
             .await?;
         assert_eq!(
             (user.email.as_str(), user.kind.as_str()),
@@ -708,23 +722,14 @@ async fn create_sets_columns_the_input_lacks() -> laravel::Result<()> {
             newsletter: true,
         };
         assert!(sign_up.newsletter);
-        let james = User::create(sign_up).await?;
+        let james = create!(User { ..sign_up }).await?;
         assert_eq!(james.name, "James", "a skipped field fills no column");
 
-        let renamed = User::create(new_user("Abigail"))
-            .set(User::name, "Abby".to_owned())
-            .await?;
-        assert_eq!(renamed.name, "Abby", "`set` replaces the input's value");
-
-        let article = user
-            .articles()
-            .create(new_article("Draft"))
-            .set(Article::title, "Final".to_owned())
-            .await?;
+        let article = create!(user.articles() { title: "Final", ..new_article("Draft") }).await?;
         assert_eq!(
             (article.user_id, article.slug.as_str()),
             (user.id, "1-final"),
-            "`creating` sees it"
+            "`creating` sees the listed title"
         );
 
         Ok(())
@@ -745,12 +750,12 @@ async fn local_scopes_combine_in_filters_and_relation_filters() -> laravel::Resu
         ] {
             let mut input = new_user(name);
             input.kind = kind.into();
-            let user = User::create(input).await?;
+            let user = create!(User { ..input }).await?;
             User::query()
                 .filter(User::id.eq(user.id))
                 .update(db::values! { votes: votes })
                 .await?;
-            user.articles().create(new_article(name)).await?;
+            create!(user.articles() { ..new_article(name) }).await?;
         }
 
         let users = User::query()

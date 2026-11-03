@@ -28,12 +28,14 @@
 //! declaring, querying, and writing models.
 
 mod column;
+mod create;
 mod lifecycle;
 mod loaded;
 mod many_to_many;
 mod query;
 mod relation;
 mod route;
+mod update;
 mod write;
 
 use std::any::{Any, TypeId};
@@ -44,6 +46,9 @@ use crate::db::{Decode, FromRow, IntoExpr, Value};
 use crate::time::Timestamp;
 
 pub use self::column::{Column, ComparableTo};
+#[doc(hidden)]
+pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
+pub use self::create::{CreateMany, IntoCreate, IntoParent};
 pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
@@ -59,12 +64,15 @@ pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, 
 #[doc(hidden)]
 pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
 #[doc(hidden)]
+pub use self::update::UpdateBuilder;
+#[doc(hidden)]
 pub use self::write::{
-    __create, __create_or_first, __delete, __destroy, __first_or_create, __fresh, __increment, __refresh, __update,
-    __update_or_create, __update_with, __upsert,
+    __create_or_first, __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert,
+    Assignments, Decrement, Increment,
 };
-pub use self::write::{Columns, Fill, FillValue, PendingCreate};
-/// Fill a model's columns from a struct's fields of the same names, for `create` and `update_with`.
+pub use self::write::{Columns, Fill, FillValue, UpdateValue};
+/// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
+/// `fill`, and `..input` in [`create!`] and [`update!`].
 ///
 /// `#[fill(User)]` names the model. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
@@ -104,6 +112,53 @@ pub use self::write::{Columns, Fill, FillValue, PendingCreate};
 /// }
 /// ```
 pub use laravel_omega_macros::Fill;
+/// Create models with struct syntax. It returns the model's create builder, so `.quietly()`
+/// chains, and awaiting it inserts the row and returns the model.
+///
+/// ```no_run
+/// # use laravel::model::{BelongsTo, Fill, HasMany, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
+/// # #[derive(Fill)] #[fill(Post)] pub struct NewPost { pub title: String }
+/// # async fn example(user: User, input: NewPost, other: NewPost, body: String) -> laravel::Result<()> {
+/// use laravel::model::create;
+///
+/// let post = create!(Post { title: "Hello", body, user: &user }).await?;
+/// let post = create!(Post { user: &user, ..input }).await?;
+/// let post = create!(user.posts() { ..other }).quietly().await?;
+/// let posts = create!([user.posts() { title: "One" }, user.posts() { title: "Two" }]).await?;
+/// let user = create!(User { name: "Taylor", posts: [Post { title: "One" }] }).await?;
+/// let post = create!(Post { title: "Hi", user: User { name: "Abigail" } }).await?;
+/// # Ok(()) }
+/// ```
+///
+/// | Syntax | Builder call |
+/// | --- | --- |
+/// | `Post { .. }` | `Post::create()` |
+/// | `user.posts() { .. }` | `user.posts().create()`, which sets the foreign key, or attaches through a join table |
+/// | `title: "Hello"` | `.title("Hello")` |
+/// | `body` | `.body(body)` |
+/// | `user: &user` | `.user(&user)`, which sets `user_id` |
+/// | `..input` | `.fill(input)`, before the other fields, so they replace its values |
+/// | `posts: [Post { .. }, ..]` | `.posts([..])`, which creates the posts after the user |
+/// | `user: User { .. }` | `.user(..)`, which creates the user before the post |
+/// | `[Post { .. }, ..]` | [`CreateMany`], which returns a `Vec` |
+///
+/// A create with related models, and a list, run in one transaction, or in a savepoint inside one.
+/// To give a field the value of a struct literal, put it in parentheses.
+///
+/// When the model has no `hooks` and the syntax has no `..input`, leaving out a required column
+/// is a compile error, such as ``can't create a `Post` without `title` ``. Otherwise the create
+/// fails with that error when awaited, before it inserts the row.
+///
+/// ```compile_fail
+/// # use laravel::model::{create, model};
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, pub body: Option<String> }
+/// # async fn example() -> laravel::Result<()> {
+/// let post = create!(Post { body: "No title" }).await?;
+/// # Ok(()) }
+/// ```
+pub use laravel_omega_macros::create;
 /// Make a struct a model: a row of a table, with a typed column per field.
 ///
 /// ```no_run
@@ -149,15 +204,43 @@ pub use laravel_omega_macros::Fill;
 /// The macro implements [`Model`], [`Hooks`] unless the model has `hooks`, [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
-/// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `create_quietly`,
-/// `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`,
-/// `update_quietly`, `update_with`, `update_with_quietly`, `increment`, `increment_quietly`,
-/// `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field can't take one of those
-/// names. Give it another name, and keep the column's name with `#[column("..")]`.
+/// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
+/// `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `increment`,
+/// `decrement`, `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field can't take
+/// one of those names, or `fill` or `quietly`, which the builders below have. Give it another
+/// name, and keep the column's name with `#[column("..")]`.
+///
+/// `create` returns a create builder, such as `PersonCreate`, and `update` returns an update
+/// builder, such as `PersonUpdate`. Each has a setter per column, named after the field, and a
+/// setter per `#[belongs_to]` relation that takes the related model. A create builder also has a
+/// setter per `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` relation that takes create
+/// builders of the related model, which it creates after the row. [`create!`] and [`update!`]
+/// build them from struct syntax.
 ///
 /// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
-/// that `create` and `update` set.
+/// that creates and updates set.
 pub use laravel_omega_macros::model;
+/// Update a model with struct syntax. It returns the model's update builder, so `.quietly()`
+/// chains, and awaiting it writes the columns that changed.
+///
+/// ```no_run
+/// # use laravel::model::{Fill, model};
+/// # use laravel::time::Timestamp;
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, pub views: i64, pub published_at: Option<Timestamp> }
+/// # #[derive(Fill)] #[fill(Post)] pub struct EditPost { pub title: String }
+/// # async fn example(mut post: Post, input: EditPost) -> laravel::Result<()> {
+/// use laravel::model::update;
+///
+/// update!(post { title: "New title" }).await?;
+/// update!(post { published_at: laravel::now(), ..input }).await?;
+/// update!(post { views += 1 }).quietly().await?;
+/// # Ok(()) }
+/// ```
+///
+/// `title: "New title"` is `.title("New title")`, and `..input` is `.fill(input)`, before the
+/// other fields. `views += 1` and `views -= 1` add and subtract in the database, as
+/// `views = views + 1`, like `increment` and `decrement`.
+pub use laravel_omega_macros::update;
 #[doc(hidden)]
 pub use serde as __serde;
 
@@ -168,6 +251,9 @@ pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
 
     /// The table, key, and columns.
     const META: Meta<Self>;
+
+    /// The builder that `create` returns, with a setter per column, such as `PostCreate`.
+    type Create: From<CreateBuilder<Self>> + Into<CreateBuilder<Self>> + IntoFuture<Output = crate::Result<Self>> + Send;
 
     /// The relation whose method has the type `method`, as a `&'static dyn AnyRelation<Self, N>`.
     #[doc(hidden)]
@@ -202,6 +288,9 @@ pub struct Field<M> {
     pub name: &'static str,
     /// The model's value for the column.
     pub value: for<'a> fn(&'a M) -> Value<'a>,
+    /// Whether a create must give the column a value: it isn't an `Option`, a `#[default]` column,
+    /// the key, or a timestamp.
+    pub required: bool,
 }
 
 /// A timestamp column of a [`Meta`], with how to set it on a model.
@@ -260,7 +349,7 @@ pub fn __stamp<T: From<Timestamp>>(now: Timestamp) -> T {
     note = "implement `laravel::model::ModelKey` for your own key type"
 )]
 pub trait ModelKey: Clone + Eq + Hash + fmt::Debug + fmt::Display + Decode + IntoExpr + Send + Sync + 'static {
-    /// Where `create` gets a new row's key, when the `Fill` value doesn't set it.
+    /// Where `create` gets a new row's key, when the create doesn't set it.
     fn source() -> KeySource<Self>;
 }
 
@@ -271,7 +360,7 @@ pub enum KeySource<K> {
     Database,
     /// The application generated this key.
     Generated(K),
-    /// The `Fill` value must set it.
+    /// The create must set it.
     Input,
 }
 

@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote, quote_spanned};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
@@ -61,8 +61,9 @@ impl Parse for Options {
     }
 }
 
-/// The methods `#[model]` adds to the struct. A field can't share their names.
-const GENERATED: [&str; 24] = [
+/// The methods `#[model]` adds to the struct, and the methods of its builders besides the setters.
+/// A field can't share their names.
+const GENERATED: [&str; 22] = [
     "query",
     "all",
     "find",
@@ -75,18 +76,16 @@ const GENERATED: [&str; 24] = [
     "create_or_first",
     "update_or_create",
     "upsert",
-    "update_with",
     "update",
     "increment",
+    "decrement",
     "delete",
     "fresh",
     "refresh",
     "load",
-    "create_quietly",
-    "update_quietly",
-    "update_with_quietly",
-    "increment_quietly",
     "delete_quietly",
+    "fill",
+    "quietly",
 ];
 
 /// A field that's a column of the model's table.
@@ -97,6 +96,8 @@ pub(crate) struct Column {
     /// Whether the field's type is an `Option`.
     pub(crate) optional: bool,
     is_key: bool,
+    /// Whether the field is marked `#[default]`, so the database has a value for it.
+    default: bool,
 }
 
 pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<TokenStream> {
@@ -150,10 +151,13 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let route_key_ident = &route_key.ident;
     let route_key_name = &route_key.name;
     let route_key_ty = &route_key.ty;
-    let fields_meta = columns.iter().map(|Column { ident, ty, name, .. }| {
+    let fields_meta = columns.iter().map(|column| {
+        let Column { ident, ty, name, .. } = column;
+        let required = column.required(key);
         quote_spanned!(ty.span()=> ::laravel::model::Field::<Self> {
             name: #name,
             value: |model| ::laravel::model::__value::<#ty>(&model.#ident),
+            required: #required,
         })
     });
     let created_at = stamp(&columns, "created_at");
@@ -165,13 +169,43 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut definitions = Vec::new();
     let mut methods = Vec::new();
     let mut lookups = Vec::new();
+    let mut create_setters = Vec::new();
+    let mut update_setters = Vec::new();
     for relation in &relations {
         let (definition, method, lookup) = relation.expand(name, &columns, key)?;
         definitions.push(definition);
         methods.push(method);
         methods.push(relation.serde(name));
         lookups.push(lookup);
+        let (create, update) = relation.setters(name, &columns)?;
+        create_setters.push(create);
+        update_setters.extend(update);
     }
+    for Column {
+        ident,
+        ty,
+        name: column,
+        ..
+    } in &columns
+    {
+        let doc = format!("Set `{}`.", column.value());
+        create_setters.push(quote_spanned! {ty.span()=>
+            #[doc = #doc]
+            #vis fn #ident(self, value: impl ::laravel::model::FillValue<#ty>) -> Self {
+                Self(self.0.set(#name::#ident, value))
+            }
+        });
+        update_setters.push(quote_spanned! {ty.span()=>
+            #[doc = #doc]
+            #vis fn #ident(self, value: impl ::laravel::model::UpdateValue<#ty>) -> Self {
+                Self(::laravel::model::UpdateValue::__update(value, #name::#ident, self.0))
+            }
+        });
+    }
+    let required = required(&columns, &relations, key, options.hooks);
+    let builders = builders(name, vis, &create_setters, &update_setters);
+    let create_builder = format_ident!("{name}Create");
+    let update_builder = format_ident!("{name}Update");
     let lookup = (!relations.is_empty()).then(|| {
         quote! {
             fn __relation(
@@ -223,8 +257,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         #(#definitions)*
 
+        #builders
+
         impl ::laravel::model::Model for #name {
             type Key = #key_ty;
+            type Create = #create_builder;
 
             const META: ::laravel::model::Meta<Self> = ::laravel::model::Meta {
                 name: #name_text,
@@ -275,6 +312,9 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         impl #name {
             #(#constants)*
 
+            #[doc(hidden)]
+            #vis const __REQUIRED: ::core::option::Option<&'static [(&'static str, &'static [&'static str])]> = #required;
+
             #(#methods)*
 
             /// Start a query on the model's table.
@@ -316,16 +356,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 Self::query().filter(condition).first()
             }
 
-            /// Insert a row from `input`, and return it as the database stored it.
+            /// Start a create of a row. Set its columns, then await it to insert the row and
+            /// return the model as the database stored it.
             #[track_caller]
-            #vis fn create<F: ::laravel::model::Fill<Self>>(input: F) -> ::laravel::model::PendingCreate<Self, F> {
-                ::laravel::model::__create(input)
-            }
-
-            /// Insert a row from `input`, as `create` does, without dispatching `Created`.
-            #[track_caller]
-            #vis fn create_quietly<F: ::laravel::model::Fill<Self>>(input: F) -> ::laravel::model::PendingCreate<Self, F> {
-                Self::query().create_quietly(input)
+            #vis fn create() -> #create_builder {
+                #create_builder(::laravel::model::CreateBuilder::new())
             }
 
             /// Delete the rows whose keys are in `keys`, one model at a time, and return how many were deleted.
@@ -336,109 +371,75 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__destroy::<Self>(keys)
             }
 
-            /// The first row that meets `condition`, or a new row from `input` when none does.
+            /// The first row that meets `condition`, or a new row from `values` when none does.
             #[track_caller]
             #vis fn first_or_create(
                 condition: impl ::laravel::db::IntoCondition,
-                input: impl ::laravel::model::Fill<Self>,
+                values: impl ::laravel::model::IntoCreate<Self>,
             ) -> #future<Output = #result<Self>> + #send {
-                ::laravel::model::__first_or_create(condition, input)
+                ::laravel::model::__first_or_create(condition, values)
             }
 
-            /// A new row from `input`, or the first row that meets `condition` when the insert
+            /// A new row from `values`, or the first row that meets `condition` when the insert
             /// violates a unique index. Inside a transaction, the insert runs in a savepoint, so a
             /// unique violation doesn't end the transaction.
             #[track_caller]
             #vis fn create_or_first(
                 condition: impl ::laravel::db::IntoCondition,
-                input: impl ::laravel::model::Fill<Self>,
+                values: impl ::laravel::model::IntoCreate<Self>,
             ) -> #future<Output = #result<Self>> + #send {
-                ::laravel::model::__create_or_first(condition, input)
+                ::laravel::model::__create_or_first(condition, values)
             }
 
-            /// The first row that meets `condition`, updated with `input`, or a new row from
-            /// `input` when none does.
+            /// The first row that meets `condition`, updated with the columns of `values`, or a new
+            /// row from `values` when none does.
             #[track_caller]
             #vis fn update_or_create(
                 condition: impl ::laravel::db::IntoCondition,
-                input: impl ::laravel::model::Fill<Self>,
+                values: impl ::laravel::model::IntoCreate<Self>,
             ) -> #future<Output = #result<Self>> + #send {
-                ::laravel::model::__update_or_create(condition, input)
+                ::laravel::model::__update_or_create(condition, values)
             }
 
             /// Insert `rows`, and update the `updates` columns of rows that conflict on the
             /// `unique_by` columns instead.
             #[track_caller]
-            #vis fn upsert<F: ::laravel::model::Fill<Self>>(
-                rows: impl ::core::iter::IntoIterator<Item = F>,
+            #vis fn upsert<V: ::laravel::model::IntoCreate<Self>>(
+                rows: impl ::core::iter::IntoIterator<Item = V>,
                 unique_by: impl ::laravel::model::Columns<Self>,
                 updates: impl ::laravel::model::Columns<Self>,
             ) -> #future<Output = #result<u64>> + #send {
                 ::laravel::model::__upsert(rows, unique_by, updates)
             }
 
-            /// Set the values of `input`, then write the columns that changed.
-            /// When the write fails, the model keeps the change, and `refresh` reloads its row.
+            /// Start an update of the model. Set its columns, then await it to write the columns
+            /// that changed. When the write fails, the model keeps the changes, and `refresh`
+            /// reloads its row.
             #[track_caller]
-            #vis fn update_with<'a>(
-                &'a mut self,
-                input: impl ::laravel::model::Fill<Self> + 'a,
-            ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__update_with(self, input)
+            #vis fn update(&mut self) -> #update_builder<'_> {
+                #update_builder(::laravel::model::UpdateBuilder::new(self))
             }
 
-            /// Set the values of `input`, then write the columns that changed, without dispatching `Updated`.
+            /// Start an update that adds `amount` to `column`, as `column = column + amount` in the
+            /// database, and in this model.
             #[track_caller]
-            #vis fn update_with_quietly<'a>(
-                &'a mut self,
-                input: impl ::laravel::model::Fill<Self> + 'a,
-            ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::without_events(::laravel::model::__update_with(self, input))
-            }
-
-            /// Change the model with `change`, then write the columns that changed.
-            /// When the write fails, the model keeps the change, and `refresh` reloads its row.
-            #[track_caller]
-            #vis fn update<'a>(
-                &'a mut self,
-                change: impl ::core::ops::FnOnce(&mut Self) + #send + 'a,
-            ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__update(self, change)
-            }
-
-            /// Change the model with `change`, then write the columns that changed, without dispatching `Updated`.
-            #[track_caller]
-            #vis fn update_quietly<'a>(
-                &'a mut self,
-                change: impl ::core::ops::FnOnce(&mut Self) + #send + 'a,
-            ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::without_events(::laravel::model::__update(self, change))
-            }
-
-            /// Add `amount` to `column` in the database and in this model.
-            #[track_caller]
-            #vis fn increment<'a, T>(
-                &'a mut self,
-                column: ::laravel::model::Column<Self, T>,
-                amount: T,
-            ) -> #future<Output = #result<()>> + #send + 'a
+            #vis fn increment<T>(&mut self, column: ::laravel::model::Column<Self, T>, amount: T) -> #update_builder<'_>
             where
-                T: ::core::ops::Add<Output = T> + ::core::clone::Clone + ::laravel::db::IntoExpr + #send + 'a,
+                T: ::core::ops::Add<Output = T> + ::laravel::db::IntoExpr + ::core::clone::Clone + #send
+                    + ::core::marker::Sync + 'static,
             {
-                ::laravel::model::__increment(self, column, amount)
+                self.update().increment(column, amount)
             }
 
-            /// Add `amount` to `column` in the database and in this model, without dispatching `Updated`.
+            /// Start an update that subtracts `amount` from `column`, as `column = column - amount`
+            /// in the database, and in this model.
             #[track_caller]
-            #vis fn increment_quietly<'a, T>(
-                &'a mut self,
-                column: ::laravel::model::Column<Self, T>,
-                amount: T,
-            ) -> #future<Output = #result<()>> + #send + 'a
+            #vis fn decrement<T>(&mut self, column: ::laravel::model::Column<Self, T>, amount: T) -> #update_builder<'_>
             where
-                T: ::core::ops::Add<Output = T> + ::core::clone::Clone + ::laravel::db::IntoExpr + #send + 'a,
+                T: ::core::ops::Sub<Output = T> + ::laravel::db::IntoExpr + ::core::clone::Clone + #send
+                    + ::core::marker::Sync + 'static,
             {
-                ::laravel::model::without_events(::laravel::model::__increment(self, column, amount))
+                self.update().decrement(column, amount)
             }
 
             /// Delete the model's row.
@@ -510,6 +511,7 @@ impl Column {
     fn of(field: &mut Field) -> syn::Result<Self> {
         let ident = field.ident.clone().expect("named fields have names");
         let mut is_key = false;
+        let mut default = false;
         let mut name = None;
         let mut error = None;
         field.attrs.retain(|attr| {
@@ -518,7 +520,7 @@ impl Column {
             } else if attr.path().is_ident("column") {
                 attr.parse_args::<LitStr>().map(|column| name = Some(column))
             } else if attr.path().is_ident("default") {
-                attr.meta.require_path_only().map(drop)
+                attr.meta.require_path_only().map(|_| default = true)
             } else {
                 return true;
             };
@@ -538,7 +540,181 @@ impl Column {
             optional: syntax::option_inner(&field.ty).is_some(),
             ident,
             is_key,
+            default,
         })
+    }
+
+    /// Whether a create must give the column a value: it isn't an `Option`, a `#[default]`
+    /// column, the key, or a timestamp.
+    fn required(&self, key: &Self) -> bool {
+        !self.optional
+            && !self.default
+            && self.ident != key.ident
+            && self.ident != "created_at"
+            && self.ident != "updated_at"
+    }
+}
+
+/// For `create!`'s compile-time check, each required column with the fields that set it: its own,
+/// and a `#[belongs_to]` relation's. `None` for a model with `hooks`, whose `creating` hook can set
+/// columns, and the key unless it's a `String`, which the database or Rust doesn't generate.
+fn required(columns: &[Column], relations: &[Relation], key: &Column, hooks: bool) -> TokenStream {
+    if hooks {
+        return quote!(::core::option::Option::None);
+    }
+    let required = columns
+        .iter()
+        .filter(|column| column.required(key) || (column.ident == key.ident && column.ty.to_string() == "String"))
+        .map(|column| {
+            let field = column.ident.unraw().to_string();
+            let setters = relations
+                .iter()
+                .filter(|relation| {
+                    relation
+                        .sets_column(columns)
+                        .is_some_and(|set| set.ident == column.ident)
+                })
+                .map(|relation| relation.ident().unraw().to_string());
+            let name = &column.name;
+            quote!((#name, &[#field, #(#setters),*]))
+        });
+
+    quote!(::core::option::Option::Some(&[#(#required),*]))
+}
+
+/// The model's create and update builders, such as `PostCreate` and `PostUpdate`.
+fn builders(
+    name: &Ident,
+    vis: &syn::Visibility,
+    create_setters: &[TokenStream],
+    update_setters: &[TokenStream],
+) -> TokenStream {
+    let create = format_ident!("{name}Create");
+    let update = format_ident!("{name}Update");
+    let create_doc = format!(
+        "A create of a `{name}`, which `{name}::create()` and `create!` return, with a setter per column. Await it \
+         to insert the row and return the model."
+    );
+    let update_doc = format!(
+        "An update of a `{name}`, which `update` and `update!` return, with a setter per column. Await it to write \
+         the columns that changed."
+    );
+    let model = quote!(::laravel::model);
+    let result = quote!(::laravel::Result);
+
+    quote! {
+        #[doc = #create_doc]
+        #[must_use = "a create does nothing until it's awaited"]
+        #vis struct #create(#model::CreateBuilder<#name>);
+
+        impl #create {
+            #(#create_setters)*
+
+            /// Set the columns that `input` fills. A later setter replaces its values.
+            #vis fn fill(self, input: impl #model::Fill<#name>) -> Self {
+                Self(self.0.fill(input))
+            }
+
+            /// Create without dispatching model events. Hooks still run.
+            #vis fn quietly(self) -> Self {
+                Self(self.0.quietly())
+            }
+        }
+
+        impl ::core::convert::From<#model::CreateBuilder<#name>> for #create {
+            fn from(create: #model::CreateBuilder<#name>) -> Self {
+                Self(create)
+            }
+        }
+
+        impl ::core::convert::From<#create> for #model::CreateBuilder<#name> {
+            fn from(create: #create) -> Self {
+                create.0
+            }
+        }
+
+        impl ::core::future::IntoFuture for #create {
+            type Output = #result<#name>;
+            type IntoFuture = <#model::CreateBuilder<#name> as ::core::future::IntoFuture>::IntoFuture;
+
+            fn into_future(self) -> Self::IntoFuture {
+                ::core::future::IntoFuture::into_future(self.0)
+            }
+        }
+
+        impl ::core::fmt::Debug for #create {
+            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Debug::fmt(&self.0, formatter)
+            }
+        }
+
+        impl #model::IntoCreate<#name> for #create {
+            fn __into_create(
+                self,
+                _location: &'static ::core::panic::Location<'static>,
+            ) -> #model::CreateBuilder<#name> {
+                self.0
+            }
+        }
+
+        impl #model::IntoParent<#name> for #create {
+            fn __parent<K: ::core::clone::Clone>(self, _owner: #model::Column<#name, K>) -> #model::Parent<#name, K> {
+                #model::Parent::Create(self.0)
+            }
+        }
+
+        #[doc = #update_doc]
+        #[must_use = "an update does nothing until it's awaited"]
+        #vis struct #update<'a>(#model::UpdateBuilder<'a, #name>);
+
+        impl #update<'_> {
+            #(#update_setters)*
+
+            /// Set the columns that `input` fills. A later setter replaces its values.
+            #vis fn fill(self, input: impl #model::Fill<#name>) -> Self {
+                Self(self.0.fill(input))
+            }
+
+            /// Add `amount` to `column`, as `column = column + amount` in the database, and to the
+            /// model, after the other columns are set.
+            #vis fn increment<T>(self, column: #model::Column<#name, T>, amount: T) -> Self
+            where
+                T: ::core::ops::Add<Output = T> + ::laravel::db::IntoExpr + ::core::clone::Clone
+                    + ::core::marker::Send + ::core::marker::Sync + 'static,
+            {
+                Self(self.0.increment(column, amount))
+            }
+
+            /// Subtract `amount` from `column`, as `column = column - amount` in the database, and
+            /// from the model, after the other columns are set.
+            #vis fn decrement<T>(self, column: #model::Column<#name, T>, amount: T) -> Self
+            where
+                T: ::core::ops::Sub<Output = T> + ::laravel::db::IntoExpr + ::core::clone::Clone
+                    + ::core::marker::Send + ::core::marker::Sync + 'static,
+            {
+                Self(self.0.decrement(column, amount))
+            }
+
+            /// Update without dispatching `Updated`. The `updating` hook still runs.
+            #vis fn quietly(self) -> Self {
+                Self(self.0.quietly())
+            }
+        }
+
+        impl<'a> ::core::future::IntoFuture for #update<'a> {
+            type Output = #result<()>;
+            type IntoFuture = <#model::UpdateBuilder<'a, #name> as ::core::future::IntoFuture>::IntoFuture;
+
+            fn into_future(self) -> Self::IntoFuture {
+                ::core::future::IntoFuture::into_future(self.0)
+            }
+        }
+
+        impl ::core::fmt::Debug for #update<'_> {
+            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Debug::fmt(&self.0, formatter)
+            }
+        }
     }
 }
 

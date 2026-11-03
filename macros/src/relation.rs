@@ -227,6 +227,73 @@ impl Relation {
         Ok((definition, method, lookup))
     }
 
+    /// The relation's setters on the model's create builder and, for a `#[belongs_to]` relation,
+    /// its update builder. A `#[belongs_to]` setter takes the related model. The others take creates
+    /// of related models, which the create makes after the row.
+    pub(crate) fn setters(&self, model: &Ident, columns: &[Column]) -> syn::Result<(TokenStream, Option<TokenStream>)> {
+        let Self {
+            ident, vis, related, ..
+        } = self;
+        let field = ident.unraw().to_string();
+        let create = quote!(<#related as ::laravel::model::Model>::Create);
+        Ok(match self.kind {
+            Kind::BelongsTo => {
+                let foreign = &self.foreign_key(columns)?.ident;
+                let owner = self.owner()?;
+                let doc = format!(
+                    "Set `{}` to the key of the `{field}` model, or of the one that a create of it makes first.",
+                    foreign.unraw()
+                );
+                let setter = quote! {
+                    #[doc = #doc]
+                    #vis fn #ident(self, #ident: impl ::laravel::model::IntoParent<#related>) -> Self {
+                        Self(self.0.belongs_to(#model::#foreign, #owner, #ident))
+                    }
+                };
+                let doc = format!("Set `{}` to the key of the `{field}` model.", foreign.unraw());
+                let update = quote! {
+                    #[doc = #doc]
+                    #vis fn #ident(self, #ident: impl ::core::borrow::Borrow<#related>) -> Self {
+                        Self(self.0.belongs_to(#model::#foreign, #owner, ::core::borrow::Borrow::borrow(&#ident)))
+                    }
+                };
+                (setter, Some(update))
+            }
+            Kind::HasOne => {
+                let doc = format!("Create the `{field}` model after the row.");
+                let setter = quote! {
+                    #[doc = #doc]
+                    #vis fn #ident(self, #ident: #create) -> Self {
+                        Self(self.0.children(#model::#ident, [#ident]))
+                    }
+                };
+                (setter, None)
+            }
+            Kind::HasMany | Kind::BelongsToMany => {
+                let doc = format!("Create the `{field}` models after the row.");
+                let setter = quote! {
+                    #[doc = #doc]
+                    #vis fn #ident(self, #ident: impl ::core::iter::IntoIterator<Item = #create>) -> Self {
+                        Self(self.0.children(#model::#ident, #ident))
+                    }
+                };
+                (setter, None)
+            }
+        })
+    }
+
+    /// The column that a `#[belongs_to]` relation's setter sets.
+    pub(crate) fn sets_column<'a>(&self, columns: &'a [Column]) -> Option<&'a Column> {
+        match self.kind {
+            Kind::BelongsTo => self.foreign_key(columns).ok(),
+            Kind::HasOne | Kind::HasMany | Kind::BelongsToMany => None,
+        }
+    }
+
+    pub(crate) fn ident(&self) -> &Ident {
+        &self.ident
+    }
+
     /// The relation's name in messages, such as `User::posts`.
     fn name(&self, model: &Ident) -> LitStr {
         LitStr::new(&format!("{model}::{}", self.ident.unraw()), self.ident.span())
