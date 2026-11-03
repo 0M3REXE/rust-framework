@@ -125,7 +125,9 @@ impl Builder {
             }
         }
     }
+}
 
+impl<M> Builder<M> {
     /// The first row's value of one column, or `None` when no row matches or the value is NULL. When
     /// the query's select returns the column, such as an alias, the query keeps its select.
     ///
@@ -188,7 +190,7 @@ impl Builder {
     /// # Errors
     /// Fails when the connection can't be resolved, or on query errors.
     #[track_caller]
-    pub fn exists(&self) -> impl Future<Output = Result<bool>> + use<> {
+    pub fn exists(&self) -> impl Future<Output = Result<bool>> + use<M> {
         let mut query = self.select.clone();
         query.order_by.clear();
         let query = self.prepare(Statement::Exists(&query));
@@ -201,7 +203,7 @@ impl Builder {
     /// # Errors
     /// Fails when the connection can't be resolved, or on query errors.
     #[track_caller]
-    pub fn count(&self) -> impl Future<Output = Result<u64>> + use<> {
+    pub fn count(&self) -> impl Future<Output = Result<u64>> + use<M> {
         let query = self.prepare(Statement::Select(&self.aggregate(Aggregate::Count, col("*"))));
         async move { Ok(query.scalar::<u64>().await?.unwrap_or(0)) }
     }
@@ -290,7 +292,10 @@ impl Builder {
     fn failed(&self, message: String) -> AnyQuery<'static> {
         AnyQuery::Failed(crate::abort_with(500, message).at(Location::caller()))
     }
+}
 
+/// Methods that map rows into a type the caller names.
+impl Builder {
     /// Stream mapped rows from one query, without loading them all.
     ///
     /// ```no_run
@@ -489,7 +494,9 @@ impl Builder {
             }
         })
     }
+}
 
+impl<M> Builder<M> {
     /// Insert one row, or several rows from an array or a `Vec`, and return the number of rows
     /// inserted. Inserting no rows runs no query.
     ///
@@ -507,7 +514,7 @@ impl Builder {
     /// # Errors
     /// Fails when rows have different columns, or on query errors.
     #[track_caller]
-    pub fn insert<R: IntoRows>(&self, rows: R) -> impl Future<Output = Result<u64>> + use<R> {
+    pub fn insert<R: IntoRows>(&self, rows: R) -> impl Future<Output = Result<u64>> + use<M, R> {
         self.insert_rows(&rows.into_rows(), Conflict::Fail)
     }
 
@@ -517,7 +524,7 @@ impl Builder {
     /// # Errors
     /// Fails when rows have different columns, or on query errors.
     #[track_caller]
-    pub fn insert_or_ignore<R: IntoRows>(&self, rows: R) -> impl Future<Output = Result<u64>> + use<R> {
+    pub fn insert_or_ignore<R: IntoRows>(&self, rows: R) -> impl Future<Output = Result<u64>> + use<M, R> {
         self.insert_rows(&rows.into_rows(), Conflict::Ignore)
     }
 
@@ -549,7 +556,12 @@ impl Builder {
     /// # Errors
     /// Fails when `unique_by` or `updates` is empty, when rows have different columns, or on query errors.
     #[track_caller]
-    pub fn upsert<R, K, U>(&self, rows: R, unique_by: K, updates: U) -> impl Future<Output = Result<u64>> + use<R, K, U>
+    pub fn upsert<R, K, U>(
+        &self,
+        rows: R,
+        unique_by: K,
+        updates: U,
+    ) -> impl Future<Output = Result<u64>> + use<M, R, K, U>
     where
         R: IntoRows,
         K: IntoIterator<Item: IntoColumn>,
@@ -568,7 +580,7 @@ impl Builder {
     }
 
     #[track_caller]
-    fn insert_rows(&self, rows: &[Values], conflict: Conflict<'_>) -> impl Future<Output = Result<u64>> + use<> {
+    fn insert_rows(&self, rows: &[Values], conflict: Conflict<'_>) -> impl Future<Output = Result<u64>> + use<M> {
         let query = if rows.is_empty() {
             None
         } else {
@@ -607,7 +619,7 @@ impl Builder {
         clippy::needless_pass_by_value,
         reason = "callers build the query inline, as for `union`"
     )]
-    pub fn insert_using<K>(&self, columns: K, query: Self) -> impl Future<Output = Result<u64>> + use<K>
+    pub fn insert_using<K, N>(&self, columns: K, query: Builder<N>) -> impl Future<Output = Result<u64>> + use<M, K, N>
     where
         K: IntoIterator<Item: IntoColumn>,
     {
@@ -638,7 +650,7 @@ impl Builder {
         clippy::needless_pass_by_value,
         reason = "callers pass `values!` without a reference"
     )]
-    pub fn insert_get_id(&self, row: Values, column: &str) -> impl Future<Output = Result<i64>> + use<> {
+    pub fn insert_get_id(&self, row: Values, column: &str) -> impl Future<Output = Result<i64>> + use<M> {
         let location = Location::caller();
         let query = self.prepare(Statement::Insert {
             table: &self.select.from,
@@ -677,7 +689,7 @@ impl Builder {
         clippy::needless_pass_by_value,
         reason = "callers pass `values!` without a reference"
     )]
-    pub fn update(&self, values: Values) -> impl Future<Output = Result<u64>> + use<> {
+    pub fn update(&self, values: Values) -> impl Future<Output = Result<u64>> + use<M> {
         let query = self.prepare(Statement::Update {
             query: &self.select,
             values: &values,
@@ -690,7 +702,7 @@ impl Builder {
     /// # Errors
     /// Fails like [`Self::update`].
     #[track_caller]
-    pub fn increment<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<A> {
+    pub fn increment<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<M, A> {
         self.update(Values::new().set(column, col(column) + amount))
     }
 
@@ -699,7 +711,7 @@ impl Builder {
     /// # Errors
     /// Fails like [`Self::update`].
     #[track_caller]
-    pub fn decrement<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<A> {
+    pub fn decrement<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<M, A> {
         self.update(Values::new().set(column, col(column) - amount))
     }
 
@@ -720,7 +732,7 @@ impl Builder {
     /// # Errors
     /// Fails like [`Self::update`] and [`Self::insert`].
     #[track_caller]
-    pub fn update_or_insert(&self, attributes: Values, values: Values) -> impl Future<Output = Result<()>> + use<> {
+    pub fn update_or_insert(&self, attributes: Values, values: Values) -> impl Future<Output = Result<()>> + use<M> {
         let execution = self.execution();
         let mut matching = self.select.clone();
         matching.filter.extend(attributes.conditions());
@@ -760,7 +772,7 @@ impl Builder {
     /// # Errors
     /// Fails when the query has joins, an ordering, a limit, or an offset, or on query errors.
     #[track_caller]
-    pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<> {
+    pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<M> {
         let query = self.prepare(Statement::Delete(&self.select));
         async move { query.delete().await }
     }
@@ -771,7 +783,7 @@ impl Builder {
     /// # Errors
     /// Fails when the query's source isn't a table, or on query errors.
     #[track_caller]
-    pub fn truncate(&self) -> impl Future<Output = Result<()>> + use<> {
+    pub fn truncate(&self) -> impl Future<Output = Result<()>> + use<M> {
         let execution = self.execution();
         let query = self.select.clone();
         async move {

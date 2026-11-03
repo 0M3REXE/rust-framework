@@ -4,6 +4,8 @@ mod compile;
 mod execute;
 mod expr;
 
+use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::AnyConnection;
@@ -50,7 +52,7 @@ pub fn table(source: impl Into<Source>) -> Builder {
 ///     .group_by(["user_id"]);
 /// let authors = db::table("users").join(db::sub(latest, "latest"), col("latest.user_id").eq(col("users.id")));
 /// ```
-pub fn sub(query: Builder, alias: impl Into<String>) -> Source {
+pub fn sub<M>(query: Builder<M>, alias: impl Into<String>) -> Source {
     Source(SourceKind::Subquery {
         query: Arc::new(query.select),
         alias: alias.into(),
@@ -76,17 +78,42 @@ impl AnyConnection {
 /// can both count and fetch. A query owns its values, so it's `Send` and `'static`: store it, clone
 /// it to build on it in several directions, or return it from a function. The future that runs a
 /// query doesn't borrow it.
-#[derive(Clone, Debug)]
+///
+/// `M` is the model a query returns, such as `User` for `User::query()`. A query from
+/// [`db::table`](table) has no model, so it maps rows into the type each terminal method names.
 #[must_use = "a query does nothing until it runs"]
-pub struct Builder {
+pub struct Builder<M = ()> {
     on: On,
     pub(crate) select: Select,
     use_write_connection: bool,
+    model: PhantomData<fn() -> M>,
+}
+
+impl<M> Clone for Builder<M> {
+    fn clone(&self) -> Self {
+        Self {
+            on: self.on.clone(),
+            select: self.select.clone(),
+            use_write_connection: self.use_write_connection,
+            model: PhantomData,
+        }
+    }
+}
+
+impl<M> fmt::Debug for Builder<M> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Builder")
+            .field("on", &self.on)
+            .field("select", &self.select)
+            .field("use_write_connection", &self.use_write_connection)
+            .finish()
+    }
 }
 
 /// Where a query runs.
 #[derive(Clone, Debug)]
-enum On {
+pub(crate) enum On {
     /// Resolve the default connection when the query runs.
     Default,
     /// Resolve the named connection when the query runs.
@@ -175,12 +202,13 @@ impl Select {
     }
 }
 
-impl Builder {
-    fn new(on: On, from: Source) -> Self {
+impl<M> Builder<M> {
+    pub(crate) fn new(on: On, from: Source) -> Self {
         Self {
             on,
             select: Select::new(from),
             use_write_connection: false,
+            model: PhantomData,
         }
     }
 

@@ -268,7 +268,7 @@ impl IntoCondition for Search {
 ///
 /// let has_orders = db::exists(db::table("orders").filter(col("orders.user_id").eq(col("users.id"))));
 /// ```
-pub fn exists(query: Builder) -> Condition {
+pub fn exists<M>(query: Builder<M>) -> Condition {
     Condition(ConditionKind::Exists(Arc::new(query.select)))
 }
 
@@ -1056,7 +1056,7 @@ impl IntoExpr for Option<Expr> {
 }
 
 /// A query in a value position is a subquery that returns one value.
-impl IntoExpr for Builder {
+impl<M> IntoExpr for Builder<M> {
     fn into_expr(self) -> Expr {
         Expr(ExprKind::Subquery(Arc::new(self.select)))
     }
@@ -1121,7 +1121,7 @@ impl<I: IntoIterator<Item: IntoExpr>> IntoList for I {
     }
 }
 
-impl IntoList for Builder {
+impl<M> IntoList for Builder<M> {
     fn __in(self, expr: Expr) -> Condition {
         Condition(ConditionKind::In(expr, List::Subquery(Arc::new(self.select))))
     }
