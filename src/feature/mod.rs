@@ -7,7 +7,8 @@
 //!
 //! ```no_run,standalone_crate
 //! use laravel::auth::Authenticated;
-//! use laravel::feature::{self, flag};
+//! use laravel::feature::flag;
+//! use laravel::lottery::Lottery;
 //! use laravel::prelude::*;
 //!
 //! # #[derive(Clone, laravel::auth::Authenticatable)]
@@ -20,7 +21,7 @@
 //! /// Staff get the new API, then one customer in a hundred.
 //! #[flag]
 //! pub fn new_api(user: &User) -> bool {
-//!     user.is_staff || feature::odds(1, 100)
+//!     user.is_staff || Lottery::odds(1, 100).draw()
 //! }
 //!
 //! async fn servers(Authenticated(user): Authenticated<User>) -> laravel::Result<&'static str> {
@@ -63,7 +64,8 @@ use self::store::Store;
 /// becomes a unit struct of the same name that the [`feature`](self) functions take:
 ///
 /// ```no_run,standalone_crate
-/// use laravel::feature::{self, flag};
+/// use laravel::feature::flag;
+/// use laravel::lottery::Lottery;
 ///
 /// # pub struct User { pub is_staff: bool }
 /// # impl laravel::feature::HasFeatures for User {
@@ -76,7 +78,7 @@ use self::store::Store;
 ///
 /// #[flag]
 /// pub async fn new_api(user: &User) -> bool {
-///     user.is_staff || feature::odds(1, 100)
+///     user.is_staff || Lottery::odds(1, 100).draw()
 /// }
 ///
 /// #[flag(name = "purchase-button")]
@@ -752,13 +754,6 @@ pub async fn load<'s, F: Feature>(feature: F, scopes: impl IntoIterator<Item = &
 /// Change a feature for every scope that has a stored value.
 pub fn everyone() -> Everyone {
     Everyone(())
-}
-
-/// `true` with odds of `wins` in `out_of`, for gradual rollouts. `feature::odds(1, 100)` is one in
-/// a hundred. Always `false` when `out_of` is zero.
-#[must_use]
-pub fn odds(wins: u32, out_of: u32) -> bool {
-    crate::config::session::Lottery { wins, out_of }.draw()
 }
 
 /// Make every check of the feature return this value, for every scope, for the rest of the

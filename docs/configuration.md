@@ -269,7 +269,7 @@ Application::configure()
 | `files` | | `storage/framework/sessions` |
 | `connection` | `SESSION_CONNECTION` | the default database or Redis connection |
 | `table` | `SESSION_TABLE` | `sessions` |
-| `lottery` | | 2 in 100 |
+| `lottery` | | [`Lottery::odds(2, 100)`](lottery.md) |
 | `cookie` | `SESSION_COOKIE` | the app's name, as `my_app_session` |
 | `path` | `SESSION_PATH` | `/` |
 | `domain` | `SESSION_DOMAIN` | none |

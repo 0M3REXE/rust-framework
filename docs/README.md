@@ -78,6 +78,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
+- [Lottery](lottery.md)
 - [Mail](mail.md)
 - [Notifications](notifications.md)
 - [SMS](sms.md)

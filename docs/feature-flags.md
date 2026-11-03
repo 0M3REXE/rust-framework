@@ -31,11 +31,12 @@ Feature flags let you ship code before everyone sees it. You can turn a new API 
 A feature in Laravel Omega is a function. The function decides the feature's first value for a user, a team, or the whole application. Laravel Omega stores that value, so the user keeps the same answer on every later request until you change it:
 
 ```rust
-use laravel::feature::{self, flag};
+use laravel::feature::flag;
+use laravel::lottery::Lottery;
 
 #[flag]
 pub fn new_api(user: &User) -> bool {
-    user.is_staff || feature::odds(1, 100)
+    user.is_staff || Lottery::odds(1, 100).draw()
 }
 ```
 
@@ -54,12 +55,13 @@ The function takes the scope it decides for, usually your user type, and returns
 
 ```rust
 // src/features.rs
-use laravel::feature::{self, flag};
+use laravel::feature::flag;
+use laravel::lottery::Lottery;
 
 /// Staff get the new API, then one customer in a hundred.
 #[flag]
 pub fn new_api(user: &User) -> bool {
-    user.is_staff || feature::odds(1, 100)
+    user.is_staff || Lottery::odds(1, 100).draw()
 }
 ```
 
@@ -73,7 +75,7 @@ use crate::features;
 let new_checkout = user.features().active(features::new_checkout).await?;
 ```
 
-The function runs once for each user, on that user's first check. Later checks read the stored value. `feature::odds(wins, out_of)` returns `true` with odds of `wins` in `out_of`, so a lottery rollout gives each user one draw and remembers the result.
+The function runs once for each user, on that user's first check. Later checks read the stored value. [`Lottery::odds(wins, out_of).draw()`](lottery.md) returns `true` with odds of `wins` in `out_of`, so a lottery rollout gives each user one draw and remembers the result.
 
 <a name="stored-names"></a>
 ### Stored names
@@ -283,7 +285,7 @@ A before hook runs on every check, before Laravel Omega reads the stored value. 
 ```rust
 #[flag(before = new_checkout_paused)]
 pub fn new_checkout(_user: &User) -> bool {
-    feature::odds(1, 10)
+    Lottery::odds(1, 10).draw()
 }
 
 fn new_checkout_paused(user: &User) -> Option<bool> {
@@ -593,3 +595,7 @@ async fn the_new_api_lists_servers(app: Application) {
 ```
 
 To give one user a value and other users another, store the value for that user with `user.features().activate(new_api).await?`.
+
+A feature that draws from a [`Lottery`](lottery.md#testing) resolves the same way in every test after `Lottery::always_win()` or `Lottery::always_lose()`.
+
+`Lottery::fix` gives its results to every draw in the application, in the order the draws happen, not to one feature. `ShareFeatures` checks every user and application-wide feature on each request, so in an HTTP test, other features without a stored value can take the fixed results before the feature you test. When one feature's value matters, pin it with `feature::fake`.

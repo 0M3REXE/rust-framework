@@ -73,6 +73,7 @@ mod html;
 pub mod http;
 #[cfg(feature = "inertia")]
 pub mod inertia;
+pub mod lottery;
 pub mod mail;
 #[cfg(feature = "database")]
 pub mod model;

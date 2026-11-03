@@ -69,6 +69,7 @@ mod http_client;
 mod http_client_uploads;
 mod inertia;
 mod logging;
+mod lottery;
 mod mail;
 mod middleware_functions;
 #[cfg(feature = "database-sqlite")]

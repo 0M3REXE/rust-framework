@@ -293,6 +293,12 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Str::slug($value, '_')` | `value.slug_with("_")` |
 | `Str::after($value, '/')`, `Str::limit($value, 100)`, and most other `Str` methods | The same names in snake case, such as `value.after("/")` and `value.limit(100)`. See [Strings](strings.md) |
 | `Str::random(40)`, `Str::uuid()`, `Str::ulid()` | `laravel::str::random(40)`, `str::uuid()`, `str::ulid()` |
+| `Lottery::odds(1, 100)->winner(fn () => ...)->loser(fn () => ...)->choose()` | `if Lottery::odds(1, 100).draw() { ... } else { ... }`, from [`laravel::lottery`](lottery.md) |
+| `Lottery::odds(1, 100)->choose(10)` | Call `draw` in a loop, as in `(0..10).map(\|_\| lottery.draw())` |
+| `'lottery' => [2, 100]` in `config/session.php` | `config.session.lottery = Lottery::odds(2, 100)` |
+| `Lottery::alwaysWin()`, `alwaysLose()`, `determineResultsNormally()` | `Lottery::always_win()`, `always_lose()`, `determine_results_normally()`, which decide the draws of the test's application only, not of the whole process |
+| `Lottery::fix([true, false])` | `Lottery::fix([true, false])`. After the last result, draws are random again |
+| `Lottery::alwaysWin(fn () => ...)` and `fix([...], $whenMissing)` with callbacks | No callback forms. Call `determine_results_normally()` when the code under test is done |
 | `App\` namespace | The `app` crate |
 | `base_path()`, `storage_path(..)` | `config.app.base_path`, `config.app.storage_path(..)` |
 | `php artisan serve` | `cargo run`, which stops gracefully on `SIGTERM` |
@@ -1303,7 +1309,7 @@ Laravel Classic sends text messages through notification channel packages, such 
 | `FeatureScopeable` and `FeatureScopeSerializeable` | `HasFeatures::feature_key`, as `ScopeKey::new("Team", self.id)`, which is `Team\|42`. A user's key is its type's name and ID, as `User\|42` |
 | A nullable scope parameter, `?User $user` | `Option<&User>` |
 | `Feature::for(null)->active('holiday-banner')` | `feature::guest::<User>().active(holiday_banner)` |
-| `Lottery::odds(1, 100)` returned from a feature | `feature::odds(1, 100)`, which returns a `bool` |
+| `Lottery::odds(1, 100)` returned from a feature | `Lottery::odds(1, 100).draw()`, which returns a `bool` |
 | `Feature::activate('purchase-button', 'seafoam-green')` | `user.features().activate_with(purchase_button, ButtonColor::SeafoamGreen)`. `activate` takes no value and works only for `bool` features |
 | `Feature::activateForEveryone`, `deactivateForEveryone` | `feature::everyone().activate(..)`, `.activate_with(..)`, `.deactivate(..)` |
 | `Feature::purge('new-api')` | `feature::everyone().forget(new_api)` |

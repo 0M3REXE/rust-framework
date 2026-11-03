@@ -4,11 +4,12 @@ use laravel::Application;
 use laravel::auth::{Auth, Authenticatable, Passwords, UserProvider};
 use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
-use laravel::config::session::{Driver, Lottery};
+use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::{self, AnyConnection, DatabaseManager};
 use laravel::hash::PasswordHash;
 use laravel::http::Request;
+use laravel::lottery::Lottery;
 use laravel::testing::MakesHttpRequests;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -425,6 +426,24 @@ async fn garbage_collection_deletes_only_expired_sessions() -> laravel::Result<(
     assert_eq!(
         rows(&app).await?.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
         expected
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn garbage_collection_follows_the_applications_lottery() -> laravel::Result<()> {
+    let directory = TempDir::new("session-sqlite-gc-lottery");
+    let app = application(sqlite(&directory), NEVER).await?;
+    app.freeze_time();
+    app.scope(async || Lottery::always_win()).await;
+
+    app.post("/remember").json(json!({ "name": "Expired" })).await;
+    app.travel(Duration::from_secs(3 * 60 * 60));
+    let new = app.post("/remember").json(json!({ "name": "New" })).await.text();
+
+    assert_eq!(
+        rows(&app).await?.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        [new]
     );
     Ok(())
 }

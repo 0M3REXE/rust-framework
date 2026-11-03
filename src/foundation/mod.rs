@@ -1002,6 +1002,7 @@ fn assemble(
         http_client_fakes: Arc::default(),
         broadcast_fakes: Arc::default(),
         feature_fakes: Arc::default(),
+        lottery_draws: crate::lottery::Draws::default(),
         auth_problems,
     });
     if let Some(factories) = cache {

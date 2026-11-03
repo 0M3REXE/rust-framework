@@ -6,6 +6,7 @@ use std::str::FromStr;
 use super::app::App;
 use super::{Env, Section, UnknownValue};
 use crate::cookie::SameSite;
+use crate::lottery::Lottery;
 use crate::time::ExactDuration;
 
 /// Sessions, read from the environment by [`Session::from_env`].
@@ -35,7 +36,7 @@ pub struct Session {
     #[env("SESSION_TABLE", default = "sessions")]
     pub table: String,
     /// The odds of cleaning up expired sessions on a request, 2 in 100 by default.
-    #[section(default = Lottery { wins: 2, out_of: 100 })]
+    #[section(default = Lottery::odds(2, 100))]
     pub lottery: Lottery,
     /// The name of the session cookie. The default is named after the app, as `my_app_session`.
     #[env(with = cookie_from_env, default = cookie_name(&App::default().name))]
@@ -64,24 +65,6 @@ fn cookie_from_env(env: &Env) -> Option<String> {
 
 fn cookie_name(app_name: &str) -> String {
     format!("{}_session", super::app::slug(app_name))
-}
-
-/// The odds of something happening on a request, such as cleaning up
-/// expired sessions: `Lottery { wins: 2, out_of: 100 }` is 2 in 100.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lottery {
-    /// The draws that win.
-    pub wins: u32,
-    /// Out of how many.
-    pub out_of: u32,
-}
-
-impl Lottery {
-    pub(crate) fn draw(self) -> bool {
-        let mut bytes = [0; 4];
-
-        self.out_of > 0 && getrandom::fill(&mut bytes).is_ok() && u32::from_le_bytes(bytes) % self.out_of < self.wins
-    }
 }
 
 /// Where session data is kept.
