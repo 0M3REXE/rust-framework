@@ -15,6 +15,7 @@
 - [Updating values](#updating-values)
     - [Every scope at once](#every-scope-at-once)
     - [Purging features](#purging-features)
+- [Flags by name](#flags-by-name)
 - [Eager loading](#eager-loading)
 - [Sharing features with pages](#sharing-features-with-pages)
 - [Middleware](#middleware)
@@ -351,7 +352,7 @@ The `feature:purge` command deletes stored values by name, for example after you
 cargo run -- feature:purge new_api purchase-button
 ```
 
-A name that your application doesn't define and that has no stored values, such as a typo, gets a warning, and the command purges the other names.
+A name that your application doesn't define and that has no stored values, such as a typo, gets a warning, and the command purges the other names. When a defined name differs from it only by `-` or `_`, such as `purchase-button` for `purchase_button`, the warning suggests the defined name.
 
 Without names, it purges every stored feature. `--except` keeps a feature, and you can repeat it. `--except-defined` keeps every feature your application still defines, so it purges only the features you removed:
 
@@ -360,6 +361,78 @@ cargo run -- feature:purge
 cargo run -- feature:purge --except new_api --except purchase-button
 cargo run -- feature:purge --except-defined
 ```
+
+<a name="flags-by-name"></a>
+## Flags by name
+
+An admin page or API receives a flag's name as text, so it can't pass the `#[flag]` struct. `feature::find` returns the flag with that stored name as an `AnyFlag`, or `None` when your application doesn't define one. Every method that takes a feature also takes an `AnyFlag`:
+
+```rust
+use laravel::OrAbort;
+use laravel::feature;
+use laravel::http::NoContent;
+use laravel::routing::Bound;
+use laravel::validation::Valid;
+
+pub async fn update(Bound(user): Bound<User>, Valid(input): Valid<UpdateFlag>) -> laravel::Result<NoContent> {
+    let flag = feature::find(&input.name).or_abort(404)?;
+
+    match input.value {
+        Some(value) => user.features().activate_with(flag, value).await?,
+        None => user.features().deactivate(flag).await?,
+    }
+
+    Ok(NoContent)
+}
+```
+
+With an `AnyFlag`, values are JSON. `value` returns the flag's value as a `serde_json::Value`, which is `false` when the flag is inactive. `activate_with` takes a `serde_json::Value` and decodes it into the flag's value type before it stores anything.
+
+`feature::defined()` lists every flag your application defines, sorted by stored name. `name` returns the stored name, `is_rich` returns whether the flag has a rich value, and `is_for::<User>()` returns whether the flag is checked for users:
+
+```rust
+let user_flags: Vec<&str> = feature::defined()
+    .filter(|flag| flag.is_for::<User>())
+    .map(|flag| flag.name())
+    .collect();
+```
+
+Generic code can take a `Features<'_, S>` for any scope type. This helper applies an admin's action to whichever scope a form chose:
+
+```rust
+use laravel::feature::{self, AnyFlag, Features, HasFeatures};
+use serde_json::Value;
+
+async fn apply<S: HasFeatures>(
+    features: Features<'_, S>,
+    flag: AnyFlag,
+    action: FlagAction,
+    value: Value,
+) -> laravel::Result<()> {
+    match action {
+        FlagAction::Activate => features.activate(flag).await,
+        FlagAction::ActivateWith => features.activate_with(flag, value).await,
+        FlagAction::Deactivate => features.deactivate(flag).await,
+        FlagAction::Forget => features.forget(flag).await,
+    }
+}
+
+match target {
+    Target::Application => apply(().features(), flag, action, value).await?,
+    Target::Guests => apply(feature::guest::<User>(), flag, action, value).await?,
+    Target::User(user) => apply(user.features(), flag, action, value).await?,
+}
+```
+
+`feature::everyone()` returns an `Everyone`, not a `Features`, so call its methods directly.
+
+The compiler can't check an `AnyFlag`, so these mistakes fail when the method runs, and nothing is stored:
+
+| Mistake | Error |
+| --- | --- |
+| The value doesn't fit the flag's value type, or is `false` for `activate_with` | `422`, naming the flag |
+| The flag has another scope type, such as a team flag on `user.features()`, or a user flag in `feature::activate` | `500`, naming the flag and both scope types |
+| `activate` on a rich flag, or `activate_with` on a `bool` flag | `500`, naming the flag and the method to call |
 
 <a name="eager-loading"></a>
 ## Eager loading
@@ -433,7 +506,7 @@ Templates then check features with `feature(name)`, which takes the stored name 
 
 An Inertia `share` that calls both `user.features().all()` and `feature::all()` makes one store read for each. When you append `ShareFeatures` to the `web` group before the Inertia middleware, those calls reuse the values it loaded.
 
-A name your application doesn't define fails the render. So does `feature(..)` in a view whose request didn't pass through `ShareFeatures`.
+A name your application doesn't define fails the render. So does `feature(..)` in a view whose request didn't pass through `ShareFeatures`. When an unknown name differs from a defined one only by `-` or `_`, such as `holiday-banner` for `holiday_banner`, the error suggests the defined name.
 
 `feature::all()` returns the application-wide features. A hidden link doesn't protect anything, so the handler behind it still checks the feature, or its route uses [`EnsureFeatureIsActive`](#middleware).
 

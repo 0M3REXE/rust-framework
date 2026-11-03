@@ -1307,6 +1307,7 @@ Laravel Classic sends text messages through notification channel packages, such 
 | `Feature::activate('purchase-button', 'seafoam-green')` | `user.features().activate_with(purchase_button, ButtonColor::SeafoamGreen)`. `activate` takes no value and works only for `bool` features |
 | `Feature::activateForEveryone`, `deactivateForEveryone` | `feature::everyone().activate(..)`, `.activate_with(..)`, `.deactivate(..)` |
 | `Feature::purge('new-api')` | `feature::everyone().forget(new_api)` |
+| `Feature::activate($request->input('name'))` | `let flag = feature::find(name).or_abort(404)?`, then `user.features().activate(flag)`. [Flags by name](feature-flags.md#flags-by-name) checks the flag's scope and value type when the method runs |
 | `Feature::all()` | `user.features().all()`, which lists the features whose scope type is `User`. `feature::all()` lists the application-wide features |
 | `Feature::load([...])`, `Feature::loadMissing([...])` | `feature::load(billing_v2, &teams)`, one feature at a time. It skips scopes the request already checked, as `loadMissing` does |
 | `@feature('new-api')` in Blade | `{% if feature("new_api") %}`, with [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) in the `web` group |

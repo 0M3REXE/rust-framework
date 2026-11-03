@@ -1,15 +1,16 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use laravel::Application;
 use laravel::auth::{Authenticated, UserProvider};
 use laravel::config::Section;
 use laravel::container::Inject;
 use laravel::feature::{self, EnsureFeatureIsActive, HasFeatures, ScopeKey, flag};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
-use laravel::http::Request;
+use laravel::http::{Json, NoContent, Request};
+use laravel::routing::Params;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
+use laravel::{Application, OrAbort};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -207,6 +208,26 @@ async fn show_early_access(Authenticated(customer): Authenticated<Customer>) -> 
     Ok(customer.features().active(early_access).await?.to_string())
 }
 
+#[derive(Deserialize)]
+struct FlagChange {
+    value: Option<serde_json::Value>,
+}
+
+async fn update_flag(
+    Params((member, name)): Params<(u64, String)>,
+    Json(change): Json<FlagChange>,
+) -> laravel::Result<NoContent> {
+    let member = Member { id: member };
+    let flag = feature::find(&name).or_abort(404)?;
+
+    match change.value {
+        Some(value) => member.features().activate_with(flag, value).await?,
+        None => member.features().deactivate(flag).await?,
+    }
+
+    Ok(NoContent)
+}
+
 async fn servers() -> &'static str {
     "servers"
 }
@@ -236,6 +257,7 @@ pub(crate) fn configure() -> ApplicationBuilder {
         .with_routing(|routing, _| {
             routing.api(|route| {
                 route.get("/new-api", show_new_api);
+                route.put("/members/{member}/flags/{name}", update_flag);
             });
             routing.web(|route| {
                 route.get("/early-access", show_early_access);
@@ -740,11 +762,239 @@ async fn purge_deletes_stored_values_by_name() -> laravel::Result<()> {
         .assert_successful()
         .assert_error_output_contains("Feature `no_such` isn't defined or stored.")
         .assert_error_output_contains("Feature `new_api` purged.");
+    app.command("feature:purge purchase_button")
+        .await
+        .assert_successful()
+        .assert_error_output_contains(
+            "Feature `purchase_button` isn't defined or stored. Did you mean `purchase-button`?",
+        );
     assert!(
         !purged.error_output().contains("`no_such` purged"),
         "{}",
         purged.error_output()
     );
+
+    Ok(())
+}
+
+fn flag(name: &str) -> feature::AnyFlag {
+    feature::find(name).unwrap_or_else(|| panic!("`{name}` is defined"))
+}
+
+#[tokio::test]
+async fn flags_found_by_name_change_a_users_value() -> laravel::Result<()> {
+    let app = app();
+    let new_api_by_name = flag("new_api");
+
+    app.scope(async || Member { id: 3 }.features().activate(new_api_by_name).await)
+        .await?;
+    assert!(
+        app.scope(async || Member { id: 3 }.features().active(new_api).await)
+            .await?
+    );
+    assert_eq!(
+        app.scope(async || Member { id: 3 }.features().value(new_api_by_name).await)
+            .await?,
+        json!(true)
+    );
+
+    app.scope(async || Member { id: 3 }.features().deactivate(new_api_by_name).await)
+        .await?;
+    assert!(
+        !app.scope(async || Member { id: 3 }.features().active(new_api_by_name).await)
+            .await?
+    );
+    assert_eq!(resolutions(&app).await, 0, "writes by name store without resolving");
+
+    Ok(())
+}
+
+#[test]
+fn find_knows_only_defined_names() {
+    assert!(feature::find("retired").is_none());
+    assert!(
+        feature::find("purchase_button").is_none(),
+        "the stored name, not the function's"
+    );
+
+    let button = flag("purchase-button");
+    assert_eq!(button.name(), "purchase-button");
+    assert!(button.is_rich());
+    assert!(button.is_for::<Member>());
+    assert!(!button.is_for::<Team>());
+    assert!(!flag("new_api").is_rich());
+    assert!(flag("maintenance_banner").is_for::<()>());
+}
+
+#[tokio::test]
+async fn rich_values_by_name_are_decoded_into_the_flags_type() -> laravel::Result<()> {
+    let app = app();
+    let button = flag("purchase-button");
+
+    app.scope(async || {
+        Member { id: 1 }
+            .features()
+            .activate_with(button, json!("tart-orange"))
+            .await
+    })
+    .await?;
+
+    assert_eq!(
+        app.scope(async || Member { id: 1 }.features().value(button).await)
+            .await?,
+        json!("tart-orange")
+    );
+    assert_eq!(
+        app.scope(async || Member { id: 1 }.features().value(purchase_button).await)
+            .await?,
+        Some(ButtonColor::TartOrange)
+    );
+    assert_eq!(
+        app.scope(async || Member { id: 7 }.features().value(button).await)
+            .await?,
+        json!(false),
+        "inactive is `false`"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_value_that_doesnt_fit_is_a_422_and_stores_nothing() -> laravel::Result<()> {
+    let app = app();
+    let button = flag("purchase-button");
+    app.scope(async || {
+        Member { id: 1 }
+            .features()
+            .activate_with(purchase_button, ButtonColor::BlueSapphire)
+            .await
+    })
+    .await?;
+
+    for value in [json!("magenta"), json!(false), json!({ "color": "blue-sapphire" })] {
+        let error = app
+            .scope(async || Member { id: 1 }.features().activate_with(button, value.clone()).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status(), 422, "{value}: {error}");
+        assert!(error.to_string().contains("`purchase-button` flag"), "{value}: {error}");
+    }
+
+    assert_eq!(
+        app.scope(async || Member { id: 1 }.features().value(purchase_button).await)
+            .await?,
+        Some(ButtonColor::BlueSapphire)
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn flags_of_another_scope_or_kind_are_server_errors() -> laravel::Result<()> {
+    let app = app();
+
+    let errors = app
+        .scope(async || {
+            let features = Member { id: 3 }.features();
+            [
+                features.activate(flag("billing_v2")).await,
+                features.activate(flag("purchase-button")).await,
+                features.activate_with(flag("new_api"), json!(true)).await,
+                feature::activate(flag("new_api")).await,
+            ]
+        })
+        .await;
+
+    let expected = [
+        "the `billing_v2` flag is checked for `integration::feature::Team`, not `integration::feature::Member`",
+        "the `purchase-button` flag has a rich value, so it activates with `activate_with`",
+        "the `new_api` flag is a `bool`, so it activates with `activate`",
+        "the `new_api` flag is checked for `integration::feature::Member`, not `()`",
+    ];
+    for (error, expected) in errors.into_iter().zip(expected) {
+        let error = error.unwrap_err();
+        assert_eq!(error.status(), 500, "{error}");
+        assert_eq!(error.to_string(), expected);
+    }
+    assert_eq!(
+        app.scope(async || Member { id: 3 }.features().all().await).await?["new_api"],
+        false,
+        "nothing was stored"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn everyone_and_application_wide_functions_take_flags_by_name() -> laravel::Result<()> {
+    let app = app();
+    for id in [1, 3] {
+        app.scope(async || Member { id }.features().active(new_api).await)
+            .await?;
+    }
+
+    app.scope(async || feature::everyone().activate(flag("new_api")).await)
+        .await?;
+    for id in [1, 3] {
+        assert!(
+            app.scope(async || Member { id }.features().active(new_api).await)
+                .await?
+        );
+    }
+
+    let banner = flag("maintenance_banner");
+    app.scope(async || feature::deactivate(banner).await).await?;
+    assert!(!app.scope(async || feature::active(maintenance_banner).await).await?);
+    assert_eq!(app.scope(async || feature::value(banner).await).await?, json!(false));
+
+    Ok(())
+}
+
+#[test]
+fn defined_lists_flags_by_stored_name() {
+    let names: Vec<&str> = feature::defined().map(feature::AnyFlag::name).collect();
+    assert!(names.is_sorted(), "{names:?}");
+
+    let members: Vec<&str> = feature::defined()
+        .filter(|flag| flag.is_for::<Member>())
+        .map(feature::AnyFlag::name)
+        .collect();
+    assert_eq!(
+        members,
+        ["holiday_banner", "new_api", "new_checkout", "purchase-button", "ticket"]
+    );
+}
+
+#[tokio::test]
+async fn an_admin_endpoint_changes_a_flag_by_name() -> laravel::Result<()> {
+    let app = app();
+    let color = async || {
+        app.scope(async || Member { id: 1 }.features().value(purchase_button).await)
+            .await
+    };
+
+    app.put("/api/members/1/flags/purchase-button")
+        .json(json!({ "value": "tart-orange" }))
+        .await
+        .assert_no_content();
+    assert_eq!(color().await?, Some(ButtonColor::TartOrange));
+
+    app.put("/api/members/1/flags/purchase-button")
+        .json(json!({ "value": "magenta" }))
+        .await
+        .assert_status(422)
+        .assert_see("The value doesn't fit the `purchase-button` flag");
+    app.put("/api/members/1/flags/retired")
+        .json(json!({ "value": "tart-orange" }))
+        .await
+        .assert_not_found();
+    assert_eq!(color().await?, Some(ButtonColor::TartOrange));
+
+    app.put("/api/members/1/flags/purchase-button")
+        .json(json!({ "value": null }))
+        .await
+        .assert_no_content();
+    assert_eq!(color().await?, None);
 
     Ok(())
 }

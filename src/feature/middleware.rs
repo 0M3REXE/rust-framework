@@ -172,13 +172,12 @@ pub(crate) fn shared(name: &str) -> std::result::Result<Json, String> {
         return Ok(value.clone());
     }
 
-    let defined = inventory::iter::<super::__Registration>
-        .into_iter()
-        .any(|feature| feature.name == name);
-    Err(if defined {
+    Err(if super::find(name).is_some() {
         format!(
             "the `{name}` flag isn't shared, since `ShareFeatures` shares the user's flags and application-wide ones"
         )
+    } else if let Some(similar) = super::any::similar(name) {
+        format!("unknown flag `{name}`, did you mean `{similar}`?")
     } else {
         format!("unknown flag `{name}`")
     })

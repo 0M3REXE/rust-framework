@@ -15,6 +15,8 @@ const BANNER: (&str, &str) = (
 
 const TYPO: (&str, &str) = ("resources/views/typo.html", r#"{{ feature("early_acces") }}"#);
 
+const DASHED: (&str, &str) = ("resources/views/dashed.html", r#"{{ feature("early-access") }}"#);
+
 const TEAM: (&str, &str) = ("resources/views/team.html", r#"{{ feature("billing_v2") }}"#);
 
 fn app(root: &TempDir) -> Application {
@@ -29,6 +31,7 @@ fn app(root: &TempDir) -> Application {
             routing.web(|route| {
                 route.get("/banner", || async { view("banner", ()) });
                 route.get("/typo", || async { view("typo", ()) });
+                route.get("/dashed", || async { view("dashed", ()) });
                 route.get("/team", || async { view("team", ()) });
             });
             routing.api(|route| {
@@ -39,7 +42,7 @@ fn app(root: &TempDir) -> Application {
 }
 
 fn views() -> TempDir {
-    TempDir::with_files("feature-templates", &[BANNER, TYPO, TEAM])
+    TempDir::with_files("feature-templates", &[BANNER, TYPO, DASHED, TEAM])
 }
 
 #[tokio::test]
@@ -67,7 +70,13 @@ async fn a_flag_the_application_doesnt_define_fails_the_render() {
         .acting_as(&customer(1))
         .await
         .assert_status(500)
-        .assert_see("unknown flag `early_acces`");
+        .assert_see("unknown flag `early_acces`")
+        .assert_dont_see("did you mean");
+    app.get("/dashed")
+        .acting_as(&customer(1))
+        .await
+        .assert_status(500)
+        .assert_see("unknown flag `early-access`, did you mean `early_access`?");
     app.get("/team")
         .acting_as(&customer(1))
         .await

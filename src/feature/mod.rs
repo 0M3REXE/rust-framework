@@ -32,6 +32,7 @@
 //! as teams, implement it. The free functions, such as [`active`], check application-wide
 //! features, and [`guest`] checks features for a visitor who isn't logged in.
 
+mod any;
 mod check;
 mod middleware;
 mod provider;
@@ -49,6 +50,7 @@ use crate::auth::Authenticatable;
 use crate::context::Context;
 use crate::error::Result;
 
+pub use self::any::{AnyFlag, defined, find};
 pub(crate) use self::check::{Fakes, Memos};
 pub(crate) use self::middleware::Shared;
 #[cfg(feature = "minijinja")]
@@ -221,6 +223,8 @@ mod sealed {
     use serde_json::Value as Json;
 
     pub trait Sealed: Sized {
+        const RICH: bool;
+
         fn is_active(&self) -> bool;
 
         fn inactive() -> Self;
@@ -229,9 +233,14 @@ mod sealed {
 
         /// `None` when the JSON doesn't fit the type, so the feature resolves again.
         fn from_json(json: &Json) -> Option<Self>;
+
+        /// The value an `AnyFlag` writes, which must fit the type exactly.
+        fn decode(json: Json) -> serde_json::Result<Self>;
     }
 
     impl Sealed for bool {
+        const RICH: bool = false;
+
         fn is_active(&self) -> bool {
             *self
         }
@@ -247,9 +256,15 @@ mod sealed {
         fn from_json(json: &Json) -> Option<Self> {
             Some(*json != Json::Bool(false))
         }
+
+        fn decode(json: Json) -> serde_json::Result<Self> {
+            serde_json::from_value(json)
+        }
     }
 
     impl<T: Serialize + DeserializeOwned> Sealed for Option<T> {
+        const RICH: bool = true;
+
         fn is_active(&self) -> bool {
             self.is_some()
         }
@@ -281,6 +296,14 @@ mod sealed {
 
             T::deserialize(json).ok().map(Some)
         }
+
+        fn decode(json: Json) -> serde_json::Result<Self> {
+            if json == Json::Bool(false) {
+                return Ok(None);
+            }
+
+            serde_json::from_value(json).map(Some)
+        }
     }
 }
 
@@ -310,6 +333,92 @@ impl<V: Value> __Outcome for Result<V> {
     fn into_result(self) -> Result<V> {
         self
     }
+}
+
+/// A flag that the [`feature`](self) functions take: a `#[flag]`, checked when it compiles, or an
+/// [`AnyFlag`], checked when it runs.
+#[doc(hidden)]
+pub trait __Flag: Copy + Send + Sync + 'static {
+    /// The flag's [`Value`], or its JSON for an `AnyFlag`.
+    type Value: Send;
+
+    fn __is_active(value: &Self::Value) -> bool;
+
+    fn __inactive() -> Self::Value;
+
+    fn __write_everyone(self, value: Option<Self::Value>) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// A flag that [`Features`] of the scope type `S` take.
+#[doc(hidden)]
+pub trait __For<S: HasFeatures>: __Flag {
+    fn __value(self, scope: Option<&S>) -> impl Future<Output = Result<Self::Value>> + Send;
+
+    /// Store `Some(value)`, or delete the stored value.
+    fn __write(self, scope: Option<&S>, value: Option<Self::Value>) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// A flag that `activate` stores `true` for.
+#[doc(hidden)]
+pub trait __Activate: __Flag {
+    fn __active(self) -> Result<Self::Value>;
+}
+
+/// A flag that `activate_with` stores a `T` for.
+#[doc(hidden)]
+pub trait __ActivateWith<T>: __Flag {
+    fn __with(self, value: T) -> Result<Self::Value>;
+}
+
+/// A flag that the application-wide functions, such as [`active`], take.
+#[doc(hidden)]
+pub trait __Global: __Flag {
+    type Scope: __ApplicationWide;
+}
+
+impl<F: Feature> __Flag for F {
+    type Value = F::Value;
+
+    fn __is_active(value: &F::Value) -> bool {
+        sealed::Sealed::is_active(value)
+    }
+
+    fn __inactive() -> F::Value {
+        sealed::Sealed::inactive()
+    }
+
+    async fn __write_everyone(self, value: Option<F::Value>) -> Result<()> {
+        check::write_everyone::<F>(value).await
+    }
+}
+
+impl<S: HasFeatures, F: Feature<Scope = S>> __For<S> for F {
+    async fn __value(self, scope: Option<&S>) -> Result<F::Value> {
+        check::value::<F>(scope).await
+    }
+
+    async fn __write(self, scope: Option<&S>, value: Option<F::Value>) -> Result<()> {
+        check::write::<F>(scope, value).await
+    }
+}
+
+impl<F: Feature<Value = bool>> __Activate for F {
+    fn __active(self) -> Result<bool> {
+        Ok(true)
+    }
+}
+
+impl<T: Send + Sync, F: Feature<Value = Option<T>>> __ActivateWith<T> for F {
+    fn __with(self, value: T) -> Result<Option<T>> {
+        Ok(Some(value))
+    }
+}
+
+impl<F: Feature> __Global for F
+where
+    F::Scope: __ApplicationWide,
+{
+    type Scope = F::Scope;
 }
 
 /// A type that features are checked for, such as a user or a team. Check and change its features
@@ -467,20 +576,20 @@ impl fmt::Display for ScopeKey {
 ///
 /// # Errors
 ///
-/// Fails when the store or the feature's function fails.
+/// Fails when the store or the feature's function fails, or for an [`AnyFlag`] that doesn't fit.
 ///
 /// # Panics
 ///
 /// Panics outside the application.
 pub async fn active<F>(feature: F) -> Result<bool>
 where
-    F: Feature,
-    F::Scope: __ApplicationWide,
+    F: __Global + __For<<F as __Global>::Scope>,
 {
     F::Scope::SCOPE.features().active(feature).await
 }
 
-/// The application-wide feature's value, which is `bool`, or `Option<T>` for a rich value.
+/// The application-wide feature's value, which is `bool`, or `Option<T>` for a rich value. For
+/// an [`AnyFlag`], it's the value's JSON, and `false` when inactive.
 ///
 /// # Errors
 ///
@@ -491,8 +600,7 @@ where
 /// Panics outside the application.
 pub async fn value<F>(feature: F) -> Result<F::Value>
 where
-    F: Feature,
-    F::Scope: __ApplicationWide,
+    F: __Global + __For<<F as __Global>::Scope>,
 {
     F::Scope::SCOPE.features().value(feature).await
 }
@@ -501,15 +609,14 @@ where
 ///
 /// # Errors
 ///
-/// Fails when the store fails.
+/// Fails when the store fails, or for an [`AnyFlag`] that doesn't fit.
 ///
 /// # Panics
 ///
 /// Panics outside the application.
 pub async fn activate<F>(feature: F) -> Result<()>
 where
-    F: Feature<Value = bool>,
-    F::Scope: __ApplicationWide,
+    F: __Global + __For<<F as __Global>::Scope> + __Activate,
 {
     F::Scope::SCOPE.features().activate(feature).await
 }
@@ -526,15 +633,14 @@ where
 ///
 /// # Errors
 ///
-/// Fails when the value doesn't serialize, or the store fails.
+/// Fails when the value doesn't serialize or the store fails, or for an [`AnyFlag`] that doesn't fit.
 ///
 /// # Panics
 ///
 /// Panics outside the application.
 pub async fn activate_with<F, T>(feature: F, value: T) -> Result<()>
 where
-    F: Feature<Value = Option<T>>,
-    F::Scope: __ApplicationWide,
+    F: __Global + __For<<F as __Global>::Scope> + __ActivateWith<T>,
 {
     F::Scope::SCOPE.features().activate_with(feature, value).await
 }
@@ -543,15 +649,14 @@ where
 ///
 /// # Errors
 ///
-/// Fails when the store fails.
+/// Fails when the store fails, or for an [`AnyFlag`] that doesn't fit.
 ///
 /// # Panics
 ///
 /// Panics outside the application.
 pub async fn deactivate<F>(feature: F) -> Result<()>
 where
-    F: Feature,
-    F::Scope: __ApplicationWide,
+    F: __Global + __For<<F as __Global>::Scope>,
 {
     F::Scope::SCOPE.features().deactivate(feature).await
 }
@@ -560,15 +665,14 @@ where
 ///
 /// # Errors
 ///
-/// Fails when the store fails.
+/// Fails when the store fails, or for an [`AnyFlag`] that doesn't fit.
 ///
 /// # Panics
 ///
 /// Panics outside the application.
 pub async fn forget<F>(feature: F) -> Result<()>
 where
-    F: Feature,
-    F::Scope: __ApplicationWide,
+    F: __Global + __For<<F as __Global>::Scope>,
 {
     F::Scope::SCOPE.features().forget(feature).await
 }
@@ -687,7 +791,8 @@ pub fn fake<F: Feature>(feature: F, value: F::Value) {
 }
 
 /// Features for one scope, from [`HasFeatures::features`], or for a guest, from [`guest`]. Each
-/// method takes only features of the scope's type.
+/// method takes a feature of the scope's type, which the compiler checks, or an [`AnyFlag`],
+/// whose scope type the method checks when it runs.
 #[derive(Debug, Clone, Copy)]
 pub struct Features<'a, S> {
     scope: Option<&'a S>,
@@ -698,16 +803,17 @@ impl<S: HasFeatures> Features<'_, S> {
     ///
     /// # Errors
     ///
-    /// Fails when the store or the feature's function fails.
+    /// Fails when the store or the feature's function fails, or for an [`AnyFlag`] that doesn't fit.
     ///
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn active<F: Feature<Scope = S>>(&self, feature: F) -> Result<bool> {
-        Ok(sealed::Sealed::is_active(&self.value(feature).await?))
+    pub async fn active<F: __For<S>>(&self, feature: F) -> Result<bool> {
+        Ok(F::__is_active(&self.value(feature).await?))
     }
 
-    /// The feature's value for this scope, which is `bool`, or `Option<T>` for a rich value.
+    /// The feature's value for this scope, which is `bool`, or `Option<T>` for a rich value. For an
+    /// [`AnyFlag`], it's the value's JSON, and `false` when inactive.
     ///
     /// # Errors
     ///
@@ -716,25 +822,22 @@ impl<S: HasFeatures> Features<'_, S> {
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn value<F: Feature<Scope = S>>(&self, feature: F) -> Result<F::Value> {
-        let _ = feature;
-
-        check::value::<F>(self.scope).await
+    pub async fn value<F: __For<S>>(&self, feature: F) -> Result<F::Value> {
+        feature.__value(self.scope).await
     }
 
     /// Store `true` for this scope.
     ///
     /// # Errors
     ///
-    /// Fails when the store fails, or for a guest when the feature doesn't run for guests.
+    /// Fails when the store fails, or for a guest when the feature doesn't run for guests. Fails for
+    /// an [`AnyFlag`] that doesn't fit.
     ///
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn activate<F: Feature<Scope = S, Value = bool>>(&self, feature: F) -> Result<()> {
-        let _ = feature;
-
-        check::write::<F>(self.scope, Some(true)).await
+    pub async fn activate<F: __For<S> + __Activate>(&self, feature: F) -> Result<()> {
+        feature.__write(self.scope, Some(feature.__active()?)).await
     }
 
     /// Store `Some(value)` for this scope.
@@ -748,11 +851,9 @@ impl<S: HasFeatures> Features<'_, S> {
     /// Panics outside the application.
     pub async fn activate_with<F, T>(&self, feature: F, value: T) -> Result<()>
     where
-        F: Feature<Scope = S, Value = Option<T>>,
+        F: __For<S> + __ActivateWith<T>,
     {
-        let _ = feature;
-
-        check::write::<F>(self.scope, Some(Some(value))).await
+        feature.__write(self.scope, Some(feature.__with(value)?)).await
     }
 
     /// Store the inactive value, `false` or `None`, for this scope.
@@ -764,10 +865,8 @@ impl<S: HasFeatures> Features<'_, S> {
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn deactivate<F: Feature<Scope = S>>(&self, feature: F) -> Result<()> {
-        let _ = feature;
-
-        check::write::<F>(self.scope, Some(sealed::Sealed::inactive())).await
+    pub async fn deactivate<F: __For<S>>(&self, feature: F) -> Result<()> {
+        feature.__write(self.scope, Some(F::__inactive())).await
     }
 
     /// Delete this scope's stored value, so the next check resolves it again.
@@ -779,10 +878,8 @@ impl<S: HasFeatures> Features<'_, S> {
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn forget<F: Feature<Scope = S>>(&self, feature: F) -> Result<()> {
-        let _ = feature;
-
-        check::write::<F>(self.scope, None).await
+    pub async fn forget<F: __For<S>>(&self, feature: F) -> Result<()> {
+        feature.__write(self.scope, None).await
     }
 
     /// The value of every feature of this scope's type, keyed by stored name, as JSON. Inactive
@@ -823,78 +920,73 @@ impl Everyone {
     ///
     /// # Errors
     ///
-    /// Fails when the store fails.
+    /// Fails when the store fails, or for an [`AnyFlag`] that doesn't fit.
     ///
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn activate<F: Feature<Value = bool>>(&self, feature: F) -> Result<()> {
-        let _ = feature;
-
-        check::write_everyone::<F>(Some(true)).await
+    pub async fn activate<F: __Activate>(&self, feature: F) -> Result<()> {
+        feature.__write_everyone(Some(feature.__active()?)).await
     }
 
     /// Store `Some(value)` over every stored value.
     ///
     /// # Errors
     ///
-    /// Fails when the value doesn't serialize, or the store fails.
+    /// Fails when the value doesn't serialize or the store fails, or for an [`AnyFlag`] that doesn't fit.
     ///
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn activate_with<F, T>(&self, feature: F, value: T) -> Result<()>
-    where
-        F: Feature<Value = Option<T>>,
-    {
-        let _ = feature;
-
-        check::write_everyone::<F>(Some(Some(value))).await
+    pub async fn activate_with<F: __ActivateWith<T>, T>(&self, feature: F, value: T) -> Result<()> {
+        feature.__write_everyone(Some(feature.__with(value)?)).await
     }
 
     /// Store the inactive value, `false` or `None`, over every stored value.
     ///
     /// # Errors
     ///
-    /// Fails when the store fails.
+    /// Fails when the store fails, or for an [`AnyFlag`] that doesn't fit.
     ///
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn deactivate<F: Feature>(&self, feature: F) -> Result<()> {
-        let _ = feature;
-
-        check::write_everyone::<F>(Some(sealed::Sealed::inactive())).await
+    pub async fn deactivate<F: __Flag>(&self, feature: F) -> Result<()> {
+        feature.__write_everyone(Some(F::__inactive())).await
     }
 
     /// Delete every stored value of the feature, so every scope resolves it again.
     ///
     /// # Errors
     ///
-    /// Fails when the store fails.
+    /// Fails when the store fails, or for an [`AnyFlag`] that doesn't fit.
     ///
     /// # Panics
     ///
     /// Panics outside the application.
-    pub async fn forget<F: Feature>(&self, feature: F) -> Result<()> {
-        let _ = feature;
-
-        check::write_everyone::<F>(None).await
+    pub async fn forget<F: __Flag>(&self, feature: F) -> Result<()> {
+        feature.__write_everyone(None).await
     }
 }
 
 /// A scope whose type a [`__Registration`] knows, or `None` for a guest.
 type Erased<'a> = Option<&'a (dyn Any + Send + Sync)>;
 
-/// One `#[flag]`, for [`Features::all`], [`ShareFeatures`], and `feature:purge --except-defined`.
+/// One `#[flag]`, for [`AnyFlag`], [`Features::all`], [`ShareFeatures`], and
+/// `feature:purge --except-defined`.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct __Registration {
     name: &'static str,
     type_name: fn() -> &'static str,
     scope: fn() -> TypeId,
+    scope_name: fn() -> &'static str,
+    rich: bool,
     lookup: fn(&Context, Erased<'_>) -> Result<check::Lookup<serde_json::Value>>,
     settle: Settle,
+    value: for<'a> fn(Erased<'a>) -> BoxFuture<'a, Result<serde_json::Value>>,
+    write: for<'a> fn(Erased<'a>, Option<serde_json::Value>) -> BoxFuture<'a, Result<()>>,
+    write_everyone: fn(Option<serde_json::Value>) -> BoxFuture<'static, Result<()>>,
 }
 
 /// [`check::settle`] for one feature, with its value as JSON.
@@ -913,8 +1005,13 @@ impl __Registration {
             name: F::NAME,
             type_name: std::any::type_name::<F>,
             scope: TypeId::of::<F::Scope>,
+            scope_name: std::any::type_name::<F::Scope>,
+            rich: <F::Value as sealed::Sealed>::RICH,
             lookup: lookup_json::<F>,
             settle: settle_json::<F>,
+            value: value_json::<F>,
+            write: write_json::<F>,
+            write_everyone: write_everyone_json::<F>,
         }
     }
 }
@@ -942,13 +1039,37 @@ fn settle_json<'a, F: Feature>(
     })
 }
 
+fn value_json<F: Feature>(scope: Erased<'_>) -> BoxFuture<'_, Result<serde_json::Value>> {
+    Box::pin(async move { sealed::Sealed::to_json(&check::value::<F>(downcast::<F>(scope)).await?) })
+}
+
+fn write_json<F: Feature>(scope: Erased<'_>, value: Option<serde_json::Value>) -> BoxFuture<'_, Result<()>> {
+    Box::pin(async move { check::write::<F>(downcast::<F>(scope), decode::<F>(value)?).await })
+}
+
+fn write_everyone_json<F: Feature>(value: Option<serde_json::Value>) -> BoxFuture<'static, Result<()>> {
+    Box::pin(async move { check::write_everyone::<F>(decode::<F>(value)?).await })
+}
+
+/// The flag's value from an [`AnyFlag`]'s JSON, or a `422` naming the flag when it doesn't fit.
+fn decode<F: Feature>(value: Option<serde_json::Value>) -> Result<Option<F::Value>> {
+    value
+        .map(sealed::Sealed::decode)
+        .transpose()
+        .map_err(|error| crate::abort_with(422, format!("The value doesn't fit the `{}` flag: {error}", F::NAME)))
+}
+
+fn erase<S: HasFeatures>(scope: Option<&S>) -> Erased<'_> {
+    scope.map(|scope| scope as &(dyn Any + Send + Sync))
+}
+
 fn downcast<F: Feature>(scope: Erased<'_>) -> Option<&F::Scope> {
     scope.and_then(|scope| scope.downcast_ref::<F::Scope>())
 }
 
 /// Every registered feature of the scope type `S`, paired with the scope to check it for.
 fn registered<S: HasFeatures>(scope: Option<&S>) -> impl Iterator<Item = (&'static __Registration, Erased<'_>)> {
-    let scope = scope.map(|scope| scope as &(dyn Any + Send + Sync));
+    let scope = erase(scope);
 
     inventory::iter::<__Registration>
         .into_iter()

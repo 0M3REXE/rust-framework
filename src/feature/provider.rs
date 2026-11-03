@@ -46,11 +46,6 @@ struct Purge {
 #[crate::console::command]
 impl Purge {
     async fn handle(mut self, store: Inject<Store>, console: &mut Console) -> Result<()> {
-        let defined = |name: &str| {
-            inventory::iter::<__Registration>
-                .into_iter()
-                .any(|feature| feature.name == name)
-        };
         let stored = store.stored_names().await?;
         let mut features = if self.features.is_empty() {
             stored
@@ -60,13 +55,20 @@ impl Purge {
             let (known, unknown): (Vec<_>, Vec<_>) = self
                 .features
                 .into_iter()
-                .partition(|feature| stored.contains(feature) || defined(feature));
+                .partition(|feature| stored.contains(feature) || super::find(feature).is_some());
             for feature in unknown {
-                console.warn(format!("Feature `{feature}` isn't defined or stored."));
+                match super::any::similar(&feature) {
+                    Some(similar) => console.warn(format!(
+                        "Feature `{feature}` isn't defined or stored. Did you mean `{similar}`?"
+                    )),
+                    None => console.warn(format!("Feature `{feature}` isn't defined or stored.")),
+                }
             }
             known
         };
-        features.retain(|feature| !self.except.contains(feature) && !(self.except_defined && defined(feature)));
+        features.retain(|feature| {
+            !self.except.contains(feature) && !(self.except_defined && super::find(feature).is_some())
+        });
         if features.is_empty() {
             console.info("No features to purge.");
             return Ok(());
