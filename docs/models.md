@@ -18,6 +18,12 @@
     - [Reloading](#reloading)
 - [Deleting models](#deleting-models)
 - [Route model binding](#route-model-binding)
+- [Events](#events)
+    - [Muting events](#muting-events)
+- [Hooks](#hooks)
+- [Scopes](#scopes)
+    - [Local scopes](#local-scopes)
+    - [Global scopes](#global-scopes)
 
 Relationships between models have their own guide, [model relationships](model-relationships.md).
 
@@ -363,3 +369,172 @@ pub async fn update(mut post: Post, Valid(input): Valid<UpdatePost>) -> laravel:
 ```
 
 To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend")`.
+
+<a name="events"></a>
+## Events
+
+Writing one model dispatches an [event](events.md) after the write. A listener takes `Event<Created<User>>`, `Event<Updated<User>>`, or `Event<Deleted<User>>` from `laravel::model`:
+
+```rust
+use laravel::event::{Event, listener};
+use laravel::model::{Created, Updated};
+
+#[listener(after_commit)]
+async fn send_welcome(event: Event<Created<User>>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+    mailer.welcome(&event.model).await
+}
+
+#[listener]
+async fn reverify(event: Event<Updated<User>>) -> laravel::Result<()> {
+    if event.changes.has(User::email) {
+        // ...
+    }
+    Ok(())
+}
+```
+
+Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. `Updated` also has `changes`, the columns whose values changed. `changes.has(User::email)` tells whether a column changed. `changes.old(User::email)` and `changes.new(User::email)` return its values as `db::Value`, and iterating `changes` gives each `Change` with its `column`, `old`, and `new`. When `update` moves `updated_at`, `changes` includes it.
+
+A listener's error reaches the code that wrote the model, after the write. Inside `db::transaction`, a plain listener runs at once, and a `#[listener(after_commit)]` listener waits for the commit and doesn't run after a rollback.
+
+This table lists what each write runs:
+
+| Write | Hook | Event |
+| --- | --- | --- |
+| `create`, `create_many`, and `create` through a relation, such as `user.posts().create(..)` | `creating` | `Created` |
+| `first_or_create`, `create_or_first`, and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
+| `update` and `increment` | `updating` | `Updated`, unless nothing changed |
+| `delete` and `destroy` | `deleting` | `Deleted` for each model |
+| `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
+
+`update` with no changes runs no query, no hook, and no event. Query writes and `upsert` change rows without reading them as models, so they run neither hooks nor events.
+
+<a name="muting-events"></a>
+### Muting events
+
+`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `creating` sets is still written:
+
+```rust
+use laravel::model;
+
+model::without_events(async {
+    User::create(admin).await?;
+    Ok::<_, laravel::Error>(())
+})
+.await?;
+```
+
+Work that the future starts with `tokio::spawn` dispatches events as usual.
+
+<a name="hooks"></a>
+## Hooks
+
+Hooks run before a write. A hook can change what's written, or return an error to stop the write. Declare the model `#[model(hooks)]` and implement `Hooks`. Every method has a default that does nothing, so implement only the ones you need. A model without `hooks` gets the defaults from the macro:
+
+```rust
+use laravel::model::{Changes, Draft, Hooks, model};
+use laravel::str::Str;
+
+#[model(hooks)]
+#[derive(Clone)]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+    pub slug: String,
+    pub locked: bool,
+}
+
+impl Hooks for Post {
+    async fn creating(post: &mut Draft<Self>) -> laravel::Result<()> {
+        if let Some(slug) = post.get(Post::title).map(|title| title.slug()) {
+            post.set(Post::slug, slug);
+        }
+        Ok(())
+    }
+
+    async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
+        if changes.has(Post::title) {
+            self.slug = self.title.slug();
+        }
+        Ok(())
+    }
+
+    async fn deleting(&self) -> laravel::Result<()> {
+        laravel::abort_if(self.locked, 409)
+    }
+}
+```
+
+| Hook | Receives | Runs |
+| --- | --- | --- |
+| `creating` | The `Draft` of values that `create` is about to insert | Before the insert |
+| `updating` | The model with its changes, and the `Changes` | Before the update. Changes the hook makes to the model are written too |
+| `deleting` | The model | Before the delete |
+
+`creating` receives a `Draft` rather than the model, because there's no model until the row is inserted. A fill struct can leave out columns that the database fills, such as the key and `#[default]` columns. The draft holds the fill struct's values and, through a relation, the foreign key. `draft.get(Post::title)` reads a value, and `draft.set(Post::slug, ..)` sets one. The key and the timestamps aren't in the draft yet.
+
+An error from a hook stops the write, and the caller gets the error. When `updating` fails, the model keeps its changes, as when the update query fails.
+
+<a name="scopes"></a>
+## Scopes
+
+<a name="local-scopes"></a>
+### Local scopes
+
+A local scope is a function that returns a condition. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relation queries:
+
+```rust
+use laravel::db::Condition;
+
+impl User {
+    pub fn popular() -> Condition {
+        User::votes.gt(100)
+    }
+
+    pub fn of_type(kind: &str) -> Condition {
+        User::kind.eq(kind)
+    }
+}
+
+let admins = User::query().filter(User::popular() & User::of_type("admin")).get().await?;
+let posts = Post::query().has_where(Post::user, User::popular()).get().await?;
+```
+
+A scope that orders or limits takes the query and returns it:
+
+```rust
+impl Post {
+    pub fn trending(query: Builder<Post>) -> Builder<Post> {
+        query.filter(Post::votes.gt(10)).order_by(Post::votes.desc()).limit(10)
+    }
+}
+
+let posts = Post::trending(Post::query()).get().await?;
+```
+
+<a name="global-scopes"></a>
+### Global scopes
+
+A global scope adds clauses to every query of a model. Implement `global_scope` in the model's `Hooks`:
+
+```rust
+impl Hooks for Document {
+    fn global_scope(query: Builder<Self>) -> Builder<Self> {
+        query.filter(Document::archived.eq(false))
+    }
+}
+```
+
+The scope applies to `Document::query()` and everything built on it: `all`, `find`, `first_where`, `destroy`, relation queries such as `team.documents()`, eager loads, relation filters such as `has`, and route model binding. A route key that the scope hides is a 404.
+
+`without_global_scope()` removes the scope from one query, including a relation's query or an eager load's query:
+
+```rust
+let every_document = Document::query().without_global_scope().get().await?;
+let teams = Team::query()
+    .with(Team::documents.query(|documents| documents.without_global_scope()))
+    .get()
+    .await?;
+```
+
+A global scope may add filters, joins, and orderings. A query panics when the scope adds anything else, such as a limit, because `without_global_scope()` couldn't remove it. Writes to one model, `fresh`, and `refresh` find the row by its key and skip the scope.

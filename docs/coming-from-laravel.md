@@ -653,7 +653,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 <a name="differs-models"></a>
 ### Models
 
-[Models](models.md) cover retrieving, creating, updating, and deleting rows, route model binding, and [relationships](model-relationships.md). Model events, observers, and scopes aren't built yet. Polymorphic and "through" relationships, `latestOfMany`, custom pivot models, and `withPivot` aren't built either. These differ from Eloquent:
+[Models](models.md) cover retrieving, creating, updating, and deleting rows, route model binding, and [relationships](model-relationships.md). Polymorphic and "through" relationships, `latestOfMany`, custom pivot models, and `withPivot` aren't built either. These differ from Eloquent:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -678,6 +678,14 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
 | `associate($user)`, `dissociate()` | `post.update(\|post: &mut Post\| post.user_id = user.id).await?` |
 | `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Pivot columns beyond the keys aren't built, so nothing is updated |
+| `creating`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
+| `creating` receives the model | `creating` receives a `Draft` of the values to insert, because there's no model before the insert. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)` |
+| The `saving`, `saved`, `retrieved`, and `replicating` events | Not provided. Use the `creating` or `updating` hook, or the `Created` or `Updated` event |
+| Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
+| `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
+| `Model::withoutEvents(fn ..)` and `saveQuietly()` | `model::without_events(async { .. })`. It mutes events only, and hooks still run |
+| `scopePopular($query)` called as `->popular()` | `fn popular() -> Condition` called as `filter(User::popular())`. Scopes combine with `&` and `\|` and work inside `has_where` |
+| `addGlobalScope` with named scopes, and `withoutGlobalScope(Name::class)` | One `global_scope` function per model. `without_global_scope()` removes all of it from one query |
 
 <a name="differs-migrations"></a>
 ### Migrations
@@ -1273,4 +1281,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: model events, observers, and scopes, polymorphic relationships, query pagination, scoped route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: polymorphic relationships, query pagination, scoped route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
