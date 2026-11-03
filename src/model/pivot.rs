@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::ops::Deref;
 use std::panic::Location;
 
-use super::Model;
 use super::query::on;
 use super::relation::{AnyRelation, PivotTable};
+use super::{Fill, Model};
 use crate::Result;
 use crate::db::{Builder, Source, Values, col};
 
@@ -73,6 +73,49 @@ impl<P: Model, N: Model> Pivot<P, N> {
     /// The query of the related models, to add clauses to.
     pub fn query(self) -> Builder<N> {
         self.query
+    }
+
+    /// Insert a related row from `input`, as [`Builder::create`] does, and attach it.
+    ///
+    /// # Errors
+    /// Fails as [`Builder::create`] and [`Self::attach`] do. When attaching fails, the related row
+    /// stays.
+    #[track_caller]
+    pub fn create<F: Fill<N>>(&self, input: F) -> impl Future<Output = Result<N>> + Send + use<P, N, F> {
+        let location = Location::caller();
+        let created = self.query.create(input);
+        let pivot = self.clone();
+        async move {
+            let model = created.await?;
+            pivot
+                .table(location)
+                .insert(pivot.rows([N::META.key.get(&model).clone()]))
+                .await?;
+            Ok(model)
+        }
+    }
+
+    /// Insert a related row from each of `inputs`, one at a time, and attach each, as
+    /// [`Self::create`] does.
+    ///
+    /// # Errors
+    /// Fails as [`Self::create`] does. Rows inserted and attached before the error stay.
+    #[track_caller]
+    pub fn create_many<F: Fill<N>, I: IntoIterator<Item = F>>(
+        &self,
+        inputs: I,
+    ) -> impl Future<Output = Result<Vec<N>>> + Send + use<P, N, F, I> {
+        let location = Location::caller();
+        let created = self.query.create_many(inputs);
+        let pivot = self.clone();
+        async move {
+            let models = created.await?;
+            let rows = pivot.rows(models.iter().map(|model| N::META.key.get(model).clone()));
+            if !rows.is_empty() {
+                pivot.table(location).insert(rows).await?;
+            }
+            Ok(models)
+        }
     }
 
     /// Insert a pivot row for each of `keys`, in one statement. It doesn't check for existing rows.
@@ -185,11 +228,7 @@ impl<P: Model, N: Model> Pivot<P, N> {
             .table(location)
             .order_by(self.table.related_pivot_key)
             .pluck::<N::Key>(self.table.related_pivot_key);
-        let pivot = Self {
-            table: self.table,
-            parent: self.parent.clone(),
-            query: self.query.clone(),
-        };
+        let pivot = self.clone();
         async move {
             let changes = decide(linked.await?);
             if !changes.detached.is_empty() {
@@ -231,6 +270,16 @@ impl<P: Model, N: Model> Pivot<P, N> {
                     .set(self.table.related_pivot_key, key)
             })
             .collect()
+    }
+}
+
+impl<P: Model, N: Model> Clone for Pivot<P, N> {
+    fn clone(&self) -> Self {
+        Self {
+            table: self.table,
+            parent: self.parent.clone(),
+            query: self.query.clone(),
+        }
     }
 }
 

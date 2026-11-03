@@ -87,6 +87,12 @@ pub struct NewComment {
     pub body: String,
 }
 
+#[derive(Fill)]
+#[fill(Tag)]
+pub struct NewTag {
+    pub name: String,
+}
+
 fn app() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -553,6 +559,19 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
                 .collect();
             assert_eq!(created, [(5, "x"), (5, "y")]);
             assert_eq!(post.comments().count().await?, 2);
+
+            let tag = post.tags().create(NewTag { name: "new".into() }).await?;
+            let tags = post
+                .tags()
+                .create_many([NewTag { name: "x".into() }, NewTag { name: "y".into() }])
+                .await?;
+            let linked = post.tags().query().order_by(Tag::id).pluck(Tag::name).await?;
+            assert_eq!((tag.id, tags.len()), (4, 2));
+            assert_eq!(
+                linked,
+                ["new", "x", "y"],
+                "creating through a pivot attaches the new rows"
+            );
 
             Ok(())
         })
