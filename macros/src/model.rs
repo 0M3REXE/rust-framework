@@ -6,7 +6,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token};
 
-use crate::relation::{Relation, Serde};
+use crate::relation::{Relation, Rename, Serde};
 use crate::syntax;
 
 /// `#[model(table = "..", connection = "..", route_key = "..", hooks)]`.
@@ -735,21 +735,49 @@ fn check_name(field: &Field) -> syn::Result<()> {
     Ok(())
 }
 
-/// Which of serde's `Serialize` and `Deserialize` the struct derives.
+/// Which of serde's `Serialize` and `Deserialize` the struct derives, and the `rename_all` rule
+/// that serde applies to its fields for each.
 fn derives_serde(attrs: &[Attribute]) -> syn::Result<Serde> {
-    let mut serde = Serde {
-        serialize: false,
-        deserialize: false,
-    };
+    let (mut serialize, mut deserialize) = (false, false);
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
         let derives = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)?;
         for segment in derives.iter().filter_map(|derive| derive.segments.last()) {
-            serde.serialize |= segment.ident == "Serialize";
-            serde.deserialize |= segment.ident == "Deserialize";
+            serialize |= segment.ident == "Serialize";
+            deserialize |= segment.ident == "Deserialize";
         }
     }
+    let (mut serialize_rule, mut deserialize_rule) = (Rename::None, Rename::None);
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("rename_all") {
+                if meta.input.peek(Token![=]) {
+                    meta.value()?.parse::<syn::Expr>()?;
+                } else if !meta.input.is_empty() && !meta.input.peek(Token![,]) {
+                    meta.input.parse::<proc_macro2::Group>()?;
+                }
+                return Ok(());
+            }
+            if meta.input.peek(Token![=]) {
+                let rule = Rename::parse(&meta.value()?.parse()?)?;
+                (serialize_rule, deserialize_rule) = (rule, rule);
+                return Ok(());
+            }
+            meta.parse_nested_meta(|direction| {
+                let rule = Rename::parse(&direction.value()?.parse()?)?;
+                if direction.path.is_ident("serialize") {
+                    serialize_rule = rule;
+                } else if direction.path.is_ident("deserialize") {
+                    deserialize_rule = rule;
+                }
+                Ok(())
+            })
+        })?;
+    }
 
-    Ok(serde)
+    Ok(Serde {
+        serialize: serialize.then_some(serialize_rule),
+        deserialize: deserialize.then_some(deserialize_rule),
+    })
 }
 
 /// The field marked `#[key]`, or the `id` field.

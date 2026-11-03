@@ -387,3 +387,5 @@ serde_json::to_string(&user)?;
 ```
 
 When a model derives `Deserialize`, it reads both keys back, so the restored model has the same relationships loaded and counted.
+
+A `#[serde(rename_all = "..")]` on the model renames both keys as it renames the columns, so with `camelCase`, a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.

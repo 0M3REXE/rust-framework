@@ -7,11 +7,62 @@ use syn::{Field, GenericArgument, Ident, LitStr, Meta, PathArguments, Type, pars
 use crate::model::{Column, snake_case};
 use crate::syntax;
 
-/// Which of serde's traits a model derives.
+/// Which of serde's traits a model derives, with the `rename_all` rule of each.
 #[derive(Clone, Copy)]
 pub(crate) struct Serde {
-    pub(crate) serialize: bool,
-    pub(crate) deserialize: bool,
+    pub(crate) serialize: Option<Rename>,
+    pub(crate) deserialize: Option<Rename>,
+}
+
+/// A serde `rename_all` rule, as it renames a snake_case field.
+#[derive(Clone, Copy)]
+pub(crate) enum Rename {
+    None,
+    Upper,
+    Pascal,
+    Camel,
+    Kebab,
+    ScreamingKebab,
+}
+
+impl Rename {
+    /// The rule that serde names `rule`, such as `camelCase`.
+    pub(crate) fn parse(rule: &LitStr) -> syn::Result<Self> {
+        Ok(match rule.value().as_str() {
+            "lowercase" | "snake_case" => Self::None,
+            "UPPERCASE" | "SCREAMING_SNAKE_CASE" => Self::Upper,
+            "PascalCase" => Self::Pascal,
+            "camelCase" => Self::Camel,
+            "kebab-case" => Self::Kebab,
+            "SCREAMING-KEBAB-CASE" => Self::ScreamingKebab,
+            _ => return Err(syn::Error::new_spanned(rule, "unknown serde `rename_all` rule")),
+        })
+    }
+
+    /// `field` renamed as serde renames a field.
+    fn apply(self, field: &str) -> String {
+        match self {
+            Self::None => field.to_owned(),
+            Self::Upper => field.to_ascii_uppercase(),
+            Self::Pascal | Self::Camel => {
+                let mut renamed = String::with_capacity(field.len());
+                let mut capitalize = matches!(self, Self::Pascal);
+                for character in field.chars() {
+                    if character == '_' {
+                        capitalize = true;
+                    } else if capitalize {
+                        renamed.push(character.to_ascii_uppercase());
+                        capitalize = false;
+                    } else {
+                        renamed.push(character);
+                    }
+                }
+                renamed
+            }
+            Self::Kebab => field.replace('_', "-"),
+            Self::ScreamingKebab => field.to_ascii_uppercase().replace('_', "-"),
+        }
+    }
 }
 
 /// What a relation attribute declares.
@@ -101,12 +152,12 @@ impl Relation {
         let ident = field.ident.clone().expect("named fields have names");
         let (related, related_name, optional) = related(&field.ty, kind)?;
         let field_name = ident.unraw().to_string();
-        if serde.serialize || serde.deserialize {
-            let serialize = serde.serialize.then(|| {
+        if serde.serialize.is_some() || serde.deserialize.is_some() {
+            let serialize = serde.serialize.map(|_| {
                 let path = format!("{model}::__serialize_{field_name}");
                 quote!(serialize_with = #path,)
             });
-            let deserialize = serde.deserialize.then(|| {
+            let deserialize = serde.deserialize.map(|_| {
                 let path = format!("{model}::__deserialize_{field_name}");
                 quote!(deserialize_with = #path,)
             });
@@ -133,11 +184,14 @@ impl Relation {
     pub(crate) fn serde(&self, model: &Ident) -> TokenStream {
         let Self { ident, ty, serde, .. } = self;
         let field = ident.unraw().to_string();
-        let keys = [
-            LitStr::new(&field, ident.span()),
-            LitStr::new(&format!("{field}_count"), ident.span()),
-        ];
-        let serialize = serde.serialize.then(|| {
+        let keys = |rename: Rename| {
+            [
+                LitStr::new(&rename.apply(&field), ident.span()),
+                LitStr::new(&rename.apply(&format!("{field}_count")), ident.span()),
+            ]
+        };
+        let serialize = serde.serialize.map(|rename| {
+            let keys = keys(rename);
             let function = format_ident!("__serialize_{field}");
             quote! {
                 #[doc(hidden)]
@@ -149,7 +203,8 @@ impl Relation {
                 }
             }
         });
-        let deserialize = serde.deserialize.then(|| {
+        let deserialize = serde.deserialize.map(|rename| {
+            let keys = keys(rename);
             let function = format_ident!("__deserialize_{field}");
             let name = self.name(model);
             quote! {

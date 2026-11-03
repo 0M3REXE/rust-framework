@@ -77,6 +77,16 @@ pub struct Category {
     pub children: HasMany<Category>,
 }
 
+#[model(table = "users")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Writer {
+    pub id: i64,
+    pub name: String,
+    #[has_many(foreign_key = "user_id")]
+    pub blog_posts: HasMany<Post>,
+}
+
 #[derive(Fill)]
 #[fill(Post)]
 pub struct NewPost {
@@ -966,6 +976,37 @@ async fn serialization_writes_loaded_relations_and_counts() -> laravel::Result<(
 }
 
 #[tokio::test]
+async fn relations_serialize_under_the_names_of_the_models_serde_rename_all() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let writer = Writer::query()
+                .with(Writer::blog_posts.query(|posts| posts.filter(Post::title.eq("Four"))))
+                .with_count(Writer::blog_posts)
+                .find_or_fail(2)
+                .await?;
+            let serialized = serde_json::to_value(&writer)?;
+            assert_eq!(
+                serialized,
+                json!({
+                    "id": 2,
+                    "name": "Abigail",
+                    "blogPosts": [{ "id": 4, "user_id": 2, "editor_id": null, "title": "Four", "votes": 5 }],
+                    "blogPostsCount": 1,
+                })
+            );
+
+            let restored: Writer = serde_json::from_value(serialized)?;
+            assert_eq!(
+                (titles(&restored.blog_posts), restored.blog_posts.count()),
+                (vec!["Four"], 1)
+            );
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn updating_a_belongs_to_relation_replaces_the_loaded_model() -> laravel::Result<()> {
     app()
         .scope(async || {
@@ -991,3 +1032,4 @@ async fn updating_a_belongs_to_relation_replaces_the_loaded_model() -> laravel::
         })
         .await
 }
+
