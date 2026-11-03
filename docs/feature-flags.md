@@ -1,0 +1,515 @@
+# Feature flags
+
+- [Introduction](#introduction)
+- [Defining features](#defining-features)
+    - [Stored names](#stored-names)
+    - [Asynchronous features](#asynchronous-features)
+    - [Services and config](#services-and-config)
+- [Checking features](#checking-features)
+    - [Users](#users)
+    - [Teams and other scopes](#teams-and-other-scopes)
+    - [Guests](#guests)
+    - [Application-wide features](#application-wide-features)
+- [Rich values](#rich-values)
+- [Before hooks](#before-hooks)
+- [Updating values](#updating-values)
+    - [Every scope at once](#every-scope-at-once)
+    - [Purging features](#purging-features)
+- [Eager loading](#eager-loading)
+- [Sharing features with pages](#sharing-features-with-pages)
+- [Middleware](#middleware)
+- [Storage](#storage)
+    - [The features table](#the-features-table)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+Feature flags let you ship code before everyone sees it. You can turn a new API on for staff first, then for one customer in a hundred, then for everyone, without a deploy at each step.
+
+A feature in Laravel Omega is a function. The function decides the feature's first value for a user, a team, or the whole application. Laravel Omega stores that value, so the user keeps the same answer on every later request until you change it:
+
+```rust
+use laravel::feature::{self, flag};
+
+#[flag]
+pub fn new_api(user: &User) -> bool {
+    user.is_staff || feature::odds(1, 100)
+}
+```
+
+```rust
+if user.features().active(new_api).await? {
+    // ...
+}
+```
+
+<a name="defining-features"></a>
+## Defining features
+
+Mark a function with `#[flag]`. Put your features where you like, such as `src/features.rs`. Laravel Omega finds every feature in your application without registration.
+
+The function takes the scope it decides for, usually your user type, and returns whether the feature is active:
+
+```rust
+// src/features.rs
+use laravel::feature::{self, flag};
+
+/// Staff get the new API, then one customer in a hundred.
+#[flag]
+pub fn new_api(user: &User) -> bool {
+    user.is_staff || feature::odds(1, 100)
+}
+```
+
+`#[flag]` turns the function into a unit struct of the same name. You pass that struct when you check the feature, so a misspelled feature doesn't compile. You can't call the function yourself.
+
+Wherever you import a feature, its struct takes the name, so a local variable can't use it. `let new_checkout = user.features().active(new_checkout).await?` fails with E0308, because Rust reads `new_checkout` after `let` as the unit struct, not a new variable. To keep the names free, import the module and name features through it:
+
+```rust
+use crate::features;
+
+let new_checkout = user.features().active(features::new_checkout).await?;
+```
+
+The function runs once for each user, on that user's first check. Later checks read the stored value. `feature::odds(wins, out_of)` returns `true` with odds of `wins` in `out_of`, so a lottery rollout gives each user one draw and remembers the result.
+
+<a name="stored-names"></a>
+### Stored names
+
+The store keeps each value under the feature's name, which is the function's name, such as `new_api`. To choose another name, pass `name`:
+
+```rust
+#[flag(name = "purchase-button")]
+pub fn purchase_button(_user: &User) -> Option<ButtonColor> {
+    Some(ButtonColor::SeafoamGreen)
+}
+```
+
+A feature's stored values belong to its name, so renaming the function orphans them. Pass the old name with `name` when you rename a function. Two features with the same name stop the application from booting.
+
+<a name="asynchronous-features"></a>
+### Asynchronous features
+
+A feature can be async and return a `laravel::Result`. When the function fails, the check fails with its error, and nothing is stored. The next check runs the function again.
+
+<a name="services-and-config"></a>
+### Services and config
+
+After the scope, the function can take `Inject<T>` [services](container.md#in-handlers) and `Section<T>` [config sections](configuration.md#your-own-config-sections), in any order:
+
+```rust
+use laravel::container::Inject;
+
+#[flag]
+pub async fn billing_v2(team: &Team, plans: Inject<Plans>) -> laravel::Result<bool> {
+    plans.is_enterprise(team).await
+}
+```
+
+Laravel Omega resolves them only when the function runs, on a scope's first check. A check that reads a stored value doesn't resolve them, so a stored value stays the same when the config changes. When Laravel Omega can't resolve a service, the check fails with an error that names the feature.
+
+An [application-wide feature](#application-wide-features) has no scope, so it takes only services and config sections. Its function runs once for the whole application, so config suits a value that should stay fixed after that first decision, such as the search engine the application starts with:
+
+```rust
+use laravel::config::Section;
+
+#[flag]
+pub fn search_engine(search: Section<Search>) -> Option<SearchEngine> {
+    Some(search.default_engine)
+}
+```
+
+The first check stores the configured engine, as a [rich value](#rich-values). A later change to `default_engine` doesn't change the stored value, so the application stays on one engine until you change the feature, for example with `feature::activate_with`. To follow the config on every check instead, read it in a [before hook](#before-hooks).
+
+<a name="checking-features"></a>
+## Checking features
+
+A scope is what a feature is checked for, such as a user or a team. The type that the function borrows is the feature's scope type. You check a feature on a value of that type, through its `features` method, which returns a `Features<'_, S>` for the scope type `S`. The prelude imports `HasFeatures`, which provides `features`.
+
+<a name="users"></a>
+### Users
+
+Your user type has features with no setup, because every [`Authenticatable`](authentication.md#your-user-type) type implements `HasFeatures`. To check a feature in a handler, take the logged-in user as an `Authenticated<User>` argument:
+
+```rust
+use laravel::auth::Authenticated;
+
+pub async fn index(user: Authenticated<User>) -> laravel::Result<Response> {
+    if user.features().active(new_api).await? {
+        return servers::v2::index().await;
+    }
+
+    servers::v1::index().await
+}
+```
+
+On a page that guests can also see, take `Auth<User>` and call `user`, which returns `None` for a guest. [Guests](#guests) shows how to check features then.
+
+`value` returns the feature's value, which is the `bool` or the [rich value](#rich-values) the function returns:
+
+```rust
+let color: Option<ButtonColor> = user.features().value(purchase_button).await?;
+```
+
+Each feature checks one scope type. `team.features().active(new_api)` doesn't compile when `new_api` takes a `&User`.
+
+The store files a user's values under the type's name and the user's ID, as `User|42`. Renaming your user type changes the key and orphans every stored value of the type.
+
+Within one request, every check of a feature for one user sees the same stored value. The first check reads the store, and later checks reuse what it read. A command, a job, and each [`Application::scope`](context.md#working-outside-a-request) work the same way. The next request reads the store again, so it sees changes made by other requests.
+
+<a name="teams-and-other-scopes"></a>
+### Teams and other scopes
+
+To check features for another type, such as a team, implement `HasFeatures` for it. `feature_key` returns the key that the store files the scope's values under:
+
+```rust
+use laravel::feature::{HasFeatures, ScopeKey};
+
+impl HasFeatures for Team {
+    fn feature_key(&self) -> ScopeKey {
+        ScopeKey::new("Team", self.id)
+    }
+}
+```
+
+`ScopeKey::new("Team", 42)` is `Team|42`. Use a short kind that never changes, because a new key orphans every stored value of the type.
+
+Then check team features on a team:
+
+```rust
+if team.features().active(billing_v2).await? {
+    // ...
+}
+```
+
+To check a feature for the logged-in user's team, find the team in your handler, then call `features` on it.
+
+<a name="guests"></a>
+### Guests
+
+A feature whose function takes `&User` is inactive for guests. The function doesn't run, and nothing is stored.
+
+To decide for guests too, take `Option<&User>`. The function then runs with `None` for a guest:
+
+```rust
+#[flag]
+pub fn holiday_banner(user: Option<&User>) -> bool {
+    user.is_none_or(|user| !user.is_staff)
+}
+```
+
+Every guest shares one stored value. To check a feature when there's no user, call `feature::guest::<User>()`, which checks and changes features for guests:
+
+```rust
+use laravel::auth::Auth;
+use laravel::feature;
+
+pub async fn home(auth: Auth<User>) -> laravel::Result<Response> {
+    let user = auth.user().await?;
+    let features = match &user {
+        Some(user) => user.features(),
+        None => feature::guest::<User>(),
+    };
+
+    if features.active(holiday_banner).await? {
+        // ...
+    }
+    // ...
+}
+```
+
+<a name="application-wide-features"></a>
+### Application-wide features
+
+A function without a scope parameter decides one value for the whole application. Its scope type is `()`:
+
+```rust
+#[flag]
+pub fn maintenance_banner() -> bool {
+    false
+}
+```
+
+Check and change application-wide features with the functions in `laravel::feature`:
+
+```rust
+if feature::active(maintenance_banner).await? {
+    // ...
+}
+```
+
+These functions take only application-wide features. `feature::active(new_api)` doesn't compile when `new_api` takes a `&User`, and the compiler tells you to call `user.features().active(new_api)`.
+
+The scope of an application-wide feature is `()`, so `().features()` returns its `Features` too. `().features().active(maintenance_banner)` does the same as `feature::active(maintenance_banner)`.
+
+<a name="rich-values"></a>
+## Rich values
+
+A feature can carry a value, such as which button color a user sees. Return `Option<T>`, where `Some` is active with a value and `None` is inactive:
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ButtonColor {
+    BlueSapphire,
+    SeafoamGreen,
+    TartOrange,
+}
+
+#[flag(name = "purchase-button")]
+pub fn purchase_button(_user: &User) -> Option<ButtonColor> {
+    Some(ButtonColor::SeafoamGreen)
+}
+```
+
+```rust
+match user.features().value(purchase_button).await? {
+    Some(color) => { /* ... */ }
+    None => { /* ... */ }
+}
+```
+
+The store keeps values as JSON. `T` implements `Serialize`, `Deserialize`, and `Clone`, and `None` is stored as `false`. When a stored value no longer fits the type, for example because you removed an enum variant, Laravel Omega runs the function again, replaces the stored value, and logs a warning.
+
+<a name="before-hooks"></a>
+## Before hooks
+
+A before hook runs on every check, before Laravel Omega reads the stored value. Use it to override stored values without changing them, for example to pause a rollout. Name the hook with `before`:
+
+```rust
+#[flag(before = new_checkout_paused)]
+pub fn new_checkout(_user: &User) -> bool {
+    feature::odds(1, 10)
+}
+
+fn new_checkout_paused(user: &User) -> Option<bool> {
+    laravel::config().section::<Flags>().checkout_paused.then_some(user.is_staff)
+}
+```
+
+The hook takes the feature's scope parameter, such as `&User` or `Option<&User>`, and returns an `Option` of the feature's value. It can't take services or config sections, so it reads config with `laravel::config()`. `Some` is the value for this check, and the store keeps what it had. `None` lets the stored value decide. In the example, while `checkout_paused` is set, only staff see the new checkout. When it's unset, every user gets their stored value back.
+
+The hook is a plain function, not async, because it runs on every check. It doesn't run for guests when the feature takes `&User`.
+
+The hook of an [application-wide feature](#application-wide-features) takes no parameters. Because it runs on every check, it lets the feature follow the config. This feature is active while `read_only` is set, and the stored value decides when it isn't:
+
+```rust
+#[flag(before = read_only_from_config)]
+pub fn read_only_mode() -> bool {
+    false
+}
+
+fn read_only_from_config() -> Option<bool> {
+    laravel::config().section::<Flags>().read_only.then_some(true)
+}
+```
+
+<a name="updating-values"></a>
+## Updating values
+
+These methods change a scope's stored value:
+
+```rust
+user.features().activate(new_api).await?;
+user.features().activate_with(purchase_button, ButtonColor::TartOrange).await?;
+user.features().deactivate(new_api).await?;
+user.features().forget(purchase_button).await?;
+```
+
+- `activate` stores `true`. It works only for features that return `bool`.
+- `activate_with` stores `Some(value)`. It works only for features that return `Option<T>`.
+- `deactivate` stores `false` or `None`.
+- `forget` deletes the stored value, so the next check runs the function again.
+
+The rest of the request sees the new value. For application-wide features, call the functions of the same names, as in `feature::deactivate(maintenance_banner).await?`. On `feature::guest::<User>()`, these methods change the value that every guest shares. They return an error when the feature doesn't run for guests.
+
+<a name="every-scope-at-once"></a>
+### Every scope at once
+
+`feature::everyone()` changes every stored value of a feature:
+
+```rust
+feature::everyone().activate(new_api).await?;
+feature::everyone().activate_with(purchase_button, ButtonColor::BlueSapphire).await?;
+feature::everyone().deactivate(new_api).await?;
+feature::everyone().forget(new_api).await?;
+```
+
+`activate`, `activate_with`, and `deactivate` change only the values already stored. A user who hasn't been checked yet still gets the function's value on their first check. When a rollout is final, change the function too, or `forget` the feature after you change it.
+
+`forget` deletes every stored value of the feature, so every scope runs the function again on its next check.
+
+<a name="purging-features"></a>
+### Purging features
+
+The `feature:purge` command deletes stored values by name, for example after you remove a feature from your code:
+
+```shell
+cargo run -- feature:purge new_api purchase-button
+```
+
+A name that your application doesn't define and that has no stored values, such as a typo, gets a warning, and the command purges the other names.
+
+Without names, it purges every stored feature. `--except` keeps a feature, and you can repeat it. `--except-defined` keeps every feature your application still defines, so it purges only the features you removed:
+
+```shell
+cargo run -- feature:purge
+cargo run -- feature:purge --except new_api --except purchase-button
+cargo run -- feature:purge --except-defined
+```
+
+<a name="eager-loading"></a>
+## Eager loading
+
+A page that lists many teams and checks a feature for each would query the store once per team. `feature::load` reads every team's value in one query, and runs the function for teams without one:
+
+```rust
+feature::load(billing_v2, &teams).await?;
+
+for team in &teams {
+    let billing = team.features().active(billing_v2).await?;
+    // ...
+}
+```
+
+Later checks in the request use the loaded values. `load` skips scopes the request has already checked, so it never changes an answer the request has seen.
+
+<a name="sharing-features-with-pages"></a>
+## Sharing features with pages
+
+`all` returns the value of every feature of the scope's type, as a JSON object keyed by stored name. Inactive features are `false`, and rich values are their JSON:
+
+```json
+{ "new_api": true, "purchase-button": "seafoam-green", "holiday_banner": false }
+```
+
+With [Inertia](inertia.md), share it from your middleware's [`share`](inertia.md#shared-data), so every page receives it. Find the user with [`request.user()`](authentication.md#retrieving-the-logged-in-user), and use `feature::guest` for a guest:
+
+```rust
+use laravel::feature;
+
+async fn share(&self, request: &Request) -> laravel::Result<Props> {
+    let user: Option<User> = request.user().await?;
+    let features = match &user {
+        Some(user) => user.features().all().await?,
+        None => feature::guest::<User>().all().await?,
+    };
+
+    Ok(props! {
+        features => features,
+    })
+}
+```
+
+For [templates](templates.md), share it from a middleware with `view::share`:
+
+```rust
+use laravel::http::{Next, Request, Response, middleware};
+use laravel::{feature, view};
+
+#[middleware]
+pub async fn share_features(request: Request, next: Next) -> laravel::Result<Response> {
+    let features = match request.user::<User>().await? {
+        Some(user) => user.features().all().await?,
+        None => feature::guest::<User>().all().await?,
+    };
+    view::share("features", features);
+
+    Ok(next.run(request).await)
+}
+```
+
+```jinja
+{% if features.new_api %}
+    <a href="/api/docs">Try the new API</a>
+{% endif %}
+```
+
+`feature::all()` returns the application-wide features. A hidden link doesn't protect anything, so the handler behind it still checks the feature, or its route uses [`EnsureFeatureIsActive`](#middleware).
+
+<a name="middleware"></a>
+## Middleware
+
+`EnsureFeatureIsActive` is route middleware that responds `400 Bad Request` unless a feature is active:
+
+```rust
+use laravel::feature::EnsureFeatureIsActive;
+
+route.get("/api/servers", servers::index).middleware(EnsureFeatureIsActive::new(new_api));
+```
+
+For a user feature, the middleware checks the request's user. A feature that takes `&User` is inactive for guests, so guests get the `400`. A feature that takes `Option<&User>` runs for guests with `None`. An application-wide feature needs no user.
+
+Add the middleware once for each feature a route needs. In debug mode, the response names the inactive feature.
+
+`EnsureFeatureIsActive` can't find a team or another scope in the request, so features of those types don't compile with it. For them, or for another response such as a redirect, write your own [middleware](middleware.md) that finds the scope and calls `scope.features().active(..)`.
+
+<a name="storage"></a>
+## Storage
+
+These environment variables choose where values are stored:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `FEATURE_STORE` | `database` | `database` or `memory` |
+| `DB_FEATURE_CONNECTION` | the default connection | The `database` store's connection |
+| `DB_FEATURE_TABLE` | `features` | The `database` store's table |
+
+The `database` store keeps values in a table, so every server shares one value per user and values survive deploys. Without a database driver feature, the default is `memory`.
+
+The `memory` store keeps values in the application's memory. Each process has its own values, and a restart loses them, so use it for tests and local work.
+
+When two requests check a feature for the same user for the first time at once, both run the function, but only the first value is stored. Both requests return the stored value.
+
+<a name="the-features-table"></a>
+### The features table
+
+The `database` store needs a table, and Laravel Omega doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_FEATURE_TABLE`, use your table name:
+
+```rust
+// database/migrations/2026_01_01_000000_create_features_table.rs
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("features", |table| {
+            table.id();
+            table.string("name");
+            table.string("scope");
+            table.text("value");
+            table.timestamps();
+            table.unique(["name", "scope"]);
+        })
+        .await
+}
+```
+
+Each row holds one feature's value for one scope. The unique index on `name` and `scope` is what makes concurrent first checks agree on one value.
+
+The application boots without the table. The first feature check fails with the database's error, which names the table.
+
+<a name="testing"></a>
+## Testing
+
+Tests use the `memory` store, and each test gets a fresh application, so every test starts with no stored values and needs no features table.
+
+`feature::fake` pins a feature's value for every scope, for the rest of the test:
+
+```rust
+use laravel::Application;
+use laravel::feature;
+use laravel::testing::MakesHttpRequests;
+
+#[laravel::test]
+async fn the_new_api_lists_servers(app: Application) {
+    feature::fake(new_api, true);
+    feature::fake(purchase_button, Some(ButtonColor::TartOrange));
+
+    app.get("/api/servers").await.assert_ok();
+}
+```
+
+To give one user a value and other users another, store the value for that user with `user.features().activate(new_api).await?`.
