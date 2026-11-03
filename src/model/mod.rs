@@ -30,7 +30,7 @@
 mod column;
 mod lifecycle;
 mod loaded;
-mod pivot;
+mod many_to_many;
 mod query;
 mod relation;
 mod route;
@@ -49,12 +49,12 @@ pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updat
 #[doc(hidden)]
 pub use self::loaded::Slot;
 pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne};
-pub use self::pivot::{Pivot, SyncChanges};
+pub use self::many_to_many::{ManyToMany, SyncChanges};
 #[doc(hidden)]
 pub use self::query::__query;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
-pub use self::relation::{__load, __method_id, AnyRelation, Definition, PivotTable};
+pub use self::relation::{__load, __method_id, AnyRelation, Definition, JoinTable};
 pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, RelationQuery};
 #[doc(hidden)]
 pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
@@ -137,7 +137,7 @@ pub use laravel_omega_macros::Fill;
 /// | `#[default]` | The database supplies the column's value when an insert leaves it out |
 /// | `#[belongs_to]` | A [`BelongsTo`] field. Takes `foreign_key` and `owner_key` |
 /// | `#[has_one]`, `#[has_many]` | A [`HasOne`] or [`HasMany`] field. Takes `foreign_key` and `local_key` |
-/// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `foreign_pivot_key`, and `related_pivot_key` |
+/// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `parent_column`, and `related_column` |
 ///
 /// A relation field isn't a column. Rows read from the database leave it unloaded, and `update`
 /// doesn't write it. For each relation field, the macro adds a method of the same name that

@@ -61,7 +61,7 @@ impl Kind {
         match self {
             Self::BelongsTo => &["foreign_key", "owner_key"],
             Self::HasOne | Self::HasMany => &["foreign_key", "local_key"],
-            Self::BelongsToMany => &["table", "foreign_pivot_key", "related_pivot_key"],
+            Self::BelongsToMany => &["table", "parent_column", "related_column"],
         }
     }
 }
@@ -202,11 +202,11 @@ impl Relation {
         };
         let method = if self.kind == Kind::BelongsToMany {
             let doc =
-                format!("The `{field}` relation: a query of the related models, and the writes to its pivot table.");
+                format!("The `{field}` relation: a query of the related models, and the writes to its join table.");
             quote! {
                 #[doc = #doc]
-                #vis fn #ident(&self) -> ::laravel::model::Pivot<Self, #related> {
-                    ::laravel::model::Pivot::__new(#static_name, self)
+                #vis fn #ident(&self) -> ::laravel::model::ManyToMany<Self, #related> {
+                    ::laravel::model::ManyToMany::__new(#static_name, self)
                 }
             }
         } else {
@@ -291,16 +291,18 @@ impl Relation {
                 let mut names = [parent.clone(), related_name.clone()];
                 names.sort();
                 let table = option("table", names.join("_"));
-                let foreign_pivot_key = option("foreign_pivot_key", format!("{parent}_id"));
-                let related_pivot_key = option("related_pivot_key", format!("{related_name}_id"));
+                let parent_column = option("parent_column", format!("{parent}_id"));
+                let related_column = option("related_column", format!("{related_name}_id"));
                 let key_ident = &key.ident;
                 let model_trait = quote!(::laravel::model::Model);
                 quote! {
                     ::laravel::model::Definition::<#model, #related, <#model as #model_trait>::Key, #ty>::belongs_to_many(
                         #name,
-                        #table,
-                        #foreign_pivot_key,
-                        #related_pivot_key,
+                        ::laravel::model::JoinTable {
+                            table: #table,
+                            parent_column: #parent_column,
+                            related_column: #related_column,
+                        },
                         <#model as #model_trait>::META.key.name(),
                         |model| ::core::option::Option::Some(&model.#key_ident),
                         <#related as #model_trait>::META.key.name(),

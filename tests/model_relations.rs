@@ -581,7 +581,7 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
             assert_eq!(
                 linked,
                 ["new", "x", "y"],
-                "creating through a pivot attaches the new rows"
+                "creating through a join table attaches the new rows"
             );
 
             Ok(())
@@ -590,7 +590,7 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
 }
 
 #[tokio::test]
-async fn pivot_writes_attach_detach_sync_and_toggle() -> laravel::Result<()> {
+async fn join_table_writes_attach_detach_sync_and_toggle() -> laravel::Result<()> {
     app()
         .scope(async || {
             seed().await?;
@@ -625,12 +625,7 @@ async fn pivot_writes_attach_detach_sync_and_toggle() -> laravel::Result<()> {
             assert_eq!(tags().await?, [1, 2]);
             assert_eq!(post.tags().count().await?, 2);
 
-            assert_eq!(
-                post.tags()
-                    .update_existing_pivot(2, db::values! { pinned: true })
-                    .await?,
-                1
-            );
+            assert_eq!(post.tags().update_join_row(2, db::values! { pinned: true }).await?, 1);
             let pinned: Vec<i64> = db::table("post_tag")
                 .filter(db::col("pinned").eq(true))
                 .pluck("tag_id")
@@ -643,7 +638,7 @@ async fn pivot_writes_attach_detach_sync_and_toggle() -> laravel::Result<()> {
                 .order_by(Tag::id)
                 .pluck(Tag::id)
                 .await?;
-            assert_eq!(others, [1, 2], "another post's pivot rows stay");
+            assert_eq!(others, [1, 2], "another post's join rows stay");
 
             Ok(())
         })

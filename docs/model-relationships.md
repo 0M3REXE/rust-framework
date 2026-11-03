@@ -14,7 +14,7 @@
 - [Querying related models](#querying-related-models)
 - [Filtering by related rows](#filtering-by-related-rows)
 - [Creating related models](#creating-related-models)
-- [Attaching and syncing pivot rows](#attaching-and-syncing-pivot-rows)
+- [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
 - [Serializing relationships](#serializing-relationships)
 
 <a name="introduction"></a>
@@ -122,7 +122,7 @@ pub struct User {
 <a name="belongs-to-many"></a>
 ### Belongs to many
 
-A `#[belongs_to_many]` relationship links two models through a pivot table. Each pivot row holds one key of each model:
+A `#[belongs_to_many]` relationship links two models through a join table. Each join row holds one key of each model:
 
 ```rust
 #[model]
@@ -138,11 +138,11 @@ pub struct Post {
 | Option | Default | For `Post` and `Tag` |
 | --- | --- | --- |
 | `table` | Both models' names in snake case, in alphabetical order, joined by `_` | `post_tag` |
-| `foreign_pivot_key` | This model's name in snake case, followed by `_id` | `post_id` |
-| `related_pivot_key` | The related model's name in snake case, followed by `_id` | `tag_id` |
+| `parent_column` | This model's name in snake case, followed by `_id` | `post_id` |
+| `related_column` | The related model's name in snake case, followed by `_id` | `tag_id` |
 
 ```rust
-#[belongs_to_many(table = "role_user", foreign_pivot_key = "member_id", related_pivot_key = "role_id")]
+#[belongs_to_many(table = "role_user", parent_column = "member_id", related_column = "role_id")]
 pub roles: BelongsToMany<Role>,
 ```
 
@@ -264,7 +264,7 @@ Each `filter` adds a condition that must also hold. A condition with `|` still m
 user.posts().filter(Post::votes.gt(100) | Post::title.eq("Hello"));
 ```
 
-For a `#[belongs_to_many]` relationship, the method returns a `model::Pivot`, which also [writes pivot rows](#attaching-and-syncing-pivot-rows). It derefs to the query, so `post.tags().get()` and `post.tags().count()` work. To add clauses, call `query()`:
+For a `#[belongs_to_many]` relationship, the method returns a `model::ManyToMany`, which also [writes join rows](#attaching-and-syncing-join-rows). It derefs to the query, so `post.tags().get()` and `post.tags().count()` work. To add clauses, call `query()`:
 
 ```rust
 let tags = post.tags().query().order_by(Tag::name).get().await?;
@@ -312,18 +312,18 @@ To change which model a `#[belongs_to]` relationship refers to, set the foreign 
 post.update(|post| post.user_id = user.id).await?;
 ```
 
-<a name="attaching-and-syncing-pivot-rows"></a>
-## Attaching and syncing pivot rows
+<a name="attaching-and-syncing-join-rows"></a>
+## Attaching and syncing join rows
 
-The `model::Pivot` that a `#[belongs_to_many]` method returns writes the pivot table:
+The `model::ManyToMany` that a `#[belongs_to_many]` method returns writes the join table:
 
 | Method | What it does |
 | --- | --- |
-| `attach(keys)` | Inserts a pivot row for each key |
-| `detach(keys)` | Deletes the pivot rows of the keys, and returns how many it deleted |
+| `attach(keys)` | Inserts a join row for each key |
+| `detach(keys)` | Deletes the join rows of the keys, and returns how many it deleted |
 | `sync(keys)` | Links exactly `keys`. It attaches the keys that aren't linked and detaches the linked keys that aren't in `keys` |
 | `toggle(keys)` | Detaches the linked keys of `keys`, and attaches the others |
-| `update_existing_pivot(key, values)` | Sets `values` on the pivot row of `key` |
+| `update_join_row(key, values)` | Sets `values` on the join row of `key` |
 
 ```rust
 post.tags().attach([1, 2]).await?;
@@ -333,12 +333,12 @@ let changes = post.tags().sync([2, 3]).await?;
 assert_eq!(changes.attached, [3]);
 assert_eq!(changes.detached, Vec::<i64>::new());
 
-post.tags().update_existing_pivot(2, db::values! { pinned: true }).await?;
+post.tags().update_join_row(2, db::values! { pinned: true }).await?;
 ```
 
 `sync` and `toggle` return a `model::SyncChanges` with the keys they `attached` and `detached`.
 
-Two requests that sync one post at the same time can both attach the same key. To reject the duplicate row, add a unique index on the pivot table's two key columns.
+Two requests that sync one post at the same time can both attach the same key. To reject the duplicate row, add a unique index on the join table's two key columns.
 
 <a name="serializing-relationships"></a>
 ## Serializing relationships

@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 
 use super::loaded::Slot;
 use super::query::__query;
-use super::{Column, Entries, Model, Pivot};
+use super::{Column, Entries, ManyToMany, Model};
 use crate::Result;
 use crate::db::template::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
@@ -160,7 +160,7 @@ impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> 
     type Related = Q::Related;
 }
 
-/// What a relation method returns: a model query, or a [`Pivot`] for `#[belongs_to_many]`.
+/// What a relation method returns: a model query, or a [`ManyToMany`] for `#[belongs_to_many]`.
 pub trait RelationQuery {
     /// The model the query returns.
     type Related: Model;
@@ -170,7 +170,7 @@ impl<N: Model> RelationQuery for Builder<N> {
     type Related = N;
 }
 
-impl<P: Model, N: Model> RelationQuery for Pivot<P, N> {
+impl<P: Model, N: Model> RelationQuery for ManyToMany<P, N> {
     type Related = N;
 }
 
@@ -409,8 +409,8 @@ pub trait AnyRelation<P, N>: Send + Sync + 'static {
     /// Whether a parent has a related row that `query` returns.
     fn exists(&self, query: Builder<N>) -> Condition;
 
-    /// The pivot table of a `#[belongs_to_many]` relation.
-    fn pivot_table(&self) -> Option<&PivotTable>;
+    /// The join table of a `#[belongs_to_many]` relation.
+    fn join_table(&self) -> Option<&JoinTable>;
 }
 
 /// How a relation's parent and related rows share a key.
@@ -420,8 +420,8 @@ enum Kind<N, K> {
     Has(fn(&mut Entries<N>, &'static str, K)),
     /// The parent's column holds the related row's key.
     BelongsTo,
-    /// A pivot table's rows hold both keys.
-    BelongsToMany(PivotTable),
+    /// A join table's rows hold both keys.
+    BelongsToMany(JoinTable),
 }
 
 impl<N, K> fmt::Debug for Kind<N, K> {
@@ -444,12 +444,12 @@ where
 /// The table that links the rows of a `#[belongs_to_many]` relation.
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct PivotTable {
-    pub(super) table: &'static str,
+pub struct JoinTable {
+    pub table: &'static str,
     /// The column that holds the parent's key.
-    pub(super) foreign_pivot_key: &'static str,
+    pub parent_column: &'static str,
     /// The column that holds the related model's key.
-    pub(super) related_pivot_key: &'static str,
+    pub related_column: &'static str,
 }
 
 /// A relation field, as `#[model]` declares it. `K` is the type of the key the parent and related
@@ -461,7 +461,7 @@ pub struct Definition<P, N, K, S> {
     /// The column of the parent's table that holds the shared key.
     parent_column: &'static str,
     parent_key: fn(&P) -> Option<&K>,
-    /// The column of the related table that holds the shared key, or that the pivot table refers to.
+    /// The column of the related table that holds the shared key, or that the join table refers to.
     related_column: &'static str,
     field: fn(&mut P) -> &mut S,
     related: PhantomData<fn() -> N>,
@@ -533,17 +533,11 @@ impl<P, N, K, S> Definition<P, N, K, S> {
         }
     }
 
-    /// `#[belongs_to_many]`: the rows of the pivot `table` hold the parent's key in
-    /// `foreign_pivot_key` and the related model's key in `related_pivot_key`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each argument is one of the macro's relation options"
-    )]
+    /// `#[belongs_to_many]`: the rows of `join` link the parent's `parent` column to the related
+    /// model's `related` column.
     pub const fn belongs_to_many(
         name: &'static str,
-        table: &'static str,
-        foreign_pivot_key: &'static str,
-        related_pivot_key: &'static str,
+        join: JoinTable,
         parent: &'static str,
         parent_key: fn(&P) -> Option<&K>,
         related: &'static str,
@@ -551,11 +545,7 @@ impl<P, N, K, S> Definition<P, N, K, S> {
     ) -> Self {
         Self {
             name,
-            kind: Kind::BelongsToMany(PivotTable {
-                table,
-                foreign_pivot_key,
-                related_pivot_key,
-            }),
+            kind: Kind::BelongsToMany(join),
             parent_column: parent,
             parent_key,
             related_column: related,
@@ -576,26 +566,21 @@ where
     fn through(&self) -> Expr {
         match self.kind {
             Kind::Has(_) | Kind::BelongsTo => col(format!("{}.{}", N::META.table, self.related_column)),
-            Kind::BelongsToMany(PivotTable {
-                table,
-                foreign_pivot_key,
-                ..
-            }) => col(format!("{table}.{foreign_pivot_key}")),
+            Kind::BelongsToMany(JoinTable {
+                table, parent_column, ..
+            }) => col(format!("{table}.{parent_column}")),
         }
     }
 
-    /// `query` joined to the pivot table, for a pivot relation.
+    /// `query` joined to the join table, for a `#[belongs_to_many]` relation.
     fn related(&self, query: Builder<N>) -> Builder<N> {
-        let Kind::BelongsToMany(PivotTable {
-            table,
-            related_pivot_key,
-            ..
+        let Kind::BelongsToMany(JoinTable {
+            table, related_column, ..
         }) = self.kind
         else {
             return query;
         };
-        let on =
-            col(format!("{table}.{related_pivot_key}")).eq(col(format!("{}.{}", N::META.table, self.related_column)));
+        let on = col(format!("{table}.{related_column}")).eq(col(format!("{}.{}", N::META.table, self.related_column)));
         query.join(table, on)
     }
 
@@ -746,7 +731,7 @@ where
         exists(query.filter(through.eq(self.parent_column())))
     }
 
-    fn pivot_table(&self) -> Option<&PivotTable> {
+    fn join_table(&self) -> Option<&JoinTable> {
         match &self.kind {
             Kind::BelongsToMany(table) => Some(table),
             Kind::Has(_) | Kind::BelongsTo => None,

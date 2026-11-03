@@ -469,7 +469,7 @@ list! {
 }
 
 list! {
-    /// The models that this model is linked to through a pivot table, such as a post's tags.
+    /// The models that this model is linked to through a join table, such as a post's tags.
     /// Declare it with `#[belongs_to_many]`.
     ///
     /// It holds the related models once a query loads them with `with`, and derefs to a slice of

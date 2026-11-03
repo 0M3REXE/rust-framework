@@ -1,17 +1,17 @@
-//! Writing a many-to-many relation's pivot rows: `attach`, `detach`, `sync`, and `toggle`.
+//! Writing a many-to-many relation's join rows: `attach`, `detach`, `sync`, and `toggle`.
 
 use std::collections::HashSet;
 use std::ops::Deref;
 use std::panic::Location;
 
 use super::query::on;
-use super::relation::{AnyRelation, PivotTable};
+use super::relation::{AnyRelation, JoinTable};
 use super::{Fill, Model};
 use crate::Result;
 use crate::db::{Builder, Source, Values, col};
 
 /// The related models of one parent through a `#[belongs_to_many]` relation, such as
-/// `post.tags()`: a query of them, and the writes to the pivot table that links them.
+/// `post.tags()`: a query of them, and the writes to the join table that links them.
 ///
 /// It derefs to the query, so `post.tags().get()` and `post.tags().count()` work. Call
 /// [`query`](Self::query) to add clauses.
@@ -41,27 +41,27 @@ use crate::db::{Builder, Source, Values, col};
 /// let tags: Vec<Tag> = post.tags().query().order_by(Tag::name).get().await?;
 /// # Ok(()) }
 /// ```
-pub struct Pivot<P: Model, N: Model> {
-    table: &'static PivotTable,
+pub struct ManyToMany<P: Model, N: Model> {
+    table: &'static JoinTable,
     parent: P::Key,
     query: Builder<N>,
 }
 
-/// The related keys that [`Pivot::sync`] and [`Pivot::toggle`] linked and unlinked.
+/// The related keys that [`ManyToMany::sync`] and [`ManyToMany::toggle`] linked and unlinked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncChanges<K> {
-    /// The keys that gained a pivot row, in the order given.
+    /// The keys that gained a join row, in the order given.
     pub attached: Vec<K>,
-    /// The keys that lost their pivot row.
+    /// The keys that lost their join row.
     pub detached: Vec<K>,
 }
 
-impl<P: Model, N: Model> Pivot<P, N> {
+impl<P: Model, N: Model> ManyToMany<P, N> {
     #[doc(hidden)]
     pub fn __new(relation: &'static dyn AnyRelation<P, N>, parent: &P) -> Self {
         let table = relation
-            .pivot_table()
-            .expect("`#[model]` gives a `#[belongs_to_many]` relation a pivot table");
+            .join_table()
+            .expect("`#[model]` gives a `#[belongs_to_many]` relation a join table");
 
         Self {
             table,
@@ -84,12 +84,12 @@ impl<P: Model, N: Model> Pivot<P, N> {
     pub fn create<F: Fill<N> + 'static>(&self, input: F) -> impl Future<Output = Result<N>> + Send + use<P, N, F> {
         let location = Location::caller();
         let created = self.query.create(input);
-        let pivot = self.clone();
+        let relation = self.clone();
         async move {
             let model = created.await?;
-            pivot
+            relation
                 .table(location)
-                .insert(pivot.rows([N::META.key.get(&model).clone()]))
+                .insert(relation.rows([N::META.key.get(&model).clone()]))
                 .await?;
             Ok(model)
         }
@@ -107,21 +107,21 @@ impl<P: Model, N: Model> Pivot<P, N> {
     ) -> impl Future<Output = Result<Vec<N>>> + Send + use<P, N, F, I> {
         let location = Location::caller();
         let created = self.query.create_many(inputs);
-        let pivot = self.clone();
+        let relation = self.clone();
         async move {
             let models = created.await?;
-            let rows = pivot.rows(models.iter().map(|model| N::META.key.get(model).clone()));
+            let rows = relation.rows(models.iter().map(|model| N::META.key.get(model).clone()));
             if !rows.is_empty() {
-                pivot.table(location).insert(rows).await?;
+                relation.table(location).insert(rows).await?;
             }
             Ok(models)
         }
     }
 
-    /// Insert a pivot row for each of `keys`, in one statement. It doesn't check for existing rows.
+    /// Insert a join row for each of `keys`, in one statement. It doesn't check for existing rows.
     ///
     /// # Errors
-    /// Fails on query errors, such as when a unique index on the pivot table already has a row.
+    /// Fails on query errors, such as when a unique index on the join table already has a row.
     #[track_caller]
     pub fn attach<K: IntoIterator<Item = N::Key>>(
         &self,
@@ -138,7 +138,7 @@ impl<P: Model, N: Model> Pivot<P, N> {
         }
     }
 
-    /// Delete the pivot rows of `keys`, and return how many were deleted.
+    /// Delete the join rows of `keys`, and return how many were deleted.
     ///
     /// # Errors
     /// Fails on query errors.
@@ -195,25 +195,21 @@ impl<P: Model, N: Model> Pivot<P, N> {
         })
     }
 
-    /// Set `values` on the pivot row of `key`, and return how many rows changed.
+    /// Set `values` on the join row of `key`, and return how many rows changed.
     ///
     /// ```no_run
     /// # use laravel::model::{BelongsToMany, model};
     /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
     /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
     /// # async fn example(post: Post) -> laravel::Result<()> {
-    /// post.tags().update_existing_pivot(1, laravel::db::values! { pinned: true }).await?;
+    /// post.tags().update_join_row(1, laravel::db::values! { pinned: true }).await?;
     /// # Ok(()) }
     /// ```
     ///
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn update_existing_pivot(
-        &self,
-        key: N::Key,
-        values: Values,
-    ) -> impl Future<Output = Result<u64>> + Send + use<P, N> {
+    pub fn update_join_row(&self, key: N::Key, values: Values) -> impl Future<Output = Result<u64>> + Send + use<P, N> {
         self.rows_of(&[key], Location::caller()).update(values)
     }
 
@@ -226,54 +222,52 @@ impl<P: Model, N: Model> Pivot<P, N> {
         let location = Location::caller();
         let linked = self
             .table(location)
-            .order_by(self.table.related_pivot_key)
-            .pluck::<N::Key>(self.table.related_pivot_key);
-        let pivot = self.clone();
+            .order_by(self.table.related_column)
+            .pluck::<N::Key>(self.table.related_column);
+        let relation = self.clone();
         async move {
             let changes = decide(linked.await?);
             if !changes.detached.is_empty() {
-                pivot.rows_of(&changes.detached, location).delete().await?;
+                relation.rows_of(&changes.detached, location).delete().await?;
             }
-            let rows = pivot.rows(changes.attached.iter().cloned());
+            let rows = relation.rows(changes.attached.iter().cloned());
             if !rows.is_empty() {
-                pivot.table(location).insert(rows).await?;
+                relation.table(location).insert(rows).await?;
             }
 
             Ok(changes)
         }
     }
 
-    /// The parent's pivot rows.
+    /// The parent's join rows.
     fn table(&self, location: &'static Location<'static>) -> Builder {
-        let PivotTable {
-            table,
-            foreign_pivot_key,
-            ..
+        let JoinTable {
+            table, parent_column, ..
         } = self.table;
         Builder::new(on::<P>(), Source::from(*table))
             .called_at(location)
-            .filter(col(format!("{table}.{foreign_pivot_key}")).eq(self.parent.clone()))
+            .filter(col(format!("{table}.{parent_column}")).eq(self.parent.clone()))
     }
 
-    /// The parent's pivot rows of `keys`.
+    /// The parent's join rows of `keys`.
     fn rows_of(&self, keys: &[N::Key], location: &'static Location<'static>) -> Builder {
-        let column = col(format!("{}.{}", self.table.table, self.table.related_pivot_key));
+        let column = col(format!("{}.{}", self.table.table, self.table.related_column));
         self.table(location).filter(column.is_in(keys.iter().cloned()))
     }
 
-    /// A new pivot row for each of `keys`.
+    /// A new join row for each of `keys`.
     fn rows(&self, keys: impl IntoIterator<Item = N::Key>) -> Vec<Values> {
         keys.into_iter()
             .map(|key| {
                 Values::new()
-                    .set(self.table.foreign_pivot_key, self.parent.clone())
-                    .set(self.table.related_pivot_key, key)
+                    .set(self.table.parent_column, self.parent.clone())
+                    .set(self.table.related_column, key)
             })
             .collect()
     }
 }
 
-impl<P: Model, N: Model> Clone for Pivot<P, N> {
+impl<P: Model, N: Model> Clone for ManyToMany<P, N> {
     fn clone(&self) -> Self {
         Self {
             table: self.table,
@@ -283,10 +277,10 @@ impl<P: Model, N: Model> Clone for Pivot<P, N> {
     }
 }
 
-impl<P: Model, N: Model> std::fmt::Debug for Pivot<P, N> {
+impl<P: Model, N: Model> std::fmt::Debug for ManyToMany<P, N> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("Pivot")
+            .debug_struct("ManyToMany")
             .field("table", &self.table)
             .field("parent", &self.parent)
             .field("query", &self.query)
@@ -294,7 +288,7 @@ impl<P: Model, N: Model> std::fmt::Debug for Pivot<P, N> {
     }
 }
 
-impl<P: Model, N: Model> Deref for Pivot<P, N> {
+impl<P: Model, N: Model> Deref for ManyToMany<P, N> {
     type Target = Builder<N>;
 
     fn deref(&self) -> &Builder<N> {

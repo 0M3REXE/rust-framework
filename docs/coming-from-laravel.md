@@ -677,7 +677,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
 | `associate($user)`, `dissociate()` | `post.update(\|post\| post.user_id = user.id).await?` |
-| `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Pivot columns beyond the keys aren't built, so nothing is updated |
+| A pivot table, configured with `belongsToMany(Role::class, 'role_user', 'user_id', 'role_id')` | A join table, configured with `#[belongs_to_many(table = "role_user", parent_column = "user_id", related_column = "role_id")]`. `user.roles()` returns a `model::ManyToMany`, and `updateExistingPivot` is `update_join_row` |
+| `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Reading join table columns beyond the keys isn't built, so nothing is updated |
 | `saving`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
 | `saving` and `creating` receive the model | `saving` runs before inserts and updates, and receives a `Draft` of the columns about to be written. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)`. There's no `creating` hook. `draft.is_creating()` tells an insert from an update |
 | `getOriginal('email')` and `getChanges()` in an `updated` listener | `event.changes.old(User::email)` and `event.changes.new(User::email)` return typed values. Iterating `event.changes` gives each changed column |
