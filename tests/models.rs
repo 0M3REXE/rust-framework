@@ -4,7 +4,7 @@ use laravel::auth::{Access, Authenticatable, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Value};
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsTo, Fill, ModelNotFound, create, model, update};
+use laravel::model::{BelongsTo, Draft, Fill, Hooks, ModelNotFound, create, model, update};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -826,6 +826,80 @@ async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> 
             .get()
             .await?;
         assert_eq!(posts, [post], "`users`.`id` doesn't replace the post's key");
+
+        Ok(())
+    })
+    .await
+}
+
+/// A model whose `creating` hook commits a competing row on another connection before a "Late"
+/// insert, as a concurrent request would between `first_or_create`'s lookup and its insert.
+#[model(hooks)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contestant {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+}
+
+impl Hooks for Contestant {
+    async fn creating(contestant: &mut Draft<Self>) -> laravel::Result<()> {
+        if contestant.get(Contestant::name).is_some_and(|name| name == "Late") {
+            db::connection("directory")?
+                .table("contestants")
+                .insert(db::values! { name: "Winner", email: "taylor@laravel.com" })
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn first_or_create_returns_a_row_another_connection_committed_inside_a_postgres_transaction()
+-> laravel::Result<()> {
+    let app = app_on(|| ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()));
+
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        connection.schema().drop_if_exists("contestants").await?;
+        connection
+            .schema()
+            .create("contestants", |table| {
+                table.id();
+                table.string("name");
+                table.string("email").unique();
+            })
+            .await?;
+
+        let found = db::transaction(async |_| {
+            let found = Contestant::first_or_create(
+                Contestant::email.eq("taylor@laravel.com"),
+                create!(Contestant { name: "Late", .. }),
+            )
+            .await?;
+            create!(Contestant {
+                name: "After",
+                email: "after@laravel.com"
+            })
+            .await?;
+            Ok(found)
+        })
+        .await?;
+
+        assert_eq!(
+            found.name, "Winner",
+            "the insert loses the race and returns the committed row"
+        );
+        assert_eq!(
+            Contestant::query()
+                .order_by(Contestant::id)
+                .pluck(Contestant::name)
+                .await?,
+            ["Winner", "After"],
+            "the violation rolls back only its savepoint, so the transaction goes on and commits"
+        );
 
         Ok(())
     })
