@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::marker::PhantomData;
+use std::ops::Deref;
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -102,19 +103,22 @@ const COUNT: &str = "laravel_count";
 /// The methods `with`, `query`, and `exists` need this trait in scope. `laravel::prelude` brings
 /// it in.
 ///
-/// The trait is implemented for every function from `&M` to a model query, so the compiler checks
+/// The trait is implemented for every function from `&M` to a [`RelationQuery`], so the compiler checks
 /// the parent and related models. A function that `#[model]` didn't generate for a relation field
 /// panics when a query takes it.
 pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     /// The model the relation returns.
     type Related: Model;
 
+    /// What the relation method returns: a [`One`], a model query, or a [`Pivot`].
+    type Query: RelationQuery<Related = Self::Related>;
+
     /// Load this relation and, into each related model, `relation`.
     ///
     /// # Panics
     /// Panics when `self` isn't a relation method that `#[model]` generated.
     #[track_caller]
-    fn with(self, relation: impl IntoEager<Self::Related>) -> Eager<M, Self::Related> {
+    fn with(self, relation: impl IntoEager<Self::Related>) -> Eager<M, Self::Query> {
         Eager::new(self.__relation(), __query::<Self::Related>().with(relation))
     }
 
@@ -124,7 +128,7 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     /// # Panics
     /// Panics when `self` isn't a relation method that `#[model]` generated.
     #[track_caller]
-    fn query(self, clauses: impl FnOnce(Builder<Self::Related>) -> Builder<Self::Related>) -> Eager<M, Self::Related> {
+    fn query(self, clauses: impl FnOnce(Builder<Self::Related>) -> Builder<Self::Related>) -> Eager<M, Self::Query> {
         Eager::new(self.__relation(), clauses(__query::<Self::Related>()))
     }
 
@@ -156,12 +160,18 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
 
 impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> Relation<M> for F {
     type Related = Q::Related;
+    type Query = Q;
 }
 
-/// What a relation method returns: a model query, or a [`Pivot`] for `#[belongs_to_many]`.
-pub trait RelationQuery {
+/// What a relation method returns: a [`One`] for `#[belongs_to]` and `#[has_one]`, a model query
+/// for `#[has_many]`, or a [`Pivot`] for `#[belongs_to_many]`.
+pub trait RelationQuery: 'static {
     /// The model the query returns.
     type Related: Model;
+}
+
+impl<N: Model> RelationQuery for One<N> {
+    type Related = N;
 }
 
 impl<N: Model> RelationQuery for Builder<N> {
@@ -172,26 +182,105 @@ impl<P: Model, N: Model> RelationQuery for Pivot<P, N> {
     type Related = N;
 }
 
-/// A relation to load into the models of a query, with the clauses of its own query. Build one
-/// with [`Relation::with`] or [`Relation::query`].
-#[must_use = "an eager load does nothing until a query takes it"]
-pub struct Eager<M: 'static, N: 'static> {
-    relation: &'static dyn AnyRelation<M, N>,
+/// What the method of a relation that holds a list returns, which [`Builder::with_count`] counts:
+/// the query of a `#[has_many]` relation, or the [`Pivot`] of a `#[belongs_to_many]` relation.
+#[diagnostic::on_unimplemented(
+    message = "`with_count` counts a list of related models, and this relation holds one model",
+    label = "this relation's method returns `{Self}`",
+    note = "load a `#[belongs_to]` or `#[has_one]` relation with `with` instead"
+)]
+pub trait Countable: RelationQuery {}
+
+impl<N: Model> Countable for Builder<N> {}
+
+impl<P: Model, N: Model> Countable for Pivot<P, N> {}
+
+/// The related model of one parent through a `#[belongs_to]` or `#[has_one]` relation, such as
+/// `post.user()`: a query of it.
+///
+/// It derefs to the query, so `post.user().first()` and `user.profile().create(..)` work. Call
+/// [`query`](Self::query) to add clauses.
+///
+/// ```no_run
+/// use laravel::model::{BelongsTo, model};
+///
+/// #[model]
+/// #[derive(Clone)]
+/// pub struct Post {
+///     pub id: i64,
+///     pub user_id: i64,
+///     #[belongs_to]
+///     pub user: BelongsTo<User>,
+/// }
+///
+/// #[model]
+/// #[derive(Clone)]
+/// pub struct User {
+///     pub id: i64,
+///     pub active: bool,
+/// }
+///
+/// # async fn example(post: Post) -> laravel::Result<()> {
+/// let author: Option<User> = post.user().first().await?;
+/// let active = post.user().query().filter(User::active.eq(true)).exists().await?;
+/// # Ok(()) }
+/// ```
+pub struct One<N> {
     query: Builder<N>,
 }
 
-impl<M: Model, N: Model> Eager<M, N> {
-    const fn new(relation: &'static dyn AnyRelation<M, N>, query: Builder<N>) -> Self {
-        Self { relation, query }
+impl<N: Model> One<N> {
+    #[doc(hidden)]
+    pub const fn __new(query: Builder<N>) -> Self {
+        Self { query }
+    }
+
+    /// The query of the related model, to add clauses to.
+    pub fn query(self) -> Builder<N> {
+        self.query
+    }
+}
+
+impl<N> Deref for One<N> {
+    type Target = Builder<N>;
+
+    fn deref(&self) -> &Builder<N> {
+        &self.query
+    }
+}
+
+impl<N> fmt::Debug for One<N> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("One").field(&self.query).finish()
+    }
+}
+
+/// A relation to load into the models of a query, with the clauses of its own query. Build one
+/// with [`Relation::with`] or [`Relation::query`]. `Q` is what the relation method returns, such
+/// as `Builder<Post>` for `User::posts`.
+#[must_use = "an eager load does nothing until a query takes it"]
+pub struct Eager<M: 'static, Q: RelationQuery> {
+    relation: &'static dyn AnyRelation<M, Q::Related>,
+    query: Builder<Q::Related>,
+    returns: PhantomData<fn() -> Q>,
+}
+
+impl<M: Model, Q: RelationQuery> Eager<M, Q> {
+    const fn new(relation: &'static dyn AnyRelation<M, Q::Related>, query: Builder<Q::Related>) -> Self {
+        Self {
+            relation,
+            query,
+            returns: PhantomData,
+        }
     }
 
     /// Also load `relation` into each related model.
-    pub fn with(mut self, relation: impl IntoEager<N>) -> Self {
+    pub fn with(mut self, relation: impl IntoEager<Q::Related>) -> Self {
         self.query = self.query.with(relation);
         self
     }
 
-    fn counted(self) -> Counted<M, N> {
+    fn counted(self) -> Counted<M, Q> {
         Counted(self)
     }
 }
@@ -204,15 +293,15 @@ impl<M: Model, N: Model> Eager<M, N> {
     note = "pass a relation method of `{M}`, such as `{M}::posts`, or one with `.with(..)` or `.query(..)`"
 )]
 pub trait IntoEager<M: Model> {
-    /// The model the relation returns.
-    type Related: Model;
+    /// What the relation method returns.
+    type Query: RelationQuery;
 
     /// The relation with its query.
-    fn into_eager(self) -> Eager<M, Self::Related>;
+    fn into_eager(self) -> Eager<M, Self::Query>;
 }
 
-impl<M: Model, N: Model> IntoEager<M> for Eager<M, N> {
-    type Related = N;
+impl<M: Model, Q: RelationQuery> IntoEager<M> for Eager<M, Q> {
+    type Query = Q;
 
     fn into_eager(self) -> Self {
         self
@@ -220,10 +309,10 @@ impl<M: Model, N: Model> IntoEager<M> for Eager<M, N> {
 }
 
 impl<M: Model, R: Relation<M>> IntoEager<M> for R {
-    type Related = R::Related;
+    type Query = R::Query;
 
     #[track_caller]
-    fn into_eager(self) -> Eager<M, R::Related> {
+    fn into_eager(self) -> Eager<M, R::Query> {
         Eager::new(self.__relation(), __query::<R::Related>())
     }
 }
@@ -236,7 +325,7 @@ pub(crate) trait Loader<M>: Send + Sync {
     fn parent_column(&self) -> Expr;
 }
 
-impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
+impl<M: Model, Q: RelationQuery> Loader<M> for Eager<M, Q> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.relation.load(models, self.query.clone(), location)
     }
@@ -246,9 +335,9 @@ impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
     }
 }
 
-struct Counted<M: 'static, N: 'static>(Eager<M, N>);
+struct Counted<M: 'static, Q: RelationQuery>(Eager<M, Q>);
 
-impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
+impl<M: Model, Q: RelationQuery> Loader<M> for Counted<M, Q> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.0.relation.count(models, self.0.query.clone(), location)
     }
@@ -290,17 +379,16 @@ impl<M: Model> Builder<M> {
     /// # Ok(()) }
     /// ```
     ///
-    /// # Panics
-    /// Panics when the relation holds one model rather than a list.
-    #[track_caller]
-    pub fn with_count(mut self, relation: impl IntoEager<M>) -> Self {
-        let eager = relation.into_eager();
-        assert!(
-            eager.relation.is_list(),
-            "`with_count` counts `HasMany` and `BelongsToMany` relations, and {} holds one model",
-            eager.relation.name(),
-        );
-        self.eager.push(Arc::new(eager.counted()));
+    /// A relation that holds one model doesn't compile:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{BelongsTo, model};
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[belongs_to] pub user: BelongsTo<User> }
+    /// let query = Post::query().with_count(Post::user);
+    /// ```
+    pub fn with_count(mut self, relation: impl IntoEager<M, Query: Countable>) -> Self {
+        self.eager.push(Arc::new(relation.into_eager().counted()));
         self
     }
 
@@ -399,8 +487,6 @@ pub trait AnyRelation<P, N>: Send + Sync + 'static {
     /// The relation's name, such as `User::posts`.
     fn name(&self) -> &'static str;
 
-    fn is_list(&self) -> bool;
-
     fn parent_column(&self) -> Expr;
 
     /// The related rows of one parent.
@@ -493,7 +579,7 @@ impl<P, N, K, S> fmt::Debug for Definition<P, N, K, S> {
     }
 }
 
-impl<M, N> fmt::Debug for Eager<M, N> {
+impl<M, Q: RelationQuery> fmt::Debug for Eager<M, Q> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Eager")
@@ -664,10 +750,6 @@ where
 {
     fn name(&self) -> &'static str {
         self.name
-    }
-
-    fn is_list(&self) -> bool {
-        S::LIST
     }
 
     fn parent_column(&self) -> Expr {

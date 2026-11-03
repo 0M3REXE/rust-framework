@@ -534,6 +534,8 @@ async fn creating_through_a_relation_sets_the_foreign_key() -> laravel::Result<(
                 (post.id, post.user_id, post.title.as_str(), post.votes),
                 (5, 3, "Hello", 0)
             );
+            assert_eq!(post.user().first().await?.map(|user| user.name), Some("James".into()));
+            assert!(!post.user().query().filter(User::name.eq("Taylor")).exists().await?);
 
             let comments = post
                 .comments()

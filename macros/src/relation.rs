@@ -155,12 +155,20 @@ impl Relation {
                     ::laravel::model::Pivot::__new(#static_name, self)
                 }
             }
-        } else {
+        } else if self.kind == Kind::HasMany {
             let doc = format!("The `{field}` relation: a query of this model's related rows.");
             quote! {
                 #[doc = #doc]
                 #vis fn #ident(&self) -> ::laravel::db::Builder<#related> {
                     <dyn #relation>::query(#static_name, self)
+                }
+            }
+        } else {
+            let doc = format!("The `{field}` relation: a query of this model's related row.");
+            quote! {
+                #[doc = #doc]
+                #vis fn #ident(&self) -> ::laravel::model::One<#related> {
+                    ::laravel::model::One::__new(<dyn #relation>::query(#static_name, self))
                 }
             }
         };

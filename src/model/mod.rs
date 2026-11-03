@@ -54,7 +54,7 @@ pub use self::query::__query;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
 pub use self::relation::{__load, __method_id, AnyRelation, Definition, PivotTable};
-pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, RelationQuery};
+pub use self::relation::{Countable, Eager, ForeignKey, IntoEager, LoadRelations, One, Relation, RelationQuery};
 #[doc(hidden)]
 pub use self::route::{__bind, __find_by_route_key};
 #[doc(hidden)]

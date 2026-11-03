@@ -235,7 +235,11 @@ for user in &users {
 }
 ```
 
-The count runs as one grouped query, and `with_count(User::posts.query(..))` counts only the rows that its clauses keep. `with_count` on a `BelongsTo` or `HasOne` relationship panics.
+The count runs as one grouped query, and `with_count(User::posts.query(..))` counts only the rows that its clauses keep. `with_count` on a `#[belongs_to]` or `#[has_one]` relationship fails to compile, because the relationship holds one model:
+
+```text
+error[E0277]: `with_count` counts a list of related models, and this relation holds one model
+```
 
 <a name="loading-into-models-you-have"></a>
 ### Loading into models you have
@@ -254,7 +258,7 @@ users.load(User::posts.with(Post::comments)).await?;
 <a name="querying-relationships"></a>
 ## Querying relationships
 
-The relationship method returns a query of the related rows, such as `db::Builder<Post>` for `user.posts()`. It starts with the foreign key filter, so every [query builder](queries.md) clause works:
+For a `#[has_many]` relationship, the method returns a query of the related rows, such as `db::Builder<Post>` for `user.posts()`. It starts with the foreign key filter, so every [query builder](queries.md) clause works:
 
 ```rust
 let drafts = user.posts().filter(Post::published_at.is_null()).count().await?;
@@ -273,6 +277,13 @@ For a `#[belongs_to_many]` relationship, the method returns a `model::Pivot`, wh
 
 ```rust
 let tags = post.tags().query().order_by(Tag::name).get().await?;
+```
+
+For a `#[belongs_to]` or `#[has_one]` relationship, the method returns a `model::One`. It also derefs to the query, so `post.user().first()` works. Call `query()` to add clauses:
+
+```rust
+let author = post.user().first().await?;
+let active = post.user().query().filter(User::active.eq(true)).exists().await?;
 ```
 
 <a name="filtering-by-relationships"></a>
