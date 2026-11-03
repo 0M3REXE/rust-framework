@@ -9,7 +9,7 @@ use laravel::feature::{self, EnsureFeatureIsActive, HasFeatures, ScopeKey, flag}
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 use laravel::http::Request;
-use laravel::testing::MakesHttpRequests;
+use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -675,6 +675,71 @@ async fn concurrent_first_checks_agree_on_one_stored_value() -> laravel::Result<
         tickets[0]
     );
     assert_eq!(resolutions(&app).await, resolved, "the agreed value is stored");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn purge_deletes_stored_values_by_name() -> laravel::Result<()> {
+    let app = app();
+    let store_all = async || {
+        app.scope(async || {
+            let member = Member { id: 2 };
+            member.features().active(new_api).await?;
+            member.features().active(purchase_button).await?;
+            feature::active(maintenance_banner).await
+        })
+        .await
+    };
+    store_all().await?;
+    let resolved = resolutions(&app).await;
+
+    app.command("feature:purge new_api purchase-button")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("2 features purged.");
+    store_all().await?;
+    assert_eq!(resolutions(&app).await, resolved + 2, "both resolve again");
+
+    app.command("feature:purge --except new_api")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("2 features purged.");
+    store_all().await?;
+    assert_eq!(resolutions(&app).await, resolved + 4);
+
+    app.command("feature:purge --except-defined")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No features to purge.");
+
+    app.command("feature:purge maintenance_banner")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Feature `maintenance_banner` purged.");
+    app.command("feature:purge new_api new_api")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Feature `new_api` purged.");
+    app.command("feature:purge")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Feature `purchase-button` purged.");
+    app.command("feature:purge")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("No features to purge.");
+
+    let purged = app.command("feature:purge no_such new_api").await;
+    purged
+        .assert_successful()
+        .assert_error_output_contains("Feature `no_such` isn't defined or stored.")
+        .assert_error_output_contains("Feature `new_api` purged.");
+    assert!(
+        !purged.error_output().contains("`no_such` purged"),
+        "{}",
+        purged.error_output()
+    );
 
     Ok(())
 }

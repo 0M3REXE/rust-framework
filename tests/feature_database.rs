@@ -6,7 +6,7 @@ use laravel::config::Env;
 use laravel::db::{self, DatabaseManager};
 use laravel::feature::{self, HasFeatures};
 use laravel::foundation::ApplicationBuilder;
-use laravel::testing::{InteractsWithDatabase, MakesHttpRequests};
+use laravel::testing::{InteractsWithDatabase, MakesConsoleRequests, MakesHttpRequests};
 use serde_json::json;
 
 use crate::feature::{ButtonColor, Member, configure, customer, new_api, purchase_button, resolutions, ticket};
@@ -170,6 +170,43 @@ async fn checks_after_loading_run_no_queries() -> laravel::Result<()> {
     })
     .await?;
     app.assert_database_count("features", 4).await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn purge_keeps_defined_features_with_except_defined() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || Member { id: 2 }.features().active(new_api).await)
+        .await?;
+    statement(
+        &app,
+        "INSERT INTO features (name, scope, value) VALUES ('retired', 'members|2', 'true')",
+    )
+    .await?;
+
+    statement(
+        &app,
+        "INSERT INTO features (name, scope, value) VALUES ('removed', 'members|2', 'true')",
+    )
+    .await?;
+
+    let purged = app.command("feature:purge removed").await;
+    purged
+        .assert_successful()
+        .assert_error_output_contains("Feature `removed` purged.");
+    assert!(
+        !purged.error_output().contains("isn't defined"),
+        "{}",
+        purged.error_output()
+    );
+    app.command("feature:purge --except-defined")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Feature `retired` purged.");
+    app.assert_database_missing("features", json!({ "name": "retired" }))
+        .await;
+    app.assert_database_has("features", json!({ "name": "new_api" })).await;
 
     Ok(())
 }

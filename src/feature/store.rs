@@ -206,6 +206,19 @@ impl Store {
 
         Ok(())
     }
+
+    /// The names of the features with a stored value, sorted.
+    pub(super) async fn stored_names(&self) -> Result<Vec<String>> {
+        let mut names: Vec<String> = match self {
+            Self::Memory(rows) => lock(rows).keys().map(|(name, _)| name.clone()).collect(),
+            #[cfg(feature = "database")]
+            Self::Database(table) => table.rows().distinct().pluck("name").await?,
+        };
+        names.sort_unstable();
+        names.dedup();
+
+        Ok(names)
+    }
 }
 
 fn lock<T>(rows: &Mutex<T>) -> MutexGuard<'_, T> {

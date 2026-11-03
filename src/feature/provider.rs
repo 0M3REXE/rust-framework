@@ -1,6 +1,7 @@
 use super::__Registration;
 use super::store::Store;
-use crate::container::{Container, Registrar};
+use crate::console::{Console, clap};
+use crate::container::{Container, Inject, Registrar};
 use crate::error::Result;
 use crate::foundation::ServiceProvider;
 
@@ -9,6 +10,7 @@ pub(crate) struct FeatureServiceProvider;
 impl ServiceProvider for FeatureServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move { Store::new(&app.config().features) });
+        app.commands().add::<Purge>();
     }
 
     async fn boot(&self, app: &Container) -> Result<()> {
@@ -21,6 +23,60 @@ impl ServiceProvider for FeatureServiceProvider {
         )
         .map_err(anyhow::Error::msg)?;
         app.resolve::<Store>().await?;
+
+        Ok(())
+    }
+}
+
+/// Delete stored feature values.
+#[derive(clap::Parser)]
+#[command(name = "feature:purge")]
+struct Purge {
+    /// The stored names of the features to purge. Without any, every stored feature is purged.
+    #[arg(value_name = "FEATURES")]
+    features: Vec<String>,
+    /// Keep this feature. Repeat it to keep several.
+    #[arg(long, value_name = "FEATURE")]
+    except: Vec<String>,
+    /// Keep every feature the application defines.
+    #[arg(long)]
+    except_defined: bool,
+}
+
+#[crate::console::command]
+impl Purge {
+    async fn handle(mut self, store: Inject<Store>, console: &mut Console) -> Result<()> {
+        let defined = |name: &str| {
+            inventory::iter::<__Registration>
+                .into_iter()
+                .any(|feature| feature.name == name)
+        };
+        let stored = store.stored_names().await?;
+        let mut features = if self.features.is_empty() {
+            stored
+        } else {
+            self.features.sort_unstable();
+            self.features.dedup();
+            let (known, unknown): (Vec<_>, Vec<_>) = self
+                .features
+                .into_iter()
+                .partition(|feature| stored.contains(feature) || defined(feature));
+            for feature in unknown {
+                console.warn(format!("Feature `{feature}` isn't defined or stored."));
+            }
+            known
+        };
+        features.retain(|feature| !self.except.contains(feature) && !(self.except_defined && defined(feature)));
+        if features.is_empty() {
+            console.info("No features to purge.");
+            return Ok(());
+        }
+
+        store.purge(&features).await?;
+        match features.as_slice() {
+            [feature] => console.success(format!("Feature `{feature}` purged.")),
+            _ => console.success(format!("{} features purged.", features.len())),
+        }
 
         Ok(())
     }
