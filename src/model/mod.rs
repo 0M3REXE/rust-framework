@@ -74,7 +74,7 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
 /// `fill`, and `..input` in [`create!`] and [`update!`].
 ///
-/// `#[fill(User)]` names the model. Each field fills the model's column of the same name, or the
+/// `#[fills(User)]` names the model. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
 /// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash.
@@ -88,7 +88,7 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// use serde::Deserialize;
 ///
 /// #[derive(Deserialize, Validate, Fill)]
-/// #[fill(User)]
+/// #[fills(User)]
 /// pub struct Register {
 ///     #[validate(required, max_length = 255)]
 ///     pub name: String,
@@ -106,7 +106,7 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// # use laravel::model::{Fill, model};
 /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
 /// #[derive(Fill)]
-/// #[fill(User)]
+/// #[fills(User)]
 /// pub struct Rename {
 ///     pub nickname: String,
 /// }
@@ -119,7 +119,7 @@ pub use laravel_omega_macros::Fill;
 /// # use laravel::model::{BelongsTo, Fill, HasMany, model};
 /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, #[has_many] pub posts: HasMany<Post> }
 /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
-/// # #[derive(Fill)] #[fill(Post)] pub struct NewPost { pub title: String }
+/// # #[derive(Fill)] #[fills(Post)] pub struct NewPost { pub title: String }
 /// # async fn example(user: User, input: NewPost, other: NewPost, body: String) -> laravel::Result<()> {
 /// use laravel::model::create;
 ///
@@ -228,7 +228,7 @@ pub use laravel_omega_macros::model;
 /// # use laravel::model::{Fill, model};
 /// # use laravel::time::Timestamp;
 /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, pub views: i64, pub published_at: Option<Timestamp> }
-/// # #[derive(Fill)] #[fill(Post)] pub struct EditPost { pub title: String }
+/// # #[derive(Fill)] #[fills(Post)] pub struct EditPost { pub title: String }
 /// # async fn example(mut post: Post, input: EditPost) -> laravel::Result<()> {
 /// use laravel::model::update;
 ///

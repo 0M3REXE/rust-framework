@@ -44,7 +44,7 @@ impl User {
 }
 
 #[derive(Fill)]
-#[fill(User)]
+#[fills(User)]
 pub struct NewUser {
     pub name: String,
     pub email: String,
@@ -52,13 +52,13 @@ pub struct NewUser {
 }
 
 #[derive(Fill)]
-#[fill(User)]
+#[fills(User)]
 pub struct Rename {
     pub name: String,
 }
 
 #[derive(Fill)]
-#[fill(User)]
+#[fills(User)]
 pub struct SignUp {
     pub name: String,
     pub email: String,
@@ -81,7 +81,7 @@ pub struct Article {
 }
 
 #[derive(Fill)]
-#[fill(Article)]
+#[fills(Article)]
 pub struct NewArticle {
     pub title: String,
     pub locked: bool,

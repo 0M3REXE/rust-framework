@@ -88,7 +88,7 @@ pub struct Writer {
 }
 
 #[derive(Fill)]
-#[fill(Post)]
+#[fills(Post)]
 pub struct NewPost {
     pub title: String,
 }

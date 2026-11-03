@@ -20,7 +20,7 @@ use futures_util::future::BoxFuture;
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't fill a `{M}`",
     label = "expected a struct that derives `Fill`",
-    note = "derive `Fill` with `#[fill({M})]`"
+    note = "derive `Fill` with `#[fills({M})]`"
 )]
 pub trait Fill<M: Model>: Send {
     /// Set each field's value on its column.

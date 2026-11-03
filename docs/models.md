@@ -267,14 +267,14 @@ A later setter replaces an earlier value for the same column.
 <a name="fill-structs"></a>
 ### Fill structs
 
-A struct that derives `Fill` holds the columns that a request can write. `#[fill(Post)]` names the model, and each field fills the model's column of the same name. `..input` in `create!` fills the columns from one:
+A struct that derives `Fill` holds the columns that a request can write. `#[fills(Post)]` names the model, and each field fills the model's column of the same name. `..input` in `create!` fills the columns from one:
 
 ```rust
 use laravel::model::{Fill, create};
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate, Fill)]
-#[fill(Post)]
+#[fills(Post)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]
     pub title: String,
@@ -464,7 +464,7 @@ A model implements [`RouteModel`](routing.md#records-in-route-parameters). The h
 
 ```rust
 #[derive(Deserialize, Validate, Fill)]
-#[fill(Post)]
+#[fills(Post)]
 #[validate(authorize(PostPolicy::update, route("post")))]
 pub struct UpdatePost {
     #[validate(required)]

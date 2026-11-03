@@ -43,13 +43,13 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-/// The model that the container's `#[fill(Model)]` names.
+/// The model that the container's `#[fills(Model)]` names.
 fn model(attrs: &[Attribute], name: &Ident) -> syn::Result<Path> {
-    let mut models = attrs.iter().filter(|attr| attr.path().is_ident("fill"));
+    let mut models = attrs.iter().filter(|attr| attr.path().is_ident("fills"));
     let (Some(attr), None) = (models.next(), models.next()) else {
         return Err(syn::Error::new_spanned(
             name,
-            "name the model that `Fill` fills once, such as `#[fill(User)]`",
+            "name the model that `Fill` fills once, such as `#[fills(User)]`",
         ));
     };
 
@@ -95,35 +95,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_container_names_the_model_with_fills() {
+        let input = "#[fills(User)] struct Register { #[fill(column = \"nickname\")] handle: String, #[fill(skip)] note: String }";
+        let expanded = expand(syn::parse_str(input).unwrap()).unwrap().to_string();
+        assert!(expanded.contains("Fill < User > for Register"), "{expanded}");
+        assert!(expanded.contains("User :: nickname"), "{expanded}");
+        assert!(!expanded.contains("note"), "{expanded}");
+    }
+
+    #[test]
     fn invalid_fills_have_actionable_errors() {
         for (input, message) in [
-            ("struct Register { name: String }", "such as `#[fill(User)]`"),
+            ("struct Register { name: String }", "such as `#[fills(User)]`"),
             (
-                "#[fill(User)] #[fill(Post)] struct Register { name: String }",
-                "such as `#[fill(User)]`",
+                "#[fill(User)] struct Register { name: String }",
+                "such as `#[fills(User)]`",
             ),
             (
-                "#[fill(User)] struct Register(String);",
+                "#[fills(User)] #[fills(Post)] struct Register { name: String }",
+                "such as `#[fills(User)]`",
+            ),
+            (
+                "#[fills(User)] struct Register(String);",
                 "requires a struct with named fields",
             ),
             (
-                "#[fill(User)] struct Register<T> { name: T }",
+                "#[fills(User)] struct Register<T> { name: T }",
                 "without generic parameters",
             ),
             (
-                "#[fill(User)] struct Register { #[fill(rename = \"a\")] name: String }",
+                "#[fills(User)] struct Register { #[fill(rename = \"a\")] name: String }",
                 "`#[fill(column",
             ),
             (
-                "#[fill(User)] struct Register { #[fill(column = \"a\", column = \"b\")] name: String }",
+                "#[fills(User)] struct Register { #[fill(column = \"a\", column = \"b\")] name: String }",
                 "`column` is given twice",
             ),
             (
-                "#[fill(User)] struct Register { #[fill(skip, column = \"a\")] name: String }",
+                "#[fills(User)] struct Register { #[fill(skip, column = \"a\")] name: String }",
                 "a skipped field fills no column",
             ),
             (
-                "#[fill(User)] struct Register { #[fill(column = \"two words\")] name: String }",
+                "#[fills(User)] struct Register { #[fill(column = \"two words\")] name: String }",
                 "name a field of the model",
             ),
         ] {

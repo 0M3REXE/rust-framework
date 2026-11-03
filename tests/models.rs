@@ -27,7 +27,7 @@ pub struct User {
 }
 
 #[derive(Fill)]
-#[fill(User)]
+#[fills(User)]
 pub struct Register {
     pub name: String,
     pub email: String,
@@ -35,7 +35,7 @@ pub struct Register {
 }
 
 #[derive(Deserialize, Validate, Fill)]
-#[fill(User)]
+#[fills(User)]
 pub struct UpdateProfile {
     #[validate(required, max_length = 255)]
     pub name: String,
@@ -68,7 +68,7 @@ pub struct BlogPost {
 }
 
 #[derive(Deserialize, Validate, Fill)]
-#[fill(BlogPost)]
+#[fills(BlogPost)]
 #[validate(authorize(BlogPostPolicy::update, route("blog_post")))]
 pub struct Retitle {
     #[validate(required)]

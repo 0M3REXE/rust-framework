@@ -99,7 +99,7 @@ pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(input, |item| model::expand(syn::parse(args)?, item))
 }
 
-#[proc_macro_derive(Fill, attributes(fill))]
+#[proc_macro_derive(Fill, attributes(fill, fills))]
 pub fn fill(input: TokenStream) -> TokenStream {
     expand(input, fill::expand)
 }

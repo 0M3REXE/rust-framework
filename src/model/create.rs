@@ -232,7 +232,7 @@ impl<M: Model> std::fmt::Debug for CreateBuilder<M> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't create a `{M}`",
     label = "expected a `Fill` struct or a create builder",
-    note = "pass a struct that derives `Fill` with `#[fill({M})]`, or a builder from `{M}::create()` or `create!`"
+    note = "pass a struct that derives `Fill` with `#[fills({M})]`, or a builder from `{M}::create()` or `create!`"
 )]
 pub trait IntoCreate<M: Model>: Send {
     #[doc(hidden)]
