@@ -277,8 +277,8 @@ impl<M: Model> Builder<M> {
         self
     }
 
-    /// Count the related rows of a `HasMany` or `BelongsToMany` relation, without loading them.
-    /// The relation field's `count()` returns the number.
+    /// Count the related rows of a relation, without loading them. The relation field's
+    /// `count()` returns the number, which is 0 or 1 for `BelongsTo` and `HasOne`.
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
@@ -289,18 +289,9 @@ impl<M: Model> Builder<M> {
     /// let posts: u64 = user.posts.count();
     /// # Ok(()) }
     /// ```
-    ///
-    /// # Panics
-    /// Panics when the relation holds one model rather than a list.
     #[track_caller]
     pub fn with_count(mut self, relation: impl IntoEager<M>) -> Self {
-        let eager = relation.into_eager();
-        assert!(
-            eager.relation.is_list(),
-            "`with_count` counts `HasMany` and `BelongsToMany` relations, and {} holds one model",
-            eager.relation.name(),
-        );
-        self.eager.push(Arc::new(eager.counted()));
+        self.eager.push(Arc::new(relation.into_eager().counted()));
         self
     }
 
@@ -398,8 +389,6 @@ pub fn __method_id<F: 'static>(_: &F) -> TypeId {
 pub trait AnyRelation<P, N>: Send + Sync + 'static {
     /// The relation's name, such as `User::posts`.
     fn name(&self) -> &'static str;
-
-    fn is_list(&self) -> bool;
 
     fn parent_column(&self) -> Expr;
 
@@ -664,10 +653,6 @@ where
 {
     fn name(&self) -> &'static str {
         self.name
-    }
-
-    fn is_list(&self) -> bool {
-        S::LIST
     }
 
     fn parent_column(&self) -> Expr {

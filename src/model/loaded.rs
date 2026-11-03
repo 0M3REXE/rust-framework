@@ -12,9 +12,6 @@ use crate::Result;
 /// Where eager loading puts what it found: one of the relation field types.
 #[doc(hidden)]
 pub trait Slot<N>: Send + Sync + 'static {
-    /// Whether the field holds a list, which `with_count` can count.
-    const LIST: bool;
-
     /// Hold `related`, the related models of one parent, in the query's order.
     ///
     /// # Errors
@@ -40,6 +37,7 @@ macro_rules! single {
         pub struct $name<T> {
             /// Boxed, so a model can refer to its own type, as in a tree of categories...
             value: Option<Box<T>>,
+            count: Option<u64>,
             relation: &'static str,
         }
 
@@ -47,7 +45,22 @@ macro_rules! single {
             #[doc(hidden)]
             #[must_use]
             pub const fn __named(relation: &'static str) -> Self {
-                Self { value: None, relation }
+                Self { value: None, count: None, relation }
+            }
+
+            /// The number of related rows that `with_count` counted: 0 or 1.
+            ///
+            /// # Panics
+            /// Panics when the query didn't count the relation.
+            #[track_caller]
+            pub fn count(&self) -> u64 {
+                match self.count {
+                    Some(count) => count,
+                    None if self.relation.is_empty() => {
+                        panic!("this `{}` isn't counted; add `.with_count(..)` for its relation to the query", type_name::<Self>())
+                    }
+                    None => panic!("{0} isn't counted; add `.with_count({0})` to the query", self.relation),
+                }
             }
 
             /// The loaded value, or `None` when the relation isn't loaded.
@@ -91,21 +104,22 @@ macro_rules! single {
 
         impl<T: Clone> Clone for $name<T> {
             fn clone(&self) -> Self {
-                Self { value: self.value.clone(), relation: self.relation }
+                Self { value: self.value.clone(), count: self.count, relation: self.relation }
             }
         }
 
         impl<T: PartialEq> PartialEq for $name<T> {
             fn eq(&self, other: &Self) -> bool {
-                self.value == other.value
+                self.value == other.value && self.count == other.count
             }
         }
 
         impl<T: fmt::Debug> fmt::Debug for $name<T> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match &self.value {
-                    Some(value) => value.fmt(formatter),
-                    None => formatter.write_str("NotLoaded"),
+                match (&self.value, self.count) {
+                    (Some(value), _) => value.fmt(formatter),
+                    (None, Some(count)) => formatter.debug_tuple("Counted").field(&count).finish(),
+                    (None, None) => formatter.write_str("NotLoaded"),
                 }
             }
         }
@@ -120,13 +134,11 @@ macro_rules! single {
 
         impl<'de, T: Deserialize<'de>> Deserialize<'de> for $name<T> {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-                Ok(Self { value: Some(Box::new(T::deserialize(deserializer)?)), relation: "" })
+                Ok(Self { value: Some(Box::new(T::deserialize(deserializer)?)), count: None, relation: "" })
             }
         }
 
         impl<N: Model> Slot<N> for $name<N> {
-            const LIST: bool = false;
-
             fn fill(&mut self, related: Vec<N>, relation: &'static str) -> Result<()> {
                 let Some(model) = related.into_iter().next() else {
                     return Err(crate::abort_with(
@@ -142,14 +154,20 @@ macro_rules! single {
                 self.value = Some(Box::new(model));
                 Ok(())
             }
+
+            fn set_count(&mut self, count: u64) {
+                self.count = Some(count);
+            }
         }
 
         impl<N: Model> Slot<N> for $name<Option<N>> {
-            const LIST: bool = false;
-
             fn fill(&mut self, related: Vec<N>, _relation: &'static str) -> Result<()> {
                 self.value = Some(Box::new(related.into_iter().next()));
                 Ok(())
+            }
+
+            fn set_count(&mut self, count: u64) {
+                self.count = Some(count);
             }
         }
     };
@@ -276,8 +294,6 @@ macro_rules! list {
         }
 
         impl<N: Model> Slot<N> for $name<N> {
-            const LIST: bool = true;
-
             fn fill(&mut self, related: Vec<N>, _relation: &'static str) -> Result<()> {
                 self.models = Some(related);
                 Ok(())

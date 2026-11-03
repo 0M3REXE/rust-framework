@@ -173,7 +173,7 @@ When loading depends on a condition, use the methods that don't panic:
 | --- | --- |
 | `is_loaded()` | Whether a query loaded the relationship |
 | `try_loaded()` | `Some` of the loaded value, or `None` |
-| `count()` | On `HasMany` and `BelongsToMany`, the number from [`with_count`](#counting-related-rows), or else the number of loaded models |
+| `count()` | The number from [`with_count`](#counting-related-rows). On `HasMany` and `BelongsToMany`, without `with_count`, the number of loaded models |
 
 <a name="eager-loading"></a>
 ## Eager loading
@@ -225,7 +225,7 @@ A `limit` or `offset` applies to each user's posts, so every user gets their own
 <a name="counting-related-rows"></a>
 ### Counting related rows
 
-`with_count` counts the related rows of a `HasMany` or `BelongsToMany` relationship without loading them:
+`with_count` counts the related rows of a relationship without loading them:
 
 ```rust
 let users = User::query().with_count(User::posts).get().await?;
@@ -235,7 +235,7 @@ for user in &users {
 }
 ```
 
-The count runs as one grouped query, and `with_count(User::posts.query(..))` counts only the rows that its clauses keep. `with_count` on a `BelongsTo` or `HasOne` relationship panics.
+The count runs as one grouped query, and `with_count(User::posts.query(..))` counts only the rows that its clauses keep. On a `BelongsTo` or `HasOne` relationship, the count is 0 or 1.
 
 <a name="loading-into-models-you-have"></a>
 ### Loading into models you have

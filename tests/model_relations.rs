@@ -396,6 +396,14 @@ async fn with_count_and_load() -> laravel::Result<()> {
                 .collect();
             assert_eq!(counts, [(3, 2, false), (1, 1, false), (0, 0, false), (0, 0, false)]);
 
+            let categories = Category::query()
+                .with_count(Category::parent)
+                .order_by(Category::id)
+                .get()
+                .await?;
+            let parents: Vec<u64> = categories.iter().map(|category| category.parent.count()).collect();
+            assert_eq!(parents, [0, 1, 0]);
+
             let mut users = User::query().order_by(User::id).get().await?;
             users.load(User::posts).await?;
             assert_eq!(users[0].posts.count(), 3);
