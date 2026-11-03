@@ -13,7 +13,7 @@ enum Role {
     Id,
     Password,
     RememberToken,
-    Login,
+    Username,
     Email,
     EmailVerifiedAt,
 }
@@ -23,7 +23,7 @@ impl Role {
         Self::Id,
         Self::Password,
         Self::RememberToken,
-        Self::Login,
+        Self::Username,
         Self::Email,
         Self::EmailVerifiedAt,
     ];
@@ -33,7 +33,7 @@ impl Role {
             Self::Id => "id",
             Self::Password => "password",
             Self::RememberToken => "remember_token",
-            Self::Login => "login",
+            Self::Username => "username",
             Self::Email => "email",
             Self::EmailVerifiedAt => "email_verified_at",
         }
@@ -45,7 +45,7 @@ impl Role {
             Self::Id => ("the user's ID", "the ID field"),
             Self::Password => ("the user's password hash", "the hash field"),
             Self::RememberToken => ("the user's remember token", "the token field"),
-            Self::Login => ("the user's login", "the login field"),
+            Self::Username => ("the user's username", "the username field"),
             Self::Email => ("the user's email address", "the address field"),
             Self::EmailVerifiedAt => ("when the user verified their email", "the field"),
         }
@@ -98,16 +98,20 @@ impl<'a> UserFields<'a> {
     }
 
     /// The field marked with the role, or else the field named after it.
-    fn find(&self, role: Role) -> Option<&'a Field> {
+    /// The field marked with the role.
+    fn marked(&self, role: Role) -> Option<&'a Field> {
         self.marked
             .iter()
             .find(|(other, _)| *other == role)
             .map(|(_, field)| *field)
-            .or_else(|| {
-                self.fields
-                    .iter()
-                    .find(|field| field.ident.as_ref().is_some_and(|ident| ident == role.name()))
-            })
+    }
+
+    fn find(&self, role: Role) -> Option<&'a Field> {
+        self.marked(role).or_else(|| {
+            self.fields
+                .iter()
+                .find(|field| field.ident.as_ref().is_some_and(|ident| ident == role.name()))
+        })
     }
 
     /// The field marked with the role, or else the field named after it, or an error that asks for
@@ -139,7 +143,8 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
     let id = fields.require(Role::Id)?;
     let password = fields.require(Role::Password)?;
     let remember_token = fields.require(Role::RememberToken)?;
-    let login = match fields.find(Role::Login).or_else(|| fields.find(Role::Email)) {
+    // Only a marked field is the username, so a `username` handle beside `email` doesn't replace it.
+    let username = match fields.marked(Role::Username).or_else(|| fields.find(Role::Email)) {
         Some(field) => {
             let name = field_name(field).unraw().to_string();
             quote!(::core::option::Option::Some(#name))
@@ -189,7 +194,7 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
 
         #[automatically_derived]
         impl #impl_generics ::laravel::auth::__private::DerivedAuthenticatable for #name #type_generics #where_clause {
-            const LOGIN: ::std::option::Option<&'static str> = #login;
+            const USERNAME: ::std::option::Option<&'static str> = #username;
 
             fn set_password(&mut self, password: ::laravel::hash::PasswordHash) {
                 #set_password
@@ -268,9 +273,9 @@ fn roles(field: &Field) -> syn::Result<Vec<Role>> {
     for attribute in field.attrs.iter().filter(|attribute| attribute.path().is_ident("auth")) {
         attribute.parse_nested_meta(|meta| {
             let Some(role) = Role::ALL.into_iter().find(|role| meta.path.is_ident(role.name())) else {
-                return Err(
-                    meta.error("expected `id`, `password`, `remember_token`, `login`, `email`, or `email_verified_at`")
-                );
+                return Err(meta.error(
+                    "expected `id`, `password`, `remember_token`, `username`, `email`, or `email_verified_at`",
+                ));
             };
             roles.push(role);
             Ok(())

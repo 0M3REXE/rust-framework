@@ -110,10 +110,10 @@ tx.schema()
 <a name="your-user-provider"></a>
 ### Your user provider
 
-A user provider finds and updates your users for the session guard. For a model, the provider is `model::Users<User>`. It finds the logged-in user by key, and the user who logs in by the `email` column. To log users in by another column, such as a username, mark its field with `#[auth(login)]`:
+A user provider finds and updates your users for the session guard. For a model, the provider is `model::Users<User>`. It finds the logged-in user by key, and the user who logs in by the `email` column. To log users in by another column, such as a username, mark its field with `#[auth(username)]`:
 
 ```rust
-#[auth(login)]
+#[auth(username)]
 pub username: String,
 ```
 

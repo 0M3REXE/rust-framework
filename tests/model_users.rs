@@ -346,7 +346,7 @@ async fn opening_a_verification_link_marks_the_model_verified() -> laravel::Resu
 #[derive(Clone, Debug, Authenticatable)]
 pub struct Member {
     pub id: i64,
-    #[auth(login)]
+    #[auth(username)]
     #[column("user_name")]
     pub username: String,
     pub email: String,
@@ -361,7 +361,7 @@ async fn member_login(auth: Auth<Member>, Valid(form): Valid<Login>) -> laravel:
 }
 
 #[tokio::test]
-async fn the_field_marked_login_finds_users_by_its_column() -> laravel::Result<()> {
+async fn the_field_marked_username_finds_users_by_its_column() -> laravel::Result<()> {
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_config(|config, _| {

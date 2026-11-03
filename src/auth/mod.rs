@@ -242,7 +242,7 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 /// ```
 ///
 /// For a [model](crate::model) user, [`model::Users`](crate::model::Users) finds the user who logs
-/// in by the `email` field. To log users in by another field, mark it with `#[auth(login)]`.
+/// in by the `email` field. To log users in by another field, mark it with `#[auth(username)]`.
 ///
 /// A struct without one of the three fields doesn't compile:
 ///
@@ -797,7 +797,7 @@ pub mod __private {
     )]
     pub trait DerivedAuthenticatable {
         /// The field that a login form's username matches, such as `email`, if the user has one.
-        const LOGIN: Option<&'static str>;
+        const USERNAME: Option<&'static str>;
 
         fn set_password(&mut self, password: PasswordHash);
 

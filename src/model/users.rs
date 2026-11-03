@@ -41,7 +41,7 @@ use crate::hash::PasswordHash;
 /// ```
 ///
 /// It finds a logged-in user by key, and a user logging in by the `email` field, or the field
-/// marked `#[auth(login)]`. A model without either doesn't compile:
+/// marked `#[auth(username)]`. A model without either doesn't compile:
 ///
 /// ```compile_fail,E0080
 /// # use laravel::auth::Authenticatable;
@@ -89,18 +89,18 @@ where
 
     async fn find_for_login(&self, login: &str) -> Result<Option<M>> {
         let field = const {
-            match M::LOGIN {
+            match M::USERNAME {
                 Some(field) => field,
                 None => panic!(
-                    "`model::Users` finds users by their login: add an `email` field, or mark the login field with \
-                     `#[auth(login)]`"
+                    "`model::Users` finds users by their username: add an `email` field, or mark the username field \
+                     with `#[auth(username)]`"
                 ),
             }
         };
         let Some(column) = M::META.columns.iter().find(|column| column.field == field) else {
             return Err(crate::abort_with(
                 500,
-                format!("`{}`'s login field, `{field}`, isn't a column", M::META.name),
+                format!("`{}`'s username field, `{field}`, isn't a column", M::META.name),
             ));
         };
 
