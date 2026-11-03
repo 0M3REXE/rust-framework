@@ -62,7 +62,7 @@ impl Parse for Options {
 }
 
 /// The methods `#[model]` adds to the struct. A field can't share their names.
-const GENERATED: [&str; 18] = [
+const GENERATED: [&str; 19] = [
     "query",
     "all",
     "find",
@@ -76,6 +76,7 @@ const GENERATED: [&str; 18] = [
     "update_or_create",
     "upsert",
     "update",
+    "update_with",
     "increment",
     "delete",
     "fresh",
@@ -319,13 +320,22 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__upsert(rows, unique_by, updates)
             }
 
-            /// Apply `changes`, then write the columns that changed.
+            /// Set the values of `input`, then write the columns that changed.
             #[track_caller]
             #vis fn update<'a>(
                 &'a mut self,
-                changes: impl ::laravel::model::IntoChanges<Self> + 'a,
+                input: impl ::laravel::model::Fill<Self> + 'a,
             ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__update(self, changes)
+                ::laravel::model::__update(self, input)
+            }
+
+            /// Change the model with `change`, then write the columns that changed.
+            #[track_caller]
+            #vis fn update_with<'a>(
+                &'a mut self,
+                change: impl ::core::ops::FnOnce(&mut Self) + #send + 'a,
+            ) -> #future<Output = #result<()>> + #send + 'a {
+                ::laravel::model::__update_with(self, change)
             }
 
             /// Add `amount` to `column` in the database and in this model.

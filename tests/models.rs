@@ -347,12 +347,12 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
         let ((), sql) = statements(async || user.update(unchanged).await).await?;
         assert_eq!(sql, Vec::<String>::new(), "no query runs when nothing changed");
 
-        let ((), sql) = statements(async || user.update(|user: &mut User| user.votes += 2).await).await?;
+        let ((), sql) = statements(async || user.update_with(|user| user.votes += 2).await).await?;
         assert_eq!(
             sql,
             ["update `users` set `votes` = ?, `updated_at` = ? where `users`.`id` = ?"]
         );
-        user.update(|user: &mut User| user.nickname = None).await?;
+        user.update_with(|user| user.nickname = None).await?;
         assert_eq!(User::find_or_fail(user.id).await?, user);
         assert_eq!(user.votes, 2);
         assert_eq!(user.nickname, None);

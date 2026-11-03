@@ -280,7 +280,7 @@ User::upsert(rows, [User::email], (User::name, User::votes)).await?;
 <a name="updating-models"></a>
 ## Updating models
 
-`update` takes a fill struct or a closure that changes the model:
+`update` takes a fill struct, and `update_with` takes a closure that changes the model:
 
 ```rust
 pub async fn update(mut user: User, Valid(input): Valid<UpdateProfile>) -> laravel::Result<Redirect> {
@@ -289,13 +289,11 @@ pub async fn update(mut user: User, Valid(input): Valid<UpdateProfile>) -> larav
     Ok(Redirect::back())
 }
 
-user.update(|user: &mut User| user.votes += 1).await?;
-user.update(|user: &mut User| user.nickname = None).await?;
+user.update_with(|user| user.votes += 1).await?;
+user.update_with(|user| user.nickname = None).await?;
 ```
 
-Write the closure's argument type, as in `|user: &mut User|`, because `update` also takes fill structs.
-
-`update` reads each column's value, applies the change to the model, and reads them again. It writes only the columns whose values changed, plus `updated_at`, and sets `updated_at` on the model. When nothing changed, it runs no query.
+Both read each column's value, apply the change to the model, and read them again. They write only the columns whose values changed, plus `updated_at`, and set `updated_at` on the model. When nothing changed, they run no query.
 
 If the write fails, the model keeps the change and the row doesn't. Load the row again with `refresh` when you need them to agree.
 

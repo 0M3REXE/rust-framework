@@ -60,9 +60,9 @@ pub use self::route::{__bind, __find_by_route_key};
 #[doc(hidden)]
 pub use self::write::{
     __create, __create_or_first, __delete, __destroy, __first_or_create, __fresh, __increment, __refresh, __update,
-    __update_or_create, __upsert,
+    __update_or_create, __update_with, __upsert,
 };
-pub use self::write::{Columns, Fill, FillValue, IntoChanges};
+pub use self::write::{Columns, Fill, FillValue};
 /// Fill a model's columns from a struct's fields of the same names, for `create` and `update`.
 ///
 /// `#[fill(User)]` names the model. Each field fills the model's column of the same name, or the

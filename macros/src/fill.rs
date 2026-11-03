@@ -45,9 +45,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 #(#draft)*
                 ::core::result::Result::Ok(draft)
             }
-        }
 
-        impl ::laravel::model::IntoChanges<#model> for #name {
             async fn apply(self, model: &mut #model) -> ::laravel::Result<()> {
                 #(#changes)*
                 ::core::result::Result::Ok(())

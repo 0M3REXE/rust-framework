@@ -660,8 +660,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | A model is a class that extends `Model`, with attributes in an array | A struct with `#[model]`, with one field per column. The field's type replaces `$casts` |
 | `where('email', ...)` with a column name | `filter(User::email.eq(..))`. A misspelled column or a value of the wrong type fails to compile |
 | `$fillable` and `$guarded` filter request arrays | A struct that derives `Fill` lists the columns `create` and `update` write. A field with no column fails to compile |
-| `$user->votes++; $user->save();` | `user.update(\|user: &mut User\| user.votes += 1).await?`. There's no `save()`, because a model keeps no copy of the values it was read with |
-| `save()` fires `saving` and `saved` with no changes | `update` runs no query when nothing changed |
+| `$user->votes++; $user->save();` | `user.update_with(\|user\| user.votes += 1).await?`. There's no `save()`, because a model keeps no copy of the values it was read with |
+| `save()` fires `saving` and `saved` with no changes | `update` and `update_with` run no query when nothing changed |
 | `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
 | `createOrFirst($attributes, $values)` | `create_or_first(condition, input)`. The condition finds the existing row after a unique violation |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |

@@ -11,45 +11,26 @@ use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
 
-/// A change that [`update`](super::model) applies to a model: a [`Fill`] value, or a closure
-/// that changes the model.
-///
-/// ```no_run
-/// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub votes: i64, pub nickname: Option<String> }
-/// # async fn example(mut user: User) -> laravel::Result<()> {
-/// user.update(|user: &mut User| user.votes += 1).await?;
-/// user.update(|user: &mut User| user.nickname = None).await?;
-/// # Ok(()) }
-/// ```
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` can't change a `{M}`",
-    label = "expected a `Fill` value or a closure",
-    note = "pass a struct that derives `Fill` with `#[fill({M})]`, or a closure such as `|model: &mut {M}| ..`"
-)]
-pub trait IntoChanges<M>: Send {
-    /// Apply the change to `model`.
-    ///
-    /// # Errors
-    /// Fails when a value can't be prepared, such as when a password can't be hashed.
-    fn apply(self, model: &mut M) -> impl Future<Output = Result<()>> + Send;
-}
-
-impl<M: Send, C: FnOnce(&mut M) + Send> IntoChanges<M> for C {
-    async fn apply(self, model: &mut M) -> Result<()> {
-        self(model);
-        Ok(())
-    }
-}
-
 /// Column values for a model `M`, which [`create`](super::model) inserts and `update` applies.
-/// Derive it with [`#[derive(Fill)]`](macro@super::Fill).
-pub trait Fill<M: Model>: IntoChanges<M> {
+/// Derive it with [`#[derive(Fill)]`](macro@super::Fill). To change a model with a closure
+/// instead, use `update_with`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't fill a `{M}`",
+    label = "expected a struct that derives `Fill`",
+    note = "derive `Fill` with `#[fill({M})]`, or pass a closure to `update_with` instead"
+)]
+pub trait Fill<M: Model>: Send {
     /// The values to insert.
     ///
     /// # Errors
     /// Fails when a value can't be prepared, such as when a password can't be hashed.
     fn draft(self) -> impl Future<Output = Result<Draft<M>>> + Send;
+
+    /// Set the values on `model`.
+    ///
+    /// # Errors
+    /// Fails when a value can't be prepared, such as when a password can't be hashed.
+    fn apply(self, model: &mut M) -> impl Future<Output = Result<()>> + Send;
 }
 
 /// A [`Fill`] field's value, as the value of a column of type `T`: a `T`, a `T` for an
@@ -234,21 +215,33 @@ fn with_timestamps<M: Model>(mut values: Values, now: Timestamp) -> Values {
 #[track_caller]
 pub fn __update<'a, M: Model>(
     model: &'a mut M,
-    changes: impl IntoChanges<M> + 'a,
+    input: impl Fill<M> + 'a,
 ) -> impl Future<Output = Result<()>> + Send + 'a {
-    update(model, changes, Location::caller())
+    update(model, input, Location::caller())
 }
 
-async fn update<M: Model>(
-    model: &mut M,
-    changes: impl IntoChanges<M>,
-    location: &'static Location<'static>,
-) -> Result<()> {
+async fn update<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
     let key = key_of(model);
     let before = columns(model);
-    changes.apply(model).await?;
+    input.apply(model).await?;
 
     save(model, key, &before, None, location).await
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __update_with<'a, M: Model>(
+    model: &'a mut M,
+    change: impl FnOnce(&mut M) + Send + 'a,
+) -> impl Future<Output = Result<()>> + Send + 'a {
+    let location = Location::caller();
+    async move {
+        let key = key_of(model);
+        let before = columns(model);
+        change(model);
+
+        save(model, key, &before, None, location).await
+    }
 }
 
 /// The model's value of each column, in field order.
