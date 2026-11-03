@@ -242,6 +242,30 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         #hooks
 
+        impl ::laravel::model::IntoKeys<#name> for #name {
+            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
+                keys.push(::core::clone::Clone::clone(&self.#key_ident));
+            }
+        }
+
+        impl ::laravel::model::IntoKeys<#name> for &#name {
+            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
+                keys.push(::core::clone::Clone::clone(&self.#key_ident));
+            }
+        }
+
+        impl ::laravel::model::IntoKeys<#name> for #key_ty {
+            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
+                keys.push(self);
+            }
+        }
+
+        impl ::laravel::model::IntoKeys<#name> for &#key_ty {
+            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
+                keys.push(::core::clone::Clone::clone(self));
+            }
+        }
+
         impl ::laravel::db::FromRow for #name {
             fn from_row(row: &::laravel::db::AnyRow) -> #result<Self> {
                 ::core::result::Result::Ok(Self { #(#decoded),* })

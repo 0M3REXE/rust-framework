@@ -646,6 +646,45 @@ async fn join_table_writes_attach_detach_sync_and_toggle() -> laravel::Result<()
 }
 
 #[tokio::test]
+async fn join_table_writes_take_models_or_keys_alone_or_in_lists() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let post = Post::find_or_fail(3).await?;
+            let linked = async || post.tags().query().order_by(Tag::id).pluck(Tag::id).await;
+            let all = Tag::query().order_by(Tag::id).get().await?;
+            let (rust, php, go) = (&all[0], &all[1], &all[2]);
+
+            post.tags().attach([php, go]).await?;
+            post.tags().attach(rust).await?;
+            assert_eq!(linked().await?, [1, 2, 3]);
+            assert_eq!(post.tags().detach(go.id).await?, 1);
+            assert_eq!(post.tags().detach(&[1, 2]).await?, 2);
+            assert_eq!(linked().await?, Vec::<i64>::new());
+
+            let synced = post.tags().sync(&all).await?;
+            assert_eq!(synced.attached, [1, 2, 3]);
+            let toggled = post.tags().toggle(vec![php.clone()]).await?;
+            assert_eq!((toggled.attached, toggled.detached), (vec![], vec![2]));
+
+            let pinned = vec![1, 3];
+            let values = || db::values! { pinned: true };
+            assert_eq!(post.tags().update_join_row(&pinned, values()).await?, 2);
+            assert_eq!(post.tags().update_join_row(go.clone(), values()).await?, 1);
+            let pinned: Vec<i64> = db::table("post_tag")
+                .filter(db::col("post_id").eq(3) & db::col("pinned").eq(true))
+                .order_by("tag_id")
+                .pluck("tag_id")
+                .await?;
+            assert_eq!(pinned, [1, 3]);
+            assert_eq!(post.tags().detach(&all[..]).await?, 2);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 #[should_panic(expected = "Post::comments isn't loaded; add `.with(Post::comments)` to the query")]
 async fn reading_an_unloaded_relation_panics_with_the_call_that_loads_it() {
     app()

@@ -1,4 +1,5 @@
-//! Writing a many-to-many relation's join rows: `attach`, `detach`, `sync`, and `toggle`.
+//! Writing a many-to-many relation's join rows: `attach`, `detach`, `sync`, `toggle`, and
+//! `update_join_row`.
 
 use std::collections::HashSet;
 use std::ops::Deref;
@@ -118,17 +119,15 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         }
     }
 
-    /// Insert a join row for each of `keys`, in one statement. It doesn't check for existing rows.
+    /// Insert a join row for each of `related`, in one statement. It doesn't check for existing
+    /// rows.
     ///
     /// # Errors
     /// Fails on query errors, such as when a unique index on the join table already has a row.
     #[track_caller]
-    pub fn attach<K: IntoIterator<Item = N::Key>>(
-        &self,
-        keys: K,
-    ) -> impl Future<Output = Result<()>> + Send + use<P, N, K> {
+    pub fn attach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<()>> + Send + use<P, N, K> {
         let location = Location::caller();
-        let rows = self.rows(keys);
+        let rows = self.rows(keys(related));
         let insert = (!rows.is_empty()).then(|| self.table(location).insert(rows));
         async move {
             if let Some(insert) = insert {
@@ -138,17 +137,14 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         }
     }
 
-    /// Delete the join rows of `keys`, and return how many were deleted.
+    /// Delete the join rows of `related`, and return how many were deleted.
     ///
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn detach<K: IntoIterator<Item = N::Key>>(
-        &self,
-        keys: K,
-    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, K> {
+    pub fn detach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<u64>> + Send + use<P, N, K> {
         let location = Location::caller();
-        let keys: Vec<N::Key> = keys.into_iter().collect();
+        let keys = keys(related);
         let delete = (!keys.is_empty()).then(|| self.rows_of(&keys, location).delete());
         async move {
             match delete {
@@ -158,17 +154,17 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         }
     }
 
-    /// Link exactly `keys`: attach the ones that aren't linked, and detach the linked ones that
-    /// aren't in `keys`. Two syncs of one parent at the same time can both attach a key.
+    /// Link exactly `related`: attach the ones that aren't linked, and detach the linked ones that
+    /// aren't in `related`. Two syncs of one parent at the same time can both attach a key.
     ///
     /// # Errors
     /// Fails on query errors. Writes made before the error stay.
     #[track_caller]
-    pub fn sync<K: IntoIterator<Item = N::Key>>(
+    pub fn sync<K: IntoKeys<N>>(
         &self,
-        keys: K,
+        related: K,
     ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, K> {
-        let wanted = distinct(keys);
+        let wanted = distinct(keys(related));
         self.change(move |linked| {
             let keep: HashSet<&N::Key> = wanted.iter().collect();
             let detached = linked.iter().filter(|key| !keep.contains(key)).cloned().collect();
@@ -178,16 +174,16 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         })
     }
 
-    /// Detach the linked keys of `keys`, and attach the others.
+    /// Detach the linked models of `related`, and attach the others.
     ///
     /// # Errors
     /// Fails on query errors. Writes made before the error stay.
     #[track_caller]
-    pub fn toggle<K: IntoIterator<Item = N::Key>>(
+    pub fn toggle<K: IntoKeys<N>>(
         &self,
-        keys: K,
+        related: K,
     ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, K> {
-        let keys = distinct(keys);
+        let keys = distinct(keys(related));
         self.change(move |linked| {
             let linked: HashSet<N::Key> = linked.into_iter().collect();
             let (detached, attached) = keys.into_iter().partition(|key| linked.contains(key));
@@ -195,22 +191,27 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         })
     }
 
-    /// Set `values` on the join row of `key`, and return how many rows changed.
+    /// Set `values` on the join row of `related`, and return how many rows changed. A list sets
+    /// them on the join row of each.
     ///
     /// ```no_run
     /// # use laravel::model::{BelongsToMany, model};
     /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
     /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
-    /// # async fn example(post: Post) -> laravel::Result<()> {
-    /// post.tags().update_join_row(1, laravel::db::values! { pinned: true }).await?;
+    /// # async fn example(post: Post, tag: Tag) -> laravel::Result<()> {
+    /// post.tags().update_join_row(&tag, laravel::db::values! { pinned: true }).await?;
     /// # Ok(()) }
     /// ```
     ///
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn update_join_row(&self, key: N::Key, values: Values) -> impl Future<Output = Result<u64>> + Send + use<P, N> {
-        self.rows_of(&[key], Location::caller()).update(values)
+    pub fn update_join_row<K: IntoKeys<N>>(
+        &self,
+        related: K,
+        values: Values,
+    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, K> {
+        self.rows_of(&keys(related), Location::caller()).update(values)
     }
 
     /// Read the linked keys in order, let `decide` choose the changes, then write them.
@@ -296,8 +297,90 @@ impl<P: Model, N: Model> Deref for ManyToMany<P, N> {
     }
 }
 
+/// Related models of `N` or their keys, which the writes of [`ManyToMany`] take: a model, a
+/// reference to one, a key, a reference to one, or an array, `Vec`, or slice of them.
+/// `#[model]` implements it for the model, its key, and references to them.
+///
+/// ```no_run
+/// # use laravel::model::{BelongsToMany, model};
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+/// # async fn example(post: Post, php: Tag, rust: Tag, tags: Vec<Tag>) -> laravel::Result<()> {
+/// post.tags().attach([&php, &rust]).await?;
+/// post.tags().attach([1, 2]).await?;
+/// post.tags().detach(php.id).await?;
+/// post.tags().sync(&tags).await?;
+/// # Ok(()) }
+/// ```
+///
+/// A model of another type doesn't compile:
+///
+/// ```compile_fail
+/// # use laravel::model::{BelongsToMany, model};
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+/// # async fn example(post: Post, other: Post) -> laravel::Result<()> {
+/// post.tags().attach(&other).await?;
+/// # Ok(()) }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a `{N}`, a key of `{N}`, or a list of them",
+    label = "expected a `{N}`, its key, or an array, `Vec`, or slice of them",
+    note = "pass a `{N}` or its key, by value or by reference, alone or in an array, `Vec`, or slice; collect an iterator into a `Vec` first"
+)]
+pub trait IntoKeys<N: Model> {
+    #[doc(hidden)]
+    fn __push_keys(self, keys: &mut Vec<N::Key>);
+}
+
+impl<N: Model, T: IntoKeys<N>, const LEN: usize> IntoKeys<N> for [T; LEN] {
+    fn __push_keys(self, keys: &mut Vec<N::Key>) {
+        self.into_iter().for_each(|item| item.__push_keys(keys));
+    }
+}
+
+impl<N: Model, T: IntoKeys<N>> IntoKeys<N> for Vec<T> {
+    fn __push_keys(self, keys: &mut Vec<N::Key>) {
+        self.into_iter().for_each(|item| item.__push_keys(keys));
+    }
+}
+
+impl<'a, N: Model, T> IntoKeys<N> for &'a [T]
+where
+    &'a T: IntoKeys<N>,
+{
+    fn __push_keys(self, keys: &mut Vec<N::Key>) {
+        self.iter().for_each(|item| item.__push_keys(keys));
+    }
+}
+
+impl<'a, N: Model, T, const LEN: usize> IntoKeys<N> for &'a [T; LEN]
+where
+    &'a T: IntoKeys<N>,
+{
+    fn __push_keys(self, keys: &mut Vec<N::Key>) {
+        self.as_slice().__push_keys(keys);
+    }
+}
+
+impl<'a, N: Model, T> IntoKeys<N> for &'a Vec<T>
+where
+    &'a T: IntoKeys<N>,
+{
+    fn __push_keys(self, keys: &mut Vec<N::Key>) {
+        self.as_slice().__push_keys(keys);
+    }
+}
+
+/// The keys of `related`, in order.
+fn keys<N: Model>(related: impl IntoKeys<N>) -> Vec<N::Key> {
+    let mut keys = Vec::new();
+    related.__push_keys(&mut keys);
+    keys
+}
+
 /// `keys` without repeats, in their first order.
-fn distinct<K: Clone + Eq + std::hash::Hash>(keys: impl IntoIterator<Item = K>) -> Vec<K> {
+fn distinct<K: Clone + Eq + std::hash::Hash>(keys: Vec<K>) -> Vec<K> {
     let mut seen = HashSet::new();
     keys.into_iter().filter(|key| seen.insert(key.clone())).collect()
 }

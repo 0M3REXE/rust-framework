@@ -319,24 +319,31 @@ The `model::ManyToMany` that a `#[belongs_to_many]` method returns writes the jo
 
 | Method | What it does |
 | --- | --- |
-| `attach(keys)` | Inserts a join row for each key |
-| `detach(keys)` | Deletes the join rows of the keys, and returns how many it deleted |
-| `sync(keys)` | Links exactly `keys`. It attaches the keys that aren't linked and detaches the linked keys that aren't in `keys` |
-| `toggle(keys)` | Detaches the linked keys of `keys`, and attaches the others |
-| `update_join_row(key, values)` | Sets `values` on the join row of `key` |
+| `attach(tags)` | Inserts a join row for each tag |
+| `detach(tags)` | Deletes the join rows of the tags, and returns how many it deleted |
+| `sync(tags)` | Links exactly `tags`. It attaches the tags that aren't linked and detaches the linked tags that aren't in `tags` |
+| `toggle(tags)` | Detaches the linked tags of `tags`, and attaches the others |
+| `update_join_row(tag, values)` | Sets `values` on the join row of `tag` |
+
+Each method takes a model or a key, by value or by reference, or an array, `Vec`, or slice of them:
 
 ```rust
+post.tags().attach([&php, &rust]).await?;
 post.tags().attach([1, 2]).await?;
-post.tags().detach([1]).await?;
-
-let changes = post.tags().sync([2, 3]).await?;
-assert_eq!(changes.attached, [3]);
-assert_eq!(changes.detached, Vec::<i64>::new());
-
-post.tags().update_join_row(2, db::values! { pinned: true }).await?;
+post.tags().detach(&php).await?;
+post.tags().detach(rust.id).await?;
+post.tags().sync(&tags).await?;
+post.tags().update_join_row(&php, db::values! { pinned: true }).await?;
 ```
 
-`sync` and `toggle` return a `model::SyncChanges` with the keys they `attached` and `detached`.
+A model of another type, such as a `Post` passed to `post.tags().attach(..)`, fails to compile. To pass an iterator, collect it into a `Vec` first.
+
+`sync` and `toggle` return a `model::SyncChanges` with the keys they `attached` and `detached`:
+
+```rust
+let changes = post.tags().sync([2, 3]).await?;
+assert_eq!(changes.attached, [3]);
+```
 
 Two requests that sync one post at the same time can both attach the same key. To reject the duplicate row, add a unique index on the join table's two key columns.
 

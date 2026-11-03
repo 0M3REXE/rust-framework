@@ -49,7 +49,7 @@ pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updat
 #[doc(hidden)]
 pub use self::loaded::Slot;
 pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne};
-pub use self::many_to_many::{ManyToMany, SyncChanges};
+pub use self::many_to_many::{IntoKeys, ManyToMany, SyncChanges};
 #[doc(hidden)]
 pub use self::query::__query;
 pub(crate) use self::relation::Loader;
