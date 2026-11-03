@@ -665,7 +665,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `save()` fires `saving` and `saved` with no changes | An update runs no query, no hook, and no event when nothing changed |
 | `Post::create(['user_id' => $user->id, ..])`, and `$user->posts()->createMany([..])` that isn't atomic | `create!(Post { user: &user, .. })`. `create!(User { posts: [Post { .. }] })` and `create!([Post { .. }, Post { .. }])` create every row in one transaction |
 | `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
-| `createOrFirst($attributes, $values)` | `create_or_first(condition, values)`, where `values` is a create or a fill struct. The condition finds the existing row after a unique violation |
+| `firstOrCreate`, `createOrFirst`, and `updateOrCreate` take `$attributes`, an array of column values | They take a condition, such as `User::email.eq(email)`. A new row takes the condition's `column = value` comparisons joined with `&`, as `$attributes`. `is_null()` also gives a new row `NULL`, as `eq(None)` does. Other parts only find the row |
+| `firstOrCreate` creates with `createOrFirst`, so it finds the row after a unique violation | `first_or_create` inserts after it finds no row, and fails on a unique violation. Use `create_or_first` for that |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
 | Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
 | Implicit binding scopes a nested model to its parent only with a custom key such as `{post:slug}`, or with `scopeBindings()` | A nested model is scoped by default. `/users/{user}/posts/{post}` binds only a post whose `#[belongs_to]` relation points at the user. `without_scoped_bindings()` on a route or group turns scoping off |

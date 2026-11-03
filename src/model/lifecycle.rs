@@ -105,7 +105,9 @@ struct Entry<M> {
 }
 
 impl<M> Draft<M> {
-    /// The value the insert gives `column`, or `None` when it doesn't insert the column.
+    /// The value the insert gives `column`, or `None` when it doesn't insert the column. A value
+    /// that comes from a find-or-create's condition, such as `User::email.eq(email)`, has no Rust
+    /// type here, so `get` returns `None` for it too.
     #[must_use]
     pub fn get<T: 'static>(&self, column: Column<M, T>) -> Option<&T> {
         self.0.find(column.name()).and_then(|entry| entry.value.downcast_ref())

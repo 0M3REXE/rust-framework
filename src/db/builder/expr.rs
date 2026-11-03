@@ -952,6 +952,30 @@ pub(crate) enum List {
 }
 
 impl Condition {
+    /// The `column = value` comparisons that this condition ANDs together at its top level, as each
+    /// column's qualifiers and name with its value. `column is null` counts as `column = null`,
+    /// because `eq(None)` builds it.
+    pub(crate) fn equalities(&self) -> Vec<(&[String], &str, Expr)> {
+        match &self.0 {
+            ConditionKind::All(conditions) => conditions.iter().flat_map(Self::equalities).collect(),
+            ConditionKind::Compare(
+                Expr(ExprKind::Column(column)),
+                Comparison::Eq,
+                value @ Expr(ExprKind::Value(_)),
+            ) => column
+                .named()
+                .map(|name| (column.qualifiers.as_slice(), name, value.clone()))
+                .into_iter()
+                .collect(),
+            ConditionKind::Null(Expr(ExprKind::Column(column))) => column
+                .named()
+                .map(|name| (column.qualifiers.as_slice(), name, Expr(ExprKind::Null)))
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     const fn always() -> Self {
         Self(ConditionKind::All(Vec::new()))
     }

@@ -4,12 +4,12 @@
 use std::panic::Location;
 
 use super::create::{CreateBuilder, IntoCreate};
-use super::lifecycle::{Deleted, Draft, fire};
+use super::lifecycle::{Deleted, Draft, Entries, fire};
 use super::query::{__query, key_is, on};
 use super::update::UpdateBuilder;
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
-use crate::db::{IntoCondition, IntoExpr};
+use crate::db::{Condition, IntoCondition, IntoExpr};
 use crate::hash::PasswordHash;
 use crate::numeric::Decimal;
 use crate::time::{Timestamp, Zoned};
@@ -334,8 +334,11 @@ pub fn __first_or_create<M: Model>(
     values: impl IntoCreate<M>,
 ) -> impl Future<Output = Result<M>> + Send {
     let location = Location::caller();
+    let condition = condition.into_condition();
+    let create = values
+        .__into_create(location)
+        .with_attributes(attributes(condition.as_ref()));
     let existing = __query::<M>().filter(condition).first();
-    let create = values.__into_create(location);
     async move {
         match existing.await? {
             Some(model) => Ok(model),
@@ -351,11 +354,14 @@ pub fn __create_or_first<M: Model>(
     values: impl IntoCreate<M>,
 ) -> impl Future<Output = Result<M>> + Send {
     let location = Location::caller();
+    let condition = condition.into_condition();
+    let create = values
+        .__into_create(location)
+        .with_attributes(attributes(condition.as_ref()));
     let existing = __query::<M>()
         .called_at(location)
         .use_write_connection()
         .filter(condition);
-    let create = values.__into_create(location);
     async move {
         let connection = on::<M>().connection()?;
         // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
@@ -378,8 +384,11 @@ pub fn __update_or_create<M: Model>(
     values: impl IntoCreate<M>,
 ) -> impl Future<Output = Result<M>> + Send {
     let location = Location::caller();
+    let condition = condition.into_condition();
+    let create = values
+        .__into_create(location)
+        .with_attributes(attributes(condition.as_ref()));
     let existing = __query::<M>().filter(condition).first();
-    let create = values.__into_create(location);
     async move {
         let Some(mut model) = existing.await? else {
             return create.await;
@@ -388,6 +397,22 @@ pub fn __update_or_create<M: Model>(
 
         Ok(model)
     }
+}
+
+/// The `column = value` pairs of the model's own columns that `condition` ANDs together at its top
+/// level, which a find-or-create's create starts from.
+fn attributes<M: Model>(condition: Option<&Condition>) -> Entries<M> {
+    let mut attributes = Entries::default();
+    for (qualifiers, name, value) in condition.map(Condition::equalities).unwrap_or_default() {
+        let own_table = qualifiers.is_empty() || qualifiers.join(".") == M::META.table;
+        if let Some(field) = M::META.columns.iter().find(|field| field.name == name)
+            && own_table
+        {
+            attributes.put(field.name, value);
+        }
+    }
+
+    attributes
 }
 
 #[doc(hidden)]

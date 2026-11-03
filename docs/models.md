@@ -331,18 +331,22 @@ Both forms insert every row in one transaction, so an error rolls back all of th
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
 
-These functions take a condition that finds an existing row, and the values for a new one: a create, such as `create!(User { .. })` or `User::create()`, or a fill struct:
+These functions take a condition that finds an existing row, and the values for a new one: a create, such as `create!(User { .. })` or `User::create()`, or a fill struct. A new row starts from the condition's `column = value` comparisons, so the values don't repeat them:
 
 | Function | What it does |
 | --- | --- |
-| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates one from `values` |
-| `create_or_first(condition, values)` | Creates a row from `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
-| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from `values` |
+| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates one from the condition and `values` |
+| `create_or_first(condition, values)` | Creates a row from the condition and `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
+| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from the condition and `values` |
 
 ```rust
-let user = User::first_or_create(User::email.eq(email), create!(User { name, email, password })).await?;
+let user = User::first_or_create(User::email.eq(email), User::create().name(name).password(password)).await?;
 let user = User::update_or_create(User::email.eq(email), User::create().name(name)).await?;
 ```
+
+Both lines create a user with the email. A new row takes the comparisons of the model's columns that the condition joins with `&`, such as `User::email.eq(email)`. `eq(None)` and `is_null()` give the column `NULL`. A value in `values` replaces the condition's value for the same column. Other parts of the condition, such as `|`, `gt`, and `like`, only find the row.
+
+`create!` checks its required columns when it compiles, before it knows the condition. Use the `User::create()` builder or a fill struct when the condition holds a required column.
 
 `first_or_create` and `update_or_create` look for the row before they write. Two requests that run at the same time can both find no row and both insert. When a unique index covers the column, use `create_or_first`. It inserts first, so the second request finds the first request's row:
 

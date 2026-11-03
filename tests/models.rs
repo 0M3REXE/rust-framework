@@ -1238,3 +1238,76 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn find_or_create_functions_create_from_the_conditions_equalities_and_the_values() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let email = "taylor@laravel.com";
+        let taylor =
+            User::update_or_create(User::email.eq(email), User::create().name("Taylor").password("secret")).await?;
+        assert_eq!((taylor.email.as_str(), taylor.name.as_str()), (email, "Taylor"));
+
+        let updated = User::update_or_create(User::email.eq(email), User::create().name("Taylor Otwell")).await?;
+        assert_eq!((updated.id, updated.name.as_str()), (taylor.id, "Taylor Otwell"));
+        assert_eq!(updated.password, taylor.password, "an update sets only the values");
+
+        let jess = User::first_or_create(
+            User::email.eq("jess@laravel.com") & User::name.eq("From the condition") & User::votes.gt(5),
+            User::create().name("Jess").password("secret"),
+        )
+        .await?;
+        assert_eq!(
+            (jess.email.as_str(), jess.name.as_str(), jess.votes),
+            ("jess@laravel.com", "Jess", 0),
+            "the values win, and a comparison that isn't `=` only filters"
+        );
+        assert_eq!(
+            User::first_or_create(User::email.eq("jess@laravel.com"), User::create().name("Other")).await?,
+            jess
+        );
+
+        let james = User::create_or_first(
+            User::email.eq("james@laravel.com"),
+            User::create().name("James").password("secret"),
+        )
+        .await?;
+        assert_eq!(james.email, "james@laravel.com");
+        let existing = User::create_or_first(
+            User::email.eq("james@laravel.com"),
+            User::create().name("Dupe").password("secret"),
+        )
+        .await?;
+        assert_eq!(existing, james);
+
+        let (_, sql) = statements(async || {
+            User::first_or_create(
+                User::email.eq("nuno@laravel.com") & User::nickname.eq(None::<String>),
+                User::create().name("Nuno").password("secret"),
+            )
+            .await
+        })
+        .await?;
+        assert!(
+            sql[1].starts_with("insert into `users` (`email`, `nickname`, `name`, `password`"),
+            "{sql:#?}"
+        );
+
+        let error = User::first_or_create(
+            User::email.eq("a@laravel.com") | User::email.eq("b@laravel.com"),
+            User::create().name("Either").password("secret"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "can't create a `User` without `email`",
+            "an `or` only filters"
+        );
+
+        Ok(())
+    })
+    .await
+}

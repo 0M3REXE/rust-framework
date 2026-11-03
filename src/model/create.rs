@@ -17,6 +17,9 @@ use futures_util::future::BoxFuture;
 #[doc(hidden)]
 #[must_use = "a create does nothing until it's awaited"]
 pub struct CreateBuilder<M: Model> {
+    /// The columns that a find-or-create's condition compares with values. The values that the
+    /// code sets replace them.
+    attributes: Entries<M>,
     values: Assignments<M>,
     /// The columns of the relation that the create goes through, such as its foreign key. They
     /// replace the values that the code sets.
@@ -41,6 +44,7 @@ impl<M: Model> CreateBuilder<M> {
 
     pub(super) fn at(location: &'static Location<'static>) -> Self {
         Self {
+            attributes: Entries::default(),
             values: Assignments::default(),
             creates: Entries::default(),
             after: Vec::new(),
@@ -118,6 +122,12 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
+    /// Start from `attributes`, which the values that the code sets replace.
+    pub(super) fn with_attributes(mut self, attributes: Entries<M>) -> Self {
+        self.attributes = attributes;
+        self
+    }
+
     /// Replace the values of the columns in `creates`, such as a relation's foreign key.
     pub(super) fn with_creates(mut self, creates: Entries<M>) -> Self {
         self.creates.extend(creates);
@@ -142,13 +152,7 @@ impl<M: Model> CreateBuilder<M> {
     /// The values to insert, without the hooks, for a write that inserts no model, such as `upsert`.
     pub(super) async fn into_draft(self, writer: &str) -> Result<Draft<M>> {
         self.reject_related(writer)?;
-        let mut draft = Draft::default();
-        for value in self.values.resolve().await? {
-            value.put(&mut draft);
-        }
-        draft.merge(self.creates);
-
-        Ok(draft)
+        draft(self.attributes, self.values, self.creates).await
     }
 
     /// The update that sets these values on `model`, for a write that finds the row, such as
@@ -170,6 +174,7 @@ impl<M: Model> CreateBuilder<M> {
     /// Insert the row, then run what comes after, without a transaction of its own.
     fn run(self) -> BoxFuture<'static, Result<M>> {
         let Self {
+            attributes,
             values,
             creates,
             after,
@@ -177,11 +182,7 @@ impl<M: Model> CreateBuilder<M> {
             location,
         } = self;
         let created = async move {
-            let mut draft = Draft::default();
-            for value in values.resolve().await? {
-                value.put(&mut draft);
-            }
-            draft.merge(creates);
+            let mut draft = draft(attributes, values, creates).await?;
             M::creating(&mut draft).await?;
             let model = insert(draft, location).await?;
             for after in after {
@@ -196,6 +197,18 @@ impl<M: Model> CreateBuilder<M> {
             Box::pin(created)
         }
     }
+}
+
+/// The columns to insert: `attributes`, replaced by `values`, replaced by `creates`.
+async fn draft<M: Model>(attributes: Entries<M>, values: Assignments<M>, creates: Entries<M>) -> Result<Draft<M>> {
+    let mut draft = Draft::default();
+    draft.merge(attributes);
+    for value in values.resolve().await? {
+        value.put(&mut draft);
+    }
+    draft.merge(creates);
+
+    Ok(draft)
 }
 
 impl<M: Model> IntoFuture for CreateBuilder<M> {
@@ -219,6 +232,7 @@ impl<M: Model> std::fmt::Debug for CreateBuilder<M> {
         formatter
             .debug_struct("CreateBuilder")
             .field("model", &M::META.name)
+            .field("attributes", &self.attributes)
             .field("values", &self.values)
             .field("creates", &self.creates)
             .field("after", &self.after.len())
