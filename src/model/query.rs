@@ -4,12 +4,13 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use futures_util::TryStreamExt;
+use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
 use super::relation::{Loader, load_all};
-use super::{Model, ModelNotFound};
+use super::{Column, Model, ModelNotFound};
 use crate::Result;
-use crate::db::{Builder, Condition, IntoExpr, col};
+use crate::db::{Builder, Condition, Decode, IntoExpr, col};
 use crate::db::{On, ScopeClauses, Source};
 
 /// A query of `M` with its global scope.
@@ -164,6 +165,43 @@ impl<M: Model> Builder<M> {
     ) -> impl Future<Output = Result<Vec<M>>> + Send + use<M, K> {
         let keys: Vec<_> = keys.into_iter().map(IntoExpr::into_expr).collect();
         self.clone().filter(M::META.key.expr().is_in(keys)).get()
+    }
+
+    /// One column of every matching row, as the column's type. An `Option` column returns a `None`
+    /// for each NULL.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub slug: String, pub featured: bool }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let slugs = Post::query().filter(Post::featured.eq(true)).pluck(Post::slug).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or decoding errors.
+    #[track_caller]
+    pub fn pluck<T: Decode + Send + 'static>(&self, column: Column<M, T>) -> BoxFuture<'static, Result<Vec<T>>> {
+        self.retyped::<()>().pluck(column)
+    }
+
+    /// The first row's value of one column, as the column's type, or `None` when no row matches.
+    /// An `Option` column returns `Some(None)` when the value is NULL.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub slug: String }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let slug = Post::query().filter(Post::id.eq(1)).value(Post::slug).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or decoding errors.
+    #[track_caller]
+    pub fn value<T: Decode + Send + 'static>(&self, column: Column<M, T>) -> BoxFuture<'static, Result<Option<T>>> {
+        let values = self.retyped::<()>().limit(1).pluck(column);
+        Box::pin(async move { Ok(values.await?.into_iter().next()) })
     }
 
     /// The only matching model.

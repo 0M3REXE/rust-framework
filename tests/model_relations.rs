@@ -470,16 +470,16 @@ async fn has_has_where_and_doesnt_have_filter_by_related_rows() -> laravel::Resu
                 ),
                 ["Abigail", "James"]
             );
-            let tagged: Vec<String> = Post::query()
+            let tagged = Post::query()
                 .has(Post::tags)
                 .order_by(Post::id)
                 .pluck(Post::title)
                 .await?;
             assert_eq!(tagged, ["One", "Two"]);
 
-            let parents: Vec<String> = Category::query().has(Category::children).pluck(Category::name).await?;
+            let parents = Category::query().has(Category::children).pluck(Category::name).await?;
             assert_eq!(parents, ["Root"], "a self relation compares with the outer row");
-            let leaves: Vec<String> = Category::query()
+            let leaves = Category::query()
                 .doesnt_have(Category::children)
                 .order_by(Category::id)
                 .pluck(Category::name)
@@ -559,8 +559,7 @@ async fn pivot_writes_attach_detach_sync_and_toggle() -> laravel::Result<()> {
         .scope(async || {
             seed().await?;
             let post = Post::find_or_fail(3).await?;
-            let tags =
-                async || -> laravel::Result<Vec<i64>> { post.tags().query().order_by(Tag::id).pluck(Tag::id).await };
+            let tags = async || post.tags().query().order_by(Tag::id).pluck(Tag::id).await;
 
             post.tags().attach([1, 3]).await?;
             assert_eq!(tags().await?, [1, 3]);
@@ -601,7 +600,7 @@ async fn pivot_writes_attach_detach_sync_and_toggle() -> laravel::Result<()> {
                 .pluck("tag_id")
                 .await?;
             assert_eq!(pinned, [2]);
-            let others: Vec<i64> = Post::find_or_fail(1)
+            let others = Post::find_or_fail(1)
                 .await?
                 .tags()
                 .query()

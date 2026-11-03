@@ -125,9 +125,7 @@ impl Builder {
             }
         }
     }
-}
 
-impl<M> Builder<M> {
     /// The first row's value of one column, or `None` when no row matches or the value is NULL. When
     /// the query's select returns the column, such as an alias, the query keeps its select.
     ///
@@ -184,7 +182,9 @@ impl<M> Builder<M> {
         };
         Box::pin(async move { query.select_as::<T>().await })
     }
+}
 
+impl<M> Builder<M> {
     /// Whether any row matches.
     ///
     /// # Errors

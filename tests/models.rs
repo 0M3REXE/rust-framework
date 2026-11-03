@@ -297,12 +297,12 @@ async fn text_matches_treat_wildcards_in_the_text_literally() -> laravel::Result
         User::create(register("50% off", "sale@laravel.com")).await?;
         User::create(register("500 off", "bulk@laravel.com")).await?;
 
-        let names: Vec<String> = User::query()
+        let names = User::query()
             .filter(User::name.contains("0%"))
             .pluck(User::name)
             .await?;
         assert_eq!(names, ["50% off"]);
-        let names: Vec<String> = User::query()
+        let names = User::query()
             .filter(User::name.like("50%"))
             .order_by(User::id)
             .pluck(User::name)
@@ -496,8 +496,15 @@ async fn first_or_create_update_or_create_create_or_first_and_upsert() -> larave
         )
         .await?;
         assert_eq!(written, 2);
-        let names: Vec<String> = User::query().order_by(User::id).pluck(User::name).await?;
+        let names = User::query().order_by(User::id).pluck(User::name).await?;
         assert_eq!(names, ["Taylor Otwell", "Jess Archer", "James"]);
+        let name = User::query().order_by(User::id.desc()).value(User::name).await?;
+        assert_eq!(name.as_deref(), Some("James"));
+        assert_eq!(
+            User::query().value(User::nickname).await?,
+            Some(None),
+            "a NULL is `Some(None)`"
+        );
 
         Ok(())
     })

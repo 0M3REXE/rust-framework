@@ -137,12 +137,25 @@ For anything else, start with `User::query()`. It returns `db::Builder<User>`, o
 | `find_many(keys)` | `Vec<User>` |
 | `sole()` | `User`, or a `db::RecordNotFound` or `db::MultipleRecordsFound` error |
 
-The rest of the builder works unchanged. `count`, `exists`, `pluck`, `value`, and the aggregates return what they return on any query:
+The rest of the builder works unchanged. `count`, `exists`, and the aggregates return what they return on any query:
 
 ```rust
 let active = User::query().filter(User::votes.gt(0)).count().await?;
-let emails: Vec<String> = User::query().order_by(User::email).pluck(User::email).await?;
 ```
+
+On a model query, `pluck` and `value` take a [typed column](#typed-columns) of the model and return values of the column's type:
+
+| Method | `User::email`, a `String` column | `User::nickname`, an `Option<String>` column |
+| --- | --- | --- |
+| `pluck(column)` | `Vec<String>` | `Vec<Option<String>>`, with `None` for each NULL |
+| `value(column)` | `Option<String>`, `None` when no row matches | `Option<Option<String>>`, `Some(None)` when the first row holds NULL |
+
+```rust
+let emails = User::query().order_by(User::email).pluck(User::email).await?;
+let nickname = User::query().filter(User::id.eq(1)).value(User::nickname).await?.flatten();
+```
+
+To pluck an expression or another table's column, use `db::table` with [`pluck::<T>(column)`](queries.md#retrieving-rows).
 
 To map a model query's rows into another type, use `db::table` with `get::<T>()` instead. A model derives `db::FromRow`, so `db::table("users").get::<User>()` also returns models.
 
