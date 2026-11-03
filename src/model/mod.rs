@@ -149,10 +149,11 @@ pub use laravel_omega_macros::Fill;
 /// The macro implements [`Model`], [`Hooks`] unless the model has `hooks`, [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
-/// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
-/// `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `update_with`, `increment`,
-/// `delete`, `fresh`, `refresh`, and `load`. A field can't take one of those names. Give it another name,
-/// and keep the column's name with `#[column("..")]`.
+/// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `create_quietly`,
+/// `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`,
+/// `update_quietly`, `update_with`, `update_with_quietly`, `increment`, `increment_quietly`,
+/// `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field can't take one of those
+/// names. Give it another name, and keep the column's name with `#[column("..")]`.
 ///
 /// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
 /// that `create` and `update` set.

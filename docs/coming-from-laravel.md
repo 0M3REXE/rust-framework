@@ -653,7 +653,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 <a name="differs-models"></a>
 ### Models
 
-[Models](models.md) cover retrieving, creating, updating, and deleting rows, route model binding, and [relationships](model-relationships.md). Polymorphic and "through" relationships, `latestOfMany`, custom pivot models, and `withPivot` aren't built either. These differ from Eloquent:
+[Models](models.md) cover retrieving, creating, updating, and deleting rows, route model binding, and [relationships](model-relationships.md). Polymorphic and "through" relationships, `latestOfMany`, custom pivot models, and `withPivot` aren't built yet. These differ from Eloquent:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -661,7 +661,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `where('email', ...)` with a column name | `filter(User::email.eq(..))`. A misspelled column or a value of the wrong type fails to compile |
 | `$fillable` and `$guarded` filter request arrays | A struct that derives `Fill` lists the columns `create` and `update_with` write. A field with no column fails to compile |
 | `$user->votes++; $user->save();` | `user.update(\|user\| user.votes += 1).await?`. There's no `save()`, because a model keeps no copy of the values it was read with |
-| `save()` fires `saving` and `saved` with no changes | `update` and `update_with` run no query when nothing changed |
+| `save()` fires `saving` and `saved` with no changes | `update` and `update_with` run no query, no hook, and no event when nothing changed |
 | `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
 | `createOrFirst($attributes, $values)` | `create_or_first(condition, input)`. The condition finds the existing row after a unique violation |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
@@ -674,15 +674,14 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `has('posts')`, `whereHas('posts', fn ..)`, `doesntHave('posts')`, `withCount('posts')` | `has(User::posts)`, `has_where(User::posts, condition)`, `doesnt_have(User::posts)`, `with_count(User::posts)`, read with `user.posts.count()` |
 | `withCount` adds a `posts_count` attribute | `with_count` stores the count in the relationship field. It serializes as `posts_count` too |
 | A `select` without the foreign key returns empty relationships | A model query has no `select`, and always selects the model's columns. `add_select` adds values |
-| A `limit` inside `with` applies per parent since Laravel 11 | The same, through `row_number()` |
+| A `limit` inside `with` applies per parent since Laravel 11 | The same |
 | `$user->posts()->orWhere(..)` escapes the relationship's constraint | `user.posts().filter(a \| b)` keeps the foreign key filter outside the `\|` |
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
-| `associate($user)`, `dissociate()` | `post.update(\|post: &mut Post\| post.user_id = user.id).await?` |
+| `associate($user)`, `dissociate()` | `post.update(\|post\| post.user_id = user.id).await?` |
 | `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Pivot columns beyond the keys aren't built, so nothing is updated |
 | `saving`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
 | `saving` and `creating` receive the model | `saving` runs before inserts and updates, and receives a `Draft` of the columns about to be written. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)`. There's no `creating` hook. `draft.is_creating()` tells an insert from an update |
 | `getOriginal('email')` and `getChanges()` in an `updated` listener | `event.changes.old(User::email)` and `event.changes.new(User::email)` return typed values. Iterating `event.changes` gives each changed column |
-| `saving` fires before every `save()`, even with no changes | `saving` runs only when a write has columns to write |
 | The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `saving` or `updating` hook, or the `Created` or `Updated` event |
 | Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
 | `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
@@ -850,7 +849,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | The fallback route answers `GET` requests only | It answers every method |
 | Routes match in registration order, so an earlier `/users/{user}` hides `/users/create` | The most specific route matches, whatever the order. Static segments beat parameters, and domain routes beat routes on any host |
 | `where` constraints restrict route matching | Not yet. A parameter that doesn't parse into its `Params` type is a `404` |
-| Implicit route model binding resolves `Post $post` from `{post}` | Implement [`RouteModel`](routing.md#records-in-route-parameters) for the type, and take `Bound<Post>`. Each request finds a record once. Only `#[model]` types scope bindings. `{post:slug}` isn't built yet |
+| Implicit route model binding resolves `Post $post` from `{post}` | A [model](models.md#route-model-binding) binds as `post: Post`. For another type, implement [`RouteModel`](routing.md#records-in-route-parameters) and take `Bound<Post>`. Each request finds a record once. Only models scope nested bindings. `{post:slug}` isn't built yet |
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Positional parameters without a placeholder are added to the query string | They're an error, since the link would be wrong. Pass query parameters by name |
 | Query strings encode spaces as `%20`, and parameters keep `/` and `@` | Spaces are `+`, and `/` and `@` in a parameter are encoded |

@@ -119,7 +119,9 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     }
 
     /// Load this relation with the related query's clauses, such as filters, an ordering, and a
-    /// limit. A limit and an offset apply to each parent's models.
+    /// limit. A limit and an offset apply to each parent's models, in the query's order or else by
+    /// key. They use the `row_number()` window function, which needs SQLite 3.25, MySQL 8.0, or
+    /// MariaDB 10.2 or later.
     ///
     /// # Panics
     /// Panics when `self` isn't a relation method that `#[model]` generated.

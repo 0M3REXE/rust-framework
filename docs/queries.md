@@ -96,7 +96,7 @@ let titles: Vec<String> = db::table("posts")
 let ids: Vec<i64> = db::table("users").select(["id"]).get().await?;
 ```
 
-Give the row type with a type annotation, as above, or a turbofish, such as `first::<User>()`. On a model query, `pluck` and `value` take a [typed column](models.md#typed-columns) and return its type, so they need neither. To turn a missing row into a 404 response, use `or_abort` from the prelude:
+Give the row type with a type annotation, as above, or a turbofish, such as `first::<User>()`. On a model query, `pluck` and `value` take a [typed column](models.md#filtering-with-typed-columns) and return its type, so they need neither. To turn a missing row into a 404 response, use `or_abort` from the prelude:
 
 ```rust
 let user: User = db::table("users").find(id).await?.or_abort(404)?;

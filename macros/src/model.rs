@@ -317,7 +317,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// A new row from `input`, or the first row that meets `condition` when the insert
-            /// violates a unique index.
+            /// violates a unique index. Inside a transaction, the insert runs in a savepoint, so a
+            /// unique violation doesn't end the transaction.
             #[track_caller]
             #vis fn create_or_first(
                 condition: impl ::laravel::db::IntoCondition,
@@ -348,6 +349,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// Set the values of `input`, then write the columns that changed.
+            /// When the write fails, the model keeps the change, and `refresh` reloads its row.
             #[track_caller]
             #vis fn update_with<'a>(
                 &'a mut self,
@@ -366,6 +368,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// Change the model with `change`, then write the columns that changed.
+            /// When the write fails, the model keeps the change, and `refresh` reloads its row.
             #[track_caller]
             #vis fn update<'a>(
                 &'a mut self,

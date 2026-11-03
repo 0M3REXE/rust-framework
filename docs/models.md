@@ -2,25 +2,27 @@
 
 - [Introduction](#introduction)
 - [Declaring models](#declaring-models)
-    - [Conventions](#conventions)
-    - [Keys](#keys)
+    - [Table and column names](#table-and-column-names)
+    - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
 - [Retrieving models](#retrieving-models)
     - [Chunking and streaming](#chunking-and-streaming)
-- [Typed columns](#typed-columns)
+- [Filtering with typed columns](#filtering-with-typed-columns)
 - [Creating models](#creating-models)
     - [Fill structs](#fill-structs)
-    - [Passwords](#passwords)
-    - [Finding or creating](#finding-or-creating)
+    - [Hashing passwords](#hashing-passwords)
+    - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
 - [Updating models](#updating-models)
-    - [Incrementing](#incrementing)
-    - [Reloading](#reloading)
+    - [Incrementing a column](#incrementing-a-column)
+    - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Route model binding](#route-model-binding)
+    - [Nested models](#nested-models)
+- [Hooks](#hooks)
 - [Events](#events)
     - [Muting events](#muting-events)
-- [Hooks](#hooks)
+    - [Which writes run hooks and events](#which-writes-run-hooks-and-events)
 - [Scopes](#scopes)
     - [Local scopes](#local-scopes)
     - [Global scopes](#global-scopes)
@@ -54,15 +56,15 @@ let users: Vec<User> = User::query()
     .await?;
 ```
 
-`User::votes` and `User::email` are typed columns. Comparing `User::votes` with a string doesn't compile, so a typo or a type mismatch fails the build instead of the query.
+`User::votes` and `User::email` are [typed columns](#filtering-with-typed-columns). Comparing `User::votes` with a string doesn't compile, so a typo or a type mismatch fails the build instead of the query.
 
 <a name="declaring-models"></a>
 ## Declaring models
 
-`#[model]` goes on a struct with named fields. It reads every field as a column, and it decodes each field from the row with [`db::Decode`](database.md), the same codecs that `db::FromRow` uses. A field's type is how its column is read and written. `Json<T>`, `#[derive(db::Enum)]` enums, `PasswordHash`, `Decimal`, `Uuid`, `Ulid`, and the `laravel::time` types all work as column types.
+`#[model]` goes on a struct with named fields, and every field is a column. A field's type decides how its column is read and written. `Json<T>`, `#[derive(db::Enum)]` enums, `PasswordHash`, `Decimal`, `Uuid`, `Ulid`, and the `laravel::time` types all work as column types, as they do with [`db::FromRow`](database.md).
 
-<a name="conventions"></a>
-### Conventions
+<a name="table-and-column-names"></a>
+### Table and column names
 
 | Convention | Rule | Override |
 | --- | --- | --- |
@@ -90,10 +92,10 @@ pub struct Person {
 
 Mark a field `#[default]` when the database has a default for its column. A [fill struct](#fill-structs) without that field leaves the column out of the insert, and the created model holds the database's value.
 
-`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `create_quietly`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `update_quietly`, `update_with`, `update_with_quietly`, `increment`, `increment_quietly`, `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
+`#[model]` adds associated functions and methods to the struct, such as `query`, `find`, `create`, `update`, and `delete`. A field with the same name as one of them fails to compile. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
-<a name="keys"></a>
-### Keys
+<a name="primary-keys"></a>
+### Primary keys
 
 The key field's type decides where a new row's key comes from:
 
@@ -109,7 +111,7 @@ The key field's type decides where a new row's key comes from:
 <a name="timestamps"></a>
 ### Timestamps
 
-When a model has `created_at` and `updated_at` fields, `create` sets both, and `update`, `update_with`, and `increment` set `updated_at`. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them.
+When a model has `created_at` and `updated_at` fields, `create` sets both, and every update sets `updated_at`. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
@@ -124,9 +126,9 @@ let users: Vec<User> = User::find_many([1, 2, 3]).await?;
 let taylor: Option<User> = User::first_where(User::email.eq("taylor@laravel.com")).await?;
 ```
 
-`find` and its relatives match the model's key column, whatever its name. When no row has the key, `find_or_fail` fails with `model::ModelNotFound`, which responds with a 404 when a handler returns it. Its message names the model and the key, as in ``no `User` has the key `3` ``.
+`find` and its relatives match the model's key column, whatever its name. When no row has the key, `find_or_fail` fails with `model::ModelNotFound`. A handler that returns the error responds with a 404.
 
-For anything else, start with `User::query()`. It returns `db::Builder<User>`, on the model's table and connection. These methods return models:
+For anything else, start with `User::query()`. It returns a `db::Builder<User>` on the model's table and connection. These methods return models:
 
 | Method | Returns |
 | --- | --- |
@@ -143,26 +145,19 @@ The rest of the builder works unchanged. `count`, `exists`, and the aggregates r
 let active = User::query().filter(User::votes.gt(0)).count().await?;
 ```
 
-On a model query, `pluck` and `value` take a [typed column](#typed-columns) of the model and return values of the column's type:
-
-| Method | `User::email`, a `String` column | `User::nickname`, an `Option<String>` column |
-| --- | --- | --- |
-| `pluck(column)` | `Vec<String>` | `Vec<Option<String>>`, with `None` for each NULL |
-| `value(column)` | `Option<String>`, `None` when no row matches | `Option<Option<String>>`, `Some(None)` when the first row holds NULL |
+On a model query, `pluck` and `value` take a [typed column](#filtering-with-typed-columns) and return values of the column's type, so `pluck(User::email)` returns a `Vec<String>`:
 
 ```rust
 let emails = User::query().order_by(User::email).pluck(User::email).await?;
-let nickname = User::query().filter(User::id.eq(1)).value(User::nickname).await?.flatten();
+let email = User::query().filter(User::id.eq(1)).value(User::email).await?;
 ```
 
-To pluck an expression or another table's column, use `db::table` with [`pluck::<T>(column)`](queries.md#retrieving-rows).
-
-To map a model query's rows into another type, use `db::table` with `get::<T>()` instead. A model derives `db::FromRow`, so `db::table("users").get::<User>()` also returns models.
+A model query always selects every column of the model, because the model needs them all. It has no `select`. Use `add_select` to add values after the model's columns, such as a subquery under an alias. To read other columns or map rows into another type, start the query with [`db::table`](queries.md#retrieving-rows) instead.
 
 <a name="chunking-and-streaming"></a>
 ### Chunking and streaming
 
-`cursor`, `chunk`, `chunk_by_id`, and `lazy_by_id` stream models. `chunk_by_id` and `lazy_by_id` page by the model's key, which must be an integer, so they take only a page size. `chunk`, `chunk_by_id`, and `lazy_by_id` load the query's relations into each page with one query per relation. `cursor` reads one row at a time, so it can't load relations, and a query with `with` fails:
+`cursor`, `chunk`, `chunk_by_id`, and `lazy_by_id` stream models instead of loading them all at once. `chunk_by_id` and `lazy_by_id` page by the model's integer key, so they take only a page size. Use them when the loop changes or deletes the rows it reads:
 
 ```rust
 use laravel::stream::TryStreamExt;
@@ -175,10 +170,12 @@ while let Some(users) = pages.try_next().await? {
 }
 ```
 
-<a name="typed-columns"></a>
-## Typed columns
+`chunk`, `chunk_by_id`, and `lazy_by_id` load the query's [relationships](model-relationships.md#eager-loading) into each page. `cursor` reads one row at a time, so it can't load relationships, and a `cursor` query that calls `with` fails.
 
-`#[model]` adds one constant per field, such as `User::email`, of type `model::Column<User, String>`. A column works wherever the query builder takes a column name, such as `order_by`, `add_select`, `group_by`, and `pluck`. It compiles to the column with its table, as in `"users"."email"`, so it stays unambiguous in a join.
+<a name="filtering-with-typed-columns"></a>
+## Filtering with typed columns
+
+`#[model]` adds one constant per field, such as `User::email`, of type `model::Column<User, String>`. A column works wherever the query builder takes a column name, such as `order_by`, `add_select`, `group_by`, and `pluck`. It names the column with its table, so it stays unambiguous in a join.
 
 Its comparisons take only values that fit the column's type:
 
@@ -192,7 +189,7 @@ Its comparisons take only values that fit the column's type:
 | `starts_with`, `ends_with`, `contains` | `String` and `Option<String>` columns | `like`, where `%` and `_` in the text match only themselves |
 | `asc()`, `desc()` | Every column | An ordering |
 
-A column of type `T` compares with a `T`, a reference to one, or another column of type `T`. A `String` column also takes `&str`, an integer column takes any integer type, and an `Option<T>` column also takes a `T`:
+A column of type `T` compares with a `T`, a reference to one, or another column of type `T`. A `String` column also takes a `&str`. An integer column takes any integer type, and an `Option<T>` column also takes a `T`:
 
 ```rust
 let posts = Post::query()
@@ -204,11 +201,13 @@ let posts = Post::query()
     .await?;
 ```
 
-Comparisons return a `db::Condition`, so `&`, `|`, `!`, `db::any`, and `db::all` combine them with each other and with untyped conditions. Use `col("..")` or `db::raw!` for SQL that typed columns don't cover:
+Comparisons return a `db::Condition`. Combine them with `&`, `|`, `!`, `db::any`, and `db::all`, with each other and with untyped conditions. For SQL that typed columns don't cover, use `col("..")` or `db::raw!`:
 
 ```rust
 User::query().filter(User::votes.gt(100) & db::raw!("extract(dow from created_at) = 1"));
 ```
+
+To give a condition a name and reuse it, write a [local scope](#local-scopes).
 
 <a name="creating-models"></a>
 ## Creating models
@@ -240,11 +239,16 @@ pub async fn store(Valid(input): Valid<Register>) -> laravel::Result<Redirect> {
 }
 ```
 
-`create` inserts the struct's fields, sets the [timestamps](#timestamps) and a generated [key](#keys), and returns the row as the database stored it, with its key and its database defaults.
+`create` inserts the struct's fields and sets the [timestamps](#timestamps) and a generated [key](#primary-keys). It returns the row as the database stored it, with its key and its database defaults.
 
-The fill struct is the list of columns that a request can write. A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column. To fill a column under another field name, add `#[fill(column = "nickname")]` to the field. To keep a form field that fills no column, such as `tag_ids`, add `#[fill(skip)]` to the field.
+The fill struct lists the columns that a request can write. A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column.
 
-To insert a value that doesn't come from the request, such as the signed-in user's key, call `set` before awaiting `create`. A value from `set` replaces the struct's value for the same column, and the [`saving` hook](#hooks) sees it:
+Two field attributes change how a field fills:
+
+- `#[fill(column = "nickname")]` fills a column with another name.
+- `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
+
+To insert a value that doesn't come from the request, such as the signed-in user's key, call `set` before you await `create`. A value from `set` replaces the struct's value for the same column, and the [`saving` hook](#hooks) sees it:
 
 ```rust
 pub async fn store(user: User, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
@@ -265,13 +269,13 @@ let user = User::create(Register {
 .await?;
 ```
 
-<a name="passwords"></a>
-### Passwords
+<a name="hashing-passwords"></a>
+### Hashing passwords
 
-A `String` field fills a `PasswordHash` column with the password's hash, from `laravel::hash::make`. The plain password never reaches the database.
+A `String` field that fills a `PasswordHash` column stores the password's hash, from `laravel::hash::make`. The plain password never reaches the database.
 
-<a name="finding-or-creating"></a>
-### Finding or creating
+<a name="finding-or-creating-models"></a>
+### Finding or creating models
 
 These functions take a condition that finds an existing row and a fill struct for a new one:
 
@@ -281,24 +285,22 @@ These functions take a condition that finds an existing row and a fill struct fo
 | `create_or_first(condition, input)` | Creates a row from `input`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
 | `update_or_create(condition, input)` | Updates the first row that meets `condition` with `input`, or creates one from `input` |
 
-`first_or_create` and `update_or_create` check, then write. Two requests that run at the same time can both find no row and both insert. When a unique index guards the column, use `create_or_first`, which inserts first and so has no such gap:
+`first_or_create` and `update_or_create` look for the row before they write. Two requests that run at the same time can both find no row and both insert. When a unique index covers the column, use `create_or_first`. It inserts first, so the second request finds the first request's row:
 
 ```rust
 let user = User::create_or_first(User::email.eq(&input.email), input).await?;
 ```
 
-Inside a transaction, `create_or_first` inserts in a savepoint, so a unique violation doesn't end the transaction.
-
 <a name="upserts"></a>
 ### Upserts
 
-`upsert` inserts several fill structs in one statement. A row that conflicts on the `unique_by` columns updates the `updates` columns instead. Pass one column type as an array, or several as a tuple:
+`upsert` inserts several fill structs in one statement. A row that conflicts on the `unique_by` columns updates the `updates` columns instead. Pass columns of one type as an array, or columns of several types as a tuple:
 
 ```rust
 User::upsert(rows, [User::email], (User::name, User::votes)).await?;
 ```
 
-`upsert` sets the timestamps on new rows and `updated_at` on updated ones. PostgreSQL and SQLite need a unique index on exactly the `unique_by` columns.
+`upsert` sets the timestamps on new rows and `updated_at` on updated ones. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
 
 <a name="updating-models"></a>
 ## Updating models
@@ -316,24 +318,22 @@ user.update(|user| user.votes += 1).await?;
 user.update(|user| user.nickname = None).await?;
 ```
 
-Both read each column's value, apply the change to the model, and read them again. They write only the columns whose values changed, plus `updated_at`, and set `updated_at` on the model. When nothing changed, they run no query.
-
-If the write fails, the model keeps the change and the row doesn't. Load the row again with `refresh` when you need them to agree.
+Both write only the columns that changed, plus `updated_at`. When nothing changed, they run no query.
 
 To update many rows at once, use the query builder: `User::query().filter(..).update(values! { .. })`.
 
-<a name="incrementing"></a>
-### Incrementing
+<a name="incrementing-a-column"></a>
+### Incrementing a column
 
-`increment` adds an amount in the database, as `votes = votes + 5`, so concurrent increments don't overwrite each other. It then adds the same amount to the model. Pass a negative amount to subtract:
+`increment` adds an amount in the database, as `votes = votes + 5`, so concurrent increments don't overwrite each other. It then adds the same amount to the model. To subtract, pass a negative amount:
 
 ```rust
 user.increment(User::votes, 5).await?;
 user.increment(User::votes, -1).await?;
 ```
 
-<a name="reloading"></a>
-### Reloading
+<a name="reloading-from-the-database"></a>
+### Reloading from the database
 
 `fresh` reads the model's row again and returns it, or `None` when the row is gone. `refresh` replaces the model with its row, and fails with `ModelNotFound` when the row is gone:
 
@@ -345,17 +345,19 @@ user.refresh().await?;
 <a name="deleting-models"></a>
 ## Deleting models
 
-`delete` deletes the model's row. It takes the model by value, so the deleted model can't be used again:
+`delete` deletes the model's row. It takes the model by value, so you can't use the deleted model again:
 
 ```rust
 user.delete().await?;
 ```
 
-`destroy` deletes the rows with the given keys and returns how many it deleted. It loads each model and deletes it by its key, so keys with no row are skipped:
+`destroy` deletes the models with the given keys and returns how many it deleted. It skips keys with no row. Each model's [hooks](#hooks) and [events](#events) run, as with `delete`:
 
 ```rust
 let deleted = User::destroy([1, 2, 3]).await?;
 ```
+
+To delete many rows without loading them, use the query builder: `User::query().filter(..).delete()`.
 
 <a name="route-model-binding"></a>
 ## Route model binding
@@ -371,9 +373,9 @@ pub async fn show(user: User) -> laravel::Result<Response> {
 }
 ```
 
-A route key that doesn't parse, such as `/users/taylor` for an `i64` key, and a route key with no row are both a 404.
+A route key that doesn't parse, such as `/users/taylor` for an `i64` key, is a 404. So is a route key with no row.
 
-A model implements [`RouteModel`](routing.md#records-in-route-parameters), so the handler argument, `Bound<User>`, `request.model::<User>("..")`, and a form type's `#[validate(authorize(.., route("user")))]` share one lookup per request. A policy check and the handler read the row once:
+A model implements [`RouteModel`](routing.md#records-in-route-parameters). The handler argument, `Bound<User>`, `request.model::<User>("..")`, and a form type's `#[validate(authorize(.., route("user")))]` share one lookup per request, so a policy check and the handler read the row once:
 
 ```rust
 #[derive(Deserialize, Validate, Fill)]
@@ -391,7 +393,18 @@ pub async fn update(mut post: Post, Valid(input): Valid<UpdatePost>) -> laravel:
 }
 ```
 
-A nested model binds only when it belongs to the model of an earlier parameter. In `/users/{user}/posts/{post}`, `Post`'s `#[belongs_to] user: BelongsTo<User>` relation names `User`, whose parameter is `{user}`, so the post's lookup also requires `posts.user_id` to hold the user's key. Another user's post is a 404, the same as a missing one. The lookup finds the user through its own binding, so a slug route key works, and the handler's `user: User` argument shares that row:
+A model is also a route parameter, by its route key, so `url::route` and `Redirect::route` take it in place of its key:
+
+```rust
+Redirect::route(posts::show, &post) // "/posts/42", or "/posts/hello-world" with route_key = "slug"
+```
+
+To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend")`.
+
+<a name="nested-models"></a>
+### Nested models
+
+In a route such as `/users/{user}/posts/{post}`, the post binds only when it belongs to the user. `Post` declares a [`#[belongs_to]` relationship](model-relationships.md#belongs-to) to `User`, so the post's `user_id` must hold the user's key. Another user's post is a 404, the same as a missing one:
 
 ```rust
 route.get("/users/{user}/posts/{post}", posts::show);
@@ -407,81 +420,10 @@ A route with no parameter for the parent, such as `/posts/{post}`, binds any pos
 route.get("/users/{user}/posts/{post}", posts::show).without_scoped_bindings();
 ```
 
-A model is also a route parameter, by its route key, so `url::route` and `Redirect::route` take it in place of its key:
-
-```rust
-Redirect::route(posts::show, &post) // "/posts/42", or "/posts/hello-world" with route_key = "slug"
-```
-
-To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend")`.
-
-<a name="events"></a>
-## Events
-
-Writing one model dispatches an [event](events.md) after the write. A listener takes `Event<Created<User>>`, `Event<Updated<User>>`, or `Event<Deleted<User>>` from `laravel::model`:
-
-```rust
-use laravel::event::{Event, listener};
-use laravel::model::{Created, Updated};
-
-#[listener(after_commit)]
-async fn send_welcome(event: Event<Created<User>>, mailer: Inject<Mailer>) -> laravel::Result<()> {
-    mailer.welcome(&event.model).await
-}
-
-#[listener]
-async fn reverify(event: Event<Updated<User>>) -> laravel::Result<()> {
-    if event.changes.has(User::email) {
-        let previous: &str = event.changes.old(User::email);
-        // ...
-    }
-    Ok(())
-}
-```
-
-Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. `Updated` also has `changes`, the columns whose values changed. `changes.has(User::email)` tells whether a column changed. `changes.old(User::email)` returns the column's value before the update, and `changes.new(User::email)` its value after, each as the column's type, such as `&String`. A column that didn't change has the same value in both. Iterating `changes` gives each changed column as a `Change` with its `column` name and its `old` and `new` values as `db::Value`, such as to write an audit log. When `update` moves `updated_at`, `changes` includes it.
-
-A listener's error reaches the code that wrote the model, after the write. Inside `db::transaction`, a plain listener runs at once, and a `#[listener(after_commit)]` listener waits for the commit and doesn't run after a rollback.
-
-This table lists what each write runs:
-
-| Write | Hook | Event |
-| --- | --- | --- |
-| `create`, `create_many`, and `create` through a relation, such as `user.posts().create(..)` | `saving` | `Created` |
-| `first_or_create`, `create_or_first`, and `update_or_create` | `saving` when they insert, `updating` then `saving` when they update | `Created` when they insert, `Updated` when they change a row |
-| `update`, `update_with`, and `increment` | `updating`, then `saving` | `Updated`, unless nothing changed |
-| `delete` and `destroy` | `deleting` | `Deleted` for each model |
-| `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
-
-`update` or `update_with` with no changes runs no query, no hook, and no event. Query writes and `upsert` change rows without reading them as models, so they run neither hooks nor events.
-
-<a name="muting-events"></a>
-### Muting events
-
-`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `saving` sets is still written:
-
-```rust
-use laravel::model;
-
-model::without_events(async {
-    User::create(admin).await?;
-    Ok::<_, laravel::Error>(())
-})
-.await?;
-```
-
-Work that the future starts with `tokio::spawn` dispatches events as usual.
-
-To mute the events of one write, call its quiet form: `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, or `delete_quietly`. A relationship query also has `create_quietly`:
-
-```rust
-post.increment_quietly(Post::views, 1).await?;
-```
-
 <a name="hooks"></a>
 ## Hooks
 
-Hooks run before a write. A hook can change what's written, or return an error to stop the write. Declare the model `#[model(hooks)]` and implement `Hooks`. Every method has a default that does nothing, so implement only the ones you need. A model without `hooks` gets the defaults from the macro:
+Hooks run before a write. A hook can change what's written, or return an error to stop the write, and the caller gets the error. Declare the model `#[model(hooks)]` and implement `Hooks`. Every method has a default that does nothing, so implement only the ones you need:
 
 ```rust
 use laravel::model::{Changes, Draft, Hooks, model};
@@ -516,19 +458,90 @@ impl Hooks for Post {
 
 | Hook | Receives | Runs |
 | --- | --- | --- |
-| `updating` | The model with its changes, and the `Changes` | Before an update. Changes the hook makes to the model are written too |
 | `saving` | The `Draft` of the columns about to be written | Before an insert, and before an update after `updating` |
+| `updating` | The model with its changes, and the `Changes` with the old values | Before an update. Changes the hook makes to the model are written too |
 | `deleting` | The model | Before the delete |
 
-`saving` receives a `Draft` rather than the model, because there's no model until the row is inserted. For `create`, the draft holds the fill struct's values and, through a relation, the foreign key. A fill struct can leave out columns that the database fills, such as the key and `#[default]` columns. For an update, the draft holds the columns that changed, so the hook above sets the slug only when the title changes.
+Use `saving` for a rule that applies to inserts and updates alike, such as the slug above. Use `updating` when the rule needs the old values.
 
-`draft.get(Post::title)` returns the value the write gives a column, or `None` when the write leaves the column alone. `draft.set(Post::slug, ..)` writes a column, and on an update also sets the model's field, so the model matches its row. `draft.is_creating()` is `true` for an insert. On an update, `draft.model()` returns the model with its changes, to read columns the update doesn't write. The key and the timestamps aren't in the draft.
+`saving` receives a `Draft` instead of the model, because there's no model until the row is inserted. For `create`, the draft holds the fill struct's values. For an update, it holds only the columns that changed, so the hook above sets the slug only when the title changes. These `Draft` methods read and change it:
 
-When `saving` sets a column back to its old value, the update doesn't write it. When that leaves nothing to write, the update runs no query and dispatches no event. When `saving` sets the column that `increment` adds to, the update writes the value that `saving` set.
+| Method | What it does |
+| --- | --- |
+| `get(Post::title)` | Returns the value the write gives the column, or `None` when the write leaves the column alone |
+| `set(Post::slug, value)` | Writes the column. On an update, it also sets the model's field |
+| `is_creating()` | Returns `true` for an insert |
+| `model()` | On an update, returns the model with its changes, to read columns that the update doesn't write |
 
-`updating` sees the old values in `Changes`, and can stop an update or change the model. `saving` sees only what's about to be written, and runs for inserts too.
+<a name="events"></a>
+## Events
 
-An error from a hook stops the write, and the caller gets the error. When `updating` or `saving` fails, the model keeps its changes, as when the update query fails.
+Each write of one model dispatches an [event](events.md) after the write. A listener takes `Event<Created<User>>`, `Event<Updated<User>>`, or `Event<Deleted<User>>` from `laravel::model`:
+
+```rust
+use laravel::event::{Event, listener};
+use laravel::model::{Created, Updated};
+
+#[listener(after_commit)]
+async fn send_welcome(event: Event<Created<User>>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+    mailer.welcome(&event.model).await
+}
+
+#[listener]
+async fn reverify(event: Event<Updated<User>>) -> laravel::Result<()> {
+    if event.changes.has(User::email) {
+        let previous: &str = event.changes.old(User::email);
+        // ...
+    }
+    Ok(())
+}
+```
+
+Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone.
+
+`Updated` also has `changes`, the columns whose values changed, including `updated_at`:
+
+- `changes.has(User::email)` returns whether the column changed.
+- `changes.old(User::email)` and `changes.new(User::email)` return the column's value before and after the update, as the column's type.
+- Iterating `changes` gives each changed column as a `Change`, with its `column` name and its `old` and `new` values. Use it to write an audit log.
+
+A listener's error reaches the code that wrote the model, after the write. Inside `db::transaction`, a `#[listener(after_commit)]` listener waits for the commit, and doesn't run after a rollback.
+
+<a name="muting-events"></a>
+### Muting events
+
+`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `saving` sets is still written:
+
+```rust
+use laravel::model;
+
+model::without_events(async {
+    User::create(admin).await?;
+    Ok::<_, laravel::Error>(())
+})
+.await?;
+```
+
+To mute the events of one write, call its quiet form: `create_quietly`, `update_quietly`, `update_with_quietly`, `increment_quietly`, or `delete_quietly`. A relationship query also has `create_quietly`:
+
+```rust
+post.increment_quietly(Post::views, 1).await?;
+```
+
+<a name="which-writes-run-hooks-and-events"></a>
+### Which writes run hooks and events
+
+Hooks and events run for writes of one model. Query writes and `upsert` change rows without reading them as models, so they run neither:
+
+| Write | Hooks | Event |
+| --- | --- | --- |
+| `create`, `create_many`, and `create` through a relationship, such as `user.posts().create(..)` | `saving` | `Created` |
+| `first_or_create`, `create_or_first`, and `update_or_create` | `saving` when they insert, `updating` then `saving` when they update | `Created` when they insert, `Updated` when they change a row |
+| `update`, `update_with`, and `increment` | `updating`, then `saving` | `Updated` |
+| `delete` and `destroy` | `deleting` | `Deleted` for each model |
+| `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
+
+An `update` or `update_with` with no changes runs no query, no hook, and no event.
 
 <a name="scopes"></a>
 ## Scopes
@@ -536,7 +549,7 @@ An error from a hook stops the write, and the caller gets the error. When `updat
 <a name="local-scopes"></a>
 ### Local scopes
 
-A local scope is a function that returns a condition. `#[model]` adds a constant per column, so a scope can't take a column's name. Name a scope for a `published` column `is_published`, not `published`. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relation queries:
+A local scope is a function that returns a condition. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relationship queries:
 
 ```rust
 use laravel::db::Condition;
@@ -555,6 +568,8 @@ let admins = User::query().filter(User::popular() & User::of_type("admin")).get(
 let posts = Post::query().has_where(Post::user, User::popular()).get().await?;
 ```
 
+`#[model]` already adds a constant for each column, so a scope can't have a column's name. Name the scope for a `published` column `is_published`, not `published`.
+
 A scope that orders or limits takes the query and returns it:
 
 ```rust
@@ -572,7 +587,7 @@ let posts = Post::trending(Post::query()).get().await?;
 <a name="global-scopes"></a>
 ### Global scopes
 
-A global scope adds clauses to every query of a model. Implement `global_scope` in the model's `Hooks`:
+A global scope adds clauses to every query of a model. Implement `global_scope` in the model's [`Hooks`](#hooks):
 
 ```rust
 impl Hooks for Document {
@@ -582,9 +597,9 @@ impl Hooks for Document {
 }
 ```
 
-The scope applies to `Document::query()` and everything built on it: `all`, `find`, `first_where`, `destroy`, relation queries such as `team.documents()`, eager loads, relation filters such as `has`, and route model binding. A route key that the scope hides is a 404.
+The scope applies to `Document::query()` and everything built on it: `all`, `find`, `first_where`, `destroy`, relationship queries such as `team.documents()`, eager loads, relationship filters such as `has`, and route model binding. A route key that the scope hides is a 404. A global scope can add filters, joins, and orderings.
 
-`without_global_scope()` removes the scope from one query, including a relation's query or an eager load's query:
+`without_global_scope()` removes the scope from one query, including a relationship's query or an eager load's query:
 
 ```rust
 let every_document = Document::query().without_global_scope().get().await?;
@@ -593,5 +608,3 @@ let teams = Team::query()
     .get()
     .await?;
 ```
-
-A global scope may add filters, joins, and orderings. A query panics when the scope adds anything else, such as a limit, because `without_global_scope()` couldn't remove it. Writes to one model, `fresh`, and `refresh` find the row by its key and skip the scope.

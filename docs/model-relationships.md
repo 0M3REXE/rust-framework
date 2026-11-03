@@ -5,17 +5,17 @@
     - [Belongs to](#belongs-to)
     - [Has one and has many](#has-one-and-has-many)
     - [Belongs to many](#belongs-to-many)
-- [Reading loaded relationships](#reading-loaded-relationships)
 - [Eager loading](#eager-loading)
     - [Nested eager loading](#nested-eager-loading)
     - [Constraining eager loads](#constraining-eager-loads)
     - [Counting related rows](#counting-related-rows)
-    - [Loading into models you have](#loading-into-models-you-have)
-- [Querying relationships](#querying-relationships)
-- [Filtering by relationships](#filtering-by-relationships)
+    - [Loading into models you already have](#loading-into-models-you-already-have)
+- [Reading loaded relationships](#reading-loaded-relationships)
+- [Querying related models](#querying-related-models)
+- [Filtering by related rows](#filtering-by-related-rows)
 - [Creating related models](#creating-related-models)
-- [Pivot rows](#pivot-rows)
-- [Serialization](#serialization)
+- [Attaching and syncing pivot rows](#attaching-and-syncing-pivot-rows)
+- [Serializing relationships](#serializing-relationships)
 
 <a name="introduction"></a>
 ## Introduction
@@ -65,9 +65,9 @@ Mark a field with a relationship attribute, and give it the matching type:
 | `#[has_many]` | `HasMany<Post>` | `[Post]` |
 | `#[belongs_to_many]` | `BelongsToMany<Tag>` | `[Tag]` |
 
-A relationship field isn't a column. A model read from the database starts with every relationship field unloaded, and `update` never writes one. A relationship field also defaults to unloaded, so `#[derive(Default)]` and struct literals still work.
+A relationship field isn't a column. A model that a query returns starts with every relationship unloaded, and `update` never writes one. A relationship field's default is also unloaded, so `#[derive(Default)]` and struct literals still work.
 
-`#[model]` adds a method named after each relationship field, so a relationship field can't take the name of another generated method, such as `load`.
+`#[model]` adds a method named after each relationship field, such as `post.comments()`. A relationship field can't have the name of another method that `#[model]` adds, such as `load`.
 
 <a name="belongs-to"></a>
 ### Belongs to
@@ -146,35 +146,6 @@ pub struct Post {
 pub roles: BelongsToMany<Role>,
 ```
 
-<a name="reading-loaded-relationships"></a>
-## Reading loaded relationships
-
-A loaded relationship field derefs to its value, so you read it like the value:
-
-```rust
-let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(1).await?;
-
-post.user.name;
-post.comments.len();
-for comment in &post.comments {
-    // ...
-}
-```
-
-Reading a relationship that the query didn't load panics. The message names the call to add:
-
-```text
-Post::comments isn't loaded; add `.with(Post::comments)` to the query
-```
-
-When loading depends on a condition, use the methods that don't panic:
-
-| Method | Returns |
-| --- | --- |
-| `is_loaded()` | Whether a query loaded the relationship |
-| `try_loaded()` | `Some` of the loaded value, or `None` |
-| `count()` | The number from [`with_count`](#counting-related-rows). On `HasMany` and `BelongsToMany`, without `with_count`, the number of loaded models |
-
 <a name="eager-loading"></a>
 ## Eager loading
 
@@ -184,9 +155,7 @@ When loading depends on a condition, use the methods that don't panic:
 let users = User::query().with(User::posts).get().await?;
 ```
 
-The query of users runs first. Then one query loads the posts of all of those users, with `where "posts"."user_id" in (...)`, and the posts go into the matching users' `posts` fields. Two queries load the posts of 25 users, not 26. A key list longer than 1,000 keys runs as several queries, so no query exceeds a database's limit on bound parameters.
-
-A model is built from every column of its row, so a model query always selects every column of its table. It has no `select`. `add_select` adds values after the model's columns, such as a subquery under an alias.
+The query of users runs first. Then one query loads the posts of all of those users, and puts each post into its user's `posts` field. Two queries load the posts of 25 users, not 26.
 
 `with` takes only relationships of the query's model. `User::query().with(Post::comments)` fails to compile.
 
@@ -216,14 +185,14 @@ let users = User::query()
     .await?;
 ```
 
-`with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's 3 posts.
+A `limit` or `offset` applies to each user's posts, so every user gets their own 3 newest posts. Without an `order_by`, each user gets their posts with the lowest keys.
 
-A `limit` or `offset` applies to each user's posts, so every user gets their own 3 newest posts. The query numbers each user's rows with `row_number() over (partition by ..)`, which needs SQLite 3.25, PostgreSQL, MySQL 8.0, or MariaDB 10.2 or later. Without an `order_by`, the rows are numbered by key.
+`with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's 3 posts.
 
 <a name="counting-related-rows"></a>
 ### Counting related rows
 
-`with_count` counts the related rows of a relationship without loading them:
+`with_count` counts the related rows of a relationship without loading them. The relationship field's `count()` returns the number:
 
 ```rust
 let users = User::query().with_count(User::posts).get().await?;
@@ -233,10 +202,10 @@ for user in &users {
 }
 ```
 
-The count runs as one grouped query, and `with_count(User::posts.query(..))` counts only the rows that its clauses keep. On a `BelongsTo` or `HasOne` relationship, the count is 0 or 1.
+`with_count(User::posts.query(..))` counts only the rows that its clauses keep. On a `BelongsTo` or `HasOne` relationship, the count is 0 or 1.
 
-<a name="loading-into-models-you-have"></a>
-### Loading into models you have
+<a name="loading-into-models-you-already-have"></a>
+### Loading into models you already have
 
 `load` loads a relationship into a model you already have, or into a `Vec` or slice of models. The `LoadRelations` trait, which `laravel::prelude::*` imports, adds `load` to lists:
 
@@ -249,10 +218,39 @@ let mut users = User::all().await?;
 users.load(User::posts.with(Post::comments)).await?;
 ```
 
-<a name="querying-relationships"></a>
-## Querying relationships
+<a name="reading-loaded-relationships"></a>
+## Reading loaded relationships
 
-The relationship method returns a query of the related rows, such as `db::Builder<Post>` for `user.posts()`. It starts with the foreign key filter, so every [query builder](queries.md) clause works:
+A loaded relationship field derefs to its value, so you read it like the value:
+
+```rust
+let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(1).await?;
+
+post.user.name;
+post.comments.len();
+for comment in &post.comments {
+    // ...
+}
+```
+
+Reading a relationship that the query didn't load panics. The message names the call to add:
+
+```text
+Post::comments isn't loaded; add `.with(Post::comments)` to the query
+```
+
+When loading depends on a condition, use the methods that don't panic:
+
+| Method | Returns |
+| --- | --- |
+| `is_loaded()` | Whether a query loaded the relationship |
+| `try_loaded()` | `Some` of the loaded value, or `None` |
+| `count()` | The number from [`with_count`](#counting-related-rows). On `HasMany` and `BelongsToMany`, without `with_count`, the number of loaded models |
+
+<a name="querying-related-models"></a>
+## Querying related models
+
+The relationship method returns a query of the related rows, such as `db::Builder<Post>` for `user.posts()`. The query already keeps only this user's posts, and every [query builder](queries.md) clause works on it:
 
 ```rust
 let drafts = user.posts().filter(Post::published_at.is_null()).count().await?;
@@ -260,21 +258,20 @@ let popular = user.posts().filter(Post::votes.gt(100)).order_by(Post::votes.desc
 user.posts().filter(Post::spam.eq(true)).delete().await?;
 ```
 
-Each `filter` adds a condition that must also hold. A `|` inside `filter` stays inside the parentheses, so it can't match another user's posts:
+Each `filter` adds a condition that must also hold. A condition with `|` still matches only this user's posts:
 
 ```rust
-// where "posts"."user_id" = ? and ("posts"."votes" > ? or "posts"."title" = ?)
 user.posts().filter(Post::votes.gt(100) | Post::title.eq("Hello"));
 ```
 
-For a `#[belongs_to_many]` relationship, the method returns a `model::Pivot`, which also writes [pivot rows](#pivot-rows). It derefs to the query, so `post.tags().get()` and `post.tags().count()` work. Call `query()` to add clauses:
+For a `#[belongs_to_many]` relationship, the method returns a `model::Pivot`, which also [writes pivot rows](#attaching-and-syncing-pivot-rows). It derefs to the query, so `post.tags().get()` and `post.tags().count()` work. To add clauses, call `query()`:
 
 ```rust
 let tags = post.tags().query().order_by(Tag::name).get().await?;
 ```
 
-<a name="filtering-by-relationships"></a>
-## Filtering by relationships
+<a name="filtering-by-related-rows"></a>
+## Filtering by related rows
 
 These query methods keep the models that have, or don't have, related rows:
 
@@ -290,8 +287,6 @@ let popular = User::query().has_where(User::posts, Post::votes.gt(10)).get().awa
 let commented = User::query().has_where(User::posts, Post::comments.exists()).get().await?;
 ```
 
-Each method compiles to a correlated `exists` subquery. When the subquery reads the outer query's table, as a relationship of a model to itself does, or as a related model's global scope that joins it does, it reads that table under another name, so the outer query's columns stay unambiguous.
-
 `User::posts.exists()` returns the condition as a `db::Condition`, to combine with `|`, `&`, and `!`:
 
 ```rust
@@ -301,19 +296,14 @@ let users = User::query().filter(User::posts.exists() | User::admin.eq(true)).ge
 <a name="creating-related-models"></a>
 ## Creating related models
 
-`create` and `create_many` on a relationship query insert [fill structs](models.md#fill-structs) and set the foreign key:
+`create` and `create_many` on a relationship query insert [fill structs](models.md#fill-structs) and set the foreign key. `set` works as it does on `create`:
 
 ```rust
 let comment = post.comments().create(NewComment { body: "First".into() }).await?;
 assert_eq!(comment.post_id, post.id);
 
-let comments = post.comments().create_many([first, second]).await?;
-```
-
-`set` gives `create` a value that the fill struct lacks:
-
-```rust
 let comment = post.comments().create(input).set(Comment::user_id, user.id).await?;
+let comments = post.comments().create_many([first, second]).await?;
 ```
 
 To change which model a `#[belongs_to]` relationship refers to, set the foreign key with `update`:
@@ -322,14 +312,14 @@ To change which model a `#[belongs_to]` relationship refers to, set the foreign 
 post.update(|post| post.user_id = user.id).await?;
 ```
 
-<a name="pivot-rows"></a>
-## Pivot rows
+<a name="attaching-and-syncing-pivot-rows"></a>
+## Attaching and syncing pivot rows
 
 The `model::Pivot` that a `#[belongs_to_many]` method returns writes the pivot table:
 
 | Method | What it does |
 | --- | --- |
-| `attach(keys)` | Inserts a pivot row for each key, in one statement |
+| `attach(keys)` | Inserts a pivot row for each key |
 | `detach(keys)` | Deletes the pivot rows of the keys, and returns how many it deleted |
 | `sync(keys)` | Links exactly `keys`. It attaches the keys that aren't linked and detaches the linked keys that aren't in `keys` |
 | `toggle(keys)` | Detaches the linked keys of `keys`, and attaches the others |
@@ -346,12 +336,14 @@ assert_eq!(changes.detached, Vec::<i64>::new());
 post.tags().update_existing_pivot(2, db::values! { pinned: true }).await?;
 ```
 
-`sync` and `toggle` return a `model::SyncChanges` with the keys they `attached` and `detached`. They read the linked keys, then write the changes, so two syncs of one post at the same time can both attach a key. Add a unique index on the pivot table's two columns to reject the second row.
+`sync` and `toggle` return a `model::SyncChanges` with the keys they `attached` and `detached`.
 
-<a name="serialization"></a>
-## Serialization
+Two requests that sync one post at the same time can both attach the same key. To reject the duplicate row, add a unique index on the pivot table's two key columns.
 
-When a model derives `Serialize`, `#[model]` leaves unloaded relationships out of the output. A loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added:
+<a name="serializing-relationships"></a>
+## Serializing relationships
+
+When a model derives `Serialize`, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. An unloaded relationship is left out:
 
 ```rust
 let user = User::query()
@@ -364,4 +356,4 @@ let user = User::query()
 serde_json::to_string(&user)?;
 ```
 
-When a model derives `Deserialize`, it reads both keys back, so the restored model has the same relationships loaded and counted. A missing key leaves the relationship unloaded or uncounted.
+When a model derives `Deserialize`, it reads both keys back, so the restored model has the same relationships loaded and counted.
