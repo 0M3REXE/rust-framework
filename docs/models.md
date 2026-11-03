@@ -341,9 +341,9 @@ These functions take a condition that finds an existing row, and the values for 
 
 | Function | What it does |
 | --- | --- |
-| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates one from the condition and `values` |
+| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates one from the condition and `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
 | `create_or_first(condition, values)` | Creates a row from the condition and `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
-| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from the condition and `values` |
+| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from the condition and `values`. When the insert violates a unique index, it sets the columns on the first row that meets `condition` instead |
 
 ```rust
 let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
@@ -354,7 +354,9 @@ Both lines create a user with the email. A new row takes the comparisons of the 
 
 `create!` checks its required columns when it compiles, before it knows the condition. The bare `..` at the end of each create above [skips that check](#required-columns), because the condition sets `email`. The create still checks its columns when it runs.
 
-`first_or_create` and `update_or_create` look for the row before they write. Two requests that run at the same time can both find no row and both insert. When a unique index covers the column, use `create_or_first`. It inserts first, so the second request finds the first request's row:
+`first_or_create` and `update_or_create` look for the row before they insert. Another request can insert the row between the lookup and the insert. When a unique index covers the condition's columns, such as `email`, the insert violates it, and the function returns or updates the row that the other request inserted. Inside a transaction, the insert runs in a savepoint, so the violation doesn't end the transaction. Without a unique index, two requests that run at the same time can both find no row and both insert. `update_or_create` doesn't recover from the violation when its create also creates related models, such as `posts: [..]`.
+
+`create_or_first` skips the lookup and inserts first. When the row is new, it runs only the insert. When the row exists, it runs the failed insert and then the lookup:
 
 ```rust
 let user = User::create_or_first(User::email.eq(&input.email), input).await?;

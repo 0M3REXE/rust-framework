@@ -163,6 +163,24 @@ impl<M: Model> CreateBuilder<M> {
         Ok(if self.quietly { update.quietly() } else { update })
     }
 
+    /// This create, and a copy of its values for the update of a row that the insert finds taken,
+    /// as in `update_or_create`. The values resolve once, so both set the same ones, such as one
+    /// password hash. A create that writes related rows has no copy. Resolving its values early
+    /// would create its parents outside the create's transaction, and an update can't create its
+    /// children.
+    pub(super) async fn with_update(mut self) -> Result<(Self, Option<Self>)> {
+        if self.writes_related() {
+            return Ok((self, None));
+        }
+        let values = std::mem::take(&mut self.values).resolve().await?;
+        let mut update = Self::at(self.location);
+        update.values = Assignments::resolved(values.iter().map(|value| value.duplicate()).collect());
+        update.quietly = self.quietly;
+        self.values = Assignments::resolved(values);
+
+        Ok((self, Some(update)))
+    }
+
     fn reject_related(&self, writer: &str) -> Result<()> {
         if self.after.is_empty() {
             return Ok(());

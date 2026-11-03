@@ -134,6 +134,28 @@ pub struct Member {
     pub name: String,
 }
 
+#[model(hooks)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subscriber {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+}
+
+impl Hooks for Subscriber {
+    /// Insert the winner's row before any other create's insert, as a concurrent request would.
+    async fn creating(subscriber: &mut Draft<Self>) -> laravel::Result<()> {
+        if subscriber.get(Subscriber::name).is_some_and(|name| name != "Winner") {
+            create!(Subscriber {
+                name: "Winner",
+                email: "taylor@laravel.com",
+            })
+            .await?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
@@ -276,6 +298,14 @@ async fn create_tables() -> laravel::Result<()> {
         .create("members", |table| {
             table.id();
             table.string("name");
+        })
+        .await?;
+    connection
+        .schema()
+        .create("subscribers", |table| {
+            table.id();
+            table.string("name");
+            table.string("email").unique();
         })
         .await?;
 
@@ -460,6 +490,29 @@ async fn creating_functions_dispatch_created_only_when_they_insert() -> laravel:
         taylor.articles().create_many([new_article("Second")]).await?;
         assert_eq!(recorded.take(), ["created 1-hello-world", "created 1-second"]);
         assert_eq!(article.user_id, taylor.id);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn find_or_create_functions_return_a_row_inserted_after_their_lookup() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let email = "taylor@laravel.com";
+        let found =
+            Subscriber::first_or_create(Subscriber::email.eq(email), create!(Subscriber { name: "Late", .. })).await?;
+        assert_eq!(Subscriber::query().get().await?, std::slice::from_ref(&found));
+        assert_eq!(found.name, "Winner");
+
+        Subscriber::query().delete().await?;
+        let updated =
+            Subscriber::update_or_create(Subscriber::email.eq(email), create!(Subscriber { name: "Late", .. })).await?;
+        assert_eq!(Subscriber::query().get().await?, std::slice::from_ref(&updated));
+        assert_eq!(updated.name, "Late", "the values update the row that won");
 
         Ok(())
     })

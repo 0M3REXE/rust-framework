@@ -380,6 +380,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// The first row that meets `condition`, or a new row when none does. The new row has
             /// the `column = value` pairs that `condition` ANDs together, replaced by `values`.
+            /// When the insert violates a unique index, it returns the first row that meets
+            /// `condition`, as `create_or_first` does.
             #[track_caller]
             #vis fn first_or_create(
                 condition: impl ::laravel::db::IntoCondition,
@@ -402,7 +404,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// The first row that meets `condition`, updated with the columns of `values`, or a new
             /// row when none does. The new row has the `column = value` pairs that `condition` ANDs
-            /// together, replaced by `values`.
+            /// together, replaced by `values`. When the insert violates a unique index, it updates
+            /// the first row that meets `condition` instead.
             #[track_caller]
             #vis fn update_or_create(
                 condition: impl ::laravel::db::IntoCondition,

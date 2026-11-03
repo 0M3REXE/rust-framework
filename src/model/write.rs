@@ -9,7 +9,7 @@ use super::query::{__query, key_is, on};
 use super::update::UpdateBuilder;
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
-use crate::db::{Condition, IntoCondition, IntoExpr};
+use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
 use crate::hash::PasswordHash;
 use crate::numeric::Decimal;
 use crate::time::{Timestamp, Zoned};
@@ -170,6 +170,8 @@ pub struct Assignments<M> {
 pub(super) trait Assign<M>: Send {
     fn column(&self) -> &'static str;
 
+    fn duplicate(&self) -> Box<dyn Assign<M>>;
+
     fn put(self: Box<Self>, draft: &mut Draft<M>);
 
     fn apply(self: Box<Self>, model: &mut M);
@@ -183,6 +185,13 @@ struct Assigned<M, T> {
 impl<M: 'static, T: IntoExpr + Clone + Send + Sync + 'static> Assign<M> for Assigned<M, T> {
     fn column(&self) -> &'static str {
         self.column.name()
+    }
+
+    fn duplicate(&self) -> Box<dyn Assign<M>> {
+        Box::new(Self {
+            column: self.column,
+            value: self.value.clone(),
+        })
     }
 
     fn put(self: Box<Self>, draft: &mut Draft<M>) {
@@ -223,6 +232,17 @@ impl<M: Model> Assignments<M> {
         }
 
         Ok(resolved)
+    }
+
+    /// Values that `resolve` already resolved.
+    pub(super) fn resolved(values: Vec<Box<dyn Assign<M>>>) -> Self {
+        Self {
+            pending: values
+                .into_iter()
+                .map(|value| Box::pin(async { Ok(value) }) as _)
+                .collect(),
+            creates_rows: false,
+        }
     }
 }
 
@@ -338,11 +358,12 @@ pub fn __first_or_create<M: Model>(
     let create = values
         .__into_create(location)
         .with_attributes(attributes(condition.as_ref()));
-    let existing = __query::<M>().filter(condition).first();
+    let query = __query::<M>().called_at(location).filter(condition);
+    let existing = query.first();
     async move {
         match existing.await? {
             Some(model) => Ok(model),
-            None => create.await,
+            None => Ok(create_or_first(create, query).await?.into_model()),
         }
     }
 }
@@ -358,23 +379,8 @@ pub fn __create_or_first<M: Model>(
     let create = values
         .__into_create(location)
         .with_attributes(attributes(condition.as_ref()));
-    let existing = __query::<M>()
-        .called_at(location)
-        .use_write_connection()
-        .filter(condition);
-    async move {
-        let connection = on::<M>().connection()?;
-        // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
-        let created = if connection.in_transaction() {
-            connection.transaction(async move |_| create.await).await
-        } else {
-            create.await
-        };
-        match created {
-            Err(error) if crate::db::is_unique_violation(&error) => existing.first().await?.ok_or(error),
-            created => created,
-        }
-    }
+    let query = __query::<M>().called_at(location).filter(condition);
+    async move { Ok(create_or_first(create, query).await?.into_model()) }
 }
 
 #[doc(hidden)]
@@ -388,14 +394,58 @@ pub fn __update_or_create<M: Model>(
     let create = values
         .__into_create(location)
         .with_attributes(attributes(condition.as_ref()));
-    let existing = __query::<M>().filter(condition).first();
+    let query = __query::<M>().called_at(location).filter(condition);
+    let existing = query.first();
     async move {
-        let Some(mut model) = existing.await? else {
+        if let Some(mut model) = existing.await? {
+            create.into_update(&mut model, "update_or_create")?.await?;
+            return Ok(model);
+        }
+        let (create, update) = create.with_update().await?;
+        let Some(update) = update else {
             return create.await;
         };
-        create.into_update(&mut model, "update_or_create")?.await?;
+        match create_or_first(create, query).await? {
+            Row::Created(model) => Ok(model),
+            Row::Existing(mut model) => {
+                update.into_update(&mut model, "update_or_create")?.await?;
+                Ok(model)
+            }
+        }
+    }
+}
 
-        Ok(model)
+/// The row of a find-or-create's insert, or the row that took its place first.
+enum Row<M> {
+    Created(M),
+    Existing(M),
+}
+
+impl<M> Row<M> {
+    fn into_model(self) -> M {
+        match self {
+            Self::Created(model) | Self::Existing(model) => model,
+        }
+    }
+}
+
+/// Insert the row of `create`. When the insert violates a unique index, return the first row that
+/// `query` finds instead, from the writer.
+async fn create_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) -> Result<Row<M>> {
+    let connection = on::<M>().connection()?;
+    // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
+    let created = if connection.in_transaction() {
+        connection.transaction(async move |_| create.await).await
+    } else {
+        create.await
+    };
+    match created {
+        Ok(model) => Ok(Row::Created(model)),
+        Err(error) if crate::db::is_unique_violation(&error) => {
+            let existing = query.use_write_connection().first().await?;
+            existing.map(Row::Existing).ok_or(error)
+        }
+        Err(error) => Err(error),
     }
 }
 
