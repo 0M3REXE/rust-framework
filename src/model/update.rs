@@ -33,7 +33,7 @@ type SetParent<M> = Box<dyn FnOnce(&mut M) -> Result<()> + Send>;
 
 /// A column that an update adds to or subtracts from in the database, with the value it gave the
 /// model's field.
-struct Arithmetic {
+pub(super) struct Arithmetic {
     column: &'static str,
     expr: Expr,
     value: Value<'static>,
@@ -213,7 +213,7 @@ impl<M: Model> std::fmt::Debug for UpdateBuilder<'_, M> {
 /// Write the columns whose values differ from `before`, after the `updating` hook, with
 /// `updated_at` unless the update or the hook set it, and dispatch `Updated`. A column of
 /// `arithmetic` is written as its expression instead, unless the hook changed the column's value.
-async fn save<M: Model>(
+pub(super) async fn save<M: Model>(
     model: &mut M,
     key: M::Key,
     before: M,

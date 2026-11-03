@@ -36,6 +36,11 @@ path = "tests/future_depth.rs"
 required-features = ["database-sqlite"]
 
 [[test]]
+name = "model_users"
+path = "tests/model_users.rs"
+required-features = ["database-sqlite"]
+
+[[test]]
 name = "testing_attribute"
 path = "tests/testing_attribute.rs"
 

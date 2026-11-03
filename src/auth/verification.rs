@@ -104,16 +104,28 @@ pub trait MustVerifyEmail: Authenticatable + super::__private::DerivedMustVerify
 pub struct __VerifiedUser {
     pub user: fn() -> TypeId,
     pub verified: fn(&dyn Any) -> bool,
+    pub verify: fn(&mut dyn Any),
 }
 
 inventory::collect!(__VerifiedUser);
 
-/// Whether a user of type `U` has verified their email, when `U` derives [`MustVerifyEmail`].
-pub(crate) fn verified_of<U: 'static>() -> Option<fn(&dyn Any) -> bool> {
+/// The registration of `U`, when `U` derives [`MustVerifyEmail`].
+fn registered<U: 'static>() -> Option<&'static __VerifiedUser> {
     inventory::iter::<__VerifiedUser>
         .into_iter()
         .find(|registered| (registered.user)() == TypeId::of::<U>())
-        .map(|registered| registered.verified)
+}
+
+/// Whether a user of type `U` has verified their email, when `U` derives [`MustVerifyEmail`].
+pub(crate) fn verified_of<U: 'static>() -> Option<fn(&dyn Any) -> bool> {
+    registered::<U>().map(|registered| registered.verified)
+}
+
+/// Record on a user of type `U` that they verified their email now, when `U` derives
+/// [`MustVerifyEmail`].
+#[cfg(feature = "database")]
+pub(crate) fn verify_of<U: 'static>() -> Option<fn(&mut dyn Any)> {
+    registered::<U>().map(|registered| registered.verify)
 }
 
 /// Email verification for users of type `U`: sending verification links, and verifying emails

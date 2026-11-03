@@ -1,8 +1,9 @@
 //! Authentication: logging users in and out with the session.
 //!
-//! Your application tells Laravel Omega how to find its users by implementing [`UserProvider`] for
-//! a service, such as a `Users` repository, and [`Authenticatable`] for its user type. Register the
-//! session guard for them in `src/app.rs`:
+//! Your application tells Laravel Omega how to find its users with a [`UserProvider`], and derives
+//! [`Authenticatable`] for its user type. For a [model](crate::model) user, the provider is
+//! [`model::Users`](crate::model::Users). Otherwise, implement the trait for a service, such as a
+//! `Users` repository. Register the session guard for them in `src/app.rs`:
 //!
 //! ```no_run
 //! # mod app {
@@ -72,8 +73,10 @@ pub use self::passwords::{Passwords, ResetPasswordEmail};
 pub use self::policy::{Ability, Access, Authorizable, Decision};
 #[doc(hidden)]
 pub use self::verification::__VerifiedUser;
+#[cfg(feature = "database")]
+pub(crate) use self::verification::verify_of;
 pub use self::verification::{EmailVerification, InvalidVerificationLink, MustVerifyEmail, VerificationEmail};
-use crate::container::Services;
+use crate::container::{Container, Services};
 use crate::crypt::Encrypter;
 use crate::error::Result;
 use crate::hash::PasswordHash;
@@ -238,6 +241,9 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 /// }
 /// ```
 ///
+/// For a [model](crate::model) user, [`model::Users`](crate::model::Users) finds the user who logs
+/// in by the `email` field. To log users in by another field, mark it with `#[auth(login)]`.
+///
 /// A struct without one of the three fields doesn't compile:
 ///
 /// ```compile_fail
@@ -307,9 +313,12 @@ pub trait Authenticatable: Clone + Send + Sync + 'static {
 
 /// Finds and updates an application's users, for a guard.
 ///
-/// Implement it for a [service](crate::container), such as a `Users` repository that queries the
-/// `users` table, and register the session guard for it with
-/// [`AuthConfig::session`]. The container resolves the service when a request first uses the guard.
+/// For a [model](crate::model) user, register the session guard with
+/// [`model::Users`](crate::model::Users), which implements this trait. For users stored some other
+/// way, or found with conditions such as a suspended account, implement it for a
+/// [service](crate::container), such as a `Users` repository, and register the session guard for it
+/// with [`AuthConfig::session`]. The container resolves the service when a request first uses the
+/// guard.
 ///
 /// ```no_run
 /// # #[cfg(feature = "database")] mod example {
@@ -450,6 +459,16 @@ pub trait UserProvider: Send + Sync + 'static {
                 type_name::<Self>(),
             ),
         )))
+    }
+
+    /// The provider for a request, which the container resolves unless the provider builds itself,
+    /// as [`model::Users`](crate::model::Users) does.
+    #[doc(hidden)]
+    fn __resolve(container: Container) -> impl Future<Output = Result<Arc<Self>>> + Send
+    where
+        Self: Sized,
+    {
+        async move { container.resolve::<Self>().await }
     }
 }
 
@@ -732,7 +751,7 @@ fn id_string<Id: Serialize>(id: &Id) -> Result<String> {
 }
 
 fn provider<P: UserProvider>(services: Services) -> BoxFuture<'static, Result<Arc<dyn Provider<P::User>>>> {
-    Box::pin(async move { Ok(services.resolve::<P>().await? as Arc<dyn Provider<P::User>>) })
+    Box::pin(async move { Ok(P::__resolve(services.container()).await? as Arc<dyn Provider<P::User>>) })
 }
 
 /// A [`UserProvider`], without its type.
@@ -770,6 +789,21 @@ impl<P: UserProvider> Provider<P::User> for P {
 pub mod __private {
     use crate::hash::PasswordHash;
 
+    /// What `#[derive(Authenticatable)]` knows about a user's fields beyond the trait, which
+    /// [`model::Users`](crate::model::Users) needs to find and update the user.
+    #[diagnostic::on_unimplemented(
+        message = "`model::Users` finds and updates users of types that derive `Authenticatable`",
+        label = "`{Self}` doesn't derive `Authenticatable`"
+    )]
+    pub trait DerivedAuthenticatable {
+        /// The field that a login form's username matches, such as `email`, if the user has one.
+        const LOGIN: Option<&'static str>;
+
+        fn set_password(&mut self, password: PasswordHash);
+
+        fn set_remember_token(&mut self, token: String);
+    }
+
     /// The password field types `#[derive(Authenticatable)]` accepts.
     #[diagnostic::on_unimplemented(
         message = "`{Self}` can't be an `Authenticatable` password field",
@@ -777,17 +811,27 @@ pub mod __private {
     )]
     pub trait PasswordField {
         fn password(&self) -> Option<&PasswordHash>;
+
+        fn set_password(&mut self, password: PasswordHash);
     }
 
     impl PasswordField for PasswordHash {
         fn password(&self) -> Option<&PasswordHash> {
             Some(self)
         }
+
+        fn set_password(&mut self, password: PasswordHash) {
+            *self = password;
+        }
     }
 
     impl PasswordField for Option<PasswordHash> {
         fn password(&self) -> Option<&PasswordHash> {
             self.as_ref()
+        }
+
+        fn set_password(&mut self, password: PasswordHash) {
+            *self = Some(password);
         }
     }
 
@@ -798,17 +842,27 @@ pub mod __private {
     )]
     pub trait RememberTokenField {
         fn remember_token(&self) -> Option<&str>;
+
+        fn set_remember_token(&mut self, token: String);
     }
 
     impl RememberTokenField for String {
         fn remember_token(&self) -> Option<&str> {
             Some(self)
         }
+
+        fn set_remember_token(&mut self, token: String) {
+            *self = token;
+        }
     }
 
     impl RememberTokenField for Option<String> {
         fn remember_token(&self) -> Option<&str> {
             self.as_deref()
+        }
+
+        fn set_remember_token(&mut self, token: String) {
+            *self = Some(token);
         }
     }
 
@@ -823,11 +877,18 @@ pub mod __private {
     )]
     pub trait EmailVerifiedField {
         fn verified(&self) -> bool;
+
+        /// Record that the user verified their email now.
+        fn verify(&mut self);
     }
 
     impl EmailVerifiedField for bool {
         fn verified(&self) -> bool {
             *self
+        }
+
+        fn verify(&mut self) {
+            *self = true;
         }
     }
 
@@ -835,17 +896,29 @@ pub mod __private {
         fn verified(&self) -> bool {
             self.is_some()
         }
+
+        fn verify(&mut self) {
+            *self = Some(crate::now().timestamp());
+        }
     }
 
     impl EmailVerifiedField for Option<crate::time::civil::DateTime> {
         fn verified(&self) -> bool {
             self.is_some()
         }
+
+        fn verify(&mut self) {
+            *self = Some(crate::now().datetime());
+        }
     }
 
     impl EmailVerifiedField for Option<crate::time::Zoned> {
         fn verified(&self) -> bool {
             self.is_some()
+        }
+
+        fn verify(&mut self) {
+            *self = Some(crate::now());
         }
     }
 }
