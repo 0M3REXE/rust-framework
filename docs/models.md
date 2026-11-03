@@ -90,7 +90,7 @@ pub struct Person {
 
 Mark a field `#[default]` when the database has a default for its column. A [fill struct](#fill-structs) without that field leaves the column out of the insert, and the created model holds the database's value.
 
-`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `fill`, `update`, `increment`, `delete`, `fresh`, `refresh`, and `load`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
+`#[model]` adds methods named `query`, `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`, `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `update_with`, `increment`, `delete`, `fresh`, `refresh`, and `load`. A field with one of those names is a compile error. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
 <a name="keys"></a>
 ### Keys
@@ -109,7 +109,7 @@ The key field's type decides where a new row's key comes from:
 <a name="timestamps"></a>
 ### Timestamps
 
-When a model has `created_at` and `updated_at` fields, `create` sets both, and `fill`, `update`, and `increment` set `updated_at`. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them.
+When a model has `created_at` and `updated_at` fields, `create` sets both, and `update`, `update_with`, and `increment` set `updated_at`. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
@@ -280,11 +280,11 @@ User::upsert(rows, [User::email], (User::name, User::votes)).await?;
 <a name="updating-models"></a>
 ## Updating models
 
-`fill` writes a fill struct's values to the model, and `update` takes a closure that changes the model:
+`update` takes a closure that changes the model, and `update_with` takes a fill struct:
 
 ```rust
 pub async fn update(mut user: User, Valid(input): Valid<UpdateProfile>) -> laravel::Result<Redirect> {
-    user.fill(input).await?;
+    user.update_with(input).await?;
 
     Ok(Redirect::back())
 }
@@ -362,7 +362,7 @@ pub struct UpdatePost {
 }
 
 pub async fn update(mut post: Post, Valid(input): Valid<UpdatePost>) -> laravel::Result<Redirect> {
-    post.fill(input).await?;
+    post.update_with(input).await?;
 
     Ok(Redirect::back())
 }
@@ -403,11 +403,11 @@ This table lists what each write runs:
 | --- | --- | --- |
 | `create`, `create_many`, and `create` through a relation, such as `user.posts().create(..)` | `creating` | `Created` |
 | `first_or_create`, `create_or_first`, and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
-| `fill`, `update`, and `increment` | `updating` | `Updated`, unless nothing changed |
+| `update`, `update_with`, and `increment` | `updating` | `Updated`, unless nothing changed |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
 
-`fill` or `update` with no changes runs no query, no hook, and no event. Query writes and `upsert` change rows without reading them as models, so they run neither hooks nor events.
+`update` or `update_with` with no changes runs no query, no hook, and no event. Query writes and `upsert` change rows without reading them as models, so they run neither hooks nor events.
 
 <a name="muting-events"></a>
 ### Muting events

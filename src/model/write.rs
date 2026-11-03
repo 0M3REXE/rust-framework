@@ -11,7 +11,7 @@ use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
 
-/// Column values for a model `M`, which [`create`](super::model) inserts and `fill` writes to an existing model.
+/// Column values for a model `M`, which [`create`](super::model) inserts and `update_with` writes to an existing model.
 /// Derive it with [`#[derive(Fill)]`](macro@super::Fill). To change a model with a closure
 /// instead, use `update`.
 #[diagnostic::on_unimplemented(
@@ -213,14 +213,14 @@ fn with_timestamps<M: Model>(mut values: Values, now: Timestamp) -> Values {
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __fill<'a, M: Model>(
+pub fn __update_with<'a, M: Model>(
     model: &'a mut M,
     input: impl Fill<M> + 'a,
 ) -> impl Future<Output = Result<()>> + Send + 'a {
-    fill(model, input, Location::caller())
+    update_with(model, input, Location::caller())
 }
 
-async fn fill<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
+async fn update_with<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
     let key = key_of(model);
     let before = columns(model);
     input.apply(model).await?;
@@ -429,7 +429,7 @@ pub fn __update_or_create<M: Model>(
         let Some(mut model) = existing.await? else {
             return create(Draft::default(), input, location).await;
         };
-        fill(&mut model, input, location).await?;
+        update_with(&mut model, input, location).await?;
 
         Ok(model)
     }

@@ -75,7 +75,7 @@ const GENERATED: [&str; 19] = [
     "create_or_first",
     "update_or_create",
     "upsert",
-    "fill",
+    "update_with",
     "update",
     "increment",
     "delete",
@@ -322,11 +322,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// Set the values of `input`, then write the columns that changed.
             #[track_caller]
-            #vis fn fill<'a>(
+            #vis fn update_with<'a>(
                 &'a mut self,
                 input: impl ::laravel::model::Fill<Self> + 'a,
             ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__fill(self, input)
+                ::laravel::model::__update_with(self, input)
             }
 
             /// Change the model with `change`, then write the columns that changed.

@@ -296,7 +296,7 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert_eq!(recorded.take(), ["created Taylor"]);
 
         app.travel_to(at("2026-11-03T10:00:00Z"));
-        taylor.fill(Rename { name: "Otwell".into() }).await?;
+        taylor.update_with(Rename { name: "Otwell".into() }).await?;
         assert_eq!(recorded.take(), [r#"updated Otwell ["name", "updated_at"]"#]);
         let update = recorded.updates.lock().unwrap().remove(0);
         assert!(update.changes.has(User::name));
@@ -309,7 +309,7 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert_eq!(update.model.name, "Otwell");
         assert_eq!(update.model.updated_at, at("2026-11-03T10:00:00Z"));
 
-        taylor.fill(Rename { name: "Otwell".into() }).await?;
+        taylor.update_with(Rename { name: "Otwell".into() }).await?;
         taylor.update(|user| user.votes += 0).await?;
         assert_eq!(recorded.take(), Vec::<String>::new(), "nothing changed");
 
@@ -597,7 +597,7 @@ async fn without_events_mutes_events_but_runs_hooks() -> laravel::Result<()> {
         create_tables().await?;
         let article = model::without_events(async {
             let mut taylor = User::create(new_user("Taylor")).await?;
-            taylor.fill(Rename { name: "Otwell".into() }).await?;
+            taylor.update_with(Rename { name: "Otwell".into() }).await?;
             let article = taylor.articles().create(new_article("Muted")).await?;
             User::create(new_user("Abigail")).await?.delete().await?;
             Ok::<_, laravel::Error>(article)
