@@ -240,10 +240,12 @@ A column takes a value of its type, or one of these:
 A column is required unless it's an `Option`, it has `#[default]`, it's a key that the database or `create` generates, or it's a timestamp. When `create!` leaves out a required column, the code doesn't compile:
 
 ```text
-error[E0080]: evaluation panicked: can't create a `Post` without `title` and `user_id`
+error[E0080]: evaluation panicked: can't create a `Post` without `title` and `user` (or `user_id`)
 ```
 
-A [`creating` hook](#hooks) or a [fill struct](#fill-structs) can set columns that `create!` doesn't list. So for a model with `hooks`, a create with `..input`, and a create through a relationship, the check runs when you await the create instead. The create fails with the same message before it runs any query.
+The message names the `#[belongs_to]` relationship that sets a missing foreign key, because `user: &user` sets `user_id`.
+
+A [`creating` hook](#hooks) or a [fill struct](#fill-structs) can set columns that `create!` doesn't list. So a model with hooks, declared `#[model(hooks)]`, gets only the runtime check, and so does a `create!` with `..input`. A create through a relationship does too. The runtime check runs when you await the create, and the create fails with the same message before it runs any query.
 
 <a name="building-a-create-in-steps"></a>
 ### Building a create in steps

@@ -148,12 +148,13 @@ pub use laravel_omega_macros::Fill;
 /// To give a field the value of a struct literal, put it in parentheses.
 ///
 /// When the model has no `hooks` and the syntax has no `..input`, leaving out a required column
-/// is a compile error, such as ``can't create a `Post` without `title` ``. Otherwise the create
-/// fails with that error when awaited, before it inserts the row.
+/// is a compile error, such as ``can't create a `Post` without `user` (or `user_id`) and `title` ``.
+/// Otherwise the create fails with that error when awaited, before it inserts the row.
 ///
-/// ```compile_fail
-/// # use laravel::model::{create, model};
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, pub body: Option<String> }
+/// ```compile_fail,E0080
+/// # use laravel::model::{BelongsTo, create, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
 /// # async fn example() -> laravel::Result<()> {
 /// let post = create!(Post { body: "No title" }).await?;
 /// # Ok(()) }
@@ -291,6 +292,8 @@ pub struct Field<M> {
     /// Whether a create must give the column a value: it isn't an `Option`, a `#[default]` column,
     /// the key, or a timestamp.
     pub required: bool,
+    /// The `#[belongs_to]` relations that set the column, which a missing column's error names.
+    pub relations: &'static [&'static str],
 }
 
 /// A timestamp column of a [`Meta`], with how to set it on a model.

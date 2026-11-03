@@ -432,23 +432,26 @@ async fn insert<M: Model>(draft: Draft<M>, location: &'static Location<'static>)
     Ok(model)
 }
 
-/// The required columns that `values` leaves out, and the key when the values must give it.
-fn missing_columns<M: Model>(values: &Values) -> Vec<&'static str> {
+/// The required columns that `values` leaves out, and the key when the values must give it, each
+/// as `column`, or as `relation` (or `column`) for a column that a `#[belongs_to]` relation sets.
+fn missing_columns<M: Model>(values: &Values) -> Vec<String> {
     let key = M::META.key.name();
     let key_required = matches!(M::Key::source(), KeySource::Input);
     M::META
         .columns
         .iter()
         .filter(|field| field.required || (key_required && field.name == key))
-        .map(|field| field.name)
-        .filter(|name| values.get(name).is_none())
+        .filter(|field| values.get(field.name).is_none())
+        .map(|field| match field.relations {
+            [] => format!("`{}`", field.name),
+            relations => format!("`{}` (or `{}`)", relations.join("` or `"), field.name),
+        })
         .collect()
 }
 
-/// `names` in backticks, as `a`, `a` and `b`, or `a`, `b`, and `c`.
-fn listed(names: &[&str]) -> String {
-    let quoted: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
-    match quoted.as_slice() {
+/// `items` as `a`, `a and b`, or `a, b, and c`.
+fn listed(items: &[String]) -> String {
+    match items {
         [] => String::new(),
         [one] => one.clone(),
         [first, second] => format!("{first} and {second}"),
@@ -485,7 +488,8 @@ pub const fn __require_columns(model: &str, required: Option<&[(&str, &[&str])]>
     let mut written = 0;
     index = 0;
     while index < required.len() {
-        if !any_listed(required[index].1, listed) {
+        let (column, fields) = required[index];
+        if !any_listed(fields, listed) {
             if written > 0 {
                 let separator = match (written + 1 == missing, missing > 2) {
                     (true, true) => ", and ",
@@ -494,9 +498,17 @@ pub const fn __require_columns(model: &str, required: Option<&[(&str, &[&str])]>
                 };
                 length = write(&mut message, length, separator);
             }
-            length = write(&mut message, length, "`");
-            length = write(&mut message, length, required[index].0);
-            length = write(&mut message, length, "`");
+            // The fields after the column's own are the relations that set it...
+            let mut relation = 1;
+            while relation < fields.len() {
+                length = write(&mut message, length, if relation == 1 { "`" } else { " or `" });
+                length = write(&mut message, length, fields[relation]);
+                length = write(&mut message, length, "`");
+                relation += 1;
+            }
+            length = write(&mut message, length, if fields.len() > 1 { " (or `" } else { "`" });
+            length = write(&mut message, length, column);
+            length = write(&mut message, length, if fields.len() > 1 { "`)" } else { "`" });
             written += 1;
         }
         index += 1;

@@ -490,6 +490,25 @@ async fn listed_fields_replace_the_values_of_the_input() -> laravel::Result<()> 
     .await
 }
 
+#[test]
+fn the_compile_time_check_names_the_relation_that_sets_a_missing_foreign_key() {
+    let check = || {
+        laravel::model::__require_columns(
+            <BlogPost as laravel::model::Model>::META.name,
+            BlogPost::__REQUIRED,
+            &["editor_id"],
+        );
+    };
+    let message = *std::panic::catch_unwind(check)
+        .unwrap_err()
+        .downcast::<String>()
+        .unwrap();
+    assert_eq!(
+        message,
+        "can't create a `BlogPost` without `user` (or `user_id`) and `title`"
+    );
+}
+
 #[tokio::test]
 async fn a_create_without_required_columns_names_them_all_and_runs_no_query() -> laravel::Result<()> {
     let app = app();
@@ -509,7 +528,10 @@ async fn a_create_without_required_columns_names_them_all_and_runs_no_query() ->
         })
         .await
         .unwrap_err();
-        assert_eq!(error.to_string(), "can't create a `BlogPost` without `user_id`");
+        assert_eq!(
+            error.to_string(),
+            "can't create a `BlogPost` without `user` (or `user_id`)"
+        );
 
         let error = Person::create().admin(true).await.unwrap_err();
         assert_eq!(

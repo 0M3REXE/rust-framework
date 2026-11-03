@@ -154,10 +154,12 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let fields_meta = columns.iter().map(|column| {
         let Column { ident, ty, name, .. } = column;
         let required = column.required(key);
+        let relations = setters(column, &columns, &relations);
         quote_spanned!(ty.span()=> ::laravel::model::Field::<Self> {
             name: #name,
             value: |model| ::laravel::model::__value::<#ty>(&model.#ident),
             required: #required,
+            relations: &[#(#relations),*],
         })
     });
     let created_at = stamp(&columns, "created_at");
@@ -584,19 +586,25 @@ fn required(columns: &[Column], relations: &[Relation], key: &Column, hooks: boo
         .filter(|column| column.required(key) || (column.ident == key.ident && column.ty.to_string() == "String"))
         .map(|column| {
             let field = column.ident.unraw().to_string();
-            let setters = relations
-                .iter()
-                .filter(|relation| {
-                    relation
-                        .sets_column(columns)
-                        .is_some_and(|set| set.ident == column.ident)
-                })
-                .map(|relation| relation.ident().unraw().to_string());
+            let setters = setters(column, columns, relations);
             let name = &column.name;
             quote!((#name, &[#field, #(#setters),*]))
         });
 
     quote!(::core::option::Option::Some(&[#(#required),*]))
+}
+
+/// The names of the `#[belongs_to]` relations that set `column`.
+fn setters(column: &Column, columns: &[Column], relations: &[Relation]) -> Vec<String> {
+    relations
+        .iter()
+        .filter(|relation| {
+            relation
+                .sets_column(columns)
+                .is_some_and(|set| set.ident == column.ident)
+        })
+        .map(|relation| relation.ident().unraw().to_string())
+        .collect()
 }
 
 /// The model's create and update builders, such as `PostCreate` and `PostUpdate`.
