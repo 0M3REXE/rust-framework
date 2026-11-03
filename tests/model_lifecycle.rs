@@ -476,10 +476,6 @@ async fn creating_functions_dispatch_created_only_when_they_insert() -> laravel:
         User::first_or_create(User::email.eq("taylor@laravel.com"), new_user("Taylor")).await?;
         assert_eq!(recorded.take(), ["created Taylor"]);
 
-        User::create_or_first(User::email.eq("abigail@laravel.com"), new_user("Abigail")).await?;
-        User::create_or_first(User::email.eq("abigail@laravel.com"), new_user("Abigail")).await?;
-        assert_eq!(recorded.take(), ["created Abigail"]);
-
         User::update_or_create(User::email.eq("james@laravel.com"), new_user("James")).await?;
         let mut renamed = new_user("James");
         renamed.kind = "admin".into();
@@ -848,7 +844,7 @@ async fn creating_reads_the_columns_that_a_find_or_create_condition_sets() -> la
             let created = Article::first_or_create(condition(), values()).await?;
             let found = Article::first_or_create(condition(), values()).await?;
             let other =
-                Article::create_or_first(Article::title.eq("Second") & Article::user_id.eq(taylor.id), values())
+                Article::first_or_create(Article::title.eq("Second") & Article::user_id.eq(taylor.id), values())
                     .await?;
 
             assert_eq!(created.slug, "1-hello-world");

@@ -346,12 +346,11 @@ A later setter replaces an earlier value for the same column. `.fill(input)` is 
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
 
-These functions take a condition that finds an existing row, and the values for a new row. The values are a create, such as `create!(User { .. })` or `User::create()`, or a fill struct:
+These two functions take a condition that finds an existing row, and the values for a new row. The values are a create, such as `create!(User { .. })` or `User::create()`, or a fill struct:
 
 | Function | What it does |
 | --- | --- |
 | `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates a row |
-| `create_or_first(condition, values)` | Creates a row, or returns the first row that meets `condition` when the insert violates a unique index |
 | `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row |
 
 ```rust
@@ -362,15 +361,9 @@ A new row starts from the condition, so the create doesn't repeat `email`. The n
 
 The bare `..` [skips the compile-time check](#required-columns) for required columns, because the condition sets `email`.
 
-`first_or_create` and `update_or_create` look for the row before they insert, so another request can insert the row in between. When a unique index covers the condition's columns, such as `email`, the second insert violates it. The function then returns or updates the row that the other request inserted. Without a unique index, both requests insert a row. Inside a transaction, the insert runs in a savepoint, so the violation doesn't end the transaction.
+Both functions look for the row before they insert, so another request can insert the row in between. When a unique index covers the condition's columns, such as `email`, the second insert violates it. The function then returns or updates the row that the other request inserted. Without a unique index, both requests insert a row. Inside a transaction, the insert runs in a savepoint, so the violation doesn't end the transaction.
 
 `update_or_create` doesn't recover from the violation when its create also creates related models, such as `posts: [..]`. It returns the database error instead.
-
-`create_or_first` skips the lookup and inserts first. When the row is new, it runs only the insert. When the row exists, it runs the failed insert and then the lookup:
-
-```rust
-let user = User::create_or_first(User::email.eq(&input.email), input).await?;
-```
 
 <a name="upserts"></a>
 ### Upserts
@@ -646,7 +639,7 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | Write | Hooks | Event |
 | --- | --- | --- |
 | Creates, including `create!`, lists, related models, `create_many`, and creates through a relationship | `creating` for each row | `Created` for each row |
-| `first_or_create`, `create_or_first`, and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
+| `first_or_create` and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
 | Updates, including `update!`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |

@@ -67,8 +67,8 @@ pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query
 pub use self::update::UpdateBuilder;
 #[doc(hidden)]
 pub use self::write::{
-    __create_or_first, __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert,
-    Assignments, Decrement, Increment,
+    __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
+    Increment,
 };
 pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
@@ -209,7 +209,7 @@ pub use laravel_omega_macros::create;
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
 /// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
-/// `first_or_create`, `create_or_first`, `update_or_create`, `upsert`, `update`, `increment`,
+/// `first_or_create`, `update_or_create`, `upsert`, `update`, `increment`,
 /// `decrement`, `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field can't take
 /// one of those names, or `fill` or `quietly`, which the builders below have. Give it another
 /// name, and keep the column's name with `#[column("..")]`.

@@ -363,24 +363,9 @@ pub fn __first_or_create<M: Model>(
     async move {
         match existing.await? {
             Some(model) => Ok(model),
-            None => Ok(create_or_first(create, query).await?.into_model()),
+            None => Ok(insert_or_first(create, query).await?.into_model()),
         }
     }
-}
-
-#[doc(hidden)]
-#[track_caller]
-pub fn __create_or_first<M: Model>(
-    condition: impl IntoCondition,
-    values: impl IntoCreate<M>,
-) -> impl Future<Output = Result<M>> + Send {
-    let location = Location::caller();
-    let condition = condition.into_condition();
-    let create = values
-        .__into_create(location)
-        .with_attributes(attributes(condition.as_ref()));
-    let query = __query::<M>().called_at(location).filter(condition);
-    async move { Ok(create_or_first(create, query).await?.into_model()) }
 }
 
 #[doc(hidden)]
@@ -405,7 +390,7 @@ pub fn __update_or_create<M: Model>(
         let Some(update) = update else {
             return create.await;
         };
-        match create_or_first(create, query).await? {
+        match insert_or_first(create, query).await? {
             Row::Created(model) => Ok(model),
             Row::Existing(mut model) => {
                 update.into_update(&mut model, "update_or_create")?.await?;
@@ -431,7 +416,7 @@ impl<M> Row<M> {
 
 /// Insert the row of `create`. When the insert violates a unique index, return the first row that
 /// `query` finds instead, from the writer.
-async fn create_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) -> Result<Row<M>> {
+async fn insert_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) -> Result<Row<M>> {
     let connection = on::<M>().connection()?;
     // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
     let created = if connection.in_transaction() {

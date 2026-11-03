@@ -63,7 +63,7 @@ impl Parse for Options {
 
 /// The methods `#[model]` adds to the struct, and the methods of its builders besides the setters.
 /// A field can't share their names.
-const GENERATED: [&str; 22] = [
+const GENERATED: [&str; 21] = [
     "query",
     "all",
     "find",
@@ -73,7 +73,6 @@ const GENERATED: [&str; 22] = [
     "create",
     "destroy",
     "first_or_create",
-    "create_or_first",
     "update_or_create",
     "upsert",
     "update",
@@ -380,26 +379,15 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// The first row that meets `condition`, or a new row when none does. The new row takes
             /// the `column = value` comparisons that `condition` joins with `&`, and `values`
-            /// replaces them. When the insert violates a unique index, it returns the first row
-            /// that meets `condition`, as `create_or_first` does.
+            /// replaces them. When the insert violates a unique index, because another request
+            /// inserted the row after the lookup, it returns that row. Inside a transaction, the
+            /// insert runs in a savepoint, so the violation doesn't end the transaction.
             #[track_caller]
             #vis fn first_or_create(
                 condition: impl ::laravel::db::IntoCondition,
                 values: impl ::laravel::model::IntoCreate<Self>,
             ) -> #future<Output = #result<Self>> + #send {
                 ::laravel::model::__first_or_create(condition, values)
-            }
-
-            /// A new row, or the first row that meets `condition` when the insert violates a unique
-            /// index. The new row takes the `column = value` comparisons that `condition` joins
-            /// with `&`, and `values` replaces them. Inside a transaction, the insert runs in a
-            /// savepoint, so a unique violation doesn't end the transaction.
-            #[track_caller]
-            #vis fn create_or_first(
-                condition: impl ::laravel::db::IntoCondition,
-                values: impl ::laravel::model::IntoCreate<Self>,
-            ) -> #future<Output = #result<Self>> + #send {
-                ::laravel::model::__create_or_first(condition, values)
             }
 
             /// The first row that meets `condition`, updated with the columns of `values`, or a new
