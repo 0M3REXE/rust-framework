@@ -6,7 +6,8 @@ use axum::extract::FromRequestParts;
 use http::request::Parts;
 use serde::de::DeserializeOwned;
 
-use super::params::{params_of, parse};
+use super::CurrentRoute;
+use super::params::parse;
 use crate::OrAbort;
 use crate::error::{Error, Result};
 
@@ -53,6 +54,16 @@ pub trait RouteModel: Clone + Send + Sync + 'static {
     ///
     /// Fails when the record can't be looked up, such as when the database is down.
     fn find(key: Self::Key) -> impl Future<Output = Result<Option<Self>>> + Send;
+
+    /// The record with this key among those that the route's earlier parameters, `parents`, own.
+    /// `#[model]` narrows it by the model's `#[belongs_to]` relations.
+    #[doc(hidden)]
+    fn __find_in_route(
+        key: Self::Key,
+        _parents: &[(String, String)],
+    ) -> impl Future<Output = Result<Option<Self>>> + Send {
+        Self::find(key)
+    }
 }
 
 /// The record that the route's [`RouteModel::PARAMETER`] names, as a handler argument. It derefs
@@ -87,13 +98,14 @@ impl<T> DerefMut for Bound<T> {
 
 /// The `T` that the route parameter `name` holds the key of, found once per request.
 pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> {
-    let params = params_of(parts).ok_or_else(|| {
+    let route = parts.extensions.get::<CurrentRoute>().ok_or_else(|| {
         crate::abort_with(
             500,
             format!("can't find a `{}`: no route has matched", type_name::<T>()),
         )
     })?;
-    let Some((name, value)) = params.iter().find(|(key, _)| key == name).cloned() else {
+    let params = route.params();
+    let Some(index) = params.iter().position(|(key, _)| key == name) else {
         return Err(crate::abort_with(
             500,
             format!(
@@ -103,8 +115,33 @@ pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> 
             ),
         ));
     };
+    let parents = if route.scopes_bindings() { &params[..index] } else { &[] };
 
-    let found = crate::once_for((name, value), |(name, value)| async move {
+    find_at(&params[index], parents).await
+}
+
+/// The `P` that one of `parents` names by its [`RouteModel::PARAMETER`], or `None` when none does.
+///
+/// It's boxed because the parent may be scoped by its own parents, which can be models of the
+/// child's type.
+#[cfg(feature = "database")]
+pub(crate) fn find_parent<P: RouteModel>(
+    parents: &[(String, String)],
+) -> futures_util::future::BoxFuture<'_, Result<Option<P>>> {
+    Box::pin(async move {
+        let Some(index) = parents.iter().position(|(name, _)| name == P::PARAMETER) else {
+            return Ok(None);
+        };
+
+        find_at(&parents[index], &parents[..index]).await.map(Some)
+    })
+}
+
+/// The `T` that `param` holds the key of, among the records that `parents`, the parameters before
+/// it, own.
+async fn find_at<T: RouteModel>(param: &(String, String), parents: &[(String, String)]) -> Result<T> {
+    let (name, value) = param.clone();
+    let found = crate::once_for((name, value, parents.to_vec()), |(name, value, parents)| async move {
         let key: T::Key = parse(&[(name.clone(), value)], |error| {
             format!(
                 "the `{name}` route parameter doesn't fit `{}`: {error}",
@@ -112,7 +149,7 @@ pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> 
             )
         })?;
 
-        T::find(key).await
+        T::__find_in_route(key, &parents).await
     })
     .await?;
 

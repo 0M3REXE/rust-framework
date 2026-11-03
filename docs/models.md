@@ -381,6 +381,22 @@ pub async fn update(mut post: Post, Valid(input): Valid<UpdatePost>) -> laravel:
 }
 ```
 
+A nested model binds only when it belongs to the model of an earlier parameter. In `/users/{user}/posts/{post}`, `Post`'s `#[belongs_to] user: BelongsTo<User>` relation names `User`, whose parameter is `{user}`, so the post's lookup also requires `posts.user_id` to hold the user's key. Another user's post is a 404, the same as a missing one. The lookup finds the user through its own binding, so a slug route key works, and the handler's `user: User` argument shares that row:
+
+```rust
+route.get("/users/{user}/posts/{post}", posts::show);
+
+pub async fn show(user: User, post: Post) -> laravel::Result<Response> {
+    inertia::render("Posts/Show", props! { user, post })
+}
+```
+
+A route with no parameter for the parent, such as `/posts/{post}`, binds any post. To bind any post on a nested route, call `without_scoped_bindings` on the route, or on a group before `group`:
+
+```rust
+route.get("/users/{user}/posts/{post}", posts::show).without_scoped_bindings();
+```
+
 To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend")`.
 
 <a name="events"></a>

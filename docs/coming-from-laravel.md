@@ -666,6 +666,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `createOrFirst($attributes, $values)` | `create_or_first(condition, input)`. The condition finds the existing row after a unique violation |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
 | Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
+| Implicit binding scopes a nested model to its parent only with a custom key such as `{post:slug}`, or with `scopeBindings()` | A nested model is scoped by default. `/users/{user}/posts/{post}` binds only a post whose `#[belongs_to]` relation points at the user. `without_scoped_bindings()` on a route or group turns scoping off |
 | `$user->posts` lazy loads the posts on first read | There's no lazy loading. Reading a relationship that no query loaded panics with ``User::posts isn't loaded; add `.with(User::posts)` to the query``. `try_loaded()` returns `None` instead |
 | `preventLazyLoading()`, `automaticallyEagerLoadRelationships()` | Not needed, because a field read never runs a query |
 | `with('posts')`, `with('posts.comments')`, `with(['posts' => fn ($q) => ..])` | `with(User::posts)`, `with(User::posts.with(Post::comments))`, `with(User::posts.query(\|q\| ..))`. A relationship of another model fails to compile |
@@ -847,7 +848,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | The fallback route answers `GET` requests only | It answers every method |
 | Routes match in registration order, so an earlier `/users/{user}` hides `/users/create` | The most specific route matches, whatever the order. Static segments beat parameters, and domain routes beat routes on any host |
 | `where` constraints restrict route matching | Not yet. A parameter that doesn't parse into its `Params` type is a `404` |
-| Implicit route model binding resolves `Post $post` from `{post}` | Implement [`RouteModel`](routing.md#records-in-route-parameters) for the type, and take `Bound<Post>`. Each request finds a record once. Scoped bindings and `{post:slug}` aren't built yet |
+| Implicit route model binding resolves `Post $post` from `{post}` | Implement [`RouteModel`](routing.md#records-in-route-parameters) for the type, and take `Bound<Post>`. Each request finds a record once. Only `#[model]` types scope bindings. `{post:slug}` isn't built yet |
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Positional parameters without a placeholder are added to the query string | They're an error, since the link would be wrong. Pass query parameters by name |
 | Query strings encode spaces as `%20`, and parameters keep `/` and `@` | Spaces are `+`, and `/` and `@` in a parameter are encoded |
@@ -1281,4 +1282,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: polymorphic relationships, query pagination, scoped route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: polymorphic relationships, query pagination, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

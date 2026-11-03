@@ -53,6 +53,7 @@ struct Attributes {
     middleware: MiddlewareGroup,
     head: Head,
     excluded: Vec<TypeId>,
+    unscoped_bindings: bool,
 }
 
 impl Router {
@@ -341,9 +342,16 @@ impl Router {
         RouteGroup::new(self).without_middleware::<M>()
     }
 
+    /// Start a group of routes that bind models without scoping them to their parents.
+    /// See [`RouteGroup::without_scoped_bindings`].
+    pub fn without_scoped_bindings(&mut self) -> RouteGroup<'_> {
+        RouteGroup::new(self).without_scoped_bindings()
+    }
+
     /// Group routes, sharing the attributes of the group they're in. Start a
     /// group with [`prefix`](Self::prefix), [`domain`](Self::domain),
-    /// [`middleware`](Self::middleware), [`without_middleware`](Self::without_middleware) or
+    /// [`middleware`](Self::middleware), [`without_middleware`](Self::without_middleware),
+    /// [`without_scoped_bindings`](Self::without_scoped_bindings) or
     /// [`with_head`](Self::with_head) to add attributes.
     pub fn group(&mut self, routes: impl FnOnce(&mut Self)) {
         RouteGroup::new(self).group(routes);
@@ -366,6 +374,7 @@ impl Router {
             middleware: self.attributes.middleware.clone(),
             head: self.attributes.head.clone(),
             excluded: self.attributes.excluded.clone(),
+            unscoped_bindings: self.attributes.unscoped_bindings,
             target,
             problem: None,
             handler,
@@ -472,6 +481,14 @@ impl<'a> RouteGroup<'a> {
         self
     }
 
+    /// Bind each model of the group's routes by its own parameter alone, even when an earlier
+    /// parameter names a model it belongs to. See
+    /// [`Route::without_scoped_bindings`]. Nested groups inherit it.
+    pub fn without_scoped_bindings(mut self) -> Self {
+        self.attributes.unscoped_bindings = true;
+        self
+    }
+
     /// Register the group's routes.
     pub fn group(self, routes: impl FnOnce(&mut Router)) {
         let mut group = Router {
@@ -497,6 +514,7 @@ pub struct Route {
     pub(crate) middleware: MiddlewareGroup,
     pub(crate) head: Head,
     pub(crate) excluded: Vec<TypeId>,
+    pub(crate) unscoped_bindings: bool,
     pub(crate) target: Target,
     pub(crate) problem: Option<String>,
     pub(crate) handler: MethodRouter,
@@ -575,6 +593,23 @@ impl Route {
     pub fn without_middleware<M: 'static>(&mut self) -> &mut Self {
         self.middleware.remove::<M>();
         self.excluded.push(TypeId::of::<M>());
+        self
+    }
+
+    /// Bind each model by its own parameter alone. By default, a model whose `#[belongs_to]`
+    /// relation names the model of an earlier parameter must belong to it, so
+    /// `/users/{user}/posts/{post}` finds only the user's posts.
+    ///
+    /// ```
+    /// use laravel::routing::Router;
+    ///
+    /// # async fn show_post() -> &'static str { "" }
+    /// fn routes(route: &mut Router) {
+    ///     route.get("/users/{user}/posts/{post}", show_post).without_scoped_bindings();
+    /// }
+    /// ```
+    pub fn without_scoped_bindings(&mut self) -> &mut Self {
+        self.unscoped_bindings = true;
         self
     }
 }

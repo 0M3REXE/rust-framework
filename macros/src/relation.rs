@@ -203,13 +203,7 @@ impl Relation {
                 let foreign = self.foreign_key(columns)?;
                 let foreign_name = &foreign.name;
                 let parent_key = key_of(foreign);
-                let owner = match self.option("owner_key") {
-                    Some(owner) => {
-                        let owner = field_ident(owner)?;
-                        quote!(#related::#owner)
-                    }
-                    None => quote!(<#related as ::laravel::model::Model>::META.key),
-                };
+                let owner = self.owner()?;
                 quote!(#definition::belongs_to(#name, #foreign_name, #parent_key, #owner, #field))
             }
             Kind::HasOne | Kind::HasMany => {
@@ -260,6 +254,32 @@ impl Relation {
                     )
                 }
             }
+        })
+    }
+
+    /// For a `#[belongs_to]` relation, the statement of `RouteModel::__find_in_route` that narrows
+    /// `query` to the rows of the related model that an earlier route parameter names.
+    pub(crate) fn route_scope(&self, columns: &[Column]) -> syn::Result<Option<TokenStream>> {
+        if self.kind != Kind::BelongsTo {
+            return Ok(None);
+        }
+        let foreign = &self.foreign_key(columns)?.name;
+        let owner = self.owner()?;
+
+        Ok(Some(quote! {
+            let query = ::laravel::model::__owned_by(query, #foreign, #owner, parents).await?;
+        }))
+    }
+
+    /// The related model's column that a `#[belongs_to]` relation's foreign key holds.
+    fn owner(&self) -> syn::Result<TokenStream> {
+        let related = &self.related;
+        Ok(match self.option("owner_key") {
+            Some(owner) => {
+                let owner = field_ident(owner)?;
+                quote!(#related::#owner)
+            }
+            None => quote!(<#related as ::laravel::model::Model>::META.key),
         })
     }
 

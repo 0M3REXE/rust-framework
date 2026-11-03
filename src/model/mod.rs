@@ -56,7 +56,7 @@ pub(crate) use self::relation::Loader;
 pub use self::relation::{__load, __method_id, AnyRelation, Definition, PivotTable};
 pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, RelationQuery};
 #[doc(hidden)]
-pub use self::route::{__bind, __find_by_route_key};
+pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
 #[doc(hidden)]
 pub use self::write::{
     __create, __create_or_first, __delete, __destroy, __first_or_create, __fresh, __increment, __refresh, __update,

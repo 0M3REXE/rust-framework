@@ -175,6 +175,29 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
         }
     });
+
+    let result = quote!(::laravel::Result);
+    let future = quote!(impl ::core::future::Future);
+    let send = quote!(::core::marker::Send);
+
+    let mut scopes = Vec::new();
+    for relation in &relations {
+        scopes.extend(relation.route_scope(&columns)?);
+    }
+    let find_in_route = (!scopes.is_empty()).then(|| {
+        quote! {
+            fn __find_in_route(
+                key: #route_key_ty,
+                parents: &[(::std::string::String, ::std::string::String)],
+            ) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
+                async move {
+                    let query = ::laravel::model::__route_key_query::<Self>(key);
+                    #(#scopes)*
+                    query.first().await
+                }
+            }
+        }
+    });
     let constants = columns.iter().map(|Column { ident, ty, name, .. }| {
         let lint = ident.unraw().to_string().chars().any(char::is_lowercase).then(
             || quote!(#[expect(non_upper_case_globals, reason = "a column's constant is named after its field")]),
@@ -187,10 +210,6 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::Column::__new(#name, |model| &model.#ident, |model| &mut model.#ident);
         }
     });
-
-    let result = quote!(::laravel::Result);
-    let future = quote!(impl ::core::future::Future);
-    let send = quote!(::core::marker::Send);
 
     Ok(quote! {
         #item
@@ -386,6 +405,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             fn find(key: #route_key_ty) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
                 ::laravel::model::__find_by_route_key(key)
             }
+
+            #find_in_route
         }
 
         impl<S: #send + ::core::marker::Sync> ::laravel::axum::extract::FromRequestParts<S> for #name {

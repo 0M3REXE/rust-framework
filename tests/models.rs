@@ -4,7 +4,7 @@ use laravel::auth::{Access, Authenticatable, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Value};
 use laravel::hash::PasswordHash;
-use laravel::model::{Fill, ModelNotFound, model};
+use laravel::model::{BelongsTo, Fill, ModelNotFound, model};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -67,6 +67,8 @@ pub struct BlogPost {
     pub id: i64,
     pub user_id: i64,
     pub title: String,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
 }
 
 #[derive(Deserialize, Validate, Fill)]
@@ -82,6 +84,23 @@ pub struct Retitle {
 pub struct NewPost {
     pub user_id: i64,
     pub title: String,
+}
+
+#[model]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Badge {
+    pub id: i64,
+    pub person_uuid: Uuid,
+    pub name: String,
+    #[belongs_to(foreign_key = "person_uuid")]
+    pub person: BelongsTo<Person>,
+}
+
+#[derive(Fill)]
+#[fill(Badge)]
+pub struct NewBadge {
+    pub person_uuid: Uuid,
+    pub name: String,
 }
 
 fn register(name: &str, email: &str) -> Register {
@@ -121,6 +140,18 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
                 route.get("/users/{user}", |user: User| async move { user.name });
                 route.get("/people/{person}", |person: Person| async move { person.slug });
                 route.put("/blog-posts/{blog_post}", retitle);
+                route.get("/posts/{blog_post}", |post: BlogPost| async move { post.title });
+                route.get("/users/{user}/posts/{blog_post}", user_post);
+                route
+                    .get("/unscoped/users/{user}/posts/{blog_post}", user_post)
+                    .without_scoped_bindings();
+                route.without_scoped_bindings().prefix("/archive").group(|route| {
+                    route.get("/users/{user}/posts/{blog_post}", user_post);
+                });
+                route.get(
+                    "/people/{person}/badges/{badge}",
+                    |person: Person, badge: Badge| async move { format!("{}: {}", person.slug, badge.name) },
+                );
             });
         })
         .create()
@@ -130,6 +161,10 @@ async fn retitle(mut post: BlogPost, Valid(input): Valid<Retitle>) -> laravel::R
     post.update_with(input).await?;
 
     Ok(post.title)
+}
+
+async fn user_post(user: User, post: BlogPost) -> String {
+    format!("{}: {}", user.name, post.title)
 }
 
 async fn create_tables() -> laravel::Result<()> {
@@ -151,6 +186,14 @@ async fn create_tables() -> laravel::Result<()> {
             table.id();
             table.big_integer("user_id");
             table.string("title");
+        })
+        .await?;
+    db::default_connection()?
+        .schema()
+        .create("badges", |table| {
+            table.id();
+            table.uuid("person_uuid");
+            table.string("name");
         })
         .await?;
     db::connection("directory")?
@@ -544,7 +587,7 @@ async fn create_or_first_finds_the_row_inside_a_postgres_transaction() -> larave
     let app = app_on(|| ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()));
 
     app.scope(async || {
-        for table in ["users", "blog_posts", "people"] {
+        for table in ["users", "blog_posts", "badges", "people"] {
             db::default_connection()?.schema().drop_if_exists(table).await?;
         }
         create_tables().await?;
@@ -643,6 +686,90 @@ async fn handlers_take_models_bound_by_their_route_key() -> laravel::Result<()> 
     app.get("/users/taylor").await.assert_not_found();
     app.get("/people/ada").await.assert_ok().assert_see("ada");
     app.get("/people/grace").await.assert_not_found();
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_model() -> laravel::Result<()> {
+    let app = app();
+    let selects = Arc::new(Mutex::new(Vec::new()));
+    app.scope(async || {
+        create_tables().await?;
+        User::create(register("Taylor", "taylor@laravel.com")).await?;
+        User::create(register("Abigail", "abigail@laravel.com")).await?;
+        BlogPost::create(NewPost {
+            user_id: 1,
+            title: "Taylor's post".into(),
+        })
+        .await?;
+        BlogPost::create(NewPost {
+            user_id: 2,
+            title: "Abigail's post".into(),
+        })
+        .await?;
+        let ada = Person::create(NewPerson {
+            slug: "ada".into(),
+            admin: false,
+        })
+        .await?;
+        let grace = Person::create(NewPerson {
+            slug: "grace".into(),
+            admin: false,
+        })
+        .await?;
+        Badge::create(NewBadge {
+            person_uuid: ada.uuid,
+            name: "Pioneer".into(),
+        })
+        .await?;
+        Badge::create(NewBadge {
+            person_uuid: grace.uuid,
+            name: "Admiral".into(),
+        })
+        .await?;
+        db::listen({
+            let selects = Arc::clone(&selects);
+            move |query| {
+                if query.sql.starts_with("select") {
+                    selects.lock().unwrap().push(query.sql.clone());
+                }
+            }
+        });
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    app.get("/users/1/posts/1")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Taylor's post");
+    assert_eq!(
+        *selects.lock().unwrap(),
+        [
+            "select `users`.* from `users` where `users`.`id` = ? limit 1",
+            "select `blog_posts`.* from `blog_posts` where `blog_posts`.`id` = ? and `blog_posts`.`user_id` = ? limit 1",
+        ],
+        "the user is read once, for the handler and the post's scope"
+    );
+    app.get("/users/1/posts/2").await.assert_not_found();
+    app.get("/users/1/posts/3").await.assert_not_found();
+    app.get("/users/3/posts/1").await.assert_not_found();
+    app.get("/posts/2").await.assert_ok().assert_see("Abigail's post");
+    app.get("/unscoped/users/1/posts/2")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Abigail's post");
+    app.get("/archive/users/1/posts/2")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Abigail's post");
+    app.get("/people/ada/badges/1")
+        .await
+        .assert_ok()
+        .assert_see("ada: Pioneer");
+    app.get("/people/ada/badges/2").await.assert_not_found();
 
     Ok(())
 }
