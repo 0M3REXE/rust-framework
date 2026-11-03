@@ -4,6 +4,7 @@
 - [Setting up](#setting-up)
     - [Your user type](#your-user-type)
     - [Your user provider](#your-user-provider)
+    - [Writing your own provider](#writing-your-own-provider)
     - [Registering the session guard](#registering-a-guard)
     - [Marking pages](#marking-pages)
 - [Logging users in](#logging-users-in)
@@ -44,7 +45,7 @@
 
 Laravel Omega handles logins, sessions, remember cookies, password resets, and email verification for you, so you can focus on your users. Once a user logs in, the [session](session.md) remembers them on every later request, and a remember cookie can keep them logged in after the session ends.
 
-You decide where users live and implement two traits that tell Laravel Omega how to find them. The `Auth` extractor then logs users in and out, and the `Authenticate` middleware protects routes:
+Derive `Authenticatable` on your user [model](models.md), and register the session guard for it. The `Auth` extractor then logs users in and out, and the `Authenticate` middleware protects routes:
 
 ```rust
 use laravel::auth::Auth;
@@ -66,20 +67,24 @@ Authentication needs a session, so it works on routes in the `web` group.
 <a name="your-user-type"></a>
 ### Your user type
 
-Derive `Authenticatable` for your user type. It reads the user's ID, password hash, and remember token from the `id`, `password`, and `remember_token` fields:
+Make your user a [model](models.md) and derive `Authenticatable`. The derive reads the user's ID, password hash, and remember token from the `id`, `password`, and `remember_token` fields:
 
 ```rust
 use laravel::auth::Authenticatable;
-use laravel::db;
 use laravel::hash::PasswordHash;
+use laravel::model::model;
+use laravel::time::Timestamp;
 
-#[derive(Clone, db::FromRow, Authenticatable)]
+#[model]
+#[derive(Clone, Debug, Authenticatable)]
 pub struct User {
     pub id: i64,
     pub name: String,
     pub email: String,
-    pub password: Option<PasswordHash>,
+    pub password: PasswordHash,
     pub remember_token: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 ```
 
@@ -87,29 +92,42 @@ If your fields have other names, mark them with `#[auth(id)]`, `#[auth(password)
 
 The session and the remember cookie store the ID, so the ID type must implement `Serialize` and `Deserialize`, as numbers and strings do. [`PasswordHash`](hashing.md#storing-hashes) doesn't implement `Serialize`, so a JSON response can't include the hash by accident.
 
-Your `users` table needs a nullable `password` column and a nullable `remember_token` column of at least 60 characters. Laravel Omega doesn't create the table. On PostgreSQL, a table for the `User` above looks like this:
+Your `users` table needs a `password` column and a nullable `remember_token` column of at least 60 characters. Make the `password` column nullable when the field is an `Option<PasswordHash>`. A [migration](migrations.md) creates the table for the `User` above:
 
-```sql
-CREATE TABLE users (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    name VARCHAR(255) NOT NULL,
-    email VARCHAR(255) NOT NULL UNIQUE,
-    password VARCHAR(255) NULL,
-    remember_token VARCHAR(100) NULL
-);
+```rust
+tx.schema()
+    .create("users", |table| {
+        table.id();
+        table.string("name");
+        table.string("email").unique();
+        table.string("password");
+        table.remember_token();
+        table.timestamps();
+    })
+    .await
 ```
-
-On SQLite, declare `id` as `INTEGER PRIMARY KEY AUTOINCREMENT`. On MySQL, declare it as `BIGINT AUTO_INCREMENT PRIMARY KEY`.
 
 <a name="your-user-provider"></a>
 ### Your user provider
 
-Next, implement `UserProvider` for a [service](container.md) that finds and updates your users, such as a `Users` repository:
+A user provider finds and updates your users for the session guard. For a model, the provider is `model::Users<User>`. It finds the logged-in user by key, and the user who logs in by the `email` column. To log users in by another column, such as a username, mark its field with `#[auth(login)]`:
+
+```rust
+#[auth(login)]
+pub username: String,
+```
+
+`model::Users` stores a new password, or a [verified email](#setting-up-verification), as [`update!`](models.md#updating-models) does. The write runs the model's `updating` hook, sets `updated_at`, and dispatches `Updated<User>`. A new remember token is the guard's bookkeeping, so `model::Users` writes only its column, with no hook, no event, and no change to `updated_at`. The guard stores a new token when a user logs in with "remember me" and when they log out.
+
+<a name="writing-your-own-provider"></a>
+### Writing your own provider
+
+To decide which users can log in, or to find users that aren't a model, implement `UserProvider` for a [service](container.md), such as a `Users` repository. To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
 
 ```rust
 use laravel::auth::UserProvider;
-use laravel::db;
 use laravel::hash::PasswordHash;
+use laravel::model::update;
 
 pub struct Users;
 
@@ -117,40 +135,26 @@ impl UserProvider for Users {
     type User = User;
 
     async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
-        db::query!("SELECT * FROM users WHERE id = {id}").select_one_as().await
+        User::first_where(User::id.eq(id) & User::suspended_at.is_null()).await
     }
 
     async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
-        db::query!("SELECT * FROM users WHERE email = {email}").select_one_as().await
+        User::first_where(User::email.eq(email) & User::suspended_at.is_null()).await
     }
 
     async fn update_password(&self, user: &User, password: &PasswordHash) -> laravel::Result<()> {
-        let id = user.id;
-        db::query!("UPDATE users SET password = {password} WHERE id = {id}").update().await?;
-        Ok(())
+        let mut user = user.clone();
+        update!(user { password }).await
     }
 
     async fn update_remember_token(&self, user: &User, token: &str) -> laravel::Result<()> {
-        let id = user.id;
-        db::query!("UPDATE users SET remember_token = {token} WHERE id = {id}").update().await?;
-        Ok(())
+        let mut user = user.clone();
+        update!(user { remember_token: token }).quietly().await
     }
 }
 ```
 
 `find_for_login` finds the user for a login form. `find` loads the logged-in user on every later request, from the ID in the session or the remember cookie. If your users [verify their email](#setting-up-verification), the provider also implements `mark_email_as_verified`.
-
-To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
-
-```rust
-async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
-    db::query!("SELECT * FROM users WHERE id = {id} AND suspended_at IS NULL").select_one_as().await
-}
-
-async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
-    db::query!("SELECT * FROM users WHERE email = {email} AND suspended_at IS NULL").select_one_as().await
-}
-```
 
 Register the provider as you would any other service, such as with a [service function](container.md#service-functions) or by deriving `Service`.
 
@@ -160,11 +164,15 @@ Register the provider as you would any other service, such as with a [service fu
 Register the session guard, which ties your provider to the session, in `src/app.rs`:
 
 ```rust
+use laravel::model;
+
 Application::configure()
     .with_auth(|auth, _| {
-        auth.session::<Users>();
+        auth.session::<model::Users<User>>();
     })
 ```
+
+With a provider of your own, name it instead, as in `auth.session::<Users>()`.
 
 An application has one session guard, for one user type. `Auth<User>`, `Authenticated<User>`, `Authenticate`, and `RedirectIfAuthenticated` all use it. Its remember cookie is `remember_web`.
 
@@ -278,12 +286,13 @@ To log in a user without checking a password, such as one who just signed up, pa
 ```rust
 use laravel::auth::Auth;
 use laravel::hash;
+use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::Valid;
 
-pub async fn sign_up(auth: Auth<User>, users: Inject<Users>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
+pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
     let password = hash::make(&form.password).await?;
-    let user = users.create(&form.name, &form.email, password).await?;
+    let user = create!(User { name: &form.name, email: &form.email, password }).await?;
 
     auth.login(&user).await?;
 
@@ -745,41 +754,37 @@ Derive `MustVerifyEmail` for your user type. That turns verification on: the der
 
 ```rust
 use laravel::auth::{Authenticatable, MustVerifyEmail};
-use laravel::db;
 use laravel::hash::PasswordHash;
+use laravel::model::model;
 use laravel::time::Timestamp;
 
-#[derive(Clone, db::FromRow, Authenticatable, MustVerifyEmail)]
+#[model]
+#[derive(Clone, Debug, Authenticatable, MustVerifyEmail)]
 pub struct User {
     pub id: i64,
     pub name: String,
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
-    pub password: Option<PasswordHash>,
+    pub password: PasswordHash,
     pub remember_token: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 ```
 
 The `email_verified_at` field can be an `Option` of a `Timestamp`, a `civil::DateTime`, or a `Zoned`, or a `bool`. Mark fields with other names with `#[auth(email)]` and `#[auth(email_verified_at)]`. The derive is the only way to implement `MustVerifyEmail`, and it doesn't work on generic structs.
 
-Add a nullable `email_verified_at` column to your `users` table, of the type that [decodes](database.md#dates-timestamps-and-decimals) to your field. For an `Option<Timestamp>` on PostgreSQL, that's `TIMESTAMPTZ`:
+Add a nullable `email_verified_at` column to your `users` table, of the type that [decodes](database.md#dates-timestamps-and-decimals) to your field. For an `Option<Timestamp>`, that's `table.timestamp("email_verified_at").nullable()` in a migration. A `bool` needs `table.boolean(..)` instead.
 
-```sql
-ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMPTZ NULL;
-```
-
-An `Option<civil::DateTime>` needs a `TIMESTAMP` column instead, and a `bool` needs a `BOOLEAN` column.
-
-Then add `mark_email_as_verified` to your [provider](#your-user-provider), so it can store the verification:
+[`model::Users`](#your-user-provider) stores the verification by setting `email_verified_at` to now. A [provider of your own](#writing-your-own-provider) adds `mark_email_as_verified` to store it:
 
 ```rust
 impl UserProvider for Users {
     // ...
 
     async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
-        let id = user.id;
-        db::query!("UPDATE users SET email_verified_at = CURRENT_TIMESTAMP WHERE id = {id}").update().await?;
-        Ok(())
+        let mut user = user.clone();
+        update!(user { email_verified_at: laravel::now() }).await
     }
 }
 ```
@@ -811,11 +816,10 @@ use laravel::auth::{Auth, EmailVerification};
 pub async fn sign_up(
     auth: Auth<User>,
     verification: EmailVerification<User>,
-    users: Inject<Users>,
     Valid(form): Valid<SignUp>,
 ) -> laravel::Result<Redirect> {
     let password = hash::make(&form.password).await?;
-    let user = users.create(&form.name, &form.email, password).await?;
+    let user = create!(User { name: &form.name, email: &form.email, password }).await?;
 
     auth.login(&user).await?;
     verification.send_link(&user).await?;
@@ -882,11 +886,7 @@ When the link doesn't check out, `verify` fails:
 A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
 
 ```rust
-let (id, email) = (user.id, &form.email);
-let user = db::query!("UPDATE users SET email = {email}, email_verified_at = NULL WHERE id = {id} RETURNING *")
-    .update_returning_as::<User>()
-    .await?
-    .or_abort(404)?;
+update!(user { email: &form.email, email_verified_at: None }).await?;
 
 verification.send_link(&user).await?;
 ```
@@ -931,13 +931,12 @@ if !user.has_verified_email() {
 To send a test request as a logged-in user, use `acting_as`:
 
 ```rust
-use laravel::hash;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> {
-    let password = hash::make("password").await?;
-    let user = Users.create("Taylor", "taylor@example.com", password).await?;
+    let user = create!(User { name: "Taylor", email: "taylor@example.com", password: "password" }).await?;
 
     app.get("/dashboard")
         .acting_as(&user)
