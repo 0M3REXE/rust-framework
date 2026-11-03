@@ -9,16 +9,16 @@
     - [Chunking and streaming](#chunking-and-streaming)
 - [Filtering with typed columns](#filtering-with-typed-columns)
 - [Creating models](#creating-models)
-    - [Required columns](#required-columns)
-    - [Building a create in steps](#building-a-create-in-steps)
     - [Fill structs](#fill-structs)
     - [Hashing passwords](#hashing-passwords)
+    - [Required columns](#required-columns)
     - [Creating related models together](#creating-related-models-together)
+    - [Building a create in steps](#building-a-create-in-steps)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
 - [Updating models](#updating-models)
-    - [Building an update in steps](#building-an-update-in-steps)
     - [Incrementing a column](#incrementing-a-column)
+    - [Building an update in steps](#building-an-update-in-steps)
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Route model binding](#route-model-binding)
@@ -113,7 +113,9 @@ The key field's type decides where a new row's key comes from:
 <a name="timestamps"></a>
 ### Timestamps
 
-When a model has `created_at` and `updated_at` fields, `create` sets both, and every update sets `updated_at`. A create or an update that sets a timestamp itself, such as an import that keeps the original times, keeps that value. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them. They're truncated to whole seconds, the precision of the columns that `table.timestamps()` defines, so a model holds the same time that the database stores.
+When a model has `created_at` and `updated_at` fields, `create` sets both, and every update sets `updated_at`. A create or an update that sets a timestamp itself keeps that value, so an import can keep the original times. The fields can be `Timestamp` or `Option<Timestamp>`. The times come from `laravel::now()`, so `app.travel(..)` in a test moves them. They're whole seconds, the precision of the columns that `table.timestamps()` creates, so the model holds the same time as the database.
+
+A model query's `update`, `increment`, and `decrement` also set `updated_at`, unless the values set it. Its `upsert` sets both timestamps on new rows and `updated_at` on updated rows. Its `insert` sets no timestamps, and neither does a `db::table` query.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
@@ -209,7 +211,7 @@ Comparisons return a `db::Condition`. Combine them with `&`, `|`, `!`, `db::any`
 User::query().filter(User::votes.gt(100) & db::raw!("extract(dow from created_at) = 1"));
 ```
 
-To give a condition a name and reuse it, write a [local scope](#local-scopes).
+To give a condition a name and reuse it, write a [scope](#scopes).
 
 <a name="creating-models"></a>
 ## Creating models
@@ -221,8 +223,6 @@ use laravel::model::create;
 
 let post = create!(Post { title: "Hello", body, user: &user }).await?;
 ```
-
-The insert returns the stored row with `returning *`, so a create runs one query. MySQL can't return the row, so there a create also selects it by its key. MariaDB needs version 10.5 or later.
 
 Each field sets the column of the same name. A name alone, such as `body`, takes the variable of that name, as in a Rust struct literal. A [`#[belongs_to]` relationship](model-relationships.md#belongs-to) takes the related model, by value or by reference, so `user: &user` sets `user_id` to the user's key.
 
@@ -236,39 +236,7 @@ A column takes a value of its type, or one of these:
 | `Timestamp` and `Option<Timestamp>` | A `Zoned`, such as `laravel::now()` |
 | `PasswordHash` | A `String` or `&str` password, which it [hashes](#hashing-passwords) |
 
-<a name="required-columns"></a>
-### Required columns
-
-A column is required unless it's an `Option`, it has `#[default]`, it's a key that the database or `create` generates, or it's a timestamp. When `create!` leaves out a required column, the code doesn't compile:
-
-```text
-error[E0080]: evaluation panicked: can't create a `Post` without `title` and `user` (or `user_id`)
-```
-
-The message names the `#[belongs_to]` relationship that sets a missing foreign key, because `user: &user` sets `user_id`.
-
-A [`creating` hook](#hooks) or a [fill struct](#fill-structs) can set columns that `create!` doesn't list. So a model with hooks, declared `#[model(hooks)]`, gets only the runtime check, and so does a `create!` with `..input`. A create through a relationship does too. The runtime check runs when you await the create, and the create fails with the same message before it runs any query.
-
-When the other columns come from somewhere else, such as the condition of [`first_or_create`](#finding-or-creating-models), end the fields with a bare `..`. It skips the compile-time check, and the runtime check still runs:
-
-```rust
-let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
-```
-
-<a name="building-a-create-in-steps"></a>
-### Building a create in steps
-
-`Post::create()` returns the builder that `create!` calls, a `PostCreate` with a setter for each column and each relationship. Use it when code decides which columns to set:
-
-```rust
-let mut create = Post::create().title(&input.title).user(&user);
-if input.publish {
-    create = create.published_at(laravel::now());
-}
-let post = create.await?;
-```
-
-A later setter replaces an earlier value for the same column.
+On MariaDB, a create needs version 10.5 or later.
 
 <a name="fill-structs"></a>
 ### Fill structs
@@ -295,7 +263,7 @@ pub async fn store(user: User, Valid(input): Valid<NewPost>) -> laravel::Result<
 }
 ```
 
-The fields before `..input` replace its values, as in Rust's struct update syntax. On the builder, `..input` is `.fill(input)`, and a setter after it replaces its values.
+The fields before `..input` replace its values, as in Rust's struct update syntax.
 
 A column that the struct leaves out keeps its database default, so a request can't set `is_admin` unless a fill struct has that field. A field with no matching column fails to compile, and so does a field whose type can't fill its column.
 
@@ -307,12 +275,38 @@ Two field attributes change how a field fills:
 <a name="hashing-passwords"></a>
 ### Hashing passwords
 
-A `String` or `&str` that fills a `PasswordHash` column stores the password's hash, from `laravel::hash::make`. The plain password never reaches the database. That holds for a setter and for a fill struct's `String` field.
+A `String` or `&str` that fills a `PasswordHash` column stores the password's hash, from `laravel::hash::make`. The plain password never reaches the database. Both a setter and a fill struct's `String` field hash the password.
+
+<a name="required-columns"></a>
+### Required columns
+
+A column is required unless it's an `Option`, it has `#[default]`, it's a key that the database or `create` generates, or it's a timestamp. When `create!` leaves out a required column, the code doesn't compile:
+
+```text
+error[E0080]: evaluation panicked: can't create a `Post` without `user` (or `user_id`) and `title`
+```
+
+The message names `user` with `user_id`, because the `#[belongs_to]` relationship sets that column, as in `user: &user`.
+
+`create!` skips the compile-time check when other code can set columns that the fields don't list:
+
+- The model is declared `#[model(hooks)]`, because its [`creating` hook](#hooks) can set columns.
+- The fields end with `..input`, because the [fill struct](#fill-structs) sets columns.
+- The create goes through a relationship, such as `user.posts() { .. }`, because the relationship sets the foreign key.
+- The fields end with a bare `..`.
+
+The check then runs when you await the create. The create fails with the same message before it runs any query.
+
+End the fields with a bare `..` when another argument sets the missing columns, such as the condition of [`first_or_create`](#finding-or-creating-models):
+
+```rust
+let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
+```
 
 <a name="creating-related-models-together"></a>
 ### Creating related models together
 
-A field that holds another model's struct syntax creates that model too. `create!` creates a `#[belongs_to]` parent before the row, and `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` models after it:
+A field set to a related model's struct literal creates that model too. `create!` creates a `#[belongs_to]` parent before the row, and `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` models after it:
 
 ```rust
 let user = create!(User {
@@ -334,27 +328,43 @@ Both forms insert every row in one transaction, so an error rolls back all of th
 
 `create!` treats a struct literal as a model to create. To give a column the value of a struct literal instead, put the value in parentheses.
 
+<a name="building-a-create-in-steps"></a>
+### Building a create in steps
+
+`Post::create()` returns the builder that `create!` calls. The builder, `PostCreate`, has a setter for each column and each relationship. Use it when code decides which columns to set:
+
+```rust
+let mut create = Post::create().title(&input.title).user(&user);
+if input.publish {
+    create = create.published_at(laravel::now());
+}
+let post = create.await?;
+```
+
+A later setter replaces an earlier value for the same column. `.fill(input)` is the builder's `..input`, and a setter after it replaces its values.
+
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
 
-These functions take a condition that finds an existing row, and the values for a new one: a create, such as `create!(User { .. })` or `User::create()`, or a fill struct. A new row starts from the condition's `column = value` comparisons, so the values don't repeat them:
+These functions take a condition that finds an existing row, and the values for a new row. The values are a create, such as `create!(User { .. })` or `User::create()`, or a fill struct:
 
 | Function | What it does |
 | --- | --- |
-| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates one from the condition and `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
-| `create_or_first(condition, values)` | Creates a row from the condition and `values`. When the insert violates a unique index, it returns the first row that meets `condition` instead |
-| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row from the condition and `values`. When the insert violates a unique index, it sets the columns on the first row that meets `condition` instead |
+| `first_or_create(condition, values)` | Returns the first row that meets `condition`, or creates a row |
+| `create_or_first(condition, values)` | Creates a row, or returns the first row that meets `condition` when the insert violates a unique index |
+| `update_or_create(condition, values)` | Sets the columns of `values` on the first row that meets `condition`, as an update does, or creates a row |
 
 ```rust
 let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
-let user = User::update_or_create(User::email.eq(email), create!(User { name, .. })).await?;
 ```
 
-Both lines create a user with the email. A new row takes the comparisons of the model's columns that the condition joins with `&`, such as `User::email.eq(email)`. `eq(None)` and `is_null()` give the column `NULL`. A value in `values` replaces the condition's value for the same column. Other parts of the condition, such as `|`, `gt`, and `like`, only find the row.
+A new row starts from the condition, so the create doesn't repeat `email`. The new row takes each comparison of a model column that the condition joins with `&`, such as `User::email.eq(email)`. `eq(None)` and `is_null()` give the column `NULL`. A value in `values` replaces the condition's value for the same column. Other parts of the condition, such as `|`, `gt`, and `like`, only find the row.
 
-`create!` checks its required columns when it compiles, before it knows the condition. The bare `..` at the end of each create above [skips that check](#required-columns), because the condition sets `email`. The create still checks its columns when it runs.
+The bare `..` [skips the compile-time check](#required-columns) for required columns, because the condition sets `email`.
 
-`first_or_create` and `update_or_create` look for the row before they insert. Another request can insert the row between the lookup and the insert. When a unique index covers the condition's columns, such as `email`, the insert violates it, and the function returns or updates the row that the other request inserted. Inside a transaction, the insert runs in a savepoint, so the violation doesn't end the transaction. Without a unique index, two requests that run at the same time can both find no row and both insert. `update_or_create` doesn't recover from the violation when its create also creates related models, such as `posts: [..]`.
+`first_or_create` and `update_or_create` look for the row before they insert, so another request can insert the row in between. When a unique index covers the condition's columns, such as `email`, the second insert violates it. The function then returns or updates the row that the other request inserted. Without a unique index, both requests insert a row. Inside a transaction, the insert runs in a savepoint, so the violation doesn't end the transaction.
+
+`update_or_create` doesn't recover from the violation when its create also creates related models, such as `posts: [..]`. It returns the database error instead.
 
 `create_or_first` skips the lookup and inserts first. When the row is new, it runs only the insert. When the row exists, it runs the failed insert and then the lookup:
 
@@ -377,7 +387,7 @@ let affected = User::upsert(rows, [User::email], (User::name, User::votes)).awai
 
 A row with a new email is inserted, with both timestamps set. A row whose email already exists updates only `name`, `votes`, and `updated_at`. Its other columns and its `created_at` keep their values.
 
-`upsert` runs no hooks and dispatches no events. A row that creates related models, such as a parent in `user: User { .. }` or children in `posts: [..]`, fails before `upsert` runs any query, so pass a parent that exists, such as `user: &user`, or its foreign key. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
+`upsert` runs no hooks and dispatches no events. It can't create related models, such as a parent in `user: User { .. }` or children in `posts: [..]`. A row that does fails before `upsert` runs any query. Pass a parent that exists, such as `user: &user`, or its foreign key. The `unique_by` columns need a unique index, as in the [query builder's `upsert`](queries.md#upserts).
 
 `upsert` returns the number of affected rows. MySQL counts an updated row twice.
 
@@ -393,24 +403,11 @@ update!(post { title: "New title" }).await?;
 update!(post { published_at: laravel::now(), ..input }).await?;
 ```
 
-The fields work as they do in `create!`, and `..input` takes a [fill struct](#fill-structs). When nothing changed, the update runs no query, no hook, and no event. The model holds the new values when the update finishes. If the write fails, the model keeps them, and `refresh` reloads its row.
+The fields work as they do in `create!`, and `..input` takes a [fill struct](#fill-structs). A `#[belongs_to]` relationship takes the related model, so `update!(post { user: &other })` sets `user_id`. See [creating related models](model-relationships.md#creating-related-models).
 
-A `#[belongs_to]` relationship takes the related model, so `update!(post { user: &other })` sets `user_id`.
+When nothing changed, the update runs no query, no hook, and no event. After the update, the model holds the new values. If the write fails, the model keeps them, and `refresh` reloads its row.
 
-To update many rows at once, use the query builder: `User::query().filter(..).update(values! { .. })`. A model query's `update`, `increment`, and `decrement` also set `updated_at`, unless the values set it.
-
-<a name="building-an-update-in-steps"></a>
-### Building an update in steps
-
-`post.update()` returns the builder that `update!` calls, a `PostUpdate` with a setter for each column, `fill`, `increment`, and `decrement`:
-
-```rust
-let mut update = post.update().title(&input.title);
-if input.unpublish {
-    update = update.published_at(None);
-}
-update.await?;
-```
+To update many rows at once, use the query builder: `User::query().filter(..).update(values! { .. })`.
 
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
@@ -422,11 +419,23 @@ update!(post { views += 1 }).await?;
 update!(account { balance -= amount }).await?;
 ```
 
-`+=` and `-=` work on integer, float, and `Decimal` columns. `increment` and `decrement` do the same for any column whose type adds and subtracts. Call them on the model, or on an update builder:
+`+=` and `-=` work on integer, float, and `Decimal` columns. `increment` and `decrement` do the same for any column whose type adds and subtracts:
 
 ```rust
 post.increment(Post::views, 1).await?;
-post.update().title(title).decrement(Post::stock, 1).await?;
+```
+
+<a name="building-an-update-in-steps"></a>
+### Building an update in steps
+
+`post.update()` returns the builder that `update!` calls. The builder, `PostUpdate`, has a setter for each column, and `fill`, `increment`, and `decrement`:
+
+```rust
+let mut update = post.update().title(&input.title);
+if input.unpublish {
+    update = update.published_at(None);
+}
+update.await?;
 ```
 
 <a name="reloading-from-the-database"></a>
@@ -642,12 +651,9 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
 
-A model query's `update`, `increment`, and `decrement` still set `updated_at`, unless the values set it. Its `upsert` sets both timestamps on new rows and `updated_at` on updated ones. Its `insert` sets no timestamps, and a `db::table` query sets none.
-
 An update with no changes runs no query, no hook, and no event.
 
 <a name="scopes"></a>
-<a name="local-scopes"></a>
 ## Scopes
 
 A scope is a function that returns a condition. Conditions combine with `&`, `|`, and `!`, and they work in `filter`, in `has_where`, and in relationship queries:
@@ -685,7 +691,7 @@ impl Post {
 let posts = Post::trending(Post::query()).get().await?;
 ```
 
-To keep a team's documents to that team, pass the team to a scope and call it in each query that needs it:
+To limit a query to one team's documents, pass the team to a scope. Call the scope in each query that needs it:
 
 ```rust
 impl Document {

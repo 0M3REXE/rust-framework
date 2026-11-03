@@ -189,7 +189,7 @@ A `limit` or `offset` applies to each user's posts, so every user gets their own
 
 `with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's 3 posts.
 
-When `with` or `load` names one relationship more than once, one query loads it, with the nested relationships of every mention and the clauses of the last mention that has `query` clauses.
+When `with` or `load` names one relationship more than once, one query loads it. That query loads the nested relationships of every mention, and uses the `query` clauses of the last mention that has them.
 
 <a name="counting-related-rows"></a>
 ### Counting related rows
@@ -310,7 +310,7 @@ let comment = create!(post.comments() { ..input }).await?;
 let comments = create!([post.comments() { body: "One" }, post.comments() { body: "Two" }]).await?;
 ```
 
-Through a `#[belongs_to_many]` relationship, the create inserts the row, then attaches it with a join row, in one transaction:
+Through a `#[belongs_to_many]` relationship, the create inserts the row and its join row in one transaction:
 
 ```rust
 let tag = create!(post.tags() { name: "Rust" }).await?;
@@ -335,7 +335,7 @@ use laravel::model::update;
 update!(post { user: &user }).await?;
 ```
 
-The update sets `user_id` to the user's key, and `post.user` then holds the user, so reading it runs no query.
+The update sets `user_id` to the user's key, and puts the user in `post.user`, so you can read `post.user` without loading it.
 
 <a name="attaching-and-syncing-join-rows"></a>
 ## Attaching and syncing join rows
@@ -390,4 +390,4 @@ serde_json::to_string(&user)?;
 
 When a model derives `Deserialize`, it reads both keys back, so the restored model has the same relationships loaded and counted.
 
-A `#[serde(rename_all = "..")]` on the model renames both keys as it renames the columns, so with `camelCase`, a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.
+A `#[serde(rename_all = "..")]` on the model renames both keys as it renames the columns. With `camelCase`, a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.

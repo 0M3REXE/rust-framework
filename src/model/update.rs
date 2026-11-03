@@ -211,8 +211,8 @@ impl<M: Model> std::fmt::Debug for UpdateBuilder<'_, M> {
 }
 
 /// Write the columns whose values differ from `before`, after the `updating` hook, with
-/// `updated_at` unless the update or the hook set it, and dispatch `Updated`. A column of `arithmetic` is written as its expression
-/// instead, unless the hook changed the column's value.
+/// `updated_at` unless the update or the hook set it, and dispatch `Updated`. A column of
+/// `arithmetic` is written as its expression instead, unless the hook changed the column's value.
 async fn save<M: Model>(
     model: &mut M,
     key: M::Key,

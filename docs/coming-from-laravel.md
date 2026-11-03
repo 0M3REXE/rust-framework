@@ -665,7 +665,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `save()` fires `saving` and `saved` with no changes | An update runs no query, no hook, and no event when nothing changed |
 | `Post::create(['user_id' => $user->id, ..])`, and `$user->posts()->createMany([..])` that isn't atomic | `create!(Post { user: &user, .. })`. `create!(User { posts: [Post { .. }] })` and `create!([Post { .. }, Post { .. }])` create every row in one transaction |
 | `findOrFail` throws `ModelNotFoundException` | `find_or_fail` fails with `model::ModelNotFound`, a 404 |
-| `firstOrCreate`, `createOrFirst`, and `updateOrCreate` take `$attributes`, an array of column values | They take a condition, such as `User::email.eq(email)`. A new row takes the condition's `column = value` comparisons joined with `&`, as `$attributes`. `is_null()` also gives a new row `NULL`, as `eq(None)` does. Other parts only find the row |
+| `firstOrCreate`, `createOrFirst`, and `updateOrCreate` take `$attributes`, an array of column values | They take a condition, such as `User::email.eq(email)`. A new row takes the comparisons that the condition joins with `&`, as it would take `$attributes`. `eq(None)` and `is_null()` give the column `NULL`. Other parts of the condition only find the row |
 | `$user->delete()` leaves the object usable | `user.delete()` takes the model by value |
 | Implicit binding reads the type of `User $user` | A handler takes `user: User`, bound by the parameter `{user}` |
 | Implicit binding scopes a nested model to its parent only with a custom key such as `{post:slug}`, or with `scopeBindings()` | A nested model is scoped by default. `/users/{user}/posts/{post}` binds only a post whose `#[belongs_to]` relation points at the user. `without_scoped_bindings()` on a route or group turns scoping off |
@@ -681,7 +681,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
 | `associate($user)`, `dissociate()` | `update!(post { user: &user }).await?`, and `update!(post { editor_id: None })` for an `Option` foreign key |
 | A pivot table, configured with `belongsToMany(Role::class, 'role_user', 'user_id', 'role_id')` | A join table, configured with `#[belongs_to_many(table = "role_user", parent_column = "user_id", related_column = "role_id")]`. `user.roles()` returns a `model::ManyToMany`, and `updateExistingPivot` is `update_join_row` |
-| `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Reading join table columns beyond the keys isn't built, so nothing is updated |
+| `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. It takes only models or keys, so it updates no join row |
 | `creating`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
 | `creating` receives the model | `creating` receives a `Draft` of the columns about to be inserted. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)` |
 | `saving` runs before inserts and updates | There's no `saving` hook. Put a rule for both writes in `creating` and in `updating` |

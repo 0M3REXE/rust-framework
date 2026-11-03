@@ -145,12 +145,14 @@ pub use laravel_omega_macros::Fill;
 /// | `user: User { .. }` | `.user(..)`, which creates the user before the post |
 /// | `[Post { .. }, ..]` | [`CreateMany`], which returns a `Vec` |
 ///
-/// A create with related models, and a list, run in one transaction, or in a savepoint inside one.
-/// To give a field the value of a struct literal, put it in parentheses.
+/// A create with related models runs in one transaction, and so does a list. Inside a
+/// transaction, it runs in a savepoint. To give a field the value of a struct literal, put the
+/// value in parentheses.
 ///
-/// When the model has no `hooks` and the syntax has no `..input` or bare `..`, leaving out a required column
-/// is a compile error, such as ``can't create a `Post` without `user` (or `user_id`) and `title` ``.
-/// Otherwise the create fails with that error when awaited, before it inserts the row.
+/// Leaving out a required column is a compile error, such as
+/// ``can't create a `Post` without `user` (or `user_id`) and `title` ``. If the model has `hooks`,
+/// the create goes through a relationship, or the fields end with `..input` or a bare `..`, the
+/// check runs when you await the create instead. The create then fails before it inserts the row.
 ///
 /// ```compile_fail,E0080
 /// # use laravel::model::{BelongsTo, create, model};

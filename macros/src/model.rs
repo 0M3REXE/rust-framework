@@ -378,10 +378,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__destroy::<Self>(keys)
             }
 
-            /// The first row that meets `condition`, or a new row when none does. The new row has
-            /// the `column = value` pairs that `condition` ANDs together, replaced by `values`.
-            /// When the insert violates a unique index, it returns the first row that meets
-            /// `condition`, as `create_or_first` does.
+            /// The first row that meets `condition`, or a new row when none does. The new row takes
+            /// the `column = value` comparisons that `condition` joins with `&`, and `values`
+            /// replaces them. When the insert violates a unique index, it returns the first row
+            /// that meets `condition`, as `create_or_first` does.
             #[track_caller]
             #vis fn first_or_create(
                 condition: impl ::laravel::db::IntoCondition,
@@ -390,10 +390,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__first_or_create(condition, values)
             }
 
-            /// A new row with the `column = value` pairs that `condition` ANDs together, replaced by
-            /// `values`, or the first row that meets `condition` when the insert violates a unique
-            /// index. Inside a transaction, the insert runs in a savepoint, so a unique violation
-            /// doesn't end the transaction.
+            /// A new row, or the first row that meets `condition` when the insert violates a unique
+            /// index. The new row takes the `column = value` comparisons that `condition` joins
+            /// with `&`, and `values` replaces them. Inside a transaction, the insert runs in a
+            /// savepoint, so a unique violation doesn't end the transaction.
             #[track_caller]
             #vis fn create_or_first(
                 condition: impl ::laravel::db::IntoCondition,
@@ -403,9 +403,9 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// The first row that meets `condition`, updated with the columns of `values`, or a new
-            /// row when none does. The new row has the `column = value` pairs that `condition` ANDs
-            /// together, replaced by `values`. When the insert violates a unique index, it updates
-            /// the first row that meets `condition` instead.
+            /// row when none does. The new row takes the `column = value` comparisons that
+            /// `condition` joins with `&`, and `values` replaces them. When the insert violates a
+            /// unique index, it updates the first row that meets `condition` instead.
             #[track_caller]
             #vis fn update_or_create(
                 condition: impl ::laravel::db::IntoCondition,
