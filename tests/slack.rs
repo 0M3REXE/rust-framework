@@ -421,8 +421,8 @@ async fn buttons_and_menus_run_their_actions_with_the_interaction() {
             replies,
             [
                 json!({ "text": "Invoice #42 refunded by <@U777>", "replace_original": true }),
-                json!({ "text": "Priority 2 for 1.2 in C0123", "response_type": "ephemeral" }),
-                json!({ "text": "#42 assigned to <@U999>", "response_type": "ephemeral" }),
+                json!({ "text": "Priority 2 for 1.2 in C0123", "response_type": "ephemeral", "replace_original": false }),
+                json!({ "text": "#42 assigned to <@U999>", "response_type": "ephemeral", "replace_original": false }),
             ]
         );
     })

@@ -103,6 +103,8 @@ impl Interaction {
     pub async fn reply(&self, message: impl Into<Message>) -> Result<()> {
         let mut reply = message.into().checked()?;
         reply.insert("response_type".into(), "ephemeral".into());
+        // Without this, Slack replaces the message holding the button with the reply...
+        reply.insert("replace_original".into(), false.into());
 
         self.respond(reply.into()).await
     }

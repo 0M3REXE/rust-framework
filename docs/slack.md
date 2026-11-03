@@ -354,7 +354,7 @@ When someone clicks a button or picks from a menu, Slack sends a request to your
     }
     ```
 
-2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`.
+2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If the page says **Socket Mode** is enabled, it has no Request URL field. Turn Socket Mode off under **Settings** first, because `slack::interactions` receives requests over HTTP.
 3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
 
 `slack::interactions` refuses requests without a valid signature and requests more than five minutes old. Slack waits three seconds for an answer, so the handler queues each action and answers straight away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request. Link buttons send requests too. The handler answers them and does nothing else.
