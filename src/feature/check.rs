@@ -2,14 +2,13 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
 use super::sealed::Sealed;
 use super::store::Store;
-use super::{Feature, HasFeatures, ScopeKey};
+use super::{__Registration, Erased, Feature, HasFeatures, ScopeKey};
 use crate::context::Context;
 use crate::error::Result;
 
@@ -77,40 +76,70 @@ impl Fakes {
     }
 }
 
+/// What a check found before reading the store.
+pub(super) enum Lookup<V> {
+    /// A fake, the `before` hook, the guest rule, or this context's memo decided the value.
+    Decided(V),
+    /// The value is in the store under this key, or the feature's function resolves it.
+    Missing(ScopeKey),
+}
+
 /// The feature's value for a scope, or for a guest when `scope` is `None`. In order: a fake, the
 /// `before` hook, the guest rule, this context's memo, the store, and finally the feature's
 /// function, whose value is stored.
 pub(super) async fn value<F: Feature>(scope: Option<&F::Scope>) -> Result<F::Value> {
     let context = Context::expect("laravel::feature");
-    if let Some(value) = context
-        .feature_fakes()
-        .get(F::NAME)
-        .as_ref()
-        .and_then(F::Value::from_json)
-    {
-        return Ok(value);
-    }
-    if let Some(value) = F::__before(scope) {
-        return Ok(value);
-    }
-    let Some(resolver) = F::__resolve(scope) else {
-        return Ok(F::Value::inactive());
+    let key = match lookup::<F>(&context, scope) {
+        Lookup::Decided(value) => return Ok(value),
+        Lookup::Missing(key) => key,
     };
 
-    let key = key_of(scope);
-    if let Some(value) = context
-        .feature_memos()
-        .get(F::NAME, &key)
-        .as_ref()
-        .and_then(F::Value::from_json)
-    {
-        return Ok(value);
+    let store = crate::resolve::<Store>().await?;
+    let stored = store
+        .get_many(&[F::NAME], std::slice::from_ref(&key))
+        .await?
+        .remove(&(F::NAME.to_owned(), key.clone()));
+
+    settle::<F>(&context, &store, scope, key, stored).await
+}
+
+/// The values of these features, by stored name, as JSON, reading every value the context
+/// doesn't decide with one store query. Each feature checks as [`value`] does, in order of
+/// stored name.
+pub(super) async fn values<'s>(
+    features: impl IntoIterator<Item = (&'static __Registration, Erased<'s>)>,
+) -> Result<Map<String, Json>> {
+    let context = Context::expect("laravel::feature");
+    let mut features: Vec<_> = features.into_iter().collect();
+    features.sort_unstable_by_key(|(feature, _)| feature.name);
+
+    let mut values = Map::new();
+    let mut missing = Vec::new();
+    for (feature, scope) in features {
+        match (feature.lookup)(&context, scope)? {
+            Lookup::Decided(json) => {
+                values.insert(feature.name.to_owned(), json);
+            }
+            Lookup::Missing(key) => missing.push((feature, scope, key)),
+        }
     }
 
-    let store = crate::resolve::<Store>().await?;
-    let stored = store.get_many(F::NAME, std::slice::from_ref(&key)).await?.remove(&key);
+    if !missing.is_empty() {
+        let store = crate::resolve::<Store>().await?;
+        let names: Vec<&str> = missing.iter().map(|(feature, _, _)| feature.name).collect();
+        let mut keys: Vec<ScopeKey> = missing.iter().map(|(_, _, key)| key.clone()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        let mut stored = store.get_many(&names, &keys).await?;
+        for (feature, scope, key) in missing {
+            let stored = stored.remove(&(feature.name.to_owned(), key.clone()));
+            let value = (feature.settle)(&context, &store, scope, key, stored).await?;
+            values.insert(feature.name.to_owned(), value);
+        }
+    }
+    values.sort_keys();
 
-    settle::<F>(&context, &store, key, stored, resolver).await
+    Ok(values)
 }
 
 /// Store and resolve the feature's values for every scope this context hasn't checked yet.
@@ -127,30 +156,60 @@ pub(super) async fn load<'s, F: Feature>(scopes: impl IntoIterator<Item = &'s F:
 
     let store = crate::resolve::<Store>().await?;
     let keys: Vec<ScopeKey> = missing.iter().map(|(_, key)| key.clone()).collect();
-    let mut stored = store.get_many(F::NAME, &keys).await?;
+    let mut stored = store.get_many(&[F::NAME], &keys).await?;
     for (scope, key) in missing {
-        let Some(resolver) = F::__resolve(Some(scope)) else {
-            continue;
-        };
-        let stored = stored.remove(&key);
-        settle::<F>(&context, &store, key, stored, resolver).await?;
+        let stored = stored.remove(&(F::NAME.to_owned(), key.clone()));
+        settle::<F>(&context, &store, Some(scope), key, stored).await?;
     }
 
     Ok(())
 }
 
+/// Decide the value without the store, from a fake, the `before` hook, the guest rule, or this
+/// context's memo, in that order.
+pub(super) fn lookup<F: Feature>(context: &Context, scope: Option<&F::Scope>) -> Lookup<F::Value> {
+    if let Some(value) = context
+        .feature_fakes()
+        .get(F::NAME)
+        .as_ref()
+        .and_then(F::Value::from_json)
+    {
+        return Lookup::Decided(value);
+    }
+    if let Some(value) = F::__before(scope) {
+        return Lookup::Decided(value);
+    }
+    if F::__resolve(scope).is_none() {
+        return Lookup::Decided(F::Value::inactive());
+    }
+
+    let key = key_of(scope);
+    match context
+        .feature_memos()
+        .get(F::NAME, &key)
+        .as_ref()
+        .and_then(F::Value::from_json)
+    {
+        Some(value) => Lookup::Decided(value),
+        None => Lookup::Missing(key),
+    }
+}
+
 /// Use the stored value when it decodes, or resolve and store a new one. When another
 /// check stores its value first, that value wins.
-async fn settle<F: Feature>(
+pub(super) async fn settle<F: Feature>(
     context: &Context,
     store: &Store,
+    scope: Option<&F::Scope>,
     key: ScopeKey,
     stored: Option<String>,
-    resolver: impl Future<Output = Result<F::Value>>,
 ) -> Result<F::Value> {
     if let Some((value, json)) = stored.as_deref().and_then(decode::<F::Value>) {
         return Ok(publish(context, F::NAME, key, value, json));
     }
+    let Some(resolver) = F::__resolve(scope) else {
+        return Ok(F::Value::inactive());
+    };
 
     let value = resolver.await?;
     let json = value.to_json()?;

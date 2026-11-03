@@ -2,14 +2,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
+use laravel::auth::Authenticated;
 use laravel::config::Env;
 use laravel::db::{self, DatabaseManager};
-use laravel::feature::{self, HasFeatures};
+use laravel::feature::{self, HasFeatures, ShareFeatures};
 use laravel::foundation::ApplicationBuilder;
+use laravel::http::Json;
 use laravel::testing::{InteractsWithDatabase, MakesConsoleRequests, MakesHttpRequests};
 use serde_json::json;
 
-use crate::feature::{ButtonColor, Member, configure, customer, new_api, purchase_button, resolutions, ticket};
+use crate::feature::{
+    ButtonColor, Customer, Member, configure, customer, new_api, purchase_button, resolutions, ticket,
+};
 
 fn app() -> Application {
     app_on("sqlite::memory:")
@@ -225,6 +229,68 @@ async fn users_are_stored_under_their_type_name_and_id() {
         json!({ "name": "early_access", "scope": "Customer|1", "value": "true" }),
     )
     .await;
+}
+
+async fn shared_features(
+    Authenticated(customer): Authenticated<Customer>,
+) -> laravel::Result<Json<serde_json::Map<String, serde_json::Value>>> {
+    Ok(Json(customer.features().all().await?))
+}
+
+#[tokio::test]
+async fn share_features_reads_every_stored_value_with_one_query() -> laravel::Result<()> {
+    let app = with_features_table(
+        configure()
+            .with_envs([("FEATURE_STORE", "database"), ("DATABASE_URL", "sqlite::memory:")])
+            .with_middleware(|middleware, _| {
+                middleware.web(|web| {
+                    web.append(ShareFeatures::<Customer>::new());
+                });
+            })
+            .with_routing(|routing, _| {
+                routing.web(|route| {
+                    route.get("/shared-features", shared_features);
+                });
+            }),
+    )
+    .create();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&reads);
+    app.scope(async || {
+        db::listen(move |query| {
+            if query.sql.starts_with("select") && query.sql.contains("from `features`") {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    })
+    .await;
+    let expected = json!({ "checkout-color": "tart-orange", "early_access": true, "welcome_tour": false });
+
+    app.get("/shared-features")
+        .acting_as(&customer(1))
+        .await
+        .assert_exact_json(&expected);
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "misses resolve after one read");
+    for (name, scope) in [
+        ("checkout-color", "Customer|1"),
+        ("early_access", "Customer|1"),
+        ("welcome_tour", "Customer|1"),
+        ("maintenance_banner", "__laravel_global"),
+        ("read_only", "__laravel_global"),
+    ] {
+        app.assert_database_has("features", json!({ "name": name, "scope": scope }))
+            .await;
+    }
+    let resolved = resolutions(&app).await;
+
+    app.get("/shared-features")
+        .acting_as(&customer(1))
+        .await
+        .assert_exact_json(&expected);
+    assert_eq!(reads.load(Ordering::SeqCst), 2, "stored values take one read");
+    assert_eq!(resolutions(&app).await, resolved, "stored values don't resolve again");
+
+    Ok(())
 }
 
 fn without_feature_store() -> Env {

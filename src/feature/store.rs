@@ -56,32 +56,38 @@ impl Store {
         }
     }
 
-    /// The stored values of one feature for these scopes. Scopes without one are left out.
-    pub(super) async fn get_many(&self, feature: &str, scopes: &[ScopeKey]) -> Result<HashMap<ScopeKey, String>> {
+    /// The stored values of these features for these scopes, by name and scope. Pairs without one
+    /// are left out.
+    pub(super) async fn get_many(
+        &self,
+        features: &[&str],
+        scopes: &[ScopeKey],
+    ) -> Result<HashMap<(String, ScopeKey), String>> {
         match self {
             Self::Memory(rows) => {
                 let rows = lock(rows);
-                Ok(scopes
+                Ok(features
                     .iter()
-                    .filter_map(|scope| {
-                        let value = rows.get(&(feature.to_owned(), scope.clone()))?;
-                        Some((scope.clone(), value.clone()))
+                    .flat_map(|feature| scopes.iter().map(|scope| ((*feature).to_owned(), scope.clone())))
+                    .filter_map(|key| {
+                        let value = rows.get(&key)?.clone();
+                        Some((key, value))
                     })
                     .collect())
             }
             #[cfg(feature = "database")]
             Self::Database(table) => {
                 let scopes: Vec<&str> = scopes.iter().map(ScopeKey::as_str).collect();
-                let rows: Vec<(String, String)> = table
+                let rows: Vec<(String, String, String)> = table
                     .rows()
-                    .filter(col("name").eq(feature) & col("scope").is_in(scopes))
-                    .select(["scope", "value"])
+                    .filter(col("name").is_in(features) & col("scope").is_in(scopes))
+                    .select(["name", "scope", "value"])
                     .get()
                     .await?;
 
                 Ok(rows
                     .into_iter()
-                    .map(|(scope, value)| (ScopeKey(scope), value))
+                    .map(|(name, scope, value)| ((name, ScopeKey(scope)), value))
                     .collect())
             }
         }

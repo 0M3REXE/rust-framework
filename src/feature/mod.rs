@@ -50,8 +50,12 @@ use crate::context::Context;
 use crate::error::Result;
 
 pub(crate) use self::check::{Fakes, Memos};
-pub use self::middleware::{__RequestScope, EnsureFeatureIsActive};
+pub(crate) use self::middleware::Shared;
+#[cfg(feature = "minijinja")]
+pub(crate) use self::middleware::shared;
+pub use self::middleware::{__RequestScope, EnsureFeatureIsActive, ShareFeatures};
 pub(crate) use self::provider::FeatureServiceProvider;
+use self::store::Store;
 
 /// Make a function a feature. The function decides the feature's first value for a scope, and
 /// becomes a unit struct of the same name that the [`feature`](self) functions take:
@@ -782,7 +786,8 @@ impl<S: HasFeatures> Features<'_, S> {
     }
 
     /// The value of every feature of this scope's type, keyed by stored name, as JSON. Inactive
-    /// values are `false`. Share it with pages and templates:
+    /// values are `false`. One store query reads the stored values. Share it with pages, such as
+    /// Inertia's shared props. [`ShareFeatures`] shares a user's features with templates.
     ///
     /// ```no_run
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
@@ -790,7 +795,8 @@ impl<S: HasFeatures> Features<'_, S> {
     /// use laravel::feature::HasFeatures;
     ///
     /// # async fn example(user: User) -> laravel::Result<()> {
-    /// laravel::view::share("features", user.features().all().await?);
+    /// let features = user.features().all().await?;
+    /// let new_api = features["new_api"] == true;
     /// # Ok(()) }
     /// ```
     ///
@@ -877,15 +883,28 @@ impl Everyone {
     }
 }
 
-/// One `#[flag]`, for [`Features::all`] and `feature:purge --except-defined`.
+/// A scope whose type a [`__Registration`] knows, or `None` for a guest.
+type Erased<'a> = Option<&'a (dyn Any + Send + Sync)>;
+
+/// One `#[flag]`, for [`Features::all`], [`ShareFeatures`], and `feature:purge --except-defined`.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct __Registration {
     name: &'static str,
     type_name: fn() -> &'static str,
     scope: fn() -> TypeId,
-    value: for<'a> fn(Option<&'a (dyn Any + Send + Sync)>) -> BoxFuture<'a, Result<serde_json::Value>>,
+    lookup: fn(&Context, Erased<'_>) -> Result<check::Lookup<serde_json::Value>>,
+    settle: Settle,
 }
+
+/// [`check::settle`] for one feature, with its value as JSON.
+type Settle = for<'a> fn(
+    &'a Context,
+    &'a Store,
+    Erased<'a>,
+    ScopeKey,
+    Option<String>,
+) -> BoxFuture<'a, Result<serde_json::Value>>;
 
 impl __Registration {
     #[must_use]
@@ -894,31 +913,49 @@ impl __Registration {
             name: F::NAME,
             type_name: std::any::type_name::<F>,
             scope: TypeId::of::<F::Scope>,
-            value: value_json::<F>,
+            lookup: lookup_json::<F>,
+            settle: settle_json::<F>,
         }
     }
 }
 
 inventory::collect!(__Registration);
 
-fn value_json<F: Feature>(scope: Option<&(dyn Any + Send + Sync)>) -> BoxFuture<'_, Result<serde_json::Value>> {
-    let scope = scope.and_then(|scope| scope.downcast_ref::<F::Scope>());
+fn lookup_json<F: Feature>(context: &Context, scope: Erased<'_>) -> Result<check::Lookup<serde_json::Value>> {
+    Ok(match check::lookup::<F>(context, downcast::<F>(scope)) {
+        check::Lookup::Decided(value) => check::Lookup::Decided(sealed::Sealed::to_json(&value)?),
+        check::Lookup::Missing(key) => check::Lookup::Missing(key),
+    })
+}
 
-    Box::pin(async move { sealed::Sealed::to_json(&check::value::<F>(scope).await?) })
+fn settle_json<'a, F: Feature>(
+    context: &'a Context,
+    store: &'a Store,
+    scope: Erased<'a>,
+    key: ScopeKey,
+    stored: Option<String>,
+) -> BoxFuture<'a, Result<serde_json::Value>> {
+    Box::pin(async move {
+        let value = check::settle::<F>(context, store, downcast::<F>(scope), key, stored).await?;
+
+        sealed::Sealed::to_json(&value)
+    })
+}
+
+fn downcast<F: Feature>(scope: Erased<'_>) -> Option<&F::Scope> {
+    scope.and_then(|scope| scope.downcast_ref::<F::Scope>())
+}
+
+/// Every registered feature of the scope type `S`, paired with the scope to check it for.
+fn registered<S: HasFeatures>(scope: Option<&S>) -> impl Iterator<Item = (&'static __Registration, Erased<'_>)> {
+    let scope = scope.map(|scope| scope as &(dyn Any + Send + Sync));
+
+    inventory::iter::<__Registration>
+        .into_iter()
+        .filter(|feature| (feature.scope)() == TypeId::of::<S>())
+        .map(move |feature| (feature, scope))
 }
 
 async fn all_for<S: HasFeatures>(scope: Option<&S>) -> Result<serde_json::Map<String, serde_json::Value>> {
-    let mut features: Vec<_> = inventory::iter::<__Registration>
-        .into_iter()
-        .filter(|feature| (feature.scope)() == TypeId::of::<S>())
-        .collect();
-    features.sort_unstable_by_key(|feature| feature.name);
-
-    let mut values = serde_json::Map::new();
-    for feature in features {
-        let scope = scope.map(|scope| scope as &(dyn Any + Send + Sync));
-        values.insert(feature.name.to_owned(), (feature.value)(scope).await?);
-    }
-
-    Ok(values)
+    check::values(registered(scope)).await
 }

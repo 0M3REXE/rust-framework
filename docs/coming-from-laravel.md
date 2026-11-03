@@ -1309,6 +1309,9 @@ Laravel Classic sends text messages through notification channel packages, such 
 | `Feature::purge('new-api')` | `feature::everyone().forget(new_api)` |
 | `Feature::all()` | `user.features().all()`, which lists the features whose scope type is `User`. `feature::all()` lists the application-wide features |
 | `Feature::load([...])`, `Feature::loadMissing([...])` | `feature::load(billing_v2, &teams)`, one feature at a time. It skips scopes the request already checked, as `loadMissing` does |
+| `@feature('new-api')` in Blade | `{% if feature("new_api") %}`, with [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) in the `web` group |
+| `@feature('purchase-button', 'seafoam-green')` | `{% if feature("purchase-button") == "seafoam-green" %}` |
+| `@featureany(['new-api', 'billing-v2'])` | `{% if feature("new_api") or feature("billing_v2") %}` |
 | `EnsureFeaturesAreActive::using('new-api', 'billing-v2')` | `EnsureFeatureIsActive::new(new_api)`, stacked once for each feature |
 | `pennant:purge --except=new-api --except-registered` | `feature:purge --except new_api --except-defined` |
 | `PENNANT_STORE`, `array` and `database` stores | `FEATURE_STORE`, `memory` and `database` stores, with `DB_FEATURE_CONNECTION` and `DB_FEATURE_TABLE`. The default is `database` |
@@ -1329,7 +1332,6 @@ These differ:
 | Two features can share a name | Two features with the same stored name stop the application from booting |
 | `FeatureResolved`, `FeatureRetrieved`, `FeatureUpdated`, `FeatureDeleted`, `FeaturesPurged`, and the other events | No equivalent. Features dispatch no events |
 | `Feature::when`, `unless`, `inactive`, `values`, `allAreActive`, `someAreActive`, and their inactive forms | Use `if`, `match`, and Rust's operators on `active` and `value` |
-| `@feature` and `@featureany` Blade directives | Share `user.features().all()` with `view::share`, then check `{% if features.new_api %}` |
 | `EnsureFeaturesAreActive` works for the default scope, whatever its type | `EnsureFeatureIsActive` checks the request's user, or an application-wide feature. For a team, write a [middleware](middleware.md) that finds the team and calls `team.features().active(..)` |
 | `EnsureFeaturesAreActive::whenInactive(...)` | Write a [middleware](middleware.md) that calls `user.features().active(..)` |
 | Named stores, `Feature::store(..)`, `Feature::extend(..)` for custom drivers, and `DefinesFeaturesExternally` | Not supported. The store is `memory` or `database` |

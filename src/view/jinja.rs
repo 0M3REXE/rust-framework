@@ -22,7 +22,7 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 /// `{% extends "layouts.app" %}`, and have Laravel Omega's helpers: the
 /// functions `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`,
 /// `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
-/// `old(name)` and `attributes(..)`, and the filter `js`. Strings escape
+/// `old(name)`, `feature(name)` and `attributes(..)`, and the filter `js`. Strings escape
 /// HTML special characters without escaping slashes, `None` prints nothing,
 /// and printing or looping over data a view wasn't given is an error.
 ///
@@ -188,6 +188,11 @@ impl MiniJinja {
                 .map_or_else(|| Value::from(()), |value| json_value(&value)))
         });
 
+        environment.add_function("feature", |name: &str| {
+            crate::feature::shared(name)
+                .map(|value| json_value(&value))
+                .map_err(|message| minijinja::Error::new(ErrorKind::InvalidOperation, message))
+        });
         environment.add_function("error", error);
         environment.add_function("old", |name: &str, default: Option<Value>| {
             Context::current()

@@ -90,6 +90,7 @@ struct State {
     memos: Memos,
     cache_memos: crate::cache::Memos,
     feature_memos: crate::feature::Memos,
+    shared_features: crate::feature::Shared,
     #[cfg(feature = "database")]
     database_routing: crate::db::routing::States,
     view_data: Mutex<Arc<ViewData>>,
@@ -177,6 +178,7 @@ impl Context {
                 memos: Memos::default(),
                 cache_memos: crate::cache::Memos::default(),
                 feature_memos: crate::feature::Memos::default(),
+                shared_features: crate::feature::Shared::default(),
                 #[cfg(feature = "database")]
                 database_routing: crate::db::routing::States::default(),
                 view_data: Mutex::default(),
@@ -511,6 +513,10 @@ impl Context {
 
     pub(crate) fn feature_memos(&self) -> &crate::feature::Memos {
         &self.state.feature_memos
+    }
+
+    pub(crate) fn shared_features(&self) -> &crate::feature::Shared {
+        &self.state.shared_features
     }
 
     #[cfg(feature = "database")]

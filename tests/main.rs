@@ -58,6 +58,7 @@ mod events;
 mod feature;
 #[cfg(feature = "database-sqlite")]
 mod feature_database;
+mod feature_templates;
 mod files;
 mod hashing;
 mod head;

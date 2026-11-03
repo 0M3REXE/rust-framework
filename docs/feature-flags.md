@@ -404,29 +404,36 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 }
 ```
 
-For [templates](templates.md), share it from a middleware with `view::share`:
+For [templates](templates.md), add the `ShareFeatures` middleware to the `web` group:
 
 ```rust
-use laravel::http::{Next, Request, Response, middleware};
-use laravel::{feature, view};
+// src/app.rs
+use laravel::feature::ShareFeatures;
 
-#[middleware]
-pub async fn share_features(request: Request, next: Next) -> laravel::Result<Response> {
-    let features = match request.user::<User>().await? {
-        Some(user) => user.features().all().await?,
-        None => feature::guest::<User>().all().await?,
-    };
-    view::share("features", features);
-
-    Ok(next.run(request).await)
-}
+.with_middleware(|middleware, _| {
+    middleware.web(|web| {
+        web.append(ShareFeatures::<User>::new());
+    });
+})
 ```
+
+Templates then check features with `feature(name)`, which takes the stored name and returns the value that `all` lists:
 
 ```jinja
-{% if features.new_api %}
+{% if feature("new_api") %}
     <a href="/api/docs">Try the new API</a>
 {% endif %}
+
+{% if feature("purchase-button") == "tart-orange" %}
+    <button class="bg-orange-500">Buy now</button>
+{% endif %}
 ```
+
+`ShareFeatures` finds the user with `request.user()` and loads every feature whose scope is `User`, plus every application-wide feature. For a guest, a feature that takes `Option<&User>` has its guest value, and a feature that takes `&User` is `false`. Every request through the middleware loads all of these features with one store query, whether or not its view checks them.
+
+An Inertia `share` that calls both `user.features().all()` and `feature::all()` makes one store read for each. When you append `ShareFeatures` to the `web` group before the Inertia middleware, those calls reuse the values it loaded.
+
+A name your application doesn't define fails the render. So does `feature(..)` in a view whose request didn't pass through `ShareFeatures`.
 
 `feature::all()` returns the application-wide features. A hidden link doesn't protect anything, so the handler behind it still checks the feature, or its route uses [`EnsureFeatureIsActive`](#middleware).
 

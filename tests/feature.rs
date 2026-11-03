@@ -185,6 +185,11 @@ fn welcome_tour(customer: Option<&Customer>) -> bool {
     customer.is_none()
 }
 
+#[flag(name = "checkout-color")]
+fn checkout_color(customer: &Customer) -> Option<ButtonColor> {
+    (customer.id == 1).then_some(ButtonColor::TartOrange)
+}
+
 async fn show_new_api(request: Request) -> laravel::Result<String> {
     let member = request
         .header("x-member")
@@ -528,7 +533,7 @@ async fn all_lists_the_features_of_one_scope_type_by_stored_name() -> laravel::R
     let guest = app.scope(async || feature::guest::<Customer>().all().await).await?;
     assert_eq!(
         serde_json::Value::Object(guest),
-        json!({ "early_access": false, "welcome_tour": true })
+        json!({ "checkout-color": false, "early_access": false, "welcome_tour": true })
     );
 
     Ok(())
