@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 
 use super::loaded::Slot;
 use super::query::__query;
-use super::{Column, Draft, Model, Pivot};
+use super::{Column, Entries, Model, Pivot};
 use crate::Result;
 use crate::db::template::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
@@ -418,9 +418,9 @@ pub trait AnyRelation<P, N>: Send + Sync + 'static {
 
 /// How a relation's parent and related rows share a key.
 enum Kind<N, K> {
-    /// The related table's column holds the parent's key. The function puts the key into a draft
-    /// of a related row, as the column's type.
-    Has(fn(&mut Draft<N>, &'static str, K)),
+    /// The related table's column holds the parent's key. The function puts the key into the
+    /// values of a related row, as the column's type.
+    Has(fn(&mut Entries<N>, &'static str, K)),
     /// The parent's column holds the related row's key.
     BelongsTo,
     /// A pivot table's rows hold both keys.
@@ -437,11 +437,11 @@ impl<N, K> fmt::Debug for Kind<N, K> {
     }
 }
 
-fn fill_foreign_key<N, K, F>(draft: &mut Draft<N>, column: &'static str, key: K)
+fn fill_foreign_key<N, K, F>(entries: &mut Entries<N>, column: &'static str, key: K)
 where
     F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
 {
-    draft.put(column, F::__from_key(key));
+    entries.put(column, F::__from_key(key));
 }
 
 /// The table that links the rows of a `#[belongs_to_many]` relation.

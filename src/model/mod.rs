@@ -44,6 +44,7 @@ use crate::db::{Decode, FromRow, IntoExpr, Value};
 use crate::time::Timestamp;
 
 pub use self::column::{Column, ComparableTo};
+pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
 pub use self::loaded::Slot;

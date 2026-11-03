@@ -10,7 +10,7 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
-use crate::model::{Draft, Loader};
+use crate::model::{Entries, Loader};
 
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
@@ -94,7 +94,7 @@ pub struct Builder<M = ()> {
     /// The relations that a model query loads into the models it returns.
     pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
     /// The columns that `create` through this query sets, such as a relation's foreign key.
-    pub(crate) creates: Draft<M>,
+    pub(crate) creates: Entries<M>,
     /// The clauses that the model's global scope added, which `without_global_scope` removes.
     pub(crate) global_scope: Option<ScopeClauses>,
     model: PhantomData<fn() -> M>,
@@ -262,7 +262,7 @@ impl<M> Builder<M> {
             use_write_connection: false,
             called_at: None,
             eager: Vec::new(),
-            creates: Draft::default(),
+            creates: Entries::default(),
             global_scope: None,
             model: PhantomData,
         }
@@ -277,7 +277,7 @@ impl<M> Builder<M> {
             use_write_connection: self.use_write_connection,
             called_at: self.called_at,
             eager: Vec::new(),
-            creates: Draft::default(),
+            creates: Entries::default(),
             global_scope: self.global_scope,
             model: PhantomData,
         }

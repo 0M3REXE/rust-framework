@@ -430,9 +430,9 @@ This table lists what each write runs:
 
 | Write | Hook | Event |
 | --- | --- | --- |
-| `create`, `create_many`, and `create` through a relation, such as `user.posts().create(..)` | `creating` | `Created` |
-| `first_or_create`, `create_or_first`, and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
-| `update`, `update_with`, and `increment` | `updating` | `Updated`, unless nothing changed |
+| `create`, `create_many`, and `create` through a relation, such as `user.posts().create(..)` | `saving` | `Created` |
+| `first_or_create`, `create_or_first`, and `update_or_create` | `saving` when they insert, `updating` then `saving` when they update | `Created` when they insert, `Updated` when they change a row |
+| `update`, `update_with`, and `increment` | `updating`, then `saving` | `Updated`, unless nothing changed |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query writes `insert`, `update`, and `delete` | None | None |
 
@@ -441,7 +441,7 @@ This table lists what each write runs:
 <a name="muting-events"></a>
 ### Muting events
 
-`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `creating` sets is still written:
+`model::without_events` runs a future without dispatching model events. A seeder uses it to insert rows without sending email. Hooks still run, so a slug that `saving` sets is still written:
 
 ```rust
 use laravel::model;
@@ -474,7 +474,7 @@ pub struct Post {
 }
 
 impl Hooks for Post {
-    async fn creating(post: &mut Draft<Self>) -> laravel::Result<()> {
+    async fn saving(post: &mut Draft<Self>) -> laravel::Result<()> {
         if let Some(slug) = post.get(Post::title).map(|title| title.slug()) {
             post.set(Post::slug, slug);
         }
@@ -482,10 +482,7 @@ impl Hooks for Post {
     }
 
     async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
-        if changes.has(Post::title) {
-            self.slug = self.title.slug();
-        }
-        Ok(())
+        laravel::abort_if(self.locked && changes.has(Post::title), 409)
     }
 
     async fn deleting(&self) -> laravel::Result<()> {
@@ -496,13 +493,19 @@ impl Hooks for Post {
 
 | Hook | Receives | Runs |
 | --- | --- | --- |
-| `creating` | The `Draft` of values that `create` is about to insert | Before the insert |
-| `updating` | The model with its changes, and the `Changes` | Before the update. Changes the hook makes to the model are written too |
+| `updating` | The model with its changes, and the `Changes` | Before an update. Changes the hook makes to the model are written too |
+| `saving` | The `Draft` of the columns about to be written | Before an insert, and before an update after `updating` |
 | `deleting` | The model | Before the delete |
 
-`creating` receives a `Draft` rather than the model, because there's no model until the row is inserted. A fill struct can leave out columns that the database fills, such as the key and `#[default]` columns. The draft holds the fill struct's values and, through a relation, the foreign key. `draft.get(Post::title)` reads a value, and `draft.set(Post::slug, ..)` sets one. The key and the timestamps aren't in the draft yet.
+`saving` receives a `Draft` rather than the model, because there's no model until the row is inserted. For `create`, the draft holds the fill struct's values and, through a relation, the foreign key. A fill struct can leave out columns that the database fills, such as the key and `#[default]` columns. For an update, the draft holds the columns that changed, so the hook above sets the slug only when the title changes.
 
-An error from a hook stops the write, and the caller gets the error. When `updating` fails, the model keeps its changes, as when the update query fails.
+`draft.get(Post::title)` returns the value the write gives a column, or `None` when the write leaves the column alone. `draft.set(Post::slug, ..)` writes a column, and on an update also sets the model's field, so the model matches its row. `draft.is_creating()` is `true` for an insert. On an update, `draft.model()` returns the model with its changes, to read columns the update doesn't write. The key and the timestamps aren't in the draft.
+
+When `saving` sets a column back to its old value, the update doesn't write it. When that leaves nothing to write, the update runs no query and dispatches no event. When `saving` sets the column that `increment` adds to, the update writes the value that `saving` set.
+
+`updating` sees the old values in `Changes`, and can stop an update or change the model. `saving` sees only what's about to be written, and runs for inserts too.
+
+An error from a hook stops the write, and the caller gets the error. When `updating` or `saving` fails, the model keeps its changes, as when the update query fails.
 
 <a name="scopes"></a>
 ## Scopes

@@ -3,7 +3,7 @@
 use std::ops::Add;
 use std::panic::Location;
 
-use super::lifecycle::{Changes, Created, Deleted, Draft, Updated, fire};
+use super::lifecycle::{Changes, Created, Deleted, Draft, Entries, Updated, fire};
 use super::query::{__query, key_is, on, unscoped};
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
@@ -108,7 +108,7 @@ column_tuples!(
 #[doc(hidden)]
 #[track_caller]
 pub fn __create<M: Model>(input: impl Fill<M>) -> impl Future<Output = Result<M>> + Send {
-    create(Draft::default(), input, Location::caller())
+    create(Entries::default(), input, Location::caller())
 }
 
 /// Methods that write through a model query, such as the query of a relation.
@@ -128,7 +128,7 @@ impl<M: Model> Builder<M> {
     /// ```
     ///
     /// # Errors
-    /// Fails when a value can't be prepared, when the `creating` hook or a `Created` listener
+    /// Fails when a value can't be prepared, when the `saving` hook or a `Created` listener
     /// fails, on query errors, and when a `String` key isn't set.
     #[track_caller]
     pub fn create<F: Fill<M>>(&self, input: F) -> impl Future<Output = Result<M>> + Send + use<M, F> {
@@ -157,12 +157,12 @@ impl<M: Model> Builder<M> {
     }
 }
 
-/// Insert `input` and `creates` after the `creating` hook, with the timestamps and a key. Read the
+/// Insert `input` and `creates` after the `saving` hook, with the timestamps and a key. Read the
 /// row back from the writer, so the model holds the database's defaults, and dispatch `Created`.
-async fn create<M: Model>(creates: Draft<M>, input: impl Fill<M>, location: &'static Location<'static>) -> Result<M> {
+async fn create<M: Model>(creates: Entries<M>, input: impl Fill<M>, location: &'static Location<'static>) -> Result<M> {
     let mut draft = input.draft().await?;
     draft.merge(creates);
-    M::creating(&mut draft).await?;
+    M::saving(&mut draft).await?;
 
     let mut values = with_timestamps::<M>(draft.values(), crate::now().timestamp());
     let key = M::META.key.name();
@@ -253,13 +253,14 @@ fn columns<M: Model>(model: &M) -> Vec<Value<'static>> {
         .collect()
 }
 
-/// Write the columns whose values differ from `before`, after the `updating` hook, with
-/// `updated_at`, and dispatch `Updated`. `increment` writes one column as an expression instead.
+/// Write the columns whose values differ from `before`, after the `updating` and `saving` hooks,
+/// with `updated_at`, and dispatch `Updated`. `increment` writes one column as an expression
+/// instead, unless `saving` set the column.
 async fn save<M: Model>(
     model: &mut M,
     key: M::Key,
     before: &[Value<'static>],
-    increment: Option<(&'static str, Expr)>,
+    mut increment: Option<(&'static str, Expr)>,
     location: &'static Location<'static>,
 ) -> Result<()> {
     let changes = Changes::between(before, model);
@@ -267,6 +268,17 @@ async fn save<M: Model>(
         return Ok(());
     }
     model.updating(&changes).await?;
+    let changes = Changes::between(before, model);
+    if changes.is_empty() {
+        return Ok(());
+    }
+
+    let mut draft = Draft::updating(model.clone(), &changes);
+    M::saving(&mut draft).await?;
+    if increment.as_ref().is_some_and(|(column, _)| draft.sets(column)) {
+        increment = None;
+    }
+    draft.into_entries().assign(model);
     if Changes::between(before, model).is_empty() {
         return Ok(());
     }
@@ -384,7 +396,7 @@ pub fn __first_or_create<M: Model>(
     async move {
         match existing.await? {
             Some(model) => Ok(model),
-            None => create(Draft::default(), input, location).await,
+            None => create(Entries::default(), input, location).await,
         }
     }
 }
@@ -405,10 +417,10 @@ pub fn __create_or_first<M: Model>(
         // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint.
         let created = if connection.in_transaction() {
             connection
-                .transaction(async move |_| create(Draft::default(), input, location).await)
+                .transaction(async move |_| create(Entries::default(), input, location).await)
                 .await
         } else {
-            create(Draft::default(), input, location).await
+            create(Entries::default(), input, location).await
         };
         match created {
             Err(error) if crate::db::is_unique_violation(&error) => existing.first().await?.ok_or(error),
@@ -427,7 +439,7 @@ pub fn __update_or_create<M: Model>(
     let existing = __query::<M>().filter(condition).first();
     async move {
         let Some(mut model) = existing.await? else {
-            return create(Draft::default(), input, location).await;
+            return create(Entries::default(), input, location).await;
         };
         update_with(&mut model, input, location).await?;
 

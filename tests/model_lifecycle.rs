@@ -74,23 +74,37 @@ pub struct NewArticle {
 }
 
 impl Hooks for Article {
-    async fn creating(article: &mut Draft<Self>) -> laravel::Result<()> {
-        let title = article.get(Article::title).cloned().unwrap_or_default();
-        if title == "Forbidden" {
-            return Err(laravel::abort_with(422, "That title is forbidden."));
+    async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
+        if changes.has(Article::title) {
+            self.title = self.title.trim().to_owned();
         }
-        let author = article.get(Article::user_id).copied().unwrap_or_default();
-        article.set(Article::slug, format!("{author}-{}", title.slug()));
         Ok(())
     }
 
-    async fn updating(&mut self, changes: &Changes<Self>) -> laravel::Result<()> {
-        if self.title == "Forbidden" {
+    async fn saving(article: &mut Draft<Self>) -> laravel::Result<()> {
+        let write = if article.is_creating() { "create" } else { "update" };
+        laravel::resolve::<Recorded>()
+            .await?
+            .saves
+            .lock()
+            .unwrap()
+            .push(format!("{write} {article:?}"));
+        if !article.is_creating() && article.get(Article::locked) == Some(&false) {
+            article.set(Article::locked, true);
+        }
+        let Some(title) = article.get(Article::title).cloned() else {
+            return Ok(());
+        };
+        if title == "Forbidden" {
             return Err(laravel::abort_with(422, "That title is forbidden."));
         }
-        if changes.has(Article::title) {
-            self.slug = format!("{}-{}", self.user_id, self.title.slug());
-        }
+        let author = article
+            .get(Article::user_id)
+            .or(article.model().map(|model| &model.user_id));
+        article.set(
+            Article::slug,
+            format!("{}-{}", author.copied().unwrap_or_default(), title.slug()),
+        );
         Ok(())
     }
 
@@ -136,6 +150,7 @@ pub struct NewMember {
 struct Recorded {
     events: Mutex<Vec<String>>,
     updates: Mutex<Vec<Updated<User>>>,
+    saves: Mutex<Vec<String>>,
 }
 
 impl Recorded {
@@ -429,9 +444,10 @@ async fn after_commit_listeners_wait_for_the_transaction_and_skip_rollbacks() ->
 }
 
 #[tokio::test]
-async fn hooks_change_what_is_written() -> laravel::Result<()> {
+async fn saving_sets_columns_on_create_and_on_updates_that_change_them() -> laravel::Result<()> {
     let app = app();
     let recorded = app.resolve::<Recorded>().await;
+    let saves = || std::mem::take(&mut *recorded.saves.lock().unwrap());
 
     app.scope(async || {
         create_tables().await?;
@@ -439,12 +455,44 @@ async fn hooks_change_what_is_written() -> laravel::Result<()> {
         let mut article = taylor.articles().create(new_article("Hello World")).await?;
         assert_eq!(article.slug, "1-hello-world");
         assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-hello-world");
+        assert_eq!(saves(), [r#"create ["title", "locked", "archived", "user_id"]"#]);
 
         recorded.take();
-        article.update(|article| article.title = "Second Draft".into()).await?;
+        article.update(|article| article.archived = true).await?;
+        assert_eq!(article.slug, "1-hello-world");
+        assert_eq!(saves(), [r#"update ["archived"]"#]);
+
+        article
+            .update(|article| article.title = "  Second Draft ".into())
+            .await?;
+        assert_eq!(article.title, "Second Draft", "`updating` runs before `saving`");
         assert_eq!(article.slug, "1-second-draft");
-        assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-second-draft");
-        assert_eq!(recorded.take(), ["updated 1-second-draft"]);
+        let stored = Article::query().without_global_scope().find_or_fail(article.id).await?;
+        assert_eq!(
+            (stored.title.as_str(), stored.slug.as_str()),
+            ("Second Draft", "1-second-draft")
+        );
+        assert_eq!(saves(), [r#"update ["title"]"#]);
+        assert_eq!(recorded.take(), ["updated 1-hello-world", "updated 1-second-draft"]);
+
+        article.update(|article| article.locked = true).await?;
+        article.update(|article| article.locked = false).await?;
+        assert!(article.locked, "`saving` set the column back, so nothing changed");
+        assert_eq!(saves(), [r#"update ["locked"]"#, r#"update ["locked"]"#]);
+        assert_eq!(
+            recorded.take(),
+            ["updated 1-second-draft"],
+            "the undone update dispatches nothing"
+        );
+        let stored = Article::query().without_global_scope().find_or_fail(article.id).await?;
+        assert!(stored.locked);
+
+        article.update(|article| article.archived = true).await?;
+        assert_eq!(
+            saves(),
+            Vec::<String>::new(),
+            "an update that changes nothing doesn't save"
+        );
 
         Ok(())
     })

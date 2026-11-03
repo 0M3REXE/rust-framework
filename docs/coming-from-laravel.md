@@ -679,9 +679,10 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `withDefault()` on `belongsTo` | Declare `BelongsTo<Option<User>>` and use `Option`'s methods |
 | `associate($user)`, `dissociate()` | `post.update(\|post: &mut Post\| post.user_id = user.id).await?` |
 | `sync` returns `attached`, `detached`, and `updated` | `sync` returns `SyncChanges` with `attached` and `detached`. Pivot columns beyond the keys aren't built, so nothing is updated |
-| `creating`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
-| `creating` receives the model | `creating` receives a `Draft` of the values to insert, because there's no model before the insert. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)` |
-| The `saving`, `saved`, `retrieved`, and `replicating` events | Not provided. Use the `creating` or `updating` hook, or the `Created` or `Updated` event |
+| `saving`, `updating`, and `deleting` listeners return `false` to cancel a write | `#[model(hooks)]` and `impl Hooks`. A hook returns an error to stop the write, and the caller gets it |
+| `saving` and `creating` receive the model | `saving` runs before inserts and updates, and receives a `Draft` of the columns about to be written. Read and set values with `draft.get(Post::title)` and `draft.set(Post::slug, ..)`. There's no `creating` hook. `draft.is_creating()` tells an insert from an update |
+| `saving` fires before every `save()`, even with no changes | `saving` runs only when a write has columns to write |
+| The `saved`, `retrieved`, and `replicating` events | Not provided. Use the `saving` or `updating` hook, or the `Created` or `Updated` event |
 | Observer classes and `#[ObservedBy]` | Not provided. Write a listener per event, such as `Event<Created<User>>` |
 | `$dispatchesEvents` and the `eloquent.created: App\Models\User` string events | `Created<User>`, `Updated<User>`, and `Deleted<User>` are typed events. `Updated` carries `changes`, the old and new value of each changed column |
 | `Model::withoutEvents(fn ..)` and `saveQuietly()` | `model::without_events(async { .. })`. It mutes events only, and hooks still run |
