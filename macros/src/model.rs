@@ -75,8 +75,8 @@ const GENERATED: [&str; 19] = [
     "create_or_first",
     "update_or_create",
     "upsert",
+    "fill",
     "update",
-    "update_with",
     "increment",
     "delete",
     "fresh",
@@ -322,20 +322,20 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// Set the values of `input`, then write the columns that changed.
             #[track_caller]
-            #vis fn update<'a>(
+            #vis fn fill<'a>(
                 &'a mut self,
                 input: impl ::laravel::model::Fill<Self> + 'a,
             ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__update(self, input)
+                ::laravel::model::__fill(self, input)
             }
 
             /// Change the model with `change`, then write the columns that changed.
             #[track_caller]
-            #vis fn update_with<'a>(
+            #vis fn update<'a>(
                 &'a mut self,
                 change: impl ::core::ops::FnOnce(&mut Self) + #send + 'a,
             ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__update_with(self, change)
+                ::laravel::model::__update(self, change)
             }
 
             /// Add `amount` to `column` in the database and in this model.

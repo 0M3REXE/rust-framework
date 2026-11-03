@@ -11,13 +11,13 @@ use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
 
-/// Column values for a model `M`, which [`create`](super::model) inserts and `update` applies.
+/// Column values for a model `M`, which [`create`](super::model) inserts and `fill` writes to an existing model.
 /// Derive it with [`#[derive(Fill)]`](macro@super::Fill). To change a model with a closure
-/// instead, use `update_with`.
+/// instead, use `update`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't fill a `{M}`",
     label = "expected a struct that derives `Fill`",
-    note = "derive `Fill` with `#[fill({M})]`, or pass a closure to `update_with` instead"
+    note = "derive `Fill` with `#[fill({M})]`, or pass a closure to `update` instead"
 )]
 pub trait Fill<M: Model>: Send {
     /// The values to insert.
@@ -213,14 +213,14 @@ fn with_timestamps<M: Model>(mut values: Values, now: Timestamp) -> Values {
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __update<'a, M: Model>(
+pub fn __fill<'a, M: Model>(
     model: &'a mut M,
     input: impl Fill<M> + 'a,
 ) -> impl Future<Output = Result<()>> + Send + 'a {
-    update(model, input, Location::caller())
+    fill(model, input, Location::caller())
 }
 
-async fn update<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
+async fn fill<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
     let key = key_of(model);
     let before = columns(model);
     input.apply(model).await?;
@@ -230,7 +230,7 @@ async fn update<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __update_with<'a, M: Model>(
+pub fn __update<'a, M: Model>(
     model: &'a mut M,
     change: impl FnOnce(&mut M) + Send + 'a,
 ) -> impl Future<Output = Result<()>> + Send + 'a {
@@ -429,7 +429,7 @@ pub fn __update_or_create<M: Model>(
         let Some(mut model) = existing.await? else {
             return create(Draft::default(), input, location).await;
         };
-        update(&mut model, input, location).await?;
+        fill(&mut model, input, location).await?;
 
         Ok(model)
     }

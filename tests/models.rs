@@ -127,7 +127,7 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
 }
 
 async fn retitle(mut post: BlogPost, Valid(input): Valid<Retitle>) -> laravel::Result<String> {
-    post.update(input).await?;
+    post.fill(input).await?;
 
     Ok(post.title)
 }
@@ -329,7 +329,7 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
             name: "Taylor Otwell".into(),
             handle: "taylor".into(),
         };
-        let ((), sql) = statements(async || user.update(input).await).await?;
+        let ((), sql) = statements(async || user.fill(input).await).await?;
         assert_eq!(
             sql,
             ["update `users` set `name` = ?, `nickname` = ?, `updated_at` = ? where `users`.`id` = ?"]
@@ -344,15 +344,15 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
             name: "Taylor Otwell".into(),
             handle: "taylor".into(),
         };
-        let ((), sql) = statements(async || user.update(unchanged).await).await?;
+        let ((), sql) = statements(async || user.fill(unchanged).await).await?;
         assert_eq!(sql, Vec::<String>::new(), "no query runs when nothing changed");
 
-        let ((), sql) = statements(async || user.update_with(|user| user.votes += 2).await).await?;
+        let ((), sql) = statements(async || user.update(|user| user.votes += 2).await).await?;
         assert_eq!(
             sql,
             ["update `users` set `votes` = ?, `updated_at` = ? where `users`.`id` = ?"]
         );
-        user.update_with(|user| user.nickname = None).await?;
+        user.update(|user| user.nickname = None).await?;
         assert_eq!(User::find_or_fail(user.id).await?, user);
         assert_eq!(user.votes, 2);
         assert_eq!(user.nickname, None);

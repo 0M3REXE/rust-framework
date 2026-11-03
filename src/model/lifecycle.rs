@@ -48,8 +48,8 @@ use crate::db::{Builder, Expr, IntoExpr, Value, Values};
 /// ```
 ///
 /// An `Err` from `creating`, `updating`, or `deleting` stops the write, and the caller gets the
-/// error. Hooks run for one model's writes: `create` and the functions built on it, `update`,
-/// `increment`, `delete`, and `destroy`. Query writes such as `User::query().filter(..).delete()`,
+/// error. Hooks run for one model's writes: `create` and the functions built on it, `fill`,
+/// `update`, `increment`, `delete`, and `destroy`. Query writes such as `User::query().filter(..).delete()`,
 /// `insert`, and `upsert` run no hooks.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is declared `#[model(hooks)]` but doesn't implement `Hooks`",
@@ -67,12 +67,12 @@ pub trait Hooks: Sized + Send + Sync + 'static {
         async { Ok(()) }
     }
 
-    /// Runs before `update` or `increment` writes, with the model as changed and the columns that
+    /// Runs before `fill`, `update`, or `increment` writes, with the model as changed and the columns that
     /// changed. Changes the hook makes to `self` are written too. When the hook undoes every
     /// change, nothing is written.
     ///
     /// # Errors
-    /// An error stops the write, and `update` returns it. The model keeps its changes.
+    /// An error stops the write, and the caller gets it. The model keeps its changes.
     fn updating(&mut self, _changes: &Changes<Self>) -> impl Future<Output = Result<()>> + Send {
         async { Ok(()) }
     }
@@ -348,7 +348,7 @@ pub struct Created<M> {
     pub model: M,
 }
 
-/// The event that `update` and `increment` dispatch after writing changes. They dispatch none
+/// The event that `fill`, `update`, and `increment` dispatch after writing changes. They dispatch none
 /// when nothing changed.
 #[derive(Clone, Debug)]
 pub struct Updated<M> {

@@ -59,11 +59,11 @@ pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, 
 pub use self::route::{__bind, __find_by_route_key};
 #[doc(hidden)]
 pub use self::write::{
-    __create, __create_or_first, __delete, __destroy, __first_or_create, __fresh, __increment, __refresh, __update,
-    __update_or_create, __update_with, __upsert,
+    __create, __create_or_first, __delete, __destroy, __fill, __first_or_create, __fresh, __increment, __refresh,
+    __update, __update_or_create, __upsert,
 };
 pub use self::write::{Columns, Fill, FillValue};
-/// Fill a model's columns from a struct's fields of the same names, for `create` and `update`.
+/// Fill a model's columns from a struct's fields of the same names, for `create` and `fill`.
 ///
 /// `#[fill(User)]` names the model. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field with no such column, or with a type that

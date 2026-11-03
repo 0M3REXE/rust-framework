@@ -312,10 +312,10 @@ assert_eq!(comment.post_id, post.id);
 let comments = post.comments().create_many([first, second]).await?;
 ```
 
-To change which model a `#[belongs_to]` relationship refers to, set the foreign key with `update_with`:
+To change which model a `#[belongs_to]` relationship refers to, set the foreign key with `update`:
 
 ```rust
-post.update_with(|post| post.user_id = user.id).await?;
+post.update(|post| post.user_id = user.id).await?;
 ```
 
 <a name="pivot-rows"></a>

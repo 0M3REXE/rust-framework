@@ -296,7 +296,7 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert_eq!(recorded.take(), ["created Taylor"]);
 
         app.travel_to(at("2026-11-03T10:00:00Z"));
-        taylor.update(Rename { name: "Otwell".into() }).await?;
+        taylor.fill(Rename { name: "Otwell".into() }).await?;
         assert_eq!(recorded.take(), [r#"updated Otwell ["name", "updated_at"]"#]);
         let update = recorded.updates.lock().unwrap().remove(0);
         assert!(update.changes.has(User::name));
@@ -309,8 +309,8 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert_eq!(update.model.name, "Otwell");
         assert_eq!(update.model.updated_at, at("2026-11-03T10:00:00Z"));
 
-        taylor.update(Rename { name: "Otwell".into() }).await?;
-        taylor.update_with(|user| user.votes += 0).await?;
+        taylor.fill(Rename { name: "Otwell".into() }).await?;
+        taylor.update(|user| user.votes += 0).await?;
         assert_eq!(recorded.take(), Vec::<String>::new(), "nothing changed");
 
         taylor.increment(User::votes, 5).await?;
@@ -441,9 +441,7 @@ async fn hooks_change_what_is_written() -> laravel::Result<()> {
         assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-hello-world");
 
         recorded.take();
-        article
-            .update_with(|article| article.title = "Second Draft".into())
-            .await?;
+        article.update(|article| article.title = "Second Draft".into()).await?;
         assert_eq!(article.slug, "1-second-draft");
         assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-second-draft");
         assert_eq!(recorded.take(), ["updated 1-second-draft"]);
@@ -470,7 +468,7 @@ async fn a_hook_error_stops_the_write_and_reaches_the_caller() -> laravel::Resul
 
         let mut article = taylor.articles().create(new_article("Hello")).await?;
         let error = article
-            .update_with(|article| article.title = "Forbidden".into())
+            .update(|article| article.title = "Forbidden".into())
             .await
             .unwrap_err();
         assert_eq!(error.status(), 422);
@@ -599,7 +597,7 @@ async fn without_events_mutes_events_but_runs_hooks() -> laravel::Result<()> {
         create_tables().await?;
         let article = model::without_events(async {
             let mut taylor = User::create(new_user("Taylor")).await?;
-            taylor.update(Rename { name: "Otwell".into() }).await?;
+            taylor.fill(Rename { name: "Otwell".into() }).await?;
             let article = taylor.articles().create(new_article("Muted")).await?;
             User::create(new_user("Abigail")).await?.delete().await?;
             Ok::<_, laravel::Error>(article)
