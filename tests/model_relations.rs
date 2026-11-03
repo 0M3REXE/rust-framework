@@ -628,19 +628,25 @@ async fn reading_an_unloaded_relation_panics_with_the_call_that_loads_it() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "Post::user found no `User`; declare the field `BelongsTo<Option<User>>`")]
-async fn a_required_relation_with_no_row_fails_to_load() {
+async fn a_required_relation_with_no_row_fails_to_load_at_the_query() -> laravel::Result<()> {
     app()
         .scope(async || {
             seed().await?;
             db::table("posts")
                 .insert(db::values! { user_id: 99, title: "Lost" })
                 .await?;
-            Post::query().with(Post::user).get().await?;
-            Ok::<_, laravel::Error>(())
+            let error = Post::query().with(Post::user).get().await.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("Post::user found no `User`; declare the field `BelongsTo<Option<User>>`"),
+                "{error}"
+            );
+            assert_eq!(error.location().map(|location| location.file()), Some(file!()));
+
+            Ok(())
         })
         .await
-        .unwrap();
 }
 
 #[tokio::test]

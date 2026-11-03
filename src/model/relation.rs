@@ -697,7 +697,7 @@ where
             let keys = self.keys(parents);
             let column = col(format!("{}.{}", N::META.table, self.related_column));
             let rows = related_rows(self.related(query), self.through(), column, keys, location).await?;
-            self.distribute(parents, rows)
+            self.distribute(parents, rows).map_err(|error| error.at(location))
         })
     }
 
