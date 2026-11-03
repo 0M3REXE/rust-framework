@@ -8,6 +8,7 @@
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
 //! - `laravel::db::{query!, migrations!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
+//! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
 //! - `#[laravel::model::model]`, `laravel::model::Fill`, and `laravel::model::{create!, update!}`
 //! - `#[laravel::notification]` and `#[laravel::notification::channel]`
@@ -25,6 +26,7 @@ mod command;
 mod debug_handler;
 mod embed;
 mod event;
+mod feature;
 mod fill;
 mod from_row;
 mod job;
@@ -156,6 +158,11 @@ pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn listener(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(input, |item| listener::expand(syn::parse(args)?, item))
+}
+
+#[proc_macro_attribute]
+pub fn flag(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(input, |function| feature::expand(syn::parse(args)?, function))
 }
 
 #[proc_macro_derive(Event, attributes(event))]

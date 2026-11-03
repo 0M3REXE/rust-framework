@@ -44,6 +44,10 @@ required-features = ["database-sqlite"]
 name = "testing_attribute"
 path = "tests/testing_attribute.rs"
 
+[[test]]
+name = "feature_names"
+path = "tests/feature_names.rs"
+
 [features]
 default = ["inertia", "minijinja"]
 ## S3-compatible object storage, with the AWS default credential chain.

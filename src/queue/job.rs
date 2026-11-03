@@ -356,7 +356,7 @@ pub(crate) fn check_names() -> Result<(), String> {
     )
 }
 
-pub(super) fn duplicate_names<'a>(
+pub(crate) fn duplicate_names<'a>(
     kind: &str,
     rename: &str,
     types: impl Iterator<Item = (&'a str, &'a str)>,

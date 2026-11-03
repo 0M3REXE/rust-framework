@@ -55,6 +55,9 @@ mod event_fakes;
 #[cfg(feature = "database-sqlite")]
 mod event_transactions;
 mod events;
+mod feature;
+#[cfg(feature = "database-sqlite")]
+mod feature_database;
 mod files;
 mod hashing;
 mod head;

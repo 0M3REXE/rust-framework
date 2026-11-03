@@ -65,6 +65,7 @@ pub mod embed;
 mod error;
 pub mod event;
 pub mod exceptions;
+pub mod feature;
 pub mod foundation;
 pub mod hash;
 pub mod head;

@@ -83,6 +83,7 @@ pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{CallbackList, JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
+pub(crate) use self::job::duplicate_names;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut, ParseIdError};
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place, Ran};

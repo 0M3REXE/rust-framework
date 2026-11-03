@@ -714,6 +714,7 @@ The variables replace any with the same name, whichever method runs first. To re
 | `APP_BASE_PATH` | The path you pass, usually `env!("CARGO_MANIFEST_DIR")` |
 | `SESSION_DRIVER` | `memory` |
 | `CACHE_STORE` | `memory` |
+| `FEATURE_STORE` | `memory` |
 | `BCRYPT_ROUNDS` | `4` |
 | `QUEUE_CONNECTION` | `sync` |
 

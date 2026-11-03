@@ -743,7 +743,7 @@ fn services(extensions: &http::Extensions) -> Result<&Services> {
 }
 
 /// A user's ID as a string, as cache keys and links hold it.
-fn id_string<Id: Serialize>(id: &Id) -> Result<String> {
+pub(crate) fn id_string<Id: Serialize>(id: &Id) -> Result<String> {
     Ok(match serde_json::to_value(id)? {
         serde_json::Value::String(id) => id,
         id => id.to_string(),

@@ -344,6 +344,7 @@ impl ApplicationBuilder {
     /// | `APP_BASE_PATH` | `base_path` |
     /// | `SESSION_DRIVER` | `memory` |
     /// | `CACHE_STORE` | `memory` |
+    /// | `FEATURE_STORE` | `memory` |
     /// | `BCRYPT_ROUNDS` | `4` |
     /// | `QUEUE_CONNECTION` | `sync` |
     ///
@@ -359,6 +360,7 @@ impl ApplicationBuilder {
             ("APP_BASE_PATH", &base_path.as_ref().to_string_lossy()),
             ("SESSION_DRIVER", "memory"),
             ("CACHE_STORE", "memory"),
+            ("FEATURE_STORE", "memory"),
             ("BCRYPT_ROUNDS", "4"),
             ("QUEUE_CONNECTION", "sync"),
         ]))
@@ -999,6 +1001,7 @@ fn assemble(
         process_fakes: Arc::default(),
         http_client_fakes: Arc::default(),
         broadcast_fakes: Arc::default(),
+        feature_fakes: Arc::default(),
         auth_problems,
     });
     if let Some(factories) = cache {

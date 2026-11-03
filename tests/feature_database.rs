@@ -1,0 +1,226 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::db::{self, DatabaseManager};
+use laravel::feature::{self, HasFeatures};
+use laravel::foundation::ApplicationBuilder;
+use laravel::testing::{InteractsWithDatabase, MakesHttpRequests};
+use serde_json::json;
+
+use crate::feature::{ButtonColor, Member, configure, customer, new_api, purchase_button, resolutions, ticket};
+
+fn app() -> Application {
+    app_on("sqlite::memory:")
+}
+
+fn app_on(url: &str) -> Application {
+    with_features_table(configure().with_envs([("FEATURE_STORE", "database"), ("DATABASE_URL", url)])).create()
+}
+
+fn with_features_table(app: ApplicationBuilder) -> ApplicationBuilder {
+    app.with_migrations(db::migrations!("tests/fixtures/migrations/features"))
+        .refresh_database()
+}
+
+async fn statement(app: &Application, sql: &'static str) -> laravel::Result<()> {
+    app.resolve::<DatabaseManager>()
+        .await
+        .default_connection()?
+        .query(sql)
+        .statement()
+        .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn values_are_rows_of_json_keyed_by_name_and_scope() -> laravel::Result<()> {
+    rows_contract(&app()).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_keeps_values_in_the_table() -> laravel::Result<()> {
+    let app = app_on(&std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    rows_contract(&app).await?;
+
+    let checks = (1..=4).map(|_| app.scope(async || Member { id: 5 }.features().value(ticket).await));
+    let tickets = futures_util::future::try_join_all(checks).await?;
+
+    assert!(tickets.iter().all(|number| *number == tickets[0]), "{tickets:?}");
+    app.assert_database_count("features", 1).await;
+    Ok(())
+}
+
+async fn rows_contract(app: &Application) -> laravel::Result<()> {
+    let color = app
+        .scope(async || Member { id: 1 }.features().value(purchase_button).await)
+        .await?;
+    assert_eq!(color, Some(ButtonColor::SeafoamGreen));
+    app.assert_database_has(
+        "features",
+        json!({ "name": "purchase-button", "scope": "members|1", "value": "\"seafoam-green\"" }),
+    )
+    .await;
+    assert_eq!(
+        app.scope(async || Member { id: 1 }.features().value(purchase_button).await)
+            .await?,
+        color
+    );
+    assert_eq!(resolutions(app).await, 1);
+
+    app.scope(async || Member { id: 1 }.features().deactivate(purchase_button).await)
+        .await?;
+    app.assert_database_has("features", json!({ "scope": "members|1", "value": "false" }))
+        .await;
+    app.scope(async || {
+        Member { id: 1 }
+            .features()
+            .activate_with(purchase_button, ButtonColor::TartOrange)
+            .await
+    })
+    .await?;
+    app.assert_database_has("features", json!({ "scope": "members|1", "value": "\"tart-orange\"" }))
+        .await;
+    app.scope(async || Member { id: 1 }.features().forget(purchase_button).await)
+        .await?;
+    app.assert_database_empty("features").await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stored_value_that_no_longer_decodes_is_resolved_again() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || Member { id: 1 }.features().value(purchase_button).await)
+        .await?;
+
+    statement(&app, "UPDATE features SET value = '\"magenta\"'").await?;
+    let color = app
+        .scope(async || Member { id: 1 }.features().value(purchase_button).await)
+        .await?;
+
+    assert_eq!(color, Some(ButtonColor::SeafoamGreen));
+    assert_eq!(resolutions(&app).await, 2);
+    app.assert_database_has(
+        "features",
+        json!({ "scope": "members|1", "value": "\"seafoam-green\"" }),
+    )
+    .await;
+    app.assert_database_count("features", 1).await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn everyone_updates_stored_rows_and_forget_deletes_them() -> laravel::Result<()> {
+    let app = app();
+    for id in [1, 2] {
+        app.scope(async || Member { id }.features().value(purchase_button).await)
+            .await?;
+    }
+
+    app.scope(async || {
+        feature::everyone()
+            .activate_with(purchase_button, ButtonColor::BlueSapphire)
+            .await
+    })
+    .await?;
+    for scope in ["members|1", "members|2"] {
+        app.assert_database_has("features", json!({ "scope": scope, "value": "\"blue-sapphire\"" }))
+            .await;
+    }
+    app.assert_database_count("features", 2).await;
+    assert_eq!(
+        app.scope(async || Member { id: 2 }.features().value(purchase_button).await)
+            .await?,
+        Some(ButtonColor::BlueSapphire)
+    );
+
+    app.scope(async || feature::everyone().forget(purchase_button).await)
+        .await?;
+    app.assert_database_empty("features").await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn checks_after_loading_run_no_queries() -> laravel::Result<()> {
+    let app = app();
+    let members: Vec<Member> = (1..=4).map(|id| Member { id }).collect();
+    app.scope(async || Member { id: 2 }.features().active(new_api).await)
+        .await?;
+
+    app.scope(async || {
+        feature::load(new_api, &members).await?;
+        let queries = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&queries);
+        db::listen(move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+
+        for member in &members {
+            assert_eq!(member.features().active(new_api).await?, member.id.is_multiple_of(2));
+        }
+        assert_eq!(queries.load(Ordering::SeqCst), 0);
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    app.assert_database_count("features", 4).await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn users_are_stored_under_their_type_name_and_id() {
+    let app = app();
+
+    app.get("/early-access")
+        .acting_as(&customer(1))
+        .await
+        .assert_see("true");
+
+    app.assert_database_has(
+        "features",
+        json!({ "name": "early_access", "scope": "Customer|1", "value": "true" }),
+    )
+    .await;
+}
+
+fn without_feature_store() -> Env {
+    Env::from_iter([
+        ("APP_ENV", "testing"),
+        ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+        ("DATABASE_URL", "sqlite::memory:"),
+    ])
+}
+
+#[tokio::test]
+async fn the_database_store_is_the_default() -> laravel::Result<()> {
+    let app = with_features_table(configure().replace_env(without_feature_store())).create();
+
+    app.scope(async || Member { id: 2 }.features().active(new_api).await)
+        .await?;
+
+    app.assert_database_has("features", json!({ "name": "new_api", "scope": "members|2" }))
+        .await;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_features_table_fails_the_first_check_not_the_boot() -> laravel::Result<()> {
+    let app = configure().replace_env(without_feature_store()).create();
+    app.boot().await?;
+
+    let error = app
+        .scope(async || Member { id: 2 }.features().active(new_api).await)
+        .await
+        .unwrap_err();
+
+    assert!(format!("{error:?}").contains("no such table: features"), "{error:?}");
+    Ok(())
+}

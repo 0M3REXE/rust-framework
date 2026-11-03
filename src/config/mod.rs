@@ -34,6 +34,7 @@ pub mod database;
 pub(crate) mod dotenv;
 mod driver_settings;
 mod env;
+pub mod features;
 pub mod filesystems;
 pub mod hashing;
 #[cfg(feature = "inertia")]
@@ -187,6 +188,8 @@ pub struct Config {
     pub database: database::Database,
     /// Cross-origin resource sharing, for the paths that allow it.
     pub cors: cors::Cors,
+    /// Where feature flag values are stored.
+    pub features: features::Features,
     /// Password hashing.
     pub hashing: hashing::Hashing,
     /// Inertia.
@@ -228,6 +231,7 @@ impl Config {
             #[cfg(feature = "database")]
             database: database::Database::from_env(env),
             cors: cors::Cors::default(),
+            features: features::Features::from_env(env),
             hashing: hashing::Hashing::from_env(env),
             #[cfg(feature = "inertia")]
             inertia: inertia::Inertia::from_env(env),
