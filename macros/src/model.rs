@@ -4,7 +4,7 @@ use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token, Type};
+use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token};
 
 use crate::relation::{Relation, Serde};
 use crate::syntax;
@@ -453,7 +453,7 @@ impl Column {
         Ok(Self {
             name: name.unwrap_or_else(|| LitStr::new(&field_name, ident.span())),
             ty: field.ty.to_token_stream(),
-            optional: is_option(&field.ty),
+            optional: syntax::option_inner(&field.ty).is_some(),
             ident,
             is_key,
         })
@@ -475,10 +475,6 @@ fn check_name(field: &Field) -> syn::Result<()> {
     }
 
     Ok(())
-}
-
-fn is_option(ty: &Type) -> bool {
-    matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Option"))
 }
 
 /// Which of serde's `Serialize` and `Deserialize` the struct derives.

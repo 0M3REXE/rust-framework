@@ -84,21 +84,7 @@ fn column(field: &Field) -> syn::Result<Ident> {
         })?;
     }
 
-    let Some(column) = column else {
-        return Ok(ident.clone());
-    };
-    let value = column.value();
-    if syn::parse_str::<Ident>(&value).is_ok() {
-        return Ok(Ident::new(&value, column.span()));
-    }
-    if syn::parse_str::<Ident>(&format!("r#{value}")).is_ok() {
-        return Ok(Ident::new_raw(&value, column.span()));
-    }
-
-    Err(syn::Error::new_spanned(
-        &column,
-        "`column` names a field of the model, such as `\"email\"`",
-    ))
+    column.map_or_else(|| Ok(ident.clone()), |column| crate::syntax::field_ident(&column))
 }
 
 #[cfg(test)]
@@ -131,7 +117,7 @@ mod tests {
             ),
             (
                 "#[fill(User)] struct Register { #[fill(column = \"two words\")] name: String }",
-                "names a field of the model",
+                "name a field of the model",
             ),
         ] {
             let error = expand(syn::parse_str(input).unwrap()).unwrap_err().to_string();

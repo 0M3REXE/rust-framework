@@ -5,6 +5,7 @@ use syn::spanned::Spanned;
 use syn::{Field, GenericArgument, Ident, LitStr, Meta, PathArguments, Type, parse_quote};
 
 use crate::model::{Column, snake_case};
+use crate::syntax;
 
 /// Which of serde's traits a model derives.
 #[derive(Clone, Copy)]
@@ -23,21 +24,19 @@ enum Kind {
 }
 
 impl Kind {
+    const ALL: [Self; 4] = [Self::BelongsTo, Self::HasOne, Self::HasMany, Self::BelongsToMany];
+
     fn of(field: &Field) -> Option<(Self, &syn::Attribute)> {
-        field.attrs.iter().find_map(|attr| {
-            let kind = if attr.path().is_ident("belongs_to") {
-                Self::BelongsTo
-            } else if attr.path().is_ident("has_one") {
-                Self::HasOne
-            } else if attr.path().is_ident("has_many") {
-                Self::HasMany
-            } else if attr.path().is_ident("belongs_to_many") {
-                Self::BelongsToMany
-            } else {
-                return None;
-            };
-            Some((kind, attr))
-        })
+        field
+            .attrs
+            .iter()
+            .find_map(|attr| Self::of_attr(attr).map(|kind| (kind, attr)))
+    }
+
+    fn of_attr(attr: &syn::Attribute) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| attr.path().is_ident(kind.attribute()))
     }
 
     const fn attribute(self) -> &'static str {
@@ -91,13 +90,13 @@ impl Relation {
             return Ok(None);
         };
         let options = options(kind, attr)?;
-        if field.attrs.iter().filter(|attr| Kind::of_attr(attr)).count() > 1 {
+        if field.attrs.iter().filter(|attr| Kind::of_attr(attr).is_some()).count() > 1 {
             return Err(syn::Error::new_spanned(
                 &field.ty,
                 "a relation field takes one relation attribute",
             ));
         }
-        field.attrs.retain(|attr| !Kind::of_attr(attr));
+        field.attrs.retain(|attr| Kind::of_attr(attr).is_none());
 
         let ident = field.ident.clone().expect("named fields have names");
         let (related, related_name, optional) = related(&field.ty, kind)?;
@@ -272,7 +271,7 @@ impl Relation {
                     None => key,
                 };
                 let foreign = match self.option("foreign_key") {
-                    Some(foreign) => field_ident(foreign)?,
+                    Some(foreign) => syntax::field_ident(foreign)?,
                     None => Ident::new(&format!("{parent}_id"), ident.span()),
                 };
                 let local_name = &local.name;
@@ -351,7 +350,7 @@ impl Relation {
         let related = &self.related;
         Ok(match self.option("owner_key") {
             Some(owner) => {
-                let owner = field_ident(owner)?;
+                let owner = syntax::field_ident(owner)?;
                 quote!(#related::#owner)
             }
             None => quote!(<#related as ::laravel::model::Model>::META.key),
@@ -394,14 +393,6 @@ impl Relation {
             )),
             _ => Ok(foreign),
         }
-    }
-}
-
-impl Kind {
-    fn of_attr(attr: &syn::Attribute) -> bool {
-        ["belongs_to", "has_one", "has_many", "belongs_to_many"]
-            .iter()
-            .any(|name| attr.path().is_ident(name))
     }
 }
 
@@ -467,20 +458,4 @@ fn generic<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
         [GenericArgument::Type(inner)] => Some(inner),
         _ => None,
     }
-}
-
-/// The field that an option such as `foreign_key = "author_id"` names.
-fn field_ident(name: &LitStr) -> syn::Result<Ident> {
-    let value = name.value();
-    if syn::parse_str::<Ident>(&value).is_ok() {
-        return Ok(Ident::new(&value, name.span()));
-    }
-    if syn::parse_str::<Ident>(&format!("r#{value}")).is_ok() {
-        return Ok(Ident::new_raw(&value, name.span()));
-    }
-
-    Err(syn::Error::new(
-        name.span(),
-        "name a field of the model, such as `\"author_id\"`",
-    ))
 }

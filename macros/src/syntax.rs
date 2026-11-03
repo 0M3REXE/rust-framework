@@ -134,3 +134,19 @@ pub(crate) fn consuming_method<'a>(implementation: &'a ItemImpl, name: &str) -> 
 
     Ok(Some(method))
 }
+
+/// The field that an option such as `foreign_key = "author_id"` names.
+pub(crate) fn field_ident(name: &LitStr) -> syn::Result<Ident> {
+    let value = name.value();
+    if syn::parse_str::<Ident>(&value).is_ok() {
+        return Ok(Ident::new(&value, name.span()));
+    }
+    if syn::parse_str::<Ident>(&format!("r#{value}")).is_ok() {
+        return Ok(Ident::new_raw(&value, name.span()));
+    }
+
+    Err(syn::Error::new(
+        name.span(),
+        "name a field of the model, such as `\"author_id\"`",
+    ))
+}

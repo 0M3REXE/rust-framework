@@ -858,10 +858,7 @@ impl<M> Builder<M> {
     fn execution(&self) -> Result<Execution> {
         Ok(Execution {
             connection: self.on.connection()?,
-            location: match self.called_at {
-                Some(location) => location,
-                None => Location::caller(),
-            },
+            location: self.call_site(),
             use_write_connection: self.use_write_connection || self.select.lock.is_some(),
         })
     }
