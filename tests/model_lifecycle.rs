@@ -146,11 +146,37 @@ pub struct NewMember {
     pub name: String,
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Open,
+    Done,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct Task {
+    pub id: i64,
+    pub title: String,
+    pub priority: i64,
+    pub due_at: Option<Timestamp>,
+    pub status: Status,
+}
+
+#[derive(Fill)]
+#[fill(Task)]
+pub struct NewTask {
+    pub title: String,
+    pub priority: i64,
+    pub status: Status,
+}
+
 #[derive(Default)]
 struct Recorded {
     events: Mutex<Vec<String>>,
     updates: Mutex<Vec<Updated<User>>>,
     saves: Mutex<Vec<String>>,
+    tasks: Mutex<Vec<Updated<Task>>>,
 }
 
 impl Recorded {
@@ -205,6 +231,9 @@ fn app() -> Application {
                 let columns: Vec<&str> = event.changes.iter().map(|change| change.column).collect();
                 recorded.push(format!("updated {} {columns:?}", event.model.name));
                 recorded.updates.lock().unwrap().push((*event).clone());
+            });
+            events.listen(|event: Event<Updated<Task>>, recorded: Inject<Recorded>| async move {
+                recorded.tasks.lock().unwrap().push((*event).clone());
             });
             events.listen(|event: Event<Deleted<User>>, recorded: Inject<Recorded>| async move {
                 recorded.push(format!("deleted {}", event.model.name));
@@ -266,6 +295,16 @@ async fn create_tables() -> laravel::Result<()> {
         .await?;
     connection
         .schema()
+        .create("tasks", |table| {
+            table.id();
+            table.string("title");
+            table.big_integer("priority");
+            table.timestamp("due_at").nullable();
+            table.string("status");
+        })
+        .await?;
+    connection
+        .schema()
         .create("members", |table| {
             table.id();
             table.string("name");
@@ -318,9 +357,10 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         assert!(update.changes.has(User::updated_at));
         assert!(!update.changes.has(User::email));
         assert!(!update.changes.has(User::votes));
-        assert_eq!(update.changes.old(User::name), Some(&value("Taylor")));
-        assert_eq!(update.changes.new(User::name), Some(&value("Otwell")));
-        assert_eq!(update.changes.old(User::email), None);
+        assert_eq!(update.changes.old(User::name), "Taylor");
+        assert_eq!(update.changes.new(User::name), "Otwell");
+        assert_eq!(update.changes.old(User::email), "taylor@laravel.com");
+        assert_eq!(update.changes.new(User::email), "taylor@laravel.com");
         assert_eq!(update.model.name, "Otwell");
         assert_eq!(update.model.updated_at, at("2026-11-03T10:00:00Z"));
 
@@ -335,8 +375,8 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
             "`updated_at` already holds the time"
         );
         let update = recorded.updates.lock().unwrap().remove(0);
-        assert_eq!(update.changes.old(User::votes), Some(&value(0_i64)));
-        assert_eq!(update.changes.new(User::votes), Some(&value(5_i64)));
+        assert_eq!(*update.changes.old(User::votes), 0);
+        assert_eq!(*update.changes.new(User::votes), 5);
         assert_eq!(User::find_or_fail(taylor.id).await?.votes, 5);
 
         taylor.delete().await?;
@@ -347,6 +387,70 @@ async fn each_write_dispatches_its_event_once_with_the_model() -> laravel::Resul
         recorded.take();
         assert_eq!(User::destroy([2, 3, 4]).await?, 2);
         assert_eq!(recorded.take(), ["deleted Abigail", "deleted James"]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn changes_read_typed_values_from_before_and_after_the_update() -> laravel::Result<()> {
+    let app = app();
+    let recorded = app.resolve::<Recorded>().await;
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut task = Task::create(NewTask {
+            title: "Write docs".into(),
+            priority: 1,
+            status: Status::Open,
+        })
+        .await?;
+        task.update(|task| {
+            task.title = "Ship docs".into();
+            task.priority = 3;
+            task.due_at = Some(at("2026-11-04T17:00:00Z"));
+            task.status = Status::Done;
+        })
+        .await?;
+
+        let update = recorded.tasks.lock().unwrap().remove(0);
+        let changes = &update.changes;
+        assert_eq!(
+            (changes.old(Task::title).as_str(), changes.new(Task::title).as_str()),
+            ("Write docs", "Ship docs")
+        );
+        assert_eq!((*changes.old(Task::priority), *changes.new(Task::priority)), (1, 3));
+        assert_eq!(
+            (*changes.old(Task::due_at), *changes.new(Task::due_at)),
+            (None, Some(at("2026-11-04T17:00:00Z")))
+        );
+        assert_eq!(
+            (changes.old(Task::status), changes.new(Task::status)),
+            (&Status::Open, &Status::Done)
+        );
+        assert_eq!(
+            changes
+                .iter()
+                .map(|change| (change.column, change.new.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("title", value("Ship docs")),
+                ("priority", value(3_i64)),
+                ("due_at", value(at("2026-11-04T17:00:00Z"))),
+                ("status", value("done")),
+            ]
+        );
+
+        task.update(|task| task.priority = 2).await?;
+        let update = recorded.tasks.lock().unwrap().remove(0);
+        assert!(!update.changes.has(Task::title));
+        assert_eq!(
+            update.changes.old(Task::title),
+            "Ship docs",
+            "an unchanged column reads the same before and after"
+        );
+        assert_eq!(update.changes.new(Task::title), "Ship docs");
 
         Ok(())
     })

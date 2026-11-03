@@ -7,7 +7,7 @@ use super::lifecycle::{Changes, Created, Deleted, Draft, Entries, Updated, fire}
 use super::query::{__query, key_is, on, unscoped};
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
-use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Value, Values, col};
+use crate::db::{Builder, Expr, IntoCondition, IntoExpr, Values, col};
 use crate::hash::PasswordHash;
 use crate::time::Timestamp;
 
@@ -222,10 +222,10 @@ pub fn __update_with<'a, M: Model>(
 
 async fn update_with<M: Model>(model: &mut M, input: impl Fill<M>, location: &'static Location<'static>) -> Result<()> {
     let key = key_of(model);
-    let before = columns(model);
+    let before = model.clone();
     input.apply(model).await?;
 
-    save(model, key, &before, None, location).await
+    save(model, key, before, None, location).await
 }
 
 #[doc(hidden)]
@@ -237,20 +237,11 @@ pub fn __update<'a, M: Model>(
     let location = Location::caller();
     async move {
         let key = key_of(model);
-        let before = columns(model);
+        let before = model.clone();
         change(model);
 
-        save(model, key, &before, None, location).await
+        save(model, key, before, None, location).await
     }
-}
-
-/// The model's value of each column, in field order.
-fn columns<M: Model>(model: &M) -> Vec<Value<'static>> {
-    M::META
-        .columns
-        .iter()
-        .map(|field| (field.value)(model).into_owned())
-        .collect()
 }
 
 /// Write the columns whose values differ from `before`, after the `updating` and `saving` hooks,
@@ -259,27 +250,29 @@ fn columns<M: Model>(model: &M) -> Vec<Value<'static>> {
 async fn save<M: Model>(
     model: &mut M,
     key: M::Key,
-    before: &[Value<'static>],
+    before: M,
     mut increment: Option<(&'static str, Expr)>,
     location: &'static Location<'static>,
 ) -> Result<()> {
-    let changes = Changes::between(before, model);
+    let changes = Changes::between(before, model.clone());
     if changes.is_empty() {
         return Ok(());
     }
     model.updating(&changes).await?;
-    let changes = Changes::between(before, model);
+    let changes = changes.to(model.clone());
     if changes.is_empty() {
         return Ok(());
     }
 
-    let mut draft = Draft::updating(model.clone(), &changes);
+    let mut draft = Draft::updating(changes);
     M::saving(&mut draft).await?;
     if increment.as_ref().is_some_and(|(column, _)| draft.sets(column)) {
         increment = None;
     }
-    draft.into_entries().assign(model);
-    if Changes::between(before, model).is_empty() {
+    let (set, changes) = draft.into_update();
+    let changes = changes.expect("an update's draft holds its changes");
+    set.assign(model);
+    if changes.undone_by(model) {
         return Ok(());
     }
 
@@ -287,7 +280,7 @@ async fn save<M: Model>(
     if let Some(stamp) = M::META.updated_at {
         (stamp.set)(model, now);
     }
-    let changes = Changes::between(before, model);
+    let changes = changes.to(model.clone());
     let mut values = changes.values();
     if let Some(stamp) = M::META.updated_at {
         values = values.set(stamp.name, now);
@@ -321,12 +314,12 @@ where
     let location = Location::caller();
     async move {
         let key = key_of(model);
-        let before = columns(model);
+        let before = model.clone();
         let field = column.__get_mut(model);
         *field = field.clone() + amount.clone();
         let increment = (column.name(), col(column.name()) + amount);
 
-        save(model, key, &before, Some(increment), location).await
+        save(model, key, before, Some(increment), location).await
     }
 }
 

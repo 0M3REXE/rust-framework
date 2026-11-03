@@ -416,13 +416,14 @@ async fn send_welcome(event: Event<Created<User>>, mailer: Inject<Mailer>) -> la
 #[listener]
 async fn reverify(event: Event<Updated<User>>) -> laravel::Result<()> {
     if event.changes.has(User::email) {
+        let previous: &str = event.changes.old(User::email);
         // ...
     }
     Ok(())
 }
 ```
 
-Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. `Updated` also has `changes`, the columns whose values changed. `changes.has(User::email)` tells whether a column changed. `changes.old(User::email)` and `changes.new(User::email)` return its values as `db::Value`, and iterating `changes` gives each `Change` with its `column`, `old`, and `new`. When `update` moves `updated_at`, `changes` includes it.
+Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. `Updated` also has `changes`, the columns whose values changed. `changes.has(User::email)` tells whether a column changed. `changes.old(User::email)` returns the column's value before the update, and `changes.new(User::email)` its value after, each as the column's type, such as `&String`. A column that didn't change has the same value in both. Iterating `changes` gives each changed column as a `Change` with its `column` name and its `old` and `new` values as `db::Value`, such as to write an audit log. When `update` moves `updated_at`, `changes` includes it.
 
 A listener's error reaches the code that wrote the model, after the write. Inside `db::transaction`, a plain listener runs at once, and a `#[listener(after_commit)]` listener waits for the commit and doesn't run after a rollback.
 

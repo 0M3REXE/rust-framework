@@ -2,7 +2,6 @@
 
 use std::any::Any;
 use std::fmt;
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::{Column, Model};
@@ -107,14 +106,8 @@ pub trait Hooks: Sized + Send + Sync + 'static {
 /// holds the columns that changed, and [`model`](Self::model) returns the model as changed.
 pub struct Draft<M> {
     entries: Entries<M>,
-    /// `None` for `create`.
-    update: Option<Update<M>>,
-}
-
-/// A copy of the model an update writes, and the columns whose changes it writes.
-struct Update<M> {
-    model: M,
-    changed: Vec<&'static str>,
+    /// The changes an update writes, or `None` for `create`.
+    update: Option<Changes<M>>,
 }
 
 /// Values for columns, by name, such as the foreign key that `create` through a relation sets.
@@ -135,13 +128,10 @@ impl<M> Draft<M> {
         Self { entries, update: None }
     }
 
-    pub(crate) fn updating(model: M, changes: &Changes<M>) -> Self {
+    pub(crate) fn updating(changes: Changes<M>) -> Self {
         Self {
             entries: Entries::default(),
-            update: Some(Update {
-                model,
-                changed: changes.iter().map(|change| change.column).collect(),
-            }),
+            update: Some(changes),
         }
     }
 
@@ -155,7 +145,7 @@ impl<M> Draft<M> {
     /// `create`.
     #[must_use]
     pub fn model(&self) -> Option<&M> {
-        self.update.as_ref().map(|update| &update.model)
+        self.update.as_ref().map(|changes| &changes.after)
     }
 
     /// The value the write gives `column`, or `None` when it doesn't write the column.
@@ -166,8 +156,8 @@ impl<M> Draft<M> {
             None => self
                 .update
                 .as_ref()
-                .filter(|update| update.changed.contains(&column.name()))
-                .map(|update| column.get(&update.model)),
+                .filter(|changes| changes.has(column))
+                .map(|changes| changes.new(column)),
         }
     }
 
@@ -200,9 +190,10 @@ impl<M> Draft<M> {
         self.entries.find(column).is_some()
     }
 
-    /// The values that `saving` set, to set on the model an update writes.
-    pub(crate) fn into_entries(self) -> Entries<M> {
-        self.entries
+    /// The values that `saving` set, to set on the model an update writes, and the update's
+    /// changes.
+    pub(crate) fn into_update(self) -> (Entries<M>, Option<Changes<M>>) {
+        (self.entries, self.update)
     }
 
     /// Set each column of `entries`, replacing a column the draft already has.
@@ -280,7 +271,7 @@ impl<M> Clone for Entries<M> {
 
 impl<M> fmt::Debug for Draft<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let changed = self.update.iter().flat_map(|update| &update.changed).copied();
+        let changed = self.update.iter().flatten().map(|change| change.column);
         let set = self.entries.0.iter().map(|entry| entry.column);
         formatter
             .debug_list()
@@ -298,7 +289,7 @@ impl<M> fmt::Debug for Entries<M> {
     }
 }
 
-/// The columns that an update of a model `M` changes, with their values before and after.
+/// The columns that an update of a model `M` changes, with the model before and after.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -309,17 +300,19 @@ impl<M> fmt::Debug for Entries<M> {
 /// #[listener]
 /// async fn reverify(event: Event<Updated<User>>) -> laravel::Result<()> {
 ///     if event.changes.has(User::email) {
+///         let previous: &str = event.changes.old(User::email);
 ///         // ...
 ///     }
 ///     Ok(())
 /// }
 /// ```
 pub struct Changes<M> {
+    before: M,
+    after: M,
     changes: Vec<Change>,
-    model: PhantomData<fn() -> M>,
 }
 
-/// One column of [`Changes`].
+/// One column of [`Changes`], with its values as the database stores them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     /// The column's name.
@@ -331,26 +324,35 @@ pub struct Change {
 }
 
 impl<M: Model> Changes<M> {
-    /// The columns whose values in `model` differ from `before`, which holds a value per column.
-    pub(crate) fn between(before: &[Value<'static>], model: &M) -> Self {
+    /// The columns whose values in `after` differ from `before`.
+    pub(crate) fn between(before: M, after: M) -> Self {
         let changes = M::META
             .columns
             .iter()
-            .zip(before)
-            .filter_map(|(field, old)| {
-                let new = (field.value)(model);
-                (new != *old).then(|| Change {
+            .filter_map(|field| {
+                let (old, new) = ((field.value)(&before), (field.value)(&after));
+                (old != new).then(|| Change {
                     column: field.name,
-                    old: old.clone(),
+                    old: old.into_owned(),
                     new: new.into_owned(),
                 })
             })
             .collect();
 
-        Self {
-            changes,
-            model: PhantomData,
-        }
+        Self { before, after, changes }
+    }
+
+    /// The changes from the same model before to `after`.
+    pub(crate) fn to(self, after: M) -> Self {
+        Self::between(self.before, after)
+    }
+
+    /// Whether every column of `model` has its value from before.
+    pub(crate) fn undone_by(&self, model: &M) -> bool {
+        M::META
+            .columns
+            .iter()
+            .all(|field| (field.value)(&self.before) == (field.value)(model))
     }
 }
 
@@ -358,23 +360,23 @@ impl<M> Changes<M> {
     /// Whether `column` changed.
     #[must_use]
     pub fn has<T>(&self, column: Column<M, T>) -> bool {
-        self.get(column).is_some()
+        self.changes.iter().any(|change| change.column == column.name())
     }
 
-    /// The value `column` had, when it changed.
+    /// The value `column` had before the update.
     #[must_use]
-    pub fn old<T>(&self, column: Column<M, T>) -> Option<&Value<'static>> {
-        self.get(column).map(|change| &change.old)
+    pub fn old<T>(&self, column: Column<M, T>) -> &T {
+        column.get(&self.before)
     }
 
-    /// The value written to `column`, when it changed.
+    /// The value `column` has after the update.
     #[must_use]
     #[expect(
         clippy::new_ret_no_self,
         reason = "`new` reads the new value, as `old` reads the old one"
     )]
-    pub fn new<T>(&self, column: Column<M, T>) -> Option<&Value<'static>> {
-        self.get(column).map(|change| &change.new)
+    pub fn new<T>(&self, column: Column<M, T>) -> &T {
+        column.get(&self.after)
     }
 
     /// Whether no column changed.
@@ -383,13 +385,9 @@ impl<M> Changes<M> {
         self.changes.is_empty()
     }
 
-    /// The changed columns, in field order.
+    /// The changed columns, in field order, such as to record them in an audit log.
     pub fn iter(&self) -> std::slice::Iter<'_, Change> {
         self.changes.iter()
-    }
-
-    fn get<T>(&self, column: Column<M, T>) -> Option<&Change> {
-        self.changes.iter().find(|change| change.column == column.name())
     }
 
     pub(crate) fn values(&self) -> Values {
@@ -408,11 +406,12 @@ impl<'a, M> IntoIterator for &'a Changes<M> {
     }
 }
 
-impl<M> Clone for Changes<M> {
+impl<M: Clone> Clone for Changes<M> {
     fn clone(&self) -> Self {
         Self {
+            before: self.before.clone(),
+            after: self.after.clone(),
             changes: self.changes.clone(),
-            model: PhantomData,
         }
     }
 }
