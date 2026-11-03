@@ -24,6 +24,8 @@ pub struct User {
     pub updated_at: Timestamp,
     #[has_many]
     pub articles: HasMany<Article>,
+    #[has_many]
+    pub notes: HasMany<Note>,
 }
 
 impl User {
@@ -98,6 +100,22 @@ impl Hooks for Article {
 
     fn global_scope(query: Builder<Self>) -> Builder<Self> {
         query.filter(Article::archived.eq(false))
+    }
+}
+
+/// A note whose global scope hides the notes of banned users, by joining their table.
+#[model(hooks)]
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub id: i64,
+    pub user_id: i64,
+}
+
+impl Hooks for Note {
+    fn global_scope(query: Builder<Self>) -> Builder<Self> {
+        query
+            .join("users", User::id.eq(Note::user_id))
+            .filter(User::kind.ne("banned"))
     }
 }
 
@@ -222,6 +240,13 @@ async fn create_tables() -> laravel::Result<()> {
             table.string("slug");
             table.boolean("locked");
             table.boolean("archived");
+        })
+        .await?;
+    connection
+        .schema()
+        .create("notes", |table| {
+            table.id();
+            table.big_integer("user_id");
         })
         .await?;
     connection
@@ -538,6 +563,31 @@ async fn the_global_scope_applies_to_every_query_until_removed() -> laravel::Res
     app.get("/articles/2").await.assert_not_found();
 
     Ok(())
+}
+
+#[tokio::test]
+async fn a_global_scope_that_joins_the_parents_table_keeps_relation_filters_correlated() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            create_tables().await?;
+            let taylor = User::create(new_user("Taylor")).await?;
+            let abigail = User::create(new_user("Abigail")).await?;
+            let mut banned = new_user("Banned");
+            banned.kind = "banned".into();
+            let banned = User::create(banned).await?;
+            for user in [taylor.id, banned.id] {
+                db::table("notes").insert(db::values! { user_id: user }).await?;
+            }
+
+            let ids = |users: Vec<User>| users.iter().map(|user| user.id).collect::<Vec<_>>();
+            let with_notes = User::query().has(User::notes).order_by(User::id).get().await?;
+            assert_eq!(ids(with_notes), [taylor.id], "only Taylor has a note the scope keeps");
+            let without = User::query().doesnt_have(User::notes).order_by(User::id).get().await?;
+            assert_eq!(ids(without), [abigail.id, banned.id]);
+
+            Ok(())
+        })
+        .await
 }
 
 #[tokio::test]

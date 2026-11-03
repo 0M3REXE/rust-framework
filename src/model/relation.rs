@@ -15,8 +15,9 @@ use super::loaded::Slot;
 use super::query::__query;
 use super::{Column, Draft, Model, Pivot};
 use crate::Result;
+use crate::db::template::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
-use crate::db::{col, exists, row_number};
+use crate::db::{SourceKind, col, exists, row_number};
 
 /// The most keys that one eager-loading query binds. Larger key lists run as several queries, so
 /// none exceeds a database's limit on bound parameters...
@@ -734,18 +735,31 @@ where
     fn exists(&self, query: Builder<N>) -> Condition {
         let mut query = self.related(query);
         let mut through = self.through();
-        if P::META.table == N::META.table {
-            // The subquery reads the outer query's table, so it names it differently...
+        // When the subquery reads the outer query's table, as a self-relation does or as a global
+        // scope's join can, it names it differently, so the outer table's columns stay correlated.
+        let parent = TableName::parse(P::META.table);
+        let reads_parent =
+            |source: &Source| matches!(&source.0, SourceKind::Table { name, alias: None } if *name == parent);
+        let joins: Vec<usize> = (0..query.select.joins.len())
+            .filter(|&index| reads_parent(&query.select.joins[index].source))
+            .collect();
+        if reads_parent(&query.select.from) || !joins.is_empty() {
             static ALIASES: AtomicU64 = AtomicU64::new(0);
             let alias = format!("laravel_reserved_{}", ALIASES.fetch_add(1, Ordering::Relaxed));
-            let table: Vec<String> = N::META.table.split('.').map(str::to_owned).collect();
+            let table: Vec<String> = P::META.table.split('.').map(str::to_owned).collect();
             let requalify = Requalify {
                 table: &table,
                 alias: &alias,
             };
             requalify.select(&mut query.select);
             requalify.expr(&mut through);
-            query.select.from = Source::from(format!("{} as {alias}", N::META.table));
+            let aliased = || Source::from(format!("{} as {alias}", P::META.table));
+            if reads_parent(&query.select.from) {
+                query.select.from = aliased();
+            }
+            for index in joins {
+                query.select.joins[index].source = aliased();
+            }
         }
 
         exists(query.filter(through.eq(self.parent_column())))

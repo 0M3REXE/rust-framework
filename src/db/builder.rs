@@ -20,8 +20,8 @@ pub use self::expr::{
     Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
-use self::expr::{ColumnName, ExprKind, SourceKind};
-pub(crate) use self::expr::{Requalify, row_number};
+use self::expr::{ColumnName, ExprKind};
+pub(crate) use self::expr::{Requalify, SourceKind, row_number};
 
 /// Start a query on a table of the default connection. The connection is resolved when the query
 /// runs, so `db::using_connection` and open transactions apply.

@@ -292,7 +292,7 @@ let popular = User::query().has_where(User::posts, Post::votes.gt(10)).get().awa
 let commented = User::query().has_where(User::posts, Post::comments.exists()).get().await?;
 ```
 
-Each method compiles to a correlated `exists` subquery. A relationship of a model to itself, such as a category's child categories, reads its table under another name in the subquery, so its columns stay unambiguous.
+Each method compiles to a correlated `exists` subquery. When the subquery reads the outer query's table, as a relationship of a model to itself does, or as a related model's global scope that joins it does, it reads that table under another name, so the outer query's columns stay unambiguous.
 
 `User::posts.exists()` returns the condition as a `db::Condition`, to combine with `|`, `&`, and `!`:
 

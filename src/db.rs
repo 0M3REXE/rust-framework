@@ -51,7 +51,7 @@ pub use self::builder::{
     IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql, Values, Vector, all,
     any, col, excluded, exists, expr, random, search, sub, table, vector,
 };
-pub(crate) use self::builder::{On, Requalify, ScopeClauses, row_number};
+pub(crate) use self::builder::{On, Requalify, ScopeClauses, SourceKind, row_number};
 pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};
