@@ -32,7 +32,7 @@ use crate::http::{Request, Response};
 /// The middleware changes only successful responses to `GET` and `HEAD`
 /// requests, so an error page is never cached. A `Cache-Control` the handler
 /// set itself wins. With `etag`, a `200` response whose body is already in
-/// memory gets an `ETag` of its contents. A request that already has those
+/// memory, and is up to 1 MB, gets an `ETag` of its contents. A request that already has those
 /// contents, by `If-None-Match`, gets a `304 Not Modified` without the body.
 /// An Inertia page gets its tag once it's rendered. The middleware leaves
 /// streamed responses and files alone.

@@ -28,7 +28,13 @@ use crate::time::ExactDuration;
 /// Large`, whether it's read as input or by an extractor such as `Json`.
 ///
 /// Multipart forms, whose files stream to disk, have a [`LimitUploads`]
-/// instead.
+/// instead. A multipart form's text fields are read into memory, so together they're held to
+/// `LimitBody` as well.
+///
+/// A limit's position among the middleware doesn't matter. A route's limit, or its group's,
+/// applies to everything that reads the body, including group middleware such as
+/// [`PreventRequestForgery`](super::PreventRequestForgery). Global middleware run before
+/// routing, so they know only the global limit.
 ///
 /// ```
 /// # use laravel::routing::Router;
