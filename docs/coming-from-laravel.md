@@ -661,6 +661,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `Paginator::resolveCurrentPage()` reads the page for a paginator you build yourself | `pagination::current_page()` |
 | A paginator renders its links with `$paginator->links()`, through Tailwind or Bootstrap Blade views | A paginator serializes the same JSON, `links` included, and renders no HTML. Render `links` in your Inertia page or [view](pagination.md#rendering-links-in-views) |
 | `cursorPaginate` pages by the query's `orderBy`, orders an unordered query by its key, and silently skips rows when an ordered column holds NULL | A model query ordered by a column of an `Option` type fails before any query runs. A `db::table` query pages by its `order_by` of columns and select aliases, and fails when a fetched row holds NULL in an ordered column. Neither pages through unions |
+| `cursorPaginate` reads each ordered column from the row by its last segment, so ordering by `posts.id` and `users.id` reads one `id` for both | Ordering by two columns that each row holds under one name fails, and so does ordering by `users.id` when the row's `id` is `posts.id`. Select one column with an alias and order by the alias |
 | A cursor is base64 JSON of plain values | A cursor stores dates, times, decimals, UUIDs, and ULIDs as typed values, so PostgreSQL compares them with their columns. A cursor from Laravel Classic doesn't work in Laravel Omega, and starts at the first page |
 
 <a name="differs-models"></a>

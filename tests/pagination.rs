@@ -706,7 +706,33 @@ async fn cursor_pagination_needs_ordered_columns_it_can_read_back() {
                 .await
                 .unwrap_err();
 
-            Ok::<_, laravel::Error>([unordered, expression, unselected, aliased, joined].map(|error| error.to_string()))
+            let same_name = db::table("articles")
+                .join("authors", col("authors.id").eq(col("articles.author_id")))
+                .order_by(col("authors.id"))
+                .order_by(col("articles.id"))
+                .cursor_paginate::<(i64, i64)>(2)
+                .await
+                .unwrap_err();
+            let other_table = db::table("articles")
+                .join("authors", col("authors.id").eq(col("articles.author_id")))
+                .select(["authors.id", "articles.title"])
+                .order_by(col("articles.id"))
+                .cursor_paginate::<(i64, String)>(2)
+                .await
+                .unwrap_err();
+
+            Ok::<_, laravel::Error>(
+                [
+                    unordered,
+                    expression,
+                    unselected,
+                    aliased,
+                    joined,
+                    same_name,
+                    other_table,
+                ]
+                .map(|error| error.to_string()),
+            )
         })
         .await
         .unwrap();
@@ -719,6 +745,8 @@ async fn cursor_pagination_needs_ordered_columns_it_can_read_back() {
             "`cursor_paginate` reads `id` from each row, so select it",
             "`cursor_paginate` reads `title` from each row, but the query selects it as `headline`, so order by `headline`",
             "`cursor_paginate` reads `name` from each row, so add it with `add_select`",
+            "`cursor_paginate` orders by `authors.id` and `articles.id`, which each row holds as `id`; select one with an alias, such as `\"articles.id as articles_id\"`, and order by the alias",
+            "`cursor_paginate` orders by `articles.id`, but each row's `id` is `authors.id`; select `articles.id` with an alias and order by the alias",
         ]
     );
 }

@@ -296,7 +296,7 @@ where
         Box::pin(async move {
             let orders = query::orders(&query).map_err(|message| crate::abort_with(500, message).at(location))?;
             // A cursor from another ordering can't place a row, so it reads as the first page...
-            let cursor = cursor.filter(|cursor| orders.iter().all(|order| cursor.value(&order.column).is_some()));
+            let cursor = cursor.filter(|cursor| orders.iter().all(|order| cursor.value(&order.key).is_some()));
             let requested = requested.filter(|_| cursor.is_some());
             let backwards = cursor.as_ref().is_some_and(|cursor| !cursor.points_to_next);
             let page = query::page(query, &orders, cursor.as_ref(), backwards, per_page);
@@ -351,8 +351,11 @@ mod query {
 
     /// A column the page is ordered by.
     pub(super) struct Ordered {
+        /// The name the cursor holds the column's value under: the column as the ordering names
+        /// it, such as `posts.id`, so two tables' `id` columns stay apart.
+        pub(super) key: String,
         /// The name the row holds the column's value under.
-        pub(super) column: String,
+        column: String,
         /// What the ordering names, which may be a select alias.
         expr: Expr,
         /// What the cursor compares, with an alias replaced by the expression it names.
@@ -372,7 +375,7 @@ mod query {
             return Err("`cursor_paginate` needs an `order_by`, so each row has one place in the order".to_owned());
         }
 
-        query
+        let orders = query
             .select
             .order_by
             .iter()
@@ -381,6 +384,8 @@ mod query {
                     .output_name()
                     .map(str::to_owned)
                     .ok_or("`cursor_paginate` orders by columns only, such as `\"created_at\"`")?;
+                let key = qualified(&order.expr).unwrap_or_else(|| column.clone());
+                check_source(query, &order.expr, &key, &column)?;
                 if order.nullable {
                     return Err(format!(
                         "`cursor_paginate` can't order by `{column}`, an `Option` column, because a cursor can't place a NULL; order by columns that can't be NULL"
@@ -391,6 +396,7 @@ mod query {
                 let missing = missing(query, &column);
 
                 Ok(Ordered {
+                    key,
                     column,
                     expr: order.expr.clone(),
                     compared,
@@ -398,7 +404,70 @@ mod query {
                     missing,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, String>>()?;
+
+        for (index, order) in orders.iter().enumerate() {
+            if let Some(other) = orders[..index].iter().find(|other| other.column == order.column) {
+                return Err(format!(
+                    "`cursor_paginate` orders by `{}` and `{}`, which each row holds as `{}`; select one with an alias, such as `\"{} as {}\"`, and order by the alias",
+                    other.key,
+                    order.key,
+                    order.column,
+                    order.key,
+                    order.key.replace('.', "_"),
+                ));
+            }
+        }
+
+        Ok(orders)
+    }
+
+    /// `expr` as the ordering names it, such as `posts.id`, when it's a column.
+    fn qualified(expr: &Expr) -> Option<String> {
+        let ExprKind::Column(column) = &expr.0 else {
+            return None;
+        };
+        let ColumnName::Named(name) = &column.name else {
+            return None;
+        };
+
+        Some(
+            column
+                .qualifiers
+                .iter()
+                .chain([name])
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("."),
+        )
+    }
+
+    /// Fail when the ordering names a table's column, but the row holds another value under its
+    /// name, such as `posts.created_at` when the ordering names `topics.created_at`...
+    fn check_source<M>(query: &Builder<M>, expr: &Expr, key: &str, column: &str) -> Result<(), String> {
+        let ExprKind::Column(ordered) = &expr.0 else {
+            return Ok(());
+        };
+        if ordered.qualifiers.is_empty() {
+            return Ok(());
+        }
+        let other = query.select.columns.iter().find(|selection| {
+            let same = matches!(
+                &selection.expr.0,
+                ExprKind::Column(selected)
+                    if selected.name == ordered.name
+                        && (selected.qualifiers.is_empty() || selected.qualifiers == ordered.qualifiers)
+            );
+            !same && selection.output_name() == Some(column)
+        });
+
+        match other {
+            Some(selection) => Err(format!(
+                "`cursor_paginate` orders by `{key}`, but each row's `{column}` is {}; select `{key}` with an alias and order by the alias",
+                qualified(&selection.expr).map_or_else(|| "another value".to_owned(), |name| format!("`{name}`")),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// How to put `column` in each row, when the query's rows lack it: order by the alias the
@@ -476,7 +545,7 @@ mod query {
     fn after(orders: &[Ordered], cursor: &Cursor, direction: &impl Fn(&Ordered) -> Direction) -> Condition {
         let (order, rest) = orders.split_first().expect("a cursor query has an ordering");
         let value = cursor
-            .value(&order.column)
+            .value(&order.key)
             .cloned()
             .expect("the cursor has every ordered column");
         let past = match direction(order) {
@@ -498,7 +567,7 @@ mod query {
                 if read(row, order)?.is_null() {
                     let message = format!(
                         "`cursor_paginate` can't order by `{}`, which is NULL in a row; order by columns that can't be NULL",
-                        order.column
+                        order.key
                     );
                     return Err(crate::abort_with(500, message));
                 }
@@ -517,7 +586,7 @@ mod query {
     pub(super) fn cursor_at(row: &AnyRow, orders: &[Ordered], points_to_next: bool) -> crate::Result<Cursor> {
         let values = orders
             .iter()
-            .map(|order| Ok((order.column.clone(), read(row, order)?)))
+            .map(|order| Ok((order.key.clone(), read(row, order)?)))
             .collect::<crate::Result<_>>()?;
 
         Ok(Cursor { values, points_to_next })
