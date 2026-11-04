@@ -76,7 +76,9 @@ pub trait Str: sealed::Sealed {
     fn slug_with(&self, separator: &str) -> String;
 
     /// In title case, with each word's first letter in uppercase and the
-    /// rest in lowercase: `a nice title` is `A Nice Title`.
+    /// rest in lowercase: `a nice title` is `A Nice Title`. A word starts after
+    /// any character that isn't a letter, a digit, or an apostrophe, so
+    /// `o'neil's first-class` is `O'neil's First-Class`.
     #[must_use]
     fn title(&self) -> String;
 
@@ -101,7 +103,9 @@ pub trait Str: sealed::Sealed {
 
     /// The plural of an English word, or of the last word in a name, keeping
     /// its case: `post` is `posts`, `child` is `children`, and `BlogPost` is
-    /// `BlogPosts`. A word that's already plural stays as it is.
+    /// `BlogPosts`. A word that's already plural stays as it is, and so do
+    /// uncountable words, such as `sheep`, and words that end in a letter
+    /// outside ASCII, such as `café`.
     #[must_use]
     fn plural(&self) -> String;
 

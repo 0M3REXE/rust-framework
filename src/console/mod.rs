@@ -33,6 +33,17 @@
 //!     app.command("greet Taylor").await.assert_successful().assert_error_output_contains("Hello, Taylor!");
 //! });
 //! ```
+//!
+//! A command that returns `()` or `Ok(())` exits with status `0`, and one that returns a `u8`
+//! exits with that status. An error or a panic prints its message and causes, joined with `: `, to
+//! stderr, goes to the application's exception reporting, and exits with status `1`. The built-in
+//! `stdout` and `stderr` log channels skip an error that the console already printed. Invalid
+//! arguments exit with status `2`, and a returned [`PromptError::Cancelled`] exits with status `130`.
+//! When nothing reads the output, as in `route:list | head`, the command ends quietly with status
+//! `141`, as `SIGPIPE` would.
+//!
+//! With `--json`, an empty listing, such as `route:list --json`, writes `[]` to stdout. Without it,
+//! an empty listing writes a message to stderr and nothing to stdout.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -193,6 +204,8 @@ pub trait Command: clap::Parser + Send + 'static {
     /// registration order. A signal does not automatically stop the handler or
     /// change its exit status. OS notifications can coalesce. Captured tests deliver
     /// only the signals that [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal) supplies.
+    /// A prompt still cancels on Ctrl+C when a trap handles [`Signal::Interrupt`], so register
+    /// traps after your prompts.
     ///
     /// # Errors
     ///

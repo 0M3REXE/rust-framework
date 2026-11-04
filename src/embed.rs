@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 ///
 /// In debug mode, while the directory it was embedded from still exists,
 /// files are read from that directory instead, so edits show without a rebuild.
-/// Otherwise, as in production, the embedded files are used.
+/// Otherwise, as in production, the embedded files are used. Files whose
+/// names start with a dot aren't embedded, and a new file needs a rebuild.
 #[derive(Clone, Copy)]
 pub struct Embedded {
     directory: &'static str,

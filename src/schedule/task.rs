@@ -137,6 +137,18 @@ impl Task {
     /// This needs a shared cache store that supports atomic locks. Callbacks must have an explicit name.
     /// The election doesn't prevent overlap with the next minute's execution.
     ///
+    /// The first invocation to reach the task claims the minute with a cache lock that lasts an
+    /// hour and isn't released when the task finishes. The others skip the task and dispatch
+    /// `ScheduledTaskSkipped`. A task that its constraints skip doesn't claim the minute. If the
+    /// store is missing, doesn't support locks, or fails, the task doesn't run and dispatches
+    /// `ScheduledTaskFailed`.
+    ///
+    /// Invocations recognize a task by its name, cron expression, repeat interval, kind, and exact
+    /// command and arguments, so give differently parameterized callbacks different names. Every
+    /// server needs the same store, cache prefix, and schedule, with synchronized clocks. The
+    /// `memory` store coordinates only within one process, and a `failover` store over
+    /// independent backends can elect two winners.
+    ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
     ///     schedule.use_cache("database");
@@ -150,6 +162,11 @@ impl Task {
 
     /// Skip execution while another invocation holds this definition's overlap lock.
     /// The lock expires after 24 hours if it cannot be released. Callbacks require an explicit name.
+    ///
+    /// The lock uses the same store and task identity as [`on_one_runner`](Self::on_one_runner).
+    /// A crash leaves it in place until it expires, or until `schedule:clear-cache` releases it.
+    /// A run that the lock skips dispatches `ScheduledTaskSkipped` and runs no hooks. If the cache
+    /// fails, the task fails rather than run unprotected.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -263,7 +280,8 @@ impl Task {
     }
 
     /// Run after an execution attempt, including failed before hooks and task errors.
-    /// Handlers take `Event<TaskResult>` and optional `Inject<T>` services.
+    /// Handlers take `Event<TaskResult>` and optional `Inject<T>` services. Completion hooks run in
+    /// order, and one hook's error doesn't stop the next.
     ///
     /// ```
     /// use laravel::{event::Event, schedule::TaskResult};
