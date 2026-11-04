@@ -22,6 +22,46 @@
 //!     format!("Hello, {}", user.name)
 //! }
 //! ```
+//!
+//! # Input
+//!
+//! [`Valid`] reads the query string and the request body, after input middleware such as
+//! `TrimStrings` and `ConvertEmptyStringsToNull` have run. Rules inspect the submitted values before
+//! serde defaults fill in missing fields, so `accepted` on a `#[serde(default)]` checkbox fails when
+//! the box is unchecked. Decoding errors and rule errors are reported together, so a bad type in one
+//! field doesn't hide a rule error in another.
+//!
+//! The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and
+//! `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](crate::hash::Password) fields by
+//! their written type, so type aliases, `flatten`, and `deserialize_with` need a manual [`Validate`]
+//! implementation. Field names can't contain dots, which mean nesting in rule paths. Serde's
+//! `untagged` and `flatten` buffering may convert numbers through floating point before a
+//! [`Decimal`](crate::numeric::Decimal) field sees them, so send quoted decimal strings on those paths.
+//!
+//! # Field references
+//!
+//! Rules that name another field, such as `required_if`, `gte`, and `after`, resolve it relative to
+//! the object that declares the rule, so in a list of objects they stay within the same entry.
+//! Dotted names reach into children, and wildcards don't expand. Use the primary serde name. Declared
+//! aliases of fields in the same struct also resolve, and the primary name wins. `required_if` does
+//! nothing when the referenced field is missing, while other value conditions treat a missing
+//! reference as null. Numeric and date comparisons fail when the reference is missing, null, or
+//! malformed.
+//!
+//! # Old input
+//!
+//! When a failed validation or [`invalid!`] redirects back, old input leaves out the top-level
+//! `password`, `password_confirmation`, and `current_password` fields, uploaded files, and every
+//! `Password` field of the validated type at any depth, together with its `_confirmation` field.
+//! [`Redirect::with_input`](crate::http::Redirect::with_input) doesn't know the validated type, so it
+//! leaves out only the named fields.
+//!
+//! # Rules that read the request
+//!
+//! `unique` and `exists` with `ignore = user` or `ignore = route(..)`, `current_password`, and the
+//! file rules read the request. [`Rules::validate`] has no request, so these rules fail there with a
+//! `500`. `ignore = user` and `current_password` read the session guard's user, so on a route with
+//! neither a session nor a request guard they fail with a `500` that names the fix.
 
 use std::future::Future;
 
@@ -89,6 +129,14 @@ pub use rule_error::RuleError;
 ///     previous_addresses: Vec<Address>,
 /// }
 /// ```
+///
+/// `messages(..)` may also override the errors that come from decoding a field's
+/// type: `integer`, `numeric`, `boolean`, `string`, `character`, and `array` for the
+/// matching types, `between` for integer bounds, `finite` when a number overflows
+/// `f32`, `max_bytes` for a `Password` over 72 bytes, `required` for a missing
+/// non-optional field, `selected` for an unknown enum choice, `prohibited` for an
+/// unknown field that serde rejects, and `invalid` for other decoding failures.
+/// Rule errors take precedence over decoding errors for the same field.
 ///
 /// A bare `#[validate]` requires the field's type to implement `Validate`,
 /// such as a generic type parameter's:
@@ -380,6 +428,11 @@ impl<'a> Field<'a> {
 ///
 /// Ordinary rules skip missing values and blank strings, and skip null on
 /// nullable fields. An implicit rule runs even on these empty values.
+/// Implicit rules don't make the field required or stop its later rules.
+///
+/// Validation awaits a field's rules one at a time, in declared order, inside the
+/// request's application context, so a rule can resolve services with
+/// `laravel::resolve`. A rule must own its configuration.
 ///
 /// ```
 /// use laravel::validation::{Field, RuleError, ValidationRule};
