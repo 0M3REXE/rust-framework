@@ -4,32 +4,27 @@
 - [Configuration](#configuration)
 - [Basic usage](#basic-usage)
     - [Hashing passwords](#hashing-passwords)
+    - [Storing hashes](#storing-hashes)
     - [Verifying that a password matches a hash](#verifying-that-a-password-matches-a-hash)
     - [Determining if a password needs to be rehashed](#determining-if-a-password-needs-to-be-rehashed)
-- [Password length](#password-length)
-- [Storing hashes](#storing-hashes)
 
 <a name="introduction"></a>
 ## Introduction
 
-The `laravel::hash` module keeps your users' passwords safe with bcrypt, and its types help keep plain-text passwords and hashes out of your logs and JSON responses. Laravel Rust writes hashes in bcrypt's standard `$2y$` format, so other bcrypt implementations can share your users table.
+The `laravel::hash` module hashes your users' passwords with bcrypt. Bcrypt is a great choice for passwords because you can tune how long a hash takes, and raise it as hardware gets faster. Slow is good when hashing passwords: the longer each guess takes, the longer an attacker needs to crack a stolen hash.
+
+Most applications rarely call the module directly. [Authentication](authentication.md) checks passwords when users log in and hashes them when users change them. You'll call `hash::make` when you create users, such as in a sign-up form.
 
 <a name="configuration"></a>
 ## Configuration
 
-`BCRYPT_ROUNDS` sets bcrypt's cost, called its rounds. The default is `12`. Each extra round doubles the time a hash takes:
+`BCRYPT_ROUNDS` sets bcrypt's work factor. Each extra round doubles the time a hash takes. The default of `12` is fine for most applications:
 
 ```ini
 BCRYPT_ROUNDS=12
 ```
 
-The rounds must be between 4 and 31. Any other value stops your application from starting. A config file can also set the rounds through the `config.hashing` section:
-
-```rust
-config.hashing.rounds = 13;
-```
-
-Tests that use [`for_testing`](testing.md#configuring-your-tests), as the skeleton's do, hash with 4 rounds to stay fast.
+Tests that use [`for_testing`](testing.md#configuring-your-tests), as the skeleton's do, hash with fewer rounds to stay fast.
 
 <a name="basic-usage"></a>
 ## Basic usage
@@ -37,46 +32,89 @@ Tests that use [`for_testing`](testing.md#configuring-your-tests), as the skelet
 <a name="hashing-passwords"></a>
 ### Hashing passwords
 
-To hash a password, call `make`. It returns a [`PasswordHash`](#storing-hashes) to store in your users table:
+You may hash a password by calling `make`. It returns a [`PasswordHash`](#storing-hashes) to store in your users table. This sign-up handler hashes the password from its form and creates the user:
 
 ```rust
-use laravel::hash;
+use laravel::hash::{self, Password};
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate};
 
-pub async fn update_password(Valid(input): Valid<NewPassword>) -> laravel::Result<Redirect> {
-    let password = hash::make(&input.password).await?;
+#[derive(Deserialize, Validate)]
+#[validate(public)]
+pub struct SignUp {
+    #[validate(required, max_length = 255)]
+    name: String,
+    #[validate(required, email)]
+    email: String,
+    #[validate(required, min_length = 8, confirmed)]
+    password: Password,
+}
 
-    // Store the user's new password hash...
+pub async fn sign_up(Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
+    let password = hash::make(&form.password).await?;
 
-    Ok(Redirect::back())
+    create!(User { name: &form.name, email: &form.email, password }).await?;
+
+    Ok(Redirect::to("/login"))
 }
 ```
+
+<a name="password-length"></a>
+#### Password fields
+
+Declare password fields in your forms as `Password` rather than `String`. Its debug output is `Password([redacted])`, so the plain-text password stays out of your logs.
+
+`Password` also enforces bcrypt's length limit. Bcrypt uses only the first 72 bytes of a password, so `make` refuses a longer one with a `422` error. A `Password` field fails validation instead, with a message on the field that you can show the user.
+
+<a name="storing-hashes"></a>
+### Storing hashes
+
+Store a hash in a `PasswordHash` field. [Database queries](database.md) bind and read it as text, and its debug output is `PasswordHash([redacted])`:
+
+```rust
+use laravel::hash::PasswordHash;
+use laravel::model::model;
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    #[serde(skip)]
+    pub password: PasswordHash,
+}
+```
+
+`PasswordHash` doesn't implement `Serialize`, so a JSON response can't include the hash by accident. A struct that derives `Serialize` must mark the field `#[serde(skip)]`, or it doesn't compile.
 
 <a name="verifying-that-a-password-matches-a-hash"></a>
 ### Verifying that a password matches a hash
 
-`check` verifies a plain-text password against a stored hash:
+`check` verifies that a plain-text password, such as the one from your form, matches the user's stored hash. It returns `false` for a wrong password, and for a hash it can't read:
 
 ```rust
-if let Some(stored) = &user.password
-    && hash::check("plain-text", stored).await
-{
+use laravel::hash;
+
+if hash::check(&form.password, &user.password).await {
     // The passwords match...
 }
 ```
 
-For an empty hash, a malformed hash, or a hash from another algorithm, `check` returns `false` instead of an error. Besides `$2y$` hashes, it verifies the `$2a$` and `$2b$` hashes that other bcrypt implementations produce.
+To log a user in, use [`Auth::attempt`](authentication.md#attempting-a-login) instead. It checks the password for you, and takes as long to fail whether or not the account exists.
 
 <a name="determining-if-a-password-needs-to-be-rehashed"></a>
 ### Determining if a password needs to be rehashed
 
-`needs_rehash` returns `true` when a hash uses different rounds from your configuration, or isn't a `$2y$` hash. In that case, hash the password again right after `check` accepts it, while you still have the plain text, and store the new hash. After you raise `BCRYPT_ROUNDS`, each user's hash upgrades the next time they log in:
+`needs_rehash` tells you when a hash was made with different rounds from your configuration. Hash the password again right after `check` accepts it, while you still have the plain text:
 
 ```rust
-if let Some(stored) = &user.password
-    && hash::check(&input.password, stored).await
-{
-    if hash::needs_rehash(stored) {
-        let password = hash::make(&input.password).await?;
+use laravel::hash;
+
+if hash::check(&form.password, &user.password).await {
+    if hash::needs_rehash(&user.password) {
+        let password = hash::make(&form.password).await?;
         // Store the new hash...
     }
 
@@ -84,47 +122,4 @@ if let Some(stored) = &user.password
 }
 ```
 
-[`Auth::attempt`](authentication.md#attempting-a-login) and `Auth::validate` replace outdated hashes for you. A new hash logs the user out of their other devices, because sessions and remember cookies keep a [fingerprint of the hash](authentication.md#changing-a-password). After you raise `BCRYPT_ROUNDS`, each user's next login logs them out of their other devices, once.
-
-<a name="password-length"></a>
-## Password length
-
-Bcrypt uses only the first 72 bytes of a password. `make` refuses a longer password with a `PasswordTooLong` error, which responds with a `422`.
-
-To show users a validation message instead of that error, declare the form's password field as a `Password`. In a struct that derives `Validate`, a `Password` field must be a string of at most 72 bytes, so a longer password fails validation with a message on the field:
-
-```rust
-use laravel::hash::Password;
-
-#[derive(Deserialize, Validate)]
-#[validate(public)]
-struct NewPassword {
-    #[validate(required, min_length = 8, confirmed)]
-    password: Password,
-}
-```
-
-`Password` also keeps the plain-text password out of logs. Its debug output is `Password([redacted])`, and it doesn't implement `Serialize`. `make` and `check` take it directly. The limit is `hash::MAX_PASSWORD_BYTES`.
-
-`check` accepts a longer password and compares its first 72 bytes, so hashes that another application made from long passwords still verify.
-
-<a name="storing-hashes"></a>
-## Storing hashes
-
-`PasswordHash` holds a stored hash. [Database queries](database.md) bind it as text, and `db::FromRow` structs and SQLx decode it from a text column. Its debug output is `PasswordHash([redacted])`, and it doesn't implement `Serialize`. A `User` struct that holds one can't put the hash in a JSON response or a log line:
-
-```rust
-use laravel::db;
-use laravel::hash::PasswordHash;
-
-#[derive(Debug, db::FromRow)]
-pub struct User {
-    pub id: i64,
-    pub email: String,
-    pub password: PasswordHash,
-}
-```
-
-A struct that derives `Serialize` and has a `PasswordHash` field doesn't compile. Serialize a separate type that leaves out the hash, or mark the field `#[serde(skip_serializing)]`.
-
-To read the hash as text, call `as_str()` or `into_string()`. To wrap a hash you read some other way, call `PasswordHash::from(string)`.
+`Auth::attempt` does this for you, so after you raise `BCRYPT_ROUNDS`, each user's hash upgrades the next time they log in. A new hash also logs the user out of their [other devices](authentication.md#changing-a-password), so raising the rounds logs each user out of their other devices once.
