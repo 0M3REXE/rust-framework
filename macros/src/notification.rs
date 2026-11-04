@@ -1,6 +1,7 @@
 use proc_macro2::TokenStream;
+use proc_macro2::TokenTree;
 use quote::{ToTokens, quote};
-use syn::{FnArg, ImplItem, ImplItemFn, ItemImpl, Type, Visibility};
+use syn::{FnArg, ImplItem, ImplItemFn, ItemImpl, ReturnType, Type, Visibility, parse_quote};
 
 pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some() {
@@ -25,6 +26,7 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
             Some(channel) => Some(Message::Via(channel)),
             None if name == "mail" => Some(Message::Mail),
             None if name == "sms" => Some(Message::Sms),
+            None if name == "slack" => Some(Message::Via(quote!(::laravel::notification::Slack))),
             None if name == "channels" => None,
             None => {
                 remaining.push(ImplItem::Fn(method));
@@ -47,7 +49,10 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
         }
         method.vis = Visibility::Inherited;
         match message {
-            Some(message) => messages.push((message, method)),
+            Some(message) => {
+                wrap_in_result(&mut method);
+                messages.push((message, method));
+            }
             None => channels = Some(method),
         }
     }
@@ -61,7 +66,7 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     let Some(notifiable) = notifiable.filter(|_| !messages.is_empty()) else {
         return Err(syn::Error::new_spanned(
             &implementation.self_ty,
-            "a notification needs a `mail` method, an `sms` method, or a `#[via(Channel)]` method",
+            "a notification needs a `mail`, `sms`, or `slack` method, or a `#[via(Channel)]` method",
         ));
     };
 
@@ -204,6 +209,17 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
     if send.sig.inputs.len() != 2 {
         return Err(syn::Error::new_spanned(&send.sig, usage));
     }
+    let check = implementation
+        .items
+        .iter()
+        .any(|item| matches!(item, ImplItem::Fn(method) if method.sig.ident == "check"));
+    let check = check.then(|| {
+        quote! {
+            fn check(message: &Self::Message) -> ::laravel::Result<()> {
+                <#ty>::check(message)
+            }
+        }
+    });
 
     let name = options.name.map_or_else(
         || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
@@ -224,6 +240,8 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
             ) -> impl ::core::future::Future<Output = ::laravel::Result<()>> + ::core::marker::Send {
                 <#ty>::send(route, message)
             }
+
+            #check
         }
 
         ::laravel::__inventory::submit! {
@@ -232,7 +250,33 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
     })
 }
 
-/// The notifiable type that a `mail`, `sms`, `#[via]`, or `channels` method takes as `&N`, after `&self`...
+/// Let a method that can't fail return its message: a return type other than a `Result`
+/// becomes `laravel::Result<..>`, and the body runs in a closure, so `return` still works,
+/// whose value is wrapped in `Ok`...
+fn wrap_in_result(method: &mut ImplItemFn) {
+    let ReturnType::Type(_, ty) = &method.sig.output else {
+        return;
+    };
+    if matches!(&**ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Result")) {
+        return;
+    }
+    let ty = ty.to_token_stream();
+    let block = &method.block;
+    // A closure can't name an `impl Trait` type, so it infers those...
+    let opaque = ty
+        .clone()
+        .into_iter()
+        .any(|token| matches!(token, TokenTree::Ident(ident) if ident == "impl"));
+    let closure = if opaque {
+        quote!(|| #block)
+    } else {
+        quote!(|| -> #ty #block)
+    };
+    method.block = parse_quote!({ ::core::result::Result::Ok((#closure)()) });
+    method.sig.output = parse_quote!(-> ::laravel::Result<#ty>);
+}
+
+/// The notifiable type that a `mail`, `sms`, `slack`, `#[via]`, or `channels` method takes as `&N`, after `&self`...
 fn notifiable_of(method: &ImplItemFn) -> syn::Result<&Type> {
     let name = &method.sig.ident;
     if let Some(asyncness) = &method.sig.asyncness {

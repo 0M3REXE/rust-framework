@@ -1,7 +1,7 @@
-//! Notify users by email, text message, and package [channels](Channel).
+//! Notify users by email, text message, Slack, and package [channels](Channel).
 //!
 //! A notification is a struct with [`#[notification]`](macro@crate::notification) on the impl
-//! holding its `mail`, `sms`, and `#[via(Channel)]` methods. The attribute implements
+//! holding its `mail`, `sms`, `slack`, and `#[via(Channel)]` methods. The attribute implements
 //! [`Notification`], [`ToMail`], [`ToSms`], and [`ToChannel`] from them. `notification::to`
 //! names the notifiables, and `send` or `queue` delivers the notification to each of them:
 //!
@@ -33,12 +33,12 @@
 //!
 //! #[notification]
 //! impl InvoicePaid {
-//!     fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
-//!         Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice_id })
+//!     fn mail(&self, user: &User) -> impl Mailable {
+//!         InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice_id }
 //!     }
 //!
-//!     fn sms(&self, _user: &User) -> laravel::Result<String> {
-//!         Ok(format!("Invoice #{} is paid.", self.invoice_id))
+//!     fn sms(&self, _user: &User) -> String {
+//!         format!("Invoice #{} is paid.", self.invoice_id)
 //!     }
 //! }
 //!
@@ -47,6 +47,10 @@
 //! notification::to(&team).queue(InvoicePaid { invoice_id: 42 }).await?;
 //! # Ok(()) }
 //! ```
+//!
+//! A method that can fail to build its message, such as one that links to a route, returns a
+//! `laravel::Result` of it instead. The traits always return a `Result`, and the attribute wraps
+//! the message of a method that doesn't.
 
 mod fake;
 
@@ -163,6 +167,12 @@ pub struct Mail;
 #[derive(Debug, Clone, Copy)]
 pub struct Sms;
 
+/// The Slack channel. A notification sends it with a `slack` method in its
+/// [`#[notification]`](macro@crate::notification) impl, which returns a
+/// [`slack::Message`](crate::slack::Message), and its notifiables implement [`ReceivesSlack`].
+#[derive(Debug, Clone, Copy)]
+pub struct Slack;
+
 /// A notification's email for one notifiable.
 pub trait ToMail<N> {
     /// The email this notifiable receives. It can be any [`Mailable`], including a derived one.
@@ -235,7 +245,7 @@ pub trait ReceivesSms {
     fn sms_number(&self) -> Option<PhoneNumber>;
 }
 
-/// A notification channel that a package adds, such as Slack. Implement it with
+/// A notification channel that a package adds, such as Discord. Implement it with
 /// [`#[notification::channel]`](macro@channel) on the channel's `impl`, which also registers its
 /// queued delivery job.
 ///
@@ -261,9 +271,52 @@ pub trait Channel: Copy + Send + Sync + 'static {
     /// Returns the error that kept the message from being sent. A queued delivery retries it,
     /// unless an HTTP client error carries a 4xx response other than 408, 409, or 429.
     fn send(route: Self::Route, message: Self::Message) -> impl Future<Output = Result<()>> + Send;
+
+    /// Check a message before anything is sent, such as against the provider's limits, so a
+    /// message it would refuse fails the send in the code that sends it. A
+    /// `#[notification::channel]` impl adds this with a `fn check(message: &Message)` of its
+    /// own. Without one, every message passes.
+    ///
+    /// # Errors
+    ///
+    /// Returns what's wrong with the message. The send fails with it, before any message is sent.
+    fn check(message: &Self::Message) -> Result<()> {
+        let _ = message;
+        Ok(())
+    }
 }
 
-/// A notifiable that receives a package [`Channel`], such as a user with a Slack webhook.
+/// A notifiable that receives notification Slack messages, such as a team with a channel.
+///
+/// ```
+/// use laravel::notification::ReceivesSlack;
+/// use laravel::slack::Route;
+///
+/// pub struct Team {
+///     pub slack_channel: Option<String>,
+///     pub slack_token: Option<String>,
+/// }
+///
+/// impl ReceivesSlack for Team {
+///     fn slack_route(&self) -> Option<Route> {
+///         let channel = self.slack_channel.as_ref()?;
+///
+///         Some(Route::channel(channel).token(self.slack_token.as_ref()?))
+///     }
+/// }
+/// ```
+pub trait ReceivesSlack {
+    /// Where notification Slack messages go. `None` skips Slack for this notifiable.
+    fn slack_route(&self) -> Option<crate::slack::Route>;
+}
+
+impl<N: ReceivesSlack> Receives<Slack> for N {
+    fn route(&self) -> Option<crate::slack::Route> {
+        self.slack_route()
+    }
+}
+
+/// A notifiable that receives a package [`Channel`], such as a user with a Discord webhook.
 ///
 /// ```
 /// # use laravel::notification::{self, Channel};
@@ -368,11 +421,25 @@ impl<C: Channel> Job for __Deliver<C> {
 /// Whether a provider refused the message in a way that retrying can't change...
 fn rejected(error: &crate::Error) -> bool {
     error.chain().any(|source| {
-        source
-            .downcast_ref::<crate::http::client::Error>()
-            .is_some_and(crate::http::client::Error::is_permanent)
+        source.is::<Undeliverable>()
+            || source
+                .downcast_ref::<crate::http::client::Error>()
+                .is_some_and(crate::http::client::Error::is_permanent)
     })
 }
+
+/// A message that a provider refused for good without an HTTP error, such as Slack's
+/// `channel_not_found`. A queued delivery fails without another attempt.
+#[derive(Debug)]
+pub(crate) struct Undeliverable(pub(crate) String);
+
+impl fmt::Display for Undeliverable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Undeliverable {}
 
 /// A channel that delivers notification `T` to notifiable `N`: [`Mail`] when `T` implements
 /// [`ToMail<N>`] and `N` implements [`ReceivesMail`], [`Sms`] likewise, and a package
@@ -945,6 +1012,7 @@ mod sealed {
                 return Ok(None);
             };
             let message = <T as ToChannel<C, N>>::message(notification, notifiable)?.into();
+            <C as super::Channel>::check(&message)?;
 
             Ok(Some(Prepared::Channel(Box::new(Message::<C> { route, message }))))
         }

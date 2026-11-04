@@ -1,4 +1,5 @@
-//! What the methods generated for jobs, queued listeners, callbacks and job middleware share: the
+//! What the methods generated for jobs, queued listeners, callbacks, job middleware and Slack
+//! actions share: the
 //! arguments the queue passes in, and the services and config sections it resolves.
 
 use proc_macro2::TokenStream;
@@ -14,6 +15,7 @@ pub(crate) enum Provided {
     Attempt,
     Batch,
     Error,
+    Interaction,
 }
 
 impl Provided {
@@ -22,6 +24,7 @@ impl Provided {
             Self::Attempt => "Attempt",
             Self::Batch => "Batch",
             Self::Error => "Error",
+            Self::Interaction => "Interaction",
         }
     }
 
@@ -30,6 +33,7 @@ impl Provided {
             Self::Attempt => quote!(__laravel_attempt),
             Self::Batch => quote!(__laravel_batch),
             Self::Error => quote!(__laravel_error),
+            Self::Interaction => quote!(__laravel_interaction),
         }
     }
 }

@@ -89,6 +89,7 @@ pub mod redis;
 pub mod routing;
 pub mod schedule;
 pub mod session;
+pub mod slack;
 pub mod sms;
 pub mod storage;
 pub mod str;

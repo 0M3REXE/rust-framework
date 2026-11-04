@@ -138,15 +138,15 @@ struct InvoicePaid {
 
 #[notification]
 impl InvoicePaid {
-    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
-        Ok(InvoicePaidEmail {
+    fn mail(&self, user: &User) -> impl Mailable {
+        InvoicePaidEmail {
             name: user.name.clone(),
             invoice_id: self.invoice_id,
-        })
+        }
     }
 
-    fn sms(&self, user: &User) -> laravel::Result<String> {
-        Ok(format!("{}, invoice #{} is paid.", user.name, self.invoice_id))
+    fn sms(&self, user: &User) -> String {
+        format!("{}, invoice #{} is paid.", user.name, self.invoice_id)
     }
 
     fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
