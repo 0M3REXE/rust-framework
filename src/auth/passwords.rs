@@ -67,7 +67,11 @@ const INVALID: &str = "This password reset token is invalid.";
 ///
 /// The cache's default store keeps the tokens, as keyed hashes. A link works for 60 minutes and
 /// only once, and a new link replaces the old one. Every server must share the store, so tokens
-/// can't use the `memory` store behind a load balancer, or the `discard` store at all.
+/// can't use the `memory` store behind a load balancer, or the `discard` store at all. Clearing
+/// the cache deletes every outstanding token. The hashes are keyed with `APP_KEY`, so tokens made
+/// before you rotate the key keep working while the old key is in `APP_PREVIOUS_KEYS`. The
+/// reset page's path holds the token, so the request log records a token that works until it's
+/// used or expires.
 pub struct Passwords<U: Authenticatable> {
     provider: Arc<dyn Provider<U>>,
     cache: Repository,
@@ -240,7 +244,8 @@ impl<U: Authenticatable> Passwords<U> {
     /// # Errors
     ///
     /// When the token doesn't check out, fails like a failed validation, with "This password reset
-    /// token is invalid." on the `email` field. A browser form goes back with the error and its
+    /// token is invalid." on the `email` field, and leaves the token in place, so a wrong guess
+    /// doesn't cancel the user's link. A browser form goes back with the error and its
     /// input, and a JSON client gets a `422`. Fails when the password can't be hashed, such as one
     /// over [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), or the provider or the cache
     /// fails.
