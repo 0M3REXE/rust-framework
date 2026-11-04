@@ -76,7 +76,7 @@ Together, these let you show users where they're signed in. `SESSION_ENCRYPT` en
 
 A request updates its session's row only if the row existed when the request read the session. If another request deletes the row in the meantime, such as by logging out, the row stays deleted, and the next request with the old session cookie starts a new session. When a user changes their password with [`update_password`](authentication.md#changing-a-password), Laravel Omega deletes the rows of the user's other sessions.
 
-Laravel Omega treats a session that has been idle longer than `SESSION_LIFETIME` as missing. Its row stays in the table until cleanup. On 2 in 100 requests, the `lottery` setting's default, the request first deletes every expired session and then runs as usual.
+Laravel Omega treats a session that has been idle longer than `SESSION_LIFETIME` as missing. Its row stays in the table until cleanup. On 2 in 100 requests, the `lottery` setting's default, the request first deletes every expired session and then runs as usual. Set `config.session.lottery` to a [`Lottery`](lottery.md) to change the odds.
 
 <a name="redis-sessions"></a>
 ### Redis sessions

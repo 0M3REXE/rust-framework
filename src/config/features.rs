@@ -1,0 +1,94 @@
+//! The `features` configuration section: where feature flag values are stored.
+
+use std::str::FromStr;
+
+use super::{Section, UnknownValue};
+
+/// Feature flags, read from the environment by [`Features::from_env`].
+#[derive(Debug, Clone, PartialEq, Eq, Section)]
+pub struct Features {
+    /// Where feature values are stored. `database` by default, or `memory` without a database
+    /// driver feature.
+    #[env("FEATURE_STORE", default = Store::default())]
+    pub store: Store,
+    /// The database connection the `database` store uses. `None` uses the default connection.
+    #[env("DB_FEATURE_CONNECTION")]
+    pub connection: Option<String>,
+    /// The table the `database` store uses, optionally qualified by its schema, as `app.features`.
+    #[env("DB_FEATURE_TABLE", default = "features")]
+    pub table: String,
+}
+
+/// Where feature values are stored.
+///
+/// Custom names select stores registered through [`Drivers`](crate::feature::Drivers).
+///
+/// ```
+/// use laravel::config::features::Store;
+/// assert_eq!("Redis".parse::<Store>()?, Store::Custom("redis".to_owned()));
+/// # Ok::<(), laravel::config::UnknownValue>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Store {
+    /// In the application's memory. Values are lost when the application stops, so use it for
+    /// tests and local work. It's the default without a database driver feature, so an
+    /// application without a database boots.
+    #[cfg_attr(not(feature = "database"), default)]
+    Memory,
+    /// In a database table, [`Features::table`], on [`Features::connection`]. It's the default.
+    #[cfg_attr(feature = "database", default)]
+    Database,
+    /// In a store registered by an application or package.
+    Custom(String),
+}
+
+impl FromStr for Store {
+    type Err = UnknownValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "memory" => Ok(Self::Memory),
+            "database" => Ok(Self::Database),
+            "" => Err(UnknownValue::new(value, "a feature store name")),
+            name => Ok(Self::Custom(name.to_owned())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Env;
+
+    #[test]
+    fn the_database_store_reads_its_connection_and_table() {
+        let features = Features::from_env(&Env::from_iter([
+            ("FEATURE_STORE", "Database"),
+            ("DB_FEATURE_CONNECTION", "flags"),
+            ("DB_FEATURE_TABLE", "app.features"),
+        ]));
+
+        assert_eq!(features.store, Store::Database);
+        assert_eq!(features.connection.as_deref(), Some("flags"));
+        assert_eq!(features.table, "app.features");
+        assert_eq!(Features::from_env(&Env::default()), Features::default());
+        assert_eq!(Features::default().table, "features");
+    }
+
+    #[test]
+    fn the_default_store_is_the_database_unless_there_is_no_database_driver() {
+        let expected = if cfg!(feature = "database") {
+            Store::Database
+        } else {
+            Store::Memory
+        };
+
+        assert_eq!(Features::from_env(&Env::default()).store, expected);
+    }
+
+    #[test]
+    fn other_names_are_custom_stores() {
+        assert_eq!("Redis".parse::<Store>(), Ok(Store::Custom("redis".to_owned())));
+        assert!("".parse::<Store>().is_err());
+    }
+}

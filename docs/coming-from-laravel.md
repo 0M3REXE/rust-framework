@@ -47,6 +47,7 @@
     - [Mail](#differs-mail)
     - [Notifications](#differs-notifications)
     - [SMS](#differs-sms)
+    - [Laravel Pennant](#differs-pennant)
 - [What isn't here yet](#what-isnt-here-yet)
 
 <a name="introduction"></a>
@@ -292,6 +293,12 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Str::slug($value, '_')` | `value.slug_with("_")` |
 | `Str::after($value, '/')`, `Str::limit($value, 100)`, and most other `Str` methods | The same names in snake case, such as `value.after("/")` and `value.limit(100)`. See [Strings](strings.md) |
 | `Str::random(40)`, `Str::uuid()`, `Str::ulid()` | `laravel::str::random(40)`, `str::uuid()`, `str::ulid()` |
+| `Lottery::odds(1, 100)->winner(fn () => ...)->loser(fn () => ...)->choose()` | `if Lottery::odds(1, 100).draw() { ... } else { ... }`, from [`laravel::lottery`](lottery.md) |
+| `Lottery::odds(1, 100)->choose(10)` | Call `draw` in a loop, as in `(0..10).map(\|_\| lottery.draw())` |
+| `'lottery' => [2, 100]` in `config/session.php` | `config.session.lottery = Lottery::odds(2, 100)` |
+| `Lottery::alwaysWin()`, `alwaysLose()`, `determineResultsNormally()` | `Lottery::always_win()`, `always_lose()`, `determine_results_normally()`, which decide the draws of the test's application only, not of the whole process |
+| `Lottery::fix([true, false])` | `Lottery::fix([true, false])`. After the last result, draws are random again |
+| `Lottery::alwaysWin(fn () => ...)` and `fix([...], $whenMissing)` with callbacks | No callback forms. Call `determine_results_normally()` when the code under test is done |
 | `App\` namespace | The `app` crate |
 | `base_path()`, `storage_path(..)` | `config.app.base_path`, `config.app.storage_path(..)` |
 | `php artisan serve` | `cargo run`, which stops gracefully on `SIGTERM` |
@@ -1285,6 +1292,60 @@ Laravel Classic sends text messages through notification channel packages, such 
 | `VONAGE_KEY`, `VONAGE_SECRET`, and `VONAGE_SMS_FROM` | `SMS_SENDER=telnyx`, `TELNYX_KEY`, and `SMS_FROM` |
 | `ShouldQueue` on the notification | `sms::to(..).queue(..).await?`. The job holds the checked message, encrypted with the application key |
 | `Notification::fake()` | `sms::fake()` with `assert_sent_where(\|sms\| ...)` |
+
+<a name="differs-pennant"></a>
+### Laravel Pennant
+
+[Feature flags](feature-flags.md) are built in as `laravel::feature`, with Pennant's stored first values, scopes, rich values, and purge command. A feature is a function, and you pass the function instead of a name, so a misspelled feature or a scope of the wrong type doesn't compile.
+
+| Laravel Pennant | Laravel Omega |
+| --- | --- |
+| `Feature::define('new-api', fn (User $user) => ...)` in a service provider | `#[flag] pub fn new_api(user: &User) -> bool` anywhere in the application, with no registration |
+| A class-based feature with a `resolve` method, and services injected into its constructor | A function. There's one way to define a feature. After the scope, the function takes `Inject<T>` services and `Section<T>` config sections |
+| `#[Name('new-api')]` on a class | `#[flag(name = "new-api")]`. The default name is the function's name, such as `new_api` |
+| A class's `before` method | `#[flag(before = paused)]`, naming a plain function that takes the feature's scope, or nothing for an application-wide feature, and returns an `Option` of its value |
+| `Feature::active('new-api')`, `Feature::value('purchase-button')` | `user.features().active(new_api).await?`, `user.features().value(purchase_button).await?` |
+| `Feature::for($team)->active('billing-v2')`, and the `HasFeatures` trait | `team.features().active(billing_v2).await?`, through `HasFeatures`, which the prelude imports. Every `Authenticatable` user type has it without setup |
+| `FeatureScopeable` and `FeatureScopeSerializeable` | `HasFeatures::feature_key`, as `ScopeKey::new("Team", self.id)`, which is `Team\|42`. A user's key is its type's name and ID, as `User\|42` |
+| A nullable scope parameter, `?User $user` | `Option<&User>` |
+| `Feature::for(null)->active('holiday-banner')` | `feature::guest::<User>().active(holiday_banner)` |
+| `Lottery::odds(1, 100)` returned from a feature | `Lottery::odds(1, 100).draw()`, which returns a `bool` |
+| `Feature::activate('purchase-button', 'seafoam-green')` | `user.features().activate_with(purchase_button, ButtonColor::SeafoamGreen)`. `activate` takes no value and works only for `bool` features |
+| `Feature::activateForEveryone`, `deactivateForEveryone` | `feature::everyone().activate(..)`, `.activate_with(..)`, `.deactivate(..)` |
+| `Feature::purge('new-api')` | `feature::everyone().forget(new_api)` |
+| `Feature::activate($request->input('name'))` | `let flag = feature::find(name).or_abort(404)?`, then `user.features().activate(flag)`. [Flags by name](feature-flags.md#flags-by-name) checks the flag's scope and value type when the method runs |
+| `Feature::all()` | `user.features().all()`, which lists the features whose scope type is `User`. `feature::all()` lists the application-wide features |
+| `Feature::load([...])`, `Feature::loadMissing([...])` | `feature::load(billing_v2, &teams)`, one feature at a time. It skips scopes the request already checked, as `loadMissing` does |
+| `@feature('new-api')` in Blade | `{% if feature("new_api") %}`, with [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) in the `web` group |
+| `@feature('purchase-button', 'seafoam-green')` | `{% if feature("purchase-button") == "seafoam-green" %}` |
+| `@featureany(['new-api', 'billing-v2'])` | `{% if feature("new_api") or feature("billing_v2") %}` |
+| `EnsureFeaturesAreActive::using('new-api', 'billing-v2')` | `EnsureFeatureIsActive::new(new_api)`, stacked once for each feature |
+| `pennant:purge --except=new-api --except-registered` | `feature:purge --except new_api --except-defined` |
+| `PENNANT_STORE`, `array` and `database` stores | `FEATURE_STORE`, `memory` and `database` stores, with `DB_FEATURE_CONNECTION` and `DB_FEATURE_TABLE`. The default is `database` |
+| `Feature::extend('redis', fn ($app) => new RedisFeatureDriver)` | `with_features(\|features, _\| { features.extend("redis", \|_app\| async { Ok(RedisFeatureStore) }); })`, with `FEATURE_STORE=redis`. The store implements [`FeatureStore`](feature-flags.md#custom-stores) |
+| Defining the feature again in a test | `feature::fake(new_api, true)`, which pins the value for every scope, or `feature::fake_using(new_api, \|user\| user.id == 1)`, which decides it for each scope |
+
+These differ:
+
+| Laravel Pennant | Laravel Omega |
+| --- | --- |
+| The logged-in user is the default scope, so `Feature::active('new-api')` checks it | There's no default scope. Check a user's features on the user, as `user.features().active(new_api)`. `feature::active` takes only application-wide features |
+| `Feature::resolveScopeUsing(fn ($driver) => Auth::user()?->team)` | No equivalent. Pass the scope, as `team.features().active(billing_v2)` |
+| A scope's key is its class name and key, as `App\Models\User\|42` | A user's key is its type's last name, as `User\|42` |
+| A value is anything a resolver returns, and anything but `false` is active | A value is a `bool` or an `Option<T>`. `None` is stored as `false`, and a `Some` whose JSON is `false` is an error |
+| A stored value comes back as stored, whatever the resolver returns now | A stored value that no longer fits the feature's type runs the function again and replaces the stored value |
+| A `null` scope for a resolver that doesn't accept `null` resolves to `false` and dispatches `UnexpectedNullScopeEncountered` | A feature that takes `&User` is inactive for guests without an event. Its function doesn't run, and nothing is stored |
+| The `before` result is cached for the rest of the request | `before` runs on every check, and its result is never cached |
+| The in-memory cache lasts for the request, and `flushCache` clears it | It lasts for the request, command, or `Application::scope`. There's no `flush_cache` |
+| Two features can share a name | Two features with the same stored name stop the application from booting |
+| `FeatureResolved`, `FeatureRetrieved`, `FeatureUpdated`, `FeatureDeleted`, `FeaturesPurged`, and the other events | No equivalent. Features dispatch no events |
+| `Feature::when`, `unless`, `inactive`, `values`, `allAreActive`, `someAreActive`, and their inactive forms | Use `if`, `match`, and Rust's operators on `active` and `value` |
+| `EnsureFeaturesAreActive` works for the default scope, whatever its type | `EnsureFeatureIsActive` checks the request's user, or an application-wide feature. For a team, write a [middleware](middleware.md) that finds the team and calls `team.features().active(..)` |
+| `EnsureFeaturesAreActive::whenInactive(...)`, once for every route | `EnsureFeatureIsActive::new(new_api).otherwise(handler)` on each route. The handler takes extractors, as a route handler does |
+| `DefinesFeaturesExternally` and `definedFeaturesForScope` | `FeatureStore::defined_for`. Find a store-defined flag with `user.features().find(name)` |
+| Named stores and `Feature::store(..)` | Not supported. The application has one store, which `FEATURE_STORE` selects |
+| A driver's `getAll`, `get`, `set`, `setForAllScopes`, `delete`, `purge`, and `define` methods | `FeatureStore` has `get_many`, `add`, `set`, `update_all`, `forget`, `purge`, `stored_names`, and the optional `defined_for`. A store never sees a feature's function, and `add` must insert atomically |
+| `Feature::loadAll()` and `php artisan pennant:feature` | Not supported |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet

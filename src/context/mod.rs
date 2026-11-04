@@ -89,6 +89,8 @@ struct State {
     command_signals: OnceLock<crate::console::signals::Callbacks>,
     memos: Memos,
     cache_memos: crate::cache::Memos,
+    feature_memos: crate::feature::Memos,
+    shared_features: crate::feature::Shared,
     #[cfg(feature = "database")]
     database_routing: crate::db::routing::States,
     view_data: Mutex<Arc<ViewData>>,
@@ -114,6 +116,8 @@ pub(crate) struct App {
     pub(crate) process_fakes: Arc<crate::process::Fakes>,
     pub(crate) http_client_fakes: Arc<crate::http::client::Fakes>,
     pub(crate) broadcast_fakes: Arc<crate::broadcast::Fakes>,
+    pub(crate) feature_fakes: Arc<crate::feature::Fakes>,
+    pub(crate) lottery_draws: crate::lottery::Draws,
     /// The problems with the `#[auth::page(..)]` handlers, which stop the application from
     /// serving requests but not from running console commands.
     pub(crate) auth_problems: Vec<String>,
@@ -174,6 +178,8 @@ impl Context {
                 command_signals: OnceLock::new(),
                 memos: Memos::default(),
                 cache_memos: crate::cache::Memos::default(),
+                feature_memos: crate::feature::Memos::default(),
+                shared_features: crate::feature::Shared::default(),
                 #[cfg(feature = "database")]
                 database_routing: crate::db::routing::States::default(),
                 view_data: Mutex::default(),
@@ -369,6 +375,14 @@ impl Context {
         &self.state.app.broadcast_fakes
     }
 
+    pub(crate) fn feature_fakes(&self) -> &crate::feature::Fakes {
+        &self.state.app.feature_fakes
+    }
+
+    pub(crate) fn lottery_draws(&self) -> &crate::lottery::Draws {
+        &self.state.app.lottery_draws
+    }
+
     pub(crate) fn broadcast_socket(&self) -> Option<&str> {
         self.state.request.as_ref()?.broadcast_socket.as_deref()
     }
@@ -502,6 +516,14 @@ impl Context {
         &self.state.cache_memos
     }
 
+    pub(crate) fn feature_memos(&self) -> &crate::feature::Memos {
+        &self.state.feature_memos
+    }
+
+    pub(crate) fn shared_features(&self) -> &crate::feature::Shared {
+        &self.state.shared_features
+    }
+
     #[cfg(feature = "database")]
     pub(crate) fn database_routing(&self, id: u64) -> Arc<crate::db::routing::RoutingState> {
         self.state.database_routing.get(id)
@@ -538,6 +560,8 @@ impl App {
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
             broadcast_fakes: Arc::default(),
+            feature_fakes: Arc::default(),
+            lottery_draws: crate::lottery::Draws::default(),
             auth_problems: Vec::new(),
             config,
         })

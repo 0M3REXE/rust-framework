@@ -55,6 +55,10 @@ mod event_fakes;
 #[cfg(feature = "database-sqlite")]
 mod event_transactions;
 mod events;
+mod feature;
+#[cfg(feature = "database-sqlite")]
+mod feature_database;
+mod feature_templates;
 mod files;
 mod hashing;
 mod head;
@@ -65,6 +69,7 @@ mod http_client;
 mod http_client_uploads;
 mod inertia;
 mod logging;
+mod lottery;
 mod mail;
 mod middleware_functions;
 #[cfg(feature = "database-sqlite")]

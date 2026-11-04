@@ -65,6 +65,7 @@ pub mod embed;
 mod error;
 pub mod event;
 pub mod exceptions;
+pub mod feature;
 pub mod foundation;
 pub mod hash;
 pub mod head;
@@ -72,6 +73,7 @@ mod html;
 pub mod http;
 #[cfg(feature = "inertia")]
 pub mod inertia;
+pub mod lottery;
 pub mod mail;
 #[cfg(feature = "database")]
 pub mod model;

@@ -151,9 +151,14 @@ impl __Dependency for Container {
     }
 }
 
-/// A service or config section that a job, listener or callback receives as it runs, resolved in
-/// the current context for the `owner` it names in errors.
+/// A service or config section that a job, listener, callback or feature receives as it runs,
+/// resolved in the current context for the `owner` it names in errors.
 #[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be injected",
+    label = "expected `Inject<T>` or `Section<T>`",
+    note = "take services as `Inject<T>` and config sections as `Section<T>`"
+)]
 pub trait __Injectable: sealed::Injectable + Sized + Send + 'static {
     fn resolve(owner: &'static str) -> impl Future<Output = Result<Self>> + Send;
 }

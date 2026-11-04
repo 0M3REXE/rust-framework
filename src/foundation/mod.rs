@@ -344,6 +344,7 @@ impl ApplicationBuilder {
     /// | `APP_BASE_PATH` | `base_path` |
     /// | `SESSION_DRIVER` | `memory` |
     /// | `CACHE_STORE` | `memory` |
+    /// | `FEATURE_STORE` | `memory` |
     /// | `BCRYPT_ROUNDS` | `4` |
     /// | `QUEUE_CONNECTION` | `sync` |
     ///
@@ -359,6 +360,7 @@ impl ApplicationBuilder {
             ("APP_BASE_PATH", &base_path.as_ref().to_string_lossy()),
             ("SESSION_DRIVER", "memory"),
             ("CACHE_STORE", "memory"),
+            ("FEATURE_STORE", "memory"),
             ("BCRYPT_ROUNDS", "4"),
             ("QUEUE_CONNECTION", "sync"),
         ]))
@@ -494,6 +496,13 @@ impl ApplicationBuilder {
     /// ```
     pub fn with_sessions(self, configure: impl FnOnce(&mut Drivers, &Config) + 'static) -> Self {
         self.registration(|app, config| configure(&mut app.sessions, config))
+    }
+
+    /// Register feature store drivers after every provider's registrations.
+    /// Application registrations replace package defaults of the same name.
+    /// See [`Drivers`](crate::feature::Drivers) for an example.
+    pub fn with_features(self, configure: impl FnOnce(&mut crate::feature::Drivers, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.features, config))
     }
 
     /// Register cache drivers after every provider's registrations.
@@ -887,6 +896,9 @@ fn register(
     std::mem::take(&mut registrar.sessions)
         .register(&mut registrar)
         .map_err(|error| StartupError::Session(error.to_string()))?;
+    std::mem::take(&mut registrar.features)
+        .register(&mut registrar)
+        .map_err(|error| StartupError::Features(error.to_string()))?;
     let cache_drivers = std::mem::take(&mut registrar.cache)
         .register(&registrar)
         .map_err(|error| StartupError::Cache(error.to_string()))?;
@@ -999,6 +1011,8 @@ fn assemble(
         process_fakes: Arc::default(),
         http_client_fakes: Arc::default(),
         broadcast_fakes: Arc::default(),
+        feature_fakes: Arc::default(),
+        lottery_draws: crate::lottery::Draws::default(),
         auth_problems,
     });
     if let Some(factories) = cache {
@@ -1060,6 +1074,9 @@ pub enum StartupError {
     /// The selected session driver is not registered.
     #[error("the application's session driver is invalid: {0}")]
     Session(String),
+    /// The selected feature store is not registered.
+    #[error("the application's feature store is invalid: {0}")]
+    Features(String),
     /// A cache store uses a driver that is not registered.
     #[error("the application's cache stores are invalid: {0}")]
     Cache(String),
