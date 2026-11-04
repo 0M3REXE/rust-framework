@@ -1,12 +1,12 @@
 use laravel::Application;
 use laravel::config::{Env, Section};
 use laravel::container::Inject;
+use laravel::queue::Queueable;
 use laravel::queue::{self, Batch, Callback, callback, job};
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Work(bool);
 
 #[job]

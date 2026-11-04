@@ -14,7 +14,8 @@
 //! - `#[laravel::notification]` and `#[laravel::notification::channel]`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
-//! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
+//! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]`, `#[laravel::queue::callback]` and
+//!   `laravel::queue::Queueable`
 //! - `laravel::routing::{resource!, debug_handler}`
 //! - `#[laravel::schedule::tasks]`
 //! - `laravel::slack::markdown!` and `#[laravel::slack::action]`
@@ -44,6 +45,7 @@ mod policy;
 mod query;
 mod queue;
 mod queue_callback;
+mod queueable;
 mod relation;
 mod resource;
 mod schedule;
@@ -186,6 +188,11 @@ pub fn flag(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Event, attributes(event))]
 pub fn event(input: TokenStream) -> TokenStream {
     expand(input, event::expand)
+}
+
+#[proc_macro_derive(Queueable, attributes(serde))]
+pub fn queueable(input: TokenStream) -> TokenStream {
+    expand(input, queueable::expand)
 }
 
 #[proc_macro_derive(Mailable, attributes(mail))]

@@ -4,13 +4,13 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::container::Inject;
 use laravel::event::{Event, Queued, listener};
+use laravel::queue::Queueable;
 use laravel::queue::{self, Attempt, IntoMiddleware, Job, Next, middleware};
 use laravel::testing::RunsJobs;
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-#[derive(Debug, Event, Serialize, Deserialize)]
+#[derive(Debug, Event, Queueable)]
 struct OrderPlaced {
     order_id: i64,
     total: i64,
@@ -156,7 +156,7 @@ async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
     .assert_failed();
 }
 
-#[derive(Debug, Event, Serialize, Deserialize)]
+#[derive(Debug, Event, Queueable)]
 struct ShipmentSent {
     shipment_id: i64,
 }
@@ -310,7 +310,7 @@ async fn workers_run_queued_listeners_with_their_hooks() {
     assert_eq!(records.all(), ["receipt for 9 on database/emails as attempt 1"]);
 }
 
-#[derive(Debug, Event, Serialize, Deserialize)]
+#[derive(Debug, Event, Queueable)]
 struct ProductUpdated {
     product_id: i64,
     version: i64,

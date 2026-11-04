@@ -13,7 +13,7 @@ use crate::queue::{self, Provided};
 use crate::syntax;
 
 const OPTIONS: &str = "`at_dispatch`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
-     `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
+     `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for`, `max_wait` or `delete_when_missing_models`";
 
 pub(crate) enum Args {
     AfterCommit,
@@ -44,6 +44,10 @@ impl Parse for Args {
                     .replace(syntax::string(&option.value, "connection")?)
                     .is_some(),
                 Meta::NameValue(option) if key == "delay" => delay.replace(option.value).is_some(),
+                Meta::Path(_) if key == "delete_when_missing_models" => {
+                    job_options.push(option);
+                    false
+                }
                 Meta::NameValue(_) if job::NAMES.contains(&key.as_str()) => {
                     job_options.push(option);
                     false

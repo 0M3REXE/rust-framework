@@ -1,7 +1,7 @@
 //! Queues: jobs that run later, outside the request that dispatched them.
 //!
-//! A job is a serializable struct whose `impl` is marked with [`#[job]`](macro@job). Dispatching
-//! it pushes it to a connection, which keeps it until a worker runs it:
+//! A job is a [`Queueable`](derive@Queueable) struct with [`#[job]`](macro@job) on its `impl`.
+//! Dispatching it pushes it to a connection, which keeps it until a worker runs it:
 //!
 //! ```no_run
 //! use laravel::container::Inject;
@@ -9,7 +9,7 @@
 //! # pub struct AudioProcessor;
 //! # impl AudioProcessor { async fn process(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
 //!
-//! #[derive(serde::Serialize, serde::Deserialize)]
+//! #[derive(laravel::queue::Queueable)]
 //! pub struct ProcessPodcast {
 //!     pub podcast_id: i64,
 //! }
@@ -88,6 +88,7 @@ mod fake;
 mod job;
 mod middleware;
 mod payload;
+mod queueable;
 #[cfg(feature = "redis")]
 mod redis;
 #[cfg(feature = "sqs")]
@@ -125,10 +126,22 @@ pub(crate) use self::job::duplicate_names;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut, ParseIdError};
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place, Ran};
-#[doc(hidden)]
-pub use serde as __serde;
+pub use self::queueable::{MissingModels, Queueable};
 
-/// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
+/// What `#[derive(Queueable)]` expands to.
+#[doc(hidden)]
+pub mod __queueable {
+    #[cfg(feature = "database")]
+    pub(crate) use super::queueable::Group;
+    pub(crate) use super::queueable::serde_queueable;
+    pub use super::queueable::{
+        __check, __default, __default_with, __restore, __undecodable, Collect, DefaultKind, DefaultWith, Field, Fields,
+        Map, ModelField, ModelKind, Pending, Restorer, SerdeField, SerdeKind, Value,
+    };
+}
+
+/// Make a [`Queueable`](derive@Queueable) struct a queued job, from the `impl` holding its async
+/// `handle` method.
 ///
 /// `handle` consumes `self` and may take [`Inject<T>`](crate::container::Inject) services,
 /// [`Section<T>`](struct@crate::config::Section) config sections and an [`&Attempt`](Attempt), in any
@@ -156,6 +169,7 @@ pub use serde as __serde;
 /// | `retry_for = 1.hours()` | How long after dispatch it may keep being retried, instead of `tries` |
 /// | `debounce_for = 30.seconds()` | How long each dispatch waits. Only the latest with the same debounce ID runs |
 /// | `max_wait = 2.minutes()` | How long a debounced job's dispatches may keep waiting, with `debounce_for` |
+/// | `delete_when_missing_models` | Delete the job, rather than fail it, when a model's row is gone |
 ///
 /// Durations are [`ToSpan`](crate::time::ToSpan) spans, or any other duration.
 ///
@@ -166,7 +180,7 @@ pub use serde as __serde;
 /// # impl Invoices { async fn send(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
 /// # impl Invoices { async fn alert(&self, error: &laravel::Error) {} }
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// pub struct SendInvoice {
 ///     pub invoice_id: i64,
 /// }
@@ -184,14 +198,14 @@ pub use serde as __serde;
 /// ```
 ///
 /// ```compile_fail
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// struct Invalid;
 /// #[laravel::queue::job(tries = 0)]
 /// impl Invalid { async fn handle(self) {} }
 /// ```
 ///
 /// ```compile_fail
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// struct WaitsWithoutDebouncing;
 /// #[laravel::queue::job(max_wait = 2.minutes())]
 /// impl WaitsWithoutDebouncing { async fn handle(self) {} }
@@ -229,7 +243,7 @@ pub use laravel_rust_macros::job;
 ///     next.run().await
 /// }
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// pub struct SyncContacts {
 ///     pub account_id: i64,
 /// }
@@ -248,8 +262,9 @@ pub use laravel_rust_macros::job;
 /// ```
 pub use laravel_rust_macros::job_middleware as middleware;
 
-/// Make a serializable struct a batch or chain [`Callback`], from the `impl` holding its async
-/// `then`, `catch` or `finally` methods. `#[callback(name = "..")]` stores it under another name.
+/// Make a [`Queueable`](derive@Queueable) struct a batch or chain [`Callback`], from the `impl`
+/// holding its async `then`, `catch` or `finally` methods. `#[callback(name = "..")]` stores it
+/// under another name.
 ///
 /// A worker calls the methods the moment a batch or chain reaches their point, rather than
 /// queueing them: `then` once every job of a batch has succeeded, `catch` when a job fails for
@@ -270,7 +285,7 @@ pub use laravel_rust_macros::job_middleware as middleware;
 /// # impl Imports { async fn finish(&self, id: i64, jobs: u64) -> laravel::Result<()> { Ok(()) } }
 /// # impl Imports { async fn fail(&self, id: i64, error: String) -> laravel::Result<()> { Ok(()) } }
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// pub struct ImportFinished {
 ///     pub import_id: i64,
 /// }
@@ -290,9 +305,9 @@ pub use laravel_rust_macros::job_middleware as middleware;
 /// A chain can't call a `catch` that takes a `&Batch`:
 ///
 /// ```compile_fail
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct Ship;
+/// # #[derive(laravel::queue::Queueable)] pub struct Ship;
 /// # #[laravel::queue::job] impl Ship { async fn handle(self) {} }
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// pub struct BatchOnly;
 ///
 /// #[laravel::queue::callback]
@@ -312,7 +327,7 @@ pub use laravel_rust_macros::job_middleware as middleware;
 /// use laravel::queue::{self, Batch, callback};
 /// # pub struct Imports;
 /// # impl Imports { async fn finish(&self, id: i64, jobs: u64) -> laravel::Result<()> { Ok(()) } }
-/// # #[derive(serde::Serialize, serde::Deserialize)] struct ImportRow;
+/// # #[derive(laravel::queue::Queueable)] struct ImportRow;
 /// # #[queue::job] impl ImportRow { async fn handle(self) {} }
 ///
 /// #[callback]

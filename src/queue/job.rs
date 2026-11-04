@@ -7,20 +7,19 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::ZonedArithmetic;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Attempt, MiddlewareGroup};
+use super::{Attempt, MiddlewareGroup, Queueable};
 use crate::time::ExactDuration;
 use crate::{Error, Result};
 
-/// A unit of work the queue keeps and runs later: a serializable struct with a handler.
+/// A [`Queueable`] struct with a handler, which the queue keeps and runs later.
 ///
 /// Implement it with [`#[job]`](macro@super::job) on the struct's `impl`, which names the job,
 /// reads its options and resolves the handler's services. The struct's fields are the job's data,
-/// stored as JSON until it runs, so they must be `Serialize` and `Deserialize`.
-pub trait Job: Serialize + DeserializeOwned + Send + 'static {
+/// which the queue stores until the job runs.
+pub trait Job: Queueable {
     /// The name the queue stores the job under and finds it by. It defaults to the type's path,
     /// so moving or renaming the type orphans jobs already queued, unless `#[job(name = "..")]`
     /// keeps it. Names must be unique: an application with two jobs of the same name, including
@@ -66,9 +65,9 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     /// Run the job.
     fn handle(self, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
-    /// Clean up once the job has failed for good. It receives a copy decoded from the payload, so
-    /// changes `handle` made to its own copy are gone. A job that can't be decoded fails without
-    /// it, and an error from it is reported.
+    /// Clean up once the job has failed for good. It receives a copy restored from the payload,
+    /// with its models read again, so changes `handle` made to its own copy are gone. A job that
+    /// the worker can't restore fails without it, and the worker reports an error from it.
     fn failed(self, error: &Error, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send {
         let _ = (error, attempt);
         async { Ok(()) }
@@ -100,6 +99,8 @@ pub struct JobOptions {
     /// How long the first of a debounced job's waiting dispatches may wait before a dispatch runs
     /// without waiting, or `None` for no limit. Ignored without `debounce_for`.
     pub max_wait: Option<ExactDuration>,
+    /// Whether to delete the job, rather than fail it, when the row of one of its models is gone.
+    pub delete_when_missing_models: bool,
 }
 
 impl JobOptions {
@@ -165,6 +166,13 @@ impl JobOptions {
     #[must_use]
     pub fn max_wait(mut self, wait: impl Into<ZonedArithmetic>) -> Self {
         self.max_wait = Some(crate::clock::exact_duration(wait).into());
+        self
+    }
+
+    /// Delete the job, rather than fail it, when the row of one of its models is gone.
+    #[must_use]
+    pub const fn delete_when_missing_models(mut self) -> Self {
+        self.delete_when_missing_models = true;
         self
     }
 }
@@ -268,8 +276,9 @@ mod sealed {
     impl Result for crate::Result<()> {}
 }
 
-type Run = fn(Value, Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>>;
-type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> Result<BoxFuture<'a, Result<()>>>;
+/// Restore a job from its data, then return the future that runs it.
+type Run = fn(Value, Arc<Attempt>) -> BoxFuture<'static, Result<BoxFuture<'static, Result<()>>>>;
+type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> BoxFuture<'a, Result<BoxFuture<'a, Result<()>>>>;
 
 /// A job type the queue can run from a payload, registered by [`#[job]`](macro@super::job).
 #[doc(hidden)]
@@ -313,50 +322,65 @@ impl __Registration {
         (self.options)()
     }
 
-    pub(crate) fn run(&self, data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
+    /// Restore the job from `data`, then return the future that runs it.
+    pub(crate) fn run(
+        &self,
+        data: Value,
+        attempt: Arc<Attempt>,
+    ) -> BoxFuture<'static, Result<BoxFuture<'static, Result<()>>>> {
         (self.run)(data, attempt)
     }
 
+    /// Restore the job from `data`, then return the future that runs its `failed` hook.
     pub(crate) fn failed<'a>(
         &self,
         data: Value,
         error: &'a Error,
         attempt: &'a Attempt,
-    ) -> Result<BoxFuture<'a, Result<()>>> {
+    ) -> BoxFuture<'a, Result<BoxFuture<'a, Result<()>>>> {
         (self.failed)(data, error, attempt)
     }
 }
 
 inventory::collect!(__Registration);
 
-fn run<J: Job>(data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
-    let job = decode::<J>(data)?;
+fn run<J: Job>(data: Value, attempt: Arc<Attempt>) -> BoxFuture<'static, Result<BoxFuture<'static, Result<()>>>> {
+    Box::pin(async move {
+        let job = restore::<J>(data).await?;
 
-    Ok(Box::pin(async move {
-        let middleware = job.middleware();
-        let handle = {
-            let attempt = Arc::clone(&attempt);
-            Box::pin(async move {
-                if let Some(id) = attempt.debounce_id() {
-                    super::debounce::running(J::NAME, id).await;
-                }
-                job.handle(&attempt).await
-            })
-        };
+        Ok(Box::pin(async move {
+            let middleware = job.middleware();
+            let handle = {
+                let attempt = Arc::clone(&attempt);
+                Box::pin(async move {
+                    if let Some(id) = attempt.debounce_id() {
+                        super::debounce::running(J::NAME, id).await;
+                    }
+                    job.handle(&attempt).await
+                })
+            };
 
-        middleware.run(attempt, handle).await
-    }))
+            middleware.run(attempt, handle).await
+        }) as BoxFuture<'static, Result<()>>)
+    })
 }
 
-fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Result<BoxFuture<'a, Result<()>>> {
-    let job = decode::<J>(data)?;
+fn failed<'a, J: Job>(
+    data: Value,
+    error: &'a Error,
+    attempt: &'a Attempt,
+) -> BoxFuture<'a, Result<BoxFuture<'a, Result<()>>>> {
+    Box::pin(async move {
+        let job = restore::<J>(data).await?;
 
-    Ok(Box::pin(job.failed(error, attempt)))
+        Ok(Box::pin(job.failed(error, attempt)) as BoxFuture<'a, Result<()>>)
+    })
 }
 
-fn decode<J: Job>(data: Value) -> Result<J> {
-    serde_json::from_value(data)
-        .map_err(|error| crate::abort_with(500, format!("the job `{}` couldn't be decoded: {error}", J::NAME)))
+pub(crate) async fn restore<J: Job>(data: Value) -> Result<J> {
+    J::__restore(data)
+        .await
+        .map_err(|error| super::queueable::restore_error("job", J::NAME, error))
 }
 
 fn registry() -> &'static HashMap<&'static str, &'static __Registration> {

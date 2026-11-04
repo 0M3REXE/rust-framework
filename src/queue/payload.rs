@@ -8,7 +8,9 @@ use tracing::Instrument;
 use super::attempt::{Effects, Requested};
 use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
+use super::fake::Dispatched;
 use super::job::__Registration;
+use super::queueable::{MissingModels, Undecodable};
 use super::{Attempt, JobId};
 use crate::context::{Context, Values};
 use crate::exceptions::panic;
@@ -41,6 +43,9 @@ pub(crate) struct Payload {
     #[cfg(feature = "opentelemetry")]
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub(crate) trace: std::collections::HashMap<String, String>,
+    /// The job as it was dispatched, which a queue fake's assertions read.
+    #[serde(skip)]
+    pub(crate) dispatched: Dispatched,
 }
 
 #[derive(Debug)]
@@ -92,6 +97,7 @@ impl Payload {
             batch: None,
             #[cfg(feature = "opentelemetry")]
             trace: crate::foundation::opentelemetry::job_trace(&tracing::Span::current()),
+            dispatched: job.dispatched,
         }
     }
 
@@ -138,10 +144,11 @@ impl Payload {
                 return Ran::ended(Outcome::Debounced);
             }
             let attempt = Arc::new(Attempt::new(self, registered.name(), place));
-            let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
-                Ok(handle) => panic::catch(handle).await,
-                Err(error) => return Ran::failed(error),
+            let handle = match panic::catch(registered.run(self.data.clone(), Arc::clone(&attempt))).await {
+                Ok(handle) => handle,
+                Err(error) => return Ran::ended(unrestorable(registered, error)),
             };
+            let result = panic::catch(handle).await;
             let Effects {
                 requested,
                 chain: jobs,
@@ -287,9 +294,11 @@ impl Payload {
 
         self.in_context_with(values, async {
             let attempt = Attempt::new(self, registered.name(), place);
-            let failed = match registered.failed(self.data.clone(), error, &attempt) {
+            // A job that couldn't be restored to run has already reported why...
+            let failed = match panic::catch(registered.failed(self.data.clone(), error, &attempt)).await {
                 Ok(failed) => panic::catch(failed).await,
-                Err(_) => Ok(()),
+                Err(_) if is_unrestorable(error) => Ok(()),
+                Err(restoring) => Err(restoring),
             };
             if let Err(error) = failed {
                 Context::expect("a failed job's hook").report(error);
@@ -317,6 +326,22 @@ impl Payload {
 
         context.scope(future).await
     }
+}
+
+/// How a job ends when it couldn't be restored from its payload: deleted when a model is gone and
+/// the job allows it, failed for good when a model is gone or the data doesn't decode, and
+/// retried when a query failed.
+fn unrestorable(registered: &__Registration, error: Error) -> Outcome {
+    if error.is::<MissingModels>() && registered.options().delete_when_missing_models {
+        return Outcome::Deleted;
+    }
+    let retry = !is_unrestorable(&error);
+
+    Outcome::Failed { error, retry }
+}
+
+fn is_unrestorable(error: &Error) -> bool {
+    error.is::<MissingModels>() || error.is::<Undecodable>()
 }
 
 #[derive(Debug)]

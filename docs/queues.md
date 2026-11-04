@@ -9,6 +9,7 @@
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
 - [Creating jobs](#creating-jobs)
+    - [Models in jobs](#models-in-jobs)
     - [Job names](#job-names)
     - [Debounced jobs](#debounced-jobs)
 - [Dispatching jobs](#dispatching-jobs)
@@ -243,16 +244,16 @@ Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) d
 <a name="creating-jobs"></a>
 ## Creating jobs
 
-A job is a struct that derives `Serialize` and `Deserialize`, with `#[job]` on the `impl` that holds its `handle` method. Put jobs in any module, such as `src/jobs/`. There's nothing to register:
+A job is a struct that derives `Queueable`, with `#[job]` on the `impl` that holds its `handle` method. Put jobs in any module, such as `src/jobs/`. There's nothing to register:
 
 ```rust
 // src/jobs/process_podcast.rs
 use laravel::container::Inject;
-use laravel::queue::job;
+use laravel::queue::{Queueable, job};
 
 use crate::services::AudioProcessor;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub struct ProcessPodcast {
     pub podcast_id: i64,
 }
@@ -265,11 +266,51 @@ impl ProcessPodcast {
 }
 ```
 
-The queue stores the job's fields as JSON until a worker runs it, so a job carries IDs and other plain data, not database connections or open files. Here, the job carries the podcast's ID and looks up what it needs when it runs.
+The queue stores the job's fields until a worker runs it, so a job carries plain data and [models](#models-in-jobs), not database connections or open files. Here, the job carries the podcast's ID and looks up what it needs when it runs.
 
 `handle` consumes the job and returns `()` or `laravel::Result<()>`. Besides `self`, it may take [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the job's [`&Attempt`](#inside-a-job), in any order.
 
 Each job runs in a fresh [application context](context.md), so `config`, `resolve`, URLs, and `once` all work, but there's no request or session. The context starts with the [context values](context.md) of the code that dispatched the job, so a value such as the current tenant carries over to the job.
+
+<a name="models-in-jobs"></a>
+### Models in jobs
+
+A job's fields may hold models. The queue stores only each model's key. Before `handle` runs, the worker reads the row again, so the job sees the row as it is then, not as it was when you dispatched the job:
+
+```rust
+// src/jobs/send_welcome_email.rs
+use laravel::model::update;
+use laravel::queue::{Queueable, job};
+
+use crate::models::User;
+
+#[derive(Queueable)]
+pub struct SendWelcomeEmail {
+    pub user: User,
+}
+
+#[job]
+impl SendWelcomeEmail {
+    async fn handle(mut self) -> laravel::Result<()> {
+        // Send the welcome email to self.user.email...
+
+        update!(self.user { welcomed: true }).await?;
+
+        Ok(())
+    }
+}
+```
+
+Dispatch the job with the model, as in `SendWelcomeEmail { user }.dispatch().await?`. An `Option<User>` or `Vec<User>` field works the same way. The worker reads the model without its relationships, so load the ones `handle` needs, as in `self.user.load(User::posts).await?`. A queued listener on the model event [`Updated`](models.md#events) gets the names of the changed columns but not their values.
+
+If a model's row is gone by the time the job runs, the job fails for good with a `MissingModels` error, because a retry can't bring the row back. A `Vec<User>` field instead leaves out the users whose rows are gone, and the job runs with the rest. When a missing row means the work no longer matters, add `delete_when_missing_models` to delete the job instead:
+
+```rust
+#[job(delete_when_missing_models)]
+impl SendWelcomeEmail {
+    // ...
+}
+```
 
 <a name="job-names"></a>
 ### Job names
@@ -283,7 +324,19 @@ impl ProcessPodcast {
 }
 ```
 
-Jobs queued before you add a field don't have that field, so give new fields a default with `#[serde(default)]`.
+Jobs already on the queue keep the fields you dispatched them with. When you add a field, give it a default with `#[serde(default)]`, so those jobs still run. To rename a field, keep its old name as an `alias`:
+
+```rust
+#[derive(Queueable)]
+pub struct ProcessPodcast {
+    #[serde(alias = "podcast_id")]
+    pub episode_id: i64,
+    #[serde(default)]
+    pub transcribe: bool,
+}
+```
+
+A model field takes `#[serde(default)]` only as an `Option` or a `Vec`.
 
 <a name="debounced-jobs"></a>
 ### Debounced jobs
@@ -292,11 +345,11 @@ Sometimes only the latest of many quick dispatches needs to run. For example, a 
 
 ```rust
 use laravel::container::Inject;
-use laravel::queue::job;
+use laravel::queue::{Queueable, job};
 
 use crate::services::Search;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub struct UpdateSearchIndex {
     pub product_id: i64,
 }
@@ -451,6 +504,7 @@ With these options, a job that keeps failing waits 10 seconds before its second 
 | `max_errors = 3` | How many runs may fail. See [Limiting errors](#limiting-errors) | No limit besides `tries` |
 | `debounce_for`, `max_wait` | See [Debounced jobs](#debounced-jobs) | Not debounced |
 | `name = "podcasts.process"` | See [Job names](#job-names) | The type's path |
+| `delete_when_missing_models` | See [Models in jobs](#models-in-jobs) | The job fails |
 
 A job's options are part of its type, so changing them also changes the jobs already on the queue.
 
@@ -558,7 +612,7 @@ impl ProcessPodcast {
 }
 ```
 
-`failed` receives a fresh copy of the job, decoded from its stored data, so changes that `handle` made to its own copy are gone.
+`failed` receives a fresh copy of the job, restored from its stored data, so changes that `handle` made to its own copy are gone. The worker reads the copy's models again.
 
 <a name="job-middleware"></a>
 ## Job middleware
@@ -746,15 +800,15 @@ queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
     .await?;
 ```
 
-A callback is like a job: a struct that derives `Serialize` and `Deserialize`, because the chain stores it until it's needed. Mark its `impl` with `#[callback]`, and give it a `catch` method, which takes the failed job's error:
+A callback is a struct that derives `Queueable`, like a job, because the chain stores it until it's needed. Mark its `impl` with `#[callback]`, and give it a `catch` method, which takes the failed job's error:
 
 ```rust
 use laravel::container::Inject;
-use laravel::queue::callback;
+use laravel::queue::{Queueable, callback};
 
 use crate::services::Podcasts;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub struct PodcastFailed {
     pub podcast_id: i64,
 }
@@ -850,11 +904,11 @@ This callback marks the import as complete, or as failed:
 
 ```rust
 use laravel::container::Inject;
-use laravel::queue::{Batch, callback};
+use laravel::queue::{Batch, Queueable, callback};
 
 use crate::services::Imports;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub struct ImportFinished {
     pub import_id: i64,
 }
@@ -1215,7 +1269,7 @@ async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
 
 The predicate receives the job, along with its `id()`, `connection()`, `queue()`, and `delay()`. `delay()` compares equal to a span, as in `job.delay() == 10.minutes()`. The fake also has `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
 
-The fake records jobs dispatched inside a transaction once it commits. It stores each job and reads it back, as the queue would, so a job that doesn't survive serialization fails the test.
+The fake records jobs dispatched inside a transaction once it commits. It stores each job and checks that the job reads back, as the queue would, so a job that the queue can't read back fails the test. The predicate sees the job as you dispatched it, so a model field such as `job.user` needs no database.
 
 To fake only some jobs, select them with `only`, or fake every job except some with `except`. The others are dispatched as usual:
 

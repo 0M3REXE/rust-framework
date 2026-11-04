@@ -167,13 +167,14 @@ The listeners run in a background task of the same process, and Laravel Rust rep
 <a name="queued-listeners"></a>
 ## Queued listeners
 
-When a listener does slow work, such as sending an email or calling another service, run it on the [queue](queues.md) with `#[listener(queued)]`. The queue stores the event as JSON, so the event must also derive `Serialize` and `Deserialize`:
+When a listener does slow work, such as sending an email or calling another service, run it on the [queue](queues.md) with `#[listener(queued)]`. The queue stores the event until a worker runs the listener, so the event must also derive `Queueable`:
 
 ```rust
 use laravel::event::{Event, listener};
+use laravel::queue::Queueable;
 use laravel::mail;
 
-#[derive(Event, Serialize, Deserialize)]
+#[derive(Event, Queueable)]
 pub struct OrderPlaced {
     pub order_id: i64,
     pub email: String,
@@ -191,6 +192,8 @@ pub async fn send_receipt(event: Event<OrderPlaced>) -> laravel::Result<()> {
 Dispatching the event now pushes a job that holds the event, and a [queue worker](queues.md#running-the-worker) runs the listener. The event's other listeners run in the dispatch as usual. Inside a database transaction, the job waits for the transaction to commit, as every [queued job](queues.md#database-transactions) does.
 
 A queued listener runs like a [job](queues.md#inside-a-job). After the event, it may take `Inject<T>` services, `Section<T>` config sections, and an `&Attempt`, which lets the listener release, delete, or fail its job.
+
+As in a job, the event's fields may hold [models](queues.md#models-in-jobs), which the worker reads again before the listener runs.
 
 <a name="queue-options"></a>
 ### Queue options

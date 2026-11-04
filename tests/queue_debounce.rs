@@ -3,13 +3,13 @@ use std::time::Duration;
 use laravel::Application;
 use laravel::config::Env;
 use laravel::container::Inject;
+use laravel::queue::Queueable;
 use laravel::queue::{self, Attempt, IntoMiddleware, Next, job, middleware};
 use laravel::time::ToSpan;
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Reindex {
     product: u32,
     revision: String,
@@ -35,7 +35,7 @@ impl Reindex {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct RebuildSitemap(u32);
 
 #[job(debounce_for = 30.seconds())]
@@ -69,7 +69,7 @@ async fn the_sync_connection_runs_every_dispatch_straight_away() {
     );
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Recount {
     revision: u32,
     hold: bool,
@@ -145,7 +145,7 @@ async fn fakes_record_the_debounced_delay() {
     );
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Resync(u32);
 
 #[job(debounce_for = 10.seconds(), max_wait = 10.minutes())]
@@ -198,7 +198,7 @@ mod database {
     use super::*;
     use crate::queue::database::create_table;
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Queueable)]
     struct Note(String);
 
     #[job]

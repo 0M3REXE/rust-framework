@@ -417,6 +417,8 @@ struct Delivery {
     message: Message,
 }
 
+crate::queue::__queueable::serde_queueable!(Delivery);
+
 impl Job for Delivery {
     const NAME: &'static str = "laravel.broadcast.deliver.v1";
 

@@ -7,16 +7,16 @@ use laravel::config::queue::{FailedJobs, RedisQueue};
 use laravel::config::redis::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::foundation::ApplicationBuilder;
+use laravel::queue::Queueable;
 use laravel::queue::{Attempt, QueueSizes, job};
 use laravel::redis::{RedisManager, client};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use laravel::time::{Timestamp, ToSpan};
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 use crate::redis::{key, server};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Flaky {
     id: u32,
     failures: u32,
@@ -38,7 +38,7 @@ impl Flaky {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct ReleaseOnce;
 
 #[job(name = "redis.release_once", tries = 2)]
@@ -51,7 +51,7 @@ impl ReleaseOnce {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Note(String);
 
 #[job(name = "redis.note")]
@@ -61,7 +61,7 @@ impl Note {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Hold;
 
 #[derive(Default)]

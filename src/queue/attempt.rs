@@ -22,7 +22,7 @@ use crate::Error;
 /// # pub struct AudioProcessor;
 /// # impl AudioProcessor { async fn is_busy(&self) -> bool { false } }
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// pub struct ProcessPodcast {
 ///     pub podcast_id: i64,
 /// }

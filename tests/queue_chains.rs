@@ -7,6 +7,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::queue::ConnectionConfig;
 use laravel::container::Inject;
+use laravel::queue::Queueable;
 use laravel::queue::{self, Attempt, Callback, Job, callback, job};
 use laravel::testing::RunsJobs;
 use laravel::time::ToSpan;
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Queueable)]
 struct Step {
     name: String,
     then: Option<String>,
@@ -72,7 +73,7 @@ impl Step {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Publish(String);
 
 #[job(queue = "podcasts")]
@@ -87,7 +88,7 @@ impl Publish {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Alert(String);
 
 #[callback]
@@ -98,7 +99,7 @@ impl Alert {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Trail(String);
 
 fn trail() -> String {
@@ -126,7 +127,7 @@ impl Trail {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct SeeTrail;
 
 #[callback]
@@ -143,7 +144,7 @@ fn trail_chain(last: &str) -> queue::PendingChain {
 const TRAIL_RECORDS: [&str; 5] = ["a", "a>b", "a>b>c!", "catch sees a>b>c!", "failed hook sees a>b>c!"];
 
 /// Can't be encoded, since JSON object keys must be strings.
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Unencodable(BTreeMap<(u8, u8), u8>);
 
 #[job]
@@ -375,7 +376,7 @@ async fn running_jobs_add_to_their_chain_and_dispatch_sync_continues_it() {
     );
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct ReleaseAfter(Step);
 
 #[job]
@@ -487,7 +488,7 @@ async fn a_test_attempt_lists_the_jobs_it_added_without_running_them() {
     assert!(result.error().unwrap().to_string().contains("couldn't be encoded"));
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct AddsUnencodable;
 
 #[job]

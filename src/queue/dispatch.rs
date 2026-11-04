@@ -24,7 +24,7 @@ use crate::time::Moment;
 /// the transaction returns an `AfterCommitError` with the data committed.
 ///
 /// ```no_run
-/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # #[derive(laravel::queue::Queueable)]
 /// # pub struct ProcessPodcast { pub podcast_id: i64 }
 /// # #[laravel::queue::job]
 /// # impl ProcessPodcast { async fn handle(self) {} }
@@ -162,7 +162,7 @@ impl<J: Job> IntoFuture for PendingDispatch<J> {
 /// jobs are held until the transaction commits, as a [`dispatch`](super::dispatch) is.
 ///
 /// ```no_run
-/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # #[derive(laravel::queue::Queueable)]
 /// # pub struct NotifySubscriber { pub subscriber_id: i64 }
 /// # #[laravel::queue::job]
 /// # impl NotifySubscriber { async fn handle(self) {} }

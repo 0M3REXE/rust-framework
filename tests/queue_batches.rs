@@ -6,15 +6,15 @@ use laravel::config::Env;
 use laravel::config::database::ConnectionConfig as DatabaseConnection;
 use laravel::container::Inject;
 use laravel::db::{self, Driver};
+use laravel::queue::Queueable;
 use laravel::queue::{self, Attempt, Batch, BatchId, Callback, Job, callback, job};
 use laravel::testing::{MakesConsoleRequests, RunsJobs, TestCommandResult};
 use laravel::time::ToSpan;
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 use crate::queue::database::{create_failed_table, create_table};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Queueable)]
 struct Item {
     name: String,
     then: Option<String>,
@@ -83,7 +83,7 @@ impl Item {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Hold(String);
 
 #[job(tries = 2)]
@@ -97,7 +97,7 @@ impl Hold {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Note(String);
 
 #[callback]
@@ -923,7 +923,7 @@ async fn test_callbacks_run_against_a_batch_shaped_for_their_point() {
     assert!(app.callback(Picky).cancelled().then().await.is_err());
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Picky;
 
 #[callback]

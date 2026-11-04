@@ -95,8 +95,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
     let definition = quote! {
         #(#documentation)*
         #[expect(non_camel_case_types, reason = "callback constructors use their function's name")]
-        #[derive(::laravel::queue::__serde::Serialize, ::laravel::queue::__serde::Deserialize)]
-        #[serde(crate = "::laravel::queue::__serde")]
+        #[derive(::laravel::queue::Queueable)]
         #visibility struct #name(#(#visibility #captures),*);
     };
     let name = function.sig.ident.clone();

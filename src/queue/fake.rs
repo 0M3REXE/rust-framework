@@ -1,15 +1,17 @@
-use std::any::type_name;
+use std::any::{Any, type_name};
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+use serde_json::Value;
 
 use super::batch::{BatchId, BatchSpec};
 use super::callback::{Callback, EncodedCallback};
 use super::chain::Link;
 use super::payload::Payload;
-use super::{Job, JobId, QueueManager};
+use super::{Job, JobId, QueueManager, Queueable};
 use crate::context::Context;
 use crate::testing::{FakeGuard, FakeStack};
 use crate::time::ExactDuration;
@@ -21,8 +23,9 @@ use crate::time::ExactDuration;
 /// only selects certain jobs. HTTP requests, console commands and application scopes share the
 /// same fake, and separate applications never share one.
 ///
-/// Recorded jobs are decoded from their payloads for assertions, so a job that doesn't survive
-/// serialization fails its test.
+/// The fake still encodes each recorded job and checks that its payload decodes, so a job that
+/// the queue can't read back fails its test. Assertions read the job as you dispatched it, so its
+/// model fields need no database query.
 ///
 /// # Panics
 ///
@@ -31,7 +34,7 @@ use crate::time::ExactDuration;
 /// ```
 /// use laravel::{Application, queue};
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// struct ProcessPodcast { podcast_id: i64 }
 ///
 /// #[queue::job]
@@ -89,11 +92,11 @@ impl QueueFake {
         self
     }
 
-    /// The recorded jobs of this type, in dispatch order, each decoded from its payload.
+    /// The recorded jobs of this type, in dispatch order, each as you dispatched it.
     ///
     /// # Panics
     ///
-    /// Panics when a recorded job can't be decoded from its payload.
+    /// Panics when a recorded job's payload doesn't decode.
     pub fn pushed<J: Job>(&self) -> Vec<Pushed<J>> {
         let records: Vec<Record> = self
             .recording
@@ -104,16 +107,11 @@ impl QueueFake {
             .cloned()
             .collect();
 
-        // Decode outside the lock, since deserialization may reenter the application...
+        // Check outside the lock, since deserialization may reenter the application...
         records
             .into_iter()
             .map(|record| Pushed {
-                job: serde_json::from_value(record.payload.data).unwrap_or_else(|error| {
-                    panic!(
-                        "the job `{}` couldn't be decoded from its payload: {error}",
-                        type_name::<J>()
-                    )
-                }),
+                job: dispatched::<J>(&record.payload.dispatched, record.payload.data, "job"),
                 id: record.payload.id,
                 connection: record.connection,
                 queue: record.queue,
@@ -365,12 +363,12 @@ impl fmt::Debug for QueueFake {
     }
 }
 
-/// A job a [`QueueFake`] recorded, decoded from its payload. Dereferences to the job, but its own
+/// A job a [`QueueFake`] recorded, as you dispatched it. Dereferences to the job, but its own
 /// methods, such as `connection`, `queue`, `delay` and `chain`, take precedence over job methods
 /// with the same name, so call those through [`job`](Self::job). Job fields are unaffected.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Pushed<J> {
-    job: J,
+    job: Arc<J>,
     id: JobId,
     connection: String,
     queue: String,
@@ -379,9 +377,23 @@ pub struct Pushed<J> {
     catch: CallbackList,
 }
 
+impl<J> Clone for Pushed<J> {
+    fn clone(&self) -> Self {
+        Self {
+            job: Arc::clone(&self.job),
+            id: self.id,
+            connection: self.connection.clone(),
+            queue: self.queue.clone(),
+            delay: self.delay,
+            chain: self.chain.clone(),
+            catch: self.catch.clone(),
+        }
+    }
+}
+
 impl<J> Pushed<J> {
     /// The job.
-    pub const fn job(&self) -> &J {
+    pub fn job(&self) -> &J {
         &self.job
     }
 
@@ -417,8 +429,8 @@ impl<J> Pushed<J> {
     }
 }
 
-/// Jobs waiting in a chain or a batch, as a test sees them: each job's name, and the job decoded
-/// on request. A batch that's a step of a chain is named `batch`, and [`batch`](Self::batch)
+/// Jobs waiting in a chain or a batch, as a test sees them: each job's name, and the job as you
+/// dispatched it. A batch that's a step of a chain is named `batch`, and [`batch`](Self::batch)
 /// returns it.
 #[derive(Debug, Clone, Default)]
 pub struct JobList(Vec<Link>);
@@ -446,13 +458,14 @@ impl JobList {
         self.0.iter().map(Link::name).collect()
     }
 
-    /// The job at `index`, decoded, or `None` when there's no job there or it's another type.
+    /// The job at `index` as you dispatched it, or `None` when there's no job there or it's
+    /// another type.
     ///
     /// # Panics
     ///
-    /// Panics when the job at `index` is of this type but can't be decoded.
+    /// Panics when the job at `index` is of this type but its payload doesn't decode.
     #[must_use]
-    pub fn get<J: Job>(&self, index: usize) -> Option<J> {
+    pub fn get<J: Job>(&self, index: usize) -> Option<Arc<J>> {
         let Some(Link::Job(job)) = self.0.get(index) else {
             return None;
         };
@@ -460,12 +473,7 @@ impl JobList {
             return None;
         }
 
-        Some(serde_json::from_value(job.data.clone()).unwrap_or_else(|error| {
-            panic!(
-                "the chained job `{}` couldn't be decoded from its payload: {error}",
-                type_name::<J>()
-            )
-        }))
+        Some(dispatched(&job.dispatched, job.data.clone(), "chained job"))
     }
 
     /// The batch at `index`, or `None` when there's no batch there.
@@ -478,8 +486,8 @@ impl JobList {
     }
 }
 
-/// A batch's or chain's callbacks, as a test sees them: each callback's name, and the callback
-/// decoded on request.
+/// A batch's or chain's callbacks, as a test sees them: each callback's name, and the callback as
+/// you dispatched it.
 #[derive(Debug, Clone, Default)]
 pub struct CallbackList(Vec<EncodedCallback>);
 
@@ -502,20 +510,17 @@ impl CallbackList {
         self.0.iter().map(|callback| callback.callback.as_str()).collect()
     }
 
-    /// The callback at `index`, decoded, or `None` when there's no callback there or it's
-    /// another type.
+    /// The callback at `index` as you dispatched it, or `None` when there's no callback there
+    /// or it's another type.
     ///
     /// # Panics
     ///
-    /// Panics when the callback at `index` is of this type but can't be decoded.
+    /// Panics when the callback at `index` is of this type but its payload doesn't decode.
     #[must_use]
-    pub fn get<C: Callback>(&self, index: usize) -> Option<C> {
+    pub fn get<C: Callback>(&self, index: usize) -> Option<Arc<C>> {
         let callback = self.0.get(index).filter(|callback| callback.callback == C::NAME)?;
 
-        Some(
-            serde_json::from_value(callback.data.clone())
-                .unwrap_or_else(|error| panic!("the callback `{}` couldn't be decoded: {error}", type_name::<C>())),
-        )
+        Some(dispatched(&callback.dispatched, callback.data.clone(), "callback"))
     }
 }
 
@@ -632,6 +637,46 @@ impl<J> Deref for Pushed<J> {
     fn deref(&self) -> &J {
         &self.job
     }
+}
+
+/// A job or callback as it was dispatched, kept beside its encoded data so a queue fake's
+/// assertions can read its models without a database. Payloads read from a queue have none.
+#[derive(Clone, Default)]
+pub(crate) struct Dispatched(Option<Arc<dyn Any + Send + Sync>>);
+
+impl Dispatched {
+    pub(crate) fn new<T: Any + Send + Sync>(value: T) -> Self {
+        Self(Some(Arc::new(value)))
+    }
+}
+
+/// Payloads compare by their encoded data.
+impl PartialEq for Dispatched {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for Dispatched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Dispatched")
+    }
+}
+
+/// The value as it was dispatched, once its payload is checked to decode.
+fn dispatched<Q: Queueable>(dispatched: &Dispatched, data: Value, kind: &str) -> Arc<Q> {
+    if let Err(error) = Q::__check(data) {
+        panic!(
+            "the {kind} `{}` couldn't be decoded from its payload: {error}",
+            type_name::<Q>()
+        );
+    }
+
+    dispatched
+        .0
+        .clone()
+        .and_then(|value| value.downcast().ok())
+        .unwrap_or_else(|| panic!("the {kind} `{}` wasn't recorded by a queue fake", type_name::<Q>()))
 }
 
 pub(super) type Fakes = FakeStack<Recording>;
