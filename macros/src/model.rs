@@ -154,8 +154,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         let Column { ident, ty, name, .. } = column;
         let required = column.required(key);
         let relations = setters(column, &columns, &relations);
+        let field = ident.unraw().to_string();
         quote_spanned!(ty.span()=> ::laravel::model::Field::<Self> {
             name: #name,
+            field: #field,
             value: |model| ::laravel::model::__value::<#ty>(&model.#ident),
             required: #required,
             relations: &[#(#relations),*],

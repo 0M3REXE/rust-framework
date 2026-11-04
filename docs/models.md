@@ -28,6 +28,7 @@
     - [Muting events](#muting-events)
     - [Which writes run hooks and events](#which-writes-run-hooks-and-events)
 - [Scopes](#scopes)
+- [Logging users in](#logging-users-in)
 
 Relationships between models have their own guide, [model relationships](model-relationships.md).
 
@@ -695,3 +696,29 @@ impl Document {
 
 let documents = Document::query().filter(Document::for_team(&team)).get().await?;
 ```
+
+<a name="logging-users-in"></a>
+## Logging users in
+
+A model that derives `Authenticatable` logs in with the session guard through `model::Users`, with no provider of your own:
+
+```rust
+use laravel::auth::Authenticatable;
+use laravel::hash::PasswordHash;
+use laravel::model::{self, model};
+
+#[model]
+#[derive(Clone, Debug, Authenticatable)]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+    pub password: PasswordHash,
+    pub remember_token: Option<String>,
+}
+
+Application::configure().with_auth(|auth, _| {
+    auth.session::<model::Users<User>>();
+});
+```
+
+`model::Users` finds users by key and by their `email` column, and writes new passwords as `update!` does. The [authentication guide](authentication.md#your-user-provider) covers the details.

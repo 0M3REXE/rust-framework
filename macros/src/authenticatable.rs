@@ -1,5 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::token::Comma;
@@ -12,15 +13,17 @@ enum Role {
     Id,
     Password,
     RememberToken,
+    Username,
     Email,
     EmailVerifiedAt,
 }
 
 impl Role {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Id,
         Self::Password,
         Self::RememberToken,
+        Self::Username,
         Self::Email,
         Self::EmailVerifiedAt,
     ];
@@ -30,6 +33,7 @@ impl Role {
             Self::Id => "id",
             Self::Password => "password",
             Self::RememberToken => "remember_token",
+            Self::Username => "username",
             Self::Email => "email",
             Self::EmailVerifiedAt => "email_verified_at",
         }
@@ -41,6 +45,7 @@ impl Role {
             Self::Id => ("the user's ID", "the ID field"),
             Self::Password => ("the user's password hash", "the hash field"),
             Self::RememberToken => ("the user's remember token", "the token field"),
+            Self::Username => ("the user's username", "the username field"),
             Self::Email => ("the user's email address", "the address field"),
             Self::EmailVerifiedAt => ("when the user verified their email", "the field"),
         }
@@ -93,19 +98,26 @@ impl<'a> UserFields<'a> {
     }
 
     /// The field marked with the role, or else the field named after it.
-    fn require(&self, role: Role) -> syn::Result<&'a Field> {
-        let field = self
-            .marked
+    /// The field marked with the role.
+    fn marked(&self, role: Role) -> Option<&'a Field> {
+        self.marked
             .iter()
             .find(|(other, _)| *other == role)
             .map(|(_, field)| *field)
-            .or_else(|| {
-                self.fields
-                    .iter()
-                    .find(|field| field.ident.as_ref().is_some_and(|ident| ident == role.name()))
-            });
+    }
 
-        field.ok_or_else(|| {
+    fn find(&self, role: Role) -> Option<&'a Field> {
+        self.marked(role).or_else(|| {
+            self.fields
+                .iter()
+                .find(|field| field.ident.as_ref().is_some_and(|ident| ident == role.name()))
+        })
+    }
+
+    /// The field marked with the role, or else the field named after it, or an error that asks for
+    /// one.
+    fn require(&self, role: Role) -> syn::Result<&'a Field> {
+        self.find(role).ok_or_else(|| {
             let name = role.name();
             let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
                 "an"
@@ -131,17 +143,33 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
     let id = fields.require(Role::Id)?;
     let password = fields.require(Role::Password)?;
     let remember_token = fields.require(Role::RememberToken)?;
+    // Only a marked field is the username, so a `username` handle beside `email` doesn't replace it.
+    let username = match fields.marked(Role::Username).or_else(|| fields.find(Role::Email)) {
+        Some(field) => {
+            let name = field_name(field).unraw().to_string();
+            quote!(::core::option::Option::Some(#name))
+        }
+        None => quote!(::core::option::Option::None),
+    };
 
     let id_type = &id.ty;
     let id = field_name(id);
-    let password = {
+    let (password, set_password) = {
         let field = field_name(password);
-        quote_spanned!(password.ty.span()=> ::laravel::auth::__private::PasswordField::password(&self.#field))
+        let span = password.ty.span();
+        (
+            quote_spanned!(span=> ::laravel::auth::__private::PasswordField::password(&self.#field)),
+            quote_spanned!(span=> ::laravel::auth::__private::PasswordField::set_password(&mut self.#field, password)),
+        )
     };
-    let remember_token = {
+    let (remember_token, set_remember_token) = {
         let field = field_name(remember_token);
-        quote_spanned!(remember_token.ty.span()=>
-            ::laravel::auth::__private::RememberTokenField::remember_token(&self.#field)
+        let span = remember_token.ty.span();
+        (
+            quote_spanned!(span=> ::laravel::auth::__private::RememberTokenField::remember_token(&self.#field)),
+            quote_spanned!(span=>
+                ::laravel::auth::__private::RememberTokenField::set_remember_token(&mut self.#field, token)
+            ),
         )
     };
     let (impl_generics, type_generics, where_clause) = user.generics.split_for_impl();
@@ -163,6 +191,19 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
                 #remember_token
             }
         }
+
+        #[automatically_derived]
+        impl #impl_generics ::laravel::auth::__private::DerivedAuthenticatable for #name #type_generics #where_clause {
+            const USERNAME: ::std::option::Option<&'static str> = #username;
+
+            fn set_password(&mut self, password: ::laravel::hash::PasswordHash) {
+                #set_password
+            }
+
+            fn set_remember_token(&mut self, token: ::std::string::String) {
+                #set_remember_token
+            }
+        }
     })
 }
 
@@ -177,12 +218,13 @@ pub(crate) fn expand_must_verify_email(user: DeriveInput) -> syn::Result<TokenSt
         let field = field_name(email);
         quote_spanned!(email.ty.span()=> ::core::convert::AsRef::<str>::as_ref(&self.#field))
     };
-    let verified = {
-        let field = field_name(verified_at);
-        quote_spanned!(verified_at.ty.span()=>
-            ::laravel::auth::__private::EmailVerifiedField::verified(&self.#field)
-        )
-    };
+    let verified_field = field_name(verified_at);
+    let verified = quote_spanned!(verified_at.ty.span()=>
+        ::laravel::auth::__private::EmailVerifiedField::verified(&self.#verified_field)
+    );
+    let verify = quote_spanned!(verified_at.ty.span()=>
+        ::laravel::auth::__private::EmailVerifiedField::verify(&mut user.#verified_field)
+    );
     if !user.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &user.generics,
@@ -215,6 +257,11 @@ pub(crate) fn expand_must_verify_email(user: DeriveInput) -> syn::Result<TokenSt
                         <#name as ::laravel::auth::MustVerifyEmail>::has_verified_email,
                     )
                 },
+                verify: |user| {
+                    if let ::core::option::Option::Some(user) = <dyn ::core::any::Any>::downcast_mut::<#name>(user) {
+                        #verify
+                    }
+                },
             }
         }
     })
@@ -226,7 +273,9 @@ fn roles(field: &Field) -> syn::Result<Vec<Role>> {
     for attribute in field.attrs.iter().filter(|attribute| attribute.path().is_ident("auth")) {
         attribute.parse_nested_meta(|meta| {
             let Some(role) = Role::ALL.into_iter().find(|role| meta.path.is_ident(role.name())) else {
-                return Err(meta.error("expected `id`, `password`, `remember_token`, `email`, or `email_verified_at`"));
+                return Err(meta.error(
+                    "expected `id`, `password`, `remember_token`, `username`, `email`, or `email_verified_at`",
+                ));
             };
             roles.push(role);
             Ok(())

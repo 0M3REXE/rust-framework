@@ -36,6 +36,7 @@ mod query;
 mod relation;
 mod route;
 mod update;
+mod users;
 mod write;
 
 use std::any::{Any, TypeId};
@@ -65,6 +66,7 @@ pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, 
 pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
 #[doc(hidden)]
 pub use self::update::UpdateBuilder;
+pub use self::users::Users;
 #[doc(hidden)]
 pub use self::write::{
     __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
@@ -290,6 +292,8 @@ pub struct Meta<M: Model> {
 pub struct Field<M> {
     /// The column's name.
     pub name: &'static str,
+    /// The name of the struct's field that holds the column.
+    pub field: &'static str,
     /// The model's value for the column.
     pub value: for<'a> fn(&'a M) -> Value<'a>,
     /// Whether a create must give the column a value: it isn't an `Option`, a `#[default]` column,
