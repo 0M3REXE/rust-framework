@@ -119,9 +119,10 @@ impl Builder {
     /// so the next page starts after that row without counting or skipping rows. Rows inserted
     /// while a reader pages through the results don't shift the pages.
     ///
-    /// Order the query by columns that together hold a different value for each row, such as
-    /// `created_at` and then `id`, and select those columns. A missing cursor, and text that isn't
-    /// a cursor of this ordering, is the first page.
+    /// Order the query by columns that together hold a different value for each row and can't be
+    /// NULL, such as `created_at` and then `id`, and select those columns. An ordered column may be
+    /// a select alias. A missing cursor, and text that isn't a cursor of this ordering, is the
+    /// first page.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -135,8 +136,9 @@ impl Builder {
     /// ```
     ///
     /// # Errors
-    /// Fails when the query has no `order_by`, orders by an expression that isn't a column, doesn't
-    /// select an ordered column, or has a `union`. Also fails when the connection can't be
+    /// Fails when the query has no `order_by`, orders by an expression that isn't a column or an
+    /// alias, doesn't select an ordered column, or has a `union`, and when a fetched row holds NULL
+    /// in an ordered column. Also fails when the connection can't be
     /// resolved, or on query or mapping errors.
     #[track_caller]
     pub fn cursor_paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<CursorPaginator<T>> {
@@ -144,7 +146,6 @@ impl Builder {
         crate::pagination::cursor_paginate(
             query,
             per_page,
-            None,
             |page| Box::pin(page.into_query().select()),
             |rows| Box::pin(async move { rows.iter().map(T::from_row).collect() }),
         )
@@ -991,6 +992,12 @@ impl<M> Builder<M> {
             || query.offset.is_some()
         {
             let mut inner = query.clone();
+            // A model query returns its table's columns, so distinct rows are distinct models...
+            if query.distinct
+                && let Some(table) = self.model_table
+            {
+                inner.columns.insert(0, col(format!("{table}.*")).into());
+            }
             if inner.columns.is_empty() {
                 inner.columns = inner.group_by.iter().cloned().map(Selection::from).collect();
             }

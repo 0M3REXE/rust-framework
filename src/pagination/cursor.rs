@@ -267,11 +267,10 @@ fn from_json(json: Json) -> Option<Value<'static>> {
 }
 
 /// Fetch the page after or before the request's cursor: `rows` reads one row more than the page
-/// holds, and `map` turns the page's rows into items. `key` orders a query that has no ordering.
+/// holds, and `map` turns the page's rows into items.
 pub(crate) fn cursor_paginate<M, T, R, F>(
     query: crate::db::Builder<M>,
     per_page: u64,
-    key: Option<crate::db::Order>,
     rows: R,
     map: F,
 ) -> Paginate<CursorPaginator<T>>
@@ -290,7 +289,7 @@ where
         let per_page = per_page.max(1);
         let cursor = requested.as_deref().and_then(Cursor::decode);
         Box::pin(async move {
-            let orders = query::orders(&query, key).map_err(|message| crate::abort_with(500, message).at(location))?;
+            let orders = query::orders(&query).map_err(|message| crate::abort_with(500, message).at(location))?;
             // A cursor from another ordering can't place a row, so it reads as the first page...
             let cursor = cursor.filter(|cursor| orders.iter().all(|order| cursor.value(&order.column).is_some()));
             let requested = requested.filter(|_| cursor.is_some());
@@ -298,6 +297,7 @@ where
             let page = query::page(query, &orders, cursor.as_ref(), backwards, per_page);
 
             let mut rows = rows(page).await?;
+            query::check_not_null(&rows, &orders).map_err(|error| error.at(location))?;
             let has_more = rows.len() as u64 > per_page;
             rows.truncate(usize::try_from(per_page).unwrap_or(usize::MAX));
             if backwards {
@@ -342,45 +342,73 @@ impl<T> Paginate<CursorPaginator<T>> {
 
 mod query {
     use super::Cursor;
-    use crate::db::{AnyRow, Builder, Condition, Direction, Expr, Order, Selection};
+    use crate::db::{AnyRow, Builder, ColumnName, Condition, Direction, Expr, ExprKind, Selection};
 
     /// A column the page is ordered by.
     pub(super) struct Ordered {
+        /// The name the row holds the column's value under.
         pub(super) column: String,
+        /// What the ordering names, which may be a select alias.
         expr: Expr,
+        /// What the cursor compares, with an alias replaced by the expression it names.
+        compared: Expr,
         direction: Direction,
     }
 
-    /// The query's ordering, or `key` when it has none. Each item must be a column, so each row's
-    /// value can be read back for its cursor.
-    pub(super) fn orders<M>(query: &Builder<M>, key: Option<Order>) -> Result<Vec<Ordered>, &'static str> {
+    /// The query's ordering. Each item must be a column or a select alias, so each row's value can
+    /// be read back for its cursor.
+    pub(super) fn orders<M>(query: &Builder<M>) -> Result<Vec<Ordered>, &'static str> {
         if !query.select.unions.is_empty() {
             return Err("`cursor_paginate` can't page through a `union`");
         }
-        let orders = match (query.select.order_by.as_slice(), key) {
-            ([], Some(key)) => vec![key],
-            ([], None) => return Err("`cursor_paginate` needs an `order_by`, so each row has one place in the order"),
-            (orders, _) => orders.to_vec(),
-        };
+        if query.select.order_by.is_empty() {
+            return Err("`cursor_paginate` needs an `order_by`, so each row has one place in the order");
+        }
 
-        orders
-            .into_iter()
+        query
+            .select
+            .order_by
+            .iter()
             .map(|order| {
                 let column = Selection::from(order.expr.clone())
                     .output_name()
                     .map(str::to_owned)
                     .ok_or("`cursor_paginate` orders by columns only, such as `\"created_at\"`")?;
+                // `WHERE` and `HAVING` can't name a select alias, so compare the expression...
+                let compared = aliased(query, &order.expr).unwrap_or_else(|| order.expr.clone());
+
                 Ok(Ordered {
                     column,
-                    expr: order.expr,
+                    expr: order.expr.clone(),
+                    compared,
                     direction: order.direction,
                 })
             })
             .collect()
     }
 
+    /// The expression that `expr` names when it's an unqualified column with a select alias's name.
+    fn aliased<M>(query: &Builder<M>, expr: &Expr) -> Option<Expr> {
+        let ExprKind::Column(column) = &expr.0 else {
+            return None;
+        };
+        let ColumnName::Named(name) = &column.name else {
+            return None;
+        };
+        if !column.qualifiers.is_empty() {
+            return None;
+        }
+
+        query
+            .select
+            .columns
+            .iter()
+            .find(|selection| selection.alias.as_deref() == Some(name.as_str()))
+            .map(|selection| selection.expr.clone())
+    }
+
     /// `query`, limited to one row more than a page, after `cursor` in the order, or before it
-    /// when `backwards`.
+    /// when `backwards`. A grouped query compares in `HAVING`, where aggregates can appear.
     pub(super) fn page<M>(
         mut query: Builder<M>,
         orders: &[Ordered],
@@ -393,7 +421,12 @@ mod query {
             _ => Direction::Desc,
         };
         if let Some(cursor) = cursor {
-            query = query.filter(after(orders, cursor, &direction));
+            let after = after(orders, cursor, &direction);
+            query = if query.select.group_by.is_empty() {
+                query.filter(after)
+            } else {
+                query.having(after)
+            };
         }
         query.select.order_by = orders
             .iter()
@@ -405,7 +438,7 @@ mod query {
     }
 
     /// The rows past `cursor` in the order: those past its first column's value, or equal to it and
-    /// past the rest...
+    /// past the rest.
     fn after(orders: &[Ordered], cursor: &Cursor, direction: &impl Fn(&Ordered) -> Direction) -> Condition {
         let (order, rest) = orders.split_first().expect("a cursor query has an ordering");
         let value = cursor
@@ -413,27 +446,46 @@ mod query {
             .cloned()
             .expect("the cursor has every ordered column");
         let past = match direction(order) {
-            Direction::Asc => order.expr.clone().gt(value.clone()),
-            Direction::Desc => order.expr.clone().lt(value.clone()),
+            Direction::Asc => order.compared.clone().gt(value.clone()),
+            Direction::Desc => order.compared.clone().lt(value.clone()),
         };
         if rest.is_empty() {
             return past;
         }
 
-        past | (order.expr.clone().eq(value) & after(rest, cursor, direction))
+        past | (order.compared.clone().eq(value) & after(rest, cursor, direction))
+    }
+
+    /// Fail when a row holds NULL in an ordered column. A cursor can't place such a row, so pages
+    /// would skip rows...
+    pub(super) fn check_not_null(rows: &[AnyRow], orders: &[Ordered]) -> crate::Result<()> {
+        for row in rows {
+            for order in orders {
+                if read(row, order)?.is_null() {
+                    let message = format!(
+                        "`cursor_paginate` can't order by `{}`, which is NULL in a row; order by columns that can't be NULL",
+                        order.column
+                    );
+                    return Err(crate::abort_with(500, message));
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn read(row: &AnyRow, order: &Ordered) -> crate::Result<crate::db::Value<'static>> {
+        row.value(&order.column).map_err(|_| {
+            let message = format!("`cursor_paginate` reads `{}` from each row, so select it", order.column);
+            crate::abort_with(500, message)
+        })
     }
 
     /// The cursor at `row`, pointing at the rows after it, or before it.
     pub(super) fn cursor_at(row: &AnyRow, orders: &[Ordered], points_to_next: bool) -> crate::Result<Cursor> {
         let values = orders
             .iter()
-            .map(|order| {
-                let value = row.value(&order.column).map_err(|_| {
-                    let message = format!("`cursor_paginate` reads `{}` from each row, so select it", order.column);
-                    crate::abort_with(500, message)
-                })?;
-                Ok((order.column.clone(), value))
-            })
+            .map(|order| Ok((order.column.clone(), read(row, order)?)))
             .collect::<crate::Result<_>>()?;
 
         Ok(Cursor { values, points_to_next })

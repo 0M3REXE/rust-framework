@@ -20,7 +20,7 @@ pub use self::expr::{
     Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
-pub(crate) use self::expr::{Requalify, SourceKind, row_number};
+pub(crate) use self::expr::{ColumnName, ExprKind, Requalify, SourceKind, row_number};
 
 /// Start a query on a table of the default connection. The connection is resolved when the query
 /// runs, so `db::using_connection` and open transactions apply.
@@ -96,6 +96,8 @@ pub struct Builder<M = ()> {
     pub(crate) creates: Entries<M>,
     /// The model's timestamp columns, which `update` and `upsert` set when the values don't.
     pub(crate) timestamps: Timestamps,
+    /// The table whose columns a model query returns, which its aggregates count distinct rows of.
+    pub(crate) model_table: Option<&'static str>,
     model: PhantomData<fn() -> M>,
 }
 
@@ -105,6 +107,7 @@ impl<M> Clone for Builder<M> {
             eager: self.eager.clone(),
             creates: self.creates.clone(),
             timestamps: self.timestamps,
+            model_table: self.model_table,
             ..self.retyped()
         }
     }
@@ -247,6 +250,7 @@ impl<M> Builder<M> {
             eager: Vec::new(),
             creates: Entries::default(),
             timestamps: Timestamps::default(),
+            model_table: None,
             model: PhantomData,
         }
     }
@@ -262,6 +266,7 @@ impl<M> Builder<M> {
             eager: Vec::new(),
             creates: Entries::default(),
             timestamps: Timestamps::default(),
+            model_table: None,
             model: PhantomData,
         }
     }

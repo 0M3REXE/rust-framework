@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::Model;
-use crate::db::{Condition, Expr, IntoColumn, IntoExpr, Order, Selection, col};
+use crate::db::{Condition, Direction, Expr, IntoColumn, IntoExpr, Nullable, Order, Selection, col};
 
 /// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
 /// per field.
@@ -161,13 +161,19 @@ impl<M: Model, T> Column<M, T> {
     }
 
     /// Order by this column, ascending.
-    pub fn asc(self) -> Order {
-        self.expr().asc()
+    pub const fn asc(self) -> ColumnOrder<M, T> {
+        ColumnOrder {
+            column: self,
+            direction: Direction::Asc,
+        }
     }
 
     /// Order by this column, descending.
-    pub fn desc(self) -> Order {
-        self.expr().desc()
+    pub const fn desc(self) -> ColumnOrder<M, T> {
+        ColumnOrder {
+            column: self,
+            direction: Direction::Desc,
+        }
     }
 
     /// The column as an expression, qualified with the model's table, such as `"users"."email"`.
@@ -234,9 +240,89 @@ impl<M: Model, T> From<Column<M, T>> for Expr {
 
 impl<M: Model, T> From<Column<M, T>> for Order {
     fn from(column: Column<M, T>) -> Self {
-        column.asc()
+        column.expr().asc()
     }
 }
+
+/// A model column with a direction, such as `Post::published_at.desc()`. It works wherever a query
+/// takes an [`Order`], and keeps the column's type for
+/// [`cursor_paginate`](crate::db::Builder::cursor_paginate).
+pub struct ColumnOrder<M, T> {
+    column: Column<M, T>,
+    direction: Direction,
+}
+
+impl<M: Model, T> fmt::Debug for ColumnOrder<M, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ColumnOrder")
+            .field("column", &self.column.name)
+            .field("direction", &self.direction)
+            .finish()
+    }
+}
+
+impl<M: Model, T> From<ColumnOrder<M, T>> for Order {
+    fn from(order: ColumnOrder<M, T>) -> Self {
+        order.column.expr().order(order.direction)
+    }
+}
+
+/// The columns a model's [`cursor_paginate`](crate::db::Builder::cursor_paginate) orders by: one
+/// column or a tuple of them, each ascending, as `Post::id`, or with a direction, as
+/// `Post::id.desc()`.
+///
+/// A cursor can't place a row whose ordered column is NULL, so a column of an `Option` type
+/// doesn't compile:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # use laravel::time::Timestamp;
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub published_at: Option<Timestamp> }
+/// let posts = Post::query().cursor_paginate(15, (Post::published_at.desc(), Post::id.desc()));
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`cursor_paginate` can't order by `{Self}`",
+    label = "expected columns of `{M}` that can't be NULL",
+    note = "a cursor can't place a row whose ordered column is NULL, so order by columns that aren't an `Option`, such as `(Post::created_at.desc(), Post::id.desc())`"
+)]
+pub trait CursorOrder<M> {
+    /// The ordering, first column first.
+    fn orders(self) -> Vec<Order>;
+}
+
+#[diagnostic::do_not_recommend]
+impl<M: Model, T: Nullable> CursorOrder<M> for Column<M, T> {
+    fn orders(self) -> Vec<Order> {
+        vec![self.into()]
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<M: Model, T: Nullable> CursorOrder<M> for ColumnOrder<M, T> {
+    fn orders(self) -> Vec<Order> {
+        vec![self.into()]
+    }
+}
+
+macro_rules! cursor_orders {
+    ($($item:ident),+) => {
+        #[diagnostic::do_not_recommend]
+        impl<M, $($item: CursorOrder<M>),+> CursorOrder<M> for ($($item,)+) {
+            #[expect(non_snake_case, reason = "the bindings take the type parameters' names")]
+            fn orders(self) -> Vec<Order> {
+                let ($($item,)+) = self;
+                let mut orders = Vec::new();
+                $(orders.extend($item.orders());)+
+                orders
+            }
+        }
+    };
+}
+
+cursor_orders!(A, B);
+cursor_orders!(A, B, C);
+cursor_orders!(A, B, C, D);
 
 impl<M: Model, T> From<Column<M, T>> for Selection {
     fn from(column: Column<M, T>) -> Self {

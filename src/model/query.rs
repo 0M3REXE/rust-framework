@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
 use super::relation::{Loader, load_all};
-use super::{Column, Model, ModelNotFound, Timestamps};
+use super::{Column, CursorOrder, Model, ModelNotFound, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Condition, Decode, IntoExpr, col};
 use crate::db::{On, Source};
@@ -19,6 +19,7 @@ use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 pub fn __query<M: Model>() -> Builder<M> {
     let mut query = Builder::new(on::<M>(), Source::from(M::META.table));
     query.timestamps = Timestamps::of::<M>();
+    query.model_table = Some(M::META.table);
     query
 }
 
@@ -100,30 +101,34 @@ impl<M: Model> Builder<M> {
     }
 
     /// Fetch the page of `per_page` models after the current request's `cursor` query parameter,
-    /// with the query's relations loaded. A page's cursor holds the ordered columns' values of its
-    /// last model, so the next page starts after it. A query with no `order_by` is ordered by the
-    /// model's key. See [`Builder::cursor_paginate`](crate::db::Builder::cursor_paginate).
+    /// ordered by `order`, with the query's relations loaded. A page's cursor holds the ordered
+    /// columns' values of its last model, so the next page starts after it. `order` replaces the
+    /// query's ordering. Its columns must together hold a different value for each model, so end
+    /// it with the key. See [`Builder::cursor_paginate`](crate::db::Builder::cursor_paginate).
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub title: String }
+    /// # use laravel::time::Timestamp;
+    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub created_at: Timestamp }
     /// # async fn example() -> laravel::Result<()> {
-    /// let posts = Post::query().order_by(Post::id.desc()).cursor_paginate(15).await?;
+    /// let posts = Post::query().cursor_paginate(15, (Post::created_at.desc(), Post::id.desc())).await?;
+    /// let oldest_first = Post::query().cursor_paginate(15, Post::id).await?;
     /// # Ok(()) }
     /// ```
     ///
+    /// A column of an `Option` type doesn't compile, because a cursor can't place a NULL.
+    ///
     /// # Errors
-    /// Fails when the query orders by an expression that isn't a column, or has a `union`. Also
-    /// fails when the connection can't be resolved, or on query or mapping errors.
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
-    pub fn cursor_paginate(&self, per_page: u64) -> Paginate<CursorPaginator<M>> {
+    pub fn cursor_paginate(&self, per_page: u64, order: impl CursorOrder<M>) -> Paginate<CursorPaginator<M>> {
         let location = self.call_site();
         let loaders = self.eager.clone();
-        let query = self.clone().called_at(location);
+        let mut query = self.clone().called_at(location);
+        query.select.order_by = order.orders();
         crate::pagination::cursor_paginate(
             query,
             per_page,
-            Some(M::META.key.expr().asc()),
             |page| Box::pin(page.model_rows().into_query().select()),
             move |rows| {
                 Box::pin(async move {

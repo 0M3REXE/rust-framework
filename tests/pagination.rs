@@ -44,6 +44,17 @@ pub struct Article {
     pub author: BelongsTo<Author>,
 }
 
+#[derive(db::FromRow)]
+struct Doubled {
+    doubled: i64,
+}
+
+#[derive(db::FromRow)]
+struct Busiest {
+    author_id: i64,
+    articles: i64,
+}
+
 #[derive(Debug, db::FromRow, Serialize)]
 struct Headline {
     id: i64,
@@ -92,9 +103,7 @@ fn app() -> Application {
                 });
                 route.get("/articles", async || {
                     let articles = Article::query()
-                        .order_by(Article::published_at.desc())
-                        .order_by(Article::id.desc())
-                        .cursor_paginate(2)
+                        .cursor_paginate(2, (Article::published_at.desc(), Article::id.desc()))
                         .await?
                         .with_query_string();
                     Ok::<_, laravel::Error>(Json(articles))
@@ -494,19 +503,62 @@ async fn cursor_contract(app: Application) -> laravel::Result<()> {
         assert_eq!(start.previous_cursor(), None);
         assert!(start.next_cursor().is_some());
 
-        let articles = Article::query().with(Article::author).cursor_paginate(3).await?;
+        let articles = Article::query()
+            .order_by(Article::title.desc())
+            .with(Article::author)
+            .cursor_paginate(3, Article::id)
+            .await?;
         let rest = Article::query()
             .with(Article::author)
-            .cursor_paginate(3)
+            .cursor_paginate(3, Article::id)
             .cursor(articles.next_cursor().unwrap())
             .await?;
         assert_eq!(
             titles_of(&articles, article_title),
             ["A", "B", "C"],
-            "an unordered model query pages by its key"
+            "the cursor's ordering replaces the query's"
         );
         assert_eq!(titles_of(&rest, article_title), ["D", "E"]);
         assert_eq!(rest.items()[1].author.name, "Ursula");
+
+        // `WHERE` can't name a select alias, so the cursor compares the aliased expression...
+        let doubled = db::table("articles")
+            .select(("id", (col("id") * 2).alias("doubled")))
+            .order_by(col("doubled").desc());
+        let first = doubled.cursor_paginate::<Doubled>(2).await?;
+        let next = doubled
+            .cursor_paginate::<Doubled>(2)
+            .cursor(first.next_cursor().unwrap())
+            .await?;
+        assert_eq!(next.items().iter().map(|row| row.doubled).collect::<Vec<_>>(), [6, 4]);
+
+        // A grouped query compares in `HAVING`, where an aggregate can appear...
+        db::table("articles")
+            .insert(values! { author_id: 2, title: "F", published_at: "2026-01-05T09:00:00Z".parse::<Timestamp>().unwrap() })
+            .await?;
+        let busiest = db::table("articles")
+            .select(("author_id", col("*").count().alias("articles")))
+            .group_by(["author_id"])
+            .order_by(col("articles").desc())
+            .order_by("author_id");
+        let first = busiest.cursor_paginate::<Busiest>(1).await?;
+        let next = busiest
+            .cursor_paginate::<Busiest>(1)
+            .cursor(first.next_cursor().unwrap())
+            .await?;
+        assert_eq!((first.items()[0].author_id, first.items()[0].articles), (1, 5));
+        assert_eq!((next.items()[0].author_id, next.items()[0].articles), (2, 1));
+        assert_eq!(next.next_cursor(), None);
+
+        // A distinct model query counts distinct models, not distinct joined rows...
+        db::table("authors").insert(values! { name: "Octavia" }).await?;
+        let authors = Author::query()
+            .join("articles", col("articles.author_id").eq(col("authors.id")))
+            .distinct()
+            .order_by(Author::id)
+            .paginate(10)
+            .await?;
+        assert_eq!((authors.total(), authors.items().len()), (2, 2));
 
         Ok(())
     })
@@ -612,5 +664,41 @@ async fn cursor_pagination_needs_ordered_columns_it_can_read_back() {
             "`cursor_paginate` orders by columns only, such as `\"created_at\"`",
             "`cursor_paginate` reads `id` from each row, so select it",
         ]
+    );
+}
+
+#[tokio::test]
+async fn cursor_pagination_fails_on_a_null_in_an_ordered_column_instead_of_skipping_rows() {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+    let app = cursor_app(connection);
+
+    let error = app
+        .scope(async || {
+            let connection = db::default_connection()?;
+            connection
+                .schema()
+                .create("scores", |table| {
+                    table.id();
+                    table.big_integer("score").nullable();
+                })
+                .await?;
+            db::table("scores")
+                .insert([values! { score: Some(3) }, values! { score: None::<i64> }])
+                .await?;
+
+            db::table("scores")
+                .order_by("score")
+                .order_by("id")
+                .cursor_paginate::<(i64, Option<i64>)>(5)
+                .await
+                .map(|_| ())
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "`cursor_paginate` can't order by `score`, which is NULL in a row; order by columns that can't be NULL"
     );
 }

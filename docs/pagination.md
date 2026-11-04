@@ -93,18 +93,30 @@ It returns a `SimplePaginator`, which has the same methods as `Paginator` except
 `cursor_paginate` pages by position in the order instead of by page number. Each page's cursor holds the ordered columns' values of its last row, and the next page starts after that row. The database doesn't count or skip rows, so pages stay fast deep into a large table. Rows inserted while a reader pages through the results don't shift the pages, so a feed shows no row twice:
 
 ```rust
-let posts = db::table("posts")
-    .order_by(col("published_at").desc())
-    .order_by(col("id").desc())
-    .cursor_paginate::<Post>(15)
+let posts = Post::query()
+    .with(Post::user)
+    .cursor_paginate(15, (Post::created_at.desc(), Post::id.desc()))
     .await?;
 ```
 
-Order the query by columns that together hold a different value for each row, such as a timestamp and then the key. Select those columns too, because the cursor reads them from each row. A model query always selects them, and a model query with no `order_by` pages by the model's key.
+A model query takes its ordering as the second argument: one column, which sorts ascending, or a tuple of columns with directions. The ordering replaces any `order_by` on the query. Its columns must together hold a different value for each row, so end it with the key. A column of an `Option` type doesn't compile, because a cursor can't place a row whose ordered column is NULL.
+
+A query from `db::table` pages by its `order_by`. Select the ordered columns, because the cursor reads them from each row. An ordered column may be a select alias, and a grouped query may order by an aggregate's alias:
+
+```rust
+let posts = db::table("posts")
+    .select(["id", "title", "created_at"])
+    .order_by(col("created_at").desc())
+    .order_by(col("id").desc())
+    .cursor_paginate::<PostSummary>(15)
+    .await?;
+```
+
+The compiler can't see whether a `db::table` column holds NULL. When a fetched row holds NULL in an ordered column, `cursor_paginate` fails rather than skip rows. A NULL that sorts after the last page isn't fetched, so it can't fail, and that row is never shown. Order by columns that can't be NULL.
 
 The cursor comes from the request's `cursor` query parameter. A missing cursor, and text that isn't a cursor of this ordering, is the first page. `.cursor_name(..)` reads another parameter, and `.cursor(..)` passes a cursor yourself, such as one from a JSON body.
 
-A `CursorPaginator` links only to the previous and next pages. It has `previous_cursor()`, `next_cursor()`, `on_first_page()`, and `has_more_pages()`, but no page numbers or total. `cursor_paginate` fails when the query has no ordering, orders by an expression that isn't a column, or has a `union`.
+A `CursorPaginator` links only to the previous and next pages. It has `previous_cursor()`, `next_cursor()`, `on_first_page()`, and `has_more_pages()`, but no page numbers or total. A `db::table` query's `cursor_paginate` fails when the query has no ordering, orders by an expression that isn't a column or an alias, or has a `union`.
 
 <a name="choosing-the-page"></a>
 ### Choosing the page
