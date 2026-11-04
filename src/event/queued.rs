@@ -19,6 +19,9 @@ use crate::{Error, Result};
 /// from an impl with a `handle` function. Dispatching the event pushes a [`Queued`] job holding
 /// the event, and a worker runs [`handle`](Self::handle) with a copy decoded from the queue. The
 /// event is stored as JSON, so it must be `Serialize` and `Deserialize`.
+///
+/// If the connection can't take the job, the dispatch returns the connection's error. On the
+/// `sync` connection, the listener runs in the dispatch, and its error fails the dispatch.
 pub trait QueuedListener: Send + Sync + 'static {
     /// The event this listener handles.
     type Event: Serialize + DeserializeOwned + Send + Sync + 'static;
@@ -46,7 +49,8 @@ pub trait QueuedListener: Send + Sync + 'static {
     }
 
     /// Whether to queue the listener for this event. When it returns `false`, the listener
-    /// doesn't run.
+    /// doesn't run. It runs before the job is pushed, so inside a database transaction it runs
+    /// once the transaction commits.
     #[must_use]
     fn should_queue(event: &Self::Event) -> bool {
         let _ = event;

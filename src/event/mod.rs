@@ -381,7 +381,8 @@ impl fmt::Debug for Dispatcher {
 /// [`AfterCommitError`](crate::db::AfterCommitError) from the transaction. With no listeners,
 /// dispatch succeeds. The first error stops dispatch and returns to the caller, and dispatch
 /// doesn't undo earlier side effects. Cancellation drops the current listener future and skips
-/// the remaining listeners. Dispatch spawns no tasks.
+/// the remaining listeners. Dispatch spawns no tasks. Listeners run in the caller's context, so
+/// they resolve the same service instances as the caller.
 ///
 /// # Errors
 ///
@@ -432,8 +433,9 @@ pub(crate) fn dispatch_with<E: Send + Sync + 'static>(
 /// task, and the other listeners start straight away.
 /// The task keeps the caller's context and tracing span. The exception handler reports
 /// listener errors and panics. The task may finish during server shutdown or after the
-/// process's console command, and is cancelled at the deadline. The task runs in the
-/// process, with no durability, no retries, and no guarantees after the process exits.
+/// process's console command, and is cancelled at the deadline. Nested and test command
+/// invocations, and runtimes the application doesn't manage, don't wait for the task. The task
+/// runs in the process, with no durability, no retries, and no guarantees after the process exits.
 ///
 /// # Errors
 ///
