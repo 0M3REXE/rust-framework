@@ -53,6 +53,7 @@ pub struct SignUp {
 
 pub async fn sign_up(Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
     let password = hash::make(&form.password).await?;
+
     create!(User { name: &form.name, email: &form.email, password }).await?;
 
     Ok(Redirect::to("/login"))
