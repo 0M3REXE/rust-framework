@@ -53,7 +53,8 @@ impl Mailable for Message {
 /// and checks it.
 ///
 /// Every method is infallible. Rendering checks the addresses and headers, and renders the views,
-/// when the email is sent or queued.
+/// when the email is sent or queued. Each inline image needs a content ID of its own. A send needs
+/// at least one recipient, but no body, because a Resend template can supply one.
 ///
 /// ```
 /// use laravel::mail::{Attachment, Message};
@@ -141,7 +142,8 @@ impl Message {
     }
 
     /// The plain text body: a string, or a [`View`]. Replaces the text body that
-    /// [`view`](Self::view) generates.
+    /// [`view`](Self::view) generates. A view passed here displays its data as it is, without
+    /// escaping HTML, so `Q&A` stays `Q&A`.
     pub fn text(mut self, body: impl Into<Body>) -> Self {
         self.text = Some(body.into());
         self
@@ -154,6 +156,10 @@ impl Message {
     /// markup. The email converts that render to text: paragraphs separated by blank lines, links
     /// as `text: url`, headings underlined, and data tables as rows. A text body from
     /// [`text`](Self::text) wins, whether you call it before or after this method.
+    ///
+    /// Mail views render without the current request. They don't receive the session, a form's
+    /// validation errors, or data that [`view::share`](crate::view::share) added for the request.
+    /// Data that the application shares with every view still applies.
     ///
     /// ```no_run
     /// use laravel::mail::Message;

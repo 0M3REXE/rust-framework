@@ -22,7 +22,9 @@ use crate::time::ExactDuration;
 /// | `mailers` | | `resend`, `ses`, `log`, and `failover` over `resend` then `ses` |
 ///
 /// The `resend` mailer reads `RESEND_KEY`. The `ses` mailer reads the AWS variables that
-/// [`Ses::from_env`] lists. Reading configuration contacts no provider.
+/// [`Ses::from_env`] lists. Reading configuration contacts no provider. The default mailer, and
+/// every mailer a failover mailer names, must exist when the application boots. A missing
+/// Resend key fails when you send, not at startup.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -153,6 +155,10 @@ impl MailerConfig {
     /// A mailer that tries other mailers, by name, in order, and stops at the first that sends
     /// the email.
     ///
+    /// When a mailer returns an error, the failover mailer logs a warning with that mailer's name
+    /// and the error, and tries the next one. It returns the last error if every mailer fails. If
+    /// a provider accepts an email and then times out, the next mailer sends the same email again.
+    ///
     /// ```
     /// use laravel::config::mail::{Mail, MailerConfig};
     ///
@@ -179,6 +185,9 @@ impl MailerConfig {
 }
 
 /// A mailer sending through Resend's HTTP API, with the `resend` transport.
+///
+/// Each request sends the email's ID as its `Idempotency-Key`, so a retry after a timeout doesn't
+/// send the email twice. When an email has no `text` body, Resend generates one from the HTML.
 ///
 /// ```
 /// use laravel::config::mail::Resend;
@@ -235,6 +244,11 @@ impl From<Resend> for MailerConfig {
 }
 
 /// A mailer sending through Amazon SES, with the `ses` transport. Needs the `ses` feature.
+///
+/// Attachments, inline images, and custom headers reach SES, and tags become SES message tags.
+/// SES needs an `html` or `text` body, and sends only the bodies the email has. SES has no
+/// idempotency key, so if a request times out after SES accepted the email, a retry can send it
+/// twice.
 ///
 /// ```
 /// use laravel::config::mail::Ses;
