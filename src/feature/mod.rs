@@ -201,6 +201,14 @@ pub trait Feature: Copy + Send + Sync + 'static {
     /// What the feature resolves to, which is `bool`, or `Option<T>` for a rich value.
     type Value: Value;
 
+    /// What the function receives for a scope: `&Scope`, `Option<&Scope>`, or `()`.
+    #[doc(hidden)]
+    type __Input<'a>;
+
+    /// `None` when the function doesn't run for this scope, which is a guest when it takes `&Scope`.
+    #[doc(hidden)]
+    fn __input(scope: Option<&Self::Scope>) -> Option<Self::__Input<'_>>;
+
     #[doc(hidden)]
     fn __before(scope: Option<&Self::Scope>) -> Option<Self::Value>;
 
@@ -783,7 +791,40 @@ pub fn fake<F: Feature>(feature: F, value: F::Value) {
 
     Context::expect("laravel::feature::fake()")
         .feature_fakes()
-        .insert(F::NAME, json);
+        .insert(F::NAME, check::Fake::Value(json));
+}
+
+/// Make every check of the feature return what the closure returns, for the rest of the
+/// application's life, so a test gives scopes different values. The closure takes what the
+/// feature's function takes, such as `&User`, and returns the feature's value:
+///
+/// ```no_run,standalone_crate
+/// # use laravel::feature::{self, flag};
+/// # pub struct User { id: i64 }
+/// # impl laravel::feature::HasFeatures for User {
+/// #     fn feature_key(&self) -> laravel::feature::ScopeKey { laravel::feature::ScopeKey::new("User", self.id) }
+/// # }
+/// # #[flag] fn new_api(_user: &User) -> bool { false }
+/// # async fn example() {
+/// feature::fake_using(new_api, |user| user.id == 1);
+/// # }
+/// ```
+///
+/// The closure runs on every check, as the feature's `before` hook does, and nothing is stored.
+/// Like the function, it doesn't run for a guest when the feature takes `&User`, so the feature is
+/// inactive for guests.
+///
+/// # Panics
+///
+/// Panics outside the application.
+#[track_caller]
+pub fn fake_using<F: Feature>(feature: F, using: impl for<'a> Fn(F::__Input<'a>) -> F::Value + Send + Sync + 'static) {
+    let _ = feature;
+    let using: check::Using<F> = Box::new(using);
+
+    Context::expect("laravel::feature::fake_using()")
+        .feature_fakes()
+        .insert(F::NAME, check::Fake::Using(std::sync::Arc::new(using)));
 }
 
 /// Features for one scope, from [`HasFeatures::features`], or for a guest, from [`guest`]. Each
@@ -902,6 +943,43 @@ impl<S: HasFeatures> Features<'_, S> {
     /// Panics outside the application.
     pub async fn all(&self) -> Result<serde_json::Map<String, serde_json::Value>> {
         all_for(self.scope).await
+    }
+
+    /// The flag with this stored name: one the application defines, as [`find`] returns, or an
+    /// external flag that the [store](FeatureStore::defined_for) defines for this scope, such as a
+    /// feature flag service's. `None` when neither defines it.
+    ///
+    /// ```no_run
+    /// # #[derive(Clone, laravel::auth::Authenticatable)]
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// use laravel::feature::HasFeatures;
+    ///
+    /// # async fn example(user: User) -> laravel::Result<()> {
+    /// if let Some(flag) = user.features().find("new-onboarding").await? {
+    ///     let active = user.features().active(flag).await?;
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside the application.
+    pub async fn find(&self, name: &str) -> Result<Option<AnyFlag>> {
+        if let Some(flag) = find(name) {
+            return Ok(Some(flag));
+        }
+
+        let store = crate::resolve::<Store>().await?;
+        let defined = store.defined_for(&check::key_of(self.scope)).await?;
+
+        Ok(defined
+            .into_iter()
+            .find(|defined| defined == name)
+            .map(|name| AnyFlag::external(any::intern(name))))
     }
 }
 
@@ -1074,5 +1152,7 @@ fn registered<S: HasFeatures>(scope: Option<&S>) -> impl Iterator<Item = (&'stat
 }
 
 async fn all_for<S: HasFeatures>(scope: Option<&S>) -> Result<serde_json::Map<String, serde_json::Value>> {
-    check::values(registered(scope)).await
+    let externals = check::externals(&[check::key_of(scope)]).await?;
+
+    check::values(registered(scope), externals).await
 }

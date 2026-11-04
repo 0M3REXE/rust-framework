@@ -22,6 +22,7 @@
 - [Storage](#storage)
     - [The features table](#the-features-table)
     - [Custom stores](#custom-stores)
+    - [Flags a store defines](#flags-a-store-defines)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -528,7 +529,29 @@ For a user feature, the middleware checks the request's user. A feature that tak
 
 Add the middleware once for each feature a route needs. In debug mode, the response names the inactive feature.
 
-`EnsureFeatureIsActive` can't find a team or another scope in the request, so features of those types don't compile with it. For them, or for another response such as a redirect, write your own [middleware](middleware.md) that finds the scope and calls `scope.features().active(..)`.
+To respond some other way, pass a handler to `otherwise`. It runs instead of the route's handler when the feature is inactive. Like a route handler, it can take `Request`, `Inject<T>` services, and other extractors:
+
+```rust
+use laravel::container::Inject;
+use laravel::feature::EnsureFeatureIsActive;
+use laravel::http::{Redirect, Request};
+
+route
+    .get("/servers", servers::index)
+    .middleware(EnsureFeatureIsActive::new(new_api).otherwise(async || Redirect::to("/upgrade")));
+
+route
+    .get("/billing", billing::index)
+    .middleware(EnsureFeatureIsActive::new(billing_v2_preview).otherwise(upgrade));
+
+async fn upgrade(plans: Inject<Plans>, request: Request) -> Redirect {
+    Redirect::to(plans.upgrade_url(request.path()))
+}
+```
+
+Each route picks its own response, so an API route can keep the `400` while a page redirects.
+
+`EnsureFeatureIsActive` can't find a team or another scope in the request, so features of those types don't compile with it. For them, write your own [middleware](middleware.md) that finds the scope and calls `scope.features().active(..)`.
 
 <a name="storage"></a>
 ## Storage
@@ -721,6 +744,33 @@ The factory receives the container, so it can resolve services and read config. 
 
 When `FEATURE_STORE` names a store that no one registered, the application doesn't start, and the error names the store.
 
+<a name="flags-a-store-defines"></a>
+### Flags a store defines
+
+A store that wraps a feature flag service can define flags that your code doesn't. Implement `defined_for`, which returns the names of the flags the service defines for a scope:
+
+```rust
+impl FeatureStore for FlagServiceStore {
+    async fn defined_for(&self, scope: &ScopeKey) -> laravel::Result<Vec<String>> {
+        self.client.flag_names(scope.as_str()).await
+    }
+
+    // get_many, add, set, and the other methods...
+}
+```
+
+These flags have no function, so they're found by name. `user.features().find(name)` returns a flag your code defines or one the store defines for that user, as an [`AnyFlag`](#flags-by-name), and `is_external()` tells them apart:
+
+```rust
+if let Some(flag) = user.features().find("new-onboarding").await? {
+    let variant = user.features().value(flag).await?;
+}
+```
+
+A store-defined flag's value is the JSON that `get_many` returns for it, and `false` when it returns none. Your application never decides a value for one, so `add` isn't called for it. `activate`, `activate_with`, `deactivate`, `forget`, and `everyone()` write to the store as usual.
+
+`Features::all`, `feature::all`, and [`ShareFeatures`](#sharing-features-with-pages) list store-defined flags too, so templates read them with `feature("new-onboarding")`. A name your code defines always means your code's flag. `defined_for` returns nothing by default, and the built-in stores don't override it.
+
 <a name="testing"></a>
 ## Testing
 
@@ -742,7 +792,14 @@ async fn the_new_api_lists_servers(app: Application) {
 }
 ```
 
-To give one user a value and other users another, store the value for that user with `user.features().activate(new_api).await?`.
+`feature::fake_using` decides the value with a closure instead, so users get different values. The closure takes what the feature's function takes, such as `&User`, and returns the feature's value:
+
+```rust
+feature::fake_using(new_api, |user| user.id == 1);
+feature::fake_using(purchase_button, |user| user.is_staff.then_some(ButtonColor::BlueSapphire));
+```
+
+The closure runs on every check, and nothing is stored. Like the function, it doesn't run for guests when the feature takes `&User`, so the feature is inactive for them.
 
 A feature that draws from a [`Lottery`](lottery.md#testing) resolves the same way in every test after `Lottery::always_win()` or `Lottery::always_lose()`.
 

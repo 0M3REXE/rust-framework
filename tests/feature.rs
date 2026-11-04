@@ -8,7 +8,7 @@ use laravel::container::Inject;
 use laravel::feature::{self, EnsureFeatureIsActive, FeatureStore, HasFeatures, ScopeKey, StoredValues, flag};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
-use laravel::http::{Json, NoContent, Request};
+use laravel::http::{Json, NoContent, Request, StatusCode};
 use laravel::routing::Params;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::{Application, OrAbort};
@@ -269,8 +269,19 @@ pub(crate) fn configure() -> ApplicationBuilder {
                 route
                     .get("/tour", servers)
                     .middleware(EnsureFeatureIsActive::new(welcome_tour));
+                route
+                    .post("/early", servers)
+                    .middleware(EnsureFeatureIsActive::new(early_access).otherwise(not_early));
             });
         })
+}
+
+async fn not_early(plans: Inject<Plans>, request: Request) -> (StatusCode, String) {
+    let plan = request.header("x-plan").unwrap_or("none");
+    (
+        StatusCode::PAYMENT_REQUIRED,
+        format!("upgrade from {plan}, {} plans", plans.enterprise.len()),
+    )
 }
 
 fn app() -> Application {
@@ -630,6 +641,25 @@ async fn ensure_feature_is_active_answers_400_unless_every_feature_is_active() {
 }
 
 #[tokio::test]
+async fn ensure_feature_is_active_can_respond_with_a_handler_instead() {
+    let app = app();
+
+    app.post("/early")
+        .acting_as(&customer(1))
+        .header("x-plan", "basic")
+        .await
+        .assert_ok()
+        .assert_see("servers");
+    app.post("/early")
+        .acting_as(&customer(2))
+        .header("x-plan", "basic")
+        .await
+        .assert_status(402)
+        .assert_see("upgrade from basic, 1 plans");
+    app.post("/early").header("x-plan", "guest").await.assert_status(402);
+}
+
+#[tokio::test]
 async fn injected_services_are_resolved_only_when_the_function_runs() -> laravel::Result<()> {
     let app = app();
     let enterprise = async |id| {
@@ -682,6 +712,43 @@ async fn fakes_pin_values_for_every_scope() -> laravel::Result<()> {
             .await?,
         Some(ButtonColor::TartOrange)
     );
+    assert_eq!(resolutions(&app).await, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn closure_fakes_give_scopes_their_own_values() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || {
+        feature::fake_using(new_api, |member| member.id == 3);
+        feature::fake_using(holiday_banner, |member| member.is_some_and(|member| member.id == 5));
+        feature::fake_using(purchase_button, |member| {
+            (member.id == 4).then_some(ButtonColor::BlueSapphire)
+        });
+        feature::fake_using(maintenance_banner, |()| false);
+    })
+    .await;
+
+    app.get("/api/new-api").header("x-member", "3").await.assert_see("true");
+    app.get("/api/new-api")
+        .header("x-member", "2")
+        .await
+        .assert_see("false");
+    app.get("/api/new-api").await.assert_see("false");
+    let values = app
+        .scope(async || {
+            Ok::<_, laravel::Error>((
+                Member { id: 5 }.features().active(holiday_banner).await?,
+                feature::guest::<Member>().active(holiday_banner).await?,
+                Member { id: 4 }.features().value(purchase_button).await?,
+                Member { id: 2 }.features().value(purchase_button).await?,
+                feature::active(maintenance_banner).await?,
+            ))
+        })
+        .await?;
+
+    assert_eq!(values, (true, false, Some(ButtonColor::BlueSapphire), None, false));
     assert_eq!(resolutions(&app).await, 0);
 
     Ok(())
@@ -1069,6 +1136,16 @@ impl FeatureStore for SharedStore {
     async fn stored_names(&self) -> laravel::Result<Vec<String>> {
         Ok(self.rows().keys().map(|(name, _)| name.clone()).collect())
     }
+
+    /// Like a feature flag service, the store defines each flag it holds a value for.
+    async fn defined_for(&self, scope: &ScopeKey) -> laravel::Result<Vec<String>> {
+        Ok(self
+            .rows()
+            .keys()
+            .filter(|(_, stored)| stored == scope)
+            .map(|(name, _)| name.clone())
+            .collect())
+    }
 }
 
 #[tokio::test]
@@ -1099,6 +1176,56 @@ async fn custom_store_drivers_receive_the_reads_and_writes() -> laravel::Result<
 
     app.scope(async || feature::everyone().forget(new_api).await).await?;
     assert!(store.rows().is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn stores_can_define_flags_the_code_doesnt() -> laravel::Result<()> {
+    let store = SharedStore::default();
+    store.rows().extend([
+        (
+            ("new-onboarding".to_owned(), ScopeKey::new("members", 3)),
+            r#""v2""#.to_owned(),
+        ),
+        (("dark-mode".to_owned(), ().feature_key()), "true".to_owned()),
+    ]);
+    let registered = store.clone();
+    let app = configure()
+        .with_env("FEATURE_STORE", "shared")
+        .with_features(move |features, _| {
+            features.extend("shared", move |_app| {
+                let store = registered.clone();
+                async move { Ok(store) }
+            });
+        })
+        .create();
+
+    app.scope(async || {
+        let member = Member { id: 3 };
+        assert!(feature::find("new-onboarding").is_none(), "the code doesn't define it");
+        assert!(Member { id: 2 }.features().find("new-onboarding").await?.is_none());
+        let flag = member.features().find("new-onboarding").await?.or_abort(404)?;
+        assert!(flag.is_external());
+        assert_eq!(member.features().value(flag).await?, json!("v2"));
+        assert_eq!(member.features().all().await?["new-onboarding"], json!("v2"));
+        assert_eq!(feature::all().await?["dark-mode"], json!(true));
+        assert!(
+            member
+                .features()
+                .find("new_api")
+                .await?
+                .is_some_and(|flag| !flag.is_external())
+        );
+
+        member.features().activate_with(flag, json!("v3")).await?;
+        assert_eq!(member.features().value(flag).await?, json!("v3"));
+        member.features().deactivate(flag).await?;
+        assert!(!member.features().active(flag).await?);
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    assert_eq!(store.value("new-onboarding", 3).as_deref(), Some("false"));
 
     Ok(())
 }

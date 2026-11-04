@@ -1,8 +1,10 @@
 //! The one read path and the one write path that every feature function uses.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value as Json};
 
@@ -55,19 +57,39 @@ impl Memos {
     }
 }
 
-/// `feature::fake` values, by feature, for every context of one application.
+/// `feature::fake` and `feature::fake_using` fakes, by feature, for every context of one
+/// application.
 #[derive(Debug, Default)]
-pub(crate) struct Fakes(Mutex<HashMap<&'static str, Json>>);
+pub(crate) struct Fakes(Mutex<HashMap<&'static str, Fake>>);
+
+#[derive(Clone)]
+pub(super) enum Fake {
+    Value(Json),
+    /// A [`Using`] of the feature with this name.
+    Using(Arc<dyn Any + Send + Sync>),
+}
+
+/// The closure `feature::fake_using` keeps for the feature `F`.
+pub(super) type Using<F> = Box<dyn for<'a> Fn(<F as Feature>::__Input<'a>) -> <F as Feature>::Value + Send + Sync>;
+
+impl fmt::Debug for Fake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Value(value) => f.debug_tuple("Value").field(value).finish(),
+            Self::Using(_) => f.write_str("Using(..)"),
+        }
+    }
+}
 
 impl Fakes {
-    pub(super) fn insert(&self, feature: &'static str, value: Json) {
+    pub(super) fn insert(&self, feature: &'static str, fake: Fake) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(feature, value);
+            .insert(feature, fake);
     }
 
-    fn get(&self, feature: &'static str) -> Option<Json> {
+    fn get(&self, feature: &'static str) -> Option<Fake> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -108,6 +130,7 @@ pub(super) async fn value<F: Feature>(scope: Option<&F::Scope>) -> Result<F::Val
 /// stored name.
 pub(super) async fn values<'s>(
     features: impl IntoIterator<Item = (&'static __Registration, Erased<'s>)>,
+    externals: Vec<(&'static str, ScopeKey)>,
 ) -> Result<Map<String, Json>> {
     let context = Context::expect("laravel::feature");
     let mut features: Vec<_> = features.into_iter().collect();
@@ -124,10 +147,28 @@ pub(super) async fn values<'s>(
         }
     }
 
-    if !missing.is_empty() {
+    let mut missing_externals = Vec::new();
+    for (name, key) in externals {
+        match context.feature_memos().get(name, &key) {
+            Some(json) => {
+                values.insert(name.to_owned(), json);
+            }
+            None => missing_externals.push((name, key)),
+        }
+    }
+
+    if !missing.is_empty() || !missing_externals.is_empty() {
         let store = crate::resolve::<Store>().await?;
-        let names: Vec<&str> = missing.iter().map(|(feature, _, _)| feature.name).collect();
-        let mut keys: Vec<ScopeKey> = missing.iter().map(|(_, _, key)| key.clone()).collect();
+        let names: Vec<&str> = missing
+            .iter()
+            .map(|(feature, _, _)| feature.name)
+            .chain(missing_externals.iter().map(|(name, _)| *name))
+            .collect();
+        let mut keys: Vec<ScopeKey> = missing
+            .iter()
+            .map(|(_, _, key)| key.clone())
+            .chain(missing_externals.iter().map(|(_, key)| key.clone()))
+            .collect();
         keys.sort_unstable();
         keys.dedup();
         let mut stored = store.get_many(&names, &keys).await?;
@@ -135,6 +176,10 @@ pub(super) async fn values<'s>(
             let stored = stored.remove(&(feature.name.to_owned(), key.clone()));
             let value = (feature.settle)(&context, &store, scope, key, stored).await?;
             values.insert(feature.name.to_owned(), value);
+        }
+        for (name, key) in missing_externals {
+            let stored = stored.remove(&(name.to_owned(), key.clone()));
+            values.insert(name.to_owned(), settle_external(&context, name, key, stored));
         }
     }
     values.sort_keys();
@@ -168,13 +213,19 @@ pub(super) async fn load<'s, F: Feature>(scopes: impl IntoIterator<Item = &'s F:
 /// Decide the value without the store, from a fake, the `before` hook, the guest rule, or this
 /// context's memo, in that order.
 pub(super) fn lookup<F: Feature>(context: &Context, scope: Option<&F::Scope>) -> Lookup<F::Value> {
-    if let Some(value) = context
-        .feature_fakes()
-        .get(F::NAME)
-        .as_ref()
-        .and_then(F::Value::from_json)
-    {
-        return Lookup::Decided(value);
+    match context.feature_fakes().get(F::NAME) {
+        Some(Fake::Value(json)) => {
+            if let Some(value) = F::Value::from_json(&json) {
+                return Lookup::Decided(value);
+            }
+        }
+        Some(Fake::Using(using)) => {
+            let using = using
+                .downcast_ref::<Using<F>>()
+                .expect("a feature's fake closure takes the feature's own input");
+            return Lookup::Decided(F::__input(scope).map_or_else(F::Value::inactive, using));
+        }
+        None => {}
     }
     if let Some(value) = F::__before(scope) {
         return Lookup::Decided(value);
@@ -284,7 +335,81 @@ pub(super) async fn write_everyone<F: Feature>(value: Option<F::Value>) -> Resul
     Ok(())
 }
 
-fn key_of<S: HasFeatures>(scope: Option<&S>) -> ScopeKey {
+/// An external flag's value for a scope: this context's memo, or the stored value, or `false`
+/// when the store has none. The application never decides one, so nothing is stored.
+pub(super) async fn external_value(name: &'static str, key: ScopeKey) -> Result<Json> {
+    let context = Context::expect("laravel::feature");
+    if let Some(json) = context.feature_memos().get(name, &key) {
+        return Ok(json);
+    }
+
+    let store = crate::resolve::<Store>().await?;
+    let stored = store
+        .get_many(&[name], std::slice::from_ref(&key))
+        .await?
+        .remove(&(name.to_owned(), key.clone()));
+
+    Ok(settle_external(&context, name, key, stored))
+}
+
+fn settle_external(context: &Context, name: &'static str, key: ScopeKey, stored: Option<String>) -> Json {
+    let json = stored
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Json::Bool(false));
+
+    context
+        .feature_memos()
+        .remember(name, key, json.clone())
+        .unwrap_or(json)
+}
+
+/// Store `Some(value)`, or delete the stored value, of an external flag for a scope.
+pub(super) async fn external_write(name: &'static str, key: ScopeKey, value: Option<Json>) -> Result<()> {
+    let context = Context::expect("laravel::feature");
+    let store = crate::resolve::<Store>().await?;
+    match value {
+        Some(json) => {
+            store.set(name, &key, &json.to_string()).await?;
+            context.feature_memos().put(name, key, json);
+        }
+        None => {
+            store.forget(name, &key).await?;
+            context.feature_memos().forget(name, &key);
+        }
+    }
+
+    Ok(())
+}
+
+/// Store `Some(value)` over every stored value of an external flag, or delete them all.
+pub(super) async fn external_write_everyone(name: &'static str, value: Option<Json>) -> Result<()> {
+    let context = Context::expect("laravel::feature::everyone()");
+    let store = crate::resolve::<Store>().await?;
+    match value {
+        Some(json) => store.update_all(name, &json.to_string()).await?,
+        None => store.purge(&[name]).await?,
+    }
+    context.feature_memos().forget_feature(name);
+
+    Ok(())
+}
+
+/// The external flags the store defines for these scopes, which the code doesn't define.
+pub(super) async fn externals(keys: &[ScopeKey]) -> Result<Vec<(&'static str, ScopeKey)>> {
+    let store = crate::resolve::<Store>().await?;
+    let mut externals = Vec::new();
+    for key in keys {
+        for name in store.defined_for(key).await? {
+            if super::find(&name).is_none() {
+                externals.push((super::any::intern(name), key.clone()));
+            }
+        }
+    }
+
+    Ok(externals)
+}
+
+pub(super) fn key_of<S: HasFeatures>(scope: Option<&S>) -> ScopeKey {
     scope.map_or_else(ScopeKey::guest, HasFeatures::feature_key)
 }
 

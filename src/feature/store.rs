@@ -145,6 +145,26 @@ pub trait FeatureStore: Send + Sync + 'static {
     ///
     /// Fails when the store can't be read.
     fn stored_names(&self) -> impl Future<Output = Result<Vec<String>>> + Send;
+
+    /// The names of flags this store defines for the scope that the application's code doesn't,
+    /// such as the flags of a feature flag service. [`Features::find`] finds them, and
+    /// [`Features::all`] and [`ShareFeatures`] list them. Their values come from
+    /// [`get_many`](Self::get_many), and a missing value is inactive: the application never
+    /// decides one, so [`add`](Self::add) isn't called for them. By default the store defines
+    /// none.
+    ///
+    /// [`Features::find`]: super::Features::find
+    /// [`Features::all`]: super::Features::all
+    /// [`ShareFeatures`]: super::ShareFeatures
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    fn defined_for(&self, scope: &ScopeKey) -> impl Future<Output = Result<Vec<String>>> + Send {
+        let _ = scope;
+
+        std::future::ready(Ok(Vec::new()))
+    }
 }
 
 pub(crate) trait ErasedStore: Send + Sync {
@@ -160,6 +180,7 @@ pub(crate) trait ErasedStore: Send + Sync {
     fn forget<'a>(&'a self, feature: &'a str, scope: &'a ScopeKey) -> BoxFuture<'a, Result<()>>;
     fn purge<'a>(&'a self, features: &'a [&'a str]) -> BoxFuture<'a, Result<()>>;
     fn stored_names(&self) -> BoxFuture<'_, Result<Vec<String>>>;
+    fn defined_for<'a>(&'a self, scope: &'a ScopeKey) -> BoxFuture<'a, Result<Vec<String>>>;
 }
 
 impl<S: FeatureStore> ErasedStore for S {
@@ -194,6 +215,10 @@ impl<S: FeatureStore> ErasedStore for S {
 
     fn stored_names(&self) -> BoxFuture<'_, Result<Vec<String>>> {
         Box::pin(FeatureStore::stored_names(self))
+    }
+
+    fn defined_for<'a>(&'a self, scope: &'a ScopeKey) -> BoxFuture<'a, Result<Vec<String>>> {
+        Box::pin(FeatureStore::defined_for(self, scope))
     }
 }
 

@@ -1,9 +1,11 @@
 use std::any::TypeId;
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value as Json;
 
-use super::{__Activate, __ActivateWith, __Flag, __For, __Global, __Registration, HasFeatures, erase};
+use super::{__Activate, __ActivateWith, __Flag, __For, __Global, __Registration, HasFeatures, check, erase};
 use crate::error::Result;
 
 /// A flag found by its stored name when the application runs, for admin pages and APIs that
@@ -32,25 +34,54 @@ use crate::error::Result;
 /// - JSON that doesn't fit the value type is a `422` naming the flag, and nothing is stored.
 /// - A flag of another scope type, such as a team flag on `user.features()`, is a `500`.
 /// - `activate` on a rich flag, and `activate_with` on a `bool` flag, are a `500`.
+///
+/// An external flag, which a [store](super::FeatureStore::defined_for) defines and
+/// [`Features::find`](super::Features::find) returns, has no function or value type. Its value is
+/// whatever JSON the store holds, `false` when it holds none, and both `activate` and
+/// `activate_with` store one.
 #[derive(Clone, Copy)]
-pub struct AnyFlag(&'static __Registration);
+pub struct AnyFlag(Kind);
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Defined(&'static __Registration),
+    External(&'static str),
+}
 
 impl AnyFlag {
     /// The stored name, such as `purchase-button`.
     #[must_use]
     pub fn name(self) -> &'static str {
-        self.0.name
+        match self.0 {
+            Kind::Defined(flag) => flag.name,
+            Kind::External(name) => name,
+        }
+    }
+
+    pub(super) const fn external(name: &'static str) -> Self {
+        Self(Kind::External(name))
+    }
+
+    /// Whether a store defines the flag, rather than a `#[flag]` in the application's code.
+    #[must_use]
+    pub fn is_external(self) -> bool {
+        matches!(self.0, Kind::External(_))
     }
 
     /// Whether the flag has a rich value, `Option<T>`, which `activate_with` stores. A flag
-    /// that isn't rich is a `bool`, which `activate` stores.
+    /// that isn't rich is a `bool`, which `activate` stores. An external flag isn't rich, and
+    /// takes either.
     #[must_use]
     pub fn is_rich(self) -> bool {
-        self.0.rich
+        match self.0 {
+            Kind::Defined(flag) => flag.rich,
+            Kind::External(_) => false,
+        }
     }
 
     /// Whether the flag is checked for the scope type `S`, such as `User`. Application-wide flags
-    /// are for `()`.
+    /// are for `()`. An external flag is for every scope type, since its store found it for a
+    /// scope.
     ///
     /// ```no_run
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
@@ -64,11 +95,14 @@ impl AnyFlag {
     /// ```
     #[must_use]
     pub fn is_for<S: HasFeatures>(self) -> bool {
-        (self.0.scope)() == TypeId::of::<S>()
+        match self.0 {
+            Kind::Defined(flag) => (flag.scope)() == TypeId::of::<S>(),
+            Kind::External(_) => true,
+        }
     }
 
-    fn expect_scope<S: HasFeatures>(self) -> Result<()> {
-        if self.is_for::<S>() {
+    fn expect_scope<S: HasFeatures>(flag: &'static __Registration) -> Result<()> {
+        if (flag.scope)() == TypeId::of::<S>() {
             return Ok(());
         }
 
@@ -76,8 +110,8 @@ impl AnyFlag {
             500,
             format!(
                 "the `{}` flag is checked for `{}`, not `{}`",
-                self.name(),
-                (self.0.scope_name)(),
+                flag.name,
+                (flag.scope_name)(),
                 std::any::type_name::<S>()
             ),
         ))
@@ -106,7 +140,22 @@ pub fn find(name: &str) -> Option<AnyFlag> {
     inventory::iter::<__Registration>
         .into_iter()
         .find(|flag| flag.name == name)
-        .map(AnyFlag)
+        .map(|flag| AnyFlag(Kind::Defined(flag)))
+}
+
+/// The name as a `&'static str`, leaked once for each distinct name. External names come from
+/// the store, which defines a bounded set of flags.
+pub(super) fn intern(name: String) -> &'static str {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(interned) = names.get(name.as_str()) {
+        return interned;
+    }
+    let interned: &'static str = Box::leak(name.into_boxed_str());
+    names.insert(interned);
+
+    interned
 }
 
 /// The defined name that differs from `name` only by `-` and `_`, such as `holiday_banner` for
@@ -122,7 +171,10 @@ pub(super) fn similar(name: &str) -> Option<&'static str> {
 
 /// Every flag the application defines, sorted by stored name.
 pub fn defined() -> impl Iterator<Item = AnyFlag> {
-    let mut flags: Vec<AnyFlag> = inventory::iter::<__Registration>.into_iter().map(AnyFlag).collect();
+    let mut flags: Vec<AnyFlag> = inventory::iter::<__Registration>
+        .into_iter()
+        .map(|flag| AnyFlag(Kind::Defined(flag)))
+        .collect();
     flags.sort_unstable_by_key(|flag| flag.name());
 
     flags.into_iter()
@@ -140,21 +192,32 @@ impl __Flag for AnyFlag {
     }
 
     async fn __write_everyone(self, value: Option<Json>) -> Result<()> {
-        (self.0.write_everyone)(value).await
+        match self.0 {
+            Kind::Defined(flag) => (flag.write_everyone)(value).await,
+            Kind::External(name) => check::external_write_everyone(name, value).await,
+        }
     }
 }
 
 impl<S: HasFeatures> __For<S> for AnyFlag {
     async fn __value(self, scope: Option<&S>) -> Result<Json> {
-        self.expect_scope::<S>()?;
-
-        (self.0.value)(erase(scope)).await
+        match self.0 {
+            Kind::Defined(flag) => {
+                Self::expect_scope::<S>(flag)?;
+                (flag.value)(erase(scope)).await
+            }
+            Kind::External(name) => check::external_value(name, check::key_of(scope)).await,
+        }
     }
 
     async fn __write(self, scope: Option<&S>, value: Option<Json>) -> Result<()> {
-        self.expect_scope::<S>()?;
-
-        (self.0.write)(erase(scope), value).await
+        match self.0 {
+            Kind::Defined(flag) => {
+                Self::expect_scope::<S>(flag)?;
+                (flag.write)(erase(scope), value).await
+            }
+            Kind::External(name) => check::external_write(name, check::key_of(scope), value).await,
+        }
     }
 }
 
@@ -176,7 +239,7 @@ impl __Activate for AnyFlag {
 
 impl __ActivateWith<Json> for AnyFlag {
     fn __with(self, value: Json) -> Result<Json> {
-        if !self.is_rich() {
+        if !self.is_rich() && !self.is_external() {
             return Err(crate::abort_with(
                 500,
                 format!(

@@ -179,6 +179,20 @@ pub(crate) fn expand(args: Args, mut function: ItemFn) -> syn::Result<TokenStrea
         ScopeParam::Required(scope) => (quote!(#scope), quote!(let __laravel_argument = __laravel_scope?;)),
         ScopeParam::Guests(scope) => (quote!(#scope), quote!(let __laravel_argument = __laravel_scope;)),
     };
+    let (input_type, input) = match &scope {
+        ScopeParam::None => (
+            quote!(()),
+            quote! {
+                let _ = __laravel_scope;
+                ::core::option::Option::Some(())
+            },
+        ),
+        ScopeParam::Required(scope) => (quote!(&'__laravel_scope #scope), quote!(__laravel_scope)),
+        ScopeParam::Guests(scope) => (
+            quote!(::core::option::Option<&'__laravel_scope #scope>),
+            quote!(::core::option::Option::Some(__laravel_scope)),
+        ),
+    };
     let bindings: Vec<_> = (0..injected.len())
         .map(|index| format_ident!("__laravel_dependency_{index}"))
         .collect();
@@ -244,6 +258,13 @@ pub(crate) fn expand(args: Args, mut function: ItemFn) -> syn::Result<TokenStrea
             const NAME: &'static str = #name;
             type Scope = #scope_type;
             type Value = #value;
+            type __Input<'__laravel_scope> = #input_type;
+
+            fn __input(
+                __laravel_scope: ::core::option::Option<&Self::Scope>,
+            ) -> ::core::option::Option<Self::__Input<'_>> {
+                #input
+            }
 
             fn __before(
                 __laravel_scope: ::core::option::Option<&Self::Scope>,

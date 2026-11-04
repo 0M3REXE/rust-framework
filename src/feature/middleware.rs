@@ -10,6 +10,9 @@ use crate::auth::Authenticatable;
 use crate::context::Context;
 use crate::error::Result;
 use crate::http::{Middleware, Next, Request, Response};
+use crate::routing::Handler;
+use axum::routing::{MethodFilter, MethodRouter};
+use tower::ServiceExt;
 
 /// Route middleware that responds `400 Bad Request` unless the feature is active. A user's
 /// feature is checked for the request's user, and is inactive for guests unless it takes
@@ -44,8 +47,11 @@ use crate::http::{Middleware, Next, Request, Response};
 ///     route.get("/billing", index).middleware(EnsureFeatureIsActive::new(billing_v2));
 /// }
 /// ```
-#[derive(Debug, Clone, Copy)]
-pub struct EnsureFeatureIsActive<F>(F);
+#[derive(Clone)]
+pub struct EnsureFeatureIsActive<F> {
+    feature: F,
+    otherwise: Option<MethodRouter>,
+}
 
 impl<F> EnsureFeatureIsActive<F>
 where
@@ -55,7 +61,51 @@ where
     /// Require the feature.
     #[must_use]
     pub fn new(feature: F) -> Self {
-        Self(feature)
+        Self {
+            feature,
+            otherwise: None,
+        }
+    }
+
+    /// Respond with this handler instead of `400` when the feature is inactive. It's a handler
+    /// like a route's, so it can take `Request`, `Inject<T>` services, and other extractors:
+    ///
+    /// ```no_run,standalone_crate
+    /// # use laravel::routing::Router;
+    /// # use laravel::feature::flag;
+    /// # #[flag] fn new_api() -> bool { true }
+    /// # async fn index() {}
+    /// use laravel::feature::EnsureFeatureIsActive;
+    /// use laravel::http::Redirect;
+    ///
+    /// fn api(route: &mut Router) {
+    ///     route
+    ///         .get("/servers", index)
+    ///         .middleware(EnsureFeatureIsActive::new(new_api).otherwise(async || Redirect::to("/upgrade")));
+    /// }
+    /// ```
+    #[must_use]
+    pub fn otherwise<H: Handler<T>, T: 'static>(mut self, handler: H) -> Self {
+        let every_method = MethodFilter::GET
+            .or(MethodFilter::HEAD)
+            .or(MethodFilter::POST)
+            .or(MethodFilter::PUT)
+            .or(MethodFilter::PATCH)
+            .or(MethodFilter::DELETE)
+            .or(MethodFilter::OPTIONS)
+            .or(MethodFilter::TRACE)
+            .or(MethodFilter::CONNECT);
+        self.otherwise = Some(handler.into_method_router(every_method));
+        self
+    }
+}
+
+impl<F: Feature> fmt::Debug for EnsureFeatureIsActive<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnsureFeatureIsActive")
+            .field("feature", &F::NAME)
+            .field("otherwise", &self.otherwise.is_some())
+            .finish()
     }
 }
 
@@ -66,8 +116,15 @@ where
 {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
         let scope = F::Scope::of(&request).await?;
-        if (Features { scope: scope.as_ref() }).active(self.0).await? {
+        if (Features { scope: scope.as_ref() }).active(self.feature).await? {
             return Ok(next.run(request).await);
+        }
+        if let Some(otherwise) = &self.otherwise {
+            let response = otherwise.clone().oneshot(request.into_http()).await;
+            return Ok(Response::from_http(match response {
+                Ok(response) => response,
+                Err(infallible) => match infallible {},
+            }));
         }
 
         Err(if crate::config().app.debug {
@@ -129,7 +186,8 @@ impl<U> fmt::Debug for ShareFeatures<U> {
 impl<U: Authenticatable> Middleware for ShareFeatures<U> {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
         let user = request.user::<U>().await?;
-        let features = check::values(registered(user.as_ref()).chain(registered(Some(&())))).await?;
+        let externals = check::externals(&[check::key_of(user.as_ref()), ().feature_key()]).await?;
+        let features = check::values(registered(user.as_ref()).chain(registered(Some(&()))), externals).await?;
         Context::expect("laravel::feature::ShareFeatures")
             .shared_features()
             .publish(features);
