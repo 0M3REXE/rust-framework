@@ -398,7 +398,8 @@ pub fn __create_many<M: Model, V: IntoCreate<M>>(creates: impl IntoIterator<Item
 /// Methods that create through a model query, such as the query of a relation.
 impl<M: Model> Builder<M> {
     /// Start a create of a row, as the model's `create` does. Through a relation's query, such as
-    /// `post.comments()`, the create also sets the foreign key.
+    /// `post.comments()`, the create also sets the foreign key, which replaces a value that the
+    /// create sets for the same column.
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};

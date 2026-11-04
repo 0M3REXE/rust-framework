@@ -205,7 +205,9 @@ pub use laravel_rust_macros::create;
 /// starts a query of the related rows, such as `user.posts()`, and that names the relation as
 /// a value, such as `User::posts` in `with`. When the struct derives `Serialize`, a loaded
 /// relation serializes under the field's name, such as `posts`, and a `with_count` count under
-/// the name with `_count` added, such as `posts_count`. An unloaded relation is left out.
+/// the name with `_count` added, such as `posts_count`. An unloaded relation is left out. When
+/// the struct derives `Deserialize`, it reads both keys back, so the model has the same relations
+/// loaded and counted.
 ///
 /// The macro implements [`Model`], [`Hooks`] unless the model has `hooks`, [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
