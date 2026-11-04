@@ -9,114 +9,106 @@
     - [Queueing messages](#queueing-messages)
     - [Choosing a sender](#choosing-a-sender)
 - [Testing](#testing)
-- [Tracing and logging](#tracing-and-logging)
-- [Current scope](#current-scope)
 
 <a name="introduction"></a>
 ## Introduction
 
-`laravel::sms` sends text messages through Telnyx. In development, it writes them to the log:
+Text messages reach users who aren't looking at their email, which makes them a good fit for sign-in codes and urgent alerts. `laravel::sms` sends text messages through [Telnyx](https://telnyx.com), and writes them to the log in development.
 
-```rust
-use laravel::sms;
-
-sms::to("+15555550123").send("Your sign-in code is 913642").await?;
-```
+To text your users along with other channels, such as email, send a [notification](notifications.md#sms-messages) instead. Notifications use this page's configuration.
 
 <a name="configuration"></a>
 ## Configuration
 
-`config.sms` names the default sender, the default `from` number, and the senders themselves. Laravel Rust reads it from the environment, so most applications only set variables:
+Laravel Rust reads its SMS configuration from these environment variables:
 
-| Field | Variable | Default |
+| Variable | Sets | Default |
 | --- | --- | --- |
-| `default` | `SMS_SENDER` | `log` |
-| `from` | `SMS_FROM` | None |
-| `queue_connection` | `SMS_QUEUE_CONNECTION` | The default queue connection |
-| `queue` | `SMS_QUEUE` | The connection's default queue |
-| `senders["telnyx"]` | `TELNYX_KEY` or `TELNYX_API_KEY`, and `TELNYX_MESSAGING_PROFILE_ID` | No key and no messaging profile |
+| `SMS_SENDER` | The default sender | `log` |
+| `SMS_FROM` | The number, short code, or sender ID that messages come from | None |
+| `SMS_QUEUE_CONNECTION`, `SMS_QUEUE` | Where [queued messages](#queueing-messages) go | The default queue connection and queue |
 
-The `log` sender is the default. It logs each message's `from` value, recipient, and ID at `info`, and its text at `debug`. It sends nothing.
-
-> [!NOTE]
-> The default sender must exist when the application boots. A missing Telnyx key fails when you send, not at startup.
+The `log` sender is the default, so a new application sends nothing until you choose Telnyx. It logs each message's recipient at `info`, and its text at `debug`.
 
 <a name="telnyx"></a>
 ### Telnyx
 
-Create an API key in the Telnyx portal, then select the sender:
+Create an API key in the Telnyx portal, then select the `telnyx` sender:
 
-```dotenv
+```ini
 SMS_SENDER=telnyx
 SMS_FROM=+15555550100
 TELNYX_KEY=KEY0123
 ```
 
-The sender also reads `TELNYX_API_KEY`, the variable that Telnyx's SDKs use, when `TELNYX_KEY` isn't set.
+Telnyx needs to know which number a message comes from, so set `SMS_FROM`, `TELNYX_MESSAGING_PROFILE_ID`, or both. With only a messaging profile, Telnyx picks a number from the profile's number pool.
 
-The `telnyx` sender calls Telnyx's `POST /v2/messages` with the API key as a bearer token. Each request has a ten-second timeout. Telnyx needs to know which number the message comes from, so set at least one of these:
-
-- `SMS_FROM`, a number, short code, or alphanumeric sender ID from your Telnyx account.
-- `TELNYX_MESSAGING_PROFILE_ID`, a messaging profile. Without `SMS_FROM`, Telnyx picks a number from the profile's number pool.
-
-When both are set, each request sends both.
-
-Each request sends the message's ID as its `Idempotency-Key`. When a retry repeats a request that Telnyx already accepted, Telnyx returns its first response instead of sending the message again, for up to 24 hours. The `telnyx` sender uses the [HTTP client](http-client.md), so the [HTTP fake](http-client.md#testing) can stand in for Telnyx in your tests.
+Telnyx accepting a message doesn't mean a carrier delivers it. US carriers, for example, reject messages from numbers that aren't registered for 10DLC. Those failures appear in the message's status in the Telnyx portal, not as an error from `send`.
 
 <a name="adding-senders"></a>
 ### Adding senders
 
-To use a second Telnyx account or messaging profile, add a named sender in your application's configuration hook:
+To use a second Telnyx account or messaging profile, add a named sender in `src/app.rs`:
 
 ```rust
 use laravel::config::sms::Telnyx;
 
 Application::configure()
     .with_config(|config, env| {
-        config.sms.add_sender(
-            "alerts",
-            Telnyx::new(env.get::<String>("TELNYX_ALERTS_KEY").unwrap_or_default())
-                .messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61"),
-        );
+        let key: String = env.get("TELNYX_ALERTS_KEY").unwrap_or_default();
+
+        config.sms.add_sender("alerts", Telnyx::new(key).messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61"));
     })
 ```
-
-`add_sender` replaces any sender with the same name. `SenderConfig::Log` defines another log sender.
 
 <a name="sending-messages"></a>
 ## Sending messages
 
-`sms::to` takes the recipient's number. `send` takes the message as a `&str`, a `String`, or a `Message`:
+`sms::to` takes the recipient's number, and `send` takes the text. Say your application has an `Order` [model](models.md), and your users table has a nullable `phone` column. This handler texts the customer when their order ships:
+
+```rust
+use laravel::sms;
+
+pub async fn ship(Params(id): Params<i64>) -> laravel::Result<Redirect> {
+    let order = Order::find_or_fail(id).await?;
+    let customer = User::find_or_fail(order.user_id).await?;
+
+    // Ship the order...
+
+    if let Some(phone) = &customer.phone {
+        sms::to(phone).send(format!("Order #{} has shipped.", order.id)).await?;
+    }
+
+    Ok(Redirect::back())
+}
+```
+
+`send` waits for the provider to accept the message. To send from another number than `SMS_FROM`, pass an `sms::Message`:
 
 ```rust
 use laravel::sms::{self, Message};
 
-sms::to("+15555550123").send("Your table is ready.").await?;
-
-sms::to(&user.phone)
+sms::to("+15555550123")
     .send(Message::new("Your order shipped.").from("+15555550199"))
     .await?;
 ```
 
-`Message::from` replaces `SMS_FROM` for that message. `send` waits for the provider to accept the message and returns a `SentSms`, whose `id` is the provider's ID for the message. It doesn't wait for a database transaction to commit.
-
-A provider that accepts a message hasn't delivered it yet. Carriers can still reject it, such as a US carrier that requires a 10DLC-registered number. Those failures appear later in the message's status in the Telnyx portal, not as an error from `send`.
-
-Laravel Rust checks the message before any sender runs. The number must be valid, as the next section describes. The text can't be empty, and the `from` value can't contain control characters. Laravel Rust doesn't count or split the text. Telnyx splits a long message into parts and charges for each part.
+Laravel Rust checks the message before it sends anything, so an invalid number or an empty text fails in the code that sends. It doesn't split long text. Telnyx splits a long message into parts and charges for each part.
 
 <a name="phone-numbers"></a>
 ### Phone numbers
 
-A recipient is a `PhoneNumber` in E.164 form, such as `+15555550123`. `to` accepts a `&str`, a `String`, or a `PhoneNumber`. Spaces, dashes, dots, and parentheses are removed, so `+1 (555) 555-0123` reaches Telnyx as `+15555550123`.
+A recipient is a phone number in E.164 form, with its leading `+` and country code, such as `+15555550123`. `to` accepts a `&str`, a `String`, or a `PhoneNumber`. Laravel Rust removes spaces, dashes, dots, and parentheses, so `+1 (555) 555-0123` works too.
 
-A number needs its leading `+` and country code. `555-0123` fails the send, because the same national number exists in many countries. Store numbers in E.164 form when users enter them.
+A number without a country code, such as `555-0123`, fails the send, because the same national number exists in many countries. Store numbers in E.164 form when users enter them.
 
 <a name="queueing-messages"></a>
 ### Queueing messages
 
-`queue` sends the message from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails. Before you await it, you can delay the message and choose where its job goes:
+`queue` sends the message from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails. Before you await it, you may delay the message and choose where its job goes:
 
 ```rust
+use laravel::sms;
 use laravel::time::ToSpan;
 
 sms::to("+15555550123")
@@ -126,9 +118,7 @@ sms::to("+15555550123")
     .await?;
 ```
 
-`queue` checks the message in the code that sends it, then dispatches a delivery job that holds the message, encrypted with the application key. Sign-in codes are safe to queue. A worker decrypts the message with the current key or a previous key.
-
-Like other jobs, the delivery job waits for the current database transaction to commit, and a rollback discards it. The job allows three attempts, ten seconds and then a minute apart. Every attempt sends the same idempotency key. If Telnyx rejects the message with a `4xx` status, the job fails without another attempt. The exceptions are `408` and `429`, and a `409` that says a request with the same idempotency key is still running. Those try again. `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` choose where delivery jobs go.
+The job holds the message encrypted with your application key, so sign-in codes are safe to queue. Like every job, it waits for the current [database transaction](queues.md#database-transactions) to commit, and a rollback discards it. Retries never send the message twice, because Telnyx recognizes a repeated request.
 
 <a name="choosing-a-sender"></a>
 ### Choosing a sender
@@ -139,41 +129,41 @@ To send through a sender other than the default, name it with `sender`:
 sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
 ```
 
-An unknown sender name fails the send.
-
 <a name="testing"></a>
 ## Testing
 
-`sms::fake()` records messages instead of sending them:
+`sms::fake()` records messages instead of sending them. It checks each message as a real send would, so an invalid number fails the test:
 
 ```rust
-let sms = laravel::sms::fake();
+use laravel::model::create;
+use laravel::sms;
+use laravel::testing::prelude::*;
 
-app.post("/login/code").await.assert_ok();
+#[laravel::test]
+async fn customers_hear_when_their_order_ships(app: Application) -> laravel::Result<()> {
+    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password", phone: "+15555550123" }).await?;
+    let order = create!(Order { user_id: user.id, total: 2500 }).await?;
+    let sms = sms::fake();
 
-sms.assert_sent_where(|sms| sms.to() == "+15555550123" && sms.text().starts_with("Your sign-in code"));
+    app.post(&format!("/orders/{}/ship", order.id)).await.assert_redirect();
+
+    sms.assert_sent_where(|sms| sms.to() == "+15555550123" && sms.text().contains("has shipped"));
+
+    Ok(())
+}
 ```
 
-The fake records the checked `Sms`, so an invalid number fails the test as it would fail a real send. `send` counts as sent, and `queue` counts as queued.
+`send` counts as sent, and `queue` counts as queued:
 
 | Method | Asserts or returns |
 | --- | --- |
 | `assert_sent_where(predicate)`, `assert_queued_where(predicate)` | A sent, or queued, message matches the predicate |
 | `assert_sent_times(count)`, `assert_queued_times(count)` | Exactly `count` messages were sent, or queued |
 | `assert_nothing_sent()` | No message was sent or queued |
-| `sent()` | Each sent `Sms`, in order |
-| `queued()` | Each queued message, in order, as a `QueuedSms` |
+| `sent()`, `queued()` | Each sent, or queued, message, in order |
 
-An `Sms` has `to()`, `from()`, `text()`, and `id()`. `to()` returns the number in E.164 form, and compares equal to a `&str`. A `QueuedSms` dereferences to its `Sms`, and adds `connection()`, `queue()`, and `delay()` for where its delivery job would go.
+The predicate receives the message, with `to()`, `from()`, and `text()`. A queued message also has `connection()`, `queue()`, and `delay()`, for where its job would go:
 
-The fake records queued messages when the current transaction commits. Keep the handle alive while you exercise the application. Dropping it restores the enclosing fake. Requests and scopes within one application share the fake. Separate applications don't.
-
-<a name="tracing-and-logging"></a>
-## Tracing and logging
-
-Each send runs in an `sms.send` span with the sender's name, its driver, the message's ID, and the provider's message ID. A successful send logs `SMS sent` at `debug`. Both use the `laravel::sms` target.
-
-<a name="current-scope"></a>
-## Current scope
-
-Laravel Rust sends SMS through Telnyx and the log. It has no other providers, failover senders, senders from packages, MMS, background sends, delivery status webhooks, or incoming messages. To send text messages to your users with a notification, see [Notifications](notifications.md).
+```rust
+sms.assert_queued_where(|sms| sms.queue() == "sms" && sms.delay() == 5.minutes());
+```

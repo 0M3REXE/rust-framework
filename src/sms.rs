@@ -13,8 +13,15 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Each send checks the message before it returns, so an invalid number or an empty text fails
-//! the send. Named senders choose the provider. The `SMS_SENDER` variable selects the default.
+//! Each send checks the message before it returns, so an invalid number, an empty text, or a
+//! `from` value with control characters fails the send. Laravel Rust doesn't count or split the
+//! text. Named senders choose the provider. The `SMS_SENDER` variable selects the default, which
+//! must exist when the application boots. A missing Telnyx key fails when you send, not at
+//! startup.
+//!
+//! Each send runs in an `sms.send` span with the sender's name, its driver, the message's ID, and
+//! the provider's message ID. A successful send logs `SMS sent` at `debug`. Both use the
+//! `laravel::sms` target.
 
 mod fake;
 mod message;
