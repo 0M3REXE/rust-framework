@@ -175,6 +175,11 @@ pub trait Broadcast: __Event {
     /// New values for [live](crate::inertia::on) Inertia props, by prop name, as a JSON
     /// object. Pages write them without reloading the props. Defaults to none.
     ///
+    /// The values must be ready to serialize, not lazy or deferred props. The client reads a
+    /// dotted key, such as `order.status`, as a nested prop. Props that don't listen for the
+    /// event ignore its values, and a listening prop that the event carries no value for
+    /// reloads as usual.
+    ///
     /// Every subscriber receives these values, so return only what each of them may see.
     ///
     /// # Errors

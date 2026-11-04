@@ -36,14 +36,14 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust's [views](views.md) are [MiniJinja](https://docs.rs/minijinja) templates, a Rust implementation of the [Jinja](https://jinja.palletsprojects.com) template language. You get layouts, loops, filters, and reusable components, and every value you display is escaped for HTML, so your pages stay safe while you focus on the markup.
+Laravel Rust's [views](views.md) are templates in [Jinja](https://jinja.palletsprojects.com)'s syntax, rendered by [MiniJinja](https://docs.rs/minijinja). Templates give you layouts, loops, filters, and reusable components, and every value you display is escaped for HTML, so a user's input can't add scripts to your page.
 
-This page covers what you'll need day to day. For the full details, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html) and its lists of [filters](https://docs.rs/minijinja/latest/minijinja/filters/index.html), [tests](https://docs.rs/minijinja/latest/minijinja/tests/index.html), and [functions](https://docs.rs/minijinja/latest/minijinja/functions/index.html). MiniJinja doesn't support [everything Jinja does](#what-isnt-supported).
+This page covers what you'll use day to day. For the rest, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html).
 
 <a name="displaying-data"></a>
 ## Displaying data
 
-To display the data given to a view, wrap it in curly braces:
+To display the data given to a view, wrap it in curly braces. If a handler renders `view("welcome", data! { name => "Samantha" })`, the view may display the name like this:
 
 ```html
 <h1>Hello, {{ name }}</h1>
@@ -58,7 +58,7 @@ Hello, {{ name|upper }}. You have {{ orders|length }} orders.
 <a name="escaping"></a>
 ### Escaping
 
-Everything you display is escaped for HTML. A value of `None` displays nothing. Booleans display as `true` and `false`, as in `aria-expanded="{{ open }}"`.
+Everything you display is escaped for HTML. A value of `None` displays nothing, and booleans display as `true` and `false`, as in `aria-expanded="{{ open }}"`.
 
 To display a value without escaping it, use the `safe` filter:
 
@@ -67,14 +67,14 @@ To display a value without escaping it, use the `safe` filter:
 ```
 
 > [!WARNING]
-> Display only data you trust this way, since anything a user typed could inject scripts into your page. For markup your handler builds, such as HTML rendered from Markdown, prefer passing it with [`with_html`](views.md#passing-markup).
+> Display only data you trust this way, since anything a user typed could inject scripts into your page. For markup your handler builds, prefer passing it with [`with_html`](views.md#passing-markup).
 
 Lists and maps display in a debugging form, such as `["a", "b"]`. To display one as readable text, join it: `{{ tags|join(", ") }}`.
 
 <a name="missing-data"></a>
 ### Missing data
 
-Displaying or looping over a variable the view wasn't given is an error, not an empty string, and the [debug page](errors.md#debug-mode) shows its file and line. To check for data that may be missing, use `is defined`. It counts a value of `None` as defined, so add `and user is not none` to rule it out too:
+Displaying or looping over a variable the view wasn't given is an error, not an empty string. To check for data that may be missing, use `is defined`:
 
 ```html
 {% if user is defined %}
@@ -84,7 +84,9 @@ Displaying or looping over a variable the view wasn't given is an error, not an 
 {% endif %}
 ```
 
-A bare `{% if user %}` works too, but it's also false for an empty string, zero, or an empty list or map. Reaching into a missing variable, as in `{% if user.name %}`, is an error. To fall back to a value instead, use the `default` filter:
+`is defined` counts a value of `None` as defined, so write `{% if user is defined and user is not none %}` when the value may be either. A bare `{% if user %}` works too, but it's also false for an empty string, zero, or an empty list.
+
+To fall back to a value instead, use the `default` filter:
 
 ```html
 <title>{{ title|default("Laravel") }}</title>
@@ -182,26 +184,14 @@ To loop over a map, use the `items` filter to get its keys and values together:
 {% endfor %}
 ```
 
-A loop can skip items with a condition. `{% continue %}` moves on to the next item, and `{% break %}` ends the loop:
+A loop may skip items with a condition. `{% continue %}` moves on to the next item, and `{% break %}` ends the loop:
 
 ```html
 {% for user in users if user.active %}
     {% if loop.index > 10 %}{% break %}{% endif %}
+
     <li>{{ user.name }}</li>
 {% endfor %}
-```
-
-For nested data, such as a tree of categories, a `recursive` loop can call itself with `loop(..)`:
-
-```html
-<ul>
-    {% for category in categories recursive %}
-        <li>
-            {{ category.name }}
-            {% if category.children %}<ul>{{ loop(category.children) }}</ul>{% endif %}
-        </li>
-    {% endfor %}
-</ul>
 ```
 
 <a name="the-loop-variable"></a>
@@ -216,10 +206,9 @@ Inside a loop, the `loop` variable describes the current iteration:
 | `loop.revindex`, `loop.revindex0` | The iterations remaining, counting down to 1, or to 0. |
 | `loop.first`, `loop.last` | Whether this is the first, or the last, iteration. |
 | `loop.length` | The number of items. |
-| `loop.depth`, `loop.depth0` | How deep a `recursive` loop is, starting at 1, or at 0. |
 | `loop.previtem`, `loop.nextitem` | The previous and next items, undefined at either end. |
 | `loop.cycle(..)` | Cycles through its arguments, as in `loop.cycle("odd", "even")`. |
-| `loop.changed(..)` | Whether its argument differs from the last iteration's, such as a group heading. |
+| `loop.changed(..)` | Whether its argument differs from the last iteration's, such as for a group heading. |
 
 <a name="setting-variables"></a>
 ### Setting variables
@@ -248,29 +237,23 @@ A variable set inside a loop is forgotten when the iteration ends. To keep a run
 
 ```html
 {% set totals = namespace(paid=0) %}
+
 {% for order in orders if order.paid %}
     {% set totals.paid = totals.paid + order.total %}
 {% endfor %}
+
 Paid: {{ totals.paid }}
 ```
 
 <a name="filters"></a>
 ## Filters
 
-Filters transform a value. Write them after it with `|`. They can take arguments, and they chain from left to right:
+Filters transform a value. Write them after the value with `|`. They may take arguments, and they chain from left to right:
 
 ```html
 {{ name|title }}
 {{ tags|join(", ") }}
 {{ users|selectattr("active")|map(attribute="email")|join(", ") }}
-```
-
-A `filter` block applies a filter to a whole block of markup:
-
-```html
-{% filter upper %}
-    This is shouting.
-{% endfilter %}
 ```
 
 <a name="available-filters"></a>
@@ -311,10 +294,10 @@ A `filter` block applies a filter to a whole block of markup:
 
 | Dates | |
 | --- | --- |
-| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in UTC: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. Pass `tz="America/Chicago"` to convert it for local display. Added by Laravel Rust. |
-| `for_humans` | How long ago, or until: `created_at\|for_humans` is `3 minutes ago`, or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time), so tests can move it. Added by Laravel Rust. |
+| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in UTC: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. Pass `tz="America/Chicago"` to show it in another timezone. |
+| `for_humans` | How long ago, or until: `created_at\|for_humans` is `3 minutes ago`, or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time), so tests can move it. |
 
-Both filters accept dates in the forms that date libraries serialize them to: a timestamp such as `2026-10-05T14:30:00Z`, a date and time without a zone, a date such as `2026-10-05`, or a Unix timestamp. They read values without an offset as UTC, or in the timezone given to `date(tz=...)`. `for_humans` describes a date without a time in days, so `2026-10-05` is `today` rather than hours since midnight. A missing date displays nothing.
+Both date filters read the dates that your models serialize, such as `2026-10-05T14:30:00Z` and `2026-10-05`.
 
 | Maps | |
 | --- | --- |
@@ -327,7 +310,7 @@ Both filters accept dates in the forms that date libraries serialize them to: a 
 | `default(value)`, `d(value)` | A fallback for a missing value. |
 | `safe` | Marks a value as markup, to display without escaping. |
 | `escape`, `e` | Escapes a value now, as displaying it would. |
-| `js` | A value as JavaScript, safe anywhere in the page. See [Passing data to scripts](#passing-data-to-scripts). Added by Laravel Rust. |
+| `js` | A value as JavaScript, safe anywhere in the page. See [Passing data to scripts](#passing-data-to-scripts). |
 | `tojson` | A value as JSON. |
 | `bool` | Converts to `true` or `false`. |
 | `pprint` | A readable form of any value, for debugging. |
@@ -335,9 +318,11 @@ Both filters accept dates in the forms that date libraries serialize them to: a 
 <a name="custom-filters-and-functions"></a>
 ### Custom filters and functions
 
-When the built-in filters don't cover what you need, add your own in a few lines. Configure MiniJinja with `minijinja` in `with_views`, or through `app.views().minijinja(...)` in a service provider's `register`. Each filter or function is a plain Rust function or closure:
+When the built-in filters don't cover what you need, you may add your own. Configure MiniJinja with `minijinja` in `with_views` in `src/app.rs`. Each filter or function is a plain Rust function or closure:
 
 ```rust
+use laravel::prelude::*;
+
 Application::configure()
     .with_views(|views, _| {
         views.minijinja(|environment| {
@@ -351,9 +336,7 @@ Application::configure()
 {{ order.total|money }} &copy; {{ year() }}
 ```
 
-Packages and your application can each add filters. Your application's `with_views` runs after every provider's `register`, so its filters win when names collide.
-
-Laravel Rust re-exports MiniJinja as `laravel::view::minijinja` for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters you can add, such as `truncate` and `wordcount`.
+A package may add filters the same way, through `app.views().minijinja(...)` in its service provider's `register` method. Laravel Rust re-exports MiniJinja as `laravel::view::minijinja`, for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has more filters you may add, such as `truncate` and `wordcount`.
 
 <a name="tests"></a>
 ## Tests
@@ -392,12 +375,12 @@ MiniJinja provides these functions:
 | `namespace(..)` | An object that keeps values set inside loops. See [Setting variables](#setting-variables). |
 | `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
 
-Laravel Rust adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`. `mail_text` is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
+Laravel Rust adds its [helpers](#laravels-helpers), and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages). Every view can also read `app_name` and `app_url`, from `APP_NAME` and `APP_URL`. Data with the same names replaces them.
 
 <a name="layouts"></a>
 ## Layouts
 
-Define a layout once, with `block` tags that mark the parts each page fills in:
+Most pages share the same structure, such as a header, a navigation bar, and a footer. Define that structure once as a layout, with `block` tags that mark the parts each page fills in:
 
 ```html
 <!-- resources/views/layouts/app.html -->
@@ -405,8 +388,9 @@ Define a layout once, with `block` tags that mark the parts each page fills in:
 <!DOCTYPE html>
 <html lang="en">
     <head>
+        <meta charset="utf-8">
         <title>{% block title %}{% endblock %} - Laravel</title>
-        {{ vite("resources/css/app.css", "resources/js/app.ts") }}
+        {{ vite("resources/css/app.css") }}
     </head>
     <body>
         {% block content %}{% endblock %}
@@ -432,7 +416,7 @@ A page extends the layout and fills its blocks:
 {% endblock %}
 ```
 
-A block can keep the layout's content and add to it with `{{ super() }}`. Layouts can extend other layouts, and you can render any block on its own as a [fragment](views.md#rendering-fragments).
+A block may keep the layout's content and add to it with `{{ super() }}`. Layouts may extend other layouts, and you may render any block on its own as a [fragment](views.md#rendering-fragments).
 
 <a name="including-views"></a>
 ### Including views
@@ -456,7 +440,7 @@ To include a view that may not exist, add `ignore missing`, as in `{% include "p
 <a name="components-with-macros"></a>
 ## Components with macros
 
-Macros are reusable pieces of markup that take arguments, so they work as components. Arguments can have defaults, and you can pass them by position or by name. Define your macros in their own view and import them where you need them:
+Macros are reusable pieces of markup that take arguments, so they work as components. Arguments may have defaults, and you may pass them by position or by name. Define your macros in their own view:
 
 ```html
 <!-- resources/views/components.html -->
@@ -473,6 +457,8 @@ Macros are reusable pieces of markup that take arguments, so they work as compon
 {% endmacro %}
 ```
 
+Then import them in each view that uses them:
+
 ```html
 {% import "components" as ui %}
 
@@ -488,7 +474,9 @@ Macros are reusable pieces of markup that take arguments, so they work as compon
 <a name="component-attributes"></a>
 ### Component attributes
 
-To let a component accept extra HTML attributes, such as a class or a data attribute, take them as a map and display them with `attributes(..)`. A macro accepts only the arguments it names, and names like `data-order` can't be arguments, so attributes go in a map. Its `merge` method sets the component's defaults. A given `class` or `style` is added to the defaults, while any other attribute replaces its default:
+A component often needs to accept extra HTML attributes, such as a class or a `data-` attribute. Take them as a map, and display them with `attributes(..)`. A map is needed because a macro accepts only the arguments it names, and names like `data-order` can't be arguments.
+
+The `merge` method sets the component's defaults. A given `class` or `style` is added to the default, and any other given attribute replaces its default:
 
 ```html
 <!-- resources/views/components/button.html -->
@@ -507,7 +495,6 @@ To let a component accept extra HTML attributes, such as a class or a data attri
     "class": "mr-2",
     "type": "submit",
     "data-order": order.id,
-    "title": "Ship to " ~ order.customer,
     "disabled": not order.can_ship,
 }) %}
     Ship order
@@ -515,40 +502,22 @@ To let a component accept extra HTML attributes, such as a class or a data attri
 ```
 
 ```html
-<button type="submit" class="btn btn-ghost mr-2" data-order="42" title="Ship to O&#039;Brien &amp; Sons" disabled>
+<button type="submit" class="btn btn-ghost mr-2" data-order="42" disabled>
     Ship order
 </button>
 ```
 
-Each value displays as follows:
+Text and numbers are escaped. `true` displays the bare name, as in `disabled`, and `false`, `none`, or a missing value leaves the attribute out. `class` may be a list of classes and maps of classes to conditions, as in `["btn", {"active": is_active}]`.
 
-- Text and numbers are escaped. A value marked `safe` isn't, except for `"`, which would end the attribute.
-- `true` displays the bare name, as in `disabled`, while `false`, `none`, or a missing value leaves the attribute out.
-- `class` can be a list of classes and maps of classes to conditions: `["btn", {"active": is_active}]`. Any other list or map value is an error.
-
-To skip escaping, such as for text that already holds entities, mark individual values `safe` in the map. Filters apply before `~`, so wrap a value you build in parentheses. Otherwise, only its last part is safe:
-
-```html
-{% call button(attrs={
-    "title": "Tom &amp; Jerry"|safe,
-    "data-label": ("&times; " ~ label)|safe,
-}) %}
-    Close
-{% endcall %}
-```
-
-Don't mark the whole map `safe`, since that turns it into a string, which `attributes(..)` doesn't accept. The output of `attributes(..)`, markup from [`with_html`](views.md#passing-markup), and markup from Laravel Rust's helpers are already safe. Plain escaped text usually works too: `"Tom & Jerry"` displays the same as the `safe` value above.
-
-For defaults whose names aren't valid arguments, pass `merge` a map first, as in `.merge({"aria-label": label}, class="icon")`. Duplicate classes are skipped, and each style ends with `;`. The component's defaults come first, followed by the other attributes in the order given.
+For defaults whose names aren't valid arguments, pass `merge` a map first, as in `.merge({"aria-label": label}, class="icon")`. Attributes also have these methods:
 
 | Method | |
 | --- | --- |
-| `merge(..)` | The attributes, with the component's defaults. |
 | `only(..)`, `except(..)` | Only the attributes with the given names, or all but them: `attributes(attrs).except("id")`. |
 | `has(name)` | Whether there's an attribute with the name. |
 | `get(name)` | An attribute's value, or `none`. |
 
-A component built on another can add to its attributes and pass them along:
+A component built on another may add to its attributes and pass them along:
 
 ```html
 {% macro icon_button(icon, attrs={}) -%}
@@ -557,8 +526,6 @@ A component built on another can add to its attributes and pass them along:
     {% endcall %}
 {%- endmacro %}
 ```
-
-Attribute names that aren't valid HTML, such as a name with a space or a quote, are errors. In Rust, attributes are `laravel::view::Attributes`.
 
 <a name="laravels-helpers"></a>
 ## Laravel Rust's helpers
@@ -570,24 +537,11 @@ The `vite` function renders the tags for your [Vite](https://vite.dev) entry poi
 
 ```html
 <head>
-    {{ vite("resources/css/app.css", "resources/js/app.ts") }}
+    {{ vite("resources/css/app.css") }}
 </head>
 ```
 
-`vite` also accepts a list, as in `{{ vite(["resources/css/app.css", "resources/js/app.ts"]) }}`. For React, put `{{ vite_react_refresh() }}` before it.
-
-While the dev server runs in debug mode, the page also reloads once your application restarts with new code. Before reloading, it dispatches a cancelable `laravel:restarted` event on the `document`. An [Inertia](inertia.md) app can cancel it and reload its props instead, keeping the page's state:
-
-```ts
-import { router } from '@inertiajs/react';
-
-document.addEventListener('laravel:restarted', (event) => {
-    event.preventDefault();
-    router.reload();
-});
-```
-
-Pages that also render on the server should only add the listener in the browser, where `document` exists.
+Each entry point must be an `input` in `vite.config.ts`. The skeleton's only input is `resources/js/app.tsx`, which imports `resources/css/app.css`, so add the stylesheet to the `input` list to load it on its own in a layout for your views. For React, put `{{ vite_react_refresh() }}` before the `vite` call. While the dev server runs in debug mode, the page also reloads after your application restarts with new code.
 
 <a name="urls"></a>
 ### URLs
@@ -598,20 +552,13 @@ The `url` function generates a full URL to a path in your application:
 <a href="{{ url("/about") }}">About us</a>
 ```
 
-`vendor_asset` generates the URL of an asset that a [package](packages.md#assets) serves, versioned with a hash of the file:
+`route` generates the URL of one of your routes. Name the route's handler by its path, as `route:list` prints it. The last segments are enough, such as `posts::show` for `app::http::handlers::posts::show`:
 
 ```html
-<link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">
-```
-
-`route` generates the URL of one of your routes. Name the handler's path as `route:list` prints it. The last segments are enough, as long as only one handler's path ends with them:
-
-```html
-{# route.get("/posts/{post}", posts::show), with app::http::handlers::posts::show #}
 <a href="{{ route("posts::show", post) }}">{{ post.title }}</a>
 ```
 
-Arguments fill the route's `{placeholders}` in order, as with [`laravel::url::route`](urls.md#route-parameters). Strings and numbers are used as they are, and a map such as a post uses its `id`. To use another field, pass it yourself, such as `post.slug`. Keyword arguments fill placeholders by name, or go into the query string:
+Arguments fill the route's `{placeholders}` in order, as with [`laravel::url::route`](urls.md#route-parameters). A map, such as a post, fills a placeholder with its `id`. To use another field, pass it yourself, such as `post.slug`. Keyword arguments fill placeholders by name, or go into the query string:
 
 ```html
 {{ route("posts::index") }}                       {# http://localhost/posts #}
@@ -620,12 +567,12 @@ Arguments fill the route's `{placeholders}` in order, as with [`laravel::url::ro
 {{ route("posts::index", page=2) }}               {# http://localhost/posts?page=2 #}
 ```
 
-A package's handlers go by their own paths, such as `route("inspire::show")`. If no handler matches, or more than one does, such as yours and a package's `posts::show`, rendering fails with an error that lists the candidates. Name more of the path to pick one.
+If more than one handler's path ends with the name you give, rendering fails with an error that lists them. Name more of the path to pick one.
 
 > [!WARNING]
-> The compiler can't check these names the way it checks `laravel::url::route`, so renaming a handler or its module breaks templates that name it. Tests that render your views catch the broken name.
+> The compiler can't check these names, so renaming a handler or its module breaks the templates that name it. Tests that render your views catch the broken name.
 
-View data with the same name as a helper, such as a `url` you display, takes the helper's place in that view. Calling `url(..)` in that view then fails with an error that says so.
+`vendor_asset` generates the URL of an asset that a [package](packages.md#assets) serves, as in `{{ vendor_asset("inspire", "inspire.css") }}`.
 
 <a name="head-metadata"></a>
 ### Head metadata
@@ -639,7 +586,7 @@ The `head` function renders the page's title, description, canonical link, and t
 </head>
 ```
 
-Handlers set the page's metadata with `head::merge` before they return the view. An Inertia root view renders the head with `{{ inertia_head }}` instead.
+Handlers set the page's metadata with `head::merge` before they return the view.
 
 <a name="forms-and-csrf"></a>
 ### Forms and CSRF
@@ -649,32 +596,26 @@ Forms that post to routes in the `web` group need the session's [CSRF token](csr
 ```html
 <form method="POST" action="/profile">
     {{ csrf_field() }}
+
     <!-- ... -->
 </form>
 ```
 
-`csrf_token()` returns the token itself, which JavaScript clients can send in an `X-CSRF-TOKEN` header. Read the current token for each request, since logging in regenerates it. See [CSRF protection](csrf.md#javascript-and-inertia).
+`csrf_token()` returns the token itself, for JavaScript clients to send in an `X-CSRF-TOKEN` header. See [CSRF protection](csrf.md#javascript-and-inertia).
 
-When a form fails validation, the re-rendered view receives `errors` with each field's messages. To show a field's first message, use `error(..)`. It returns nothing when the field has no errors, so it also works as a check:
+When a form fails [validation](validation.md#validating-in-a-handler), Laravel Rust redirects back, and the view receives the field's errors. To show a field's first message, use `error(..)`. It returns nothing when the field has no errors, so it also works as a check. To keep what the user typed, use `old(..)`, which returns the submitted value, or else its second argument:
 
 ```html
-<input name="email" value="{{ old('email', '') }}" class="{{ 'invalid' if error('email') }}">
+<input name="email" value="{{ old("email", user.email) }}" class="{{ "invalid" if error("email") }}">
+
 {% if error("email") %}
     <p class="error">{{ error("email") }}</p>
 {% endif %}
 ```
 
-Name a nested field with dots, as in `error("address.city")`. Every view has an `errors` variable, empty by default, which maps each field to all of its messages. Use it for a summary, as in `{% if errors %}`, or to list every message with `{% for message in errors.email %}`.
+Name a nested field with dots, as in `error("address.city")` and `old("address.city")`. Password fields are never kept for `old`.
 
-On a [page with several forms](validation.md#pages-with-several-forms), name the form to read its errors: `error("email", form="login")`. `errors` holds the default form's errors, and `form_errors` holds every named form's errors by name.
-
-To keep what the user typed, use `old(..)`. After a failed validation redirects back, `old(..)` returns the value the field was submitted with, or else its second argument. Name a nested field with dots, as in `old("address.city")`. Password fields are never kept:
-
-```html
-<input name="email" value="{{ old("email", user.email) }}">
-```
-
-To hand a form its errors, see [Validation](validation.md#validating-in-a-handler).
+Every view also has an `errors` variable, which maps each field to all of its messages. Use it for a summary, as in `{% if errors %}`, or to list every message with `{% for message in errors.email %}`. On a [page with several forms](validation.md#pages-with-several-forms), name the form to read its errors: `error("email", form="login")`.
 
 <a name="session-data"></a>
 ### Session data
@@ -692,7 +633,7 @@ The `session` function reads a value from the [session](session.md), such as a f
 <a name="passing-data-to-scripts"></a>
 ### Passing data to scripts
 
-To hand data to JavaScript, use the `js` filter. It produces a `` JSON.parse(`â€¦`) `` expression, which is safe anywhere in the page, both in scripts and in attributes such as Alpine's `x-data`:
+To hand data to JavaScript, use the `js` filter. It's safe anywhere in the page, both in scripts and in attributes such as Alpine's `x-data`:
 
 ```html
 <div x-data="{ points: {{ points|js }} }"></div>
@@ -702,14 +643,8 @@ To hand data to JavaScript, use the `js` filter. It produces a `` JSON.parse(`â€
 </script>
 ```
 
-To put raw JSON in an attribute for a script to parse, use the `tojson` filter, and only in a single-quoted attribute:
-
-```html
-<div id="chart" data-points='{{ points|tojson }}'></div>
-```
-
 > [!WARNING]
-> `tojson` doesn't escape double quotes, so in a double-quoted attribute your data could break out and add attributes of its own. Use `js` or single quotes.
+> Don't use `tojson` in a double-quoted attribute. It doesn't escape double quotes, so your data could add attributes of its own. Use `js`, or put `tojson` in a single-quoted attribute, as in `data-points='{{ points|tojson }}'`.
 
 <a name="whitespace-and-raw-blocks"></a>
 ## Whitespace and raw blocks
@@ -735,14 +670,13 @@ To output template syntax as it is, such as for a JavaScript framework that uses
 <a name="what-isnt-supported"></a>
 ## What isn't supported
 
-A few things that Jinja and other template languages offer aren't available:
+Some things that other template languages offer aren't available:
 
 - **Methods of values.** Templates can't call methods such as `name.upper()`. Use [filters](#filters), and add your own for anything missing.
-- **Filters beyond the built-in ones.** Jinja filters such as `truncate`, `wordcount`, and `striptags` aren't built in. Add them from [`minijinja-contrib`](https://docs.rs/minijinja-contrib), or write your own.
 - **Arbitrary code.** Templates can't run code of their own. Put logic in your handler.
 - **Component tags.** Tags such as `<x-button>` don't work. Use [macros](#components-with-macros).
-- **Stacks.** A view can't push content into a stack that a layout displays elsewhere. Use blocks, which a page fills, or pass what a layout needs as data.
-- **Translations.** Templates have no translation helper, and Jinja's `{% trans %}` isn't available.
+- **Stacks.** A view can't push content into a stack that a layout displays elsewhere. Use blocks, or pass what a layout needs as data.
+- **Translations.** Templates have no translation helper, and `{% trans %}` isn't available.
 
 <a name="debugging-templates"></a>
 ## Debugging templates
