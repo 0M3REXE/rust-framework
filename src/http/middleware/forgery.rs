@@ -20,6 +20,14 @@ const XSRF_COOKIE: &str = "XSRF-TOKEN";
 /// `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN` header that JavaScript
 /// clients, including Inertia, send from the `XSRF-TOKEN` cookie.
 ///
+/// When a request carries more than one token, the `_token` field wins, then `X-CSRF-TOKEN`,
+/// then `X-XSRF-TOKEN`. The middleware looks for `_token` only in form and JSON bodies, and
+/// never reads the body of a route without a body limit, such as one with
+/// [`LimitBody::none`](super::LimitBody::none). Send the token in a header for those routes. In a
+/// multipart form, the middleware reads a `_token` field that comes before the first file
+/// without consuming the upload. A `_token` after a file counts only when the request has no
+/// token header.
+///
 /// ```
 /// use laravel::http::MiddlewareConfig;
 /// use laravel::http::middleware::PreventRequestForgery;
