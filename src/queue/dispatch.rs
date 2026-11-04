@@ -19,7 +19,9 @@ use crate::time::Moment;
 ///
 /// Inside a database transaction, the job is held until the transaction commits, and discarded if
 /// it rolls back, so a worker never runs it against data that isn't committed. Awaiting then
-/// returns as soon as the job is held.
+/// returns as soon as the job is held. The job is pushed at most once, even if the code that
+/// committed stops waiting, and is lost if the process exits before the push. If the push fails,
+/// the transaction returns an `AfterCommitError` with the data committed.
 ///
 /// ```no_run
 /// # #[derive(serde::Serialize, serde::Deserialize)]
@@ -85,7 +87,9 @@ impl<J: Job> PendingDispatch<J> {
     }
 
     /// Keep the job in this message group on an SQS queue. A FIFO queue runs a group's jobs one
-    /// at a time, in the order they were dispatched. Other drivers ignore the group.
+    /// at a time, in the order they were dispatched, and a released or retried job keeps its
+    /// place at the front of its group. A standard queue shares itself fairly between groups.
+    /// Other drivers ignore the group.
     pub fn on_group(mut self, group: impl Into<String>) -> Self {
         self.group = Some(group.into());
         self

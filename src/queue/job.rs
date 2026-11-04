@@ -23,7 +23,8 @@ use crate::{Error, Result};
 pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     /// The name the queue stores the job under and finds it by. It defaults to the type's path,
     /// so moving or renaming the type orphans jobs already queued, unless `#[job(name = "..")]`
-    /// keeps it.
+    /// keeps it. Names must be unique: an application with two jobs of the same name, including
+    /// jobs from packages, doesn't start.
     const NAME: &'static str;
 
     /// The job's queue, retries and timeout.
@@ -42,6 +43,21 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     /// What tells this job's debounced dispatches apart: of the dispatches with the same ID, only
     /// the latest runs. Used only when the job sets `debounce_for`. Defaults to an empty ID, so
     /// every dispatch of the job shares one.
+    ///
+    /// The queue records each ID's latest dispatch in the default cache store. Dispatching fails
+    /// when the cache can't be written, and a job runs when the worker can't read it, so a job
+    /// may run more often than it should but is never lost. Before each run, including retries
+    /// and runs after a release, and before its middleware, the queue removes a job that a later
+    /// dispatch replaced, with the outcome [`JobOutcome::Debounced`](super::events::JobOutcome).
+    /// A replaced job's chain doesn't run.
+    ///
+    /// A dispatch's own `delay` replaces `debounce_for`. A dispatch in a transaction replaces
+    /// earlier ones when the transaction commits. When the connection refuses a dispatch, every
+    /// earlier waiting dispatch runs. A dispatch made `max_wait` after a wait started runs, and
+    /// the next starts a new wait, as does a job that starts its `handle`. A debounced job later
+    /// in a chain claims its ID when the job before it finishes. `queue:retry` doesn't make a job
+    /// the latest dispatch. The `sync` connection, `dispatch_sync` and test attempts don't
+    /// debounce.
     #[must_use]
     fn debounce_id(&self) -> String {
         String::new()
@@ -51,7 +67,8 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     fn handle(self, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
     /// Clean up once the job has failed for good. It receives a copy decoded from the payload, so
-    /// changes `handle` made to its own copy are gone.
+    /// changes `handle` made to its own copy are gone. A job that can't be decoded fails without
+    /// it, and an error from it is reported.
     fn failed(self, error: &Error, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send {
         let _ = (error, attempt);
         async { Ok(()) }
@@ -68,7 +85,8 @@ pub struct JobOptions {
     /// Ignored when `retry_for` is set.
     pub tries: Option<u32>,
     /// How many of the job's runs may fail before it fails for good, or `None` for no limit
-    /// besides `tries`.
+    /// besides `tries`. A run that stops its worker counts. The worker counts errors in the
+    /// default cache store for a day, and when it can't reach the cache, doesn't count the error.
     pub max_errors: Option<u32>,
     /// How long to wait before each retry, in order: the last repeats once the list runs out.
     pub backoff: Vec<ExactDuration>,

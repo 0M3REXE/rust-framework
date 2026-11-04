@@ -36,6 +36,11 @@ use crate::exceptions::panic;
 /// }
 /// ```
 ///
+/// A middleware that skips `handle` without releasing, deleting or failing the job lets the
+/// attempt succeed. The job's `timeout` covers its middleware and `handle` together, and
+/// middleware don't wrap its `failed` hook. A job's middleware are part of its type, so changing
+/// them applies to jobs already queued.
+///
 /// Middleware without fields of their own are usually simpler as an async function marked with
 /// [`#[middleware]`](macro@super::middleware).
 pub trait Middleware: Send + 'static {

@@ -326,6 +326,10 @@ impl Default for DatabaseQueue {
 ///
 /// let queue = RedisQueue::new().connection("queues").queue("emails").block_for(5.seconds());
 /// ```
+///
+/// A queue's keys start with `queues:{name}` and have no prefix, so applications sharing a Redis
+/// server need different databases. `queue:clear` deletes every job on the queue, including
+/// running jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedisQueue {
     /// The Redis connection's name, `default` by default.
@@ -403,6 +407,10 @@ impl Default for RedisQueue {
 ///     .suffix("-production")
 ///     .queue("emails");
 /// ```
+///
+/// A job's attempt number is SQS's approximate receive count, so a job can occasionally run once
+/// more or once less than its tries. A release or backoff longer than 12 hours ends after 12
+/// hours. `queue:clear` purges the queue, which SQS allows once a minute per queue.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SqsQueue {
     /// The AWS region, or `None` for the region the AWS SDK finds, such as `AWS_REGION`.
@@ -552,6 +560,8 @@ impl fmt::Debug for SqsQueue {
 /// An SQS message holds at most 1 MiB. A larger payload goes into the cache, and the message
 /// carries its key instead. The worker reads the payload back from the cache, and forgets it
 /// once the job is done with. Use a store every process shares, such as `database` or `redis`.
+/// The cache keeps a payload for 14 days after dispatch, so a job that hasn't finished by then
+/// fails for good.
 ///
 /// ```
 /// use laravel::config::queue::{SqsOverflow, SqsQueue};
@@ -614,7 +624,9 @@ impl fmt::Debug for AwsCredentials {
 /// themselves. Managed queues are SQS queues. A worker for a single queue takes its jobs from
 /// Laravel Cloud's agent when the agent is enabled, and from SQS otherwise. The connection reports
 /// each job's progress, and the jobs that fail for good, to Laravel Cloud's event socket, which
-/// `LARAVEL_CLOUD_LOG_SOCKET` names.
+/// `LARAVEL_CLOUD_LOG_SOCKET` names. `queue:failed`, `queue:forget` and `queue:flush` don't see
+/// the failed jobs Laravel Cloud keeps, and its dashboard retries them by running `queue:retry`
+/// with a Laravel Cloud URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudQueue {
     /// The SQS queues behind the managed queues.
@@ -737,7 +749,9 @@ impl FromStr for CloudQueue {
     }
 }
 
-/// Where jobs that have failed for good are kept.
+/// Where jobs that have failed for good are kept. Jobs from every driver but `cloud` go here, so
+/// the `redis` and `sqs` drivers need a database feature unless failed jobs are discarded. When
+/// the table is missing, the worker reports that it couldn't keep the job, and the job is lost.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FailedJobs {
