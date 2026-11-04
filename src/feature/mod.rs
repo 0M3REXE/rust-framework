@@ -59,6 +59,7 @@ pub(crate) use self::middleware::shared;
 pub use self::middleware::{__RequestScope, EnsureFeatureIsActive, ShareFeatures};
 pub(crate) use self::provider::FeatureServiceProvider;
 use self::store::Store;
+pub use self::store::{Drivers, FeatureStore, StoredValues};
 
 /// Make a function a feature. The function decides the feature's first value for a scope, and
 /// becomes a unit struct of the same name that the [`feature`](self) functions take:

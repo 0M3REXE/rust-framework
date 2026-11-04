@@ -277,7 +277,7 @@ pub(super) async fn write_everyone<F: Feature>(value: Option<F::Value>) -> Resul
     let store = crate::resolve::<Store>().await?;
     match value {
         Some(value) => store.update_all(F::NAME, &value.to_json()?.to_string()).await?,
-        None => store.purge(&[F::NAME.to_owned()]).await?,
+        None => store.purge(&[F::NAME]).await?,
     }
     context.feature_memos().forget_feature(F::NAME);
 

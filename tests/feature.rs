@@ -1,10 +1,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel::auth::{Authenticated, UserProvider};
 use laravel::config::Section;
 use laravel::container::Inject;
-use laravel::feature::{self, EnsureFeatureIsActive, HasFeatures, ScopeKey, flag};
+use laravel::feature::{self, EnsureFeatureIsActive, FeatureStore, HasFeatures, ScopeKey, StoredValues, flag};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 use laravel::http::{Json, NoContent, Request};
@@ -997,4 +998,117 @@ async fn an_admin_endpoint_changes_a_flag_by_name() -> laravel::Result<()> {
     assert_eq!(color().await?, None);
 
     Ok(())
+}
+
+/// A store whose values the test reads directly.
+#[derive(Clone, Default)]
+struct SharedStore(Arc<Mutex<StoredValues>>);
+
+impl SharedStore {
+    fn rows(&self) -> std::sync::MutexGuard<'_, StoredValues> {
+        self.0.lock().unwrap()
+    }
+
+    fn value(&self, feature: &str, member: u64) -> Option<String> {
+        self.rows()
+            .get(&(feature.to_owned(), ScopeKey::new("members", member)))
+            .cloned()
+    }
+}
+
+impl FeatureStore for SharedStore {
+    async fn get_many(&self, features: &[&str], scopes: &[ScopeKey]) -> laravel::Result<StoredValues> {
+        let rows = self.rows();
+        let mut found = StoredValues::new();
+        for feature in features {
+            for scope in scopes {
+                let key = ((*feature).to_owned(), scope.clone());
+                if let Some(value) = rows.get(&key) {
+                    found.insert(key, value.clone());
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    async fn add(&self, feature: &str, scope: &ScopeKey, value: &str) -> laravel::Result<Option<String>> {
+        let mut rows = self.rows();
+        let key = (feature.to_owned(), scope.clone());
+        if let Some(earlier) = rows.get(&key) {
+            return Ok(Some(earlier.clone()));
+        }
+        rows.insert(key, value.to_owned());
+        Ok(None)
+    }
+
+    async fn set(&self, feature: &str, scope: &ScopeKey, value: &str) -> laravel::Result<()> {
+        self.rows()
+            .insert((feature.to_owned(), scope.clone()), value.to_owned());
+        Ok(())
+    }
+
+    async fn update_all(&self, feature: &str, value: &str) -> laravel::Result<()> {
+        for ((name, _), stored) in self.rows().iter_mut() {
+            if name == feature {
+                value.clone_into(stored);
+            }
+        }
+        Ok(())
+    }
+
+    async fn forget(&self, feature: &str, scope: &ScopeKey) -> laravel::Result<()> {
+        self.rows().remove(&(feature.to_owned(), scope.clone()));
+        Ok(())
+    }
+
+    async fn purge(&self, features: &[&str]) -> laravel::Result<()> {
+        self.rows().retain(|(name, _), _| !features.contains(&name.as_str()));
+        Ok(())
+    }
+
+    async fn stored_names(&self) -> laravel::Result<Vec<String>> {
+        Ok(self.rows().keys().map(|(name, _)| name.clone()).collect())
+    }
+}
+
+#[tokio::test]
+async fn custom_store_drivers_receive_the_reads_and_writes() -> laravel::Result<()> {
+    let store = SharedStore::default();
+    store
+        .rows()
+        .insert(("new_api".to_owned(), ScopeKey::new("members", 3)), "true".to_owned());
+    let registered = store.clone();
+    let app = configure()
+        .with_env("FEATURE_STORE", "Shared")
+        .with_features(move |features, _| {
+            features.extend("shared", move |_app| {
+                let store = registered.clone();
+                async move { Ok(store) }
+            });
+        })
+        .create();
+
+    app.get("/api/new-api").header("x-member", "2").await.assert_see("true");
+    app.get("/api/new-api").header("x-member", "3").await.assert_see("true");
+    assert_eq!(resolutions(&app).await, 1, "member 3's value is read from the store");
+    assert_eq!(store.value("new_api", 2).as_deref(), Some("true"));
+
+    app.scope(async || Member { id: 2 }.features().deactivate(new_api).await)
+        .await?;
+    assert_eq!(store.value("new_api", 2).as_deref(), Some("false"));
+
+    app.scope(async || feature::everyone().forget(new_api).await).await?;
+    assert!(store.rows().is_empty());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn unregistered_feature_stores_stop_startup() {
+    let error = configure().with_env("FEATURE_STORE", "redis").try_create().unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "the application's feature store is invalid: the feature store `redis` isn't registered"
+    );
 }

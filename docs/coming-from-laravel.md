@@ -1322,6 +1322,7 @@ Laravel Classic sends text messages through notification channel packages, such 
 | `EnsureFeaturesAreActive::using('new-api', 'billing-v2')` | `EnsureFeatureIsActive::new(new_api)`, stacked once for each feature |
 | `pennant:purge --except=new-api --except-registered` | `feature:purge --except new_api --except-defined` |
 | `PENNANT_STORE`, `array` and `database` stores | `FEATURE_STORE`, `memory` and `database` stores, with `DB_FEATURE_CONNECTION` and `DB_FEATURE_TABLE`. The default is `database` |
+| `Feature::extend('redis', fn ($app) => new RedisFeatureDriver)` | `with_features(\|features, _\| { features.extend("redis", \|_app\| async { Ok(RedisFeatureStore) }); })`, with `FEATURE_STORE=redis`. The store implements [`FeatureStore`](feature-flags.md#custom-stores) |
 | Defining the feature again in a test | `feature::fake(new_api, true)`, which pins the value for every scope |
 
 These differ:
@@ -1341,7 +1342,8 @@ These differ:
 | `Feature::when`, `unless`, `inactive`, `values`, `allAreActive`, `someAreActive`, and their inactive forms | Use `if`, `match`, and Rust's operators on `active` and `value` |
 | `EnsureFeaturesAreActive` works for the default scope, whatever its type | `EnsureFeatureIsActive` checks the request's user, or an application-wide feature. For a team, write a [middleware](middleware.md) that finds the team and calls `team.features().active(..)` |
 | `EnsureFeaturesAreActive::whenInactive(...)` | Write a [middleware](middleware.md) that calls `user.features().active(..)` |
-| Named stores, `Feature::store(..)`, `Feature::extend(..)` for custom drivers, and `DefinesFeaturesExternally` | Not supported. The store is `memory` or `database` |
+| Named stores, `Feature::store(..)`, and `DefinesFeaturesExternally` | Not supported. The application has one store, which `FEATURE_STORE` selects |
+| A driver's `getAll`, `get`, `set`, `setForAllScopes`, `delete`, `purge`, and `define` methods | `FeatureStore` has `get_many`, `add`, `set`, `update_all`, `forget`, `purge`, and `stored_names`. Features aren't defined in the store, and `add` must insert atomically |
 | `Feature::loadAll()` and `php artisan pennant:feature` | Not supported |
 
 <a name="what-isnt-here-yet"></a>

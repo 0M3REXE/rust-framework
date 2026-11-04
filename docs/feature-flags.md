@@ -21,6 +21,7 @@
 - [Middleware](#middleware)
 - [Storage](#storage)
     - [The features table](#the-features-table)
+    - [Custom stores](#custom-stores)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -536,7 +537,7 @@ These environment variables choose where values are stored:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `FEATURE_STORE` | `database` | `database` or `memory` |
+| `FEATURE_STORE` | `database` | `database`, `memory`, or the name of a [custom store](#custom-stores) |
 | `DB_FEATURE_CONNECTION` | the default connection | The `database` store's connection |
 | `DB_FEATURE_TABLE` | `features` | The `database` store's table |
 
@@ -572,6 +573,153 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 Each row holds one feature's value for one scope. The unique index on `name` and `scope` is what makes concurrent first checks agree on one value.
 
 The application boots without the table. The first feature check fails with the database's error, which names the table.
+
+<a name="custom-stores"></a>
+### Custom stores
+
+To keep values somewhere else, such as Redis, implement the `laravel::feature::FeatureStore` trait. Each value is a feature's JSON, as text, for one scope. Laravel Omega encodes and decodes the values, so your store keeps the text and returns it unchanged.
+
+| Method | Contract |
+| --- | --- |
+| `get_many(features, scopes)` | Return the stored value of each feature for each scope, in one read. Leave out the pairs without a value. A single check reads one pair. `Features::all` reads every feature of one scope, `ShareFeatures` reads the user's features and the application-wide ones together, and `feature::load` reads one feature for many scopes. Each makes one read. |
+| `add(feature, scope, value)` | Store the value only if the scope has none, atomically, and return the value the scope already had, or `None` if this value was stored. When two requests check a feature for a user for the first time at once, both call `add`, and both use the value the first one stored. Insert and read in one operation, so another request's value can't arrive between the two. |
+| `set(feature, scope, value)` | Store the value, replacing any value the scope had. |
+| `update_all(feature, value)` | Replace the value of every scope that has one. Leave scopes without a value as they are. |
+| `forget(feature, scope)` | Delete the scope's value, if it has one. |
+| `purge(features)` | Delete every value of these features. The list is never empty. |
+| `stored_names()` | Return the names of the features with a stored value, in any order. |
+
+Every method is asynchronous and returns a `laravel::Result`. Stores must be `Send + Sync + 'static`.
+
+This store keeps each feature's values in a Redis hash, with the [Redis](redis.md) connection. Lua scripts make `add` and `forget` atomic:
+
+```rust
+use laravel::feature::{FeatureStore, ScopeKey, StoredValues};
+use laravel::redis::{self, Commands};
+
+/// Each feature's values in a Redis hash, `features:{name}`, keyed by scope. The `features` set
+/// holds the names of the features with values.
+pub struct RedisFeatureStore;
+
+fn hash(feature: &str) -> String {
+    format!("features:{feature}")
+}
+
+impl FeatureStore for RedisFeatureStore {
+    async fn get_many(&self, features: &[&str], scopes: &[ScopeKey]) -> laravel::Result<StoredValues> {
+        let pairs: Vec<(&str, &ScopeKey)> = features
+            .iter()
+            .flat_map(|feature| scopes.iter().map(move |scope| (*feature, scope)))
+            .collect();
+        let values: Vec<Option<String>> = redis::default_connection()?
+            .pipeline(|pipe| {
+                for (feature, scope) in &pairs {
+                    pipe.hget(hash(feature), scope.as_str());
+                }
+            })
+            .await?;
+
+        Ok(pairs
+            .into_iter()
+            .zip(values)
+            .filter_map(|((feature, scope), value)| Some(((feature.to_owned(), scope.clone()), value?)))
+            .collect())
+    }
+
+    async fn add(&self, feature: &str, scope: &ScopeKey, value: &str) -> laravel::Result<Option<String>> {
+        let earlier = redis::default_connection()?
+            .eval(r#"
+                if redis.call("hsetnx", KEYS[1], ARGV[1], ARGV[2]) == 1 then
+                    redis.call("sadd", KEYS[2], ARGV[3])
+                    return false
+                end
+
+                return redis.call("hget", KEYS[1], ARGV[1])
+            "#)
+            .key(hash(feature))
+            .key("features")
+            .arg(scope.as_str())
+            .arg(value)
+            .arg(feature)
+            .await?;
+
+        Ok(earlier)
+    }
+
+    async fn set(&self, feature: &str, scope: &ScopeKey, value: &str) -> laravel::Result<()> {
+        let () = redis::default_connection()?
+            .transaction(|tx| {
+                tx.hset(hash(feature), scope.as_str(), value).ignore();
+                tx.sadd("features", feature).ignore();
+            })
+            .await?;
+
+        Ok(())
+    }
+
+    async fn update_all(&self, feature: &str, value: &str) -> laravel::Result<()> {
+        let () = redis::default_connection()?
+            .eval(r#"
+                for _, scope in ipairs(redis.call("hkeys", KEYS[1])) do
+                    redis.call("hset", KEYS[1], scope, ARGV[1])
+                end
+            "#)
+            .key(hash(feature))
+            .arg(value)
+            .await?;
+
+        Ok(())
+    }
+
+    async fn forget(&self, feature: &str, scope: &ScopeKey) -> laravel::Result<()> {
+        let () = redis::default_connection()?
+            .eval(r#"
+                redis.call("hdel", KEYS[1], ARGV[1])
+
+                if redis.call("hlen", KEYS[1]) == 0 then
+                    redis.call("srem", KEYS[2], ARGV[2])
+                end
+            "#)
+            .key(hash(feature))
+            .key("features")
+            .arg(scope.as_str())
+            .arg(feature)
+            .await?;
+
+        Ok(())
+    }
+
+    async fn purge(&self, features: &[&str]) -> laravel::Result<()> {
+        let () = redis::default_connection()?
+            .transaction(|tx| {
+                for feature in features {
+                    tx.del(hash(feature)).ignore();
+                    tx.srem("features", *feature).ignore();
+                }
+            })
+            .await?;
+
+        Ok(())
+    }
+
+    async fn stored_names(&self) -> laravel::Result<Vec<String>> {
+        Ok(redis::default_connection()?.smembers("features").await?.into_iter().collect())
+    }
+}
+```
+
+Register the store under a driver name with `with_features`, then select it with `FEATURE_STORE=redis`:
+
+```rust
+laravel::Application::configure()
+    .with_features(|features, _| {
+        features.extend("redis", |_app| async { Ok(RedisFeatureStore) });
+    })
+```
+
+The factory receives the container, so it can resolve services and read config. It runs once, when the application boots, and an error stops the application from booting. Packages register stores the same way, with `app.features().extend(..)` in a service provider's `register`. A registration replaces an earlier one with the same name, including the built-in `memory` and `database` stores.
+
+When `FEATURE_STORE` names a store that no one registered, the application doesn't start, and the error names the store.
 
 <a name="testing"></a>
 ## Testing

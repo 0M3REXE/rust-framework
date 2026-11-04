@@ -20,7 +20,15 @@ pub struct Features {
 }
 
 /// Where feature values are stored.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// Custom names select stores registered through [`Drivers`](crate::feature::Drivers).
+///
+/// ```
+/// use laravel::config::features::Store;
+/// assert_eq!("Redis".parse::<Store>()?, Store::Custom("redis".to_owned()));
+/// # Ok::<(), laravel::config::UnknownValue>(())
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Store {
     /// In the application's memory. Values are lost when the application stops, so use it for
     /// tests and local work. It's the default without a database driver feature, so an
@@ -30,6 +38,8 @@ pub enum Store {
     /// In a database table, [`Features::table`], on [`Features::connection`]. It's the default.
     #[cfg_attr(feature = "database", default)]
     Database,
+    /// In a store registered by an application or package.
+    Custom(String),
 }
 
 impl FromStr for Store {
@@ -39,7 +49,8 @@ impl FromStr for Store {
         match value.to_ascii_lowercase().as_str() {
             "memory" => Ok(Self::Memory),
             "database" => Ok(Self::Database),
-            _ => Err(UnknownValue::new(value, "memory, database")),
+            "" => Err(UnknownValue::new(value, "a feature store name")),
+            name => Ok(Self::Custom(name.to_owned())),
         }
     }
 }
@@ -76,10 +87,8 @@ mod tests {
     }
 
     #[test]
-    fn unknown_stores_are_invalid() {
-        let env = Env::from_iter([("FEATURE_STORE", "array")]);
-
-        assert_eq!(Features::from_env(&env).store, Store::default());
-        assert!(env.validate().is_err());
+    fn other_names_are_custom_stores() {
+        assert_eq!("Redis".parse::<Store>(), Ok(Store::Custom("redis".to_owned())));
+        assert!("".parse::<Store>().is_err());
     }
 }

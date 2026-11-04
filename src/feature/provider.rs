@@ -9,7 +9,6 @@ pub(crate) struct FeatureServiceProvider;
 
 impl ServiceProvider for FeatureServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move { Store::new(&app.config().features) });
         app.commands().add::<Purge>();
     }
 
@@ -46,7 +45,9 @@ struct Purge {
 #[crate::console::command]
 impl Purge {
     async fn handle(mut self, store: Inject<Store>, console: &mut Console) -> Result<()> {
-        let stored = store.stored_names().await?;
+        let mut stored = store.stored_names().await?;
+        stored.sort_unstable();
+        stored.dedup();
         let mut features = if self.features.is_empty() {
             stored
         } else {
@@ -74,7 +75,9 @@ impl Purge {
             return Ok(());
         }
 
-        store.purge(&features).await?;
+        store
+            .purge(&features.iter().map(String::as_str).collect::<Vec<_>>())
+            .await?;
         match features.as_slice() {
             [feature] => console.success(format!("Feature `{feature}` purged.")),
             _ => console.success(format!("{} features purged.", features.len())),

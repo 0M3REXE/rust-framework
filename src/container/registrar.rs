@@ -86,6 +86,7 @@ pub struct Registrar {
     provider: Option<&'static str>,
     pub(crate) events: Dispatcher,
     pub(crate) sessions: Drivers,
+    pub(crate) features: crate::feature::Drivers,
     pub(crate) cache: crate::cache::Drivers,
     pub(crate) mail: crate::mail::Drivers,
     pub(crate) queue: crate::queue::Drivers,
@@ -118,6 +119,7 @@ impl Registrar {
             provider: None,
             events: Dispatcher::default(),
             sessions: Drivers::default(),
+            features: crate::feature::Drivers::default(),
             cache: crate::cache::Drivers::default(),
             mail: crate::mail::Drivers::default(),
             queue: crate::queue::Drivers::default(),
@@ -165,6 +167,12 @@ impl Registrar {
     /// Register named session factories. Only the selected factory runs, when a request first uses the session.
     pub const fn sessions(&mut self) -> &mut Drivers {
         &mut self.sessions
+    }
+
+    /// Register named feature store drivers. Only the selected driver's factory runs, when the
+    /// application boots.
+    pub const fn features(&mut self) -> &mut crate::feature::Drivers {
+        &mut self.features
     }
 
     /// Register named cache drivers. A driver's factory creates each store that uses the driver
