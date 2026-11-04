@@ -79,6 +79,7 @@ pub mod mail;
 pub mod model;
 pub mod notification;
 pub mod numeric;
+pub mod pagination;
 pub mod prelude;
 pub mod process;
 pub mod queue;

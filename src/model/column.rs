@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::Model;
-use crate::db::{Condition, Expr, IntoColumn, IntoExpr, Order, Selection, col};
+use crate::db::{Condition, Decode, Direction, Expr, IntoColumn, IntoExpr, Order, Selection, col};
 
 /// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
 /// per field.
@@ -161,13 +161,29 @@ impl<M: Model, T> Column<M, T> {
     }
 
     /// Order by this column, ascending.
-    pub fn asc(self) -> Order {
-        self.expr().asc()
+    pub fn asc(self) -> Order
+    where
+        T: Decode,
+    {
+        self.order(Direction::Asc)
     }
 
     /// Order by this column, descending.
-    pub fn desc(self) -> Order {
-        self.expr().desc()
+    pub fn desc(self) -> Order
+    where
+        T: Decode,
+    {
+        self.order(Direction::Desc)
+    }
+
+    fn order(self, direction: Direction) -> Order
+    where
+        T: Decode,
+    {
+        Order {
+            nullable: T::NULLABLE,
+            ..self.expr().order(direction)
+        }
     }
 
     /// The column as an expression, qualified with the model's table, such as `"users"."email"`.
@@ -232,7 +248,7 @@ impl<M: Model, T> From<Column<M, T>> for Expr {
     }
 }
 
-impl<M: Model, T> From<Column<M, T>> for Order {
+impl<M: Model, T: Decode> From<Column<M, T>> for Order {
     fn from(column: Column<M, T>) -> Self {
         column.asc()
     }

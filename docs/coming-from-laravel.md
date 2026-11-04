@@ -655,7 +655,11 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `whereJsonDoesntContain` skips rows where the path is missing on PostgreSQL and MySQL | `!json_contains(..)` matches those rows on every driver |
 | `whereFullText` falls back to `english` for an unknown PostgreSQL language | `db::search(..).language(..)` uses the configuration you name, and a mode for the other driver fails instead of being ignored |
 | `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
-| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. There's no pagination yet, and updates and deletes can't join |
+| `lazy`, `lazyById`, `chunkById` on any key type, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. Updates and deletes can't join |
+| `paginate()` takes `$perPage`, `$columns`, `$pageName`, and `$page` | `paginate(15)` takes the page size, and `.page_name(..)` and `.page(..)` choose the page. Select columns on the query. A model has no default `$perPage` |
+| A paginator renders its links with `$paginator->links()`, through Tailwind or Bootstrap Blade views | A paginator serializes the same JSON, `links` included, and renders no HTML. Render `links` in your Inertia page or [view](pagination.md#rendering-links-in-views) |
+| `cursorPaginate` pages by the query's `orderBy`, orders an unordered query by its key, and silently skips rows when an ordered column holds NULL | A model query ordered by a column of an `Option` type fails before any query runs. A `db::table` query pages by its `order_by` of columns and select aliases, and fails when a fetched row holds NULL in an ordered column. Neither pages through unions |
+| A cursor is base64 JSON of plain values | A cursor stores dates, times, decimals, UUIDs, and ULIDs as typed values, so PostgreSQL compares them with their columns. A cursor from Laravel Classic doesn't work in Laravel Omega, and starts at the first page |
 
 <a name="differs-models"></a>
 ### Models
@@ -1350,4 +1354,4 @@ These differ:
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: polymorphic relationships, query pagination, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: polymorphic relationships, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

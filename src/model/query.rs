@@ -12,12 +12,14 @@ use super::{Column, Model, ModelNotFound, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Condition, Decode, IntoExpr, col};
 use crate::db::{On, Source};
+use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
 /// A query of `M`.
 #[doc(hidden)]
 pub fn __query<M: Model>() -> Builder<M> {
     let mut query = Builder::new(on::<M>(), Source::from(M::META.table));
     query.timestamps = Timestamps::of::<M>();
+    query.model_table = Some(M::META.table);
     query
 }
 
@@ -64,6 +66,81 @@ impl<M: Model> Builder<M> {
         let loaders = self.eager.clone();
         let rows = self.model_rows().get::<M>();
         async move { loaded(loaders, rows.await?, location).await }
+    }
+
+    /// Count the matching models, then fetch the requested page of `per_page` models, with the query's
+    /// relations loaded. The page comes from the current request's `page` query parameter, and a
+    /// page size of 0 is 1. When nothing matches, it runs only the count.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub title: String }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let posts = Post::query().order_by(Post::id.desc()).paginate(15).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn paginate(&self, per_page: u64) -> Paginate<Paginator<M>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::paginate(query, per_page, |page| Box::pin(page.get()))
+    }
+
+    /// Fetch the requested page of `per_page` models, with the query's relations loaded, without
+    /// counting every matching model. It fetches one model more than the page holds, to learn
+    /// whether another page follows.
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn simple_paginate(&self, per_page: u64) -> Paginate<SimplePaginator<M>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::simple_paginate(query, per_page, |page| Box::pin(page.get()))
+    }
+
+    /// Fetch the page of `per_page` models after the current request's `cursor` query parameter,
+    /// with the query's relations loaded. A page's cursor holds the ordered columns' values of its
+    /// last model, so the next page starts after it. A query with no `order_by` is ordered by the
+    /// model's key. See [`Builder::cursor_paginate`](crate::db::Builder::cursor_paginate).
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # use laravel::time::Timestamp;
+    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub created_at: Timestamp }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let posts = Post::query()
+    ///     .order_by(Post::created_at.desc())
+    ///     .order_by(Post::id.desc())
+    ///     .cursor_paginate(15)
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails before running a query when the query orders by a column of an `Option` type, because
+    /// a cursor can't place a NULL, or by an expression that isn't a column or an alias, or has a
+    /// `union`. Also fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn cursor_paginate(&self, per_page: u64) -> Paginate<CursorPaginator<M>> {
+        let location = self.call_site();
+        let loaders = self.eager.clone();
+        let mut query = self.clone().called_at(location);
+        if query.select.order_by.is_empty() {
+            query.select.order_by.push(M::META.key.asc());
+        }
+        crate::pagination::cursor_paginate(
+            query,
+            per_page,
+            |page| Box::pin(page.model_rows().into_query().select()),
+            move |rows| {
+                Box::pin(async move {
+                    let models = rows.iter().map(M::from_row).collect::<Result<Vec<_>>>()?;
+                    loaded(loaders, models, location).await
+                })
+            },
+        )
     }
 
     /// The first matching model, or `None` when no row matches.
