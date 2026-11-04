@@ -504,17 +504,17 @@ async fn missing_programs_fail_to_start() {
     let app = app(&root);
 
     app.scope(async || {
-        let error = process::run(["laravel-omega-no-such-program"]).await.unwrap_err();
+        let error = process::run(["laravel-rust-no-such-program"]).await.unwrap_err();
 
         assert!(error.is::<std::io::Error>());
         assert!(
             error
                 .to_string()
-                .starts_with("failed to start `laravel-omega-no-such-program`")
+                .starts_with("failed to start `laravel-rust-no-such-program`")
         );
         assert!(process::run(Vec::<String>::new()).await.is_err());
 
-        let joined = process::run(["laravel-omega-no-such-program --force"])
+        let joined = process::run(["laravel-rust-no-such-program --force"])
             .await
             .unwrap_err();
         assert!(joined.to_string().contains("pass its arguments as separate items"));

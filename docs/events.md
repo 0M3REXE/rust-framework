@@ -26,7 +26,7 @@
 
 Events let the parts of your application react to each other without depending on each other. When a customer places an order, your order code dispatches one event, and any number of listeners react to it. One emails the receipt, another writes the audit log, and the order code doesn't need to know about either.
 
-An event is a plain Rust struct, and a listener is an async function. Mark a listener with `#[listener]` and Laravel Omega discovers it for you, or register functions and closures yourself.
+An event is a plain Rust struct, and a listener is an async function. Mark a listener with `#[listener]` and Laravel Rust discovers it for you, or register functions and closures yourself.
 
 <a name="defining-events-and-listeners"></a>
 ## Defining events and listeners
@@ -92,9 +92,9 @@ async fn record_order(event: Event<OrderPlaced>, audit: Inject<AuditLog>) {
 }
 ```
 
-Laravel Omega discovers tagged functions in your application's library, the crate named `app` by `[lib] name = "app"` in the skeleton's `Cargo.toml`. Put them in any module, such as `src/listeners/`, and declare the module with `mod` so it's compiled. The skeleton declares `pub mod listeners` and its listeners `pub`, so your tests can name a queued listener. Listeners must be async, and can't be generic or unsafe.
+Laravel Rust discovers tagged functions in your application's library, the crate named `app` by `[lib] name = "app"` in the skeleton's `Cargo.toml`. Put them in any module, such as `src/listeners/`, and declare the module with `mod` so it's compiled. The skeleton declares `pub mod listeners` and its listeners `pub`, so your tests can name a queued listener. Listeners must be async, and can't be generic or unsafe.
 
-If your application's library has a different name, enable discovery for it by calling `events.discover(env!("CARGO_CRATE_NAME"))` in `with_events`. Packages opt in by calling `app.events().discover(env!("CARGO_CRATE_NAME"))` from their provider's `register` method. Laravel Omega registers discovered listeners once per crate, in Rust path order.
+If your application's library has a different name, enable discovery for it by calling `events.discover(env!("CARGO_CRATE_NAME"))` in `with_events`. Packages opt in by calling `app.events().discover(env!("CARGO_CRATE_NAME"))` from their provider's `register` method. Laravel Rust registers discovered listeners once per crate, in Rust path order.
 
 > [!WARNING]
 > Don't also pass a tagged listener to `listen`, or it will run twice.
@@ -177,7 +177,7 @@ Dispatching the event now pushes a job holding the event, and a [worker](queues.
 
 A queued listener runs like a [job](queues.md#creating-jobs). After the event, it can take `Inject<T>` services, `Section<T>` [config sections](configuration.md#your-own-config-sections), and an [`&Attempt`](queues.md#inside-a-job), in any order. The `&Attempt` lets the listener release, delete, or fail its job.
 
-The event's other listeners run in the dispatch as usual. If the connection can't take the job, the dispatch returns the connection's error. On the `sync` connection, the listener runs in the dispatch, and its error fails the dispatch. Inside a [database transaction](#database-transactions), the job waits for the commit, as every [queued dispatch](queues.md#database-transactions) does. Laravel Omega discovers queued listeners like other tagged listeners. The attribute turns the function into a unit struct of the same name, so you may also register it yourself with `events.listen(send_receipt)`.
+The event's other listeners run in the dispatch as usual. If the connection can't take the job, the dispatch returns the connection's error. On the `sync` connection, the listener runs in the dispatch, and its error fails the dispatch. Inside a [database transaction](#database-transactions), the job waits for the commit, as every [queued dispatch](queues.md#database-transactions) does. Laravel Rust discovers queued listeners like other tagged listeners. The attribute turns the function into a unit struct of the same name, so you may also register it yourself with `events.listen(send_receipt)`.
 
 <a name="queue-options"></a>
 ### Queue options
@@ -282,7 +282,7 @@ An [event fake](#testing-events) records the event without running any listener,
 <a name="database-transactions"></a>
 ## Database transactions
 
-A listener that sends an email inside a transaction could announce data that later rolls back. Laravel Omega can hold an event, or individual listeners, until the transaction commits.
+A listener that sends an email inside a transaction could announce data that later rolls back. Laravel Rust can hold an event, or individual listeners, until the transaction commits.
 
 <a name="dispatching-events-after-commit"></a>
 ### Dispatching events after commit
@@ -314,7 +314,7 @@ Inside the transaction, `dispatch` returns as soon as it holds the event. `dispa
 <a name="handling-events-after-commit"></a>
 ### Handling events after commit
 
-When only some listeners should wait, mark those listeners with `#[listener(after_commit)]` instead, or register one yourself with `events.listen_after_commit(send_receipt)`. The event's other listeners still run immediately, in registration order. Each marked listener waits for the outermost transaction to commit, and Laravel Omega discards it if the transaction rolls back. With no transaction in progress, a marked listener runs in turn like any other. In a background dispatch, the marked listeners run in their own background task once the transaction commits.
+When only some listeners should wait, mark those listeners with `#[listener(after_commit)]` instead, or register one yourself with `events.listen_after_commit(send_receipt)`. The event's other listeners still run immediately, in registration order. Each marked listener waits for the outermost transaction to commit, and Laravel Rust discards it if the transaction rolls back. With no transaction in progress, a marked listener runs in turn like any other. In a background dispatch, the marked listeners run in their own background task once the transaction commits.
 
 <a name="commit-behavior"></a>
 ### Commit behavior
@@ -322,7 +322,7 @@ When only some listeners should wait, mark those listeners with `#[listener(afte
 Held listeners run after the transaction commits and releases its connection, so they can query the committed data. They run in the order they were held, alongside other [`db::after_commit`](database.md#after-commit-work-from-business-logic) work, and follow the same rules:
 
 - The transaction helper returns the first error as `laravel::db::AfterCommitError`. A background dispatch that can't be scheduled because the application is shutting down counts as an error. The data stays committed, and the transaction isn't retried.
-- Work held in a savepoint waits for the outermost commit, and Laravel Omega discards it if that savepoint rolls back.
+- Work held in a savepoint waits for the outermost commit, and Laravel Rust discards it if that savepoint rolls back.
 - Work belongs to the transaction of the current task, including tasks spawned with `task::spawn`. Manual transactions hold work only inside `tx.scope`.
 - Held listeners finish even if the code that committed stops waiting, such as when a client disconnects. Graceful shutdown waits for them, up to its deadline.
 - Held work lives in memory, so it's lost if the process exits before the listeners finish.

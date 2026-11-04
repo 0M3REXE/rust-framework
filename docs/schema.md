@@ -27,7 +27,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The schema builder lets you create and change tables in Rust instead of writing `CREATE TABLE` by hand. You describe a table once, and Laravel Omega writes the SQL for your connection's database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite.
+The schema builder lets you create and change tables in Rust instead of writing `CREATE TABLE` by hand. You describe a table once, and Laravel Rust writes the SQL for your connection's database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
 Most of the time you'll use it in a [migration](migrations.md). Call `schema()` on the migration's transaction, then `.await` the change:
 
@@ -97,7 +97,7 @@ tx.schema()
     .await?;
 ```
 
-SQLite can't make some changes in place. For those, Laravel Omega rebuilds the table for you, as [How SQLite changes tables](#how-sqlite-changes-tables) explains.
+SQLite can't make some changes in place. For those, Laravel Rust rebuilds the table for you, as [How SQLite changes tables](#how-sqlite-changes-tables) explains.
 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
@@ -243,7 +243,7 @@ tx.schema()
     .await?;
 ```
 
-Laravel Omega escapes values for each database. An expression is SQL that it copies as written, so write one that each of your databases runs.
+Laravel Rust escapes values for each database. An expression is SQL that it copies as written, so write one that each of your databases runs.
 
 <a name="generated-columns"></a>
 ### Generated columns
@@ -330,7 +330,7 @@ tx.schema()
 | `spatial_index(columns)` | A spatial index, except on SQLite |
 | `vector_index(column)` | A cosine-distance index. See [Vector columns](#vector-columns) |
 
-Laravel Omega names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.name(..)`:
+Laravel Rust names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.name(..)`:
 
 ```rust
 table.unique(["team_id", "email"]).name("users_team_email_unique");
@@ -533,13 +533,13 @@ Types and defaults come back as each database reports them, so they differ betwe
 
 You don't need to think about this section to use SQLite. It explains what happens behind the scenes.
 
-SQLite can add, rename, and drop most columns in place. For other changes, such as changing a column or adding a foreign key, it needs a new table. Laravel Omega follows SQLite's own procedure in one transaction:
+SQLite can add, rename, and drop most columns in place. For other changes, such as changing a column or adding a foreign key, it needs a new table. Laravel Rust follows SQLite's own procedure in one transaction:
 
 1. It reads the table's definition and applies your changes to it.
 2. It creates the new table under a temporary name and copies the rows into it. An `autoincrement` key keeps counting where it left off.
 3. It drops the old table, renames the new one, and recreates the indexes and triggers. Views that select from the table keep working.
 
-Foreign key checks are off while the table is rebuilt, so rows in other tables that reference it stay put. Before the transaction commits, Laravel Omega checks every reference, so a change that breaks one rolls back. SQLite can't turn the checks off inside a transaction you opened yourself. There, a rebuild of a table that other rows reference fails, and the error names the referencing table.
+Foreign key checks are off while the table is rebuilt, so rows in other tables that reference it stay put. Before the transaction commits, Laravel Rust checks every reference, so a change that breaks one rolls back. SQLite can't turn the checks off inside a transaction you opened yourself. There, a rebuild of a table that other rows reference fails, and the error names the referencing table.
 
 <a name="seeing-the-sql"></a>
 ## Seeing the SQL

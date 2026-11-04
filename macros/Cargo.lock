@@ -86,7 +86,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-omega-macros"
+name = "laravel-rust-macros"
 version = "0.1.0"
 dependencies = [
  "jiff",

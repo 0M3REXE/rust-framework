@@ -63,7 +63,7 @@ pub fn configure(config: &mut Config, env: &Env) {
 
 `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue.
 
-The default Reverb endpoint is `http://localhost:8080`, with a ten-second request timeout. An endpoint must be an HTTP or HTTPS origin without a path, query, fragment, or credentials. Laravel Omega validates the default connection's settings at startup without contacting Reverb, so an unreachable Reverb server fails delivery, not startup.
+The default Reverb endpoint is `http://localhost:8080`, with a ten-second request timeout. An endpoint must be an HTTP or HTTPS origin without a path, query, fragment, or credentials. Laravel Rust validates the default connection's settings at startup without contacting Reverb, so an unreachable Reverb server fails delivery, not startup.
 
 <a name="broadcasting-events"></a>
 ## Broadcasting events
@@ -243,7 +243,7 @@ pub struct OrderShipped {
 
 To bypass the queue, replace `broadcast` with `broadcast_now`. Immediate broadcasting does not wait for a transaction unless the whole event has `after_commit`. An immediate publish error is returned from dispatch.
 
-`dispatch_background` follows the [background-event lifecycle](events.md#background-dispatch). Laravel Omega reports errors rather than returning them, and shutdown can cancel the task. Inside a transaction, queued background broadcasts begin after commit, and a rollback discards them. A background event isn't durable until its delivery job reaches the queue.
+`dispatch_background` follows the [background-event lifecycle](events.md#background-dispatch). Laravel Rust reports errors rather than returning them, and shutdown can cancel the task. Inside a transaction, queued background broadcasts begin after commit, and a rollback discards them. A background event isn't durable until its delivery job reaches the queue.
 
 A process failure between the database commit and queue submission can lose a broadcast. If a request times out after Reverb accepts it, a retry can deliver the event twice. Publishing to more than 100 channels uses several requests, so if a later request fails, earlier channels may already have received the event. Concurrent workers can deliver events out of order. If subscribers need to reject stale updates, include an application revision in the payload.
 
@@ -389,4 +389,4 @@ An [event fake](events.md#testing-events) suppresses a typed event's broadcastin
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega publishes to Reverb on public, private, and presence channels and authorizes private and presence subscriptions. Your application supplies identity and access checks. Laravel Omega doesn't provide a WebSocket server, native Pusher or Ably configuration, a Redis broadcasting bridge, encrypted channels, or model rehydration.
+Laravel Rust publishes to Reverb on public, private, and presence channels and authorizes private and presence subscriptions. Your application supplies identity and access checks. Laravel Rust doesn't provide a WebSocket server, native Pusher or Ably configuration, a Redis broadcasting bridge, encrypted channels, or model rehydration.

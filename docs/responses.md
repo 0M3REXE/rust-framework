@@ -28,7 +28,7 @@
 <a name="strings-and-json"></a>
 ### Strings and JSON
 
-Every handler returns a response, and Laravel Omega turns plain Rust values into HTTP responses for you, whether that's a string, JSON, a file download, or a live event stream. The most basic response is a string, which Laravel Omega sends as plain text:
+Every handler returns a response, and Laravel Rust turns plain Rust values into HTTP responses for you, whether that's a string, JSON, a file download, or a live event stream. The most basic response is a string, which Laravel Rust sends as plain text:
 
 ```rust
 route.get("/", async || "Hello World");
@@ -96,7 +96,7 @@ pub async fn feed() -> impl IntoResponse {
 }
 ```
 
-You may also add headers with `with_header`, or several at once with `with_headers`. Every Laravel Omega response has these methods, and you may chain them with its other methods in any order:
+You may also add headers with `with_header`, or several at once with `with_headers`. Every Laravel Rust response has these methods, and you may chain them with its other methods in any order:
 
 ```rust
 view("reports.show", data! { report }).with_header("cache-control", "no-store")
@@ -217,7 +217,7 @@ pub async fn update(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-Flash data needs a session, so `with` works only for routes in the `web` middleware group. Elsewhere, Laravel Omega drops the data and logs a warning.
+Flash data needs a session, so `with` works only for routes in the `web` middleware group. Elsewhere, Laravel Rust drops the data and logs a warning.
 
 <a name="redirect-status-codes"></a>
 ### Redirect status codes
@@ -248,7 +248,7 @@ pub async fn report() -> File {
 }
 ```
 
-Laravel Omega sends non-ASCII names such as `Résumé.pdf` as they are, with a transliterated fallback, `Resume.pdf`, for older browsers.
+Laravel Rust sends non-ASCII names such as `Résumé.pdf` as they are, with a transliterated fallback, `Resume.pdf`, for older browsers.
 
 <a name="file-responses"></a>
 ### File responses
@@ -261,9 +261,9 @@ pub async fn invoice(Params(id): Params<u64>) -> File {
 }
 ```
 
-Either way, the content type comes from the file's extension, and Laravel Omega handles conditional and range requests for you. If the file is missing, the response is a `404`. Relative paths resolve against your application's [base path](configuration.md#the-base-path), not the working directory.
+Either way, the content type comes from the file's extension, and Laravel Rust handles conditional and range requests for you. If the file is missing, the response is a `404`. Relative paths resolve against your application's [base path](configuration.md#the-base-path), not the working directory.
 
-If a file has no extension, give it a content type yourself. Call `delete_after_send` on a file made only for this response, such as a temporary export, and Laravel Omega deletes it once it's sent or the client disconnects. `HEAD`, `304`, and error responses don't delete the file, so it's still there for a later download:
+If a file has no extension, give it a content type yourself. Call `delete_after_send` on a file made only for this response, such as a temporary export, and Laravel Rust deletes it once it's sent or the client disconnects. `HEAD`, `304`, and error responses don't delete the file, so it's still there for a later download:
 
 ```rust
 File::new(path).content_type("image/png");
@@ -272,12 +272,12 @@ File::download(export_path).name("users.csv").delete_after_send();
 ```
 
 > [!NOTE]
-> Laravel Omega serves the files in your `public` directory without a route. `File` is for files your routes decide to serve, such as those behind authentication.
+> Laravel Rust serves the files in your `public` directory without a route. `File` is for files your routes decide to serve, such as those behind authentication.
 
 <a name="downloads-of-generated-content"></a>
 ### Downloads of generated content
 
-For content your application generates, such as a PDF or an export, return a `Download`. Give it bytes, a string, any body, or a stream of chunks. Laravel Omega sends a stream's chunks as they're made, so a large export doesn't need to fit in memory:
+For content your application generates, such as a PDF or an export, return a `Download`. Give it bytes, a string, any body, or a stream of chunks. Laravel Rust sends a stream's chunks as they're made, so a large export doesn't need to fit in memory:
 
 ```rust
 use laravel::http::Download;
@@ -323,9 +323,9 @@ pub async fn answer(model: Inject<Model>) -> Streamed {
 }
 ```
 
-Laravel Omega [reports](errors.md#reporting-errors) other producer errors and panics, and ends the response abruptly so the client can tell it was cut short. Streamed responses are `text/plain` unless you set a `content_type`, and they send `X-Accel-Buffering: no` to ask proxies not to buffer them. On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads them.
+Laravel Rust [reports](errors.md#reporting-errors) other producer errors and panics, and ends the response abruptly so the client can tell it was cut short. Streamed responses are `text/plain` unless you set a `content_type`, and they send `X-Accel-Buffering: no` to ask proxies not to buffer them. On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads them.
 
-`laravel::stream` re-exports the stream utilities. Import `StreamExt` for methods such as `map`, `filter`, `then`, and `chain`, and use `stream::iter(..)` to make a stream from values you already have. The built-in middleware, including the `web` group's sessions, cookies, and Inertia, pass streams through without buffering. Streams run in the request's context, so helpers such as `view()` and `url()` work inside them, and Laravel Omega tags their logs with the request. If a stream [panics](errors.md#panics), Laravel Omega reports the panic and ends the response abruptly.
+`laravel::stream` re-exports the stream utilities. Import `StreamExt` for methods such as `map`, `filter`, `then`, and `chain`, and use `stream::iter(..)` to make a stream from values you already have. The built-in middleware, including the `web` group's sessions, cookies, and Inertia, pass streams through without buffering. Streams run in the request's context, so helpers such as `view()` and `url()` work inside them, and Laravel Rust tags their logs with the request. If a stream [panics](errors.md#panics), Laravel Rust reports the panic and ends the response abruptly.
 
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses
@@ -340,7 +340,7 @@ pub async fn users(users: Inject<Users>) -> JsonStream {
 }
 ```
 
-If an item fails to serialize, Laravel Omega reports the error and ends the response abruptly, so the client sees broken JSON instead of a list that looks complete.
+If an item fails to serialize, Laravel Rust reports the error and ends the response abruptly, so the client sees broken JSON instead of a list that looks complete.
 
 <a name="event-streams"></a>
 ### Event streams
@@ -360,7 +360,7 @@ pub async fn notifications(notifications: Inject<Notifications>) -> EventStream 
 }
 ```
 
-Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel Omega renders as it sends the event:
+Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel Rust renders as it sends the event:
 
 ```rust
 Event::new("task-added", view("tasks.index", data! { task }).fragment("row"))
@@ -372,7 +372,7 @@ Data sent on its own, instead of as an `Event`, becomes an `update` event. The `
 EventStream::new(stream::iter(1..=3).map(|done| Json(json!({ "done": done }))))
 ```
 
-`Event::message(..)` makes an unnamed event, which browsers call `message`. `id(..)` gives an event an ID, which a reconnecting browser sends back in the `Last-Event-ID` header so you can resume from there. If a view fails to render, Laravel Omega [reports](errors.md) the error, and the stream continues without that event.
+`Event::message(..)` makes an unnamed event, which browsers call `message`. `id(..)` gives an event an ID, which a reconnecting browser sends back in the `Last-Event-ID` header so you can resume from there. If a view fails to render, Laravel Rust [reports](errors.md) the error, and the stream continues without that event.
 
 While no events arrive, an event stream sends a comment every 15 seconds so proxies don't close the connection. Change the interval with `keep_alive(..)`. When the server [begins to stop](console.md#stopping-gracefully), the stream ends, and browsers reconnect to the new server on their own.
 

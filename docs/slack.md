@@ -23,7 +23,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages. A message has text for notifications and screen readers, and blocks that lay it out: sections, fields, images, and buttons. Buttons and menus can run your code when someone clicks them.
+Laravel Rust sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages. A message has text for notifications and screen readers, and blocks that lay it out: sections, fields, images, and buttons. Buttons and menus can run your code when someone clicks them.
 
 ```rust
 use laravel::slack::{self, Button, Message, Section};
@@ -41,7 +41,7 @@ impl Deployed {
 notification::to(&team).send(Deployed { site, author, commit, url }).await?;
 ```
 
-Laravel Omega posts with a bot token and the Web API's `chat.postMessage`, the method Slack recommends for apps. It can also post to incoming webhooks.
+Laravel Rust posts with a bot token and the Web API's `chat.postMessage`, the method Slack recommends for apps. It can also post to incoming webhooks.
 
 <a name="configuration"></a>
 ## Configuration
@@ -234,9 +234,9 @@ let message = Message::new("Invoice #42 was paid by Taylor");
 <a name="text-and-escaping"></a>
 ### Text and escaping
 
-Slack reads `&`, `<`, and `>` as markup: `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel Omega escapes these characters in every string you give a message, so a customer named `<!channel>` appears as written. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
+Slack reads `&`, `<`, and `>` as markup: `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel Rust escapes these characters in every string you give a message, so a customer named `<!channel>` appears as written. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
 
-`slack::Markdown` is the exception. Laravel Omega sends it as it is. These functions return it:
+`slack::Markdown` is the exception. Laravel Rust sends it as it is. These functions return it:
 
 | Function | Returns |
 | --- | --- |
@@ -326,20 +326,20 @@ To preview a message while you design it, print `message.builder_url()`. It link
 <a name="slacks-limits"></a>
 ### Slack's limits
 
-Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel Omega checks a message against these limits when the notification builds it. A message over a limit fails the send before any message is sent, with an error that names the block:
+Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel Rust checks a message against these limits when the notification builds it. A message over a limit fails the send before any message is sent, with an error that names the block:
 
 ```text
 the Slack message can't be sent: block 3 (section): text has 3,214 characters; Slack allows 3,000
 ```
 
-The check runs in tests that fake notifications too. JSON blocks count toward the 50 blocks, but Laravel Omega doesn't check what's inside them.
+The check runs in tests that fake notifications too. JSON blocks count toward the 50 blocks, but Laravel Rust doesn't check what's inside them.
 
 When Slack refuses a message, the send fails with Slack's error, such as `channel_not_found` or `invalid_auth`. A [queued](notifications.md#queueing-notifications) message retries when Slack is rate limiting or down, and fails at once when it refuses the message for any other reason.
 
 <a name="buttons-and-menus"></a>
 ## Buttons and menus
 
-When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel Omega checks that Slack signed it, then queues the button's action, which can update the message or reply to the person who clicked.
+When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel Rust checks that Slack signed it, then queues the button's action, which can update the message or reply to the person who clicked.
 
 <a name="receiving-interactions"></a>
 ### Receiving interactions

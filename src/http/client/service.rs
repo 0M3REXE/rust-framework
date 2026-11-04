@@ -38,7 +38,7 @@ const ERROR_BODY_LIMIT: usize = 8 * 1024;
 /// | --- | --- |
 /// | [`timeout`](Self::timeout) | 30 seconds |
 /// | [`connect_timeout`](Self::connect_timeout) | 10 seconds |
-/// | [`user_agent`](Self::user_agent) | `Laravel-Omega/` and the framework's version |
+/// | [`user_agent`](Self::user_agent) | `Laravel-Rust/` and the framework's version |
 ///
 /// The framework registers one with these defaults. Register your own, as an instance, to change
 /// them. Requests reach it without waiting for a build, so they work in other services' factories:
@@ -80,7 +80,7 @@ impl Client {
             timeout: Duration::from_secs(30),
             connect_timeout: Duration::from_secs(10),
             user_agent: Ok(HeaderValue::from_static(concat!(
-                "Laravel-Omega/",
+                "Laravel-Rust/",
                 env!("CARGO_PKG_VERSION")
             ))),
             before_sending: Vec::new(),

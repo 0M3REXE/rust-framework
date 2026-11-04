@@ -31,7 +31,7 @@ Views keep your HTML out of your handlers, in files under `resources/views`, so 
 To learn how to write templates, see [Templates](templates.md).
 
 > [!NOTE]
-> New Laravel Omega applications render their pages with [Inertia](inertia.md) and React. Views are for applications that send HTML from the server, and for the HTML parts of any application, such as Inertia's [root view](inertia.md#the-root-view).
+> New Laravel Rust applications render their pages with [Inertia](inertia.md) and React. Views are for applications that send HTML from the server, and for the HTML parts of any application, such as Inertia's [root view](inertia.md#the-root-view).
 
 <a name="creating-and-rendering-views"></a>
 ## Creating and rendering views
@@ -56,7 +56,7 @@ Views may live in subdirectories of `resources/views`. Use "dot" notation to nam
 <a name="returning-views-from-handlers"></a>
 ### Returning views from handlers
 
-A `View` is a response, so you may return it from a handler, and Laravel Omega sends it with a `text/html` content type. A view fails to render if it doesn't exist, has a syntax error, or displays data it wasn't given. In that case the response is a `500`, and the [debug page](errors.md#debug-mode) shows the template's file and line.
+A `View` is a response, so you may return it from a handler, and Laravel Rust sends it with a `text/html` content type. A view fails to render if it doesn't exist, has a syntax error, or displays data it wasn't given. In that case the response is a `500`, and the [debug page](errors.md#debug-mode) shows the template's file and line.
 
 For a page with no data of its own, [`route.view("/about", "about")`](routing.md#view-and-inertia-routes) renders the `about` view.
 
@@ -171,7 +171,7 @@ Here, `/users?q=Alice` returns the whole page and `/users?q=Alice&fragment=resul
 <a name="reloading-views"></a>
 ## Reloading views
 
-In [debug mode](configuration.md), Laravel Omega reads views every time they render, so your edits show up when you refresh. Otherwise, it compiles each view on its first render and keeps it until the application restarts.
+In [debug mode](configuration.md), Laravel Rust reads views every time they render, so your edits show up when you refresh. Otherwise, it compiles each view on its first render and keeps it until the application restarts.
 
 <a name="views-from-packages"></a>
 ## Views from packages
@@ -184,9 +184,9 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-A package's view names start with its namespace, so `billing::invoice` is the package's `resources/views/invoice.html`. To customize one, put your own version in `resources/views/vendor/billing`, which Laravel Omega checks first.
+A package's view names start with its namespace, so `billing::invoice` is the package's `resources/views/invoice.html`. To customize one, put your own version in `resources/views/vendor/billing`, which Laravel Rust checks first.
 
-Embedding puts the views in a deployed binary, which ships without its dependencies' sources. In [debug mode](#reloading-views), Laravel Omega reads them from the package's directory while it exists, so package authors see their edits without a rebuild.
+Embedding puts the views in a deployed binary, which ships without its dependencies' sources. In [debug mode](#reloading-views), Laravel Rust reads them from the package's directory while it exists, so package authors see their edits without a rebuild.
 
 `namespace` also takes a directory, such as `views.namespace("mail", "resources/mail")`, for your own views that live outside `resources/views`.
 
@@ -223,7 +223,7 @@ impl Engine for Tera {
 }
 ```
 
-Register it in a provider's `register` method with `app.views().engine("tera", Tera::new())`. When a view name has no extension, such as `users.index`, Laravel Omega tries the most recently added engine's extension first. You may register MiniJinja for other extensions too, such as `views.engine("jinja", MiniJinja::new())`.
+Register it in a provider's `register` method with `app.views().engine("tera", Tera::new())`. When a view name has no extension, such as `users.index`, Laravel Rust tries the most recently added engine's extension first. You may register MiniJinja for other extensions too, such as `views.engine("jinja", MiniJinja::new())`.
 
 An engine receives everything it needs through `Template`:
 
@@ -240,6 +240,6 @@ Report template errors as `laravel::view::TemplateError`, with the file, line, a
 TemplateError::new(message, template.path()).line(line).contents(template.source()?)
 ```
 
-Engines should also offer Laravel Omega's helpers in their own syntax: `laravel::view::vite`, `laravel::view::vite_react_refresh`, `laravel::view::js`, `laravel::url::to`, `laravel::url::vendor_asset`, `laravel::session::csrf_token`, `laravel::session::csrf_field`, the session's values and old input from `template.session()`, and `laravel::view::Attributes` for components' attributes.
+Engines should also offer Laravel Rust's helpers in their own syntax: `laravel::view::vite`, `laravel::view::vite_react_refresh`, `laravel::view::js`, `laravel::url::to`, `laravel::url::vendor_asset`, `laravel::session::csrf_token`, `laravel::session::csrf_field`, the session's values and old input from `template.session()`, and `laravel::view::Attributes` for components' attributes.
 
-To drop MiniJinja entirely, turn off Laravel Omega's default features and keep the ones you use: `laravel-omega = { path = "../omega-framework", default-features = false, features = ["inertia"] }`.
+To drop MiniJinja entirely, turn off Laravel Rust's default features and keep the ones you use: `laravel-rust = { path = "../rust-framework", default-features = false, features = ["inertia"] }`.

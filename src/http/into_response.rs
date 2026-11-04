@@ -41,7 +41,7 @@ use super::Response;
 /// }
 /// ```
 ///
-/// Laravel Omega's own responses have the cookie and header methods
+/// Laravel Rust's own responses have the cookie and header methods
 /// themselves, returning their own type. It's in
 /// [`laravel::prelude`](crate::prelude).
 #[diagnostic::on_unimplemented(

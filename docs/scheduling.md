@@ -19,12 +19,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's scheduler keeps your recurring tasks in your application's code, right next to the commands they run, so your schedule ships and gets reviewed with everything else. Your server needs only a single cron entry, which runs the `schedule:run` command every minute and starts whichever tasks are due.
+Laravel Rust's scheduler keeps your recurring tasks in your application's code, right next to the commands they run, so your schedule ships and gets reviewed with everything else. Your server needs only a single cron entry, which runs the `schedule:run` command every minute and starts whichever tasks are due.
 
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-The skeleton defines its schedule in the `schedule` function of `src/console/mod.rs`, next to its commands. Laravel Omega finds the `#[schedule::tasks]` function in your application's `app` crate, so there's nothing to register. The function may also take the final `&Config` when its tasks depend on configuration.
+The skeleton defines its schedule in the `schedule` function of `src/console/mod.rs`, next to its commands. Laravel Rust finds the `#[schedule::tasks]` function in your application's `app` crate, so there's nothing to register. The function may also take the final `&Config` when its tasks depend on configuration.
 
 You can schedule application commands, async callbacks, and external programs:
 
@@ -73,7 +73,7 @@ impl ServiceProvider for ReportsProvider {
 }
 ```
 
-Laravel Omega registers provider tasks before the application's, and every schedule callback receives the final configuration. Scheduling the same command twice adds a second task rather than replacing the first.
+Laravel Rust registers provider tasks before the application's, and every schedule callback receives the final configuration. Scheduling the same command twice adds a second task rather than replacing the first.
 
 <a name="frequencies-and-constraints"></a>
 ## Frequencies and constraints
@@ -109,7 +109,7 @@ Cron expressions support lists, ranges, steps, month and weekday names, and the 
 <a name="timezones"></a>
 #### Timezones
 
-Every schedule runs in UTC, and Laravel Omega has no application or per-task timezone option. If you need a local time that shifts with daylight saving, schedule each possible UTC time and use a [`when` constraint](#additional-constraints) that converts to local time to pick the right one.
+Every schedule runs in UTC, and Laravel Rust has no application or per-task timezone option. If you need a local time that shifts with daylight saving, schedule each possible UTC time and use a [`when` constraint](#additional-constraints) that converts to local time to pick the right one.
 
 <a name="additional-constraints"></a>
 #### Additional constraints
@@ -277,7 +277,7 @@ Repeats are best-effort. The scheduler skips, rather than queues, a repeat that 
 For work that repeats inside each server process, such as flushing view counts buffered in memory, use a [tick](tasks.md#ticks) instead. Ticks run inside `serve` and need no cron entry.
 
 > [!NOTE]
-> Laravel Omega has no `schedule:interrupt` command yet. When you deploy, signal old scheduler processes directly, or let their minute run out.
+> Laravel Rust has no `schedule:interrupt` command yet. When you deploy, signal old scheduler processes directly, or let their minute run out.
 
 <a name="output-and-hooks"></a>
 ## Output and hooks

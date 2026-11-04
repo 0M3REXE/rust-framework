@@ -8,7 +8,7 @@ use crate::http::{Request, Response};
 /// Rejects requests for hosts the application isn't served at, with a
 /// `400 Bad Request`.
 ///
-/// Laravel Omega builds absolute URLs, such as those in a password reset email,
+/// Laravel Rust builds absolute URLs, such as those in a password reset email,
 /// from the host a request was made to. Without this check, a request with
 /// a forged `Host` header could make those links point at another site.
 ///

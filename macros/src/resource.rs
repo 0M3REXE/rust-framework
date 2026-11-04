@@ -154,7 +154,7 @@ mod tests {
             ("photos", "photos"),
             ("photos::comments", "photos.comments"),
             ("crate::http::handlers::photos::comments", "photos.comments"),
-            ("laravel_omega_package::handlers::photos", "photos"),
+            ("laravel_rust_package::handlers::photos", "photos"),
             ("self::admin::users::{index}", "admin.users"),
             ("super::blog_posts", "blog-posts"),
         ] {

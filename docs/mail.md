@@ -108,10 +108,10 @@ The `resend` transport uses the [HTTP client](http-client.md), so the [HTTP fake
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-Enable Laravel Omega's `ses` feature in your `Cargo.toml`:
+Enable Laravel Rust's `ses` feature in your `Cargo.toml`:
 
 ```toml
-laravel-omega = { path = "../omega-framework", features = ["ses"] }
+laravel-rust = { path = "../rust-framework", features = ["ses"] }
 ```
 
 The `ses` mailer finds its region and credentials as the [`sqs` queue driver](queues.md#amazon-sqs) does. It reads `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. Without them, it uses the AWS SDK's defaults, such as an instance's role. `SES_CONFIGURATION_SET` sends every email with that configuration set. In code, build the mailer with `Ses::new()` and its `region`, `endpoint`, `credentials`, and `configuration_set` methods.
@@ -241,7 +241,7 @@ mail::to("ops@example.com")
 | `tag` | A name and a value that the provider stores with the email, for filtering and webhooks. |
 | `with` | A [transport option](#transport-options). |
 
-Laravel Omega checks the message when it renders the email, before any transport runs:
+Laravel Rust checks the message when it renders the email, before any transport runs:
 
 - Every address must be valid. A domain such as `bücher.de` reaches the transport in its ASCII form, `xn--bcher-kva.de`.
 - The subject, display names, attachment names, and header values can't contain line breaks, so a value from user input can't add a header.
@@ -249,12 +249,12 @@ Laravel Omega checks the message when it renders the email, before any transport
 - Tag names and values may contain ASCII letters, digits, `_`, and `-`, up to 256 bytes each.
 - Each inline image needs a content ID of its own.
 
-A send also fails without at least one recipient. Laravel Omega doesn't require a body, because a [Resend template](#transport-options) can supply one.
+A send also fails without at least one recipient. Laravel Rust doesn't require a body, because a [Resend template](#transport-options) can supply one.
 
 <a name="mail-views"></a>
 ### Mail views
 
-A mail view is an ordinary view in `resources/views`. Extend `laravel::mail.message` to give it Laravel Omega's frame: a header that links to `APP_URL`, and a footer. The header shows the image at `MAIL_LOGO_URL`, or your `APP_NAME` when it isn't set. Mail clients load the logo from its URL, so it must be public. Put the email's body in the `content` block:
+A mail view is an ordinary view in `resources/views`. Extend `laravel::mail.message` to give it Laravel Rust's frame: a header that links to `APP_URL`, and a footer. The header shows the image at `MAIL_LOGO_URL`, or your `APP_NAME` when it isn't set. Mail clients load the logo from its URL, so it must be public. Put the email's body in the `content` block:
 
 ```html
 <!-- resources/views/mail/order-shipped.html -->
@@ -309,14 +309,14 @@ Mail views render without the current request. They don't receive the session, a
 
 Every view can read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`.
 
-The frame is a 560-pixel column of black and gray text on white, in the system font. Its colors come from Tailwind's zinc scale. A `<style>` block in the frame styles the headings, paragraphs, links, lists, and tables in `content`. Some mail clients ignore `<style>` blocks, and Laravel Omega doesn't inline CSS, so the components carry inline styles. On screens narrower than 600 pixels, the column fills the width.
+The frame is a 560-pixel column of black and gray text on white, in the system font. Its colors come from Tailwind's zinc scale. A `<style>` block in the frame styles the headings, paragraphs, links, lists, and tables in `content`. Some mail clients ignore `<style>` blocks, and Laravel Rust doesn't inline CSS, so the components carry inline styles. On screens narrower than 600 pixels, the column fills the width.
 
 The header shows the logo 32 pixels tall, and the width follows the image's proportions. Export the logo as a PNG that is 64 pixels tall, so it stays sharp on high-density screens. Keep it at most 400 pixels wide, so it fits on a phone. Gmail and Outlook don't show SVG images. Some mail clients block images until the reader allows them, and show the `alt` text, your `APP_NAME`, in their place.
 
 <a name="plain-text-versions"></a>
 ### Plain text versions
 
-`view` renders the view twice. The first render is the HTML body. In the second render, the template variable `mail_text` is true, and each component gives simpler markup: a button becomes a paragraph with a link, and a panel becomes a quote. Laravel Omega then converts the second render to text:
+`view` renders the view twice. The first render is the HTML body. In the second render, the template variable `mail_text` is true, and each component gives simpler markup: a button becomes a paragraph with a link, and a panel becomes a quote. Laravel Rust then converts the second render to text:
 
 ```text
 Acme: https://acme.test
@@ -343,7 +343,7 @@ The conversion follows these rules:
 - `<img>` becomes its `alt` text. The text leaves out `<head>`, `<style>`, `<script>`, and comments.
 - `<pre>` keeps its whitespace. Elsewhere, whitespace collapses to single spaces.
 
-The second render escapes HTML as the first does, and entities decode once, after the conversion. A customer named `<b>Ann</b>` therefore appears as `<b>Ann</b>` in both bodies, not as bold text or as an empty name. Laravel Omega doesn't wrap lines, because mail clients wrap plain text themselves.
+The second render escapes HTML as the first does, and entities decode once, after the conversion. A customer named `<b>Ann</b>` therefore appears as `<b>Ann</b>` in both bodies, not as bold text or as an empty name. Laravel Rust doesn't wrap lines, because mail clients wrap plain text themselves.
 
 Your own templates can check `mail_text` too, as in `{% if not mail_text %}<img src="..." alt="">{% endif %}`.
 
@@ -396,7 +396,7 @@ To change the components or the frame itself, copy its view from the framework's
 | `laravel::mail.message` | `resources/views/vendor/laravel/mail/message.html` |
 | `laravel::mail.layout` | `resources/views/vendor/laravel/mail/layout.html` |
 
-Laravel Omega uses your copy in place of its own view. A copy of `components.html` replaces every component, so keep the ones you don't change. In a component, `{% if mail_text %}` chooses the markup of the text render.
+Laravel Rust uses your copy in place of its own view. A copy of `components.html` replaces every component, so keep the ones you don't change. In a component, `{% if mail_text %}` chooses the markup of the text render.
 
 <a name="sending-mail"></a>
 ## Sending mail
@@ -560,7 +560,7 @@ Message::new()
 
 `from_url` needs an HTTPS URL without credentials. Resend downloads the file itself, and other transports download it with the HTTP client while they send. For a private file on a disk, use `from_storage` rather than a temporary URL.
 
-An email's attachments may hold up to 25 MiB of file content together, except URL attachments that the provider downloads. Bytes and uploads count when the email renders, so `send`, `queue`, and `send_background` return the error to the caller. Storage files, local paths, and downloads count when the email is sent. A larger upload fails before Laravel Omega reads it, so validate the upload's size in the request to show the user a validation error.
+An email's attachments may hold up to 25 MiB of file content together, except URL attachments that the provider downloads. Bytes and uploads count when the email renders, so `send`, `queue`, and `send_background` return the error to the caller. Storage files, local paths, and downloads count when the email is sent. A larger upload fails before Laravel Rust reads it, so validate the upload's size in the request to show the user a validation error.
 
 A queued email's job holds its bytes and uploads, encrypted and Base64-encoded, at about 2.4 times their size. For files larger than a few kilobytes, write the file to a disk and attach it with `from_storage`, so the job holds only its path:
 
@@ -577,7 +577,7 @@ mail::to(&user)
 `store` generates a file name, so set `name` to the name the recipient sees. Before you queue a stored file, check these points:
 
 - The worker must reach the disk. A `local` disk works only when the worker runs on the same server as the web server.
-- The file must still exist when the email sends, including retries a minute or more later. Laravel Omega doesn't delete it. Remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
+- The file must still exist when the email sends, including retries a minute or more later. Laravel Rust doesn't delete it. Remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
 - The queue encrypts the job, not the file. A stored file is as private as its disk, so keep sensitive files on a private disk, or keep small ones as bytes.
 
 An SQS message holds at most 1 MiB, so a job with large bytes fails to dispatch unless the connection has [overflow](queues.md#amazon-sqs) enabled.
@@ -694,7 +694,7 @@ To test a transport against its provider's API, use the [HTTP fake](http-client.
 <a name="tracing-and-logging"></a>
 ## Tracing and logging
 
-Laravel Omega [traces](tracing.md) mail for every transport:
+Laravel Rust [traces](tracing.md) mail for every transport:
 
 | Span | Attributes |
 | --- | --- |
@@ -708,7 +708,7 @@ Each successful send also writes a `debug` line under the `laravel::mail` target
 <a name="writing-a-transport"></a>
 ## Writing a transport
 
-A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel Omega's HTTP client, so the HTTP fake can test it:
+A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel Rust's HTTP client, so the HTTP fake can test it:
 
 ```rust
 use laravel::http::client;
@@ -747,7 +747,7 @@ impl Transport for PostmarkTransport {
 }
 ```
 
-The transport receives an `Email` that Laravel Omega has already rendered and checked. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. It checks the 25 MiB limit for that one attachment, not for the email's attachments together. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`, which counts every download toward the email's total. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
+The transport receives an `Email` that Laravel Rust has already rendered and checked. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. It checks the 25 MiB limit for that one attachment, not for the email's attachments together. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`, which counts every download toward the email's total. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
 
 Return the provider's errors from `send`. If the error comes from `ensure_successful`, a `4xx` other than `408`, `409`, or `429` fails a queued email's job without another attempt. The `resend` transport works the same way.
 
@@ -815,4 +815,4 @@ app.mail().extend("postmark", async |app, definition| {
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Omega has no Markdown mail, CSS inlining, mail events, batch sending, or webhooks for bounces and complaints. To notify users by email and text message, see [Notifications](notifications.md).
+Laravel Rust sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Rust has no Markdown mail, CSS inlining, mail events, batch sending, or webhooks for bounces and complaints. To notify users by email and text message, see [Notifications](notifications.md).

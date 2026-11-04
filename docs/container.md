@@ -27,7 +27,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The service container keeps your application's services: the clients, connection pools, and other long-lived values your code shares. Register a service once, and Laravel Omega builds it when it's first needed and hands it to every handler that asks for it by type:
+The service container keeps your application's services: the clients, connection pools, and other long-lived values your code shares. Register a service once, and Laravel Rust builds it when it's first needed and hands it to every handler that asks for it by type:
 
 ```rust
 use laravel::container::Inject;
@@ -44,7 +44,7 @@ async fn checkout(stripe: Inject<Stripe>) -> laravel::Result<Redirect> {
 
 The container builds a service the first time something asks for it, and then shares it:
 
-1. **Register.** Providers declare services on a `Registrar`. Next, Laravel Omega discovers your application's [service functions](#service-functions), and then your application's `with_services` callbacks run. Configuration is already final. The `Registrar` can't resolve services, so nothing is built yet.
+1. **Register.** Providers declare services on a `Registrar`. Next, Laravel Rust discovers your application's [service functions](#service-functions), and then your application's `with_services` callbacks run. Configuration is already final. The `Registrar` can't resolve services, so nothing is built yet.
 2. **Resolve.** The first time anything resolves a singleton, its factory runs. Every later resolution, and every resolution made while the singleton is being built, receives the same instance. A [transient binding](#transient-bindings) runs its factory on every resolution instead.
 
 Booting builds only what the [boot hooks](#wiring-services-together) resolve, so `route:list` and requests that never touch the database never build its client. A failing factory fails only the code that resolves the service, and the next resolution calls the factory again, so a service that couldn't connect during a brief outage recovers on its own.
@@ -52,7 +52,7 @@ Booting builds only what the [boot hooks](#wiring-services-together) resolve, so
 <a name="registering-services"></a>
 ## Registering services
 
-Write most services as [service functions](#service-functions), async functions that ask for what they need the way handlers do. Laravel Omega finds them automatically. For anything else, such as a service whose implementation depends on the configuration, register services on a `Registrar`: your application in `src/app.rs` with `with_services`, and a package in its [service provider's](providers.md) `register` method.
+Write most services as [service functions](#service-functions), async functions that ask for what they need the way handlers do. Laravel Rust finds them automatically. For anything else, such as a service whose implementation depends on the configuration, register services on a `Registrar`: your application in `src/app.rs` with `with_services`, and a package in its [service provider's](providers.md) `register` method.
 
 <a name="service-functions"></a>
 ### Service functions
@@ -69,9 +69,9 @@ async fn stripe(config: Section<StripeConfig>, http: Inject<HttpClient>) -> lara
 }
 ```
 
-There's nothing to add to `src/app.rs`, and handlers can now take an `Inject<Stripe>`. The function runs the first time something resolves `Stripe`, like any [singleton](#singletons). If it fails, Laravel Omega reports the error and tries again on the next resolution. The container resolves the arguments in order.
+There's nothing to add to `src/app.rs`, and handlers can now take an `Inject<Stripe>`. The function runs the first time something resolves `Stripe`, like any [singleton](#singletons). If it fails, Laravel Rust reports the error and tries again on the next resolution. The container resolves the arguments in order.
 
-Put service functions anywhere in your application, such as `src/services/`, as long as their module is declared with `mod`. Laravel Omega finds them in your application's library, the crate that the skeleton's `Cargo.toml` names `app`. They're plain functions too, so you can call one yourself, such as in a test. Pass an `Inject<T>` argument as `Arc::new(service).into()`.
+Put service functions anywhere in your application, such as `src/services/`, as long as their module is declared with `mod`. Laravel Rust finds them in your application's library, the crate that the skeleton's `Cargo.toml` names `app`. They're plain functions too, so you can call one yourself, such as in a test. Pass an `Inject<T>` argument as `Arc::new(service).into()`.
 
 An argument can also be an `Arc<T>` for another service, or the `Container` itself for decisions made while building, such as a dependency that only some configurations need:
 
@@ -121,7 +121,7 @@ pub struct Checkout {
 }
 ```
 
-A field marked `#[service(default)]` starts from its type's `Default`. Use it for state that the service [changes as it's used](#changing-a-services-state). `#[service(as = ..)]` registers a trait contract. Laravel Omega finds derived services automatically, like service functions. Without `#[derive(Service)]`, a struct needs its own registration, even when its fields are services.
+A field marked `#[service(default)]` starts from its type's `Default`. Use it for state that the service [changes as it's used](#changing-a-services-state). `#[service(as = ..)]` registers a trait contract. Laravel Rust finds derived services automatically, like service functions. Without `#[derive(Service)]`, a struct needs its own registration, even when its fields are services.
 
 Derived services are singletons by default. Add `#[service(transient)]` to build a fresh service on every resolution:
 
@@ -143,7 +143,7 @@ You can combine `transient` and `as = dyn Trait` in one attribute. Each contract
 <a name="discovering-services"></a>
 ### Discovering services
 
-Laravel Omega registers your application's service functions and derived services after every provider's services and before your `with_services` callbacks. So your application's services replace a package's, and `with_services` can still replace either.
+Laravel Rust registers your application's service functions and derived services after every provider's services and before your `with_services` callbacks. So your application's services replace a package's, and `with_services` can still replace either.
 
 Give each type and each trait contract one service function or derived service. Two in the same crate stop the application from starting, and the startup error lists each conflict.
 
@@ -323,7 +323,7 @@ Contracts work everywhere services do. Cloning an `Inject<dyn Trait>` shares the
 
 #### Async contracts
 
-Rust can't call native `async fn` trait methods through `dyn Trait`. For async methods, use the `async-trait` crate. Laravel Omega doesn't re-export it, so add it to your own dependencies:
+Rust can't call native `async fn` trait methods through `dyn Trait`. For async methods, use the `async-trait` crate. Laravel Rust doesn't re-export it, so add it to your own dependencies:
 
 ```toml
 [dependencies]
@@ -585,6 +585,6 @@ Resolving a service fails with a message that names the problem in these cases:
 - **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A".
 - **A factory fails or panics.** The message names the service and the provider that registered it, or your application. A panic's message also says where the panic happened.
 
-The failure reaches whatever resolved the service. For an `Inject<T>` argument, the request responds with a server error, and Laravel Omega [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that resolves the service with `?` stops the application from booting. The error keeps the original error's type, [status](errors.md#errors-with-their-own-status), headers, causes, and source location, so typed reporters still receive it and a factory that fails with a `503` responds with a `503`. Everything waiting on a failed build receives its error, and the next resolution tries again.
+The failure reaches whatever resolved the service. For an `Inject<T>` argument, the request responds with a server error, and Laravel Rust [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that resolves the service with `?` stops the application from booting. The error keeps the original error's type, [status](errors.md#errors-with-their-own-status), headers, causes, and source location, so typed reporters still receive it and a factory that fails with a `503` responds with a `503`. Everything waiting on a failed build receives its error, and the next resolution tries again.
 
 If a provider's `boot` method or your application's `booted` callback fails, the application doesn't boot, and the error names the provider or your application.

@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Whether you're showing when a post was published or checking whether an invitation has expired, Laravel Omega has a date library ready for you. It's [Jiff](https://docs.rs/jiff), re-exported as `laravel::time`, so you don't need a separate dependency. Jiff handles timezones and daylight saving time, and its arithmetic follows the calendar.
+Whether you're showing when a post was published or checking whether an invitation has expired, Laravel Rust has a date library ready for you. It's [Jiff](https://docs.rs/jiff), re-exported as `laravel::time`, so you don't need a separate dependency. Jiff handles timezones and daylight saving time, and its arithmetic follows the calendar.
 
 You'll mostly use three of its types:
 
@@ -93,7 +93,7 @@ now.round(Unit::Minute)?;
 <a name="lengths-of-time"></a>
 ### Lengths of time
 
-Anywhere Laravel Omega takes a length of time, such as a cache lifetime or a job's delay, you can pass a span like `5.minutes()` or a `std::time::Duration`. Where it holds or reports one, such as a config setting, a queued job's delay, or a query's elapsed time, it uses an `ExactDuration`. That compares and orders with spans, and dereferences to a `std::time::Duration`:
+Anywhere Laravel Rust takes a length of time, such as a cache lifetime or a job's delay, you can pass a span like `5.minutes()` or a `std::time::Duration`. Where it holds or reports one, such as a config setting, a queued job's delay, or a query's elapsed time, it uses an `ExactDuration`. That compares and orders with spans, and dereferences to a `std::time::Duration`:
 
 ```rust
 use laravel::time::ToSpan;
@@ -150,7 +150,7 @@ birthday.for_humans();                  // today, for a civil::Date
 <a name="timezones"></a>
 ## Timezones
 
-Laravel Omega has no application-wide timezone setting and doesn't read `APP_TIMEZONE`. When you show local times or interpret a user's calendar input, convert between timezones explicitly. Jiff bundles the IANA time zone database, so names such as `America/Chicago` work even on a system without one:
+Laravel Rust has no application-wide timezone setting and doesn't read `APP_TIMEZONE`. When you show local times or interpret a user's calendar input, convert between timezones explicitly. Jiff bundles the IANA time zone database, so names such as `America/Chicago` work even on a system without one:
 
 ```rust
 let tokyo = laravel::now().in_tz("Asia/Tokyo")?;

@@ -13,7 +13,7 @@ use crate::http::Request;
 
 /// Keeps session payloads by session ID.
 ///
-/// Laravel Omega has file, [memory](MemoryStore), database and Redis drivers. A package adds another, such as Memcached, by implementing this
+/// Laravel Rust has file, [memory](MemoryStore), database and Redis drivers. A package adds another, such as Memcached, by implementing this
 /// trait and registering a named factory
 /// with [`Drivers::extend`](super::Drivers::extend):
 ///
@@ -92,7 +92,7 @@ pub trait SessionStore: Send + Sync + 'static {
     fn destroy(&self, id: &str) -> impl Future<Output = Result<()>> + Send;
 
     /// Remove every session of the user whose ID is `user_id`, as
-    /// [`Identity::user_id`] gives it, except the session `except`. Laravel Omega
+    /// [`Identity::user_id`] gives it, except the session `except`. Laravel Rust
     /// calls it when a user changes or resets their password, after it writes
     /// the current session. Does nothing by default, for stores that can't find
     /// sessions by user. Those sessions stay stored, but they can't log the

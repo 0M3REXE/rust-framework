@@ -56,7 +56,7 @@ pub use self::text::{IntoMarkdown, Markdown, date, link, mention};
 ///
 /// The format string is markdown you write, so it isn't escaped. Arguments, including those
 /// named inside the braces, are escaped.
-pub use laravel_omega_macros::slack_markdown as markdown;
+pub use laravel_rust_macros::slack_markdown as markdown;
 
 /// Make a serializable struct a Slack [`Action`], from the impl holding its async `handle`
 /// method: `#[slack::action]`, or `#[slack::action(name = "..", queue = "slack")]` with
@@ -86,4 +86,4 @@ pub use laravel_omega_macros::slack_markdown as markdown;
 /// ```
 ///
 /// The attribute registers the action and the queued job that runs it.
-pub use laravel_omega_macros::slack_action as action;
+pub use laravel_rust_macros::slack_action as action;

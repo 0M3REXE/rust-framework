@@ -30,7 +30,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-When a report takes seconds to compute or an API limits how often you call it, cache the result and serve it from the cache on later requests. Laravel Omega gives you one API for every store, so you can start in memory and move to a shared store without changing your code.
+When a report takes seconds to compute or an API limits how often you call it, cache the result and serve it from the cache on later requests. Laravel Rust gives you one API for every store, so you can start in memory and move to a shared store without changing your code.
 
 The cache has any number of named stores, and each store uses a driver such as `memory` or `database`. The `laravel::cache` helpers use the default store:
 
@@ -59,7 +59,7 @@ These environment variables set the default store, the key prefix, and the built
 | `stores["redis"]` connection | `REDIS_CACHE_CONNECTION` | `cache` |
 | `stores["redis"]` lock connection | `REDIS_CACHE_LOCK_CONNECTION` | `default` |
 
-Laravel Omega defines `memory`, `database`, `redis`, `discard`, and `failover` stores by default. You choose the store names, and several stores can use the same driver with different settings. The skeleton defines its stores in `src/config/cache.rs`, where you can add your own:
+Laravel Rust defines `memory`, `database`, `redis`, `discard`, and `failover` stores by default. You choose the store names, and several stores can use the same driver with different settings. The skeleton defines its stores in `src/config/cache.rs`, where you can add your own:
 
 ```rust
 use laravel::config::Env;
@@ -113,11 +113,11 @@ cache.add_store("failover", StoreConfig::failover(["database", "memory"]));
 CACHE_STORE=failover
 ```
 
-When a store fails, the failover store skips it for the next 10 seconds, then tries it again. The last store is never skipped. When every store fails, the operation returns the last store's error. When a store starts failing, Laravel Omega [logs a warning](#logging).
+When a store fails, the failover store skips it for the next 10 seconds, then tries it again. The last store is never skipped. When every store fails, the operation returns the last store's error. When a store starts failing, Laravel Rust [logs a warning](#logging).
 
 Only failures of the store itself fail over. An error about the value, such as incrementing a value that isn't an integer, comes back from the store that holds the value.
 
-Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible while the first store works, and can reappear during a later outage, even after you forget or flush it. Fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
+Laravel Rust doesn't copy values between stores. Anything written to the fallback during an outage is invisible while the first store works, and can reappear during a later outage, even after you forget or flush it. Fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
 
 [Locks](#atomic-locks) don't fail over. They always use the first store, so while the first store is down, lock operations return its error. Values do fail over, so `add` can claim a key in the fallback during an outage. When only one process may do the work, use a lock rather than `add`.
 
@@ -126,7 +126,7 @@ A failover store can list only configured stores, and it can't lead back to itse
 <a name="the-database-cache-table"></a>
 ### The database cache table
 
-The `database` driver needs a table, and Laravel Omega doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_CACHE_TABLE`, use your table name:
+The `database` driver needs a table, and Laravel Rust doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_CACHE_TABLE`, use your table name:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_cache_table.rs
@@ -296,7 +296,7 @@ let stats: Stats = cache::flexible("stats", 5.seconds(), 10.seconds(), async || 
 
 For the first five seconds, `flexible` returns the cached value as is. Between five and ten seconds, it returns the stale value right away while a [background task](tasks.md) recomputes it. The task holds a [lock](#atomic-locks), so only one process recomputes the value. After ten seconds the value has expired, and the callback runs before `flexible` returns, as with `remember`.
 
-The callback can run after the response is sent, so move or clone the values it uses into it. Laravel Omega reports background failures instead of returning them.
+The callback can run after the response is sent, so move or clone the values it uses into it. Laravel Rust reports background failures instead of returning them.
 
 <a name="removing-items"></a>
 ### Removing items
@@ -385,7 +385,7 @@ let report = cache::lock("reports", 10.seconds())?
     .await?;
 ```
 
-A `LockTimeout` returned from a handler becomes a `423 Locked` response with the message "This resource is busy. Please try again." Like other client errors, Laravel Omega doesn't report it. To inspect the error, call `error.downcast_ref::<LockTimeout>()`, which gives you its `name()` and `wait()`.
+A `LockTimeout` returned from a handler becomes a `423 Locked` response with the message "This resource is busy. Please try again." Like other client errors, Laravel Rust doesn't report it. To inspect the error, call `error.downcast_ref::<LockTimeout>()`, which gives you its `name()` and `wait()`.
 
 Only a lock's owner can `release` it, and an owner can't acquire a lock it already holds. `is_locked` returns whether anyone holds the lock, and `is_owned` returns whether you do. Named stores have locks too, such as `cache::store("database")?.lock("reports", ttl)`.
 
@@ -563,7 +563,7 @@ cache.add_store("memcached", StoreConfig::custom("memcached").settings(Memcached
 cache.add_store("reports", StoreConfig::custom("memcached").settings(MemcachedSettings { server: "10.0.0.2:11211".into() }));
 ```
 
-Laravel Omega calls the factory once for each store. Its second argument is a `StoreDefinition`, with the store's `name()`, its `config()`, and `settings::<T>()`, which returns the store's settings:
+Laravel Rust calls the factory once for each store. Its second argument is a `StoreDefinition`, with the store's `name()`, its `config()`, and `settings::<T>()`, which returns the store's settings:
 
 ```rust
 app.cache().extend("memcached", async |_app, definition| {

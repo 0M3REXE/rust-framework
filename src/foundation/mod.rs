@@ -46,7 +46,7 @@ use crate::session::Drivers;
 use crate::task::Ticks;
 use crate::view::ViewConfig;
 
-/// A Laravel Omega application.
+/// A Laravel Rust application.
 ///
 /// ```no_run
 /// use std::process::ExitCode;
@@ -55,7 +55,7 @@ use crate::view::ViewConfig;
 /// use laravel::routing::Router;
 ///
 /// fn web(route: &mut Router) {
-///     route.get("/", || async { "Hello from Laravel Omega" });
+///     route.get("/", || async { "Hello from Laravel Rust" });
 /// }
 ///
 /// fn main() -> ExitCode {
@@ -734,14 +734,14 @@ impl ApplicationBuilder {
     /// ```
     ///
     /// When the application boots, it borrows a numbered copy of the default connection's
-    /// database, such as `laravel_test_1`, that no other running test uses. Laravel Omega creates
+    /// database, such as `laravel_test_1`, that no other running test uses. Laravel Rust creates
     /// the copy if it doesn't exist. It rebuilds the copy as `migrate:fresh` does when the
     /// migrations changed or a previous test committed to it. Each connection runs the test on one
     /// physical connection, inside a transaction that's never committed. The application's own
     /// transactions are savepoints in it, and `db::after_commit` callbacks run when they commit.
     /// An in-memory SQLite database starts empty, so each test migrates its own.
     ///
-    /// See [Refreshing the database](https://github.com/laravel/omega-framework/blob/main/docs/testing.md#refreshing-the-database)
+    /// See [Refreshing the database](https://github.com/laravel/rust-framework/blob/main/docs/testing.md#refreshing-the-database)
     /// for what a test can't do inside the transaction.
     #[cfg(feature = "database")]
     pub fn refresh_database(self) -> Self {

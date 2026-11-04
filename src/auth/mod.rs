@@ -1,6 +1,6 @@
 //! Authentication: logging users in and out with the session.
 //!
-//! Your application tells Laravel Omega how to find its users with a [`UserProvider`], and derives
+//! Your application tells Laravel Rust how to find its users with a [`UserProvider`], and derives
 //! [`Authenticatable`] for its user type. For a [model](crate::model) user, the provider is
 //! [`model::Users`](crate::model::Users). Otherwise, implement the trait for a service, such as a
 //! `Users` repository. Register the session guard for them in `src/app.rs`:
@@ -83,9 +83,9 @@ use crate::hash::PasswordHash;
 use crate::http::Request;
 use crate::routing::{HandlerId, RouteHandler};
 /// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
-pub use laravel_omega_macros::Authenticatable;
+pub use laravel_rust_macros::Authenticatable;
 /// Implement [`MustVerifyEmail`](trait@MustVerifyEmail) from a user's fields. See the trait.
-pub use laravel_omega_macros::MustVerifyEmail;
+pub use laravel_rust_macros::MustVerifyEmail;
 /// Make an `impl` block's methods a policy's abilities, which
 /// [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize) check.
 ///
@@ -153,7 +153,7 @@ pub use laravel_omega_macros::MustVerifyEmail;
 ///     }
 /// }
 /// ```
-pub use laravel_omega_macros::policy;
+pub use laravel_rust_macros::policy;
 
 /// Mark a handler as a page that authentication sends users to.
 ///
@@ -177,14 +177,14 @@ pub use laravel_omega_macros::policy;
 /// }
 /// ```
 ///
-/// The attribute doesn't change the function, so route it as usual. Laravel Omega finds marked
+/// The attribute doesn't change the function, so route it as usual. Laravel Rust finds marked
 /// handlers in the application's `app` library crate. [`AuthConfig::discover`] adds other crates.
 /// The application fails to start when two handlers are marked as the same page. It refuses to
 /// serve requests, including test requests, when no route uses a marked handler, when a page's
 /// route lacks a parameter its links fill, when a verification page is marked but the session
 /// guard's user type doesn't derive [`MustVerifyEmail`](trait@MustVerifyEmail), or when the type
 /// derives it without a `verify_email` page. Console commands still run.
-pub use laravel_omega_macros::auth_page as page;
+pub use laravel_rust_macros::auth_page as page;
 
 /// The session key of the page a guest tried to visit before logging in.
 pub(crate) const INTENDED: &str = "url.intended";
@@ -567,7 +567,7 @@ impl AuthConfig {
     }
 
     /// Add the handlers that [`#[auth::page(..)]`](macro@page) marks in another crate, such as a
-    /// package. Laravel Omega adds the application's `app` crate itself. Adding a crate again does
+    /// package. Laravel Rust adds the application's `app` crate itself. Adding a crate again does
     /// nothing.
     ///
     /// ```no_run

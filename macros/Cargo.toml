@@ -1,11 +1,11 @@
 [package]
-name = "laravel-omega-macros"
+name = "laravel-rust-macros"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Laravel Omega's procedural macros, re-exported by `laravel-omega`"
+description = "Laravel Rust's procedural macros, re-exported by `laravel-rust`"
 license = "MIT"
-repository = "https://github.com/laravel/omega-framework"
+repository = "https://github.com/laravel/rust-framework"
 
 [lib]
 proc-macro = true

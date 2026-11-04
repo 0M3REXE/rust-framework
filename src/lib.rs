@@ -1,4 +1,4 @@
-//! # Laravel Omega
+//! # Laravel Rust
 //!
 //! A full-stack Rust web framework.
 //!
@@ -8,7 +8,7 @@
 //! use laravel::prelude::*;
 //!
 //! async fn home() -> &'static str {
-//!     "Welcome to Laravel Omega"
+//!     "Welcome to Laravel Rust"
 //! }
 //!
 //! async fn store(request: Request) -> laravel::Result<Redirect> {
@@ -31,7 +31,7 @@
 //! }
 //! ```
 //!
-//! Laravel Omega is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any
+//! Laravel Rust is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any
 //! Axum extractor or tower layer works. The crate re-exports [`axum`] for applications that need
 //! to use Axum directly.
 
@@ -108,7 +108,7 @@ pub use axum;
 pub use inventory as __inventory;
 /// Embed a directory's files in the binary, relative to the crate's
 /// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
-pub use laravel_omega_macros::embed;
+pub use laravel_rust_macros::embed;
 
 /// Run a synchronous or asynchronous unit test, or an application test.
 ///
@@ -152,12 +152,12 @@ pub use laravel_omega_macros::embed;
 /// #[laravel::test(app = create)]
 /// async fn missing_application_argument() {}
 /// ```
-pub use laravel_omega_macros::test;
+pub use laravel_rust_macros::test;
 
 /// Make a notification from the impl holding its `mail` and `sms` methods. Importing
 /// `laravel::notification` brings in both this attribute and the module. See
 /// [`notification`](mod@notification).
-pub use laravel_omega_macros::notification;
+pub use laravel_rust_macros::notification;
 
 pub use crate::clock::now;
 pub use crate::config::config;
@@ -206,7 +206,7 @@ pub use crate::view::view;
 ///     title.to_lowercase()
 /// }
 /// ```
-pub use laravel_omega_macros::once;
+pub use laravel_rust_macros::once;
 
 /// The framework version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

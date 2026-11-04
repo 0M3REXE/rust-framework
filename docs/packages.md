@@ -21,18 +21,18 @@
 <a name="introduction"></a>
 ## Introduction
 
-Packages are the main way to add functionality to Laravel Omega. A package might be a client for a payment provider or a complete admin panel. Either way, it's an ordinary Rust crate that depends on `laravel` and plugs into an application through a [service provider](providers.md). Once you've written one, any application can install it by adding the crate and registering your provider.
+Packages are the main way to add functionality to Laravel Rust. A package might be a client for a payment provider or a complete admin panel. Either way, it's an ordinary Rust crate that depends on `laravel` and plugs into an application through a [service provider](providers.md). Once you've written one, any application can install it by adding the crate and registering your provider.
 
-This page builds on `laravel-omega-package`, a small package of inspiring quotes that adds configuration, a service, routes, middleware, a view, and a stylesheet.
+This page builds on `laravel-rust-package`, a small package of inspiring quotes that adds configuration, a service, routes, middleware, a view, and a stylesheet.
 
 <a name="creating-a-package"></a>
 ## Creating a package
 
-A package is a library crate that depends on `laravel`. Turn off Laravel Omega's default features and enable only the ones your package uses:
+A package is a library crate that depends on `laravel`. Turn off Laravel Rust's default features and enable only the ones your package uses:
 
 ```toml
 [dependencies]
-laravel-omega = { path = "../omega-framework", default-features = false }
+laravel-rust = { path = "../rust-framework", default-features = false }
 ```
 
 For now, packages depend on the framework by path. Cargo combines every crate's features, so a package that keeps the defaults would turn on Inertia and MiniJinja in every application that installs it. Enable `inertia` only if your package uses `laravel::inertia`, and `minijinja` only if it uses the MiniJinja engine directly.
@@ -152,7 +152,7 @@ pub async fn inspire(quotes: Inject<Quotes>) -> String {
 }
 ```
 
-Make your handlers public. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so applications link to your routes through them, as in `laravel::url::route(laravel_omega_package::inspire, ())`.
+Make your handlers public. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so applications link to your routes through them, as in `laravel::url::route(laravel_rust_package::inspire, ())`.
 
 <a name="middleware"></a>
 ## Middleware
@@ -188,10 +188,10 @@ The application's engine renders your `.html` views, so your package doesn't nee
 
 ```toml
 [dev-dependencies]
-laravel-omega = { path = "../omega-framework", default-features = false, features = ["minijinja"] }
+laravel-rust = { path = "../rust-framework", default-features = false, features = ["minijinja"] }
 ```
 
-In debug mode, Laravel Omega reads views from your package's directory instead of the binary, so edits show up without a rebuild. New files need one, so touch a source file or rebuild to include them.
+In debug mode, Laravel Rust reads views from your package's directory instead of the binary, so edits show up without a rebuild. New files need one, so touch a source file or rebuild to include them.
 
 <a name="head-metadata"></a>
 ## Head metadata
@@ -209,7 +209,7 @@ The application's `with_head` runs after every package, so its settings win. See
 <a name="assets"></a>
 ## Assets
 
-A package embeds its stylesheets, scripts, and images the same way, and Laravel Omega serves them at `/vendor/<namespace>/<path>`. Register them through `app.routing()`:
+A package embeds its stylesheets, scripts, and images the same way, and Laravel Rust serves them at `/vendor/<namespace>/<path>`. Register them through `app.routing()`:
 
 ```rust
 fn register(&self, app: &mut Registrar) {
@@ -223,7 +223,7 @@ Link to an asset with `vendor_asset`, in Rust or in a view:
 <link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">
 ```
 
-The URL includes a hash of the file, as in `/vendor/inspire/inspire.css?id=34b6aba9…`, so browsers can cache it and still pick up changes. An application may replace one of your assets by placing its own file in `public/vendor/inspire`. Laravel Omega serves that file first.
+The URL includes a hash of the file, as in `/vendor/inspire/inspire.css?id=34b6aba9…`, so browsers can cache it and still pick up changes. An application may replace one of your assets by placing its own file in `public/vendor/inspire`. Laravel Rust serves that file first.
 
 <a name="building-assets-with-vite"></a>
 ### Building assets with Vite
@@ -360,7 +360,7 @@ To install a package, add it to your application's dependencies, then register i
 ```rust
 Application::configure()
     .with_providers(|providers| {
-        providers.add(laravel_omega_package::InspireServiceProvider);
+        providers.add(laravel_rust_package::InspireServiceProvider);
     })
 ```
 
@@ -389,4 +389,4 @@ async fn the_package_route_responds_with_a_quote(app: Application) {
 }
 ```
 
-The `#[laravel::test]` attribute calls your factory, boots the application, and runs the test in its context. `for_testing` gives the application a fixed environment with an encryption key for web routes, and sessions and the cache in memory. For more examples, see `laravel-omega-package`'s own tests. See [Testing](testing.md) for everything the test client can do.
+The `#[laravel::test]` attribute calls your factory, boots the application, and runs the test in its context. `for_testing` gives the application a fixed environment with an encryption key for web routes, and sessions and the cache in memory. For more examples, see `laravel-rust-package`'s own tests. See [Testing](testing.md) for everything the test client can do.

@@ -21,7 +21,7 @@ pub const LEASE: Duration = Duration::from_secs(60);
 
 /// Keeps a connection's queued jobs, and hands them to workers: the contract behind every queue driver.
 ///
-/// Laravel Omega has `database`, `redis`, `sqs` and `cloud` drivers. A package adds another by implementing
+/// Laravel Rust has `database`, `redis`, `sqs` and `cloud` drivers. A package adds another by implementing
 /// this trait and [`ReservedJob`], and registering a named factory with [`Drivers::extend`]:
 ///
 /// ```

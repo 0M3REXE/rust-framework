@@ -242,7 +242,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         .await
     }
 
-    /// Lock the transaction's native `SQLx` connection, for features Laravel Omega doesn't wrap.
+    /// Lock the transaction's native `SQLx` connection, for features Laravel Rust doesn't wrap.
     /// Native queries bypass modification bookkeeping and query listeners. A query that joins the
     /// transaction while the guard is alive fails instead of waiting for it, so drop the guard first.
     ///

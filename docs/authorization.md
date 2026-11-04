@@ -19,7 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-[Authentication](authentication.md) tells you who the user is. Authorization decides what they may do, such as whether a user may edit a post. Laravel Omega groups these rules into policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record.
+[Authentication](authentication.md) tells you who the user is. Authorization decides what they may do, such as whether a user may edit a post. Laravel Rust groups these rules into policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record.
 
 You check an ability by passing the policy method itself, so a misspelled ability or a record of the wrong type doesn't compile:
 
@@ -56,7 +56,7 @@ A policy method is an ordinary function. The macro keeps its signature as you wr
 <a name="where-policies-live"></a>
 ### Where policies live
 
-A policy is an ordinary struct, so put it anywhere and import it with `use`. Laravel Omega doesn't register or discover policies.
+A policy is an ordinary struct, so put it anywhere and import it with `use`. Laravel Rust doesn't register or discover policies.
 
 When the policy lives in its record's module, you can name the struct `Policy`, because the module already names the record:
 

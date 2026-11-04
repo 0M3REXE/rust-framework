@@ -12,7 +12,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega gives you authenticated encryption out of the box, so you can hand a secret to a browser or a database and trust that it comes back unread and unchanged. The encrypter uses AES-256 or AES-128, and every value carries a message authentication code (MAC) or uses GCM. A payload that someone has tampered with fails to decrypt.
+Laravel Rust gives you authenticated encryption out of the box, so you can hand a secret to a browser or a database and trust that it comes back unread and unchanged. The encrypter uses AES-256 or AES-128, and every value carries a message authentication code (MAC) or uses GCM. A payload that someone has tampered with fails to decrypt.
 
 The same encrypter protects your [cookies](cookies.md), including cookie sessions, and your other [session](session.md) drivers when `SESSION_ENCRYPT=true`.
 
@@ -46,7 +46,7 @@ APP_KEY="base64:J63qRTDLub5NuZvP+kb8YIorGS6qFYHKVo6u7179stY="
 APP_PREVIOUS_KEYS="base64:2nLsGFGzyoae2ax3EF2Lyq/hH6QghBGLIq5uL+Gp8/w="
 ```
 
-Laravel Omega always encrypts with the current key. To decrypt, it tries the current key first and then each previous key. Keep a previous key for as long as you need to read data encrypted with it.
+Laravel Rust always encrypts with the current key. To decrypt, it tries the current key first and then each previous key. Keep a previous key for as long as you need to read data encrypted with it.
 
 List each previous key exactly as it was set in `APP_KEY`, including its `base64:` prefix. A previous key that isn't valid for the cipher makes encryption fail, with an error naming its position in the list.
 

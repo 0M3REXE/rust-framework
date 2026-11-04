@@ -13,7 +13,7 @@
 //!
 //! A paginator reads its page from the current request's `page` query parameter, and serializes
 //! with its items under `data`, beside its page numbers and links. See
-//! [Pagination](https://github.com/laravel/omega-framework/blob/main/docs/pagination.md).
+//! [Pagination](https://github.com/laravel/rust-framework/blob/main/docs/pagination.md).
 
 use std::borrow::Cow;
 #[cfg(feature = "database")]

@@ -14,17 +14,17 @@
 <a name="introduction"></a>
 ## Introduction
 
-A trace shows where a request spent its time, with each query, cache read, and outgoing call as a timed span inside the request's span. Laravel Omega exports traces with [OpenTelemetry](https://opentelemetry.io) to any tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger.
+A trace shows where a request spent its time, with each query, cache read, and outgoing call as a timed span inside the request's span. Laravel Rust exports traces with [OpenTelemetry](https://opentelemetry.io) to any tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger.
 
 The good news is that there's nothing to instrument. Every request, console command, queued job, outgoing request, query, cache operation, and Redis command is already a span, so you can turn on the exporter and start reading traces.
 
 <a name="exporting-traces"></a>
 ## Exporting traces
 
-To export traces, enable Laravel Omega's `opentelemetry` feature in your `Cargo.toml`:
+To export traces, enable Laravel Rust's `opentelemetry` feature in your `Cargo.toml`:
 
 ```toml
-laravel-omega = { version = "0.1", features = ["opentelemetry"] }
+laravel-rust = { version = "0.1", features = ["opentelemetry"] }
 ```
 
 Then set OpenTelemetry's standard environment variables in your `.env` or your process's environment:
@@ -34,7 +34,7 @@ OTEL_SERVICE_NAME=storefront
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ```
 
-Laravel Omega exports traces once an endpoint is set. It sends them in batches over OTLP, as HTTP with protobuf, without making requests wait. If your tracing tool is unreachable, requests and commands still run, and the exporter logs a warning.
+Laravel Rust exports traces once an endpoint is set. It sends them in batches over OTLP, as HTTP with protobuf, without making requests wait. If your tracing tool is unreachable, requests and commands still run, and the exporter logs a warning.
 
 | Variable | What it does |
 | --- | --- |
@@ -63,14 +63,14 @@ Each request's span arrives named by its route, such as `GET /users/{user}`. To 
 <a name="sampling"></a>
 ### Sampling
 
-By default, Laravel Omega exports every trace, except a trace that the calling service chose not to keep. To keep only some of your traces, set a sampler:
+By default, Laravel Rust exports every trace, except a trace that the calling service chose not to keep. To keep only some of your traces, set a sampler:
 
 ```ini
 OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
 ```
 
-With these settings, Laravel Omega keeps one in ten of the traces that start in your service. For a request that continues a caller's trace, it follows the caller's decision.
+With these settings, Laravel Rust keeps one in ten of the traces that start in your service. For a request that continues a caller's trace, it follows the caller's decision.
 
 <a name="whats-traced"></a>
 ## What's traced
@@ -122,7 +122,7 @@ let invoice = generate_invoice(&order)
     .await?;
 ```
 
-Laravel Omega exports spans at the `debug` level and above. Work you start with [`task::spawn`](tasks.md) stays in the span that started it.
+Laravel Rust exports spans at the `debug` level and above. Work you start with [`task::spawn`](tasks.md) stays in the span that started it.
 
 <a name="spans-and-log-lines"></a>
 ## Spans and log lines
@@ -153,4 +153,4 @@ Application::configure()
     })
 ```
 
-Laravel Omega then uses your provider instead of the exporter that the `OTEL_*` variables configure. It shuts your provider down when your application exits, which exports the waiting spans. Use the same version of the `opentelemetry_sdk` crate as Laravel Omega.
+Laravel Rust then uses your provider instead of the exporter that the `OTEL_*` variables configure. It shuts your provider down when your application exits, which exports the waiting spans. Use the same version of the `opentelemetry_sdk` crate as Laravel Rust.

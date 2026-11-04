@@ -7,7 +7,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A lottery decides whether something happens, with odds such as 1 in 100. Laravel Omega uses one to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100. Your code can use one too, for example to roll a [feature](feature-flags.md) out to 1 user in 100, or to sample a small share of requests for extra logging.
+A lottery decides whether something happens, with odds such as 1 in 100. Laravel Rust uses one to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100. Your code can use one too, for example to roll a [feature](feature-flags.md) out to 1 user in 100, or to sample a small share of requests for extra logging.
 
 <a name="drawing"></a>
 ## Drawing

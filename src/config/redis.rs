@@ -131,7 +131,7 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// A connection to one server, such as `redis://127.0.0.1:6379/0`. Laravel Omega parses the URL when the
+    /// A connection to one server, such as `redis://127.0.0.1:6379/0`. Laravel Rust parses the URL when the
     /// connection is looked up.
     ///
     /// `redis://` connects over TCP, `rediss://` over TLS, and `redis+unix:///path/to/redis.sock` over a Unix

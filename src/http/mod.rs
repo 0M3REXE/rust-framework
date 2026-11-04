@@ -107,4 +107,4 @@ pub use self::upload::{PendingStore, UploadedFile};
 ///     unimplemented!()
 /// }
 /// ```
-pub use laravel_omega_macros::middleware;
+pub use laravel_rust_macros::middleware;

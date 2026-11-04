@@ -49,7 +49,7 @@ impl Mailable for Message {
     }
 }
 
-/// An email's sender, recipients, subject, bodies, and attachments, before Laravel Omega renders
+/// An email's sender, recipients, subject, bodies, and attachments, before Laravel Rust renders
 /// and checks it.
 ///
 /// Every method is infallible. Rendering checks the addresses and headers, and renders the views,

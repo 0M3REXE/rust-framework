@@ -30,7 +30,7 @@
 
 Feature flags let you ship code before everyone sees it. You can turn a new API on for staff first, then for one customer in a hundred, then for everyone, without a deploy at each step.
 
-A feature in Laravel Omega is a function. The function decides the feature's first value for a user, a team, or the whole application. Laravel Omega stores that value, so the user keeps the same answer on every later request until you change it:
+A feature in Laravel Rust is a function. The function decides the feature's first value for a user, a team, or the whole application. Laravel Rust stores that value, so the user keeps the same answer on every later request until you change it:
 
 ```rust
 use laravel::feature::flag;
@@ -51,7 +51,7 @@ if user.features().active(new_api).await? {
 <a name="defining-features"></a>
 ## Defining features
 
-Mark a function with `#[flag]`. Put your features where you like, such as `src/features.rs`. Laravel Omega finds every feature in your application without registration.
+Mark a function with `#[flag]`. Put your features where you like, such as `src/features.rs`. Laravel Rust finds every feature in your application without registration.
 
 The function takes the scope it decides for, usually your user type, and returns whether the feature is active:
 
@@ -112,7 +112,7 @@ pub async fn billing_v2(team: &Team, plans: Inject<Plans>) -> laravel::Result<bo
 }
 ```
 
-Laravel Omega resolves them only when the function runs, on a scope's first check. A check that reads a stored value doesn't resolve them, so a stored value stays the same when the config changes. When Laravel Omega can't resolve a service, the check fails with an error that names the feature.
+Laravel Rust resolves them only when the function runs, on a scope's first check. A check that reads a stored value doesn't resolve them, so a stored value stays the same when the config changes. When Laravel Rust can't resolve a service, the check fails with an error that names the feature.
 
 An [application-wide feature](#application-wide-features) has no scope, so it takes only services and config sections. Its function runs once for the whole application, so config suits a value that should stay fixed after that first decision, such as the search engine the application starts with:
 
@@ -277,12 +277,12 @@ match user.features().value(purchase_button).await? {
 }
 ```
 
-The store keeps values as JSON. `T` implements `Serialize`, `Deserialize`, and `Clone`, and `None` is stored as `false`. When a stored value no longer fits the type, for example because you removed an enum variant, Laravel Omega runs the function again, replaces the stored value, and logs a warning.
+The store keeps values as JSON. `T` implements `Serialize`, `Deserialize`, and `Clone`, and `None` is stored as `false`. When a stored value no longer fits the type, for example because you removed an enum variant, Laravel Rust runs the function again, replaces the stored value, and logs a warning.
 
 <a name="before-hooks"></a>
 ## Before hooks
 
-A before hook runs on every check, before Laravel Omega reads the stored value. Use it to override stored values without changing them, for example to pause a rollout. Name the hook with `before`:
+A before hook runs on every check, before Laravel Rust reads the stored value. Use it to override stored values without changing them, for example to pause a rollout. Name the hook with `before`:
 
 ```rust
 #[flag(before = new_checkout_paused)]
@@ -600,7 +600,7 @@ When two requests check a feature for the same user for the first time at once, 
 <a name="the-features-table"></a>
 ### The features table
 
-The `database` store needs a table, and Laravel Omega doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_FEATURE_TABLE`, use your table name:
+The `database` store needs a table, and Laravel Rust doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_FEATURE_TABLE`, use your table name:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_features_table.rs
@@ -627,7 +627,7 @@ The application boots without the table. The first feature check fails with the 
 <a name="custom-stores"></a>
 ### Custom stores
 
-To keep values somewhere else, such as Redis, implement the `laravel::feature::FeatureStore` trait. Each value is a feature's JSON, as text, for one scope. Laravel Omega encodes and decodes the values, so your store keeps the text and returns it unchanged.
+To keep values somewhere else, such as Redis, implement the `laravel::feature::FeatureStore` trait. Each value is a feature's JSON, as text, for one scope. Laravel Rust encodes and decodes the values, so your store keeps the text and returns it unchanged.
 
 | Method | Contract |
 | --- | --- |

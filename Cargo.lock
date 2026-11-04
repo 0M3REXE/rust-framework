@@ -2209,7 +2209,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "inertia-omega"
+name = "inertia-laravel-rust"
 version = "0.1.0"
 dependencies = [
  "axum",
@@ -2217,7 +2217,7 @@ dependencies = [
  "http",
  "http-body",
  "indexmap",
- "inertia-omega-macros",
+ "inertia-laravel-rust-macros",
  "jiff",
  "reqwest",
  "serde",
@@ -2228,7 +2228,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "inertia-omega-macros"
+name = "inertia-laravel-rust-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
@@ -2429,7 +2429,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-omega"
+name = "laravel-rust"
 version = "0.1.0"
 dependencies = [
  "aes",
@@ -2469,13 +2469,13 @@ dependencies = [
  "http-body-util",
  "idna",
  "indexmap",
- "inertia-omega",
+ "inertia-laravel-rust",
  "infer",
  "inventory",
  "ipnet",
  "jiff",
- "laravel-omega-macros",
- "laravel-omega-vite",
+ "laravel-rust-macros",
+ "laravel-vite-rust",
  "libc",
  "log",
  "mail-builder",
@@ -2522,7 +2522,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-omega-macros"
+name = "laravel-rust-macros"
 version = "0.1.0"
 dependencies = [
  "jiff",
@@ -2534,7 +2534,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-omega-vite"
+name = "laravel-vite-rust"
 version = "0.1.0"
 dependencies = [
  "serde",

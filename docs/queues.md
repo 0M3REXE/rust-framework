@@ -93,7 +93,7 @@ The queue's configuration names the default connection and the connections thems
 | `failed` connection | `DB_QUEUE_FAILED_CONNECTION` | the default database connection |
 | `failed` table | `DB_QUEUE_FAILED_TABLE` | `failed_jobs` |
 
-Laravel Omega defines `database`, `redis`, `sqs`, `sync`, and `discard` connections by default, and a `cloud` connection on Laravel Cloud. You choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
+Laravel Rust defines `database`, `redis`, `sqs`, `sync`, and `discard` connections by default, and a `cloud` connection on Laravel Cloud. You choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
 
 ```rust
 use laravel::config::Env;
@@ -150,7 +150,7 @@ The `sync` connection runs jobs without a worker, which suits tests and local de
 <a name="the-jobs-table"></a>
 ### The jobs table
 
-The `database` driver needs a table, and Laravel Omega doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_QUEUE_TABLE`, use your table name:
+The `database` driver needs a table, and Laravel Rust doesn't create it for you. Create it in a [migration](migrations.md). If you changed `DB_QUEUE_TABLE`, use your table name:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_jobs_table.rs
@@ -238,10 +238,10 @@ Batches need a database driver feature, whichever connection runs their jobs. To
 <a name="redis"></a>
 ### Redis
 
-The `redis` driver keeps jobs in Redis, through one of your [Redis connections](redis.md). Enable Laravel Omega's `redis` feature in your `Cargo.toml`:
+The `redis` driver keeps jobs in Redis, through one of your [Redis connections](redis.md). Enable Laravel Rust's `redis` feature in your `Cargo.toml`:
 
 ```toml
-laravel-omega = { path = "../omega-framework", features = ["database-postgres", "redis"] }
+laravel-rust = { path = "../rust-framework", features = ["database-postgres", "redis"] }
 ```
 
 The `redis` connection reads `REDIS_QUEUE_CONNECTION` and `REDIS_QUEUE`, as the [configuration table](#configuration) shows.
@@ -261,15 +261,15 @@ Without `block_for`, a worker that finds no job sleeps for `--sleep` seconds bef
 
 Jobs on Redis follow the same [retry rules](#how-jobs-are-retried) as jobs in a table. A job whose worker stopped is taken ahead of the available jobs, and a release or a retry puts the job at the back of its queue once its delay passes. Times are on the application's clock, so [time travel](testing.md#time-travel) in tests moves them. `queue:clear` deletes every job on the queue, including jobs that workers are running.
 
-A queue's keys start with `queues:{name}`, such as `queues:{emails}:delayed`. Laravel Omega writes keys without a prefix, so applications that share a Redis server need different databases. Failed jobs from a Redis connection go to the [failed jobs table](#the-failed-jobs-table), so the `redis` driver needs a database driver feature too, unless you set `queue.failed` to `FailedJobs::Discard`.
+A queue's keys start with `queues:{name}`, such as `queues:{emails}:delayed`. Laravel Rust writes keys without a prefix, so applications that share a Redis server need different databases. Failed jobs from a Redis connection go to the [failed jobs table](#the-failed-jobs-table), so the `redis` driver needs a database driver feature too, unless you set `queue.failed` to `FailedJobs::Discard`.
 
 <a name="amazon-sqs"></a>
 ### Amazon SQS
 
-The `sqs` driver keeps jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues. Enable Laravel Omega's `sqs` feature in your `Cargo.toml`:
+The `sqs` driver keeps jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues. Enable Laravel Rust's `sqs` feature in your `Cargo.toml`:
 
 ```toml
-laravel-omega = { path = "../omega-framework", features = ["database-postgres", "sqs"] }
+laravel-rust = { path = "../rust-framework", features = ["database-postgres", "sqs"] }
 ```
 
 The `sqs` connection reads these variables:
@@ -284,7 +284,7 @@ The `sqs` connection reads these variables:
 | `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
 | `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether payloads too large for SQS go into a cache store, and which store | Off, and the default store |
 
-A queue's name selects an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. A queue name that's a full URL is used as it is. Laravel Omega doesn't create queues, so create them in SQS yourself. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, `credentials`, and `overflow` methods:
+A queue's name selects an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. A queue name that's a full URL is used as it is. Laravel Rust doesn't create queues, so create them in SQS yourself. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, `credentials`, and `overflow` methods:
 
 ```rust
 use laravel::config::queue::SqsQueue;
@@ -1001,7 +1001,7 @@ impl ProcessPodcast {
 
 The middleware run in the order you list them. Here, `wait_for_maintenance` runs first, and `release_on_error` runs inside it, around `handle`.
 
-Laravel Omega calls `middleware` before each attempt, so the middleware can depend on the job's fields. To add a middleware only for some jobs, return an `Option`:
+Laravel Rust calls `middleware` before each attempt, so the middleware can depend on the job's fields. To add a middleware only for some jobs, return an `Option`:
 
 ```rust
 fn middleware(&self) -> impl IntoMiddleware {

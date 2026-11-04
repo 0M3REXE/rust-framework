@@ -51,7 +51,7 @@ impl Markup {
             return;
         }
 
-        console.line("Laravel Omega / inline console markup");
+        console.line("Laravel Rust / inline console markup");
         console.new_line();
         console.markup("<fg=sky-400>Hello, Taylor.</> <fg=emerald-400;options=bold>Ready to ship.</>");
         console.markup("<fg=amber-400>amber-400</>  <fg=rose-400>rose-400</>  <fg=violet-400>violet-400</>");
@@ -119,7 +119,7 @@ impl ConsoleShowcase {
         let description = console
             .ask("Describe your project")
             .multiline()
-            .default("A Laravel Omega application.")
+            .default("A Laravel Rust application.")
             .await?;
         let environment = console
             .choice(

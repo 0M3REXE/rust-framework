@@ -31,7 +31,7 @@
 <a name="basic-routing"></a>
 ## Basic routing
 
-Laravel Omega keeps routing short and readable, with one line per route and a plain async function to handle it. The most basic route pairs a URI with a handler:
+Laravel Rust keeps routing short and readable, with one line per route and a plain async function to handle it. The most basic route pairs a URI with a handler:
 
 ```rust
 use laravel::routing::Router;
@@ -71,7 +71,7 @@ Application::configure()
 
 Routes registered with `web` run the `web` [middleware group](middleware.md#middleware-groups), which provides sessions, encrypted cookies, and [CSRF protection](csrf.md).
 
-Routes registered with `api` are stateless and run the `api` middleware group. Laravel Omega prefixes their URIs with `/api`, so a route for `/users` responds to `/api/users`. To change the prefix, call `api_prefix`:
+Routes registered with `api` are stateless and run the `api` middleware group. Laravel Rust prefixes their URIs with `/api`, so a route for `/users` responds to `/api/users`. To change the prefix, call `api_prefix`:
 
 ```rust
 routing.api(routes::api::routes).api_prefix("/api/v1");
@@ -234,7 +234,7 @@ A route with optional parameters is one route for URL generation and `route:list
 <a name="records-in-route-parameters"></a>
 ### Records in route parameters
 
-When a parameter holds a record's key, such as the post's ID in `/posts/{post}`, implement `RouteModel` for the record's type. Then take `Bound<Post>` as a handler argument, and Laravel Omega finds the post before your handler runs:
+When a parameter holds a record's key, such as the post's ID in `/posts/{post}`, implement `RouteModel` for the record's type. Then take `Bound<Post>` as a handler argument, and Laravel Rust finds the post before your handler runs:
 
 ```rust
 use laravel::routing::{Bound, RouteModel};
@@ -530,19 +530,19 @@ Application::configure()
     })
 ```
 
-Laravel Omega answers health checks before any middleware, including [trusted hosts](middleware.md#trusting-hosts), so probes by IP address work. It logs health checks at the `debug` level.
+Laravel Rust answers health checks before any middleware, including [trusted hosts](middleware.md#trusting-hosts), so probes by IP address work. It logs health checks at the `debug` level.
 
 <a name="static-files"></a>
 ## Static files
 
-Before a request reaches your fallback route, Laravel Omega serves a matching file from your `public` directory, if there is one.
+Before a request reaches your fallback route, Laravel Rust serves a matching file from your `public` directory, if there is one.
 
 A request that matches neither a route nor a file is a `404`. A request with the wrong method for a route is a `405`, with an `Allow` header listing the methods it takes. An `OPTIONS` request to a route that doesn't handle `OPTIONS` gets that `Allow` header with a `200`.
 
 <a name="form-method-spoofing"></a>
 ## Form method spoofing
 
-To call a `PUT`, `PATCH`, or `DELETE` route from an HTML form, add a hidden `_method` field. Laravel Omega uses its value as the request method:
+To call a `PUT`, `PATCH`, or `DELETE` route from an HTML form, add a hidden `_method` field. Laravel Rust uses its value as the request method:
 
 ```html
 <form action="/posts/1" method="POST">
@@ -551,7 +551,7 @@ To call a `PUT`, `PATCH`, or `DELETE` route from an HTML form, add a hidden `_me
 </form>
 ```
 
-`_method` also works in the query string, and JavaScript clients can send an `X-HTTP-Method-Override` header instead. Most JavaScript clients, including [Inertia](inertia.md), can send real `PUT`, `PATCH`, and `DELETE` requests. Laravel Omega spoofs only `POST` requests, and only into `PUT`, `PATCH`, or `DELETE`, so a spoofed request still gets a [CSRF](csrf.md) check.
+`_method` also works in the query string, and JavaScript clients can send an `X-HTTP-Method-Override` header instead. Most JavaScript clients, including [Inertia](inertia.md), can send real `PUT`, `PATCH`, and `DELETE` requests. Laravel Rust spoofs only `POST` requests, and only into `PUT`, `PATCH`, or `DELETE`, so a spoofed request still gets a [CSRF](csrf.md) check.
 
 > [!NOTE]
 > Spoofing happens before routing, so in a form that uploads files, only the fields before the first file are read. Put `_method` before your file inputs.
@@ -582,9 +582,9 @@ Global middleware run before routing, so `current_route()` returns `None` there.
 <a name="cors"></a>
 ## CORS
 
-Laravel Omega answers cross-origin resource sharing (CORS) preflight requests for you, using the `cors` section of your [configuration](configuration.md). By default, any origin can call routes under `api/*`, and no other routes.
+Laravel Rust answers cross-origin resource sharing (CORS) preflight requests for you, using the `cors` section of your [configuration](configuration.md). By default, any origin can call routes under `api/*`, and no other routes.
 
-A preflight is an `OPTIONS` request with an `Access-Control-Request-Method` header. Laravel Omega answers it before routing, whether or not a route handles `OPTIONS`. Any other `OPTIONS` request reaches your routes and gets CORS headers in its response, like other requests do.
+A preflight is an `OPTIONS` request with an `Access-Control-Request-Method` header. Laravel Rust answers it before routing, whether or not a route handles `OPTIONS`. Any other `OPTIONS` request reaches your routes and gets CORS headers in its response, like other requests do.
 
 To change who can call your application, set the section in a config file:
 
@@ -617,7 +617,7 @@ Browsers refuse wildcards when `credentials` is on, so "any" then echoes the req
 <a name="checking-your-routes"></a>
 ## Checking your routes
 
-Laravel Omega checks every route when the application starts. If two routes share a method, domain, and URI, or the router can't tell two URIs apart, the application stops and lists every problem:
+Laravel Rust checks every route when the application starts. If two routes share a method, domain, and URI, or the router can't tell two URIs apart, the application stops and lists every problem:
 
 ```text
 the application's routes are invalid:

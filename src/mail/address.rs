@@ -25,7 +25,7 @@ use crate::auth::Authenticated;
 /// assert_eq!(Address::from(&user).to_string(), "Taylor Otwell <taylor@laravel.com>");
 /// ```
 ///
-/// Laravel Omega checks addresses when it renders an email, not when you create them.
+/// Laravel Rust checks addresses when it renders an email, not when you create them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Address {
     email: String,

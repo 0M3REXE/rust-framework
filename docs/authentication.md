@@ -43,7 +43,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega handles logins, sessions, remember cookies, password resets, and email verification for you, so you can focus on your users. Once a user logs in, the [session](session.md) remembers them on every later request, and a remember cookie can keep them logged in after the session ends.
+Laravel Rust handles logins, sessions, remember cookies, password resets, and email verification for you, so you can focus on your users. Once a user logs in, the [session](session.md) remembers them on every later request, and a remember cookie can keep them logged in after the session ends.
 
 Derive `Authenticatable` on your user [model](models.md), and register the session guard for it. The `Auth` extractor then logs users in and out, and the `Authenticate` middleware protects routes:
 
@@ -122,7 +122,7 @@ pub username: String,
 <a name="writing-your-own-provider"></a>
 ### Writing your own provider
 
-To decide which users can log in, or to find users that aren't a model, implement `UserProvider` for a [service](container.md), such as a `Users` repository. To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
+To decide which users can log in, or to find users that aren't a model, implement `UserProvider` for a [service](container.md), such as a `Users` repository. To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Rust removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
 
 ```rust
 use laravel::auth::UserProvider;
@@ -200,7 +200,7 @@ pub async fn show_login() -> laravel::Result<Response> {
 | `#[auth::page(verification_notice)]` | The page that asks the user to verify their email | [`EnsureEmailIsVerified`](#requiring-a-verified-email), for users who haven't |
 | `#[auth::page(verify_email)]` | The handler that verifies the email | The link in [verification emails](#sending-verification-links) |
 
-The attribute doesn't change the handler, so route it and link to it as usual. Laravel Omega finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
+The attribute doesn't change the handler, so route it and link to it as usual. Laravel Rust finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
 
 The application fails to start when you mark two handlers as the same page. It also refuses to serve requests, from `serve` or from a test request, in these cases:
 
@@ -340,7 +340,7 @@ Where you have a `Request` but no extractors, such as in Inertia's [`share`](ine
 let user: Option<User> = request.user().await?;
 ```
 
-`Auth`, `Authenticated`, and `request.user()` read the same user, which Laravel Omega loads once per request from the session or else a remember cookie. Each call returns a clone. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
+`Auth`, `Authenticated`, and `request.user()` read the same user, which Laravel Rust loads once per request from the session or else a remember cookie. Each call returns a clone. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
 
 `Auth` works wherever extractors do, such as middleware and [broadcast channel](broadcasting.md#authorizing-subscriptions) callbacks.
 
@@ -504,7 +504,7 @@ pub async fn index(user: Authenticated<User>, orders: Inject<Orders>) -> laravel
 }
 ```
 
-A request guard needs no `with_auth` call, no `UserProvider`, and no session, so it works on routes in the `api` group. If the guard derives `Service`, Laravel Omega registers it for you. The guard's user type must still implement `Authenticatable`. One user type can use a different guard on each route, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages.
+A request guard needs no `with_auth` call, no `UserProvider`, and no session, so it works on routes in the `api` group. If the guard derives `Service`, Laravel Rust registers it for you. The guard's user type must still implement `Authenticatable`. One user type can use a different guard on each route, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages.
 
 `login`, `attempt`, `validate`, `logout`, and `update_password` need a session and work only for the session guard's user type. Routes in the `api` group have no session, so these methods return a server error there.
 
@@ -567,7 +567,7 @@ A user whose `auth_password` is `None`, such as one who signs in through another
 <a name="resetting-passwords"></a>
 ## Resetting passwords
 
-Laravel Omega takes care of reset tokens and the reset email, so your application only shows the forms. `Passwords<User>` makes and checks the tokens, emails the link, and saves the new password.
+Laravel Rust takes care of reset tokens and the reset email, so your application only shows the forms. `Passwords<User>` makes and checks the tokens, emails the link, and saves the new password.
 
 A reset needs the four routes below. Put them in the `web` group, behind `RedirectIfAuthenticated`:
 
@@ -745,7 +745,7 @@ The request log records each request's path. For the reset page, the path includ
 <a name="verifying-email-addresses"></a>
 ## Verifying email addresses
 
-To make sure users own the address they signed up with, Laravel Omega can email them a link that verifies it. Routes behind `EnsureEmailIsVerified` then wait until they've opened the link.
+To make sure users own the address they signed up with, Laravel Rust can email them a link that verifies it. Routes behind `EnsureEmailIsVerified` then wait until they've opened the link.
 
 <a name="setting-up-verification"></a>
 ### Setting up verification
@@ -791,7 +791,7 @@ impl UserProvider for Users {
 
 Until you add it, opening a verification link fails with a server error that names your provider and says to add it.
 
-Verification needs three routes, for logged-in users. Laravel Omega fills the link route's `{id}` and `{hash}` parameters. Give each throttle its own [bucket](rate-limiting.md), so that asking for links doesn't use up the counts for opening them:
+Verification needs three routes, for logged-in users. Laravel Rust fills the link route's `{id}` and `{hash}` parameters. Give each throttle its own [bucket](rate-limiting.md), so that asking for links doesn't use up the counts for opening them:
 
 ```rust
 use laravel::auth::Authenticate;

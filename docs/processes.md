@@ -65,7 +65,7 @@ let result = process::run(["git", "pull"]).await?.ensure_successful()?;
 
 The error's message names the command and exit code, followed by the end of its output. When a handler returns the error, it becomes a `500` response, which shows the details only in debug mode. Use `error.is::<ProcessFailed>()` to recognize it, and its `result()` to read the output.
 
-`run` itself returns an error when the program can't start, such as when it isn't installed, when the process [times out](#timeouts), or when Laravel Omega can't read the process's output.
+`run` itself returns an error when the program can't start, such as when it isn't installed, when the process [times out](#timeouts), or when Laravel Rust can't read the process's output.
 
 `run` returns as soon as the process exits. It doesn't wait for programs the process started in the background, such as a server launched with `&` from a deploy script, and the result doesn't include anything they write after the process exits.
 
@@ -95,7 +95,7 @@ Processes start in your application's base path, wherever the application itself
 <a name="timeouts"></a>
 ### Timeouts
 
-Laravel Omega stops a process that runs for more than 60 seconds, and `run` returns a `ProcessTimedOut` error. The error's `result()` holds whatever the process wrote before it stopped. On Unix, a timeout also stops the programs the process started, as described in [Signals and stopping](#signals-and-stopping). Change the limit with `timeout`, or remove it with `forever()`. A limit can be a span, such as `5.minutes()` with `laravel::time::ToSpan` in scope, or a `std::time::Duration`. A zero timeout means no limit, like `forever`, and a negative span counts as zero.
+Laravel Rust stops a process that runs for more than 60 seconds, and `run` returns a `ProcessTimedOut` error. The error's `result()` holds whatever the process wrote before it stopped. On Unix, a timeout also stops the programs the process started, as described in [Signals and stopping](#signals-and-stopping). Change the limit with `timeout`, or remove it with `forever()`. A limit can be a span, such as `5.minutes()` with `laravel::time::ToSpan` in scope, or a `std::time::Duration`. A zero timeout means no limit, like `forever`, and a negative span counts as zero.
 
 `idle_timeout` stops a process that goes too long without writing anything. The `ProcessTimedOut` error's `is_idle()` tells you which limit the process hit:
 

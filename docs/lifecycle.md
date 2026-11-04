@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Knowing the path a request takes makes it clear where each piece of your application belongs. This guide follows a Laravel Omega application from startup, through a request, and back out with a response, so you know where to register services, add middleware, and handle errors.
+Knowing the path a request takes makes it clear where each piece of your application belongs. This guide follows a Laravel Rust application from startup, through a request, and back out with a response, so you know where to register services, add middleware, and handle errors.
 
 <a name="starting-up"></a>
 ## Starting up
@@ -21,11 +21,11 @@ Knowing the path a request takes makes it clear where each piece of your applica
 <a name="creating-the-application"></a>
 ### Creating the application
 
-Your application begins in `src/app.rs`, with `Application::configure()`. The builder collects your config files, service providers, routes, middleware, and error handling. Nothing runs until the application is created with `run()` in your `main` function or with `create()` in your tests. Laravel Omega then puts it together in this order:
+Your application begins in `src/app.rs`, with `Application::configure()`. The builder collects your config files, service providers, routes, middleware, and error handling. Nothing runs until the application is created with `run()` in your `main` function or with `create()` in your tests. Laravel Rust then puts it together in this order:
 
-1. **Configuration.** Laravel Omega reads the environment and the `.env` file in the working directory. Every service provider sets its config defaults, then Laravel Omega reads your application's derived sections, then your config files run, so your application has the last word. If any environment variable is invalid, the application stops and lists every invalid variable.
+1. **Configuration.** Laravel Rust reads the environment and the `.env` file in the working directory. Every service provider sets its config defaults, then Laravel Rust reads your application's derived sections, then your config files run, so your application has the last word. If any environment variable is invalid, the application stops and lists every invalid variable.
 2. **Providers register.** Each provider's `register` method runs, in order, with the final configuration. A provider declares services and configures the rest of the framework, such as events, sessions, the cache, routes, middleware, views, logging, error handling, commands, and the schedule. Nothing is built yet.
-3. **Your application registers.** Laravel Omega discovers your [service functions](container.md#service-functions), tagged listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks run in the order they appear in the builder, after every provider.
+3. **Your application registers.** Laravel Rust discovers your [service functions](container.md#service-functions), tagged listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks run in the order they appear in the builder, after every provider.
 4. **Everything is checked.** Any of these problems stops the application with a list of what's wrong: conflicting routes, a `GET` route at the [health route](routing.md#the-health-route)'s path, invalid commands or aliases, scheduled tasks for unknown commands, two log channels that write to the same place, and an unknown session or cache driver.
 
 These steps run in every test too, so a mistake in your routes fails your test suite instead of a request.
@@ -37,7 +37,7 @@ The application boots before any console command runs, including `serve`, `help`
 
 Booting runs every provider's `boot` method, followed by your application's `booted` callbacks. If a boot hook fails, the application stops before it handles anything.
 
-Laravel Omega builds each service the first time something resolves it, such as a handler's `Inject<T>` argument or a boot hook, and then shares it. If a service fails to build, only the code that resolved it fails, such as one request with a server error, and the next resolution tries again.
+Laravel Rust builds each service the first time something resolves it, such as a handler's `Inject<T>` argument or a boot hook, and then shares it. If a service fails to build, only the code that resolved it fails, such as one request with a server error, and the next resolution tries again.
 
 The application boots only once. Every request and command shares the same [services](container.md#services-are-shared), and each gets a fresh [context](context.md). Booting and service factories run in their own context, so a task that a boot hook starts with `laravel::task::spawn` doesn't keep the context of the request that happened to boot the application.
 
@@ -47,7 +47,7 @@ The application boots only once. Every request and command shares the same [serv
 <a name="the-kernel"></a>
 ### The kernel
 
-Every request first passes through Laravel Omega's HTTP kernel:
+Every request first passes through Laravel Rust's HTTP kernel:
 
 1. **Trusted proxies.** The kernel removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](middleware.md#trusting-proxies).
 2. **The request ID.** The request gets its [ID](logging.md#request-ids), and the kernel tags every log line written while it handles the request with that ID.
@@ -62,7 +62,7 @@ The kernel answers requests for the [health route](routing.md#the-health-route) 
 
 Next, the request passes through the global [middleware](middleware.md), which run before routing. By default, the global middleware are `TrustHosts`, `HandleCors`, `SpoofMethods`, `TrimStrings`, and `ConvertEmptyStringsToNull`, plus any you've appended.
 
-Then the router finds the matching route. If no route matches, Laravel Omega serves a matching file from `public/`. If no file matches either, your fallback route handles the request, or the response is a `404`.
+Then the router finds the matching route. If no route matches, Laravel Rust serves a matching file from `public/`. If no file matches either, your fallback route handles the request, or the response is a `404`.
 
 <a name="the-route"></a>
 ### The route
@@ -73,7 +73,7 @@ The matched route runs its middleware, then its handler:
 2. **The route's own middleware.** These come from the route and from the groups it's in.
 3. **The handler.** It returns a response within the route's [limits](middleware.md#limits) on body size and time.
 
-Laravel Omega renders errors and panics from the handler into a response before the route's middleware see it. It renders errors that the route's own middleware return just inside the group. In both cases, the error page still has access to what the group set up, such as the session. The finished response then travels back out through the middleware in reverse order.
+Laravel Rust renders errors and panics from the handler into a response before the route's middleware see it. It renders errors that the route's own middleware return just inside the group. In both cases, the error page still has access to what the group set up, such as the session. The finished response then travels back out through the middleware in reverse order.
 
 <a name="focus-on-service-providers"></a>
 ## Focus on service providers

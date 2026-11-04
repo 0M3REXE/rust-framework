@@ -26,7 +26,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's `Request` gives you everything the client sent: its input, headers, cookies, and uploaded files. For most forms and API endpoints, you won't even need it, because a typed struct can describe the input and validate it before your handler runs.
+Laravel Rust's `Request` gives you everything the client sent: its input, headers, cookies, and uploaded files. For most forms and API endpoints, you won't even need it, because a typed struct can describe the input and validate it before your handler runs.
 
 <a name="typed-validated-input"></a>
 ## Typed, validated input
@@ -51,7 +51,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 }
 ```
 
-Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function from `ValidatesRequest` allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself. For untyped input, files, or headers, take a `Request` instead.
+Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function from `ValidatesRequest` allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Rust redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself. For untyped input, files, or headers, take a `Request` instead.
 
 <a name="accessing-the-request"></a>
 ## Accessing the request
@@ -168,7 +168,7 @@ let name = request.input("user.name");
 let first_tag = request.input("tags.0");
 ```
 
-Laravel Omega ignores form fields nested more than 64 levels deep. To read only the query string, use `query`. `TrimStrings` and `ConvertEmptyStringsToNull` apply to it as they do to `input`:
+Laravel Rust ignores form fields nested more than 64 levels deep. To read only the query string, use `query`. `TrimStrings` and `ConvertEmptyStringsToNull` apply to it as they do to `input`:
 
 ```rust
 let page = request.query("page");          // Option<String>
@@ -285,7 +285,7 @@ In [middleware](#input-in-middleware), load the input first.
 <a name="body-size"></a>
 ### Body size
 
-Laravel Omega reads bodies other than multipart forms into memory. A body can be up to 2 MB unless the route sets its own [`LimitBody`](middleware.md#body-size). A larger body gets a `413 Payload Too Large` response. So does a form with more than 1,000 fields, a limit that the `server` section's [`max_input_vars`](configuration.md) option changes. A malformed body, such as invalid JSON, gets a `400 Bad Request` response.
+Laravel Rust reads bodies other than multipart forms into memory. A body can be up to 2 MB unless the route sets its own [`LimitBody`](middleware.md#body-size). A larger body gets a `413 Payload Too Large` response. So does a form with more than 1,000 fields, a limit that the `server` section's [`max_input_vars`](configuration.md) option changes. A malformed body, such as invalid JSON, gets a `400 Bad Request` response.
 
 <a name="files"></a>
 ## Files
@@ -332,7 +332,7 @@ let content_type = avatar.content_type();       // Some("image/png")
 let extension = avatar.extension();             // Some("png")
 ```
 
-Laravel Omega detects `content_type` and `extension` from the file's bytes, not from the name the user supplied. They're `None` for formats it doesn't recognize, such as plain text. Detection identifies the format but doesn't validate the contents.
+Laravel Rust detects `content_type` and `extension` from the file's bytes, not from the name the user supplied. They're `None` for formats it doesn't recognize, such as plain text. Detection identifies the format but doesn't validate the contents.
 
 > [!WARNING]
 > `client_name`, `client_extension`, and `client_content_type` return what the user's browser claimed. Never trust them to decide what a file is, and never use the client name as a path.
@@ -340,14 +340,14 @@ Laravel Omega detects `content_type` and `extension` from the file's bytes, not 
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
-Laravel Omega saves uploads in the system's temporary directory and deletes each one once no request or other owner needs it. To keep an upload, copy it to a [filesystem disk](filesystem.md):
+Laravel Rust saves uploads in the system's temporary directory and deletes each one once no request or other owner needs it. To keep an upload, copy it to a [filesystem disk](filesystem.md):
 
 ```rust
 let path = avatar.store("avatars").disk("public").await?;
 let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
-`store` generates a filename and adds an extension when Laravel Omega recognizes the file's contents. `store_as` uses your filename, not `client_name`. Both copy the upload to the disk and return a path relative to its root. Omit `.disk(...)` to use the default disk.
+`store` generates a filename and adds an extension when Laravel Rust recognizes the file's contents. `store_as` uses your filename, not `client_name`. Both copy the upload to the disk and return a path relative to its root. Omit `.disk(...)` to use the default disk.
 
 > [!NOTE]
 > `TMPDIR` changes the temporary directory. Some containers keep it in memory, so make sure it has room for your largest uploads.

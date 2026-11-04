@@ -13,7 +13,7 @@
     - [Ordering](#ordering)
 - [Middleware parameters](#middleware-parameters)
 - [Tower layers](#tower-layers)
-- [Laravel Omega's default middleware](#laravels-default-middleware)
+- [Laravel Rust's default middleware](#laravels-default-middleware)
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
@@ -26,7 +26,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Middleware inspect and filter the HTTP requests that enter your application, such as turning guests away before they reach your handler. Laravel Omega's sessions, encrypted cookies, and CSRF protection are all middleware, and you can write your own as a single async function.
+Middleware inspect and filter the HTTP requests that enter your application, such as turning guests away before they reach your handler. Laravel Rust's sessions, encrypted cookies, and CSRF protection are all middleware, and you can write your own as a single async function.
 
 <a name="defining-middleware"></a>
 ## Defining middleware
@@ -54,7 +54,7 @@ If the token doesn't match, the middleware aborts with a [rendered](errors.md) `
 <a name="middleware-arguments"></a>
 ### Middleware arguments
 
-A middleware can ask for [services](container.md), [config sections](configuration.md#your-own-config-sections), [route parameters](routing.md#route-parameters), or extractors of your own, the same way a handler does. Put these arguments before `request`. Laravel Omega extracts them from each request, then calls the middleware:
+A middleware can ask for [services](container.md), [config sections](configuration.md#your-own-config-sections), [route parameters](routing.md#route-parameters), or extractors of your own, the same way a handler does. Put these arguments before `request`. Laravel Rust extracts them from each request, then calls the middleware:
 
 ```rust
 use laravel::container::Inject;
@@ -67,7 +67,7 @@ pub async fn check_maintenance(maintenance: Inject<Maintenance>, request: Reques
 }
 ```
 
-If Laravel Omega can't extract an argument, such as a service that isn't registered, the middleware doesn't run, and the response is that error. Only route middleware can take route parameters, because global middleware run before routing.
+If Laravel Rust can't extract an argument, such as a service that isn't registered, the middleware doesn't run, and the response is that error. Only route middleware can take route parameters, because global middleware run before routing.
 
 <a name="middleware-and-responses"></a>
 ### Middleware and responses
@@ -172,7 +172,7 @@ route.prefix("/admin").middleware(admin()).group(|route| {
 });
 ```
 
-Laravel Omega has two groups of its own, `web` and `api`, which run for the routes in your web and API route files. Add to them in `src/app.rs`:
+Laravel Rust has two groups of its own, `web` and `api`, which run for the routes in your web and API route files. Add to them in `src/app.rs`:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -252,7 +252,7 @@ pub async fn ensure_role(users: Inject<Users>, request: Request, next: Next, rol
 <a name="tower-layers"></a>
 ## Tower layers
 
-Laravel Omega is built on Axum, so any Tower layer can be a middleware. Wrap it with `layer`:
+Laravel Rust is built on Axum, so any Tower layer can be a middleware. Wrap it with `layer`:
 
 ```rust
 use laravel::http::layer;
@@ -264,9 +264,9 @@ middleware.append(layer(CompressionLayer::new()));
 A wrapped layer keeps its own type, so `middleware.remove::<CompressionLayer>()` removes it.
 
 <a name="laravels-default-middleware"></a>
-## Laravel Omega's default middleware
+## Laravel Rust's default middleware
 
-Laravel Omega sets up the middleware most applications need, so sessions, cookies, and CSRF protection work from the first request:
+Laravel Rust sets up the middleware most applications need, so sessions, cookies, and CSRF protection work from the first request:
 
 | Middleware | Where | What it does |
 | --- | --- | --- |
@@ -302,7 +302,7 @@ Your `with_middleware` closure runs after every [service provider](providers.md)
 <a name="trusting-proxies"></a>
 ### Trusting proxies
 
-A load balancer that terminates TLS describes the original request in `X-Forwarded-*` headers. Any client can send those headers, so Laravel Omega ignores them unless the request came through a proxy you trust:
+A load balancer that terminates TLS describes the original request in `X-Forwarded-*` headers. Any client can send those headers, so Laravel Rust ignores them unless the request came through a proxy you trust:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -315,12 +315,12 @@ A trusted proxy is an IP address or a network, and `trust_proxies` panics on any
 > [!WARNING]
 > Trust `"*"` only when your load balancer replaces any `X-Forwarded-For` header the client sent. Otherwise, the first address is whatever the client claims.
 
-On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anything. Laravel Cloud sets `LARAVEL_CLOUD=1`, and unless you list proxies yourself, Laravel Omega trusts every proxy there.
+On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anything. Laravel Cloud sets `LARAVEL_CLOUD=1`, and unless you list proxies yourself, Laravel Rust trusts every proxy there.
 
 <a name="trusting-hosts"></a>
 ### Trusting hosts
 
-Laravel Omega builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel Omega answers only requests for the host in your `APP_URL` and its subdomains. Other hosts get a `400 Bad Request` response. In the `local` and `testing` environments, Laravel Omega doesn't check hosts, so you can reach your application at any host.
+Laravel Rust builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel Rust answers only requests for the host in your `APP_URL` and its subdomains. Other hosts get a `400 Bad Request` response. In the `local` and `testing` environments, Laravel Rust doesn't check hosts, so you can reach your application at any host.
 
 If your application also serves other hosts, list them. In the list, `*.example.com` means every subdomain of `example.com`:
 
@@ -364,7 +364,7 @@ A limit's position among the middleware doesn't matter. A route's limit applies 
 <a name="timeouts"></a>
 ### Timeouts
 
-Handling a request can take up to 30 seconds. A slower request gets a `503 Service Unavailable` response, and Laravel Omega reports it as a `TimedOut` failure. To give a route more time, set a `Timeout`:
+Handling a request can take up to 30 seconds. A slower request gets a `503 Service Unavailable` response, and Laravel Rust reports it as a `TimedOut` failure. To give a route more time, set a `Timeout`:
 
 ```rust
 use laravel::http::middleware::Timeout;

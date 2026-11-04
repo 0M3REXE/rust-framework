@@ -628,7 +628,7 @@ Callbacks are synchronous `FnMut` closures that own their captures, so clone any
 <a name="registering-commands"></a>
 ## Registering commands
 
-Laravel Omega registers every `#[command]` function in your application's library, the crate that the skeleton's `Cargo.toml` names `app`, as it does for [event listeners](events.md#discovering-tagged-listeners). Put them in any module, such as one file per command in `src/console/`, as long as you declare the module with `mod`. If two commands have the same name, the application doesn't start.
+Laravel Rust registers every `#[command]` function in your application's library, the crate that the skeleton's `Cargo.toml` names `app`, as it does for [event listeners](events.md#discovering-tagged-listeners). Put them in any module, such as one file per command in `src/console/`, as long as you declare the module with `mod`. If two commands have the same name, the application doesn't start.
 
 Register [command structs](#command-structs), commands from elsewhere, and replacements in `src/app.rs` with `add`. A command function's name is also its type, so `add::<send_emails>()` works too:
 

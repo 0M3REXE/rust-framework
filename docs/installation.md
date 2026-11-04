@@ -1,24 +1,24 @@
 # Installation
 
-- [Meet Laravel Omega](#meet-laravel)
+- [Meet Laravel Rust](#meet-laravel)
 - [Creating an application](#creating-an-application)
     - [Running the application](#running-the-application)
     - [Running in production](#running-in-production)
 - [Next steps](#next-steps)
 
 <a name="meet-laravel"></a>
-## Meet Laravel Omega
+## Meet Laravel Rust
 
-Laravel Omega is a web application framework for Rust. It handles what every web application needs, like routing, middleware, sessions, encryption, error handling, and testing, so you can focus on what your application does.
+Laravel Rust is a web application framework for Rust. It handles what every web application needs, like routing, middleware, sessions, encryption, error handling, and testing, so you can focus on what your application does.
 
-Laravel Omega is built on [Axum](https://docs.rs/axum), so any Axum extractor or Tower layer works in your application. Day to day, you'll use Laravel Omega's own router, request, middleware, and test client. When you need Axum directly, Laravel Omega re-exports it as `laravel::axum`.
+Laravel Rust is built on [Axum](https://docs.rs/axum), so any Axum extractor or Tower layer works in your application. Day to day, you'll use Laravel Rust's own router, request, middleware, and test client. When you need Axum directly, Laravel Rust re-exports it as `laravel::axum`.
 
 <a name="creating-an-application"></a>
 ## Creating an application
 
-New applications start from the `laravel-omega-skeleton` application skeleton, which pairs the framework with [Inertia](inertia.md), React, TypeScript, Tailwind, and [Vite Plus](https://viteplus.dev/).
+New applications start from the `laravel-rust-skeleton` application skeleton, which pairs the framework with [Inertia](inertia.md), React, TypeScript, Tailwind, and [Vite Plus](https://viteplus.dev/).
 
-You'll need Rust 1.99 or later and Node.js 22.18+ (on 22.x), 24.11+ (on 24.x), or 26+. For now, the projects depend on each other through sibling paths, so follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) and work in `laravel-omega-skeleton` there. A standalone copy won't build without adjusting those dependencies.
+You'll need Rust 1.99 or later and Node.js 22.18+ (on 22.x), 24.11+ (on 24.x), or 26+. For now, the projects depend on each other through sibling paths, so follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) and work in its `rust/` directory. A standalone copy won't build without adjusting those dependencies.
 
 From the skeleton's directory, create your `.env` file and generate an encryption key:
 
@@ -35,7 +35,7 @@ The `key:generate` command sets `APP_KEY` in your `.env` file. This key encrypts
 <a name="running-the-application"></a>
 ### Running the application
 
-Install your frontend dependencies, then start Laravel Omega and Vite Plus together:
+Install your frontend dependencies, then start Laravel Rust and Vite Plus together:
 
 ```shell
 npm install

@@ -19,7 +19,7 @@ use super::{Env, UnknownValue};
 /// | `path` | | `storage/logs` |
 /// | `days` | `LOG_DAILY_DAYS` | `14` |
 ///
-/// Laravel Omega writes each line to every channel. A channel
+/// Laravel Rust writes each line to every channel. A channel
 /// may have a level and format of its own:
 ///
 /// ```

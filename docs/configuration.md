@@ -17,12 +17,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega keeps all of its configuration in one typed value, `laravel::config::Config`, so every setting your application relies on is a field the compiler can check. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `broadcast`, `mail`, `sms`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
+Laravel Rust keeps all of its configuration in one typed value, `laravel::config::Config`, so every setting your application relies on is a field the compiler can check. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `broadcast`, `mail`, `sms`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
 
 <a name="environment-configuration"></a>
 ## Environment configuration
 
-Laravel Omega reads your environment variables along with the `.env` file in the working directory. A fresh application includes a `.env.example` file with the most common variables, which you copy to `.env` when you set up the application. Variables already set in your environment take precedence over those in `.env`.
+Laravel Rust reads your environment variables along with the `.env` file in the working directory. A fresh application includes a `.env.example` file with the most common variables, which you copy to `.env` when you set up the application. Variables already set in your environment take precedence over those in `.env`.
 
 > [!NOTE]
 > Creating an application never changes the process's environment. Only the synchronous `Application::run` entry point loads `.env` into the process, before starting the runtime, for libraries that read environment variables directly.
@@ -41,7 +41,7 @@ let driver = env.get("SESSION_DRIVER").unwrap_or(Driver::File);
 let domain: Option<String> = env.get("SESSION_DOMAIN");
 ```
 
-`get` reads any type that implements `FromStr`. Booleans accept more spellings than Rust's own parsing: `true` and `false` in any case, `1` and `0`, `on` and `off`, and `yes` and `no`. `null` and `empty` mean no value, so `SESSION_DOMAIN=null` is the same as leaving the variable out. Laravel Omega removes matching quotes around a value, so `APP_NAME="My App"` is `My App`, even when a tool such as `docker run --env-file` passes the quotes along.
+`get` reads any type that implements `FromStr`. Booleans accept more spellings than Rust's own parsing: `true` and `false` in any case, `1` and `0`, `on` and `off`, and `yes` and `no`. `null` and `empty` mean no value, so `SESSION_DOMAIN=null` is the same as leaving the variable out. Laravel Rust removes matching quotes around a value, so `APP_NAME="My App"` is `My App`, even when a tool such as `docker run --env-file` passes the quotes along.
 
 In `.env`, unquoted and double-quoted values can refer to other variables as `$NAME` or `${NAME}`. A reference to a variable that isn't set becomes empty. Put a value that contains a `$`, such as a password, in single quotes:
 
@@ -71,7 +71,7 @@ the environment is invalid:
   - `SESSION_LIFETIME` is set to `forever`, which is invalid: invalid digit found in string
 ```
 
-An unknown `SESSION_DRIVER`, such as `reddis`, also stops startup. Laravel Omega checks it after packages [register their drivers](session.md#session-stores-of-your-own), so a package's driver names are valid. `CACHE_STORE` must likewise name a [cache store](cache.md#configuration) by the time the application boots.
+An unknown `SESSION_DRIVER`, such as `reddis`, also stops startup. Laravel Rust checks it after packages [register their drivers](session.md#session-stores-of-your-own), so a package's driver names are valid. `CACHE_STORE` must likewise name a [cache store](cache.md#configuration) by the time the application boots.
 
 <a name="determining-the-current-environment"></a>
 ### Determining the current environment
@@ -120,7 +120,7 @@ The `..Session::from_env(env)` at the end fills in every other field from the en
 mod session;
 ```
 
-Laravel Omega finds every `#[config::section]` function in your application's `app` crate, so there's nothing to register. A function that needs no environment, such as the skeleton's CORS file, takes no arguments. Config files run after every [service provider](providers.md) sets its defaults, so your application's values override the providers' values.
+Laravel Rust finds every `#[config::section]` function in your application's `app` crate, so there's nothing to register. A function that needs no environment, such as the skeleton's CORS file, takes no arguments. Config files run after every [service provider](providers.md) sets its defaults, so your application's values override the providers' values.
 
 To change configuration in code that isn't a config file, such as a test, use `with_config`. Its callbacks run after the config files:
 
@@ -169,7 +169,7 @@ pub struct Services {
 }
 ```
 
-Laravel Omega finds the sections in your application's library, as it does [service functions](container.md#service-functions), and reads them from the environment before `with_config` callbacks run. Declare the module with `mod` so the compiler includes it.
+Laravel Rust finds the sections in your application's library, as it does [service functions](container.md#service-functions), and reads them from the environment before `with_config` callbacks run. Declare the module with `mod` so the compiler includes it.
 
 `STRIPE_KEY` is [required](#required-variables), so the application won't start without it. A `with_config` callback that replaces the whole section with `config.set(Services { .. })` removes that requirement. The startup error [lists](#invalid-values) an invalid `SERVICES_TIMEOUT` with the other invalid variables. A field without a variable, or whose variable has no value, takes its `default` if it has one and its type's default otherwise.
 
@@ -184,7 +184,7 @@ Each field's `#[env(..)]` takes the variable's name, followed by any of these op
 | `with = function` | The value a `fn(&Env) -> Option<T>` returns, such as one combined from several variables |
 | `default = ..` | The field's default, such as `8000`. A string literal converts into the field's type, as `"127.0.0.1"` does for a `String` or a `PathBuf` |
 
-Laravel Omega doesn't read a field without `#[env(..)]` from the environment. Give such a field a default with `#[section(default = ..)]`. The derive also writes the section's `Default` implementation and a `from_env` function whose documentation lists every variable, so don't derive or implement `Default` yourself.
+Laravel Rust doesn't read a field without `#[env(..)]` from the environment. Give such a field a default with `#[section(default = ..)]`. The derive also writes the section's `Default` implementation and a `from_env` function whose documentation lists every variable, so don't derive or implement `Default` yourself.
 
 > [!NOTE]
 > The prelude doesn't include `Section`. Import `laravel::config::Section`, which is both the derive and the handler argument.
@@ -324,16 +324,16 @@ The `debug` option, read from `APP_DEBUG`, controls how much detail about an err
 <a name="the-base-path"></a>
 ## The base path
 
-Laravel Omega finds your `public`, `storage`, and `resources` directories in your application's base path, `config.app.base_path`. By default, the base path is the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH`:
+Laravel Rust finds your `public`, `storage`, and `resources` directories in your application's base path, `config.app.base_path`. By default, the base path is the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH`:
 
 ```ini
 APP_BASE_PATH=/srv/my-app
 ```
 
 > [!NOTE]
-> Laravel Omega always reads `.env` from the working directory, even when `.env` sets `APP_BASE_PATH`. If you start the application elsewhere, set `APP_BASE_PATH` in the process environment, or make the application's root the working directory, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
+> Laravel Rust always reads `.env` from the working directory, even when `.env` sets `APP_BASE_PATH`. If you start the application elsewhere, set `APP_BASE_PATH` in the process environment, or make the application's root the working directory, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
 
-Laravel Omega resolves every other path it uses against the base path, including relative paths you give [`File`](responses.md#files). To build paths of your own, use the `app` section's helpers:
+Laravel Rust resolves every other path it uses against the base path, including relative paths you give [`File`](responses.md#files). To build paths of your own, use the `app` section's helpers:
 
 ```rust
 let invoice = config.app.storage_path("app/invoices/1234.pdf");

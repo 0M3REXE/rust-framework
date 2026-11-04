@@ -45,7 +45,7 @@ use crate::session::Session;
 /// reports, edited templates should show on the next render, without a restart.
 ///
 /// Errors in a template should be [`TemplateError`]s, so the debug page
-/// shows the file and line. Engines should offer templates Laravel Omega's
+/// shows the file and line. Engines should offer templates Laravel Rust's
 /// helpers, in their own syntax: [`vite`](super::vite), [`js`](super::js),
 /// [`url::to`](crate::url::to),
 /// [`url::vendor_asset`](crate::url::vendor_asset),

@@ -30,7 +30,7 @@
 
 [Inertia](https://inertiajs.com) lets you build a single-page application with React, Vue, or Svelte while your Rust handlers keep the routing and data loading. There's no API to build. Your handlers render page components and pass them props.
 
-Inertia support is built into Laravel Omega and on by default. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite Plus, so you can start building pages right away.
+Inertia support is built into Laravel Rust and on by default. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite Plus, so you can start building pages right away.
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
@@ -203,7 +203,7 @@ inertia::render("Dashboard", props! {
 })
 ```
 
-Sibling props resolve concurrently. See the [Inertia library's documentation](https://github.com/inertiajs/inertia-omega#props) for every option.
+Sibling props resolve concurrently. See the [Inertia library's documentation](https://github.com/inertiajs/inertia-laravel-rust#props) for every option.
 
 A callback runs after your handler returns, so it can't borrow the handler's variables. Move what it needs into it with `async move`, cloning a value the handler still uses:
 
@@ -342,7 +342,7 @@ The client subscribes and unsubscribes as the user navigates. Private and presen
 <a name="validation-errors"></a>
 ### Validation errors
 
-Validate with [typed validation](validation.md), using `Valid<T>` or `request.validate::<T>().await?`. When validation fails, Laravel Omega redirects the user back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them.
+Validate with [typed validation](validation.md), using `Valid<T>` or `request.validate::<T>().await?`. When validation fails, Laravel Rust redirects the user back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them.
 
 For errors you discover in the handler itself, return them with `invalid!`, which redirects back the same way:
 
@@ -353,7 +353,7 @@ invalid!(name => "This name is already in use.");
 ```
 
 > [!NOTE]
-> Inertia's own `back_with_errors` and `ValidationErrors` are for plain Axum applications and the `validator` and `garde` integrations. In Laravel Omega, use `Redirect::back().with_errors(..)`.
+> Inertia's own `back_with_errors` and `ValidationErrors` are for plain Axum applications and the `validator` and `garde` integrations. In Laravel Rust, use `Redirect::back().with_errors(..)`.
 
 <a name="flash-data"></a>
 ### Flash data
@@ -391,7 +391,7 @@ pub async fn update(inertia: Inertia) -> HttpResponse {
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, Laravel Omega turns a `302` into the `303` that Inertia needs.
+Redirect with [`Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, Laravel Rust turns a `302` into the `303` that Inertia needs.
 
 To send the user to an external URL or force a full page load, use `location`:
 
@@ -499,7 +499,7 @@ fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
 
 The client updates the head on each visit from the page's `head` prop. Turn this on with `serverHead: true` in `createInertiaApp`, and leave out the `title` callback, because the server already renders your title through its title template. A page's `<Head>` wins over the server's tags after hydration, so set the title and the server's tags with `head::merge`. See [Head metadata](head.md#in-inertia-pages).
 
-Assets come from Vite's development server while it runs, and from your build's manifest otherwise. In [debug mode](configuration.md#debug-mode), Laravel Omega checks the root view, the manifest, and Vite's `public/hot` file on every request. Outside debug mode, it reads them once, so restart your application after rebuilding your assets.
+Assets come from Vite's development server while it runs, and from your build's manifest otherwise. In [debug mode](configuration.md#debug-mode), Laravel Rust checks the root view, the manifest, and Vite's `public/hot` file on every request. Outside debug mode, it reads them once, so restart your application after rebuilding your assets.
 
 <a name="asset-versioning"></a>
 ## Asset versioning
@@ -511,7 +511,7 @@ When you deploy new assets, Inertia reloads the page on the next visit so users 
 
 Server-side rendering pre-renders your pages on the server, so the first visit arrives as complete HTML. SSR is off by default in the skeleton. Turn it on with `INERTIA_SSR=true`.
 
-In development, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr` and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before starting your application, because outside debug mode Laravel Omega checks for the bundle only once.
+In development, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr` and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before starting your application, because outside debug mode Laravel Rust checks for the bundle only once.
 
 If the SSR server is down or a page fails to render, the page renders in the browser instead. A slow SSR server can still delay the response until its timeout.
 

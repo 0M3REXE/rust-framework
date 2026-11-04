@@ -101,7 +101,7 @@ impl fmt::Debug for Route {
     }
 }
 
-#[laravel_omega_macros::notification_channel(name = "laravel.slack.deliver.v1")]
+#[laravel_rust_macros::notification_channel(name = "laravel.slack.deliver.v1")]
 impl Slack {
     async fn send(route: Route, message: Message) -> Result<()> {
         match route.0 {

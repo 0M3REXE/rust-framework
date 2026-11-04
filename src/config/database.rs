@@ -137,7 +137,7 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// A connection to a URL. Laravel Omega parses the URL and creates a pool when the connection is used.
+    /// A connection to a URL. Laravel Rust parses the URL and creates a pool when the connection is used.
     pub fn new(url: impl Into<String>) -> Self {
         Self::from_source(Source::Url(url.into()))
     }

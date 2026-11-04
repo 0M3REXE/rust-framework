@@ -15,11 +15,11 @@ use crate::html::escape_into;
 
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
-/// Renders views in Jinja's syntax with `MiniJinja`. It is Laravel Omega's
+/// Renders views in Jinja's syntax with `MiniJinja`. It is Laravel Rust's
 /// default engine, for `.html` files.
 ///
 /// Templates find each other with view names, as in
-/// `{% extends "layouts.app" %}`, and have Laravel Omega's helpers: the
+/// `{% extends "layouts.app" %}`, and have Laravel Rust's helpers: the
 /// functions `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`,
 /// `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
 /// `old(name)`, `feature(name)` and `attributes(..)`, and the filter `js`. Strings escape
@@ -40,7 +40,7 @@ struct Prepared {
 }
 
 impl MiniJinja {
-    /// The engine, with Laravel Omega's helpers.
+    /// The engine, with Laravel Rust's helpers.
     #[must_use]
     pub fn new() -> Self {
         Self {

@@ -4,7 +4,7 @@ use super::{Env, Section};
 
 /// Exporting traces to OpenTelemetry, read from the environment by [`OpenTelemetry::from_env`].
 ///
-/// Laravel Omega exports traces over OTLP, as HTTP with protobuf, once an endpoint is set:
+/// Laravel Rust exports traces over OTLP, as HTTP with protobuf, once an endpoint is set:
 ///
 /// ```ini
 /// OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318

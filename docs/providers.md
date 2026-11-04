@@ -21,7 +21,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Service providers are how packages plug into a Laravel Omega application. With one provider, a package can add configuration, services, routes, middleware, views, events, console commands, and more, and your application picks it all up with a single line. Laravel Omega's own internal providers always run before yours. `app.providers()` lists only the providers your application added.
+Service providers are how packages plug into a Laravel Rust application. With one provider, a package can add configuration, services, routes, middleware, views, events, console commands, and more, and your application picks it all up with a single line. Laravel Rust's own internal providers always run before yours. `app.providers()` lists only the providers your application added.
 
 Your application doesn't need a provider of its own. `src/app.rs` has builder callbacks for everything a provider can do, and they always run after every provider. As your application grows, you can group parts of it into providers, such as a `BillingServiceProvider`. See [Your application doesn't need one](#your-application-doesnt-need-one).
 
@@ -111,7 +111,7 @@ Use `app.sessions()` to register named [session drivers](session.md#session-stor
 
 `app.cache()` registers named [cache drivers](cache.md#custom-drivers) the same way. Each configured store that uses a driver gets its own factory call, with the store's definition and settings.
 
-If a configured session or cache driver isn't registered, the application fails to start. The selected session driver's factory runs when a request first uses the session, and a cache driver's factory runs on its store's first cache operation. A failing factory fails that request or operation, and Laravel Omega runs it again for the next one.
+If a configured session or cache driver isn't registered, the application fails to start. The selected session driver's factory runs when a request first uses the session, and a cache driver's factory runs on its store's first cache operation. A failing factory fails that request or operation, and Laravel Rust runs it again for the next one.
 
 <a name="the-views-method"></a>
 ### Views
@@ -163,7 +163,7 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-Listeners resolve their `Inject<T>` arguments when an event is dispatched. Laravel Omega discovers only the `app` crate's `#[listener]` functions automatically. A package can discover its own by calling `app.discover(env!("CARGO_CRATE_NAME"))` here, which also registers its [service functions](container.md#service-functions), or `app.events().discover(..)` for its listeners alone.
+Listeners resolve their `Inject<T>` arguments when an event is dispatched. Laravel Rust discovers only the `app` crate's `#[listener]` functions automatically. A package can discover its own by calling `app.discover(env!("CARGO_CRATE_NAME"))` here, which also registers its [service functions](container.md#service-functions), or `app.events().discover(..)` for its listeners alone.
 
 <a name="the-commands-method"></a>
 ### Commands
@@ -213,7 +213,7 @@ Register providers in `src/app.rs` with `with_providers`:
 ```rust
 Application::configure()
     .with_providers(|providers| {
-        providers.add(laravel_omega_package::InspireServiceProvider);
+        providers.add(laravel_rust_package::InspireServiceProvider);
         providers.add(BillingServiceProvider);
     })
 ```
@@ -223,7 +223,7 @@ Providers run in the order they're added, so add packages first and your own pro
 <a name="your-application-doesnt-need-one"></a>
 ## Your application doesn't need one
 
-Laravel Omega applications don't need an `AppServiceProvider`, because the application builder can do anything a provider can:
+Laravel Rust applications don't need an `AppServiceProvider`, because the application builder can do anything a provider can:
 
 | Provider hook or builder used in `register` | In `src/app.rs` |
 | --- | --- |
@@ -275,9 +275,9 @@ When a closure grows past a few lines, name it, as the route files do: `.booted(
 
 Creating the application runs these steps in order:
 
-1. Every provider's `config` sets its defaults, then Laravel Omega reads your application's [derived sections](configuration.md#your-own-config-sections) and runs its [config files](configuration.md#config-files), then your application's `with_config` runs.
+1. Every provider's `config` sets its defaults, then Laravel Rust reads your application's [derived sections](configuration.md#your-own-config-sections) and runs its [config files](configuration.md#config-files), then your application's `with_config` runs.
 2. Every provider's `register` runs, in the order the providers were added.
-3. Laravel Omega discovers the `app` crate's [service functions](container.md#service-functions), derived services, listeners, authentication pages, commands, and [schedule](scheduling.md#defining-schedules).
+3. Laravel Rust discovers the `app` crate's [service functions](container.md#service-functions), derived services, listeners, authentication pages, commands, and [schedule](scheduling.md#defining-schedules).
 4. Your application's registration callbacks run, in the order they appear in the builder: `with_services`, `with_events`, `with_auth`, `with_sessions`, `with_cache`, `with_queue`, `with_mail`, `with_middleware`, `with_routing`, `with_views`, `with_logging`, `with_exceptions`, `with_commands`, `with_schedule`, `with_ticks`, and `with_migrations`.
 5. The application checks what was registered, such as routes, commands, scheduled tasks, ticks, log channels, and the configured session and cache drivers. It builds no services.
 
@@ -285,6 +285,6 @@ Booting happens later, on the first request or command, including every console 
 
 6. Every provider's `boot` runs, then your application's `booted` callbacks.
 
-A failing factory fails only what uses the service, and Laravel Omega tries the factory again the next time.
+A failing factory fails only what uses the service, and Laravel Rust tries the factory again the next time.
 
-The [example package](../../omega-package/README.md) uses configuration, services, routes, middleware, and embedded views, and has tests for them. See [Package development](packages.md) for more on building packages.
+The [example package](../../rust-package/README.md) uses configuration, services, routes, middleware, and embedded views, and has tests for them. See [Package development](packages.md) for more on building packages.

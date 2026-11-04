@@ -82,7 +82,7 @@ pub use clap;
 /// options, such as `visible_alias = "mail"` or `hide = true`. The function's doc comment is the
 /// command's description. Its arguments are the command line, with their doc comments as help
 /// and clap's `#[arg(..)]` options. The exceptions are one `&mut Console`, one `&Application`, and
-/// any `Inject<T>` services and `Section<T>` config sections, which Laravel Omega resolves when the
+/// any `Inject<T>` services and `Section<T>` config sections, which Laravel Rust resolves when the
 /// command runs. Command functions in the `app` crate are [discovered](Commands::discover).
 ///
 /// ```
@@ -141,7 +141,7 @@ pub use clap;
 ///     async fn handle(self, request: laravel::http::Request) {}
 /// }
 /// ```
-pub use laravel_omega_macros::command;
+pub use laravel_rust_macros::command;
 
 /// A discovered command, which [`Commands::discover`] registers for its crate.
 #[doc(hidden)]
@@ -212,7 +212,7 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// # Errors
     ///
-    /// Laravel Omega reports a failure through the application's exception
+    /// Laravel Rust reports a failure through the application's exception
     /// handler and prints it to stderr. The command ends with exit status `1`.
     fn handle(self, app: &Application, console: &mut Console) -> impl Future<Output = Result<u8>> + Send;
 }
@@ -243,7 +243,7 @@ pub fn commands() -> clap::Command {
 /// What a command's inherent `handle` method may return.
 ///
 /// Nothing, or `Ok(())`, means success. A `u8` supplies an explicit status.
-/// Only Laravel Omega's `Result` is supported, so `?` converts foreign errors
+/// Only Laravel Rust's `Result` is supported, so `?` converts foreign errors
 /// into the application's error type.
 ///
 /// ```compile_fail
@@ -434,7 +434,7 @@ impl Commands {
             .error(Tone::Error.clap(colors));
 
         clap::Command::new("app")
-            .about("Laravel Omega")
+            .about("Laravel Rust")
             .styles(styles)
             .help_template(format!(
                 "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"

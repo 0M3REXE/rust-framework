@@ -103,7 +103,7 @@ pub use rule_error::RuleError;
 ///     city: String,
 /// }
 /// ```
-pub use laravel_omega_macros::Validate;
+pub use laravel_rust_macros::Validate;
 
 #[doc(hidden)]
 pub mod __private {

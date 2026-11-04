@@ -14,12 +14,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Turning a post's title into a URL slug or a field name into a column name should take one call, and with Laravel Omega it does. The string helpers are methods on every `&str` and `String`, provided by the `Str` trait, which the [prelude](README.md#the-prelude) imports for you:
+Turning a post's title into a URL slug or a field name into a column name should take one call, and with Laravel Rust it does. The string helpers are methods on every `&str` and `String`, provided by the `Str` trait, which the [prelude](README.md#the-prelude) imports for you:
 
 ```rust
 use laravel::str::Str;
 
-let slug = "Laravel Omega Is Here!".slug();             // laravel-omega-is-here
+let slug = "Laravel Rust Is Here!".slug();             // laravel-rust-is-here
 let column = "createdAt".snake();                       // created_at
 let heading = "email_notification_sent".headline();     // Email Notification Sent
 let file = "app/Http/Kernel.rs".after_last("/");        // Kernel.rs
@@ -36,10 +36,10 @@ You may also call them as functions, such as `Str::snake("createdAt")`. Lengths,
 
 | Method | Result |
 | --- | --- |
-| `"LaravelOmegaFramework".snake()` | `laravel_omega_framework` |
-| `"LaravelOmegaFramework".kebab()` | `laravel-omega-framework` |
-| `"laravel_omega_framework".studly()` | `LaravelOmegaFramework` |
-| `"laravel_omega_framework".camel()` | `laravelOmegaFramework` |
+| `"LaravelRustFramework".snake()` | `laravel_rust_framework` |
+| `"LaravelRustFramework".kebab()` | `laravel-rust-framework` |
+| `"laravel_rust_framework".studly()` | `LaravelRustFramework` |
+| `"laravel_rust_framework".camel()` | `laravelRustFramework` |
 | `"a nice title uses the correct case".title()` | `A Nice Title Uses The Correct Case` |
 | `"EmailNotificationSent".headline()` | `Email Notification Sent` |
 | `"taylor otwell".upper_first()` | `Taylor otwell` |
@@ -49,7 +49,7 @@ You may also call them as functions, such as `Str::snake("createdAt")`. Lengths,
 | `"Hello World!".slug_with("_")` | `hello_world` |
 | `"Ünïcödé".ascii()` | `Unicode` |
 
-`snake` and `kebab` start a new word at each capital letter and at whitespace, so `"Laravel Omega Framework".snake()` is also `laravel_omega_framework`. They return an all-lowercase string unchanged. `studly` and `camel` split words at whitespace, `-`, and `_`.
+`snake` and `kebab` start a new word at each capital letter and at whitespace, so `"Laravel Rust Framework".snake()` is also `laravel_rust_framework`. They return an all-lowercase string unchanged. `studly` and `camel` split words at whitespace, `-`, and `_`.
 
 `title` capitalizes the first letter of each word and lowercases the rest. A word starts after any character that isn't a letter, a digit, or an apostrophe, so `"o'neil's first-class"` is `O'neil's First-Class`. `headline` also splits words at `-`, `_`, and, in a single word, at capitals.
 
@@ -159,6 +159,6 @@ let ordered = str::uuid7();          // a version 7 UUID, which sorts by time
 let ulid = str::ulid();              // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
 ```
 
-`password` includes at least one letter, one digit, and one symbol when it's at least three characters long. `uuid7` and `ulid` start with the system time in milliseconds, so they sort by creation time. IDs from the same millisecond sort in random order. They return the `Uuid` and `Ulid` types, which `laravel::str` re-exports. Laravel Omega's database layer and route parameters accept both.
+`password` includes at least one letter, one digit, and one symbol when it's at least three characters long. `uuid7` and `ulid` start with the system time in milliseconds, so they sort by creation time. IDs from the same millisecond sort in random order. They return the `Uuid` and `Ulid` types, which `laravel::str` re-exports. Laravel Rust's database layer and route parameters accept both.
 
 These functions panic if the operating system can't provide random numbers.

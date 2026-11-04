@@ -26,7 +26,7 @@ sms::to("+15555550123").send("Your sign-in code is 913642").await?;
 <a name="configuration"></a>
 ## Configuration
 
-`config.sms` names the default sender, the default `from` number, and the senders themselves. Laravel Omega reads it from the environment, so most applications only set variables:
+`config.sms` names the default sender, the default `from` number, and the senders themselves. Laravel Rust reads it from the environment, so most applications only set variables:
 
 | Field | Variable | Default |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ sms::to(&user.phone)
 
 A provider that accepts a message hasn't delivered it yet. Carriers can still reject it, such as a US carrier that requires a 10DLC-registered number. Those failures appear later in the message's status in the Telnyx portal, not as an error from `send`.
 
-Laravel Omega checks the message before any sender runs. The number must be valid, as the next section describes. The text can't be empty, and the `from` value can't contain control characters. Laravel Omega doesn't count or split the text. Telnyx splits a long message into parts and charges for each part.
+Laravel Rust checks the message before any sender runs. The number must be valid, as the next section describes. The text can't be empty, and the `from` value can't contain control characters. Laravel Rust doesn't count or split the text. Telnyx splits a long message into parts and charges for each part.
 
 <a name="phone-numbers"></a>
 ### Phone numbers
@@ -176,4 +176,4 @@ Each send runs in an `sms.send` span with the sender's name, its driver, the mes
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega sends SMS through Telnyx and the log. It has no other providers, failover senders, senders from packages, MMS, background sends, delivery status webhooks, or incoming messages. To send text messages to your users with a notification, see [Notifications](notifications.md).
+Laravel Rust sends SMS through Telnyx and the log. It has no other providers, failover senders, senders from packages, MMS, background sends, delivery status webhooks, or incoming messages. To send text messages to your users with a notification, see [Notifications](notifications.md).

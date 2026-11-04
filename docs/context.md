@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega keeps track of the work at hand for you, so helpers such as `laravel::url::route`, `laravel::resolve`, and `laravel::once` never ask for the application or the request. They read the current context, which holds the application's routes, services, and configuration, plus values for the current work:
+Laravel Rust keeps track of the work at hand for you, so helpers such as `laravel::url::route`, `laravel::resolve`, and `laravel::once` never ask for the application or the request. They read the current context, which holds the application's routes, services, and configuration, plus values for the current work:
 
 ```rust
 pub fn team_url(team: &Team) -> laravel::Result<String> {

@@ -186,7 +186,7 @@ pub use self::store::{Drivers, FeatureStore, StoredValues};
 /// #[laravel::feature::flag]
 /// pub fn new_api(_user: &User, _plans: Plans) -> bool { true }
 /// ```
-pub use laravel_omega_macros::flag;
+pub use laravel_rust_macros::flag;
 
 /// A feature flag, which [`#[flag]`](macro@flag) implements for the unit struct it makes from a
 /// function. Don't implement it yourself, because its hidden methods belong to the attribute.
@@ -452,7 +452,7 @@ where
 /// }
 /// ```
 ///
-/// Laravel Omega also implements it for `()`, the scope of application-wide features. The
+/// Laravel Rust also implements it for `()`, the scope of application-wide features. The
 /// prelude imports it, for `features`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't have features",

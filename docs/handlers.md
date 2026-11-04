@@ -63,7 +63,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-When a request matches the route's URI, Laravel Omega calls the handler with the arguments it asks for. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so you link to that route with `laravel::url::route(users::show, user.id)`.
+When a request matches the route's URI, Laravel Rust calls the handler with the arguments it asks for. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so you link to that route with `laravel::url::route(users::show, user.id)`.
 
 A module with handlers named `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy` is a resource, and `resource!(users)` registers all of them. See [resource routes](routing.md#resource-routes).
 

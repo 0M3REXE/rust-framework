@@ -209,7 +209,7 @@ impl Slot {
             return Ok(None);
         }
         let database = Database::of(entry)?;
-        let directory = std::env::temp_dir().join("laravel-omega-test-databases");
+        let directory = std::env::temp_dir().join("laravel-rust-test-databases");
         std::fs::create_dir_all(&directory)?;
 
         for number in 1.. {

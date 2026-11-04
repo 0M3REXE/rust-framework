@@ -78,7 +78,7 @@ pub use self::unknown_value::UnknownValue;
 /// }
 /// ```
 ///
-/// Laravel Omega discovers these functions in the application's `app` library crate, as it
+/// Laravel Rust discovers these functions in the application's `app` library crate, as it
 /// does [derived sections](derive@Section), so the application registers nothing. They run
 /// after providers' config defaults and before `with_config` callbacks. Packages opt in with
 /// [`Config::discover`]. For a section of the application's own, derive [`Section`](derive@Section).
@@ -89,7 +89,7 @@ pub use self::unknown_value::UnknownValue;
 ///     String::new()
 /// }
 /// ```
-pub use laravel_omega_macros::config_section as section;
+pub use laravel_rust_macros::config_section as section;
 
 /// Read a config section from the environment, over defaults declared on its fields.
 ///
@@ -136,7 +136,7 @@ pub use laravel_omega_macros::config_section as section;
 /// Fields without a default use their type's. The `Env` records invalid values and missing
 /// required ones, and the application lists them when it refuses to start.
 ///
-/// Laravel Omega discovers the sections in the application's `app` library crate, so the
+/// Laravel Rust discovers the sections in the application's `app` library crate, so the
 /// application registers nothing. It sets them from the environment after providers' config
 /// defaults and before the application's config files. Packages opt in with [`Config::discover`].
 ///
@@ -147,7 +147,7 @@ pub use laravel_omega_macros::config_section as section;
 ///     port: u16,
 /// }
 /// ```
-pub use laravel_omega_macros::Section;
+pub use laravel_rust_macros::Section;
 
 /// The application's configuration, from anywhere in the application,
 /// with typed fields for its keys, so a typo doesn't compile.
@@ -281,7 +281,7 @@ impl Config {
 
     /// Set this crate's [derived](derive@Section) sections from the environment.
     ///
-    /// Laravel Omega discovers the application's `app` crate automatically, after every
+    /// Laravel Rust discovers the application's `app` crate automatically, after every
     /// provider's `config`. A package opts in from its provider's
     /// [`config`](crate::foundation::ServiceProvider::config) method, so the application's
     /// config files can still change what it sets:

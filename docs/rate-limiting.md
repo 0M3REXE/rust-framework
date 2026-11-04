@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A rate limit allows a number of attempts within a span of time, such as 60 requests a minute. Laravel Omega counts attempts in your default [cache store](cache.md), so every server that shares the store shares the counts. The memory, database, and Redis stores support rate limiting. A [custom store](cache.md#custom-drivers) supports it when it implements `compare_and_swap`. The `Throttle` middleware limits requests to a route, and the functions in `laravel::rate_limit` limit any code you write:
+A rate limit allows a number of attempts within a span of time, such as 60 requests a minute. Laravel Rust counts attempts in your default [cache store](cache.md), so every server that shares the store shares the counts. The memory, database, and Redis stores support rate limiting. A [custom store](cache.md#custom-drivers) supports it when it implements `compare_and_swap`. The `Throttle` middleware limits requests to a route, and the functions in `laravel::rate_limit` limit any code you write:
 
 ```rust
 use laravel::http::middleware::Throttle;
@@ -176,7 +176,7 @@ X-RateLimit-Remaining: 0
 X-RateLimit-Reset: 1793212345
 ```
 
-The `429` is a `TooManyAttempts` [error](errors.md). Like any error, it renders as JSON for requests that expect JSON, and as an error page otherwise. To render it your own way, register a renderer. Laravel Omega adds the rate limit headers to the renderer's response:
+The `429` is a `TooManyAttempts` [error](errors.md). Like any error, it renders as JSON for requests that expect JSON, and as an error page otherwise. To render it your own way, register a renderer. Laravel Rust adds the rate limit headers to the renderer's response:
 
 ```rust
 use laravel::rate_limit::TooManyAttempts;

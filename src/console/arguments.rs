@@ -205,7 +205,7 @@ pub(crate) fn is_global_option(argument: &std::ffi::OsStr) -> bool {
     })
 }
 
-/// A parse error as console error text, with Laravel Omega's headline and without clap's tips.
+/// A parse error as console error text, with Laravel Rust's headline and without clap's tips.
 pub(super) fn parser_error(error: &clap::Error) -> String {
     let message = error.to_string();
     let mut paragraphs = message.strip_prefix("error: ").unwrap_or(&message).split("\n\n");

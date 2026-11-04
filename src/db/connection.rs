@@ -98,7 +98,7 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Get a cheap clone of the native writer pool. No physical connection opens until you acquire one.
-    /// Native queries bypass modification bookkeeping and host failover. Laravel Omega does not close a
+    /// Native queries bypass modification bookkeeping and host failover. Laravel Rust does not close a
     /// clone that outlives every handle to this connection. That pool closes when its last clone drops.
     ///
     /// # Errors

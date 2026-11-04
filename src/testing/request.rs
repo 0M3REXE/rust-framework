@@ -419,7 +419,7 @@ impl TestRequest {
     }
 
     async fn multipart(&mut self) {
-        const BOUNDARY: &str = "laravel-omega-test-boundary";
+        const BOUNDARY: &str = "laravel-rust-test-boundary";
 
         let is_form = self
             .headers
@@ -468,7 +468,7 @@ impl TestRequest {
         self.body = body.into();
         self.headers.insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static("multipart/form-data; boundary=laravel-omega-test-boundary"),
+            HeaderValue::from_static("multipart/form-data; boundary=laravel-rust-test-boundary"),
         );
     }
 

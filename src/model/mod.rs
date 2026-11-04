@@ -24,7 +24,7 @@
 //! # Ok(()) }
 //! ```
 //!
-//! The [models guide](https://github.com/laravel/omega-framework/blob/main/docs/models.md) covers
+//! The [models guide](https://github.com/laravel/rust-framework/blob/main/docs/models.md) covers
 //! declaring, querying, and writing models.
 
 mod column;
@@ -113,7 +113,7 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 ///     pub nickname: String,
 /// }
 /// ```
-pub use laravel_omega_macros::Fill;
+pub use laravel_rust_macros::Fill;
 /// Create models with struct syntax. It returns the model's create builder, so `.quietly()`
 /// chains, and awaiting it inserts the row and returns the model.
 ///
@@ -164,7 +164,7 @@ pub use laravel_omega_macros::Fill;
 /// let post = create!(Post { body: "No title" }).await?;
 /// # Ok(()) }
 /// ```
-pub use laravel_omega_macros::create;
+pub use laravel_rust_macros::create;
 /// Make a struct a model: a row of a table, with a typed column per field.
 ///
 /// ```no_run
@@ -225,7 +225,7 @@ pub use laravel_omega_macros::create;
 ///
 /// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
 /// that creates and updates set.
-pub use laravel_omega_macros::model;
+pub use laravel_rust_macros::model;
 /// Update a model with struct syntax. It returns the model's update builder, so `.quietly()`
 /// chains, and awaiting it writes the columns that changed.
 ///
@@ -246,7 +246,7 @@ pub use laravel_omega_macros::model;
 /// `title: "New title"` is `.title("New title")`, and `..input` is `.fill(input)`, before the
 /// other fields. `views += 1` and `views -= 1` add and subtract in the database, as
 /// `views = views + 1`, like `increment` and `decrement`.
-pub use laravel_omega_macros::update;
+pub use laravel_rust_macros::update;
 #[doc(hidden)]
 pub use serde as __serde;
 

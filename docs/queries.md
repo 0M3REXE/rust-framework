@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The query builder lets you write database queries in Rust and get typed rows back. You describe what you want, and Laravel Omega writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read and write routing, and transactions as [raw queries](database.md#raw-queries).
+The query builder lets you write database queries in Rust and get typed rows back. You describe what you want, and Laravel Rust writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read and write routing, and transactions as [raw queries](database.md#raw-queries).
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it:
 
@@ -202,7 +202,7 @@ let totals = db::table("orders")
     .group_by(["user_id"]);
 ```
 
-Laravel Omega quotes every table and column name, so a name can never run as SQL. A misspelled name fails when the database runs the query.
+Laravel Rust quotes every table and column name, so a name can never run as SQL. A misspelled name fails when the database runs the query.
 
 > [!WARNING]
 > Quoting stops SQL injection, but a column name from a request can still read data it shouldn't. Ordering by `password`, for example, reveals the order of everyone's password hashes. Check request input against a list of allowed columns before you use it as a name.

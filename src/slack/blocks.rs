@@ -22,7 +22,7 @@ use super::text::{IntoMarkdown, Text};
 /// }));
 /// ```
 ///
-/// Laravel Omega checks JSON blocks only for the limit on the number of blocks. A message read
+/// Laravel Rust checks JSON blocks only for the limit on the number of blocks. A message read
 /// back from JSON, such as in a queue worker, holds every block as JSON.
 #[derive(Debug, Clone)]
 pub struct Block(pub(super) Kind);
@@ -678,7 +678,7 @@ mod tests {
         invoice: u64,
     }
 
-    #[laravel_omega_macros::slack_action(name = "tests.blocks.refund")]
+    #[laravel_rust_macros::slack_action(name = "tests.blocks.refund")]
     impl Refund {
         async fn handle(self) {}
     }

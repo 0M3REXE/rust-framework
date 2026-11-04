@@ -12,7 +12,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The `laravel::hash` module keeps your users' passwords safe with bcrypt, and its types help keep plain-text passwords and hashes out of your logs and JSON responses. Laravel Omega writes hashes in bcrypt's standard `$2y$` format, so other bcrypt implementations can share your users table.
+The `laravel::hash` module keeps your users' passwords safe with bcrypt, and its types help keep plain-text passwords and hashes out of your logs and JSON responses. Laravel Rust writes hashes in bcrypt's standard `$2y$` format, so other bcrypt implementations can share your users table.
 
 <a name="configuration"></a>
 ## Configuration

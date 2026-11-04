@@ -22,7 +22,7 @@
     - [Including views](#including-views)
 - [Components with macros](#components-with-macros)
     - [Component attributes](#component-attributes)
-- [Laravel Omega's helpers](#laravels-helpers)
+- [Laravel Rust's helpers](#laravels-helpers)
     - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
     - [Head metadata](#head-metadata)
@@ -36,7 +36,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's [views](views.md) are [MiniJinja](https://docs.rs/minijinja) templates, a Rust implementation of the [Jinja](https://jinja.palletsprojects.com) template language. You get layouts, loops, filters, and reusable components, and every value you display is escaped for HTML, so your pages stay safe while you focus on the markup.
+Laravel Rust's [views](views.md) are [MiniJinja](https://docs.rs/minijinja) templates, a Rust implementation of the [Jinja](https://jinja.palletsprojects.com) template language. You get layouts, loops, filters, and reusable components, and every value you display is escaped for HTML, so your pages stay safe while you focus on the markup.
 
 This page covers what you'll need day to day. For the full details, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html) and its lists of [filters](https://docs.rs/minijinja/latest/minijinja/filters/index.html), [tests](https://docs.rs/minijinja/latest/minijinja/tests/index.html), and [functions](https://docs.rs/minijinja/latest/minijinja/functions/index.html). MiniJinja doesn't support [everything Jinja does](#what-isnt-supported).
 
@@ -311,8 +311,8 @@ A `filter` block applies a filter to a whole block of markup:
 
 | Dates | |
 | --- | --- |
-| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in UTC: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. Pass `tz="America/Chicago"` to convert it for local display. Added by Laravel Omega. |
-| `for_humans` | How long ago, or until: `created_at\|for_humans` is `3 minutes ago`, or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time), so tests can move it. Added by Laravel Omega. |
+| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in UTC: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. Pass `tz="America/Chicago"` to convert it for local display. Added by Laravel Rust. |
+| `for_humans` | How long ago, or until: `created_at\|for_humans` is `3 minutes ago`, or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time), so tests can move it. Added by Laravel Rust. |
 
 Both filters accept dates in the forms that date libraries serialize them to: a timestamp such as `2026-10-05T14:30:00Z`, a date and time without a zone, a date such as `2026-10-05`, or a Unix timestamp. They read values without an offset as UTC, or in the timezone given to `date(tz=...)`. `for_humans` describes a date without a time in days, so `2026-10-05` is `today` rather than hours since midnight. A missing date displays nothing.
 
@@ -327,7 +327,7 @@ Both filters accept dates in the forms that date libraries serialize them to: a 
 | `default(value)`, `d(value)` | A fallback for a missing value. |
 | `safe` | Marks a value as markup, to display without escaping. |
 | `escape`, `e` | Escapes a value now, as displaying it would. |
-| `js` | A value as JavaScript, safe anywhere in the page. See [Passing data to scripts](#passing-data-to-scripts). Added by Laravel Omega. |
+| `js` | A value as JavaScript, safe anywhere in the page. See [Passing data to scripts](#passing-data-to-scripts). Added by Laravel Rust. |
 | `tojson` | A value as JSON. |
 | `bool` | Converts to `true` or `false`. |
 | `pprint` | A readable form of any value, for debugging. |
@@ -353,7 +353,7 @@ Application::configure()
 
 Packages and your application can each add filters. Your application's `with_views` runs after every provider's `register`, so its filters win when names collide.
 
-Laravel Omega re-exports MiniJinja as `laravel::view::minijinja` for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters you can add, such as `truncate` and `wordcount`.
+Laravel Rust re-exports MiniJinja as `laravel::view::minijinja` for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters you can add, such as `truncate` and `wordcount`.
 
 <a name="tests"></a>
 ## Tests
@@ -392,7 +392,7 @@ MiniJinja provides these functions:
 | `namespace(..)` | An object that keeps values set inside loops. See [Setting variables](#setting-variables). |
 | `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
 
-Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`. `mail_text` is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
+Laravel Rust adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`. `mail_text` is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
 
 <a name="layouts"></a>
 ## Layouts
@@ -537,7 +537,7 @@ To skip escaping, such as for text that already holds entities, mark individual 
 {% endcall %}
 ```
 
-Don't mark the whole map `safe`, since that turns it into a string, which `attributes(..)` doesn't accept. The output of `attributes(..)`, markup from [`with_html`](views.md#passing-markup), and markup from Laravel Omega's helpers are already safe. Plain escaped text usually works too: `"Tom & Jerry"` displays the same as the `safe` value above.
+Don't mark the whole map `safe`, since that turns it into a string, which `attributes(..)` doesn't accept. The output of `attributes(..)`, markup from [`with_html`](views.md#passing-markup), and markup from Laravel Rust's helpers are already safe. Plain escaped text usually works too: `"Tom & Jerry"` displays the same as the `safe` value above.
 
 For defaults whose names aren't valid arguments, pass `merge` a map first, as in `.merge({"aria-label": label}, class="icon")`. Duplicate classes are skipped, and each style ends with `;`. The component's defaults come first, followed by the other attributes in the order given.
 
@@ -561,7 +561,7 @@ A component built on another can add to its attributes and pass them along:
 Attribute names that aren't valid HTML, such as a name with a space or a quote, are errors. In Rust, attributes are `laravel::view::Attributes`.
 
 <a name="laravels-helpers"></a>
-## Laravel Omega's helpers
+## Laravel Rust's helpers
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite

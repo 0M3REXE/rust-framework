@@ -1,5 +1,5 @@
 //! First-party [Inertia](https://inertiajs.com) support: single-page apps
-//! with React, Vue or Svelte, routed and rendered by Laravel Omega.
+//! with React, Vue or Svelte, routed and rendered by Laravel Rust.
 //!
 //! Add a `HandleInertiaRequests` middleware to the `web` group:
 //!
@@ -640,7 +640,7 @@ fn config<T: Middleware>(middleware: &Arc<T>, failure: &Arc<Mutex<Option<Error>>
     }
 }
 
-/// Inertia keeps its flash data and validation errors in Laravel Omega's session.
+/// Inertia keeps its flash data and validation errors in Laravel Rust's session.
 impl ::inertia::Session for crate::session::Session {
     async fn get(&self, key: &str) -> Option<serde_json::Value> {
         Self::get(self, key)

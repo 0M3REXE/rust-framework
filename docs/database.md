@@ -33,14 +33,14 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega lets you work with your database in the SQL you already know. The `db::query!` macro binds your variables safely, and named connections built on [SQLx](https://github.com/launchbadge/sqlx) take care of read replicas, transactions, and after-commit work for you.
+Laravel Rust lets you work with your database in the SQL you already know. The `db::query!` macro binds your variables safely, and named connections built on [SQLx](https://github.com/launchbadge/sqlx) take care of read replicas, transactions, and after-commit work for you.
 
 This guide covers raw SQL. To build queries in Rust instead, use the [query builder](queries.md). To create and change tables, write [migrations](migrations.md).
 
 <a name="drivers"></a>
 ### Drivers
 
-Each driver is a Cargo feature on `laravel-omega`. A connection URL's scheme picks the driver:
+Each driver is a Cargo feature on `laravel-rust`. A connection URL's scheme picks the driver:
 
 | Feature | Driver | URL schemes |
 | --- | --- | --- |
@@ -48,16 +48,16 @@ Each driver is a Cargo feature on `laravel-omega`. A connection URL's scheme pic
 | `database-sqlite` | SQLite | `sqlite:` |
 | `database-mysql` | MySQL and MariaDB | `mysql://` for MySQL, `mariadb://` for MariaDB |
 
-MySQL and MariaDB share a driver, but each accepts statements the other rejects. The scheme tells Laravel Omega which server it talks to, so use `mariadb://` for a MariaDB server. With typed options, use `ConnectionConfig::mariadb` instead of `ConnectionConfig::mysql`. `connection.driver()` returns `Driver::MariaDb` for these connections, and the query builder writes MariaDB's SQL for them.
+MySQL and MariaDB share a driver, but each accepts statements the other rejects. The scheme tells Laravel Rust which server it talks to, so use `mariadb://` for a MariaDB server. With typed options, use `ConnectionConfig::mariadb` instead of `ConnectionConfig::mysql`. `connection.driver()` returns `Driver::MariaDb` for these connections, and the query builder writes MariaDB's SQL for them.
 
 No driver is on by default. The skeleton enables `database-postgres`. To add a driver, list its feature in `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-omega = { path = "../omega-framework", features = ["database-postgres", "database-sqlite"] }
+laravel-rust = { path = "../rust-framework", features = ["database-postgres", "database-sqlite"] }
 ```
 
-Without a driver feature, the `laravel::db` module doesn't exist. The `database` session driver then stops the application at startup, and the `database` cache store and queue connection return an error on first use. Laravel Omega re-exports SQLx as `laravel::db::sqlx`.
+Without a driver feature, the `laravel::db` module doesn't exist. The `database` session driver then stops the application at startup, and the `database` cache store and queue connection return an error on first use. Laravel Rust re-exports SQLx as `laravel::db::sqlx`.
 
 <a name="configuration"></a>
 ## Configuration
@@ -133,7 +133,7 @@ let sqlite = ConnectionConfig::new("sqlite://storage/app/database.sqlite?mode=rw
 
 `initialize` runs trusted SQL, in order, on every newly opened physical connection, including reconnects, but not on ordinary checkouts. If it fails, the pool never hands out that connection. Wrap dynamically built initialization SQL in `AssertSqlSafe`.
 
-Laravel Omega keeps SQLx's defaults for SQL modes, isolation level, timezone, and SQLite pragmas. For example, SQLx turns SQLite foreign keys on, though SQLite itself leaves them off, and the example above turns them off again.
+Laravel Rust keeps SQLx's defaults for SQL modes, isolation level, timezone, and SQLite pragmas. For example, SQLx turns SQLite foreign keys on, though SQLite itself leaves them off, and the example above turns them off again.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
@@ -150,9 +150,9 @@ primary.sticky = true;
 config.database.add_connection("primary", primary);
 ```
 
-Host overrides keep the source's port, database, credentials, and options. To change any of those, use `Endpoint::new(url)` instead. SQLite supports separate URL endpoints but not host overrides. With `read: None`, everything uses the writer. Pool settings, including `max_connections` and `acquire_timeout`, and initialization SQL apply to each host's pool separately. With multiple hosts, Laravel Omega picks one at random and tries another if one fails to connect. An unavailable reader returns an error rather than falling back to the writer.
+Host overrides keep the source's port, database, credentials, and options. To change any of those, use `Endpoint::new(url)` instead. SQLite supports separate URL endpoints but not host overrides. With `read: None`, everything uses the writer. Pool settings, including `max_connections` and `acquire_timeout`, and initialization SQL apply to each host's pool separately. With multiple hosts, Laravel Rust picks one at random and tries another if one fails to connect. An unavailable reader returns an error rather than falling back to the writer.
 
-Laravel Omega never parses your SQL, so routing follows the query method you call:
+Laravel Rust never parses your SQL, so routing follows the query method you call:
 
 | Operation | Destination | Marks records modified |
 | --- | --- | --- |
@@ -308,7 +308,7 @@ transaction.commit().await?;
 
 Resolve connections when you run a query rather than at startup, so that [scoped defaults](#scoped-default-connections) apply. If the default connection isn't defined, the connection-free form returns that error when the query runs. Handlers and services can also inject `Inject<laravel::db::DatabaseManager>` and call `database.default_connection()`, `database.connection("reporting")`, or `database.connect(config)`. Code that holds the application, such as a `booted` hook, uses `app.resolve::<DatabaseManager>().await`.
 
-Connections are driver-neutral. They return `AnyConnection`, `AnyQuery`, `AnyRow`, and `AnyQueryResult`, which have one variant for each enabled driver feature. A dependency can enable another driver, so a `match` on them needs a `_` arm. Laravel Omega doesn't translate SQL between databases, so use `connection.driver()` when you need dialect-specific SQL.
+Connections are driver-neutral. They return `AnyConnection`, `AnyQuery`, `AnyRow`, and `AnyQueryResult`, which have one variant for each enabled driver feature. A dependency can enable another driver, so a `match` on them needs a `_` arm. Laravel Rust doesn't translate SQL between databases, so use `connection.driver()` when you need dialect-specific SQL.
 
 Driver-neutral queries bind and decode `bool`, signed and unsigned integers, `f32` and `f64`, strings, byte slices, and `Option<T>` of any of them, plus the types in the sections below. SQL NULL always decodes into `Option<T>`. Integer decoding checks the range rather than truncating. MySQL supports the full `u64` range, while PostgreSQL and SQLite reject unsigned values above `i64::MAX` before acquiring a connection. Native PostgreSQL arrays aren't supported. `len` and `column_names` inspect a row's metadata.
 
@@ -472,7 +472,7 @@ let inserted = db::query!("INSERT INTO users (name) VALUES {...users(0)} RETURNI
 
 The first-row methods return `Option<T>`, and the all-row methods return `Vec<T>`. Without `_as`, they return rows instead. First-row methods don't limit how many records your SQL changes, and the database decides the order of returned rows.
 
-These methods always use the writer and track modifications like `insert`, `update`, and `delete`. PostgreSQL and SQLite support `RETURNING` on all three statements, MariaDB supports it on `INSERT` and `DELETE`, and standard MySQL doesn't support it. Laravel Omega never emulates `RETURNING` with a follow-up query.
+These methods always use the writer and track modifications like `insert`, `update`, and `delete`. PostgreSQL and SQLite support `RETURNING` on all three statements, MariaDB supports it on `INSERT` and `DELETE`, and standard MySQL doesn't support it. Laravel Rust never emulates `RETURNING` with a follow-up query.
 
 > [!WARNING]
 > These methods decode rows after the write executes, so a decoding error doesn't undo the write. Use a transaction when a mapping failure must roll the write back.
@@ -680,19 +680,19 @@ Bindings show their Rust type but redact their values. `.bind_visible(value)` op
 <a name="lost-connection-recovery"></a>
 ## Lost-connection recovery
 
-Laravel Omega doesn't replay a query after a lost connection unless you opt in:
+Laravel Rust doesn't replay a query after a lost connection unless you opt in:
 
 ```rust
 let count = connection.query("SELECT COUNT(*) FROM users")
     .retry_on_lost_connection().scalar::<i64>().await?.unwrap_or(0);
 ```
 
-This replays the query once after reconnecting. Use it only for idempotent queries, because even a `SELECT` can call a function with side effects. Laravel Omega never replays transactions, cursors, or commits.
+This replays the query once after reconnecting. Use it only for idempotent queries, because even a `SELECT` can call a function with side effects. Laravel Rust never replays transactions, cursors, or commits.
 
 <a name="transactions"></a>
 ## Transactions
 
-Transactions keep related writes together, and Laravel Omega handles the commit and rollback for you. `db::transaction` runs your closure in a transaction on the default connection's writer. It commits when the closure succeeds and rolls back when the closure returns an error:
+Transactions keep related writes together, and Laravel Rust handles the commit and rollback for you. `db::transaction` runs your closure in a transaction on the default connection's writer. It commits when the closure succeeds and rolls back when the closure returns an error:
 
 ```rust
 use laravel::db;
@@ -730,12 +730,12 @@ A few things to keep in mind:
 - A transaction runs one statement at a time. Queries you start together with `join!` take turns on its connection. If one `join!` branch runs a nested `db::transaction`, queries from the other branches fail with an error until it finishes, because they'd otherwise run inside its savepoint.
 - A query from a task started with `task::spawn` fails, because the task could outlive the transaction. Await the work inside the transaction, or use `task::background` to run it outside.
 - To write something that survives a rollback, such as an audit entry, use `db::default_connection()?.outside_transaction()`. On SQLite, which allows one writer at a time, that write waits for your transaction to finish, so do it before or after.
-- If a query is canceled before the database answers, such as by a timeout, Laravel Omega can't know whether it ran. The transaction rejects further queries and rolls back.
+- If a query is canceled before the database answers, such as by a timeout, Laravel Rust can't know whether it ran. The transaction rejects further queries and rolls back.
 
 <a name="cursors-in-transactions"></a>
 ### Cursors in transactions
 
-A cursor inside a transaction reads from the transaction's connection. On PostgreSQL, Laravel Omega fetches 1000 rows at a time, so an `each` callback can run other queries in between:
+A cursor inside a transaction reads from the transaction's connection. On PostgreSQL, Laravel Rust fetches 1000 rows at a time, so an `each` callback can run other queries in between:
 
 ```rust
 db::transaction(async |tx| {
@@ -769,7 +769,7 @@ transaction.commit().await?;
 
 Dropping an unfinished transaction rolls it back, and only the outermost commit makes data durable. Queries without `tx` join a manual transaction only inside `tx.scope(async |tx| { .. })`.
 
-If a statement fails in a way that leaves the transaction unusable, such as a PostgreSQL error you caught and ignored, Laravel Omega rejects further queries and the commit, and the error names the query that failed. Return the error from the closure so the transaction rolls back. Run schema changes outside transactions, because some statements, such as MySQL DDL, commit implicitly.
+If a statement fails in a way that leaves the transaction unusable, such as a PostgreSQL error you caught and ignored, Laravel Rust rejects further queries and the commit, and the error names the query that failed. Return the error from the closure so the transaction rolls back. Run schema changes outside transactions, because some statements, such as MySQL DDL, commit implicitly.
 
 <a name="retrying-concurrency-failures"></a>
 ### Retrying concurrency failures
@@ -824,7 +824,7 @@ tx.after_commit(async || Ok(())).await?;
 tx.commit().await?;
 ```
 
-Inside a nested transaction, the callback waits for the outermost commit, and Laravel Omega discards it if the nested transaction rolls back. A transaction's callbacks run in the order you registered them, after those of the transactions nested in it.
+Inside a nested transaction, the callback waits for the outermost commit, and Laravel Rust discards it if the nested transaction rolls back. A transaction's callbacks run in the order you registered them, after those of the transactions nested in it.
 
 `db::after_commit` and held events belong to the innermost transaction whose closure or `scope` is running, or to its open savepoint, whatever its connection. A transaction you begin on another connection inside a transaction's closure commits on its own, so its callbacks run when it commits, whatever happens to the outer transaction:
 
@@ -879,7 +879,7 @@ Providers can do the same in `boot`, and requests and commands can use `db::mana
 
 These methods affect pools that the whole application shares, so don't use them for per-request cleanup. Don't await `close` while holding a transaction from the same connection, since it waits for you to release it.
 
-A replaced, purged, or removed definition, or a one-off connection, closes its pools in the background once you drop the last handle, query, stream, or transaction. To close a definition's pools immediately, call `disconnect(name)` before replacing or removing it. Checked-out connections and transactions still finish, but native pool clones stop handing out connections. A native pool from `pool()` or `read_pool()` that outlives every handle to its connection becomes yours, and Laravel Omega no longer closes it, even at shutdown. To have Laravel Omega close it, keep the connection handle alongside it.
+A replaced, purged, or removed definition, or a one-off connection, closes its pools in the background once you drop the last handle, query, stream, or transaction. To close a definition's pools immediately, call `disconnect(name)` before replacing or removing it. Checked-out connections and transactions still finish, but native pool clones stop handing out connections. A native pool from `pool()` or `read_pool()` that outlives every handle to its connection becomes yours, and Laravel Rust no longer closes it, even at shutdown. To have Laravel Rust close it, keep the connection handle alongside it.
 
 The server closes database pools during [graceful shutdown](console.md#stopping-gracefully), after requests and background work finish, and console commands close them when they end. If you run your own server or runtime, call `manager.shutdown()` after draining your work.
 
@@ -901,6 +901,6 @@ Overrides nest, and each one restores the previous default when it ends, even on
 <a name="native-sqlx-access"></a>
 ## Native SQLx access
 
-When you need something Laravel Omega doesn't wrap, such as `query_as`, `raw_sql`, or backend-specific features, use SQLx directly. `connection.pool().await?` returns the writer pool, `read_pool().await?` returns the pool the current scope would read from, and `connection.acquire().await?` checks out a writer connection. Inside a transaction, use the transaction's own connection instead: `query.execute(&mut *tx.native().await?)`. `native` is available on a typed transaction, such as one from `db::default_connection_for::<db::sqlx::Postgres>()?.transaction(..)`. Drop the guard before running other queries in the transaction.
+When you need something Laravel Rust doesn't wrap, such as `query_as`, `raw_sql`, or backend-specific features, use SQLx directly. `connection.pool().await?` returns the writer pool, `read_pool().await?` returns the pool the current scope would read from, and `connection.acquire().await?` checks out a writer connection. Inside a transaction, use the transaction's own connection instead: `query.execute(&mut *tx.native().await?)`. `native` is available on a typed transaction, such as one from `db::default_connection_for::<db::sqlx::Postgres>()?.transaction(..)`. Drop the guard before running other queries in the transaction.
 
-Native queries bypass Laravel Omega's modification tracking, diagnostics, retries, and host failover. Call `set_record_modification_state(true)` after a native write if you rely on sticky reads. Inside a transaction, propagate native errors rather than catching them and continuing, and use Laravel Omega's transactions and savepoints rather than SQL `BEGIN` statements when you need after-commit callbacks. To use SQLx's compile-time query macros, enable SQLx's `macros` feature and manage their offline metadata yourself.
+Native queries bypass Laravel Rust's modification tracking, diagnostics, retries, and host failover. Call `set_record_modification_state(true)` after a native write if you rely on sticky reads. Inside a transaction, propagate native errors rather than catching them and continuing, and use Laravel Rust's transactions and savepoints rather than SQL `BEGIN` statements when you need after-commit callbacks. To use SQLx's compile-time query macros, enable SQLx's `macros` feature and manage their offline metadata yourself.

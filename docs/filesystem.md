@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega stores files on named local and S3-compatible disks behind one API, so your code reads and writes files the same way wherever they live. `laravel::storage` uses the default disk. `storage::disk` selects a configured disk:
+Laravel Rust stores files on named local and S3-compatible disks behind one API, so your code reads and writes files the same way wherever they live. `laravel::storage` uses the default disk. `storage::disk` selects a configured disk:
 
 ```rust
 use laravel::storage;
@@ -57,7 +57,7 @@ Storage operations run in an application context, including when you use an inje
 | `local` | `storage/app/private` | `/storage/private/local` | Signed URLs |
 | `public` | `storage/app/public` | `/storage` | Public downloads |
 
-Relative local roots resolve against the application base path. A mount is the URL path where Laravel Omega serves a disk's files. A new local disk has no mount unless its configuration includes `.mount(...)`:
+Relative local roots resolve against the application base path. A mount is the URL path where Laravel Rust serves a disk's files. A new local disk has no mount unless its configuration includes `.mount(...)`:
 
 ```rust
 use laravel::config::filesystems::LocalDisk;
@@ -75,7 +75,7 @@ config.filesystems.add_disk(
 
 Each mount must have a unique path other than `/`. The longest matching mount wins, so `/storage/private/local/invoice.pdf` belongs to the private disk, not the public disk mounted at `/storage`. URL generation returns an error if a file's URL would point into another disk's mount. Application routes take precedence over disk mounts. No symbolic link is required.
 
-Disk paths are relative to the disk's root, such as `reports/annual.pdf`, not paths on the host filesystem. Laravel Omega rejects absolute paths, `..` segments, and backslashes. Local operations can't follow symbolic links outside the configured root. The `.omega-storage-` filename prefix is reserved for temporary files used during writes.
+Disk paths are relative to the disk's root, such as `reports/annual.pdf`, not paths on the host filesystem. Laravel Rust rejects absolute paths, `..` segments, and backslashes. Local operations can't follow symbolic links outside the configured root. The `.omega-storage-` filename prefix is reserved for temporary files used during writes.
 
 `storage::build` creates a disk without adding it to the named configuration. These local disks can't generate file URLs, but application handlers can return their [download responses](#urls-and-http-responses).
 
@@ -98,7 +98,7 @@ Without explicit credentials, the AWS SDK finds credentials through its default 
 
 `S3Disk::from_env` reads `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT`, `AWS_URL`, `AWS_USE_PATH_STYLE_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. The default signing region is `us-east-1`. Looking up this disk requires a nonempty bucket name.
 
-Bucket policies and CDN configuration control public access. Laravel Omega doesn't send object access control lists, or ACLs, and has no per-file visibility methods. Generating a public URL doesn't make a private file public.
+Bucket policies and CDN configuration control public access. Laravel Rust doesn't send object access control lists, or ACLs, and has no per-file visibility methods. Generating a public URL doesn't make a private file public.
 
 <a name="reads-writes-and-metadata"></a>
 ## Reads, writes, and metadata
@@ -118,7 +118,7 @@ A stream can return an error after the read or write has started. Local writes r
 
 Once a local operation starts, cancelling the request can't stop it. For example, a directory deletion can finish after the caller stops waiting.
 
-S3 writes upload large files in 8 MiB parts, with at most 10,000 parts per file, which limits a streaming upload to about 78 GiB. Laravel Omega tries to abort failed uploads, but a process crash can leave unfinished uploads in the bucket. A bucket lifecycle rule can remove them.
+S3 writes upload large files in 8 MiB parts, with at most 10,000 parts per file, which limits a streaming upload to about 78 GiB. Laravel Rust tries to abort failed uploads, but a process crash can leave unfinished uploads in the bucket. A bucket lifecycle rule can remove them.
 
 `metadata` returns the file's size, its content type if known, and its modification time if available. `size`, `mime_type`, and `last_modified` return those values individually. Don't trust a MIME type as proof that the contents are valid or safe.
 
@@ -145,7 +145,7 @@ let path = avatar.store("avatars").disk("public").await?;
 let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
-`store` generates a filename and adds an extension when Laravel Omega recognizes the file's contents. `store_as` uses your filename. Both return a path relative to the disk's root. Neither uses the browser's filename automatically. `Disk::put_file` and `put_file_as` do the same on a disk handle.
+`store` generates a filename and adds an extension when Laravel Rust recognizes the file's contents. `store_as` uses your filename. Both return a path relative to the disk's root. Neither uses the browser's filename automatically. `Disk::put_file` and `put_file_as` do the same on a disk handle.
 
 <a name="copying-and-moving"></a>
 ## Copying and moving
@@ -190,7 +190,7 @@ If copying to the primary fails, the read still returns the fallback contents by
 | Temporary upload URL | Primary |
 | Delete a file or directory | Fallback first, then primary |
 
-Deleting from both disks prevents an old fallback file from reappearing on the next read. If an operation fails after changing one disk, Laravel Omega doesn't undo that change.
+Deleting from both disks prevents an old fallback file from reappearing on the next read. If an operation fails after changing one disk, Laravel Rust doesn't undo that change.
 
 `copy` writes the new file to the primary without promoting the original path. `move_to` moves the primary file if it exists, otherwise copies the fallback file to the new primary path, then deletes the original fallback file if present. Transfers to another disk read through the source disk, including promotion.
 

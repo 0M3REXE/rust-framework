@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-With Laravel Omega's HTTP client, fetching a GitHub profile, charging a card, or posting to a webhook takes a line or two. The client comes with default timeouts, retries, and error handling, and your tests can fake every response so they never touch the network.
+With Laravel Rust's HTTP client, fetching a GitHub profile, charging a card, or posting to a webhook takes a line or two. The client comes with default timeouts, retries, and error handling, and your tests can fake every response so they never touch the network.
 
 The client lives in `laravel::http::client` and is built on [reqwest](https://docs.rs/reqwest).
 
@@ -160,7 +160,7 @@ Attachment::from_data(png, "taylor.png")
 Attachment::from_path("storage/app/reports/q3.pdf")
 ```
 
-To forward a file your application has received, attach it as it is. The client streams it from its upload location, with its original name. Send it while you handle the request it came with, not in background work, because Laravel Omega [deletes uploads](requests.md#keeping-uploaded-files) once that request is done:
+To forward a file your application has received, attach it as it is. The client streams it from its upload location, with its original name. Send it while you handle the request it came with, not in background work, because Laravel Rust [deletes uploads](requests.md#keeping-uploaded-files) once that request is done:
 
 ```rust
 let photo = request.file("photo").or_abort(422)?;
@@ -168,7 +168,7 @@ let photo = request.file("photo").or_abort(422)?;
 client::post(storage_url).attach("photo", photo).await?;
 ```
 
-The client sends a file on disk with its own name, and a relative path resolves against your application's base path. The client guesses each file's content type from its name, such as `image/png` for `taylor.png`. A received file's content type comes from its bytes, when Laravel Omega recognizes their format. To send a different name or content type, use `named` and `mime`. Convert a received file with `Attachment::from(photo)` first:
+The client sends a file on disk with its own name, and a relative path resolves against your application's base path. The client guesses each file's content type from its name, such as `image/png` for `taylor.png`. A received file's content type comes from its bytes, when Laravel Rust recognizes their format. To send a different name or content type, use `named` and `mime`. Convert a received file with `Attachment::from(photo)` first:
 
 ```rust
 Attachment::from_path("storage/app/exports/1234.tmp").named("export.csv")
@@ -197,7 +197,7 @@ To say what content type you expect back, use `accept`, or `accept_json` for JSO
 client::get("https://example.com/users").accept_json().await?;
 ```
 
-Every request sends a `User-Agent` of `Laravel-Omega/` followed by the framework's version. To send your own, use `user_agent`, or change the default on the [client](#configuring-the-client).
+Every request sends a `User-Agent` of `Laravel-Rust/` followed by the framework's version. To send your own, use `user_agent`, or change the default on the [client](#configuring-the-client).
 
 An invalid header doesn't panic. Sending the request returns an `Error::Invalid` that names the header.
 
@@ -342,7 +342,7 @@ match client::get(url).ensure_successful().await {
 }
 ```
 
-With `?`, the error converts into a `laravel::Error`. Laravel Omega [reports](errors.md) a failure that reaches a handler and renders it as a `500`, with a message that names the URL and the start of the body:
+With `?`, the error converts into a `laravel::Error`. Laravel Rust [reports](errors.md) a failure that reaches a handler and renders it as a `500`, with a message that names the URL and the start of the body:
 
 ```
 the HTTP request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
@@ -436,7 +436,7 @@ Requests started with `client::get`, `client::post`, and the other module helper
 | --- | --- |
 | `timeout` | 30 seconds |
 | `connect_timeout` | 10 seconds |
-| `user_agent` | `Laravel-Omega/` and the framework's version |
+| `user_agent` | `Laravel-Rust/` and the framework's version |
 
 To change these defaults, register your own client with `app.instance`, which replaces the framework's client:
 
@@ -490,11 +490,11 @@ Client::new().configure_transport(|transport| {
 })
 ```
 
-To name reqwest types, use `laravel::http::client::reqwest`, so they always match the client's version. If your options need a reqwest feature that Laravel Omega doesn't enable, add `reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }` to your application's dependencies with that feature.
+To name reqwest types, use `laravel::http::client::reqwest`, so they always match the client's version. If your options need a reqwest feature that Laravel Rust doesn't enable, add `reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }` to your application's dependencies with that feature.
 
-TLS connections use [rustls](https://github.com/rustls/rustls) with its `ring` crypto provider, which Laravel Omega installs for the whole process unless your application installed one first. Avoid reqwest's `rustls` feature, which adds the `aws-lc-rs` provider and its C library.
+TLS connections use [rustls](https://github.com/rustls/rustls) with its `ring` crypto provider, which Laravel Rust installs for the whole process unless your application installed one first. Avoid reqwest's `rustls` feature, which adds the `aws-lc-rs` provider and its C library.
 
-The client builds the transport on the first network request. Configuration callbacks run in order after Laravel Omega sets the connect timeout. Concurrent first requests can run the callbacks concurrently, so keep them free of side effects. Hooks, fakes, retries, and request timeouts still apply. Use Laravel Omega's `timeout` methods for response deadlines. A timeout set directly on the transport also limits streamed responses, even when Laravel Omega's timeout is zero.
+The client builds the transport on the first network request. Configuration callbacks run in order after Laravel Rust sets the connect timeout. Concurrent first requests can run the callbacks concurrently, so keep them free of side effects. Hooks, fakes, retries, and request timeouts still apply. Use Laravel Rust's `timeout` methods for response deadlines. A timeout set directly on the transport also limits streamed responses, even when Laravel Rust's timeout is zero.
 
 To change transport options for one request, call the same method on its request builder:
 
@@ -743,7 +743,7 @@ let http = client::fake()
 <a name="fake-lifetime-and-isolation"></a>
 ### Fake lifetime and isolation
 
-Keep the handle that `client::fake()` returns alive while you exercise your application. When you drop the handle, Laravel Omega removes the fake and requests reach the network again. If you create a fake while another is active, the newer fake takes over until you drop it.
+Keep the handle that `client::fake()` returns alive while you exercise your application. When you drop the handle, Laravel Rust removes the fake and requests reach the network again. If you create a fake while another is active, the newer fake takes over until you drop it.
 
 A fake belongs to one application. It covers that application's requests, commands, and application scopes, so tests that run at the same time with their own applications never share a fake.
 

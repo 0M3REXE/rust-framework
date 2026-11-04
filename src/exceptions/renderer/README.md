@@ -1,4 +1,4 @@
-# Laravel Omega exception renderer
+# Laravel Rust exception renderer
 
 The HTML in `page.html` and the source-panel and context markup in `../page.rs`
 are ported from Laravel Classic's `show.blade.php` and components under
@@ -11,7 +11,7 @@ It retains Tailwind's MIT notice. It also includes styles from Tippy and
 tw-animate-css; their notices are in `THIRD-PARTY-LICENSES.txt`.
 To regenerate the upstream asset, check out that pinned revision and run
 `npm ci && npm run build` in its renderer directory, then copy `dist/styles.css`.
-Laravel Omega's small adaptations are in `../page.css` and need no build.
+Laravel Rust's small adaptations are in `../page.css` and need no build.
 If adding utility classes, ensure they exist in the compiled stylesheet or
 rebuild it with the new markup included in Tailwind's source scan.
 

@@ -19,14 +19,14 @@
 <a name="introduction"></a>
 ## Introduction
 
-Migrations are like version control for your database, so every copy of your application ends up with the same schema. Each migration is a Rust file that changes your schema with the [schema builder](schema.md) or with SQL. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` runs only the ones a database hasn't seen.
+Migrations are like version control for your database, so every copy of your application ends up with the same schema. Each migration is a Rust file that changes your schema with the [schema builder](schema.md) or with SQL. Laravel Rust records each migration it runs in a `migrations` table, so `migrate` runs only the ones a database hasn't seen.
 
 Migrations compile into your application's binary. A deployed server runs `./app migrate --force` without your source files.
 
 <a name="writing-migrations"></a>
 ## Writing migrations
 
-A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. [`make:migration`](#creating-a-migration) adds the timestamp for you. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records:
+A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. [`make:migration`](#creating-a-migration) adds the timestamp for you. Migrations run in file name order, and the name without `.rs` is the name Laravel Rust records:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -49,7 +49,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
 The [schema builder](schema.md) writes the DDL for the connection's database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite. Migrations also use the same [query API](database.md#raw-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `migrate` runs inside your application, so `config()` and the container work too.
 
-A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel Omega writes the migration's row in the `migrations` table in the same transaction. If any statement fails, PostgreSQL and SQLite keep neither the schema changes nor the row, so you can fix the migration and run it again.
+A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel Rust writes the migration's row in the `migrations` table in the same transaction. If any statement fails, PostgreSQL and SQLite keep neither the schema changes nor the row, so you can fix the migration and run it again.
 
 > [!WARNING]
 > On MySQL, a DDL statement such as `CREATE TABLE` commits everything before it and ends the transaction, so every statement after it commits as it runs. A failed migration can leave those changes behind. Only a migration without DDL rolls back as a whole.
@@ -98,7 +98,7 @@ pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
 }
 ```
 
-Each statement commits on its own, and Laravel Omega records the migration once `migrate` returns `Ok`. If `migrate` fails partway, the statements that already ran stay, and the next `migrate` command runs the whole migration again. Write these migrations so they're safe to run twice, as the `IF EXISTS` above does.
+Each statement commits on its own, and Laravel Rust records the migration once `migrate` returns `Ok`. If `migrate` fails partway, the statements that already ran stay, and the next `migrate` command runs the whole migration again. Write these migrations so they're safe to run twice, as the `IF EXISTS` above does.
 
 <a name="supporting-several-databases"></a>
 ### Supporting several databases
@@ -140,7 +140,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Don't edit a migration after another database, such as production, has run it. Laravel Omega records migrations by name, so that database never runs the edited version. If only your development database has run the migration, you can edit it, then rebuild the database with [`migrate:fresh`](#dropping-all-tables).
+Don't edit a migration after another database, such as production, has run it. Laravel Rust records migrations by name, so that database never runs the edited version. If only your development database has run the migration, you can edit it, then rebuild the database with [`migrate:fresh`](#dropping-all-tables).
 
 <a name="registering-migrations"></a>
 ## Registering migrations
@@ -201,7 +201,7 @@ If your PostgreSQL or MySQL connection names a database that doesn't exist yet, 
 ▲ The database `laravel` doesn't exist on the `postgres` connection.
 ```
 
-Laravel Omega creates the database with the connection's credentials, so its user needs permission to create databases. `--force` creates it without asking. With `--no-interaction` and without `--force`, `migrate` leaves the database missing and fails. For SQLite, add `?mode=rwc` to the connection URL, and the database file is created on first use.
+Laravel Rust creates the database with the connection's credentials, so its user needs permission to create databases. `--force` creates it without asking. With `--no-interaction` and without `--force`, `migrate` leaves the database missing and fails. For SQLite, add `?mode=rwc` to the connection URL, and the database file is created on first use.
 
 <a name="dropping-all-tables"></a>
 ### Dropping all tables

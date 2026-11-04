@@ -15,7 +15,7 @@
 //! ```
 //!
 //! The [`Engine`] for a view's extension renders the view's file.
-//! Laravel Omega has one built in, [`MiniJinja`], for `.html` files in
+//! Laravel Rust has one built in, [`MiniJinja`], for `.html` files in
 //! Jinja's syntax:
 //!
 //! ```html

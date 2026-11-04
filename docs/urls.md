@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's URL helpers build links to your routes and paths for templates, API responses, and redirects. Because a link names the route's handler, it follows the route when its URI changes, and the compiler catches every link to a handler you rename or remove.
+Laravel Rust's URL helpers build links to your routes and paths for templates, API responses, and redirects. Because a link names the route's handler, it follows the route when its URI changes, and the compiler catches every link to a handler you rename or remove.
 
 <a name="urls-for-routes"></a>
 ## URLs for routes
@@ -44,7 +44,7 @@ laravel::url::route(users::index, [("page", 2)])?;      // "http://example.com/u
 laravel::url::route(users::show, [("user", "1"), ("tab", "posts")])?;  // "http://example.com/users/1?tab=posts"
 ```
 
-Laravel Omega percent-encodes the values. To leave out trailing optional parameters, don't pass them:
+Laravel Rust percent-encodes the values. To leave out trailing optional parameters, don't pass them:
 
 ```rust
 // route.get("/archive/{year?}/{month?}", archive::show);
@@ -73,7 +73,7 @@ laravel::url::route(users::show, ("acme", 42))?;
 // "http://acme.example.com/users/42"
 ```
 
-Positional parameters fill the domain first, then the path. Always pass domain parameters, because Laravel Omega never takes them from the current request. Each one must be a single host label. The scheme and port come from the current request, or from `APP_URL` [outside of one](#outside-of-a-request). Redirects, templates, and signed URLs handle domains the same way.
+Positional parameters fill the domain first, then the path. Always pass domain parameters, because Laravel Rust never takes them from the current request. Each one must be a single host label. The scheme and port come from the current request, or from `APP_URL` [outside of one](#outside-of-a-request). Redirects, templates, and signed URLs handle domains the same way.
 
 <a name="your-own-types-as-parameters"></a>
 ### Your own types as parameters
@@ -127,7 +127,7 @@ let url = laravel::url::vendor_asset("inspire", "inspire.css");   // "http://exa
 <a name="signed-urls"></a>
 ## Signed URLs
 
-A signed URL has a signature in its query string, so Laravel Omega can verify that nobody changed the URL after it was created. Use one for a public link that must not be tampered with, such as an emailed unsubscribe link. Laravel Omega takes care of the signing for you, so you can focus on what the link does.
+A signed URL has a signature in its query string, so Laravel Rust can verify that nobody changed the URL after it was created. Use one for a public link that must not be tampered with, such as an emailed unsubscribe link. Laravel Rust takes care of the signing for you, so you can focus on what the link does.
 
 To create a signed URL, use `signed_route`:
 
@@ -146,7 +146,7 @@ let url = laravel::url::temporary_signed_route(invoices::download, 30.minutes(),
 let url = laravel::url::temporary_signed_route(invoices::download, laravel::now().end_of_day()?, invoice.id)?;
 ```
 
-A `std::time::Duration` or a `Timestamp` works too. Laravel Omega signs URLs with your application's `APP_KEY`, so signing fails without one. The `signature` and `expires` query parameters are reserved, so don't use those names for your own parameters.
+A `std::time::Duration` or a `Timestamp` works too. Laravel Rust signs URLs with your application's `APP_KEY`, so signing fails without one. The `signature` and `expires` query parameters are reserved, so don't use those names for your own parameters.
 
 <a name="validating-signed-route-requests"></a>
 ### Validating signed route requests
@@ -182,9 +182,9 @@ APP_SIGNED_URL_IGNORE=utm_source,utm_campaign,fbclid
 ```
 
 > [!WARNING]
-> Anyone can change ignored parameters, so don't trust their values. Laravel Omega never ignores the `expires` parameter.
+> Anyone can change ignored parameters, so don't trust their values. Laravel Rust never ignores the `expires` parameter.
 
-Laravel Omega checks a signed URL against the scheme and host of the incoming request. If your application runs behind a load balancer that terminates TLS, [trust the load balancer](middleware.md#trusting-proxies), so a URL signed for `https` isn't checked as `http`.
+Laravel Rust checks a signed URL against the scheme and host of the incoming request. If your application runs behind a load balancer that terminates TLS, [trust the load balancer](middleware.md#trusting-proxies), so a URL signed for `https` isn't checked as `http`.
 
 <a name="responding-to-invalid-signed-routes"></a>
 ### Responding to invalid signed routes

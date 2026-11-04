@@ -164,7 +164,7 @@ pub use serde as __serde;
 /// #[laravel::queue::job]
 /// impl NotSerializable { async fn handle(self) {} }
 /// ```
-pub use laravel_omega_macros::job;
+pub use laravel_rust_macros::job;
 
 /// Turn an async function into job [`Middleware`]: a struct named after the function.
 ///
@@ -208,7 +208,7 @@ pub use laravel_omega_macros::job;
 ///     }
 /// }
 /// ```
-pub use laravel_omega_macros::job_middleware as middleware;
+pub use laravel_rust_macros::job_middleware as middleware;
 
 /// Make a serializable struct a batch or chain [`Callback`], from the `impl` holding its async
 /// `then`, `catch` or `finally` methods. `#[callback(name = "..")]` stores it under another name.
@@ -282,7 +282,7 @@ pub use laravel_omega_macros::job_middleware as middleware;
 /// queue::batch([ImportRow]).then(finish_import(import_id)).await?;
 /// # Ok(()) }
 /// ```
-pub use laravel_omega_macros::queue_callback as callback;
+pub use laravel_rust_macros::queue_callback as callback;
 
 /// The application's queue connections, by name.
 ///

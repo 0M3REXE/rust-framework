@@ -10,7 +10,7 @@ use crate::context::Context;
 ///
 /// It's the system's time, unless a test has [traveled](crate::Application::travel) to another.
 ///
-/// Laravel Omega reads the time through `now` for signed URLs and sessions. Your code should too,
+/// Laravel Rust reads the time through `now` for signed URLs and sessions. Your code should too,
 /// so tests can move the time rather than wait.
 ///
 /// The result is a [`Zoned`](crate::time::Zoned), from [`laravel::time`](crate::time),

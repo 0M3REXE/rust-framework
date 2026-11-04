@@ -16,16 +16,16 @@
 <a name="introduction"></a>
 ## Introduction
 
-[Redis](https://redis.io) gives your application a fast place for counters, queues, and shared state. Laravel Omega gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
+[Redis](https://redis.io) gives your application a fast place for counters, queues, and shared state. Laravel Rust gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
 
 Redis support is the `redis` Cargo feature. It's off by default, so add it to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-omega = { path = "../omega-framework", features = ["redis"] }
+laravel-rust = { path = "../rust-framework", features = ["redis"] }
 ```
 
-Without the feature, the `laravel::redis` module doesn't exist. Laravel Omega re-exports the `redis` crate as `laravel::redis::client`, so you use the same version the framework does.
+Without the feature, the `laravel::redis` module doesn't exist. Laravel Rust re-exports the `redis` crate as `laravel::redis::client`, so you use the same version the framework does.
 
 The [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) can keep their data in Redis too, with their `redis` store or driver.
 
@@ -41,7 +41,7 @@ Your application's Redis settings live in `config.redis`. It defines two connect
 
 The URL holds everything else: `redis://` connects over TCP, `rediss://` over TLS, and `redis+unix:///run/redis.sock` over a Unix socket. Put credentials in the URL, as in `rediss://app:secret@redis.internal:6380`. Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/`, and `#`, so the password `p@ss` becomes `p%40ss`.
 
-A database in the URL, such as the `2` in `redis://redis.internal:6379/2` or `redis+unix:///run/redis.sock?db=2`, applies to both connections, and Laravel Omega ignores `REDIS_DB` and `REDIS_CACHE_DB`. The cache then shares that database with your application's data. In a config file, a connection's `database` replaces the database in its URL.
+A database in the URL, such as the `2` in `redis://redis.internal:6379/2` or `redis+unix:///run/redis.sock?db=2`, applies to both connections, and Laravel Rust ignores `REDIS_DB` and `REDIS_CACHE_DB`. The cache then shares that database with your application's data. In a config file, a connection's `database` replaces the database in its URL.
 
 To add a connection, write a config file:
 
@@ -266,7 +266,7 @@ If a subscription loses its connection, it reconnects and subscribes to the same
 
 A connection is lost when its socket closes, such as when Redis restarts, when a command gets no response within the response timeout, or when the server answers `READONLY` after a failover demotes it to a replica. The command that was running fails. The next command opens a new connection, which looks up the host again and selects the same database, so it reaches the new primary. If Redis is unreachable, opening the connection tries three more times, waiting up to a second between attempts, before the command fails.
 
-After a closed socket or a `READONLY` answer, reads such as `GET`, `HGETALL`, and `LRANGE` run once more on the new connection instead of failing. So do the writes that store the same values again: `SET` without options, `MSET`, and `HMSET`. Laravel Omega never repeats any other write, pipeline, transaction, or script, because the first attempt may already have run.
+After a closed socket or a `READONLY` answer, reads such as `GET`, `HGETALL`, and `LRANGE` run once more on the new connection instead of failing. So do the writes that store the same values again: `SET` without options, `MSET`, and `HMSET`. Laravel Rust never repeats any other write, pipeline, transaction, or script, because the first attempt may already have run.
 
 <a name="managing-connections-at-runtime"></a>
 ## Managing connections at runtime

@@ -1,7 +1,7 @@
 # CSRF protection
 
 - [Introduction](#introduction)
-- [How Laravel Omega protects your application](#how-laravel-protects-your-application)
+- [How Laravel Rust protects your application](#how-laravel-protects-your-application)
 - [Sending the token](#sending-the-token)
     - [Forms](#forms)
     - [JavaScript and Inertia](#javascript-and-inertia)
@@ -12,12 +12,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega protects your application from cross-site request forgery by default, so another site can't make a logged-in user's browser submit requests to your routes.
+Laravel Rust protects your application from cross-site request forgery by default, so another site can't make a logged-in user's browser submit requests to your routes.
 
 The `web` middleware group checks every request except `GET`, `HEAD`, and `OPTIONS`. It doesn't check stateless `api` routes.
 
 <a name="how-laravel-protects-your-application"></a>
-## How Laravel Omega protects your application
+## How Laravel Rust protects your application
 
 The `PreventRequestForgery` middleware, included in the `web` [middleware group](middleware.md#middleware-groups), combines two checks:
 
@@ -44,7 +44,7 @@ An HTML form sends the token in a hidden `_token` field. In a [view](templates.m
 <a name="javascript-and-inertia"></a>
 ### JavaScript and Inertia
 
-JavaScript requests usually need no extra work. Laravel Omega includes the token in an `XSRF-TOKEN` cookie on each response, and HTTP clients such as Axios and the [Inertia](inertia.md) client send it back in an `X-XSRF-TOKEN` header automatically.
+JavaScript requests usually need no extra work. Laravel Rust includes the token in an `XSRF-TOKEN` cookie on each response, and HTTP clients such as Axios and the [Inertia](inertia.md) client send it back in an `X-XSRF-TOKEN` header automatically.
 
 You may also send the token yourself in an `X-CSRF-TOKEN` header. Keep these rules in mind:
 
@@ -95,7 +95,7 @@ middleware.replace(PreventRequestForgery::new().allow_same_site());
 <a name="testing"></a>
 ## Testing
 
-Laravel Omega's [test client](testing.md) sends `Sec-Fetch-Site: same-origin`, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
+Laravel Rust's [test client](testing.md) sends `Sec-Fetch-Site: same-origin`, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
 
 ```rust
 app.post("/profile")

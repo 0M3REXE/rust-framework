@@ -74,7 +74,7 @@ pub struct InvoicePaidEmail {
 }
 ```
 
-Laravel Omega adds the notifiable's address to the email's recipients, alongside any recipients the mailable sets.
+Laravel Rust adds the notifiable's address to the email's recipients, alongside any recipients the mailable sets.
 
 <a name="sms-messages"></a>
 ### SMS messages
@@ -184,7 +184,7 @@ impl InvoicePaid {
 }
 ```
 
-`add` accepts only a channel that the notification and the notifiable both support. Laravel Omega then drops channels whose address or number is `None`.
+`add` accepts only a channel that the notification and the notifiable both support. Laravel Rust then drops channels whose address or number is `None`.
 
 `channels` runs once for each notifiable, before any message is built. It can't wait or fail, so it can't query the database. Load preferences before you send, such as with the users themselves:
 

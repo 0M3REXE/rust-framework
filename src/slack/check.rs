@@ -216,7 +216,7 @@ mod tests {
         text: String,
     }
 
-    #[laravel_omega_macros::slack_action(name = "tests.check.note")]
+    #[laravel_rust_macros::slack_action(name = "tests.check.note")]
     impl Note {
         async fn handle(self) {}
     }

@@ -392,7 +392,7 @@ pub trait ToChannel<C: Channel, N> {
 ///     }
 /// }
 /// ```
-pub use laravel_omega_macros::notification_channel as channel;
+pub use laravel_rust_macros::notification_channel as channel;
 
 /// The queued job that sends one message on a package channel...
 #[doc(hidden)]

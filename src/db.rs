@@ -92,10 +92,10 @@ pub use crate::__db_values as values;
 /// #[derive(serde::Serialize, serde::Deserialize, laravel::db::Enum)]
 /// enum Status { Active { id: i64 } }
 /// ```
-pub use laravel_omega_macros::Enum;
+pub use laravel_rust_macros::Enum;
 /// Map named struct fields from database columns, with optional `#[db(rename = "column")]` attributes.
 /// The derive uses the driver-neutral codecs. Missing columns and incompatible values return errors.
-pub use laravel_omega_macros::FromRow;
+pub use laravel_rust_macros::FromRow;
 /// Bind a serializable application type as JSON. When the type also implements `Deserialize`,
 /// it decodes from a JSON column too, so it works as a `FromRow` field.
 ///
@@ -108,7 +108,7 @@ pub use laravel_omega_macros::FromRow;
 /// db::query!("INSERT INTO users (preferences) VALUES ({preferences})").insert().await?;
 /// # Ok(()) }
 /// ```
-pub use laravel_omega_macros::Json;
+pub use laravel_rust_macros::Json;
 /// Compile a directory of migrations into the binary, returning [`Migrations`].
 ///
 /// The path is relative to the crate's `Cargo.toml`. Each `.rs` file in the directory, but not in
@@ -139,9 +139,9 @@ pub use laravel_omega_macros::Json;
 /// Editing a migration rebuilds the crate. Adding or removing one doesn't, because Cargo can't
 /// watch a directory for a macro. Have the crate's `build.rs` print
 /// `cargo::rerun-if-changed=database/migrations`, as the
-/// [migrations guide](https://github.com/laravel/omega-framework/blob/main/docs/migrations.md#rebuilding-after-adding-a-migration)
+/// [migrations guide](https://github.com/laravel/rust-framework/blob/main/docs/migrations.md#rebuilding-after-adding-a-migration)
 /// shows.
-pub use laravel_omega_macros::migrations;
+pub use laravel_rust_macros::migrations;
 /// Build a raw query with borrowed captured values and driver-specific placeholders.
 ///
 /// `{value}` or `{user.id}` binds a borrowed value. `{...values}` or `{...user.roles}`
@@ -206,7 +206,7 @@ pub use laravel_omega_macros::migrations;
 ///     db::query!(connection, "SELECT '{email}'");
 /// }
 /// ```
-pub use laravel_omega_macros::query;
+pub use laravel_rust_macros::query;
 /// Write SQL that the query builder doesn't model, binding captured values.
 ///
 /// A string literal follows `db::query!`'s template rules. `{value}` binds a borrowed value,
@@ -256,7 +256,7 @@ pub use laravel_omega_macros::query;
 /// ```compile_fail
 /// let fragment = laravel::db::raw!(String::from("votes > 1"));
 /// ```
-pub use laravel_omega_macros::raw;
+pub use laravel_rust_macros::raw;
 #[doc(hidden)]
 pub use serde::Serialize as __Serialize;
 #[doc(hidden)]

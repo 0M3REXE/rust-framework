@@ -22,7 +22,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega writes your logs to standard error, daily files, or both, as readable text or JSON, and tags each line with the request or command it came from, so you can see what your application is doing.
+Laravel Rust writes your logs to standard error, daily files, or both, as readable text or JSON, and tags each line with the request or command it came from, so you can see what your application is doing.
 
 Logging is built on [`tracing`](https://docs.rs/tracing), so if you've used it before, you already know how to log. Every crate that logs with `tracing`, including your packages and your database driver, writes to the same place in the same format.
 
@@ -43,7 +43,7 @@ The `logging` section of your [configuration](configuration.md) controls logging
 <a name="log-levels"></a>
 ### Log levels
 
-The level decides which messages Laravel Omega writes: `trace`, `debug`, `info`, `warn`, `error`, or `off`. It writes messages at the given level and above, so `info` writes `info`, `warn`, and `error` messages. Five more names work too, each mapped to the closest level. `notice` is `info`, `warning` is `warn`, and `critical`, `alert`, and `emergency` are `error`.
+The level decides which messages Laravel Rust writes: `trace`, `debug`, `info`, `warn`, `error`, or `off`. It writes messages at the given level and above, so `info` writes `info`, `warn`, and `error` messages. Five more names work too, each mapped to the closest level. `notice` is `info`, `warning` is `warn`, and `critical`, `alert`, and `emergency` are `error`.
 
 You may also give each module its own level with `tracing`'s filter syntax:
 
@@ -65,7 +65,7 @@ LOG_FORMAT=json
 <a name="channels"></a>
 ### Channels
 
-Channels decide where Laravel Omega writes your logs:
+Channels decide where Laravel Rust writes your logs:
 
 | Channel | Where |
 | --- | --- |
@@ -129,7 +129,7 @@ tracing::error!("The payment failed");
 <a name="structured-fields"></a>
 ### Structured fields
 
-Instead of formatting values into the message, pass them as fields. Laravel Omega writes them alongside the message, and in the `json` format your log aggregator can search them:
+Instead of formatting values into the message, pass them as fields. Laravel Rust writes them alongside the message, and in the `json` format your log aggregator can search them:
 
 ```rust
 tracing::info!(order.id = order.id, total = order.total, "The order was placed");
@@ -150,7 +150,7 @@ Every request runs inside a `request` span with its ID, method, path, and matche
 INFO request{id=4bf92f3577b34da6a3ce929d0e0e4736 method=GET path=/users/1 route=/users/{user}}: app::users: Looking up the user
 ```
 
-In the `json` format, the request span is the first object in the line's `spans` list. When the message isn't in a span of your own, the request span is also the line's `span` object. As each request finishes, Laravel Omega writes a line with its [status and duration](#framework-log-lines).
+In the `json` format, the request span is the first object in the line's `spans` list. When the message isn't in a span of your own, the request span is also the line's `span` object. As each request finishes, Laravel Rust writes a line with its [status and duration](#framework-log-lines).
 
 <a name="request-ids"></a>
 ### Request IDs
@@ -243,7 +243,7 @@ ERROR request{id=… method=GET path=/reports}: error reported error=panic at sr
 <a name="framework-log-lines"></a>
 ## Framework log lines
 
-Laravel Omega logs what it does under `laravel::` targets, with structured fields. Lines below `info` are quiet by default. Raise a target's level to see them:
+Laravel Rust logs what it does under `laravel::` targets, with structured fields. Lines below `info` are quiet by default. Raise a target's level to see them:
 
 ```ini
 LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug

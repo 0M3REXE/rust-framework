@@ -136,7 +136,7 @@ mod tests {
     #[case("emailNotificationSent", "Email Notification Sent")]
     #[case("EmailNotificationSent", "Email Notification Sent")]
     #[case("steve_jobs", "Steve Jobs")]
-    #[case("laravel-omega_framework", "Laravel Omega Framework")]
+    #[case("laravel-rust_framework", "Laravel Rust Framework")]
     #[case("  spaced   out  ", "Spaced Out")]
     #[case("don’t_stop", "Don’t Stop")]
     #[case("", "")]

@@ -44,7 +44,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega lets you describe a form's input as a plain Rust struct, annotate its fields with rules, and receive the validated struct in your handler. When validation fails, Laravel Omega sends the response that fits the request, so your handler only ever sees good data. API clients get a `422` JSON error, and browsers and Inertia get a redirect back to the form with errors and old input.
+Laravel Rust lets you describe a form's input as a plain Rust struct, annotate its fields with rules, and receive the validated struct in your handler. When validation fails, Laravel Rust sends the response that fits the request, so your handler only ever sees good data. API clients get a `422` JSON error, and browsers and Inertia get a redirect back to the form with errors and old input.
 
 <a name="typed-input"></a>
 ## Typed input
@@ -80,7 +80,7 @@ A `String` field already requires string input, so you don't need to add `string
 
 - Input comes from the query string and request body, as with [`Request`](requests.md). Your input middleware runs first, so `TrimStrings` and `ConvertEmptyStringsToNull` change the input before validation.
 - Rules inspect the submitted values, before serde defaults fill in missing fields.
-- Laravel Omega reports decoding errors and rule errors together, so a bad type in one field doesn't hide a length error in another.
+- Laravel Rust reports decoding errors and rule errors together, so a bad type in one field doesn't hide a length error in another.
 - The struct receives its declared fields, including fields without rules. Serde ignores other submitted keys unless you add `#[serde(deny_unknown_fields)]`. Map and `serde_json::Value` fields keep their contents.
 
 The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](hashing.md#password-length) by their written type, so type aliases, `flatten`, and `deserialize_with` need a [manual `Validate` implementation](#validating-in-a-handler). The derive doesn't support field names that contain literal dots, because dots in rule paths mean nesting.
@@ -88,10 +88,10 @@ The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `
 <a name="validation-responses"></a>
 ## Validation responses
 
-When validation fails, Laravel Omega responds based on the kind of request:
+When validation fails, Laravel Rust responds based on the kind of request:
 
 - JSON requests and routes in the `api` group receive a `422` with `message` and `errors`.
-- Browser forms in the `web` group redirect back with errors and old input in the session. Laravel Omega never flashes password fields.
+- Browser forms in the `web` group redirect back with errors and old input in the session. Laravel Rust never flashes password fields.
 - Inertia forms get the same redirect, and the next page receives the `errors` prop. Redirects after `PUT`, `PATCH`, and `DELETE` become `303`s, and errors survive an asset-version reload.
 - Browser requests to routes without a session can't carry errors through a redirect, so they receive the `422` error page instead.
 
@@ -151,7 +151,7 @@ If you leave out `authorize`, the impl doesn't compile. If you leave out `rules`
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
-`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized." Laravel Omega doesn't validate the input of a request that `authorize` rejects.
+`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized." Laravel Rust doesn't validate the input of a request that `authorize` rejects.
 
 `authorize` can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it. An error from `authorize`, such as a database outage, stops the request as an operational error.
 
@@ -519,13 +519,13 @@ async fn store(Valid(booking): Valid<Booking>) -> String {
 }
 ```
 
-An HTML `<input type="date">` submits text like `2024-02-29`. The rules check that text, then Serde builds a Jiff `Date`. Laravel Omega re-exports Jiff as `laravel::time`. Use `String` if the handler wants the submitted text, or `Option<Date>` for nullable dates.
+An HTML `<input type="date">` submits text like `2024-02-29`. The rules check that text, then Serde builds a Jiff `Date`. Laravel Rust re-exports Jiff as `laravel::time`. Use `String` if the handler wants the submitted text, or `Option<Date>` for nullable dates.
 
 `date` requires a real Gregorian date with ASCII digits and a four-digit year, so `2023-02-29` and `2024-04-31` fail. Relative dates, other formats, timestamps, and time zones fail too. Use [`datetime`](#date-times) for timestamps or [`date_format`](#date-formats) for other formats.
 
 The comparison rules compare two calendar dates or two [timestamps](#date-times). Comparing a date with a timestamp fails. The parameter always names a field, never a literal date or an expression like `"tomorrow"`. References resolve [like other field comparisons](#conditional-rules), and a missing, null, or malformed reference fails.
 
-Messages read like "The departure date field must be a date after or equal to arrival date." `:date` and `:other` hold the referenced field's label, or its path in words, so `arrival_date` and `arrivalDate` both read "arrival date". An invalid date uses the `date` message key, even on comparison rules. When several rules on one field produce the same date error, Laravel Omega reports it once.
+Messages read like "The departure date field must be a date after or equal to arrival date." `:date` and `:other` hold the referenced field's label, or its path in words, so `arrival_date` and `arrivalDate` both read "arrival date". An invalid date uses the `date` message key, even on comparison rules. When several rules on one field produce the same date error, Laravel Rust reports it once.
 
 <a name="date-times"></a>
 ### Date-times
@@ -750,7 +750,7 @@ struct Login {
 
 Rules still see the submitted input, so `accepted` on a defaulted field fails when the box is unchecked.
 
-Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Omega skips the rest of that field's rules and its children. It still checks other fields.
+Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Rust skips the rest of that field's rules and its children. It still checks other fields.
 
 <a name="database-records"></a>
 ### Database records
@@ -1200,7 +1200,7 @@ Rules must be `Send + Sync` and own their configuration. Always write `async fn 
 
 Like ordinary rules, custom rules skip missing fields, blank strings, and null on nullable fields. To see those values, override `fn implicit(&self) -> bool { true }`. `implicit` controls only whether the rule runs. It doesn't make the field required or stop later rules.
 
-Laravel Omega awaits rules one at a time in declaration order, inside the request's application context, so rules can resolve services with `laravel::resolve::<Service>().await?`.
+Laravel Rust awaits rules one at a time in declaration order, inside the request's application context, so rules can resolve services with `laravel::resolve::<Service>().await?`.
 
 <a name="async-rules"></a>
 ## Asynchronous checks
@@ -1240,7 +1240,7 @@ Use `RuleError::invalid` only when the input itself fails. Service, database, an
 
 Add `bail` to stop a field's remaining rules after its first failure, wherever it appears in the list. Other fields keep validating. Put cheap rules first so malformed input never reaches a service check, as `UniqueEmail` does [above](#async-rules).
 
-Inside `each(...)`, `bail` applies to each entry separately. On a nested object or collection, a failing parent rule with `bail` also skips the children. Without `bail`, Laravel Omega still collects child errors after a collection rule like `max_items` fails. Failed presence and acceptance rules always stop their field. Stopping the whole validator on the first failure isn't available yet.
+Inside `each(...)`, `bail` applies to each entry separately. On a nested object or collection, a failing parent rule with `bail` also skips the children. Without `bail`, Laravel Rust still collects child errors after a collection rule like `max_items` fails. Failed presence and acceptance rules always stop their field. Stopping the whole validator on the first failure isn't available yet.
 
 <a name="nested-objects"></a>
 ## Nested objects
@@ -1371,7 +1371,7 @@ Keys are literal strings, so `"a.b"` and `"*"` have no path or wildcard meaning.
 <a name="errors-and-old-input"></a>
 ## Errors and old input
 
-Laravel Omega stores errors in `InvalidInput`, a map of each field's messages. When a handler rejects input after its rules pass, return one with `invalid!`. Like a failed validation, it redirects a browser form back with the errors and old input, and gives JSON clients a `422`:
+Laravel Rust stores errors in `InvalidInput`, a map of each field's messages. When a handler rejects input after its rules pass, return one with `invalid!`. Like a failed validation, it redirects a browser form back with the errors and old input, and gives JSON clients a `422`:
 
 ```rust
 use laravel::validation::invalid;
@@ -1407,7 +1407,7 @@ MiniJinja templates read old input with `old`, optionally with a default:
 
 In Rust, `request.old("name")` returns `Option<serde_json::Value>` and understands dotted paths. Other view engines can read it through `template.session()` and `session.old("name")`. Both return `None` when the field was absent or there's no session, and reading doesn't consume the value. Old input and errors are available for the next request.
 
-Old input never includes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of it. When a failed validation or `invalid!` redirects back, Laravel Omega also leaves out every [`Password`](hashing.md#password-length) field of the type the request was validated with, at any depth and under any name, together with its `_confirmation` field. `Redirect::with_input` doesn't know the validated type, so it leaves out only the named fields. To keep other fields out, such as a `new_password` that you flash yourself, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
+Old input never includes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of it. When a failed validation or `invalid!` redirects back, Laravel Rust also leaves out every [`Password`](hashing.md#password-length) field of the type the request was validated with, at any depth and under any name, together with its `_confirmation` field. `Redirect::with_input` doesn't know the validated type, so it leaves out only the named fields. To keep other fields out, such as a `new_password` that you flash yourself, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms

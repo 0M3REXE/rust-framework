@@ -1,13 +1,13 @@
-# Laravel Omega documentation
+# Laravel Rust documentation
 
-Welcome to Laravel Omega! It's a full-stack web framework for Rust, with expressive APIs, clear conventions, frontend tooling, typed configuration, and async handlers.
+Welcome to Laravel Rust! It's a full-stack web framework for Rust, with expressive APIs, clear conventions, frontend tooling, typed configuration, and async handlers.
 
-If you're new here, start with [Installation](installation.md), then read [Routing](routing.md). Already know Laravel Classic? [Coming from Laravel Classic](coming-from-laravel.md) maps what you know to Laravel Omega.
+If you're new here, start with [Installation](installation.md), then read [Routing](routing.md). Already know Laravel Classic? [Coming from Laravel Classic](coming-from-laravel.md) maps what you know to Laravel Rust.
 
 <a name="the-prelude"></a>
 ### The prelude
 
-Most examples in these docs assume Laravel Omega's prelude:
+Most examples in these docs assume Laravel Rust's prelude:
 
 ```rust
 use laravel::prelude::*;

@@ -18,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega paginates [query builder](queries.md) results and [models](models.md). A paginator reads the current page from the request's `page` query parameter and fetches that page's rows. You can return a paginator from an API, pass it to an Inertia page, or render it in a view.
+Laravel Rust paginates [query builder](queries.md) results and [models](models.md). A paginator reads the current page from the request's `page` query parameter and fetches that page's rows. You can return a paginator from an API, pass it to an Inertia page, or render it in a view.
 
 <a name="basic-usage"></a>
 ## Basic usage

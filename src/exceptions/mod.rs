@@ -57,7 +57,7 @@ pub(crate) use self::boundary::ResponseBoundary;
 /// #[status(42)]
 /// struct NotAStatus;
 /// ```
-pub use laravel_omega_macros::Status;
+pub use laravel_rust_macros::Status;
 
 #[doc(hidden)]
 #[derive(Debug)]

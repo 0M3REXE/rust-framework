@@ -8,7 +8,7 @@ use super::CurrentRoute;
 use super::params_de::Parameters;
 use crate::error::{Error, abort};
 
-/// Domain and path parameters, parsed into a type, with Laravel Omega's errors.
+/// Domain and path parameters, parsed into a type, with Laravel Rust's errors.
 /// Optional parameters can be `Option` fields in a deserializable struct,
 /// or `Option` elements of a tuple, which are `None` when they're absent.
 ///

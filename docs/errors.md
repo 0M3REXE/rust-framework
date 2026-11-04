@@ -28,12 +28,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Error handling is ready the moment you create a Laravel Omega project. Return an error from a handler, and Laravel Omega logs it when it's a [failure](#failures-and-expected-outcomes) and renders it as a response: JSON for clients that expect it, and a page for everyone else. To customize reporting and rendering, use `with_exceptions` in `src/app.rs`.
+Error handling is ready the moment you create a Laravel Rust project. Return an error from a handler, and Laravel Rust logs it when it's a [failure](#failures-and-expected-outcomes) and renders it as a response: JSON for clients that expect it, and a page for everyone else. To customize reporting and rendering, use `with_exceptions` in `src/app.rs`.
 
 <a name="returning-errors"></a>
 ## Returning errors
 
-Handlers and middleware that can fail return `laravel::Result`. Laravel Omega's `Error` builds on [anyhow](https://docs.rs/anyhow), so almost any error, including an `anyhow::Result` from a library, converts with `?`. Unless the error has a status, it responds with `500 Internal Server Error`:
+Handlers and middleware that can fail return `laravel::Result`. Laravel Rust's `Error` builds on [anyhow](https://docs.rs/anyhow), so almost any error, including an `anyhow::Result` from a library, converts with `?`. Unless the error has a status, it responds with `500 Internal Server Error`:
 
 ```rust
 pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Json<User>> {
@@ -158,7 +158,7 @@ laravel::abort!(409, "That name is taken.");
 laravel::abort!(409, "The name `{name}` is taken.");
 ```
 
-The message takes the same arguments as `format!`. Laravel Omega reports `abort!(500)`, because it's a [failure](#failures-and-expected-outcomes), but not `abort!(404)`.
+The message takes the same arguments as `format!`. Laravel Rust reports `abort!(500)`, because it's a [failure](#failures-and-expected-outcomes), but not `abort!(404)`.
 
 Every abort helper takes the status as a number or a `StatusCode`, so `abort!(404)` and `abort!(StatusCode::NOT_FOUND)` are the same.
 
@@ -192,7 +192,7 @@ let user = users.find(id).await?.or_abort(404)?;
 <a name="headers"></a>
 ### Headers
 
-Any error can carry headers, such as `Retry-After` on a `429`. Laravel Omega sends them however the error is rendered:
+Any error can carry headers, such as `Retry-After` on a `429`. Laravel Rust sends them however the error is rendered:
 
 ```rust
 use laravel::http::header;
@@ -203,7 +203,7 @@ return Err(laravel::abort(429).with_header(header::RETRY_AFTER, "60"));
 <a name="invalid-input"></a>
 ## Invalid input
 
-When a request's input isn't valid, return `InvalidInput` with a message for each field that's wrong. The `invalid!` macro builds one and returns it. Laravel Omega handles it as a failed [validation](validation.md#errors-and-old-input). A browser form with a session redirects back with the errors and its old input, and other requests get a `422 Unprocessable Content`. JSON clients get a `message` and an `errors` object that lists each field's messages:
+When a request's input isn't valid, return `InvalidInput` with a message for each field that's wrong. The `invalid!` macro builds one and returns it. Laravel Rust handles it as a failed [validation](validation.md#errors-and-old-input). A browser form with a session redirects back with the errors and its old input, and other requests get a `422 Unprocessable Content`. JSON clients get a `message` and an `errors` object that lists each field's messages:
 
 ```rust
 use laravel::validation::invalid;
@@ -225,10 +225,10 @@ invalid!(email => "That email is already invited.");
 <a name="failures-and-expected-outcomes"></a>
 ## Failures and expected outcomes
 
-Laravel Omega treats an error according to its status:
+Laravel Rust treats an error according to its status:
 
-- **Failures.** A failure has a server status, such as `500` or `503`. Laravel Omega reports it, which means it logs the failure and passes it to your [reporters](#reporting-errors), and hides its details from users.
-- **Expected outcomes.** An expected outcome has any other status, usually a client status such as `404`, `403`, or invalid input's `422`. An `abort(304)` is one too. Laravel Omega doesn't report it, and it shows its message to the user.
+- **Failures.** A failure has a server status, such as `500` or `503`. Laravel Rust reports it, which means it logs the failure and passes it to your [reporters](#reporting-errors), and hides its details from users.
+- **Expected outcomes.** An expected outcome has any other status, usually a client status such as `404`, `403`, or invalid input's `422`. An `abort(304)` is one too. Laravel Rust doesn't report it, and it shows its message to the user.
 
 Every report includes the error's `location`, which is the `?` that converted it or the `abort` that created it.
 
@@ -248,19 +248,19 @@ pub async fn show(product: Product) -> laravel::Result<View> {
 }
 ```
 
-Laravel Omega logs the error with the request's [context](logging.md#adding-context) and passes it to your [reporters](#reporting-errors). Expected outcomes, such as `laravel::report(abort(404))`, and [ignored](#ignoring-errors-by-type) types aren't reported.
+Laravel Rust logs the error with the request's [context](logging.md#adding-context) and passes it to your [reporters](#reporting-errors). Expected outcomes, such as `laravel::report(abort(404))`, and [ignored](#ignoring-errors-by-type) types aren't reported.
 
 <a name="how-errors-are-rendered"></a>
 ## How errors are rendered
 
-Laravel Omega renders an error according to what the client asked for:
+Laravel Rust renders an error according to what the client asked for:
 
 - **JSON.** Requests that [expect JSON](requests.md#content-negotiation) get a body such as `{ "message": "Not Found" }`. Every request to a route in the `api` group gets JSON.
 - **Pages.** Every other request gets your application's [error page](#error-pages), if it has one, or a plain page with the status and its message.
 
 Unless [debug mode](#debug-mode) is on, a failure's message shows as "Server Error", so a message meant for your logs never reaches your users.
 
-Laravel Omega renders an error where it happens, with the request as the handler received it, so a custom error response can use what middleware set up, such as the session. The response then passes back out through your middleware. Headers that a handler returns alongside an error, such as `([(header::RETRY_AFTER, "60")], abort(429))`, stay on the response.
+Laravel Rust renders an error where it happens, with the request as the handler received it, so a custom error response can use what middleware set up, such as the session. The response then passes back out through your middleware. Headers that a handler returns alongside an error, such as `([(header::RETRY_AFTER, "60")], abort(429))`, stay on the response.
 
 <a name="debug-mode"></a>
 ### Debug mode
@@ -291,7 +291,7 @@ To give errors your application's look, add a [view](views.md) named for a statu
 {% endblock %}
 ```
 
-The view receives the `status` and the `message`, which is "Server Error" for a failure. The most specific view wins. If no view matches, or the view itself fails to render, Laravel Omega uses the plain built-in page instead. JSON requests still get JSON, and failures still get the debug page in debug mode.
+The view receives the `status` and the `message`, which is "Server Error" for a failure. The most specific view wins. If no view matches, or the view itself fails to render, Laravel Rust uses the plain built-in page instead. JSON requests still get JSON, and failures still get the debug page in debug mode.
 
 An [Inertia](inertia.md) application can render errors as a page component instead. Return the component's name from your `HandleInertiaRequests` middleware's `error_page` method:
 
@@ -321,11 +321,11 @@ Error pages get the status reason as their title, such as `Not Found`, and the m
 <a name="panics"></a>
 ### Panics
 
-If a handler panics, Laravel Omega catches the panic and renders it as a `500`, the same as a returned failure, so your middleware and error pages, such as [Inertia's](inertia.md#error-pages), still apply. The panic is [logged](logging.md#errors-and-panics) with the file and line where it happened, and your application carries on serving other requests.
+If a handler panics, Laravel Rust catches the panic and renders it as a `500`, the same as a returned failure, so your middleware and error pages, such as [Inertia's](inertia.md#error-pages), still apply. The panic is [logged](logging.md#errors-and-panics) with the file and line where it happened, and your application carries on serving other requests.
 
-A panic in one of your error renderers or pages is caught too. Laravel Omega reports it and answers with a built-in `500`. In debug mode, that's always JSON with the panic message, whatever the request accepts. Otherwise, it's a plain "Server Error" page or JSON body.
+A panic in one of your error renderers or pages is caught too. Laravel Rust reports it and answers with a built-in `500`. In debug mode, that's always JSON with the panic message, whatever the request accepts. Otherwise, it's a plain "Server Error" page or JSON body.
 
-A panic while Laravel Omega reads a [streamed response](responses.md#streamed-responses) comes after the status was sent, so it can't become an error page. Laravel Omega reports the panic and ends the response abruptly, so the client can tell it was cut short.
+A panic while Laravel Rust reads a [streamed response](responses.md#streamed-responses) comes after the status was sent, so it can't become an error page. Laravel Rust reports the panic and ends the response abruptly, so the client can tell it was cut short.
 
 <a name="customizing-the-error-handler"></a>
 ## Customizing the error handler
@@ -342,7 +342,7 @@ Application::configure()
 <a name="reporting-errors"></a>
 ### Reporting errors
 
-Laravel Omega logs failures with their type and causes. To also send failures of a type somewhere else, such as an error tracker, register a reporter for that type:
+Laravel Rust logs failures with their type and causes. To also send failures of a type somewhere else, such as an error tracker, register a reporter for that type:
 
 ```rust
 exceptions.report(|error: &PaymentGatewayDown| {
@@ -350,7 +350,7 @@ exceptions.report(|error: &PaymentGatewayDown| {
 });
 ```
 
-To report every failure, whatever its type, use `report_all`. It receives Laravel Omega's `Error`, which you can [inspect](#inspecting-errors) for its type and causes:
+To report every failure, whatever its type, use `report_all`. It receives Laravel Rust's `Error`, which you can [inspect](#inspecting-errors) for its type and causes:
 
 ```rust
 exceptions.report_all(|error| {
@@ -372,7 +372,7 @@ exceptions.dont_report::<ClientDisconnected>();
 <a name="keeping-input-out-of-old-input"></a>
 ### Keeping input out of old input
 
-When an invalid form redirects back, its input is flashed to the session as [old input](validation.md#errors-and-old-input). Laravel Omega never flashes `password`, `password_confirmation`, or `current_password`. To keep other sensitive fields out of the session, list them with `dont_flash`. Use dots for nested fields:
+When an invalid form redirects back, its input is flashed to the session as [old input](validation.md#errors-and-old-input). Laravel Rust never flashes `password`, `password_confirmation`, or `current_password`. To keep other sensitive fields out of the session, list them with `dont_flash`. Use dots for nested fields:
 
 ```rust
 exceptions.dont_flash(["ssn", "card.number", "card.cvc"]);
@@ -391,7 +391,7 @@ exceptions.status::<PaymentFailed>(402).render(|error: &PaymentFailed, _request,
 });
 ```
 
-Laravel Omega sends the renderer's response as it is, so include the status, or the response will be a `200`. Your renderer also decides between JSON and a page, so check [`expects_json`](requests.md#content-negotiation) if it serves both. This one renders an [Inertia page](inertia.md#rendering-an-error-as-a-page) for browsers:
+Laravel Rust sends the renderer's response as it is, so include the status, or the response will be a `200`. Your renderer also decides between JSON and a page, so check [`expects_json`](requests.md#content-negotiation) if it serves both. This one renders an [Inertia page](inertia.md#rendering-an-error-as-a-page) for browsers:
 
 ```rust
 exceptions.status::<CardDeclined>(402).render(|error: &CardDeclined, request, status| {
@@ -405,7 +405,7 @@ exceptions.status::<CardDeclined>(402).render(|error: &CardDeclined, request, st
 });
 ```
 
-When a type has several renderers, Laravel Omega tries the one registered last first, and a renderer that returns `None` passes the error to the next. Your application's renderers are registered after every package's, so they take precedence and can still leave some errors to the package.
+When a type has several renderers, Laravel Rust tries the one registered last first, and a renderer that returns `None` passes the error to the next. Your application's renderers are registered after every package's, so they take precedence and can still leave some errors to the package.
 
 <a name="adjusting-every-error-response"></a>
 ### Adjusting every error response

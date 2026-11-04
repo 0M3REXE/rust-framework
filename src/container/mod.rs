@@ -81,7 +81,7 @@ use crate::error::{Error, Result};
 /// #[laravel::container::singleton]
 /// async fn invalid(number: u32) -> laravel::Result<String> { Ok(number.to_string()) }
 /// ```
-pub use laravel_omega_macros::singleton;
+pub use laravel_rust_macros::singleton;
 
 /// Register a struct as a service, built from its resolved fields.
 ///
@@ -118,7 +118,7 @@ pub use laravel_omega_macros::singleton;
 /// #[service(transient)]
 /// pub struct Report;
 /// ```
-pub use laravel_omega_macros::Service;
+pub use laravel_rust_macros::Service;
 
 /// A value a [`#[singleton]`](singleton) function or [`#[derive(Service)]`](Service) struct
 /// receives as its service is built.

@@ -133,7 +133,7 @@ use crate::context::Context;
 /// #[laravel::event::listener]
 /// async fn invalid(_: laravel::event::Event<String>) -> bool { false }
 /// ```
-pub use laravel_omega_macros::listener;
+pub use laravel_rust_macros::listener;
 
 /// Give an event type `dispatch` and `dispatch_background` methods.
 ///
@@ -166,7 +166,7 @@ pub use laravel_omega_macros::listener;
 /// #[event(after_commit)]
 /// struct Invalid<T>(T);
 /// ```
-pub use laravel_omega_macros::Event;
+pub use laravel_rust_macros::Event;
 
 /// A read-only handle to an event shared by every listener of one dispatch.
 ///

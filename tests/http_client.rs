@@ -139,7 +139,7 @@ async fn requests_send_their_json_bodies_query_and_headers() {
         assert_eq!(echoed["content_type"], "application/json");
         assert_eq!(echoed["accept"], "application/json");
         assert_eq!(echoed["authorization"], "Bearer secret");
-        assert_eq!(echoed["user_agent"], format!("Laravel-Omega/{}", laravel::VERSION));
+        assert_eq!(echoed["user_agent"], format!("Laravel-Rust/{}", laravel::VERSION));
         assert_eq!(echoed["body"], r#"{"name":"Taylor"}"#);
     })
     .await;

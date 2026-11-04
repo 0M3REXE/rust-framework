@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 
 /// Keeps encoded cache values by key: the contract behind every cache driver.
 ///
-/// Laravel Omega has [`MemoryStore`](super::MemoryStore), [`DiscardStore`](super::DiscardStore), and
+/// Laravel Rust has [`MemoryStore`](super::MemoryStore), [`DiscardStore`](super::DiscardStore), and
 /// database and Redis stores. A package adds another by implementing this trait and registering a
 /// named factory with [`Drivers::extend`](super::Drivers::extend):
 ///

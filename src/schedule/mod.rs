@@ -76,7 +76,7 @@ pub struct Schedule {
 /// }
 /// ```
 ///
-/// Laravel Omega discovers these functions in the application's `app` library crate, so the
+/// Laravel Rust discovers these functions in the application's `app` library crate, so the
 /// application registers nothing. They run after every provider's tasks and before
 /// [`with_schedule`](crate::foundation::ApplicationBuilder::with_schedule) callbacks. Packages opt
 /// in with [`Registrar::discover`](crate::container::Registrar::discover).
@@ -85,7 +85,7 @@ pub struct Schedule {
 /// #[laravel::schedule::tasks]
 /// async fn schedule(schedule: &mut laravel::schedule::Schedule) {}
 /// ```
-pub use laravel_omega_macros::schedule_tasks as tasks;
+pub use laravel_rust_macros::schedule_tasks as tasks;
 
 /// A function that [`macro@tasks`] registers for discovery.
 #[doc(hidden)]
