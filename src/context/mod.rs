@@ -254,6 +254,23 @@ impl Context {
     }
 
     /// Run a future in this context, so helpers work inside it.
+    ///
+    /// [`laravel::task::spawn`](crate::task::spawn) does this for you. To use `tokio::spawn`
+    /// directly, run the task's future in the context. The task shares the context, so `once`
+    /// still computes each value once. It doesn't carry the tracing span, so instrument the
+    /// future yourself:
+    ///
+    /// ```no_run
+    /// use laravel::context::Context;
+    ///
+    /// # async fn example() {
+    /// let context = Context::current().expect("handling a request");
+    ///
+    /// tokio::spawn(context.scope(async {
+    ///     let url = laravel::url::to("/users");
+    /// }));
+    /// # }
+    /// ```
     pub fn scope<F: Future>(self, future: F) -> impl Future<Output = F::Output> {
         #[cfg(feature = "database")]
         return crate::db::defaults::scope(
