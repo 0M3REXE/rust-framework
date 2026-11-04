@@ -1023,7 +1023,9 @@ impl Request {
         &self.input
     }
 
-    /// An input value, by dot-notation path: `input("user.name")`.
+    /// An input value, by dot-notation path: `input("user.name")`. Form fields such as
+    /// `user[name]` and `tags[]` nest the same way as JSON, as `user.name` and `tags.0`. Form
+    /// fields nested more than 64 levels deep are ignored.
     pub fn input(&self, path: &str) -> Option<&Value> {
         input::get(&self.input, path)
     }
@@ -1129,7 +1131,8 @@ impl Request {
     /// ```
     ///
     /// Forms and query strings send every value as text, so numbers and
-    /// booleans are read from it: `?max_price=9.99` is an `f64`.
+    /// booleans are read from it: `?max_price=9.99` is an `f64`. Numbers must fit the requested
+    /// type, and floats must be finite.
     ///
     /// # Errors
     ///
@@ -1248,11 +1251,16 @@ impl Request {
     /// so numbers and booleans are read from it: `age=42` is a `u32`, and a
     /// checkbox's `on` is `true`.
     ///
+    /// Nested fields such as `address[city]` or `items[0][sku]` deserialize into nested structs
+    /// and lists. A list holds its entries in index order, even when the form sends `items[1]`
+    /// before `items[0]`. A `null` field counts as missing unless its type is an `Option`.
+    ///
     /// # Errors
     ///
     /// Fails with [`InvalidInput`](crate::validation::InvalidInput), a `422 Unprocessable
     /// Content`, naming every field that doesn't match the type: a missing
-    /// `email` is "The email field is required."
+    /// `email` is "The email field is required." In input of more than about a thousand values,
+    /// the error names only the first missing fields.
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T> {
         super::typed::deserialize_input(&self.input)
             .map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))

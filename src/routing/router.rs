@@ -39,6 +39,22 @@ use crate::http::{IntoMiddleware, MiddlewareGroup};
 /// [`Request`](crate::http::Request), and whose return value is a response.
 /// Each route is identified by its handler. [`route(show_user, 1)`](crate::url::route)
 /// is the URL of the route that `show_user` handles.
+///
+/// Write URIs as readable text. The router percent-encodes their static text the way browsers
+/// do, so `/café` matches `/caf%C3%A9`, and links use the encoded form. To match literal braces,
+/// write `{{` and `}}`, so `/{{draft}}` matches `/%7Bdraft%7D`.
+///
+/// Optional parameters, such as `{page?}`, must be whole segments at the end of the URI. A route
+/// with optional parameters is one route for URL generation and `route:list`, so registering
+/// another route for one of its paths and the same method is an error.
+///
+/// The application checks its routes when it starts, and fails to start if two routes share a
+/// method, domain, and URI, or if the router can't tell two URIs apart.
+///
+/// A request that matches no route and no file in `public/` reaches the
+/// [`fallback`](Self::fallback), or gets a `404`. A request with the wrong method for a route
+/// gets a `405` with an `Allow` header listing the route's methods. An `OPTIONS` request to a
+/// route that doesn't handle `OPTIONS` gets that `Allow` header with a `200`.
 #[derive(Debug, Default)]
 pub struct Router {
     routes: Vec<Route>,
@@ -186,8 +202,9 @@ impl Router {
 
     /// Redirect one URI to another with a `302 Found`. Parameters that the
     /// destination names are filled in from the request's parameters, wherever
-    /// they appear. The application fails to start if the destination names a
-    /// parameter the route doesn't have.
+    /// they appear, and each value is percent-encoded. A wildcard such as `{*slug}` keeps its
+    /// slashes. In an absolute destination, only the path, query string, and fragment take
+    /// parameters.
     ///
     /// ```
     /// use laravel::routing::Router;
@@ -195,8 +212,18 @@ impl Router {
     /// fn routes(route: &mut Router) {
     ///     route.redirect("/articles/{post}", "/posts/{post}.html");
     ///     route.redirect("/tags/{tag}", "/search?tag={tag}");
+    ///     route.redirect("/old/{page?}", "/posts/{page?}");
     /// }
     /// ```
+    ///
+    /// Write a parameter that's optional in the route as `{name?}` in the destination too. When the
+    /// request leaves it out, a placeholder that is a whole segment is dropped with its slash, so
+    /// `/old` redirects to `/posts`. A placeholder within a segment or in the query string becomes
+    /// empty.
+    ///
+    /// The application fails to start if the destination names a parameter the route doesn't
+    /// have, names an optional parameter without `?`, or fills in a segment after one that may be
+    /// left out.
     #[track_caller]
     pub fn redirect(&mut self, from: &str, to: &str) -> &mut Route {
         self.redirect_with(from, to, StatusCode::FOUND)
@@ -313,6 +340,14 @@ impl Router {
 
     /// Group routes on a host, optionally capturing labels such as `{account}`.
     ///
+    /// A pattern is a host without a scheme or port. Matching is case-insensitive, ignores the
+    /// port, and uses the host that [trusted proxies](crate::http::MiddlewareConfig::trust_proxies)
+    /// report. Each parameter matches exactly one nonempty label, so `{account}.example.com`
+    /// doesn't match `example.com` or `a.b.example.com`, and captured labels are lowercase.
+    /// Parameter names must be distinct across the domain and the path.
+    ///
+    /// Routes with a domain take precedence over routes without one, which answer on every
+    /// trusted host. Among routes with a domain, the first registered wins.
     /// ```
     /// use laravel::routing::Router;
     ///

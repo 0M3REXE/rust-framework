@@ -35,7 +35,12 @@ use crate::exceptions::panic;
 ///
 /// It's `text/plain` unless you set a [`content_type`](Streamed::content_type).
 /// It tells proxies such as nginx not to buffer it, so each chunk reaches the
-/// client as soon as it's sent.
+/// client as soon as it's sent. The framework's middleware, including the `web` group's,
+/// pass it through without buffering.
+///
+/// A stream runs in the request's context, so helpers such as `view()` and `url::route` work in
+/// it, and its logs are tagged with the request. A stream that panics is reported, and the
+/// response ends abruptly.
 #[must_use = "a streamed response does nothing unless it's returned"]
 pub struct Streamed {
     body: Body,
