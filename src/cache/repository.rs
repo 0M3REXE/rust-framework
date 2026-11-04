@@ -23,6 +23,17 @@ const TARGET: &str = crate::foundation::logging::CACHE_TARGET;
 /// a value back as another type is an error rather than a miss. The repository prefixes every key
 /// with the cache prefix. Repositories are cheap to clone and share their store.
 ///
+/// The repository stores `None` like any other value, so [`remember`](Self::remember) doesn't run
+/// again for a callback that returned `None`. Lifetimes in calendar units count from
+/// `laravel::now()` in UTC. Values expire on the application's clock, so time travel in tests
+/// expires them, except in the Redis store, which expires values on Redis's clock. The database
+/// store rounds expiration times up to the next whole second.
+///
+/// Each key the repository reads, writes, or removes, and each flush, logs a `debug` line on the
+/// `laravel::cache` target with the store's name, the key without the prefix, and `duration_ms`.
+/// Writes also log `ttl_seconds`. For `many` and `put_many`, each key's line has the whole batch's
+/// duration. Counters, `touch`, locks, and the keys `flexible` keeps for itself aren't logged.
+///
 /// A repository's operations panic outside the application. To use a repository in a task,
 /// spawn the task with [`laravel::task::spawn`](crate::task::spawn), not `tokio::spawn`.
 ///
@@ -71,7 +82,9 @@ impl Repository {
     ///
     /// Writing a key through any repository for the store forgets the value remembered for that
     /// key, and flushing forgets every value. The repository doesn't log a read of a remembered
-    /// value as a cache hit or miss again.
+    /// value as a cache hit or miss again. A value that another process writes shows up in the
+    /// next request's memo. Work spawned with [`laravel::task`](crate::task) shares its caller's
+    /// memo.
     ///
     /// ```no_run
     /// # #[derive(serde::Deserialize)] struct Settings;

@@ -64,6 +64,9 @@ impl Drivers {
     /// service resolution, and the definition of the store it creates. The factory runs on the
     /// store's first cache operation, in a context of its own, as a service's factory does. If the
     /// factory fails or panics, that operation fails, and the next operation calls the factory again.
+    /// A factory that resolves a service whose own factory uses the store fails with a "depends on
+    /// itself" error. The application's `with_cache` callbacks run after every provider's
+    /// `register`, so their registrations replace the providers'.
     pub fn extend<S, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where
         S: Store,

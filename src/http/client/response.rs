@@ -52,7 +52,7 @@ impl Response {
         self.status.is_success()
     }
 
-    /// Whether the status is `3xx`. The client follows redirects, so this is rare.
+    /// Whether the status is `3xx`. The client follows up to 10 redirects, so this is rare.
     pub fn redirect(&self) -> bool {
         self.status.is_redirection()
     }

@@ -81,7 +81,11 @@ impl LocalDisk {
             public: false,
         }
     }
-    /// Set the HTTP mount path.
+    /// Set the HTTP mount path, where the application serves the disk's files. Each mount needs
+    /// a path of its own other than `/`. The longest matching mount wins, so
+    /// `/storage/private/local/invoice.pdf` belongs to a disk mounted there, not to one mounted at
+    /// `/storage`. Generating a URL that would point into another disk's mount fails. Application
+    /// routes take precedence over mounts.
     pub fn mount(mut self, mount: impl Into<String>) -> Self {
         self.mount = Some(mount.into());
         self
@@ -130,6 +134,11 @@ pub struct S3Disk {
 impl S3Disk {
     /// Read bucket, region, endpoint, public URL, addressing, and credentials from `AWS_*` variables.
     /// Missing explicit credentials use the AWS default credential provider chain.
+    ///
+    /// It reads `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT`, `AWS_URL`,
+    /// `AWS_USE_PATH_STYLE_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and
+    /// `AWS_SESSION_TOKEN`. The region defaults to `us-east-1`. Looking up the disk fails when the
+    /// bucket name is empty.
     pub fn from_env(env: &Env) -> Self {
         let mut disk = Self::new(
             env.get::<String>("AWS_BUCKET").unwrap_or_default(),

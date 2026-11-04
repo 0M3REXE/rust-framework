@@ -22,6 +22,9 @@ use crate::time::ExactDuration;
 /// and `DB_CACHE_LOCK_TABLE`, and the `redis` store reads `REDIS_CACHE_CONNECTION` and
 /// `REDIS_CACHE_LOCK_CONNECTION`. Reading configuration opens no store.
 ///
+/// When `default` names no store, the application doesn't start. A store's name isn't part of its
+/// keys, so two stores that use one table share their values.
+///
 /// ```
 /// use laravel::config::Env;
 /// use laravel::config::cache::{Cache, DatabaseStore};
@@ -102,7 +105,8 @@ pub enum StoreConfig {
     Memory,
     /// In a database table, which the application creates with the cache table schema.
     Database(DatabaseStore),
-    /// In Redis, through a named Redis connection. Needs the `redis` feature.
+    /// In Redis, through a named Redis connection. Needs the `redis` feature. Without it, every
+    /// operation on the store fails, so a failover store moves on to its next store.
     Redis(RedisStore),
     /// Nowhere: every read misses. Use it to turn caching off.
     Discard,
@@ -133,6 +137,17 @@ impl StoreConfig {
 
     /// A store using other stores, by name, in order. Each operation uses the first store that
     /// doesn't fail, so the cache keeps working while one store is down.
+    ///
+    /// When a store fails, operations skip it for the next 10 seconds, then try it again. The last
+    /// store is never skipped, and when every store fails, the operation returns the last store's
+    /// error. An error about the value, such as incrementing a value that isn't an integer, comes
+    /// back from the store that holds the value rather than failing over.
+    ///
+    /// Values aren't copied between stores. A value written to a later store during an outage is
+    /// hidden while the first store works, and can reappear during a later outage, even after it's
+    /// forgotten or flushed. Locks always use the first store, so while it's down, lock operations
+    /// return its error. Each name must be a configured store, and the stores can't lead back to
+    /// this one, or the application doesn't start.
     ///
     /// ```
     /// use laravel::config::cache::{Cache, StoreConfig};
@@ -208,6 +223,23 @@ impl From<CustomStore> for StoreConfig {
 }
 
 /// A store keeping values in a database table and locks in another, with the `database` driver.
+///
+/// Keys include the cache prefix and must fit the table's `key` column. Table names may contain
+/// only letters, digits, and underscores, optionally qualified by a schema. A store without a
+/// `connection` uses the default connection at the time of each operation, including a scoped
+/// default from [`db::using_connection`](crate::db::using_connection).
+///
+/// Inside a transaction on the store's connection, cache operations join the transaction. A
+/// rollback discards their writes, and other processes see them only after the commit. A
+/// [memo](crate::cache::Repository::memo) doesn't roll back, so it can return a discarded value
+/// until its scope ends. Reads may use a read replica unless the connection is sticky, but `add`
+/// and counters read from the writer. On PostgreSQL and MySQL, locks stay outside any transaction,
+/// so other processes see them at once and a rollback doesn't release them. On SQLite, which allows
+/// one writer, a lock joins the transaction.
+///
+/// The store prunes expired values and locks in the background after a write, at most once per
+/// [`prune_every`](Self::prune_every) interval. Requests never wait for the prune. A failed prune
+/// logs a warning and runs again later.
 ///
 /// ```
 /// use laravel::config::cache::DatabaseStore;
