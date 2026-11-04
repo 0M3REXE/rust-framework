@@ -363,6 +363,10 @@ pub trait ToChannel<C: Channel, N> {
 /// `send` takes the route and the message, and its argument types become the channel's
 /// [`Route`](Channel::Route) and [`Message`](Channel::Message). The attribute registers the
 /// channel's delivery job, which allows three attempts, ten seconds and then a minute apart.
+/// The job stores the route and the message encrypted with the application key, so both must be
+/// `Serialize` and `Deserialize`. `send` runs in the application's context, both in the code that
+/// sends the notification and on the queue worker. The application fails to boot when two
+/// channels or jobs share a name.
 ///
 /// ```
 /// use laravel::http::client;
@@ -607,9 +611,11 @@ impl<'a, N: Sync> PendingNotification<'a, N> {
     /// result.
     ///
     /// Awaiting picks each notifiable's channels and builds every message before it sends any,
-    /// so a message that fails to build sends none. Email goes through the default mailer, and
-    /// text messages through the default SMS sender, one after another. The send doesn't wait
-    /// for a database transaction to commit. Dropping it unawaited sends nothing.
+    /// so a message that fails to build sends none. A text message to an invalid number counts as
+    /// a message that fails to build. Email goes through the default mailer, and text messages
+    /// through the default SMS sender, one after another. If a provider rejects a message, the
+    /// send stops and returns its error, and the messages before it are already sent. The send
+    /// doesn't wait for a database transaction to commit. Dropping it unawaited sends nothing.
     #[track_caller]
     pub fn send<T: Notification<N>>(self, notification: T) -> PendingSend<'a, N, T> {
         PendingSend {
