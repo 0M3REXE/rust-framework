@@ -648,7 +648,10 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `whereJsonDoesntContain` skips rows where the path is missing on PostgreSQL and MySQL | `!json_contains(..)` matches those rows on every driver |
 | `whereFullText` falls back to `english` for an unknown PostgreSQL language | `db::search(..).language(..)` uses the configuration you name, and a mode for the other driver fails instead of being ignored |
 | `whereVectorSimilarTo` accepts a string and generates its embedding | Vector methods take a precomputed `&[f32]` embedding. `similar_to` always orders by similarity, so use `cosine_distance` to keep your own ordering |
-| `lazy`, `lazyById`, `chunkById` on any key type, `paginate`, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. There's no pagination yet, and updates and deletes can't join |
+| `lazy`, `lazyById`, `chunkById` on any key type, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. Updates and deletes can't join |
+| `paginate()` takes `$perPage`, `$columns`, `$pageName`, and `$page` | `paginate(15)` takes the page size, and `.page_name(..)` and `.page(..)` choose the page. Select columns on the query. A model has no default `$perPage` |
+| A paginator renders its links with `$paginator->links()`, through Tailwind or Bootstrap Blade views | A paginator serializes the same JSON, `links` included, and renders no HTML. Render `links` in your Inertia page or [view](pagination.md#rendering-links-in-views) |
+| `cursorPaginate` | Not built yet. Use `simple_paginate`, or `chunk_by_id` outside a request |
 
 <a name="differs-models"></a>
 ### Models
@@ -1289,4 +1292,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: polymorphic relationships, query pagination, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: polymorphic relationships, cursor pagination, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

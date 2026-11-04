@@ -12,6 +12,7 @@ use super::{Column, Model, ModelNotFound, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Condition, Decode, IntoExpr, col};
 use crate::db::{On, Source};
+use crate::pagination::{Paginate, Paginator, SimplePaginator};
 
 /// A query of `M`.
 #[doc(hidden)]
@@ -64,6 +65,38 @@ impl<M: Model> Builder<M> {
         let loaders = self.eager.clone();
         let rows = self.model_rows().get::<M>();
         async move { loaded(loaders, rows.await?, location).await }
+    }
+
+    /// Count the matching models, then fetch the requested page of `per_page` models, with the query's
+    /// relations loaded. The page comes from the current request's `page` query parameter, and a
+    /// page size of 0 is 1. When nothing matches, it runs only the count.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub title: String }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let posts = Post::query().order_by(Post::id.desc()).paginate(15).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn paginate(&self, per_page: u64) -> Paginate<Paginator<M>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::paginate(query, per_page, |page| Box::pin(page.get()))
+    }
+
+    /// Fetch the requested page of `per_page` models, with the query's relations loaded, without
+    /// counting every matching model. It fetches one model more than the page holds, to learn
+    /// whether another page follows.
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn simple_paginate(&self, per_page: u64) -> Paginate<SimplePaginator<M>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::simple_paginate(query, per_page, |page| Box::pin(page.get()))
     }
 
     /// The first matching model, or `None` when no row matches.

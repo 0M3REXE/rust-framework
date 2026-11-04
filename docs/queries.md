@@ -641,6 +641,12 @@ let busy_days = db::table("orders")
 db::table("users").order_by("id").for_page(3, 15); // limit 15 offset 30
 ```
 
+To read the page from the request and link to the other pages, use `paginate` instead. [Pagination](pagination.md) covers it:
+
+```rust
+let users = db::table("users").order_by("id").paginate::<User>(15).await?;
+```
+
 <a name="conditional-clauses"></a>
 ## Conditional clauses
 

@@ -1,0 +1,640 @@
+//! Pages of results, with the links that move between them.
+//!
+//! ```no_run
+//! # use laravel::model::model;
+//! # #[model] #[derive(Clone, serde::Serialize)] pub struct User { pub id: i64, pub name: String }
+//! # async fn example() -> laravel::Result<()> {
+//! use laravel::db;
+//!
+//! let users = User::query().order_by(User::name).paginate(15).await?;
+//! let emails = db::table("users").select(["email"]).order_by("id").simple_paginate::<String>(50).await?;
+//! # Ok(()) }
+//! ```
+//!
+//! A paginator reads its page from the current request's `page` query parameter, and serializes
+//! with its items under `data`, beside its page numbers and links. See
+//! [Pagination](https://github.com/laravel/omega-framework/blob/main/docs/pagination.md).
+
+use std::borrow::Cow;
+use std::fmt;
+#[cfg(feature = "database")]
+use std::future::IntoFuture;
+
+#[cfg(feature = "database")]
+use futures_util::future::BoxFuture;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::{Serialize, Serializer};
+
+use crate::context::Context;
+
+/// The characters a query component keeps unencoded: letters, digits, and `-_.~`.
+const QUERY_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
+
+/// A page of items, with the total number of items and a link to every page. A query's
+/// [`paginate`](crate::db::Builder::paginate) counts the matching rows, then fetches one page.
+///
+/// It serializes with the items under `data`, and with `current_page`, `last_page`, `per_page`,
+/// `total`, `from`, `to`, `path`, the page URLs, and `links`, a list of page links to render.
+#[derive(Clone, Debug)]
+pub struct Paginator<T> {
+    items: Vec<T>,
+    total: u64,
+    pages: Pages,
+    on_each_side: u64,
+}
+
+/// A page of items that knows only whether another page follows. A query's
+/// [`simple_paginate`](crate::db::Builder::simple_paginate) fetches one row more than the page
+/// holds instead of counting every row, so it suits large tables and "load more" lists.
+///
+/// It serializes like [`Paginator`], without `last_page`, `total`, `last_page_url`, and `links`,
+/// and with `current_page_url`.
+#[derive(Clone, Debug)]
+pub struct SimplePaginator<T> {
+    items: Vec<T>,
+    has_more: bool,
+    pages: Pages,
+}
+
+/// Which page a paginator holds, and how its page URLs are built.
+#[derive(Clone, Debug)]
+struct Pages {
+    current: u64,
+    per_page: u64,
+    name: String,
+    path: String,
+    /// The query parameters that page URLs carry, beside the page.
+    query: Vec<(String, String)>,
+    /// The current request's query parameters, for `with_query_string`.
+    request_query: Vec<(String, String)>,
+}
+
+impl Pages {
+    /// The page `name` names in the current request's query, unless `page` is given. A page that
+    /// isn't a whole number of at least 1 is page 1. Page URLs start from the request's URL.
+    fn current(name: &str, page: Option<u64>, per_page: u64) -> Self {
+        let context = Context::current();
+        let (path, request_query) = match context.as_ref().and_then(Context::page) {
+            Some((url, query)) => (
+                url,
+                serde_urlencoded::from_str::<Vec<(String, String)>>(query).unwrap_or_default(),
+            ),
+            None => (context.as_ref().map_or("/", Context::root).to_owned(), Vec::new()),
+        };
+        let requested = || {
+            request_query
+                .iter()
+                .find(|(key, _)| key == name)
+                .and_then(|(_, value)| value.parse::<u64>().ok())
+        };
+
+        Self {
+            current: page.or_else(requested).unwrap_or(1).max(1),
+            per_page: per_page.max(1),
+            name: name.to_owned(),
+            path,
+            query: Vec::new(),
+            request_query,
+        }
+    }
+
+    /// The 0-based index of the page's first item.
+    const fn offset(&self) -> u64 {
+        (self.current - 1).saturating_mul(self.per_page)
+    }
+
+    fn url(&self, page: u64) -> String {
+        let mut url = self.path.clone();
+        let mut separator = if url.contains('?') { '&' } else { '?' };
+        let page = page.max(1).to_string();
+        let parameters = self.query.iter().map(|(key, value)| (key.as_str(), value.as_str()));
+        for (key, value) in parameters.chain([(self.name.as_str(), page.as_str())]) {
+            url.push(separator);
+            url.extend(utf8_percent_encode(key, QUERY_COMPONENT));
+            url.push('=');
+            url.extend(utf8_percent_encode(value, QUERY_COMPONENT));
+            separator = '&';
+        }
+
+        url
+    }
+
+    fn append(&mut self, key: String, value: String) {
+        if key == self.name {
+            return;
+        }
+        self.query.retain(|(existing, _)| *existing != key);
+        self.query.push((key, value));
+    }
+
+    fn with_query_string(&mut self) {
+        for (key, value) in std::mem::take(&mut self.request_query) {
+            if key != self.name {
+                self.query.push((key, value));
+            }
+        }
+    }
+
+    /// The 1-based positions of the first and last items of a page with `count` items.
+    fn range(&self, count: usize) -> (Option<u64>, Option<u64>) {
+        if count == 0 {
+            return (None, None);
+        }
+        let from = self.offset() + 1;
+
+        (Some(from), Some(from + count as u64 - 1))
+    }
+}
+
+impl<T> Paginator<T> {
+    /// A paginator for one page of items, out of `total` items. Page URLs start from the current
+    /// request's URL. Page numbers and page sizes have a minimum of 1.
+    ///
+    /// ```
+    /// use laravel::pagination::Paginator;
+    ///
+    /// let page = Paginator::new(vec!["Taylor", "Abigail"], 12, 2, 3);
+    /// assert_eq!(page.last_page(), 6);
+    /// assert!(page.has_more_pages());
+    /// ```
+    pub fn new(items: Vec<T>, total: u64, per_page: u64, current_page: u64) -> Self {
+        Self::of(items, total, Pages::current("page", Some(current_page), per_page))
+    }
+
+    const fn of(items: Vec<T>, total: u64, pages: Pages) -> Self {
+        Self {
+            items,
+            total,
+            pages,
+            on_each_side: 3,
+        }
+    }
+
+    /// The items on this page.
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
+    /// The items on this page, by value.
+    pub fn into_items(self) -> Vec<T> {
+        self.items
+    }
+
+    /// Replace each item with what `map` returns, such as a response struct for a model.
+    pub fn map<U>(self, map: impl FnMut(T) -> U) -> Paginator<U> {
+        Paginator {
+            items: self.items.into_iter().map(map).collect(),
+            total: self.total,
+            pages: self.pages,
+            on_each_side: self.on_each_side,
+        }
+    }
+
+    /// The page number, starting at 1.
+    pub const fn current_page(&self) -> u64 {
+        self.pages.current
+    }
+
+    /// The number of the last page. With no items, it's 1.
+    pub fn last_page(&self) -> u64 {
+        self.total.div_ceil(self.pages.per_page).max(1)
+    }
+
+    /// The number of items a page holds.
+    pub const fn per_page(&self) -> u64 {
+        self.pages.per_page
+    }
+
+    /// The number of items on every page together.
+    pub const fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// Whether a page follows this one.
+    pub fn has_more_pages(&self) -> bool {
+        self.current_page() < self.last_page()
+    }
+
+    /// The URL of page `page`.
+    pub fn url(&self, page: u64) -> String {
+        self.pages.url(page)
+    }
+
+    /// The URL of the previous page, or `None` on the first page.
+    pub fn previous_page_url(&self) -> Option<String> {
+        (self.current_page() > 1).then(|| self.url(self.current_page() - 1))
+    }
+
+    /// The URL of the next page, or `None` on the last page.
+    pub fn next_page_url(&self) -> Option<String> {
+        self.has_more_pages().then(|| self.url(self.current_page() + 1))
+    }
+
+    /// Keep the current request's query parameters, such as filters and sorting, in page URLs.
+    #[must_use]
+    pub fn with_query_string(mut self) -> Self {
+        self.pages.with_query_string();
+        self
+    }
+
+    /// Add a query parameter to page URLs: `appends("sort", "votes")`.
+    #[must_use]
+    pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
+        self.pages.append(key.into(), value.to_string());
+        self
+    }
+
+    /// Build page URLs from `path` instead of the request's URL, such as `/admin/users`.
+    #[must_use]
+    pub fn with_path(mut self, path: impl Into<String>) -> Self {
+        self.pages.path = path.into();
+        self
+    }
+
+    /// Link to `count` pages on each side of the current page in `links`. The default is 3.
+    #[must_use]
+    pub const fn on_each_side(mut self, count: u64) -> Self {
+        self.on_each_side = count;
+        self
+    }
+
+    /// The page links to render: the previous page, the pages around the current page with the
+    /// first and last two pages, and the next page. `...` stands for the pages left out.
+    fn links(&self) -> Vec<Link> {
+        let current = self.current_page();
+        let mut links = vec![Link::Page {
+            url: self.previous_page_url(),
+            label: Cow::Borrowed("&laquo; Previous"),
+            page: (current > 1).then(|| current - 1),
+            active: false,
+        }];
+        for (index, range) in self.windows().into_iter().enumerate() {
+            if index > 0 {
+                links.push(Link::Gap);
+            }
+            links.extend(range.map(|page| Link::Page {
+                url: Some(self.url(page)),
+                label: Cow::Owned(page.to_string()),
+                page: Some(page),
+                active: page == current,
+            }));
+        }
+        links.push(Link::Page {
+            url: self.next_page_url(),
+            label: Cow::Borrowed("Next &raquo;"),
+            page: self.has_more_pages().then(|| current + 1),
+            active: false,
+        });
+
+        links
+    }
+
+    /// The runs of page numbers that `links` shows, with a gap between each run.
+    #[expect(clippy::single_range_in_vec_init, reason = "each range is one run of page links")]
+    fn windows(&self) -> Vec<std::ops::RangeInclusive<u64>> {
+        let (current, last, side) = (self.current_page(), self.last_page(), self.on_each_side);
+        if last < side * 2 + 8 {
+            return vec![1..=last];
+        }
+        let window = side + 4;
+        let start = 1..=2;
+        let finish = last - 1..=last;
+
+        if current <= window {
+            vec![1..=window + side, finish]
+        } else if current > last - window {
+            vec![start, last + 1 - (window + side)..=last]
+        } else {
+            vec![start, current - side..=current + side, finish]
+        }
+    }
+}
+
+impl<T> SimplePaginator<T> {
+    /// The items on this page.
+    pub fn items(&self) -> &[T] {
+        &self.items
+    }
+
+    /// The items on this page, by value.
+    pub fn into_items(self) -> Vec<T> {
+        self.items
+    }
+
+    /// Replace each item with what `map` returns, such as a response struct for a model.
+    pub fn map<U>(self, map: impl FnMut(T) -> U) -> SimplePaginator<U> {
+        SimplePaginator {
+            items: self.items.into_iter().map(map).collect(),
+            has_more: self.has_more,
+            pages: self.pages,
+        }
+    }
+
+    /// The page number, starting at 1.
+    pub const fn current_page(&self) -> u64 {
+        self.pages.current
+    }
+
+    /// The number of items a page holds.
+    pub const fn per_page(&self) -> u64 {
+        self.pages.per_page
+    }
+
+    /// Whether a page follows this one.
+    pub const fn has_more_pages(&self) -> bool {
+        self.has_more
+    }
+
+    /// The URL of page `page`.
+    pub fn url(&self, page: u64) -> String {
+        self.pages.url(page)
+    }
+
+    /// The URL of the previous page, or `None` on the first page.
+    pub fn previous_page_url(&self) -> Option<String> {
+        (self.current_page() > 1).then(|| self.url(self.current_page() - 1))
+    }
+
+    /// The URL of the next page, or `None` on the last page.
+    pub fn next_page_url(&self) -> Option<String> {
+        self.has_more.then(|| self.url(self.current_page() + 1))
+    }
+
+    /// Keep the current request's query parameters, such as filters and sorting, in page URLs.
+    #[must_use]
+    pub fn with_query_string(mut self) -> Self {
+        self.pages.with_query_string();
+        self
+    }
+
+    /// Add a query parameter to page URLs: `appends("sort", "votes")`.
+    #[must_use]
+    pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
+        self.pages.append(key.into(), value.to_string());
+        self
+    }
+
+    /// Build page URLs from `path` instead of the request's URL, such as `/admin/users`.
+    #[must_use]
+    pub fn with_path(mut self, path: impl Into<String>) -> Self {
+        self.pages.path = path.into();
+        self
+    }
+}
+
+/// An entry of a paginator's `links`.
+enum Link {
+    Page {
+        url: Option<String>,
+        label: Cow<'static, str>,
+        page: Option<u64>,
+        active: bool,
+    },
+    /// The pages between two runs of links.
+    Gap,
+}
+
+impl Serialize for Link {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Page<'a> {
+            url: &'a Option<String>,
+            label: &'a str,
+            page: Option<u64>,
+            active: bool,
+        }
+        #[derive(Serialize)]
+        struct Gap {
+            url: Option<String>,
+            label: &'static str,
+            active: bool,
+        }
+
+        match self {
+            Self::Page {
+                url,
+                label,
+                page,
+                active,
+            } => Page {
+                url,
+                label,
+                page: *page,
+                active: *active,
+            }
+            .serialize(serializer),
+            Self::Gap => Gap {
+                url: None,
+                label: "...",
+                active: false,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for Paginator<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Page<'a, T> {
+            current_page: u64,
+            data: &'a [T],
+            first_page_url: String,
+            from: Option<u64>,
+            last_page: u64,
+            last_page_url: String,
+            links: Vec<Link>,
+            next_page_url: Option<String>,
+            path: &'a str,
+            per_page: u64,
+            prev_page_url: Option<String>,
+            to: Option<u64>,
+            total: u64,
+        }
+
+        let (from, to) = self.pages.range(self.items.len());
+        Page {
+            current_page: self.current_page(),
+            data: &self.items,
+            first_page_url: self.url(1),
+            from,
+            last_page: self.last_page(),
+            last_page_url: self.url(self.last_page()),
+            links: self.links(),
+            next_page_url: self.next_page_url(),
+            path: &self.pages.path,
+            per_page: self.per_page(),
+            prev_page_url: self.previous_page_url(),
+            to,
+            total: self.total,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<T: Serialize> Serialize for SimplePaginator<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Page<'a, T> {
+            current_page: u64,
+            current_page_url: String,
+            data: &'a [T],
+            first_page_url: String,
+            from: Option<u64>,
+            next_page_url: Option<String>,
+            path: &'a str,
+            per_page: u64,
+            prev_page_url: Option<String>,
+            to: Option<u64>,
+        }
+
+        let (from, to) = self.pages.range(self.items.len());
+        Page {
+            current_page: self.current_page(),
+            current_page_url: self.url(self.current_page()),
+            data: &self.items,
+            first_page_url: self.url(1),
+            from,
+            next_page_url: self.next_page_url(),
+            path: &self.pages.path,
+            per_page: self.per_page(),
+            prev_page_url: self.previous_page_url(),
+            to,
+        }
+        .serialize(serializer)
+    }
+}
+
+#[cfg(feature = "inertia")]
+impl<T> ::inertia::ProvidesScrollMetadata for Paginator<T> {
+    fn scroll_metadata(&self) -> ::inertia::ScrollMetadata {
+        ::inertia::ScrollMetadata::pages(&self.pages.name, self.current_page(), self.last_page())
+    }
+}
+
+#[cfg(feature = "inertia")]
+impl<T> ::inertia::ProvidesScrollMetadata for SimplePaginator<T> {
+    fn scroll_metadata(&self) -> ::inertia::ScrollMetadata {
+        let current = self.current_page();
+
+        ::inertia::ScrollMetadata {
+            page_name: self.pages.name.clone(),
+            previous_page: (current > 1).then(|| (current - 1).into()),
+            next_page: self.has_more.then(|| (current + 1).into()),
+            current_page: Some(current.into()),
+        }
+    }
+}
+
+/// A query's page, fetched when awaited. [`paginate`](crate::db::Builder::paginate) and
+/// [`simple_paginate`](crate::db::Builder::simple_paginate) return one.
+#[cfg(feature = "database")]
+#[must_use = "a query does nothing until it runs"]
+pub struct Paginate<P> {
+    page: Option<u64>,
+    page_name: String,
+    per_page: u64,
+    fetch: Box<dyn FnOnce(Pages) -> BoxFuture<'static, crate::Result<P>> + Send>,
+}
+
+#[cfg(feature = "database")]
+impl<P> fmt::Debug for Paginate<P> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Paginate")
+            .field("page", &self.page)
+            .field("page_name", &self.page_name)
+            .field("per_page", &self.per_page)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "database")]
+impl<P> Paginate<P> {
+    /// Fetch page `page` instead of the page the request asks for, such as one from a JSON body.
+    pub const fn page(mut self, page: u64) -> Self {
+        self.page = Some(page);
+        self
+    }
+
+    /// Read the page from the query parameter `name` instead of `page`, and put it there in page
+    /// URLs, so one page can show two paginated lists.
+    pub fn page_name(mut self, name: impl Into<String>) -> Self {
+        self.page_name = name.into();
+        self
+    }
+}
+
+#[cfg(feature = "database")]
+impl<P: Send + 'static> IntoFuture for Paginate<P> {
+    type Output = crate::Result<P>;
+    type IntoFuture = BoxFuture<'static, crate::Result<P>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        (self.fetch)(Pages::current(&self.page_name, self.page, self.per_page))
+    }
+}
+
+/// Count the rows `query` matches, then fetch one page of them with `fetch`.
+#[cfg(feature = "database")]
+pub(crate) fn paginate<M, T, F>(query: crate::db::Builder<M>, per_page: u64, fetch: F) -> Paginate<Paginator<T>>
+where
+    M: 'static,
+    T: Send + 'static,
+    F: FnOnce(crate::db::Builder<M>) -> BoxFuture<'static, crate::Result<Vec<T>>> + Send + 'static,
+{
+    pending(per_page, move |pages| {
+        Box::pin(async move {
+            // The page sets its own limit and offset, so the count leaves the query's out...
+            let mut counted = query.clone();
+            counted.select.limit = None;
+            counted.select.offset = None;
+            let total = counted.count().await?;
+
+            let items = if total == 0 {
+                Vec::new()
+            } else {
+                fetch(query.offset(pages.offset()).limit(pages.per_page)).await?
+            };
+
+            Ok(Paginator::of(items, total, pages))
+        })
+    })
+}
+
+/// Fetch one page of the rows `query` matches with `fetch`, and one row more to learn whether
+/// another page follows.
+#[cfg(feature = "database")]
+pub(crate) fn simple_paginate<M, T, F>(
+    query: crate::db::Builder<M>,
+    per_page: u64,
+    fetch: F,
+) -> Paginate<SimplePaginator<T>>
+where
+    M: 'static,
+    T: Send + 'static,
+    F: FnOnce(crate::db::Builder<M>) -> BoxFuture<'static, crate::Result<Vec<T>>> + Send + 'static,
+{
+    pending(per_page, move |pages| {
+        Box::pin(async move {
+            let mut items = fetch(query.offset(pages.offset()).limit(pages.per_page.saturating_add(1))).await?;
+            let has_more = items.len() as u64 > pages.per_page;
+            items.truncate(usize::try_from(pages.per_page).unwrap_or(usize::MAX));
+
+            Ok(SimplePaginator { items, has_more, pages })
+        })
+    })
+}
+
+#[cfg(feature = "database")]
+fn pending<P>(
+    per_page: u64,
+    fetch: impl FnOnce(Pages) -> BoxFuture<'static, crate::Result<P>> + Send + 'static,
+) -> Paginate<P> {
+    Paginate {
+        page: None,
+        page_name: "page".to_owned(),
+        per_page,
+        fetch: Box::new(fetch),
+    }
+}

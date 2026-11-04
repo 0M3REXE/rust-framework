@@ -143,6 +143,7 @@ For anything else, start with `User::query()`. It returns a `db::Builder<User>` 
 | `find_or_fail(key)` | `User`, or a `ModelNotFound` error |
 | `find_many(keys)` | `Vec<User>` |
 | `sole()` | `User`, or a `db::RecordNotFound` or `db::MultipleRecordsFound` error |
+| `paginate(per_page)`, `simple_paginate(per_page)` | A page of users, with its relationships loaded. See [Pagination](pagination.md) |
 
 The rest of the builder works unchanged. `count`, `exists`, and the aggregates return what they return on any query:
 

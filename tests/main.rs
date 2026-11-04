@@ -77,6 +77,8 @@ mod model_relations;
 mod models;
 mod notifications;
 mod once_attribute;
+#[cfg(feature = "database-sqlite")]
+mod pagination;
 #[cfg(all(feature = "database-sqlite", feature = "database-postgres"))]
 #[path = "fixtures/postgres_proxy.rs"]
 mod postgres_proxy;

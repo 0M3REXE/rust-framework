@@ -15,6 +15,7 @@ use super::{Builder, Select};
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
+use crate::pagination::{Paginate, Paginator, SimplePaginator};
 
 /// No row matched a query that needed one, such as [`Builder::sole`]. It responds with a 404.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
@@ -74,6 +75,43 @@ impl Builder {
     pub fn get<T: FromRow>(&self) -> impl Future<Output = Result<Vec<T>>> + use<T> {
         let query = self.prepare(Statement::Select(&self.select));
         async move { query.select_as::<T>().await }
+    }
+
+    /// Count the matching rows, then fetch the requested page of `per_page` rows, mapped with
+    /// [`FromRow`]. The page comes from the current request's `page` query parameter, and a page
+    /// size of 0 is 1. When nothing matches, it runs only the count. Order the query, so each row
+    /// appears on one page.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{self, col};
+    ///
+    /// #[derive(db::FromRow, serde::Serialize)]
+    /// struct User { id: i64, name: String }
+    ///
+    /// let users = db::table("users").filter(col("active").eq(true)).order_by("name").paginate::<User>(15).await?;
+    /// let admins = db::table("users").order_by("name").paginate::<User>(15).page_name("admins").await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<Paginator<T>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::paginate(query, per_page, |page| Box::pin(page.get::<T>()))
+    }
+
+    /// Fetch the requested page of `per_page` rows, mapped with [`FromRow`], without counting every
+    /// matching row. It fetches one row more than the page holds, to learn whether another page
+    /// follows. The page comes from the request as for [`Self::paginate`].
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn simple_paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<SimplePaginator<T>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::simple_paginate(query, per_page, |page| Box::pin(page.get::<T>()))
     }
 
     /// The first row, or `None` when no row matches.
