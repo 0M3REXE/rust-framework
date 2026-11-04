@@ -188,6 +188,9 @@ impl<P: Model, N: Model> RelationQuery for ManyToMany<P, N> {
 
 /// A relation to load into the models of a query, with the clauses of its own query. Build one
 /// with [`Relation::with`] or [`Relation::query`].
+///
+/// When `with` or `load` names one relation more than once, one query loads it. That query loads
+/// the nested relations of every mention, and uses the clauses of the last mention that has them.
 #[must_use = "an eager load does nothing until a query takes it"]
 pub struct Eager<M: 'static, N: 'static> {
     relation: &'static dyn AnyRelation<M, N>,

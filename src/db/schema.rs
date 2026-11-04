@@ -104,6 +104,8 @@ impl<'a> Schema<'a> {
     }
 
     /// Create a table with the columns, indexes, and constraints `define` adds to its blueprint.
+    /// A name such as `"analytics.events"` creates the table in another PostgreSQL schema, or
+    /// another MySQL or MariaDB database.
     ///
     /// ```no_run
     /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
@@ -131,6 +133,13 @@ impl<'a> Schema<'a> {
     /// Change a table: add, change, rename, or drop its columns, indexes, and constraints. SQLite
     /// can't change columns, primary keys, foreign keys, or checks in place, or add columns that
     /// need a computed value, so it rebuilds the table with its rows and indexes.
+    ///
+    /// A rebuild runs in one transaction. An `autoincrement` key keeps counting where it left off,
+    /// and views that select from the table keep working. Foreign key checks are off while the
+    /// table is rebuilt, so rows in other tables that reference it stay, and every reference is
+    /// checked before the commit, so a change that breaks one rolls back. SQLite can't turn the
+    /// checks off inside a transaction you opened yourself, so there, rebuilding a table that other
+    /// rows reference fails with an error that names the referencing table.
     ///
     /// ```no_run
     /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
@@ -256,7 +265,8 @@ pub(crate) enum Operation {
 }
 
 /// A schema change from [`Schema`]. It runs when you `.await` it, and [`Self::to_sql`] shows its
-/// statements.
+/// statements. Awaiting it fails when a modifier doesn't apply to its column's type, such as
+/// `.unsigned()` on a string, with an error that names the modifier and the column.
 #[must_use = "a schema change runs only when you `.await` it"]
 pub struct Change<'a> {
     on: On<'a>,

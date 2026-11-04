@@ -172,7 +172,7 @@ impl Blueprint {
         self.column(name, Type::Decimal { total, places })
     }
 
-    /// A boolean.
+    /// A boolean. MySQL, MariaDB, and SQLite store it as `tinyint(1)`.
     pub fn boolean(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.column(name, Type::Boolean)
     }

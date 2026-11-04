@@ -25,7 +25,10 @@ use crate::config::redis::{ConnectionConfig, Source};
 /// closes, when a command gets no response in time, or when the server answers `READONLY`, as a primary does after a
 /// failover demotes it. The command that was running fails, and the next command opens a new connection. After a
 /// closed socket or `READONLY`, commands that are safe to repeat, such as `GET` and `HGETALL`, run once more on the
-/// new connection instead of failing.
+/// new connection instead of failing. So do writes that store the same values again: `SET` without options, `MSET`,
+/// and `HMSET`. No other write, pipeline, transaction, or script runs again. The new connection looks the host up
+/// again and selects the same database. When Redis is unreachable, opening it tries three more times, waiting up to
+/// a second between attempts, before the command fails.
 ///
 /// Every command of the [`client`](crate::redis::client) crate runs on a connection: the typed
 /// [`Commands`](crate::redis::Commands), [pipelines](crate::redis::client::Pipeline) and

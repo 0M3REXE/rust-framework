@@ -271,7 +271,7 @@ impl<'a> Schema<'a> {
         Box::pin(async move { views(&mut on, None, location).await })
     }
 
-    /// A table's foreign keys.
+    /// A table's foreign keys. SQLite doesn't report their names.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
