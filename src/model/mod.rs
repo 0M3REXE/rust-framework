@@ -46,7 +46,7 @@ use std::hash::Hash;
 use crate::db::{Decode, FromRow, IntoExpr, Value, Values};
 use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
-pub use self::column::{Column, ColumnOrder, ComparableTo, CursorOrder};
+pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
 pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
 pub use self::create::{CreateMany, IntoCreate, IntoParent};

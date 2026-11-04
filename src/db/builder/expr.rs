@@ -875,7 +875,11 @@ impl Expr {
 
     /// Order by this expression in the given direction, such as one parsed from a request.
     pub fn order(self, direction: Direction) -> Order {
-        Order { expr: self, direction }
+        Order {
+            expr: self,
+            direction,
+            nullable: false,
+        }
     }
 }
 
@@ -1464,6 +1468,8 @@ impl FromStr for Direction {
 pub struct Order {
     pub(crate) expr: Expr,
     pub(crate) direction: Direction,
+    /// Whether the ordered model column's type can hold NULL, which a cursor can't place.
+    pub(crate) nullable: bool,
 }
 
 impl From<&str> for Order {

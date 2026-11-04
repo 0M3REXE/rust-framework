@@ -845,7 +845,7 @@ fn ranked<N: Model>(mut query: Builder, through: Expr) -> Builder {
     let offset = query.select.offset.take().unwrap_or(0);
     let mut order = std::mem::take(&mut query.select.order_by);
     if order.is_empty() {
-        order.push(N::META.key.asc().into());
+        order.push(N::META.key.asc());
     }
     query.select.columns.push(row_number(vec![through], order).alias(ROW));
 

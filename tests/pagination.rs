@@ -44,6 +44,13 @@ pub struct Article {
     pub author: BelongsTo<Author>,
 }
 
+#[model]
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub id: i64,
+    pub pinned_at: Option<Timestamp>,
+}
+
 #[derive(db::FromRow)]
 struct Doubled {
     doubled: i64,
@@ -103,7 +110,9 @@ fn app() -> Application {
                 });
                 route.get("/articles", async || {
                     let articles = Article::query()
-                        .cursor_paginate(2, (Article::published_at.desc(), Article::id.desc()))
+                        .order_by(Article::published_at.desc())
+                        .order_by(Article::id.desc())
+                        .cursor_paginate(2)
                         .await?
                         .with_query_string();
                     Ok::<_, laravel::Error>(Json(articles))
@@ -503,20 +512,16 @@ async fn cursor_contract(app: Application) -> laravel::Result<()> {
         assert_eq!(start.previous_cursor(), None);
         assert!(start.next_cursor().is_some());
 
-        let articles = Article::query()
-            .order_by(Article::title.desc())
-            .with(Article::author)
-            .cursor_paginate(3, Article::id)
-            .await?;
+        let articles = Article::query().with(Article::author).cursor_paginate(3).await?;
         let rest = Article::query()
             .with(Article::author)
-            .cursor_paginate(3, Article::id)
+            .cursor_paginate(3)
             .cursor(articles.next_cursor().unwrap())
             .await?;
         assert_eq!(
             titles_of(&articles, article_title),
             ["A", "B", "C"],
-            "the cursor's ordering replaces the query's"
+            "an unordered model query pages by its key"
         );
         assert_eq!(titles_of(&rest, article_title), ["D", "E"]);
         assert_eq!(rest.items()[1].author.name, "Ursula");
@@ -700,5 +705,30 @@ async fn cursor_pagination_fails_on_a_null_in_an_ordered_column_instead_of_skipp
     assert_eq!(
         error.to_string(),
         "`cursor_paginate` can't order by `score`, which is NULL in a row; order by columns that can't be NULL"
+    );
+}
+
+#[tokio::test]
+async fn a_model_cursor_ordered_by_an_option_column_fails_before_any_query() {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+    let app = cursor_app(connection);
+
+    // The `notes` table doesn't exist, so a query would fail with another error...
+    let error = app
+        .scope(async || {
+            Note::query()
+                .order_by(Note::pinned_at.desc())
+                .order_by(Note::id.desc())
+                .cursor_paginate(15)
+                .await
+                .map(|_| ())
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "`cursor_paginate` can't order by `pinned_at`, an `Option` column, because a cursor can't place a NULL; order by columns that can't be NULL"
     );
 }

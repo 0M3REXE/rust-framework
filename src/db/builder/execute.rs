@@ -481,6 +481,7 @@ impl Builder {
         let Order {
             expr: column,
             direction,
+            ..
         } = key.into();
         let mut query = self.select.clone();
         query.order_by = vec![column.clone().order(direction)];

@@ -95,11 +95,13 @@ It returns a `SimplePaginator`, which has the same methods as `Paginator` except
 ```rust
 let posts = Post::query()
     .with(Post::user)
-    .cursor_paginate(15, (Post::created_at.desc(), Post::id.desc()))
+    .order_by(Post::created_at.desc())
+    .order_by(Post::id.desc())
+    .cursor_paginate(15)
     .await?;
 ```
 
-A model query takes its ordering as the second argument: one column, which sorts ascending, or a tuple of columns with directions. The ordering replaces any `order_by` on the query. Its columns must together hold a different value for each row, so end it with the key. A column of an `Option` type doesn't compile, because a cursor can't place a row whose ordered column is NULL.
+Order the query by columns that together hold a different value for each row, so end the ordering with the key. A model query with no `order_by` pages by its key. A cursor can't place a row whose ordered column is NULL, so ordering a model query by a column of an `Option` type fails before any query runs, whether or not a row holds NULL.
 
 A query from `db::table` pages by its `order_by`. Select the ordered columns, because the cursor reads them from each row. An ordered column may be a select alias, and a grouped query may order by an aggregate's alias:
 

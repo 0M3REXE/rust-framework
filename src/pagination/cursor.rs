@@ -357,12 +357,12 @@ mod query {
 
     /// The query's ordering. Each item must be a column or a select alias, so each row's value can
     /// be read back for its cursor.
-    pub(super) fn orders<M>(query: &Builder<M>) -> Result<Vec<Ordered>, &'static str> {
+    pub(super) fn orders<M>(query: &Builder<M>) -> Result<Vec<Ordered>, String> {
         if !query.select.unions.is_empty() {
-            return Err("`cursor_paginate` can't page through a `union`");
+            return Err("`cursor_paginate` can't page through a `union`".to_owned());
         }
         if query.select.order_by.is_empty() {
-            return Err("`cursor_paginate` needs an `order_by`, so each row has one place in the order");
+            return Err("`cursor_paginate` needs an `order_by`, so each row has one place in the order".to_owned());
         }
 
         query
@@ -374,6 +374,11 @@ mod query {
                     .output_name()
                     .map(str::to_owned)
                     .ok_or("`cursor_paginate` orders by columns only, such as `\"created_at\"`")?;
+                if order.nullable {
+                    return Err(format!(
+                        "`cursor_paginate` can't order by `{column}`, an `Option` column, because a cursor can't place a NULL; order by columns that can't be NULL"
+                    ));
+                }
                 // `WHERE` and `HAVING` can't name a select alias, so compare the expression...
                 let compared = aliased(query, &order.expr).unwrap_or_else(|| order.expr.clone());
 
