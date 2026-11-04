@@ -17,14 +17,14 @@
 - [Concurrent processes](#concurrent-processes)
 - [Testing](#testing)
     - [Faking results](#faking-results)
+    - [Faking failures](#faking-failures)
     - [Preventing stray processes](#preventing-stray-processes)
     - [Available assertions](#available-assertions)
-    - [Fake lifetime](#fake-lifetime)
 
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes your application needs to run another program, such as `git`, `ffmpeg`, or a build script. `laravel::process` runs it and hands back the output, exit code, and errors as values. It takes care of timeouts, feeding input while reading output, and stopping a process when the request that started it goes away, so you can focus on what the program does for you. In tests, you can fake processes instead of running them.
+Sometimes your application needs to run another program, such as `git`, `ffmpeg`, or a build script. `laravel::process` runs it and hands back its output and exit code. It takes care of timeouts, of feeding input while reading output, and of stopping the program when the request that started it goes away. In your tests, you may fake processes instead of running them.
 
 <a name="running-processes"></a>
 ## Running processes
@@ -45,44 +45,43 @@ The result describes what happened:
 result.command();       // "ls -la"
 result.successful();    // exited with code 0
 result.failed();        // exited with another code, or was killed
-result.exit_code();     // Some(0), or None when killed by a signal
+result.exit_code();     // Some(0), or None when killed
 result.output();        // standard output, as text
 result.error_output();  // standard error, as text
 result.see_in_output("Cargo.toml");
 result.see_in_error_output("warning");
 ```
 
-`output()` and `error_output()` replace invalid UTF-8. When a program writes binary data, use `output_bytes()` and `error_output_bytes()` instead.
+When a program writes binary data, read it with `output_bytes()` and `error_output_bytes()`.
 
 <a name="failed-processes"></a>
 ### Failed processes
 
-A non-zero exit code is a result, not an error. For example, `grep` exits with `1` when nothing matches. When failure should stop your code, chain `ensure_successful`. It returns the result when the process succeeded and a `ProcessFailed` error when it didn't:
+A non-zero exit code is a result, not an error. `grep` exits with `1` when nothing matches, for example. When a failure should stop your code, chain `ensure_successful`. It returns the result when the process succeeded, and a `ProcessFailed` error when it didn't:
 
 ```rust
+use laravel::process;
+
 let result = process::run(["git", "pull"]).await?.ensure_successful()?;
 ```
 
-The error's message names the command and exit code, followed by the end of its output. When a handler returns the error, it becomes a `500` response, which shows the details only in debug mode. Use `error.is::<ProcessFailed>()` to recognize it, and its `result()` to read the output.
+The error's message names the command and exit code, followed by the end of its output. Returned from a handler, it responds with a `500`. To handle it yourself, check for it with `error.is::<ProcessFailed>()`.
 
-`run` itself returns an error when the program can't start, such as when it isn't installed, when the process [times out](#timeouts), or when Laravel Rust can't read the process's output.
-
-`run` returns as soon as the process exits. It doesn't wait for programs the process started in the background, such as a server launched with `&` from a deploy script, and the result doesn't include anything they write after the process exits.
+`run` itself fails when the program can't start, such as when it isn't installed, and when the process [times out](#timeouts).
 
 <a name="process-options"></a>
 ## Process options
 
-To change how a command runs, build a `Process`, then call `run`:
+To change how a command runs, build a `Process`, chain its options, then call `run`:
 
 ```rust
+use laravel::prelude::*;
 use laravel::process::Process;
-use laravel::time::ToSpan;
 
 let result = Process::new(["bash", "import.sh"])
     .path("scripts")
     .timeout(2.minutes())
     .env("IMPORT_PATH", "storage/imports")
-    .input(csv)
     .run()
     .await?;
 ```
@@ -90,16 +89,17 @@ let result = Process::new(["bash", "import.sh"])
 <a name="working-directory"></a>
 ### Working directory
 
-Processes start in your application's base path, wherever the application itself started. `path` picks another directory and resolves a relative path against the base path.
+Processes start in your application's base path, wherever you started the application. `path` picks another directory, relative to the base path.
 
 <a name="timeouts"></a>
 ### Timeouts
 
-Laravel Rust stops a process that runs for more than 60 seconds, and `run` returns a `ProcessTimedOut` error. The error's `result()` holds whatever the process wrote before it stopped. On Unix, a timeout also stops the programs the process started, as described in [Signals and stopping](#signals-and-stopping). Change the limit with `timeout`, or remove it with `forever()`. A limit can be a span, such as `5.minutes()` with `laravel::time::ToSpan` in scope, or a `std::time::Duration`. A zero timeout means no limit, like `forever`, and a negative span counts as zero.
-
-`idle_timeout` stops a process that goes too long without writing anything. The `ProcessTimedOut` error's `is_idle()` tells you which limit the process hit:
+Laravel Rust stops a process that runs longer than 60 seconds, and `run` returns a `ProcessTimedOut` error. Change the limit with `timeout`, or remove it with `forever()`. `idle_timeout` stops a process that goes too long without writing anything:
 
 ```rust
+use laravel::prelude::*;
+use laravel::process::Process;
+
 Process::new(["bash", "import.sh"])
     .timeout(10.minutes())
     .idle_timeout(30.seconds())
@@ -107,12 +107,16 @@ Process::new(["bash", "import.sh"])
     .await?;
 ```
 
+The error's `result()` holds what the process wrote before it stopped, and `is_idle()` tells you which limit it hit.
+
 <a name="environment-variables"></a>
 ### Environment variables
 
-Processes inherit your application's environment. `env` and `envs` add variables, and `env_remove` removes an inherited one:
+Processes inherit your application's environment, including the values from your `.env` file. `env` and `envs` add variables, and `env_remove` removes an inherited one:
 
 ```rust
+use laravel::process::Process;
+
 Process::new(["bash", "import.sh"])
     .env("IMPORT_PATH", "storage/imports")
     .envs([("BATCH_SIZE", "500"), ("DRY_RUN", "1")])
@@ -121,7 +125,7 @@ Process::new(["bash", "import.sh"])
     .await?;
 ```
 
-The inherited environment includes the values from your `.env` file, such as `APP_KEY`. To give a process only the variables you choose, call `without_inheriting_env()` anywhere in the chain:
+When you run a program you don't fully trust, keep secrets such as `APP_KEY` away from it. `without_inheriting_env()` gives the process only the variables you set. Most programs need a `PATH`, so set that too:
 
 ```rust
 Process::new(["node", "render.js"])
@@ -132,12 +136,18 @@ Process::new(["node", "render.js"])
     .await?;
 ```
 
-Without an inherited `PATH`, Unix systems look for the program in a short default list of directories, so pass `PATH` yourself when the program relies on it.
-
 <a name="input"></a>
 ### Input
 
-`input` writes to the process's standard input, then closes it. Without `input`, a process's standard input is empty.
+`input` writes to the process's standard input, then closes it:
+
+```rust
+use laravel::process::Process;
+
+let result = Process::new(["wc", "-l"]).input("Taylor\nAbigail\n").run().await?;
+```
+
+Without `input`, the process's standard input is empty.
 
 <a name="shell-commands"></a>
 ### Shell commands
@@ -145,18 +155,18 @@ Without an inherited `PATH`, Unix systems look for the program in a short defaul
 When you need pipes, redirects, or globs, `Process::shell` runs a command line with the system's shell, `sh -c` on Unix and `cmd /C` on Windows:
 
 ```rust
+use laravel::process::Process;
+
 let result = Process::shell("cat storage/logs/*.log | grep -c ERROR").run().await?;
 ```
 
 > [!WARNING]
-> Never build a shell command from user input. `format!("convert {name} out.png")` lets a crafted file name run commands of its own. Pass user input to `Process::new` as an argument instead. There it's always exactly one argument, whatever it contains.
-
-If you pass a whole command line as one argument by mistake, such as `Process::new(["node report.js"])`, the process fails to start, and the error tells you to split the arguments.
+> Never build a shell command from user input. `format!("convert {name} out.png")` lets a crafted file name run commands of its own. Pass user input to `Process::new` as an argument instead, where it's always exactly one argument, whatever it contains.
 
 <a name="process-output"></a>
 ## Process output
 
-To act on output while the process is still running, pass a callback to `on_output`. The callback receives each chunk of standard output and standard error in the order the chunks arrive:
+To act on output while the process runs, such as to show a build's progress in a [console command](console.md), pass a callback to `on_output`. It receives each chunk of standard output and standard error as it arrives:
 
 ```rust
 use laravel::process::{OutputKind, Process};
@@ -170,28 +180,21 @@ Process::new(["npm", "run", "build"])
     .await?;
 ```
 
-`text()` returns the chunk as text, and `bytes()` returns its exact bytes. A chunk never splits a UTF-8 character. Output without a line ending, such as a prompt or a progress bar redrawn with `\r`, arrives right away.
+A chunk is whatever the process wrote at once. It may hold part of a line or several lines, and that can change from run to run, so don't treat a chunk as a line. To work with lines, collect the text and split it yourself.
 
-> [!WARNING]
-> Don't treat a chunk as a line. A chunk may hold part of a line or several lines, and where chunks end depends on timing, so it can change from one run to the next. To work with lines, collect the text and split it yourself.
-
-The callback is synchronous. For async work with each chunk, [start the process](#starting-processes) and read its `chunks`.
-
-If a process writes more output than you want to keep in memory, `quietly` leaves it out of the result. `on_output` and `chunks` still receive all of it:
-
-```rust
-Process::new(["bash", "import.sh"]).quietly().run().await?.ensure_successful()?;
-```
+When a process writes more output than you want to keep in memory, `quietly` leaves it out of the result. `on_output` still receives all of it.
 
 <a name="starting-processes"></a>
 ## Starting processes
 
-`start` starts a process and returns a `RunningProcess` right away, so your code can continue while the process runs. When you need the result, call `wait`:
+`start` starts a process and returns a `RunningProcess` right away, so your code may carry on while the process runs. When you need the result, call `wait`:
 
 ```rust
+use laravel::process::Process;
+
 let mut import = Process::new(["bash", "import.sh"]).forever().start()?;
 
-// ...
+// Do other work while the import runs...
 
 let result = import.wait().await?.ensure_successful()?;
 ```
@@ -201,46 +204,34 @@ let result = import.wait().await?.ensure_successful()?;
 <a name="reading-output-as-it-arrives"></a>
 ### Reading output as it arrives
 
-`chunks` returns the process's output as a stream of chunks, from the moment the process started:
+`chunks` returns the process's output as a stream, from the moment the process started. The stream ends when the process closes its output. This writes an import's output to a log file as it arrives:
 
 ```rust
+use laravel::process::Process;
 use laravel::stream::StreamExt;
+use tokio::io::AsyncWriteExt;
 
 let mut import = Process::new(["bash", "import.sh"]).forever().start()?;
+let mut log = tokio::fs::File::create("storage/logs/import.log").await?;
 let mut chunks = import.chunks();
 
 while let Some(output) = chunks.next().await {
-    log.append(output.bytes()).await?;
+    log.write_all(output.bytes()).await?;
 }
 
 let result = import.wait().await?;
 ```
 
-The stream ends when the process closes its output. To react to something else while the process runs, use the stream with `tokio::select!`:
-
-```rust
-loop {
-    tokio::select! {
-        output = chunks.next() => match output {
-            Some(output) => log.append(output.bytes()).await?,
-            None => break,
-        },
-        () = cancelled.notified() => {
-            import.signal(Signal::Terminate)?;
-            break;
-        }
-    }
-}
-```
-
-You can take the `chunks` stream only once. Chunks wait in memory until you read them, so for a long-running process whose output you'll never read, start it `quietly` and drop its chunks: `drop(server.chunks())`.
+You may take the `chunks` stream only once. To react to something else while you read, such as a request to cancel, read the stream inside `tokio::select!`.
 
 <a name="waiting-for-output"></a>
 ### Waiting for output
 
-`wait_until` reads chunks until one matches, such as the chunk where a server announces that it's ready. It returns `true` when a chunk matches, or `false` if the output ends first:
+`wait_until` reads chunks until one matches, such as the chunk where a server says it's ready. It returns `true` when a chunk matches, or `false` if the output ends first:
 
 ```rust
+use laravel::process::Process;
+
 let mut server = Process::new(["node", "bootstrap/ssr/app.js"]).forever().start()?;
 
 if !server.wait_until(|output| output.text().contains("Listening")).await {
@@ -248,42 +239,41 @@ if !server.wait_until(|output| output.text().contains("Listening")).await {
 }
 ```
 
-A chunk can end in the middle of a word, so `wait_until` occasionally misses text split across two chunks. Match on short text, which is the least likely to be split.
+Match on short text, which is least likely to be split across two chunks.
 
 <a name="signals-and-stopping"></a>
 ### Signals and stopping
 
-On Unix, `signal` sends a [console `Signal`](console.md#trapping-signals) to the process:
+To stop a process gracefully, call `stop` with a grace period. On Unix, `stop` sends the process `Signal::Terminate` so it can clean up, and kills it if it's still running when the grace period ends. On Windows, it kills the process at once. Like `wait`, `stop` returns the result:
 
 ```rust
-use laravel::console::Signal;
+use laravel::prelude::*;
+use laravel::process::Process;
 
-import.signal(Signal::Terminate)?;
-```
+let mut server = Process::new(["node", "bootstrap/ssr/app.js"]).forever().start()?;
 
-`signal` returns an error when the signal number isn't a valid signal, or when the process has already exited.
-
-To stop a process gracefully, call `stop` with a grace period. On Unix, `stop` sends the process `Signal::Terminate` so it can clean up, and kills it if it's still running when the grace period ends. On Windows, `stop` kills the process immediately. Like `wait`, `stop` returns the process's result:
-
-```rust
-use laravel::time::ToSpan;
+// ...
 
 let result = server.stop(10.seconds()).await?;
 ```
 
-Dropping a `RunningProcess` kills the process immediately. So does dropping a `run`, `wait`, or `stop` that hasn't finished, such as when a client disconnects mid-request or the server's shutdown deadline cuts off a handler.
+On Unix, `signal` sends any [`Signal`](console.md#trapping-signals) to the process:
 
-On Unix, each process runs in its own process group. Signals, `stop`, timeouts, and dropping the process all reach the whole group, so they also stop the programs that the process started, such as the programs a shell command runs. Pressing Ctrl+C in your terminal signals your application but not the process. The process stops when your application drops it.
+```rust
+use laravel::console::Signal;
 
-> [!WARNING]
-> When a process exits on its own, the programs it started in the background keep running. That includes a program started with `&`. A program that moves to its own process group also keeps running.
+server.signal(Signal::User2)?;
+```
+
+Dropping a `RunningProcess` kills the process. So does dropping a `run`, `wait`, or `stop` that hasn't finished, such as when a client disconnects mid-request. On Unix, stopping a process also stops the programs it started, such as the programs a shell command runs.
 
 <a name="concurrent-processes"></a>
 ## Concurrent processes
 
-To run several processes at once, use [`task::try_join!`](tasks.md):
+To run several processes at once and wait for all of them, use [`task::try_join!`](tasks.md#concurrent-operations):
 
 ```rust
+use laravel::process;
 use laravel::task;
 
 let (images, videos) = task::try_join!(
@@ -293,14 +283,14 @@ let (images, videos) = task::try_join!(
 ```
 
 <a name="testing"></a>
+<a name="fake-lifetime"></a>
 ## Testing
 
 `process::fake()` records processes instead of running them. Every process gets an empty, successful result unless you give it another:
 
 ```rust
-use laravel::Application;
 use laravel::process;
-use laravel::testing::MakesHttpRequests;
+use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn importing_runs_the_script(app: Application) {
@@ -311,6 +301,11 @@ async fn importing_runs_the_script(app: Application) {
     processes.assert_ran("bash import.sh");
 }
 ```
+
+Keep the handle that `process::fake()` returns alive while you exercise your application. Once you drop it, processes run for real again. Each test's fake covers only its own application, so tests that run at the same time never share one.
+
+> [!NOTE]
+> The [scheduler](scheduling.md) runs `exec` and `shell` tasks without `laravel::process`, so a process fake doesn't cover them.
 
 <a name="faking-results"></a>
 ### Faking results
@@ -326,16 +321,22 @@ let processes = process::fake()
     .with("ls *", process::sequence(["first\n", "second\n"]))
     .with("wc -l", |process: &Invocation| {
         let lines = process.input().unwrap_or_default().split(|byte| *byte == b'\n').count();
+
         process::result().output(format!("{lines}\n"))
     });
 ```
 
-`process::result()` starts as a successful run with no output. `output` and `error_output` set what the process writes, and `exit_code` sets how it exits. A faked failure behaves like a real one. The run returns its result, `failed()` is `true`, and `ensure_successful` returns a `ProcessFailed` error. Once a sequence runs out, the next run fails.
+A faked failure behaves like a real one: the result's `failed()` is `true`, and `ensure_successful` returns a `ProcessFailed` error. Once a sequence runs out, the next run fails. Faked output reaches `on_output` and `chunks` one line at a time, so your tests see the same chunks every time.
 
-To test a process that fails to run, use `timed_out` or `failed_to_start`. `timed_out` makes the run fail with `ProcessTimedOut`, whose result holds the fake's output. `failed_to_start` makes it fail with the `io::Error` a missing or unusable program would cause:
+<a name="faking-failures"></a>
+### Faking failures
+
+To test a process that fails to run, use `timed_out` or `failed_to_start`. `timed_out` makes the run fail with `ProcessTimedOut`. `failed_to_start` makes it fail with the `io::Error` a missing program would cause:
 
 ```rust
 use std::io;
+
+use laravel::process;
 
 let processes = process::fake()
     .with("ffmpeg *", process::result().output("frame=120\n").timed_out())
@@ -343,27 +344,32 @@ let processes = process::fake()
     .with("rsync *", process::sequence([process::result().timed_out(), process::result()]));
 ```
 
-The fake still records these processes. Combine them with a sequence, as with `rsync` above, to test retries.
-
-Faked output reaches `on_output`, `chunks`, and `wait_until` one line per chunk, standard output first, so your tests see the same chunks every time. A started fake has already finished when `start` returns, and its `id()` is `None`.
+A sequence, as with `rsync` above, lets you test code that retries.
 
 <a name="preventing-stray-processes"></a>
 ### Preventing stray processes
 
-To make sure nothing runs that you didn't expect, call `prevent_stray_processes`. A process that no pattern matches then fails instead of succeeding with no output:
+To make sure nothing runs that you didn't expect, call `prevent_stray_processes`. A process that no pattern matches then fails, instead of succeeding with no output:
 
 ```rust
-let processes = process::fake()
-    .with("git *", "")
-    .prevent_stray_processes();
+use laravel::process;
+
+let processes = process::fake().with("git *", "").prevent_stray_processes();
 ```
 
 <a name="available-assertions"></a>
 ### Available assertions
 
-Assertions match exact command lines, and you can chain them:
+These assertions match exact command lines, and you may chain them:
 
 ```rust
+use laravel::prelude::*;
+use laravel::process;
+
+let processes = process::fake();
+
+// Exercise your application...
+
 processes
     .assert_ran("git pull")
     .assert_ran_times("git pull", 1)
@@ -376,21 +382,12 @@ processes
 processes.assert_nothing_ran();
 ```
 
-The `Invocation` that `assert_ran_where` receives has the process's `command`, `program`, `arguments`, `path`, `timeout`, `idle_timeout`, `env` variables, `inherits_env`, and `input`. `ran()` returns every invocation, in order.
+The `Invocation` that `assert_ran_where` receives has the process's `command`, `program`, `arguments`, `path`, `timeout`, `env` variables, and `input`. `timeout` returns an `Option`, so compare it with `Some(..)` and convert your span with `into`, as above.
 
-`timeout` and `idle_timeout` return an `Option<ExactDuration>`, which compares with the span you set. An `Option` only compares with another `Option` of the same type, so convert the span with `into`, as above.
-
-`assert_ran` compares the command line, which quotes an argument that contains spaces, as in `convert 'my photo.png' out.png`. To check the arguments exactly as your code passed them, compare `program` and `arguments` instead:
+A command line quotes an argument that contains spaces, as in `convert 'my photo.png' out.png`. To check arguments exactly as your code passed them, compare `program` and `arguments`:
 
 ```rust
 processes.assert_ran_where(|process| {
     process.program() == "convert" && process.arguments() == ["my photo.png", "out.png"]
 });
 ```
-
-<a name="fake-lifetime"></a>
-### Fake lifetime
-
-A process fake works like an [event fake](events.md#testing-events). It belongs to the application and covers its requests, commands, and application scopes while its handle is alive. Once you drop the handle, processes run for real again. You can nest fakes. The newest fake is active, and dropping it brings back the one before.
-
-The [scheduler](scheduling.md) runs scheduled `exec` and `shell` tasks without `laravel::process`, so a process fake doesn't cover them.
