@@ -5,205 +5,136 @@
     - [The config method](#the-config-method)
     - [The register method](#the-register-method)
     - [The boot method](#the-boot-method)
-    - [Routes and middleware](#the-routes-and-middleware-methods)
-    - [Sessions](#the-sessions-method)
-    - [Views](#the-views-method)
-    - [Logging](#the-logging-method)
-    - [Exceptions](#the-exceptions-method)
-    - [Events](#the-events-method)
-    - [Commands](#the-commands-method)
-    - [Scheduled tasks](#the-schedule-method)
-    - [Ticks](#the-ticks-method)
 - [Registering providers](#registering-providers)
 - [Your application doesn't need one](#your-application-doesnt-need-one)
-- [The order of things](#the-order-of-things)
 
 <a name="introduction"></a>
 ## Introduction
 
-Service providers are how packages plug into a Laravel Rust application. With one provider, a package can add configuration, services, routes, middleware, views, events, console commands, and more, and your application picks it all up with a single line. Laravel Rust's own internal providers always run before yours. `app.providers()` lists only the providers your application added.
+Service providers are how packages plug into a Laravel Rust application. With one provider, a package can add configuration, services, routes, middleware, views, listeners, console commands, and more, and your application picks it all up with a single line in `src/app.rs`.
 
-Your application doesn't need a provider of its own. `src/app.rs` has builder callbacks for everything a provider can do, and they always run after every provider. As your application grows, you can group parts of it into providers, such as a `BillingServiceProvider`. See [Your application doesn't need one](#your-application-doesnt-need-one).
+If you're building an application, you don't need a provider of your own. `src/app.rs` has a builder callback for everything a provider can do. You'll write providers when you build a [package](packages.md), or when you'd like to group one area of a large application, such as billing, in one place.
 
 <a name="writing-service-providers"></a>
 ## Writing service providers
 
-A service provider is a type that implements the `ServiceProvider` trait. Every method has a default, so implement only the ones you need:
+A service provider is a type that implements the `ServiceProvider` trait. Every method has a default, so implement only the ones you need. This provider, from a billing package, reads the package's config section, registers its services and listeners, and adds a webhook route:
 
 ```rust
-use laravel::config::{Config, Env};
+use laravel::config::{Config, Env, Section};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
+use laravel::prelude::*;
 
-pub struct StripeServiceProvider;
+#[derive(Clone, Section)]
+pub struct BillingConfig {
+    #[env("STRIPE_KEY", required)]
+    pub key: String,
 
-impl ServiceProvider for StripeServiceProvider {
+    #[env("STRIPE_WEBHOOKS", default = true)]
+    pub webhooks: bool,
+}
+
+pub struct BillingServiceProvider;
+
+impl ServiceProvider for BillingServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
-        config.set(StripeConfig::from_env(env));
+        config.discover(env!("CARGO_CRATE_NAME"), env);
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(async |app| {
-            let key = &app.config().section::<StripeConfig>().key;
+        app.discover(env!("CARGO_CRATE_NAME"));
 
-            Ok(Stripe::new(key))
-        });
-
-        if app.config().section::<StripeConfig>().webhooks {
-            app.routing().web(|route| {
+        if app.config().section::<BillingConfig>().webhooks {
+            app.routing().api(|route| {
                 route.post("/stripe/webhook", webhook);
             });
         }
     }
+}
+
+async fn webhook() -> StatusCode {
+    StatusCode::OK
 }
 ```
 
 <a name="the-config-method"></a>
 ### The config method
 
-The `config` method sets the defaults for the provider's own config sections, usually read from the environment. A package that [derives its sections](configuration.md#your-own-config-sections) sets them all with `config.discover(env!("CARGO_CRATE_NAME"), env)`. Your application's derived sections and config files run after every provider's `config`, so they can replace anything a provider sets here.
+The `config` method sets the provider's config sections, usually from the environment. A package that [derives its sections](configuration.md#your-own-config-sections) sets them all with `config.discover(env!("CARGO_CRATE_NAME"), env)`, as above. Your application's config files run after every provider's `config`, so they can change anything a provider sets.
 
 <a name="the-register-method"></a>
 ### The register method
 
-The `register` method declares [services](container.md) and adds the package's routes, middleware, views, listeners, and commands. The configuration is already final, so you can read `app.config()` to decide what to register or which implementation to build.
+The `register` method declares the package's [services](container.md) and adds its routes, middleware, views, and other definitions. The configuration is already final, so you can read `app.config()` to decide what to register, as the webhook route above does.
 
-Besides `instance`, `singleton`, and `discover`, the `Registrar` gives you a builder for each part of the application: `events()`, `sessions()`, `cache()`, `mail()`, `queue()`, `routing()`, `middleware()`, `views()`, `logging()`, `exceptions()`, `commands()`, `schedule()`, and `ticks()`, and `migrations()` with the `database` feature. The sections below show each one inside `register`.
+`app.discover(env!("CARGO_CRATE_NAME"))` registers the package's [service functions](container.md#service-functions), derived services, `#[listener]` functions, commands, and schedule, just as Laravel Rust does for your application. You may also register services one at a time with `instance` and `singleton`.
 
-A package can write its services as [service functions](container.md#service-functions) and [derived services](container.md#services-built-from-their-fields), and register them all, along with its tagged listeners, by calling `app.discover(env!("CARGO_CRATE_NAME"))` here.
+You can't resolve services in `register`, because nothing is built yet. Laravel Rust builds each service the first time something uses it.
 
-The `Registrar` can't resolve services, so you can't use them during `register`. A service is built the first time something resolves it. Put routes, views, and other definitions in `register`, not `boot`, because the application validates them when it's created and they don't change once it runs.
+<a name="the-commands-method"></a>
+#### Routes, commands, and the rest
+
+The `Registrar` has a builder for each part of the application. Each one works like the matching callback in `src/app.rs`, and its guide shows how to use it:
+
+| Builder | Registers |
+| --- | --- |
+| `routing()` | [Routes](routing.md), in the `web` or `api` group, or neither with `routes`, and embedded [assets](packages.md) |
+| `middleware()` | Global [middleware](middleware.md), or middleware for the `web` and `api` groups |
+| `views()` | [View](views.md) namespaces, engines, and shared data |
+| `events()` | [Event listeners](events.md) |
+| `commands()` | [Console commands](console.md#writing-commands) |
+| `schedule()` | [Scheduled tasks](scheduling.md) |
+| `ticks()` | [Ticks](tasks.md#ticks), which repeat while the server runs |
+| `exceptions()` | How the package's errors are [reported and rendered](errors.md#customizing-the-error-handler) |
+| `logging()` | [`tracing` layers](logging.md#sending-logs-elsewhere), such as one for an error tracker |
+| `head()` | Tags for the page's [`<head>`](head.md) |
+| `sessions()`, `cache()`, `mail()`, `queue()`, `features()` | Drivers, such as a [session store](session.md#session-stores-of-your-own) or a [cache store](cache.md#custom-drivers) |
+| `migrations()` | The package's [migrations](migrations.md) |
+
+For example, a billing package may define a command, schedule it to run every morning, and embed its views. `discover` registers the command, so `register` only schedules it:
+
+```rust
+use laravel::console::command;
+
+/// Sync the latest invoices from Stripe.
+#[command("billing:sync-invoices")]
+pub async fn sync_invoices() -> laravel::Result<()> {
+    // Fetch the invoices...
+
+    Ok(())
+}
+
+fn register(&self, app: &mut Registrar) {
+    app.discover(env!("CARGO_CRATE_NAME"));
+
+    app.schedule().command("billing:sync-invoices").daily_at("08:00");
+    app.views().namespace("billing", laravel::embed!("resources/views"));
+}
+```
+
+Embed a package's views and assets with `laravel::embed!`, so a deployed application doesn't need the package's source files.
 
 <a name="the-boot-method"></a>
 ### The boot method
 
-The async `boot` method runs when the application boots, once every provider has registered. It receives a `&Container`, so it's the place to validate services and initialize integrations. Resolving a service builds it if nothing has built it yet. Configure a service's settings in its factory, not in `boot`:
+The async `boot` method runs once when the application boots, after every provider has registered. It receives the `Container`, so it may resolve services to check them. Use it only for checks that should keep the application from starting, since an error from `boot` stops the application from booting:
 
 ```rust
+use laravel::container::Container;
+
 async fn boot(&self, app: &Container) -> laravel::Result<()> {
-    app.resolve::<Search>().await?.validate()
-}
-```
+    let config = app.config().section::<BillingConfig>();
 
-Returning an error or panicking stops the application from booting, and the message names your provider or the panic's file and line. A service that `boot` resolves and that isn't registered or fails to build has the same effect. Use `boot` only for checks that should keep the application from starting.
-
-<a name="the-routes-and-middleware-methods"></a>
-### Routes and middleware
-
-Inside `register`, `app.routing()` adds routes to the `web` or `api` group, or neither, the same way your route files do. `app.middleware()` adds global middleware, or middleware for the `web` and `api` groups. Read the configuration first, so a provider adds only what's enabled:
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    if app.config().section::<InspireConfig>().header {
-        app.middleware().web(|web| {
-            web.append(AddInspiration);
-        });
+    if !config.key.starts_with("sk_") {
+        laravel::abort!(500, "STRIPE_KEY must be a secret key, which starts with `sk_`");
     }
+
+    Ok(())
 }
 ```
 
-Your application's own `with_middleware` runs after every provider's `register`, so it can remove anything a package added.
-
-<a name="the-sessions-method"></a>
-### Sessions
-
-Use `app.sessions()` to register named [session drivers](session.md#session-stores-of-your-own). Register the store itself as an ordinary singleton, then resolve it in the driver's factory. Your application's `with_sessions` callbacks run after every provider, so they can replace a package's drivers.
-
-`app.cache()` registers named [cache drivers](cache.md#custom-drivers) the same way. Each configured store that uses a driver gets its own factory call, with the store's definition and settings.
-
-If a configured session or cache driver isn't registered, the application fails to start. The selected session driver's factory runs when a request first uses the session, and a cache driver's factory runs on its store's first cache operation. A failing factory fails that request or operation, and Laravel Rust runs it again for the next one.
-
-<a name="the-views-method"></a>
-### Views
-
-Use `app.views()` for view namespaces, engines, and shared data. Packages should [embed their views](packages.md#views), so a deployed application doesn't need the package's source files:
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    app.views().namespace("inspire", laravel::embed!("resources/views"));
-}
-```
-
-See [Views](views.md) for engine registration and shared data.
-
-<a name="the-logging-method"></a>
-### Logging
-
-Use `app.logging()` to add `tracing` layers alongside your application's log channels, such as one that sends logs to an error tracker. See [Sending logs elsewhere](logging.md#sending-logs-elsewhere):
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    if app.config().section::<TelemetryConfig>().enabled {
-        app.logging().layer(telemetry_layer());
-    }
-}
-```
-
-<a name="the-exceptions-method"></a>
-### Exceptions
-
-Use `app.exceptions()` to configure how the package's errors are [reported and rendered](errors.md#customizing-the-error-handler), such as their status, a renderer, or a reporter:
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    app.exceptions().status::<CardDeclined>(402);
-}
-```
-
-Your application's `with_exceptions` runs after every provider's `register`, so its status mappings and renderers win over the package's. A renderer can return `None` to let an earlier one handle the error.
-
-<a name="the-events-method"></a>
-### Events
-
-Use `app.events()` to register [event listeners](events.md):
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    app.events().listen(send_receipt);
-}
-```
-
-Listeners resolve their `Inject<T>` arguments when an event is dispatched. Laravel Rust discovers only the `app` crate's `#[listener]` functions automatically. A package can discover its own by calling `app.discover(env!("CARGO_CRATE_NAME"))` here, which also registers its [service functions](container.md#service-functions), or `app.events().discover(..)` for its listeners alone.
-
-<a name="the-commands-method"></a>
-### Commands
-
-Use `app.commands()` to register the package's [console commands](console.md#writing-commands):
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    app.commands().add::<SendEmails>();
-}
-```
-
-Framework commands register first, then providers' commands, then your application's `with_commands` callbacks. Registering a command with the same name replaces the earlier one.
-
-<a name="the-schedule-method"></a>
-### Scheduled tasks
-
-Use `app.schedule()` to add [scheduled tasks](scheduling.md):
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    app.commands().add::<SendEmails>();
-    app.schedule().command("emails:send").daily_at("08:00");
-}
-```
-
-Providers' tasks come first, in the order the providers were added, followed by your application's `#[schedule::tasks]` function and then its `with_schedule` callbacks. A task resolves its services when it runs, not when it's registered.
-
-<a name="the-ticks-method"></a>
-### Ticks
-
-Use `app.ticks()` to add [ticks](tasks.md#ticks), which repeat while the server runs:
-
-```rust
-fn register(&self, app: &mut Registrar) {
-    app.ticks().every(30.seconds(), refresh_flags).name("flags:refresh").immediately();
-}
-```
-
-Providers' ticks come first, followed by your application's `with_ticks` callbacks. Two ticks can't share a name, so prefix a package's tick names with the package name, as in `flags:refresh`.
+Configure a service in its factory, not in `boot`. Register routes, views, and other definitions in `register`, so Laravel Rust can check them when it creates the application.
 
 <a name="registering-providers"></a>
 ## Registering providers
@@ -211,21 +142,23 @@ Providers' ticks come first, followed by your application's `with_ticks` callbac
 Register providers in `src/app.rs` with `with_providers`:
 
 ```rust
+use laravel::Application;
+
 Application::configure()
     .with_providers(|providers| {
         providers.add(laravel_rust_package::InspireServiceProvider);
-        providers.add(BillingServiceProvider);
+        providers.add(billing::BillingServiceProvider);
     })
 ```
 
-Providers run in the order they're added, so add packages first and your own providers after them. Your application's own callbacks always run last, wherever `with_providers` appears in the builder.
+Providers run in the order you add them, so add packages first and your own providers after them. Your application's callbacks in `src/app.rs` always run after every provider, wherever `with_providers` appears in the builder, so your application can change or replace anything a package registers.
 
 <a name="your-application-doesnt-need-one"></a>
 ## Your application doesn't need one
 
-Laravel Rust applications don't need an `AppServiceProvider`, because the application builder can do anything a provider can:
+Laravel Rust applications don't need an `AppServiceProvider`, because the application builder in `src/app.rs` can do anything a provider can:
 
-| Provider hook or builder used in `register` | In `src/app.rs` |
+| Provider | In `src/app.rs` |
 | --- | --- |
 | `config` | `with_config` |
 | `register` | `with_services` |
@@ -233,58 +166,18 @@ Laravel Rust applications don't need an `AppServiceProvider`, because the applic
 | `app.routing()` | `with_routing` |
 | `app.middleware()` | `with_middleware` |
 | `app.views()` | `with_views` |
-| `app.logging()` | `with_logging` |
-| `app.exceptions()` | `with_exceptions` |
+| `app.events()` | `with_events` |
 | `app.commands()` | `with_commands` |
 | `app.schedule()` | `with_schedule` |
 | `app.ticks()` | `with_ticks` |
-| `app.events()` | `with_events` |
-| `app.sessions()` | `with_sessions` |
-| `app.cache()` | `with_cache` |
-| `app.mail()` | `with_mail` |
-| `app.queue()` | `with_queue` |
+| `app.exceptions()` | `with_exceptions` |
+| `app.logging()` | `with_logging` |
+| `app.head()` | `with_head` |
+| `app.sessions()`, `app.cache()`, `app.mail()`, `app.queue()`, `app.features()` | `with_sessions`, `with_cache`, `with_mail`, `with_queue`, `with_features` |
 | `app.migrations()` | `with_migrations` |
-| None | `with_auth` |
 
-```rust
-Application::configure()
-    .with_services(|app| {
-        app.singleton(async |app| {
-            Ok(Stripe::new(&app.config().section::<StripeConfig>().key))
-        });
-    })
-    .with_events(|events, _| {
-        events.listen(send_receipt);
-    })
-```
+Only your application registers [authentication guards](authentication.md#registering-a-guard), with `with_auth`.
 
-Only your application registers the [session guard](authentication.md#registering-a-guard), with `with_auth`, so it has no provider hook.
+When `src/app.rs` grows large, you may move one area of your application into a provider of its own, such as a `BillingServiceProvider` in `src/billing.rs`. Use the matching `Registrar` builders in its `register`, read `app.config()` in place of the callbacks' config argument, and add the provider with `with_providers`.
 
-Your application runs after every provider, in every phase, so its config and services replace the packages', and its `booted` callbacks run once every provider has booted. A `booted` callback receives the `Container` and returns a future. The future returns nothing, or a `laravel::Result` when the callback can fail:
-
-```rust
-.booted(async |app| {
-    app.resolve::<Search>().await?.validate()
-})
-```
-
-When a closure grows past a few lines, name it, as the route files do: `.booted(boot)`, with `async fn boot(app: Container) -> laravel::Result<()>` below. To move an area of your application into a provider, use the matching `Registrar` builders in its `register`, and `app.config()` in place of the callbacks' arguments.
-
-<a name="the-order-of-things"></a>
-## The order of things
-
-Creating the application runs these steps in order:
-
-1. Every provider's `config` sets its defaults, then Laravel Rust reads your application's [derived sections](configuration.md#your-own-config-sections) and runs its [config files](configuration.md#config-files), then your application's `with_config` runs.
-2. Every provider's `register` runs, in the order the providers were added.
-3. Laravel Rust discovers the `app` crate's [service functions](container.md#service-functions), derived services, listeners, authentication pages, commands, and [schedule](scheduling.md#defining-schedules).
-4. Your application's registration callbacks run, in the order they appear in the builder: `with_services`, `with_events`, `with_auth`, `with_sessions`, `with_cache`, `with_queue`, `with_mail`, `with_middleware`, `with_routing`, `with_views`, `with_logging`, `with_exceptions`, `with_commands`, `with_schedule`, `with_ticks`, and `with_migrations`.
-5. The application checks what was registered, such as routes, commands, scheduled tasks, ticks, log channels, and the configured session and cache drivers. It builds no services.
-
-Booting happens later, on the first request or command, including every console command:
-
-6. Every provider's `boot` runs, then your application's `booted` callbacks.
-
-A failing factory fails only what uses the service, and Laravel Rust tries the factory again the next time.
-
-The [example package](../../rust-package/README.md) uses configuration, services, routes, middleware, and embedded views, and has tests for them. See [Package development](packages.md) for more on building packages.
+The [example package](../../rust-package/README.md) has a complete provider with configuration, services, routes, middleware, embedded views, and tests. See [Package development](packages.md) for more on building packages.
