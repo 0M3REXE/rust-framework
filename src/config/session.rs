@@ -70,7 +70,8 @@ fn cookie_name(app_name: &str) -> String {
 /// Where session data is kept.
 ///
 /// The default is the cookie, which needs no storage. Custom names select
-/// stores registered through [`Drivers`](crate::session::Drivers).
+/// stores registered through [`Drivers`](crate::session::Drivers). A name that no store is
+/// registered for stops the application at startup, after packages have registered their stores.
 ///
 /// ```
 /// use laravel::config::session::Driver;
