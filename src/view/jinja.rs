@@ -28,6 +28,10 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 ///
 /// Add filters and functions of your own with
 /// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
+///
+/// The engine needs the `minijinja` feature, which is on by default. An
+/// application that renders no views of its own may turn off the default
+/// features and keep the ones it uses, such as `inertia`.
 pub struct MiniJinja {
     environments: RwLock<Vec<Cached>>,
 }

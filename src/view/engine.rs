@@ -46,12 +46,14 @@ use crate::session::Session;
 ///
 /// Errors in a template should be [`TemplateError`]s, so the debug page
 /// shows the file and line. Engines should offer templates Laravel Rust's
-/// helpers, in their own syntax: [`vite`](super::vite), [`js`](super::js),
+/// helpers, in their own syntax: [`vite`](super::vite),
+/// [`vite_react_refresh`](super::vite_react_refresh), [`js`](super::js),
 /// [`url::to`](crate::url::to),
 /// [`url::vendor_asset`](crate::url::vendor_asset),
 /// [`session::csrf_token`](crate::session::csrf_token),
-/// [`csrf_field`](crate::session::csrf_field), and the session's values,
-/// from [`Template::session`].
+/// [`csrf_field`](crate::session::csrf_field), the session's values from
+/// [`Template::session`], and [`Attributes`](super::Attributes) for
+/// components' attributes.
 pub trait Engine: Send + Sync + 'static {
     /// Render the template, or only its [block](Template::block) when one is
     /// requested. An engine without blocks should fail when a block is requested.
