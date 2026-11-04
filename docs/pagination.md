@@ -4,6 +4,7 @@
 - [Paginating query results](#paginating-query-results)
     - [Paginating models](#paginating-models)
     - [Simple pagination](#simple-pagination)
+    - [Cursor pagination](#cursor-pagination)
     - [Choosing the page](#choosing-the-page)
 - [Page URLs](#page-urls)
 - [Displaying pagination results](#displaying-pagination-results)
@@ -86,6 +87,25 @@ let users = db::table("users").order_by("id").simple_paginate::<User>(15).await?
 
 It returns a `SimplePaginator`, which has the same methods as `Paginator` except `last_page` and `total`.
 
+<a name="cursor-pagination"></a>
+### Cursor pagination
+
+`cursor_paginate` pages by position in the order instead of by page number. Each page's cursor holds the ordered columns' values of its last row, and the next page starts after that row. The database doesn't count or skip rows, so pages stay fast deep into a large table. Rows inserted while a reader pages through the results don't shift the pages, so a feed shows no row twice:
+
+```rust
+let posts = db::table("posts")
+    .order_by(col("published_at").desc())
+    .order_by(col("id").desc())
+    .cursor_paginate::<Post>(15)
+    .await?;
+```
+
+Order the query by columns that together hold a different value for each row, such as a timestamp and then the key. Select those columns too, because the cursor reads them from each row. A model query always selects them, and a model query with no `order_by` pages by the model's key.
+
+The cursor comes from the request's `cursor` query parameter. A missing cursor, and text that isn't a cursor of this ordering, is the first page. `.cursor_name(..)` reads another parameter, and `.cursor(..)` passes a cursor yourself, such as one from a JSON body.
+
+A `CursorPaginator` links only to the previous and next pages. It has `previous_cursor()`, `next_cursor()`, `on_first_page()`, and `has_more_pages()`, but no page numbers or total. `cursor_paginate` fails when the query has no ordering, orders by an expression that isn't a column, or has a `union`.
+
 <a name="choosing-the-page"></a>
 ### Choosing the page
 
@@ -161,6 +181,8 @@ With many pages, `links` lists the first two pages, the last two pages, and thre
 
 A `SimplePaginator` serializes without `last_page`, `last_page_url`, `links`, and `total`, and adds `current_page_url`.
 
+A `CursorPaginator` serializes `data`, `path`, `per_page`, `next_cursor`, `next_page_url`, `prev_cursor`, and `prev_page_url`. A cursor is opaque text for a URL. Pass it back unchanged.
+
 <a name="rendering-links-with-inertia"></a>
 ### Rendering links with Inertia
 
@@ -187,7 +209,7 @@ export default function Index({ posts }) {
 <a name="infinite-scroll"></a>
 ### Infinite scroll
 
-Both paginators work with Inertia's `<InfiniteScroll>` component. Wrap the paginator in `inertia::scroll`, which tells the client which pages come before and after:
+Every paginator works with Inertia's `<InfiniteScroll>` component. Wrap the paginator in `inertia::scroll`, which tells the client which pages come before and after:
 
 ```rust
 async fn index() -> laravel::Result<Response> {

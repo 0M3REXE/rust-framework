@@ -5,8 +5,9 @@ use laravel::db::{self, col, values};
 use laravel::http::Json;
 use laravel::inertia::{ProvidesScrollMetadata, ScrollMetadata};
 use laravel::model::{BelongsTo, model};
-use laravel::pagination::Paginator;
+use laravel::pagination::{CursorPaginator, Paginator};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -30,6 +31,24 @@ pub struct Book {
 #[derive(db::FromRow, Serialize)]
 struct Row {
     title: String,
+}
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Article {
+    pub id: i64,
+    pub author_id: i64,
+    pub title: String,
+    pub published_at: Timestamp,
+    #[belongs_to]
+    pub author: BelongsTo<Author>,
+}
+
+#[derive(Debug, db::FromRow, Serialize)]
+struct Headline {
+    id: i64,
+    title: String,
+    published_at: Timestamp,
 }
 
 fn app() -> Application {
@@ -70,6 +89,15 @@ fn app() -> Application {
                         .page_name("shelf")
                         .await?;
                     Ok::<_, laravel::Error>(Json(books))
+                });
+                route.get("/articles", async || {
+                    let articles = Article::query()
+                        .order_by(Article::published_at.desc())
+                        .order_by(Article::id.desc())
+                        .cursor_paginate(2)
+                        .await?
+                        .with_query_string();
+                    Ok::<_, laravel::Error>(Json(articles))
                 });
                 route.get("/books/simple", async || {
                     let books = Book::query().order_by(Book::id).simple_paginate(3).await?;
@@ -341,4 +369,248 @@ async fn statements<T>(app: &Application, run: impl AsyncFnOnce() -> T) -> (T, V
     let statements = statements.lock().unwrap().clone();
 
     (result, statements)
+}
+
+fn cursor_app(connection: ConnectionConfig) -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.default = "app".into();
+            config.database.add_connection("app", connection);
+        })
+        .create()
+}
+
+/// Five articles, newest first: E, then D and C published at the same second, then B, then A.
+async fn seed_articles() -> laravel::Result<()> {
+    let connection = db::default_connection()?;
+    connection.schema().drop_if_exists("articles").await?;
+    connection.schema().drop_if_exists("authors").await?;
+    connection
+        .schema()
+        .create("authors", |table| {
+            table.id();
+            table.string("name");
+        })
+        .await?;
+    connection
+        .schema()
+        .create("articles", |table| {
+            table.id();
+            table.big_integer("author_id");
+            table.string("title");
+            table.timestamp_tz("published_at");
+        })
+        .await?;
+    db::table("authors").insert(values! { name: "Ursula" }).await?;
+    let at = |time: &str| time.parse::<Timestamp>().unwrap();
+    let articles: Vec<_> = [
+        ("A", at("2026-01-01T09:00:00Z")),
+        ("B", at("2026-01-02T09:00:00Z")),
+        ("C", at("2026-01-03T09:00:00Z")),
+        ("D", at("2026-01-03T09:00:00Z")),
+        ("E", at("2026-01-04T09:00:00Z")),
+    ]
+    .into_iter()
+    .map(|(title, published_at)| values! { author_id: 1, title: title, published_at: published_at })
+    .collect();
+    db::table("articles").insert(articles).await?;
+
+    Ok(())
+}
+
+fn headlines() -> db::Builder {
+    db::table("articles")
+        .select(["id", "title", "published_at"])
+        .order_by(col("published_at").desc())
+        .order_by(col("id").desc())
+}
+
+fn titles_of<T>(page: &CursorPaginator<T>, title: fn(&T) -> &str) -> Vec<String> {
+    page.items().iter().map(|item| title(item).to_owned()).collect()
+}
+
+fn title(headline: &Headline) -> &str {
+    &headline.title
+}
+
+fn article_title(article: &Article) -> &str {
+    &article.title
+}
+
+/// Page forward through the articles, then back from the last page, on the connection the
+/// application uses.
+async fn cursor_contract(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        seed_articles().await?;
+
+        let first = headlines().cursor_paginate::<Headline>(2).await?;
+        assert_eq!(titles_of(&first, title), ["E", "D"]);
+        assert_eq!(first.previous_cursor(), None);
+
+        let second = headlines()
+            .cursor_paginate::<Headline>(2)
+            .cursor(first.next_cursor().unwrap())
+            .await?;
+        assert_eq!(
+            titles_of(&second, title),
+            ["C", "B"],
+            "D and C share a time, so `id` orders them"
+        );
+        assert_eq!(
+            first.scroll_metadata(),
+            ScrollMetadata::cursors("cursor", None, first.next_cursor(), None)
+        );
+        assert_eq!(
+            second.scroll_metadata(),
+            ScrollMetadata::cursors(
+                "cursor",
+                second.previous_cursor(),
+                second.next_cursor(),
+                first.next_cursor()
+            )
+        );
+
+        let last = headlines()
+            .cursor_paginate::<Headline>(2)
+            .cursor(second.next_cursor().unwrap())
+            .await?;
+        assert_eq!(titles_of(&last, title), ["A"]);
+        assert_eq!(last.next_cursor(), None);
+        assert!(!last.has_more_pages());
+
+        let back = headlines()
+            .cursor_paginate::<Headline>(2)
+            .cursor(last.previous_cursor().unwrap())
+            .await?;
+        assert_eq!(titles_of(&back, title), ["C", "B"]);
+        assert!(back.next_cursor().is_some());
+        let start = headlines()
+            .cursor_paginate::<Headline>(2)
+            .cursor(back.previous_cursor().unwrap())
+            .await?;
+        assert_eq!(titles_of(&start, title), ["E", "D"]);
+        assert!(start.on_first_page());
+        assert_eq!(start.previous_cursor(), None);
+        assert!(start.next_cursor().is_some());
+
+        let articles = Article::query().with(Article::author).cursor_paginate(3).await?;
+        let rest = Article::query()
+            .with(Article::author)
+            .cursor_paginate(3)
+            .cursor(articles.next_cursor().unwrap())
+            .await?;
+        assert_eq!(
+            titles_of(&articles, article_title),
+            ["A", "B", "C"],
+            "an unordered model query pages by its key"
+        );
+        assert_eq!(titles_of(&rest, article_title), ["D", "E"]);
+        assert_eq!(rest.items()[1].author.name, "Ursula");
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cursor_pages_follow_the_ordering_both_ways_on_sqlite() -> laravel::Result<()> {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+    cursor_contract(cursor_app(connection)).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn cursor_pages_follow_the_ordering_both_ways_on_postgres() -> laravel::Result<()> {
+    cursor_contract(cursor_app(ConnectionConfig::new(std::env::var(
+        "OMEGA_TEST_POSTGRES_URL",
+    )?)))
+    .await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn cursor_pages_follow_the_ordering_both_ways_on_mysql() -> laravel::Result<()> {
+    cursor_contract(cursor_app(ConnectionConfig::new(
+        crate::support::mysql_or_mariadb_url().await?,
+    )))
+    .await
+}
+
+#[tokio::test]
+async fn a_cursor_page_reads_its_cursor_from_the_request_and_ignores_rows_added_before_it() {
+    let app = app();
+    app.scope(seed_articles).await.unwrap();
+
+    let first = app.get("/articles?tag=rust").await.assert_ok().json();
+    app.scope(async || {
+        let row =
+            values! { author_id: 1, title: "F", published_at: "2026-02-01T09:00:00Z".parse::<Timestamp>().unwrap() };
+        db::table("articles").insert(row).await
+    })
+    .await
+    .unwrap();
+    let next = first["next_page_url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://localhost")
+        .unwrap();
+    let second = app.get(next).await.assert_ok().json();
+
+    assert_eq!(titles(&first), ["E", "D"]);
+    assert_eq!(titles(&second), ["C", "B"]);
+    assert_eq!(first["prev_cursor"], Value::Null);
+    assert_eq!(first["prev_page_url"], Value::Null);
+    assert_eq!(first["path"], "http://localhost/articles");
+    assert_eq!(first["per_page"], 2);
+    assert!(next.starts_with(&format!(
+        "/articles?tag=rust&cursor={}",
+        first["next_cursor"].as_str().unwrap()
+    )));
+    assert!(second["prev_page_url"].as_str().unwrap().contains("tag=rust&cursor="));
+
+    for cursor in ["", "nonsense", "eyJpZCI6MX0"] {
+        let page = app.get(&format!("/articles?cursor={cursor}")).await.assert_ok().json();
+        assert_eq!(titles(&page), ["F", "E"], "cursor={cursor}");
+    }
+}
+
+#[tokio::test]
+async fn cursor_pagination_needs_ordered_columns_it_can_read_back() {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+    let app = cursor_app(connection);
+
+    let errors = app
+        .scope(async || {
+            seed_articles().await?;
+            let unordered = db::table("articles").cursor_paginate::<Headline>(2).await.unwrap_err();
+            let expression = db::table("articles")
+                .order_by(db::random())
+                .cursor_paginate::<Headline>(2)
+                .await
+                .unwrap_err();
+            let unselected = db::table("articles")
+                .select(["title"])
+                .order_by("id")
+                .cursor_paginate::<String>(2)
+                .await
+                .unwrap_err();
+
+            Ok::<_, laravel::Error>([unordered, expression, unselected].map(|error| error.to_string()))
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        errors,
+        [
+            "`cursor_paginate` needs an `order_by`, so each row has one place in the order",
+            "`cursor_paginate` orders by columns only, such as `\"created_at\"`",
+            "`cursor_paginate` reads `id` from each row, so select it",
+        ]
+    );
 }

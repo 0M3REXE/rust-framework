@@ -27,6 +27,14 @@ use serde::{Serialize, Serializer};
 
 use crate::context::Context;
 
+#[cfg(feature = "database")]
+mod cursor;
+
+#[cfg(feature = "database")]
+pub use self::cursor::CursorPaginator;
+#[cfg(feature = "database")]
+pub(crate) use self::cursor::cursor_paginate;
+
 /// The characters a query component keeps unencoded: letters, digits, and `-_.~`.
 const QUERY_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
@@ -56,45 +64,21 @@ pub struct SimplePaginator<T> {
     pages: Pages,
 }
 
-/// Which page a paginator holds, and how its page URLs are built.
+/// Which page a paginator holds.
 #[derive(Clone, Debug)]
 struct Pages {
     current: u64,
     per_page: u64,
-    name: String,
-    path: String,
-    /// The query parameters that page URLs carry, beside the page.
-    query: Vec<(String, String)>,
-    /// The current request's query parameters, for `with_query_string`.
-    request_query: Vec<(String, String)>,
+    urls: Urls,
 }
 
 impl Pages {
-    /// The page `name` names in the current request's query, unless `page` is given. A page that
-    /// isn't a whole number of at least 1 is page 1. Page URLs start from the request's URL.
-    fn current(name: &str, page: Option<u64>, per_page: u64) -> Self {
-        let context = Context::current();
-        let (path, request_query) = match context.as_ref().and_then(Context::page) {
-            Some((url, query)) => (
-                url,
-                serde_urlencoded::from_str::<Vec<(String, String)>>(query).unwrap_or_default(),
-            ),
-            None => (context.as_ref().map_or("/", Context::root).to_owned(), Vec::new()),
-        };
-        let requested = || {
-            request_query
-                .iter()
-                .find(|(key, _)| key == name)
-                .and_then(|(_, value)| value.parse::<u64>().ok())
-        };
-
+    /// The page that `requested` names. A page that isn't a whole number of at least 1 is page 1.
+    fn new(urls: Urls, requested: Option<&str>, per_page: u64) -> Self {
         Self {
-            current: page.or_else(requested).unwrap_or(1).max(1),
+            current: requested.and_then(|page| page.parse::<u64>().ok()).unwrap_or(1).max(1),
             per_page: per_page.max(1),
-            name: name.to_owned(),
-            path,
-            query: Vec::new(),
-            request_query,
+            urls,
         }
     }
 
@@ -104,11 +88,66 @@ impl Pages {
     }
 
     fn url(&self, page: u64) -> String {
+        self.urls.url(&page.max(1).to_string())
+    }
+
+    /// The 1-based positions of the first and last items of a page with `count` items.
+    fn range(&self, count: usize) -> (Option<u64>, Option<u64>) {
+        if count == 0 {
+            return (None, None);
+        }
+        let from = self.offset() + 1;
+
+        (Some(from), Some(from + count as u64 - 1))
+    }
+}
+
+/// How a paginator builds the URLs of its other pages: the query parameter `name`, set to a page
+/// number or a cursor, added to `path`.
+#[derive(Clone, Debug)]
+struct Urls {
+    name: String,
+    path: String,
+    /// The query parameters that page URLs carry, beside the page.
+    query: Vec<(String, String)>,
+    /// The current request's query parameters, for `with_query_string`.
+    request_query: Vec<(String, String)>,
+}
+
+impl Urls {
+    /// URLs from the current request's URL, or from the application's URL outside a request.
+    fn current(name: &str) -> Self {
+        let context = Context::current();
+        let (path, request_query) = match context.as_ref().and_then(Context::page) {
+            Some((url, query)) => (
+                url,
+                serde_urlencoded::from_str::<Vec<(String, String)>>(query).unwrap_or_default(),
+            ),
+            None => (context.as_ref().map_or("/", Context::root).to_owned(), Vec::new()),
+        };
+
+        Self {
+            name: name.to_owned(),
+            path,
+            query: Vec::new(),
+            request_query,
+        }
+    }
+
+    /// The current request's value for the query parameter `name`.
+    #[cfg(feature = "database")]
+    fn requested(&self) -> Option<&str> {
+        self.request_query
+            .iter()
+            .find(|(key, _)| *key == self.name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn url(&self, page: &str) -> String {
         let mut url = self.path.clone();
         let mut separator = if url.contains('?') { '&' } else { '?' };
-        let page = page.max(1).to_string();
         let parameters = self.query.iter().map(|(key, value)| (key.as_str(), value.as_str()));
-        for (key, value) in parameters.chain([(self.name.as_str(), page.as_str())]) {
+        for (key, value) in parameters.chain([(self.name.as_str(), page)]) {
             url.push(separator);
             url.extend(utf8_percent_encode(key, QUERY_COMPONENT));
             url.push('=');
@@ -134,16 +173,6 @@ impl Pages {
             }
         }
     }
-
-    /// The 1-based positions of the first and last items of a page with `count` items.
-    fn range(&self, count: usize) -> (Option<u64>, Option<u64>) {
-        if count == 0 {
-            return (None, None);
-        }
-        let from = self.offset() + 1;
-
-        (Some(from), Some(from + count as u64 - 1))
-    }
 }
 
 impl<T> Paginator<T> {
@@ -158,7 +187,8 @@ impl<T> Paginator<T> {
     /// assert!(page.has_more_pages());
     /// ```
     pub fn new(items: Vec<T>, total: u64, per_page: u64, current_page: u64) -> Self {
-        Self::of(items, total, Pages::current("page", Some(current_page), per_page))
+        let page = current_page.to_string();
+        Self::of(items, total, Pages::new(Urls::current("page"), Some(&page), per_page))
     }
 
     const fn of(items: Vec<T>, total: u64, pages: Pages) -> Self {
@@ -233,21 +263,21 @@ impl<T> Paginator<T> {
     /// Keep the current request's query parameters, such as filters and sorting, in page URLs.
     #[must_use]
     pub fn with_query_string(mut self) -> Self {
-        self.pages.with_query_string();
+        self.pages.urls.with_query_string();
         self
     }
 
     /// Add a query parameter to page URLs: `appends("sort", "votes")`.
     #[must_use]
     pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
-        self.pages.append(key.into(), value.to_string());
+        self.pages.urls.append(key.into(), value.to_string());
         self
     }
 
     /// Build page URLs from `path` instead of the request's URL, such as `/admin/users`.
     #[must_use]
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
-        self.pages.path = path.into();
+        self.pages.urls.path = path.into();
         self
     }
 
@@ -363,21 +393,21 @@ impl<T> SimplePaginator<T> {
     /// Keep the current request's query parameters, such as filters and sorting, in page URLs.
     #[must_use]
     pub fn with_query_string(mut self) -> Self {
-        self.pages.with_query_string();
+        self.pages.urls.with_query_string();
         self
     }
 
     /// Add a query parameter to page URLs: `appends("sort", "votes")`.
     #[must_use]
     pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
-        self.pages.append(key.into(), value.to_string());
+        self.pages.urls.append(key.into(), value.to_string());
         self
     }
 
     /// Build page URLs from `path` instead of the request's URL, such as `/admin/users`.
     #[must_use]
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
-        self.pages.path = path.into();
+        self.pages.urls.path = path.into();
         self
     }
 }
@@ -462,7 +492,7 @@ impl<T: Serialize> Serialize for Paginator<T> {
             last_page_url: self.url(self.last_page()),
             links: self.links(),
             next_page_url: self.next_page_url(),
-            path: &self.pages.path,
+            path: &self.pages.urls.path,
             per_page: self.per_page(),
             prev_page_url: self.previous_page_url(),
             to,
@@ -496,7 +526,7 @@ impl<T: Serialize> Serialize for SimplePaginator<T> {
             first_page_url: self.url(1),
             from,
             next_page_url: self.next_page_url(),
-            path: &self.pages.path,
+            path: &self.pages.urls.path,
             per_page: self.per_page(),
             prev_page_url: self.previous_page_url(),
             to,
@@ -508,7 +538,7 @@ impl<T: Serialize> Serialize for SimplePaginator<T> {
 #[cfg(feature = "inertia")]
 impl<T> ::inertia::ProvidesScrollMetadata for Paginator<T> {
     fn scroll_metadata(&self) -> ::inertia::ScrollMetadata {
-        ::inertia::ScrollMetadata::pages(&self.pages.name, self.current_page(), self.last_page())
+        ::inertia::ScrollMetadata::pages(&self.pages.urls.name, self.current_page(), self.last_page())
     }
 }
 
@@ -518,7 +548,7 @@ impl<T> ::inertia::ProvidesScrollMetadata for SimplePaginator<T> {
         let current = self.current_page();
 
         ::inertia::ScrollMetadata {
-            page_name: self.pages.name.clone(),
+            page_name: self.pages.urls.name.clone(),
             previous_page: (current > 1).then(|| (current - 1).into()),
             next_page: self.has_more.then(|| (current + 1).into()),
             current_page: Some(current.into()),
@@ -526,41 +556,61 @@ impl<T> ::inertia::ProvidesScrollMetadata for SimplePaginator<T> {
     }
 }
 
-/// A query's page, fetched when awaited. [`paginate`](crate::db::Builder::paginate) and
-/// [`simple_paginate`](crate::db::Builder::simple_paginate) return one.
+/// A query's page, fetched when awaited. [`paginate`](crate::db::Builder::paginate),
+/// [`simple_paginate`](crate::db::Builder::simple_paginate), and
+/// [`cursor_paginate`](crate::db::Builder::cursor_paginate) return one.
 #[cfg(feature = "database")]
 #[must_use = "a query does nothing until it runs"]
 pub struct Paginate<P> {
-    page: Option<u64>,
-    page_name: String,
-    per_page: u64,
-    fetch: Box<dyn FnOnce(Pages) -> BoxFuture<'static, crate::Result<P>> + Send>,
+    name: String,
+    /// The page number or cursor to fetch, instead of the request's.
+    requested: Option<String>,
+    fetch: Fetch<P>,
 }
+
+/// Fetch a page, given its URLs and the page number or cursor to fetch.
+#[cfg(feature = "database")]
+type Fetch<P> = Box<dyn FnOnce(Urls, Option<String>) -> BoxFuture<'static, crate::Result<P>> + Send>;
 
 #[cfg(feature = "database")]
 impl<P> fmt::Debug for Paginate<P> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Paginate")
-            .field("page", &self.page)
-            .field("page_name", &self.page_name)
-            .field("per_page", &self.per_page)
+            .field("name", &self.name)
+            .field("requested", &self.requested)
             .finish_non_exhaustive()
     }
 }
 
 #[cfg(feature = "database")]
-impl<P> Paginate<P> {
+impl<T> Paginate<Paginator<T>> {
     /// Fetch page `page` instead of the page the request asks for, such as one from a JSON body.
-    pub const fn page(mut self, page: u64) -> Self {
-        self.page = Some(page);
+    pub fn page(mut self, page: u64) -> Self {
+        self.requested = Some(page.to_string());
         self
     }
 
     /// Read the page from the query parameter `name` instead of `page`, and put it there in page
     /// URLs, so one page can show two paginated lists.
     pub fn page_name(mut self, name: impl Into<String>) -> Self {
-        self.page_name = name.into();
+        self.name = name.into();
+        self
+    }
+}
+
+#[cfg(feature = "database")]
+impl<T> Paginate<SimplePaginator<T>> {
+    /// Fetch page `page` instead of the page the request asks for, such as one from a JSON body.
+    pub fn page(mut self, page: u64) -> Self {
+        self.requested = Some(page.to_string());
+        self
+    }
+
+    /// Read the page from the query parameter `name` instead of `page`, and put it there in page
+    /// URLs, so one page can show two paginated lists.
+    pub fn page_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
         self
     }
 }
@@ -571,7 +621,10 @@ impl<P: Send + 'static> IntoFuture for Paginate<P> {
     type IntoFuture = BoxFuture<'static, crate::Result<P>>;
 
     fn into_future(self) -> Self::IntoFuture {
-        (self.fetch)(Pages::current(&self.page_name, self.page, self.per_page))
+        let urls = Urls::current(&self.name);
+        let requested = self.requested.or_else(|| urls.requested().map(str::to_owned));
+
+        (self.fetch)(urls, requested)
     }
 }
 
@@ -583,7 +636,8 @@ where
     T: Send + 'static,
     F: FnOnce(crate::db::Builder<M>) -> BoxFuture<'static, crate::Result<Vec<T>>> + Send + 'static,
 {
-    pending(per_page, move |pages| {
+    pending("page", move |urls, requested| {
+        let pages = Pages::new(urls, requested.as_deref(), per_page);
         Box::pin(async move {
             // The page sets its own limit and offset, so the count leaves the query's out...
             let mut counted = query.clone();
@@ -615,7 +669,8 @@ where
     T: Send + 'static,
     F: FnOnce(crate::db::Builder<M>) -> BoxFuture<'static, crate::Result<Vec<T>>> + Send + 'static,
 {
-    pending(per_page, move |pages| {
+    pending("page", move |urls, requested| {
+        let pages = Pages::new(urls, requested.as_deref(), per_page);
         Box::pin(async move {
             let mut items = fetch(query.offset(pages.offset()).limit(pages.per_page.saturating_add(1))).await?;
             let has_more = items.len() as u64 > pages.per_page;
@@ -628,13 +683,12 @@ where
 
 #[cfg(feature = "database")]
 fn pending<P>(
-    per_page: u64,
-    fetch: impl FnOnce(Pages) -> BoxFuture<'static, crate::Result<P>> + Send + 'static,
+    name: &str,
+    fetch: impl FnOnce(Urls, Option<String>) -> BoxFuture<'static, crate::Result<P>> + Send + 'static,
 ) -> Paginate<P> {
     Paginate {
-        page: None,
-        page_name: "page".to_owned(),
-        per_page,
+        name: name.to_owned(),
+        requested: None,
         fetch: Box::new(fetch),
     }
 }

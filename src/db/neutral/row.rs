@@ -14,6 +14,7 @@ use crate::numeric::Decimal;
 
 use super::super::Json;
 use super::temporal;
+use super::value::Value;
 
 /// Map a driver-neutral row to an owned value without an ORM or Serde requirement.
 ///
@@ -207,6 +208,60 @@ impl AnyRow {
     /// The names of columns in their native result order, without decoding values.
     pub fn column_names(&self) -> Vec<&str> {
         dispatch!(self, AnyRow, row => row.columns().iter().map(sqlx::Column::name).collect())
+    }
+
+    /// The value of the column `name` as the column's database type decodes it, so binding it
+    /// compares it with the column as the same type.
+    pub(crate) fn value(&self, name: &str) -> Result<Value<'static>> {
+        let index = dispatch!(self, AnyRow, row => row.try_column(name)?.ordinal());
+        if dispatch!(self, AnyRow, row => row.try_get_raw(index)?.is_null()) {
+            return Ok(Value::Text(None));
+        }
+        let kind = dispatch!(self, AnyRow, row => row.try_get_raw(index)?.type_info().name().to_owned());
+
+        Ok(match (self, kind.as_str()) {
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "BOOL") => self.try_get::<bool>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "INT2" | "INT4" | "INT8") => self.try_get::<i64>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "FLOAT4" | "FLOAT8") => self.try_get::<f64>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "NUMERIC") => self.try_get::<Decimal>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "TIMESTAMPTZ") => self.try_get::<Timestamp>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "TIMESTAMP") => self.try_get::<DateTime>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "DATE") => self.try_get::<Date>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "TIME") => self.try_get::<Time>(index)?.into(),
+            #[cfg(feature = "database-postgres")]
+            (Self::Postgres(_), "UUID") => self.try_get::<Uuid>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), kind) if kind.contains("UNSIGNED") => self.try_get::<u64>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "BOOLEAN") => self.try_get::<bool>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), kind) if kind.ends_with("INT") || kind == "YEAR" => self.try_get::<i64>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "FLOAT" | "DOUBLE") => self.try_get::<f64>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "DECIMAL") => self.try_get::<Decimal>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "TIMESTAMP") => self.try_get::<Timestamp>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "DATETIME") => self.try_get::<DateTime>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "DATE") => self.try_get::<Date>(index)?.into(),
+            #[cfg(feature = "database-mysql")]
+            (Self::MySql(_), "TIME") => self.try_get::<Time>(index)?.into(),
+            #[cfg(feature = "database-sqlite")]
+            (Self::Sqlite(_), "INTEGER") => self.try_get::<i64>(index)?.into(),
+            #[cfg(feature = "database-sqlite")]
+            (Self::Sqlite(_), "REAL") => self.try_get::<f64>(index)?.into(),
+            _ => self.try_get::<String>(index)?.into(),
+        })
     }
 }
 

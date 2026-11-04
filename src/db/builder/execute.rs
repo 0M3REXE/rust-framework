@@ -15,7 +15,7 @@ use super::{Builder, Select};
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
-use crate::pagination::{Paginate, Paginator, SimplePaginator};
+use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
 /// No row matched a query that needed one, such as [`Builder::sole`]. It responds with a 404.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
@@ -112,6 +112,42 @@ impl Builder {
     pub fn simple_paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<SimplePaginator<T>> {
         let query = self.clone().called_at(self.call_site());
         crate::pagination::simple_paginate(query, per_page, |page| Box::pin(page.get::<T>()))
+    }
+
+    /// Fetch the page of `per_page` rows after the current request's `cursor` query parameter,
+    /// mapped with [`FromRow`]. A page's cursor holds the ordered columns' values of its last row,
+    /// so the next page starts after that row without counting or skipping rows. Rows inserted
+    /// while a reader pages through the results don't shift the pages.
+    ///
+    /// Order the query by columns that together hold a different value for each row, such as
+    /// `created_at` and then `id`, and select those columns. A missing cursor, and text that isn't
+    /// a cursor of this ordering, is the first page.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{self, col};
+    ///
+    /// #[derive(db::FromRow, serde::Serialize)]
+    /// struct Post { id: i64, title: String }
+    ///
+    /// let posts = db::table("posts").order_by(col("id").desc()).cursor_paginate::<Post>(15).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the query has no `order_by`, orders by an expression that isn't a column, doesn't
+    /// select an ordered column, or has a `union`. Also fails when the connection can't be
+    /// resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn cursor_paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<CursorPaginator<T>> {
+        let query = self.clone().called_at(self.call_site());
+        crate::pagination::cursor_paginate(
+            query,
+            per_page,
+            None,
+            |page| Box::pin(page.into_query().select()),
+            |rows| Box::pin(async move { rows.iter().map(T::from_row).collect() }),
+        )
     }
 
     /// The first row, or `None` when no row matches.

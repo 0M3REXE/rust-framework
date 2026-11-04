@@ -651,7 +651,8 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | `lazy`, `lazyById`, `chunkById` on any key type, and `updateFrom` exist | Use `cursor`, the page streams `chunk` and `chunk_by_id`, or the row stream `lazy_by_id`, on an integer key. Updates and deletes can't join |
 | `paginate()` takes `$perPage`, `$columns`, `$pageName`, and `$page` | `paginate(15)` takes the page size, and `.page_name(..)` and `.page(..)` choose the page. Select columns on the query. A model has no default `$perPage` |
 | A paginator renders its links with `$paginator->links()`, through Tailwind or Bootstrap Blade views | A paginator serializes the same JSON, `links` included, and renders no HTML. Render `links` in your Inertia page or [view](pagination.md#rendering-links-in-views) |
-| `cursorPaginate` | Not built yet. Use `simple_paginate`, or `chunk_by_id` outside a request |
+| `cursorPaginate` orders an unordered query by its key, and pages by any ordered column, including expressions and unions | `cursor_paginate` needs an `order_by` on a query from `db::table`, and orders by columns only. A model query with no ordering pages by its key. It doesn't page through unions |
+| A cursor is base64 JSON of plain values | A cursor stores dates, times, decimals, UUIDs, and ULIDs as typed values, so PostgreSQL compares them with their columns. A cursor from Laravel Classic doesn't work in Laravel Omega, and starts at the first page |
 
 <a name="differs-models"></a>
 ### Models
@@ -1292,4 +1293,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: polymorphic relationships, cursor pagination, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: polymorphic relationships, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [models](models.md), the [query builder](queries.md), the [schema builder](schema.md), or [raw SQL](database.md), and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
