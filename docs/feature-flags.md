@@ -390,7 +390,7 @@ pub async fn update(Bound(user): Bound<User>, Valid(input): Valid<UpdateFlag>) -
 }
 ```
 
-With an `AnyFlag`, values are JSON. `value` returns the flag's value as a `serde_json::Value`, which is `false` when the flag is inactive. `activate_with` takes a `serde_json::Value` and decodes it into the flag's value type before it stores anything. The `#[flag]` struct and the `AnyFlag` for one flag take different values:
+With an `AnyFlag`, values are JSON. `value` returns the flag's value as a `serde_json::Value`, which is `false` when the flag is inactive. `activate_with` takes a `serde_json::Value` and decodes it into the flag's value type before it stores anything. For the same flag, the `#[flag]` struct takes the typed value, and the `AnyFlag` takes JSON:
 
 ```rust
 user.features().activate_with(purchase_button, ButtonColor::SeafoamGreen).await?;
@@ -401,7 +401,7 @@ user.features().activate_with(flag, json!("seafoam-green")).await?;
 
 The JSON must be what the value type serializes to. `ButtonColor` uses `#[serde(rename_all = "kebab-case")]`, so `"seafoam-green"` fits, and `"purple"` fails with serde's ``unknown variant `purple` `` message.
 
-`find` can't return the `#[flag]` struct itself, because each flag is its own type, and the name is known only when the application runs. When a page edits a known set of flags, deserialize the input into an enum of your own instead. Each arm then passes the struct with a typed value, and a bad name or value fails when the input is read:
+`find` can't return the `#[flag]` struct itself. Each flag is its own type, and the name arrives only when the application runs. When a page edits a known set of flags, deserialize the input into an enum of your own instead. Each arm then passes the struct with a typed value. A bad name or value fails the request when the extractor reads the input:
 
 ```rust
 #[derive(Deserialize)]
@@ -786,7 +786,7 @@ impl FeatureStore for FlagServiceStore {
 }
 ```
 
-These flags have no function, so they're found by name. `user.features().find(name)` returns a flag your code defines or one the store defines for that user, as an [`AnyFlag`](#flags-by-name), and `is_external()` tells them apart:
+These flags have no function, so you find them by name. `user.features().find(name)` returns an [`AnyFlag`](#flags-by-name) for a flag your code defines or for one the store defines for that user. `is_external()` returns `true` for a store-defined flag:
 
 ```rust
 if let Some(flag) = user.features().find("new-onboarding").await? {
@@ -794,9 +794,9 @@ if let Some(flag) = user.features().find("new-onboarding").await? {
 }
 ```
 
-A store-defined flag's value is the JSON that `get_many` returns for it, and `false` when it returns none. Your application never decides a value for one, so `add` isn't called for it. `activate`, `activate_with`, `deactivate`, `forget`, and `everyone()` write to the store as usual.
+A store-defined flag's value is the JSON that `get_many` returns for it, and `false` when it returns none. Your application never decides a value for one, so the framework never calls `add` for it. `activate`, `activate_with`, `deactivate`, `forget`, and `everyone()` write to the store as usual.
 
-`Features::all`, `feature::all`, and [`ShareFeatures`](#sharing-features-with-pages) list store-defined flags too, so templates read them with `feature("new-onboarding")`. A name your code defines always means your code's flag. `defined_for` returns nothing by default, and the built-in stores don't override it.
+`Features::all`, `feature::all`, and [`ShareFeatures`](#sharing-features-with-pages) list store-defined flags too, so templates read them with `feature("new-onboarding")`. When your code and the store define the same name, the name means your code's flag. `defined_for` returns an empty list by default, and the built-in stores don't override it.
 
 <a name="testing"></a>
 ## Testing
@@ -819,14 +819,14 @@ async fn the_new_api_lists_servers(app: Application) {
 }
 ```
 
-`feature::fake_using` decides the value with a closure instead, so users get different values. The closure takes what the feature's function takes, such as `&User`, and returns the feature's value:
+`feature::fake_using` decides the value with a closure instead, so each user can get a different value. The closure takes what the feature's function takes, such as `&User`, and returns the feature's value:
 
 ```rust
 feature::fake_using(new_api, |user| user.id == 1);
 feature::fake_using(purchase_button, |user| user.is_staff.then_some(ButtonColor::BlueSapphire));
 ```
 
-The closure runs on every check, and nothing is stored. Like the function, it doesn't run for guests when the feature takes `&User`, so the feature is inactive for them.
+The closure runs on every check, and the framework stores nothing. Like the function, it doesn't run for guests when the feature takes `&User`, so the feature is inactive for them.
 
 A feature that draws from a [`Lottery`](lottery.md#testing) resolves the same way in every test after `Lottery::always_win()` or `Lottery::always_lose()`.
 
