@@ -3,6 +3,31 @@
 //! `#[derive(Event)]` with `#[event(broadcast(private = "orders.{order_id}"))]`
 //! broadcasts public fields automatically. Use `#[event(broadcast)]` and implement
 //! [`Broadcast`] when channels or the public payload need application logic.
+//!
+//! # Delivery
+//!
+//! Broadcast preparation and queueing run before the event's listeners, and an error in either
+//! stops the dispatch. A later listener failure doesn't undo a delivery job the queue already
+//! accepted. The dispatcher evaluates the event's condition, channels, name, and payload once, at
+//! dispatch, and stores them in the delivery job, so every attempt publishes the same values.
+//! Credentials come from the worker's configuration. Delivery jobs allow three attempts, with
+//! one-second and five-second backoffs, and store the payload in queue storage. The `sync` queue
+//! connection publishes in the dispatching process. The `log` and `discard` connections follow
+//! the same queue and transaction rules, and issue no subscription grants.
+//!
+//! With `dispatch_background`, Laravel Rust reports broadcast errors rather than returning them,
+//! and a background event isn't durable until its delivery job reaches the queue. A process
+//! failure between a database commit and queue submission can lose a broadcast. If a request
+//! times out after Reverb accepts it, a retry can deliver the event twice. Publishing to more than
+//! 100 channels uses several requests, so a failed later request leaves earlier channels
+//! delivered. Concurrent workers can deliver events out of order, so include a revision in the
+//! payload when subscribers need to reject stale updates.
+//!
+//! Channel names allow ASCII letters, digits, and `_ - = @ , . ;`, and the full name, prefix
+//! included, may be up to 200 bytes. Event names may be up to 200 bytes and can't start with the
+//! reserved `pusher:` prefix. A placeholder in `#[event(broadcast(..))]` names a field, formats it
+//! with `Display`, and may name a private field. Broadcast events are structs with named fields,
+//! or unit structs, without generic parameters.
 
 mod anonymous;
 mod channels;
