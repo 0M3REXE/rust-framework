@@ -225,7 +225,9 @@ impl AnyConnection {
 
     /// Retry the complete transaction after a classified concurrency failure.
     /// `attempts` counts the first attempt, and each attempt calls a fresh clone of the closure.
-    /// Confirmed commits and deferred callback failures never retry.
+    /// Confirmed commits and deferred callback failures never retry. See
+    /// [`Connection::transaction_with_attempts`](super::Connection::transaction_with_attempts) for the
+    /// errors that retry.
     ///
     /// # Errors
     /// Returns invalid attempt counts, exhaustion or non-retryable errors.

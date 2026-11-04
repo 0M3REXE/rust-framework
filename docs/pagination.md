@@ -5,9 +5,9 @@
     - [Paginating query results](#paginating-query-results)
     - [Paginating models](#paginating-models)
     - [Cursor pagination](#cursor-pagination)
+    - [Customizing pagination URLs](#customizing-pagination-urls)
     - [Multiple paginators per page](#multiple-paginators-per-page)
     - [Manually creating a paginator](#manually-creating-a-paginator)
-    - [Customizing pagination URLs](#customizing-pagination-urls)
 - [Displaying pagination results](#displaying-pagination-results)
     - [Converting results to JSON](#converting-results-to-json)
     - [Rendering links with Inertia](#rendering-links-with-inertia)
@@ -18,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust paginates [query builder](queries.md) results and [models](models.md). A paginator reads the current page from the request's `page` query parameter and fetches that page's rows. You can return a paginator from an API, pass it to an Inertia page, or render it in a view.
+Few lists fit on one page. Laravel Rust paginates [query builder](queries.md) results and [models](models.md) for you. A paginator reads the current page from the request's `page` query parameter, fetches that page's rows, and builds the links to the other pages. You may return a paginator from an API, pass it to an Inertia page, or render it in a view.
 
 <a name="basic-usage"></a>
 ## Basic usage
@@ -26,49 +26,77 @@ Laravel Rust paginates [query builder](queries.md) results and [models](models.m
 <a name="paginating-query-results"></a>
 ### Paginating query results
 
-Call `paginate` with the number of rows per page. Order the query, so each row appears on exactly one page:
+Call `paginate` with the number of rows per page. Order the query, so each row appears on exactly one page. This handler responds with 15 subscribers a page, as JSON:
 
 ```rust
 use laravel::db;
 use laravel::pagination::Paginator;
+use laravel::prelude::*;
 
 #[derive(db::FromRow, Serialize)]
-struct User {
+pub struct Subscriber {
     id: i64,
-    name: String,
+    email: String,
 }
 
-async fn index() -> laravel::Result<Json<Paginator<User>>> {
-    let users = db::table("users").order_by("name").paginate::<User>(15).await?;
+pub async fn index() -> laravel::Result<Json<Paginator<Subscriber>>> {
+    let subscribers = db::table("subscribers").order_by("email").paginate::<Subscriber>(15).await?;
 
-    Ok(Json(users))
+    Ok(Json(subscribers))
 }
 ```
 
-`paginate` counts the matching rows, so it knows the last page. When you only need "Previous" and "Next" links, `simple_paginate` skips the count and is faster on large tables:
+`paginate` counts the matching rows, so it knows the last page. When you only need "Previous" and "Next" links, `simple_paginate` skips the count and is faster on large tables. It returns a `SimplePaginator`:
 
 ```rust
-let users = db::table("users").order_by("id").simple_paginate::<User>(15).await?;
+let subscribers = db::table("subscribers").order_by("id").simple_paginate::<Subscriber>(15).await?;
 ```
 
 <a name="paginating-models"></a>
 ### Paginating models
 
-Model queries paginate the same way, and load the relations named in `with`:
+Model queries paginate the same way, without the type annotation. The examples on the rest of this page use this `Post` model:
 
 ```rust
-let posts = Post::query()
-    .with(Post::user)
-    .filter(Post::published.eq(true))
-    .order_by(Post::published_at.desc())
-    .paginate(15)
-    .await?;
+use laravel::model::model;
+use laravel::pagination::Paginator;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+    pub published: bool,
+    pub created_at: Timestamp,
+}
+
+pub async fn index() -> laravel::Result<Json<Paginator<Post>>> {
+    let posts = Post::query()
+        .filter(Post::published.eq(true))
+        .order_by(Post::created_at.desc())
+        .paginate(15)
+        .await?;
+
+    Ok(Json(posts))
+}
 ```
 
-To send something other than the model, such as a response struct, `map` each item:
+A paginated model query loads the relations you name in [`with`](model-relationships.md), as `get` does. To send something other than the model, such as a smaller response struct, `map` each item:
 
 ```rust
-let posts = Post::query().order_by(Post::id.desc()).paginate(15).await?.map(PostSummary::from);
+#[derive(Serialize)]
+pub struct PostSummary {
+    id: i64,
+    title: String,
+}
+
+let posts = Post::query()
+    .order_by(Post::id.desc())
+    .paginate(15)
+    .await?
+    .map(|post| PostSummary { id: post.id, title: post.title });
 ```
 
 <a name="cursor-pagination"></a>
@@ -76,7 +104,7 @@ let posts = Post::query().order_by(Post::id.desc()).paginate(15).await?.map(Post
 
 `paginate` and `simple_paginate` skip rows with an SQL `offset`. A deep page makes the database read and discard every row before it, and a row inserted while someone reads shifts the pages, so a feed can show a row twice.
 
-`cursor_paginate` avoids both. Each page carries a cursor that holds the ordered values of its last row, and the next page starts after that row:
+`cursor_paginate` avoids both. Each page carries a cursor that holds the ordered values of its last row, and the next page starts after that row. It returns a `CursorPaginator`:
 
 ```rust
 let posts = Post::query()
@@ -88,40 +116,9 @@ let posts = Post::query()
 
 Use cursor pagination for feeds, infinite scroll, and large tables. It links only to the previous and next pages, and can't jump to a page number.
 
-Order by columns that hold a different value for each row together, such as a timestamp followed by the key. A model query without an `order_by` pages by its key. The ordered columns can't be NULL, and a query from `db::table` must select them, because the cursor reads them from each row.
+Order by columns that together hold a different value for each row, such as a timestamp followed by the key. A model query without an `order_by` pages by its key. The ordered columns can't be NULL, and a query from `db::table` must select them, because the cursor reads them from each row.
 
 The cursor comes from the request's `cursor` query parameter. A missing or unreadable cursor gives the first page.
-
-<a name="multiple-paginators-per-page"></a>
-### Multiple paginators per page
-
-To show two paginated lists on one page, give each its own query parameter with `page_name`, or `cursor_name` for cursor pagination. Keep the request's query string, so a link for one list doesn't reset the other:
-
-```rust
-let users = User::query().order_by(User::name).paginate(15).page_name("users").await?.with_query_string();
-let teams = Team::query().order_by(Team::name).paginate(15).page_name("teams").await?.with_query_string();
-```
-
-<a name="manually-creating-a-paginator"></a>
-### Manually creating a paginator
-
-To paginate items from another source, such as raw SQL or an external API, fetch one page yourself and build a `Paginator` from the page's items, the total count, the page size, and the current page. `pagination::current_page` reads the page from the request the same way `paginate` does:
-
-```rust
-use laravel::pagination::{self, Paginator};
-
-let page = pagination::current_page();
-let (users, total) = directory.users(page, 15).await?;
-
-let users = Paginator::new(users, total, 15, page);
-```
-
-To fetch a page other than the request's, such as one from a JSON body, pass it to `page`, or pass a cursor to `cursor`. Both take an `Option`, and `None` reads the request:
-
-```rust
-let users = User::query().order_by(User::id).paginate(15).page(input.page).await?;
-let posts = Post::query().cursor_paginate(15).cursor(input.cursor).await?;
-```
 
 <a name="customizing-pagination-urls"></a>
 ### Customizing pagination URLs
@@ -137,14 +134,18 @@ let users = User::query().order_by(User::name).paginate(15).await?.with_query_st
 To keep only the parameters you read, pass them to `appends`. It takes key-value pairs or a struct, such as the filters you read from the request, and leaves out `None` values:
 
 ```rust
+use laravel::inertia::{self, Response, props};
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate};
+
 #[derive(Deserialize, Serialize, Validate)]
 #[validate(public)]
-struct Filters {
+pub struct Filters {
     search: Option<String>,
     sort: Option<String>,
 }
 
-async fn index(Valid(filters): Valid<Filters>) -> laravel::Result<Response> {
+pub async fn index(Valid(filters): Valid<Filters>) -> laravel::Result<Response> {
     let users = User::query()
         .filter(filters.search.as_ref().map(|term| User::name.like(format!("%{term}%"))))
         .order_by(User::name)
@@ -157,6 +158,69 @@ async fn index(Valid(filters): Valid<Filters>) -> laravel::Result<Response> {
 ```
 
 `with_path("/admin/users")` builds the URLs from another path.
+
+<a name="multiple-paginators-per-page"></a>
+### Multiple paginators per page
+
+To show two paginated lists on one page, give each its own query parameter with `page_name`, or `cursor_name` for cursor pagination. Keep the request's query string, so a link for one list doesn't reset the other:
+
+```rust
+let users = User::query()
+    .order_by(User::name)
+    .paginate(15)
+    .page_name("users")
+    .await?
+    .with_query_string();
+
+let posts = Post::query()
+    .order_by(Post::id.desc())
+    .paginate(15)
+    .page_name("posts")
+    .await?
+    .with_query_string();
+```
+
+<a name="manually-creating-a-paginator"></a>
+### Manually creating a paginator
+
+To fetch a page other than the request's, such as one from a JSON body, pass it to `page`, or pass a cursor to `cursor`. Both take an `Option`, and `None` reads the request:
+
+```rust
+use laravel::pagination::Paginator;
+use laravel::prelude::*;
+
+#[derive(Deserialize)]
+pub struct Search {
+    page: Option<u64>,
+}
+
+pub async fn search(Json(search): Json<Search>) -> laravel::Result<Json<Paginator<User>>> {
+    let users = User::query().order_by(User::id).paginate(15).page(search.page).await?;
+
+    Ok(Json(users))
+}
+```
+
+To paginate items from another source, such as raw SQL or an external API, fetch one page yourself. Then build a `Paginator` from the page's items, the total count, the page size, and the current page. `pagination::current_page` reads the page from the request the same way `paginate` does:
+
+```rust
+use laravel::db;
+use laravel::pagination::{self, Paginator};
+use laravel::prelude::*;
+
+pub async fn index() -> laravel::Result<Json<Paginator<Subscriber>>> {
+    let page = pagination::current_page();
+    let offset = (page - 1) * 15;
+
+    let subscribers = db::query!("SELECT id, email FROM subscribers ORDER BY id LIMIT 15 OFFSET {offset}")
+        .select_as::<Subscriber>()
+        .await?;
+
+    let total = db::query!("SELECT COUNT(*) FROM subscribers").scalar::<i64>().await?.unwrap_or(0);
+
+    Ok(Json(Paginator::new(subscribers, total as u64, 15, page)))
+}
+```
 
 <a name="displaying-pagination-results"></a>
 ## Displaying pagination results
@@ -197,7 +261,7 @@ A simple paginator leaves out `last_page`, `last_page_url`, `links`, and `total`
 <a name="rendering-links-with-inertia"></a>
 ### Rendering links with Inertia
 
-Pass the paginator as a prop, and render its `links` with Inertia's `Link` component. The "Previous" and "Next" labels contain HTML entities, so render labels as HTML:
+Pass the paginator as a prop, such as `props! { users }`, and render its `links` with Inertia's `Link` component. The "Previous" and "Next" labels contain HTML entities, so render labels as HTML:
 
 ```tsx
 import { Link } from '@inertiajs/react';
@@ -223,17 +287,20 @@ export default function Index({ users }) {
 Inertia's `<InfiniteScroll>` component loads the next page as the user scrolls. Pass the paginator through `inertia::scroll_with`, which takes a callback that fetches the page:
 
 ```rust
-async fn index() -> laravel::Result<Response> {
+use laravel::inertia::{self, Response, props};
+use laravel::prelude::*;
+
+pub async fn index() -> laravel::Result<Response> {
     inertia::render("Posts/Index", props! {
         posts => inertia::scroll_with(async || {
             Post::query().order_by(Post::id.desc()).cursor_paginate(15).await
         }),
-        categories => inertia::lazy(async || Category::query().order_by(Category::name).get().await),
+        authors => inertia::lazy(async || User::query().order_by(User::name).get().await),
     })
 }
 ```
 
-To load the next page, the component asks the server for the `posts` prop alone. Inertia runs a prop's callback only when the response includes the prop, so the request runs the posts query and skips the categories query. If the callback fails, the response fails, unless you call `.rescue()` on the prop.
+To load the next page, the component asks the server for the `posts` prop alone. Inertia runs a prop's callback only when the response includes the prop, so the request runs the posts query and skips the authors query. If the callback fails, the response fails, unless you call `.rescue()` on the prop.
 
 `inertia::scroll(posts)` takes a paginator you already fetched. The handler then runs every query on every scroll request, including the queries for props the response leaves out. Use it only when the page has no other props.
 
@@ -258,7 +325,7 @@ See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/in
 <a name="rendering-links-in-views"></a>
 ### Rendering links in views
 
-In a [view](views.md), loop over `links` and add your own classes:
+In a [view](views.md), pass the paginator as data, such as `data! { users }`. Then loop over its `links` and add your own classes:
 
 ```html
 <nav>
@@ -275,7 +342,7 @@ In a [view](views.md), loop over `links` and add your own classes:
 <a name="paginator-methods"></a>
 ## Paginator methods
 
-Each paginator has these methods:
+Every paginator has these methods:
 
 | Method | Description |
 | --- | --- |
@@ -286,24 +353,14 @@ Each paginator has these methods:
 | `map(f)` | Replace each item with what `f` returns. |
 | `with_query_string()`, `appends(query)`, `with_path(path)` | Change the page URLs. |
 
-`Paginator` and `SimplePaginator` also have these methods:
+Each kind of paginator adds a few of its own:
 
-| Method | Description |
-| --- | --- |
-| `current_page()` | The current page number, starting at 1. |
-| `url(page)` | The URL of a page. |
-
-`Paginator` also has these methods:
-
-| Method | Description |
-| --- | --- |
-| `last_page()` | The number of the last page. |
-| `total()` | The number of matching rows across all pages. |
-| `on_each_side(count)` | The number of page links on each side of the current page in `links`. |
-
-`CursorPaginator` also has these methods:
-
-| Method | Description |
-| --- | --- |
-| `previous_cursor()`, `next_cursor()` | The cursors of the previous and next pages, or `None` at either end. |
-| `on_first_page()` | Whether the current page is the first page. |
+| Method | Paginators | Description |
+| --- | --- | --- |
+| `current_page()` | `Paginator`, `SimplePaginator` | The current page number, starting at 1. |
+| `url(page)` | `Paginator`, `SimplePaginator` | The URL of a page. |
+| `last_page()` | `Paginator` | The number of the last page. |
+| `total()` | `Paginator` | The number of matching rows across all pages. |
+| `on_each_side(count)` | `Paginator` | The number of page links on each side of the current page in `links`. |
+| `previous_cursor()`, `next_cursor()` | `CursorPaginator` | The cursors of the previous and next pages, or `None` at either end. |
+| `on_first_page()` | `CursorPaginator` | Whether the current page is the first page. |

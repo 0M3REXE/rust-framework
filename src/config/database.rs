@@ -130,9 +130,11 @@ pub struct ConnectionConfig {
     pub max_lifetime: Option<ExactDuration>,
     /// Where writes go, instead of the connection's source.
     pub write: Option<Endpoint>,
-    /// Where reads go. Without a reader, reads use the writer.
+    /// Where reads go. Without a reader, reads use the writer. A reader that can't connect returns an
+    /// error rather than falling back to the writer.
     pub read: Option<Endpoint>,
-    /// Whether reads use the writer once the current request, command or scope has written.
+    /// Whether reads use the writer once the current request, command or scope has written. A read that
+    /// runs concurrently with a write may still use a reader, so await the write first.
     pub sticky: bool,
 }
 

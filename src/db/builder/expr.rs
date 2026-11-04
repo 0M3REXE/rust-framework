@@ -124,6 +124,7 @@ pub fn random() -> Expr {
 
 /// A full-text search of `columns` for `terms`, as a condition for `filter`. The columns need a
 /// full-text index. PostgreSQL and MySQL run it, each with its own index and matching rules.
+/// Without the index, PostgreSQL reads every row, and MySQL fails with error 1191.
 /// Filtering doesn't order the rows. Pass the search to `order_by` for the most relevant first.
 ///
 /// ```

@@ -12,7 +12,13 @@ use crate::numeric::Decimal;
 /// A parameter that keeps its encoding type even when it is SQL NULL.
 ///
 /// References and optional values convert automatically. Bytes remain binary.
-/// Supported collections and JSON-derived structs bind as JSON.
+/// Supported collections and JSON-derived structs bind as JSON. Native PostgreSQL arrays aren't
+/// supported, so bind a collection as JSON or spread it into parameters with `{...values}`.
+///
+/// Dates and times keep their instant, not the timezone they were shown in. A value stored without a
+/// timezone is a UTC time, because `SQLx` runs connections in UTC, so keep MySQL's session
+/// `time_zone` at `+00:00`. PostgreSQL and MySQL keep times to the microsecond, and SQLite's text
+/// keeps nanoseconds.
 ///
 /// ```
 /// use laravel::db::Value;
