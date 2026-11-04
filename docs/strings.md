@@ -23,13 +23,14 @@ let slug = "Laravel Rust Is Here!".slug();             // laravel-rust-is-here
 let column = "createdAt".snake();                       // created_at
 let heading = "email_notification_sent".headline();     // Email Notification Sent
 let file = "app/Http/Kernel.rs".after_last("/");        // Kernel.rs
-let preview = post.body.limit(100);
 ```
 
-You may also call them as functions, such as `Str::snake("createdAt")`. Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, return a borrowed `&str`. The rest return a new `String`.
+Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, borrow it and return a `&str`. The rest return a new `String`.
 
 <a name="available-methods"></a>
 ## Available methods
+
+The tables below show the methods applications use most. The `Str` trait's Rustdoc describes each one in full.
 
 <a name="case"></a>
 ### Case
@@ -44,16 +45,12 @@ You may also call them as functions, such as `Str::snake("createdAt")`. Lengths,
 | `"EmailNotificationSent".headline()` | `Email Notification Sent` |
 | `"taylor otwell".upper_first()` | `Taylor otwell` |
 | `"Taylor".lower_first()` | `taylor` |
-| `"laravelOmega".split_upper()` | `["laravel", "Omega"]` |
+| `"laravelRust".split_upper()` | `["laravel", "Rust"]` |
 | `"Hello World!".slug()` | `hello-world` |
 | `"Hello World!".slug_with("_")` | `hello_world` |
 | `"Ünïcödé".ascii()` | `Unicode` |
 
-`snake` and `kebab` start a new word at each capital letter and at whitespace, so `"Laravel Rust Framework".snake()` is also `laravel_rust_framework`. They return an all-lowercase string unchanged. `studly` and `camel` split words at whitespace, `-`, and `_`.
-
-`title` capitalizes the first letter of each word and lowercases the rest. A word starts after any character that isn't a letter, a digit, or an apostrophe, so `"o'neil's first-class"` is `O'neil's First-Class`. `headline` also splits words at `-`, `_`, and, in a single word, at capitals.
-
-A slug keeps letters and digits in lowercase, including accented letters, so `"Café".slug()` is `café`. It joins words with the separator, turns `@` into `at`, and drops everything else, so `"user@host".slug()` is `user-at-host`. To drop the accents too, call `ascii` first.
+A slug keeps accented letters, so `"Café".slug()` is `café`. To drop the accents too, call `ascii` first.
 
 <a name="plurals"></a>
 ### Plurals
@@ -67,7 +64,7 @@ A slug keeps letters and digits in lowercase, including accented letters, so `"C
 | `"blog_posts".singular()` | `blog_post` |
 | `"people".singular()` | `person` |
 
-`plural` and `singular` use English rules, including irregular words such as `person` and `wolf`, and uncountable words such as `sheep` and `data`. In a name, they change the last word, after the last `-`, `_`, or capital, and keep its case, so `"CHILD".plural()` is `CHILDREN`. A word already in the requested form stays as it is, so `"photos".plural()` is `photos`. So does a word that ends in a letter outside ASCII, such as `café`.
+`plural` and `singular` use English rules. In a name such as `BlogPost`, they change the last word and keep its case.
 
 <a name="substrings"></a>
 ### Substrings
@@ -84,7 +81,7 @@ A slug keeps letters and digits in lowercase, including accented letters, so `"C
 | `"Photograph.rs".chop_end(".rs")` | `Photograph` |
 | `"Build something amazing!".take(5)` | `Build` |
 
-When the string doesn't contain the search, or the search is empty, these return the whole string. `between` reads to the last `to`, and `between_first` to the first one after `from`. `chop_start` and `chop_end` remove the prefix or suffix once.
+When the string doesn't contain the search, these return the whole string.
 
 <a name="replacing"></a>
 ### Replacing
@@ -98,7 +95,7 @@ When the string doesn't contain the search, or the search is empty, these return
 | `"Hello World".replace_end("World", "Laravel")` | `Hello Laravel` |
 | `"Tacos are great!".swap(&[("Tacos", "Burritos"), ("great", "fantastic")])` | `Burritos are fantastic!` |
 
-`start` and `finish` leave a single copy of the prefix or suffix, so `"//this/string".start("/")` is also `/this/string`. `replace_start` and `replace_end` change the string only when it starts or ends with the search. `swap` makes every replacement in one pass, trying longer keys first, so `"ab".swap(&[("a", "b"), ("b", "a")])` is `ba`. For the first match, use the standard library's `replacen(search, replace, 1)`.
+To replace only the first match, use the standard library's `replacen(search, replace, 1)`.
 
 <a name="shortening-and-wrapping"></a>
 ### Shortening and wrapping
@@ -113,7 +110,7 @@ When the string doesn't contain the search, or the search is empty, these return
 | `"The quick brown fox".word_wrap(10)` | `The quick\nbrown fox` |
 | `"Hello   world".word_count()` | `2` |
 
-`limit` and `words` add the ending only when they cut the string, and trim the whitespace before it. `excerpt` finds the phrase without regard to case, keeps up to the radius in characters on each side, and returns `None` when the phrase isn't there. `word_wrap` breaks lines at spaces and keeps a word that's longer than the width on a line of its own.
+`limit` and `words` add the ending only when they cut the string. `excerpt` returns `None` when the phrase isn't there.
 
 <a name="padding-masking-and-cleaning"></a>
 ### Padding, masking, and cleaning
@@ -129,12 +126,10 @@ When the string doesn't contain the search, or the search is empty, these return
 | `"The   Laravel   Framework".deduplicate(' ')` | `The Laravel Framework` |
 | `"(555) 123-4567".digits()` | `5551234567` |
 
-`mask` takes any range of character positions, and positions past the end are left alone. `squish` trims the string and replaces each run of whitespace with one space. `digits` keeps only the characters `0` to `9`.
-
 <a name="matching"></a>
 ### Matching
 
-`resembles` checks a string against a pattern in which `*` matches any characters, including none:
+`resembles` checks a string against a pattern in which `*` matches any characters, including none. The match is case-sensitive and covers the whole string:
 
 ```rust
 "posts/1/edit".resembles("posts/*");   // true
@@ -142,7 +137,7 @@ When the string doesn't contain the search, or the search is empty, these return
 "posts".resembles("posts/*");          // false
 ```
 
-The match is case-sensitive and covers the whole string. For anything more, use the [`regex`](https://docs.rs/regex) crate.
+For anything more, use the [`regex`](https://docs.rs/regex) crate.
 
 <a name="random-strings-and-identifiers"></a>
 ## Random strings and identifiers
@@ -159,6 +154,4 @@ let ordered = str::uuid7();          // a version 7 UUID, which sorts by time
 let ulid = str::ulid();              // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
 ```
 
-`password` includes at least one letter, one digit, and one symbol when it's at least three characters long. `uuid7` and `ulid` start with the system time in milliseconds, so they sort by creation time. IDs from the same millisecond sort in random order. They return the `Uuid` and `Ulid` types, which `laravel::str` re-exports. Laravel Rust's database layer and route parameters accept both.
-
-These functions panic if the operating system can't provide random numbers.
+`uuid7` and `ulid` start with the current time, so they sort by when you created them. That makes them good primary keys, because new rows go at the end of the index. Laravel Rust's database layer and route parameters accept both the `Uuid` and `Ulid` types, which `laravel::str` re-exports.
