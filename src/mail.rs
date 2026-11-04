@@ -27,6 +27,19 @@
 //! Each send renders the message into an [`Email`] before it returns, so a view that fails to
 //! render or an invalid address fails the send. Named mailers choose the transport. The
 //! `MAIL_MAILER` variable selects the default.
+//!
+//! # Tracing
+//!
+//! Laravel Rust traces mail for every transport:
+//!
+//! | Span | Attributes |
+//! | --- | --- |
+//! | `mail.render`, for each `send`, `send_background`, `queue`, and `render` | `mail.mailable`, the mailable's type name, and `mail.message.id` |
+//! | `mail.send`, for each transport call | `mail.mailer`, `mail.transport`, `mail.message.id`, `mail.recipients` as a count, and `mail.provider.message_id` when the provider returns one. An error marks the span as failed |
+//!
+//! Spans carry IDs and counts, not addresses, subjects, or bodies. A failover mailer adds a
+//! `mail.send` span for each mailer it tries. Each successful send also writes a `debug` line under
+//! the `laravel::mail` target, with the mailer, the email's ID, and the provider's message ID.
 
 mod address;
 mod attachment;
@@ -95,7 +108,7 @@ pub use self::transport::Transport;
 /// | --- | --- | --- |
 /// | `view = "mail.shipped"` | The view | `mail.` and the struct's name in kebab case |
 /// | `text = "mail.shipped-text"` | A view for the text body. Without `view`, the message has no HTML body | Text generated from the view |
-/// | `subject = "Order #{order_id}"` | The subject. Each `{field}` placeholder shows that field with `Display`, and accepts format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
+/// | `subject = "Order #{order_id}"` | The subject. Each `{field}` placeholder shows that field with `Display`, and accepts format specs such as `{total:.2}`. It names a field of the struct itself, not a path such as `{order.id}` | The struct's name as words, such as `Order Shipped` |
 ///
 /// These options go on a field:
 ///
