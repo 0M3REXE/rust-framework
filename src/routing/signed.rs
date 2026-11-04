@@ -20,7 +20,9 @@ pub const SIGNATURE: &str = "signature";
 pub const EXPIRES: &str = "expires";
 
 /// The signed absolute URL of the route a handler handles. Changing any
-/// part of it, such as a parameter, invalidates the signature.
+/// part of it, such as a parameter, invalidates the signature. The signature covers the scheme,
+/// host, path, and query string, so a request is checked against the scheme and host it arrived
+/// with, as [trusted proxies](crate::http::MiddlewareConfig::trust_proxies) report them.
 ///
 /// Protect the route with [`ValidateSignature`](crate::http::middleware::ValidateSignature):
 ///
