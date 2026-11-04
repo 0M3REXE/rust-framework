@@ -390,7 +390,34 @@ pub async fn update(Bound(user): Bound<User>, Valid(input): Valid<UpdateFlag>) -
 }
 ```
 
-With an `AnyFlag`, values are JSON. `value` returns the flag's value as a `serde_json::Value`, which is `false` when the flag is inactive. `activate_with` takes a `serde_json::Value` and decodes it into the flag's value type before it stores anything.
+With an `AnyFlag`, values are JSON. `value` returns the flag's value as a `serde_json::Value`, which is `false` when the flag is inactive. `activate_with` takes a `serde_json::Value` and decodes it into the flag's value type before it stores anything. The `#[flag]` struct and the `AnyFlag` for one flag take different values:
+
+```rust
+user.features().activate_with(purchase_button, ButtonColor::SeafoamGreen).await?;
+
+let flag = feature::find("purchase-button").or_abort(404)?;
+user.features().activate_with(flag, json!("seafoam-green")).await?;
+```
+
+The JSON must be what the value type serializes to. `ButtonColor` uses `#[serde(rename_all = "kebab-case")]`, so `"seafoam-green"` fits, and `"purple"` fails with serde's ``unknown variant `purple` `` message.
+
+`find` can't return the `#[flag]` struct itself, because each flag is its own type, and the name is known only when the application runs. When a page edits a known set of flags, deserialize the input into an enum of your own instead. Each arm then passes the struct with a typed value, and a bad name or value fails when the input is read:
+
+```rust
+#[derive(Deserialize)]
+#[serde(tag = "name", content = "value", rename_all = "kebab-case")]
+enum FlagUpdate {
+    NewApi(bool),
+    PurchaseButton(Option<ButtonColor>),
+}
+
+match input {
+    FlagUpdate::NewApi(true) => user.features().activate(new_api).await?,
+    FlagUpdate::NewApi(false) => user.features().deactivate(new_api).await?,
+    FlagUpdate::PurchaseButton(Some(color)) => user.features().activate_with(purchase_button, color).await?,
+    FlagUpdate::PurchaseButton(None) => user.features().deactivate(purchase_button).await?,
+}
+```
 
 `feature::defined()` lists every flag your application defines, sorted by stored name. `name` returns the stored name, `is_rich` returns whether the flag has a rich value, and `is_for::<User>()` returns whether the flag is checked for users:
 
