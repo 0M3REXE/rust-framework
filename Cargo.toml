@@ -6,6 +6,7 @@ rust-version = "1.99"
 description = "Laravel Rust: a full-stack Rust web framework, inspired by PHP Laravel"
 license = "MIT"
 repository = "https://github.com/laravel/rust-framework"
+publish = ["pilot"]
 exclude = ["macros"]
 autotests = false
 
@@ -110,7 +111,7 @@ http-body-util = "0.1"
 idna = "1"
 indexmap = { version = "2", features = ["serde"] }
 infer = "0.19"
-inertia-laravel-rust = { path = "../inertia-laravel-rust", default-features = false, features = ["axum", "ssr"], optional = true }
+inertia-laravel-rust = { path = "../inertia-laravel-rust", version = "0.1.0", registry = "pilot", default-features = false, features = ["axum", "ssr"], optional = true }
 inventory = "0.3"
 ipnet = "2"
 jiff = { version = "0.2.37", features = ["serde", "tzdb-bundle-always"] }
@@ -122,7 +123,7 @@ md-5 = "0.11"
 mime_guess = "2"
 multer = "3"
 minijinja = { version = "2", optional = true, features = ["loader", "json", "urlencode", "loop_controls", "preserve_order"] }
-laravel-rust-macros = { path = "macros", version = "0.1.0" }
+laravel-rust-macros = { path = "macros", version = "0.1.0", registry = "pilot" }
 num-bigint = "0.5"
 opentelemetry = { version = "0.33", optional = true, default-features = false, features = ["trace"] }
 # The exporter sends from the batch processor's own thread, so it needs the blocking client.
@@ -157,7 +158,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
 ulid = { version = "1", default-features = false, features = ["std", "serde"] }
 uuid = { version = "1", default-features = false, features = ["std", "serde"] }
-laravel-vite-rust = { path = "../vite-rust" }
+laravel-vite-rust = { path = "../vite-rust", version = "0.1.0", registry = "pilot" }
 bcrypt = "0.19"
 
 [target.'cfg(unix)'.dependencies]
