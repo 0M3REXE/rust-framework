@@ -269,7 +269,7 @@ impl SendNewsletter {
 }
 ```
 
-A job that releases itself often needs a `retry_for` rather than a number of tries, as [Queues](queues.md#releasing-deleting-and-failing) describes.
+A job that releases itself often needs a `retry_for` rather than a number of tries, as [Queues](queues.md#limiting-errors) describes.
 
 <a name="testing"></a>
 ## Testing
