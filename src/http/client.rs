@@ -59,6 +59,12 @@ pub(crate) use self::service::ClientServiceProvider;
 pub use self::stream::{ServerSentEvent, StreamedResponse};
 /// The [reqwest](https://docs.rs/reqwest) crate the client is built on, for naming its types in
 /// [`configure_transport`](Client::configure_transport) callbacks.
+///
+/// TLS uses rustls with its `ring` crypto provider, which Laravel Rust installs for the whole
+/// process unless the application installed one first. To use a reqwest feature that Laravel Rust
+/// doesn't enable, add `reqwest = { version = "0.13", default-features = false, features =
+/// ["rustls-no-provider"] }` and that feature to the application's dependencies. Avoid reqwest's
+/// `rustls` feature, which adds the `aws-lc-rs` provider and its C library.
 pub use reqwest;
 
 /// Start a `GET` request.

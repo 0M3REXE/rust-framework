@@ -28,7 +28,7 @@ use crate::clock::exact_duration;
 /// with a verb, such as [`get`](Self::get), to start each request from the same options.
 ///
 /// Invalid options, such as a header name with a space, don't panic. Sending the request
-/// returns [`Error::Invalid`].
+/// returns [`Error::Invalid`]. The request's debug output leaves out its credentials.
 #[derive(Clone)]
 #[must_use = "a pending request does nothing unless it's awaited"]
 pub struct PendingRequest {
@@ -295,7 +295,8 @@ impl PendingRequest {
 
     /// Add query parameters, after any already in the URL: pairs, a struct or a map, whose
     /// values are text, numbers or booleans. `None` values are left out. Each call adds to the
-    /// parameters, so pairs of different value types can be given in separate calls.
+    /// parameters, so pairs of different value types can be given in separate calls. A list or
+    /// object nested inside a value fails the request with [`Error::Invalid`], which names the key.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -466,7 +467,9 @@ impl PendingRequest {
     /// or responds with a status outside `2xx`.
     ///
     /// When every attempt fails, sending returns the last attempt's [`Error`], as though the
-    /// request was set to [`ensure_successful`](Self::ensure_successful).
+    /// request was set to [`ensure_successful`](Self::ensure_successful). Zero attempts make one
+    /// attempt. An invalid request, or a stray request that a fake
+    /// [prevents](super::HttpFake::prevent_stray_requests), is never retried.
     ///
     /// ```no_run
     /// use laravel::http::client::{self, Backoff};
