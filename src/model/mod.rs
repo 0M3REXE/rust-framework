@@ -224,7 +224,17 @@ pub use laravel_rust_macros::create;
 /// build them from struct syntax.
 ///
 /// `created_at` and `updated_at` fields of type `Timestamp` or `Option<Timestamp>` hold the times
-/// that creates and updates set.
+/// that creates and updates set. The times come from [`laravel::now`](crate::now), so time travel in
+/// a test moves them, and they're whole seconds, the precision of the columns that `timestamps()`
+/// defines. A create or an update that sets a timestamp keeps that value. A model query's `update`,
+/// `increment`, and `decrement` set `updated_at` unless the values set it, and its `upsert` sets
+/// both timestamps on new rows and `updated_at` on updated rows. Its `insert` sets neither.
+///
+/// On MariaDB, a create needs version 10.5 or later.
+///
+/// Each write of one model dispatches [`Created`], [`Updated`], or [`Deleted`] after the write. A
+/// listener's error reaches the code that wrote the model, after the write. `quietly` on a create
+/// with related models mutes the events of every row it creates.
 pub use laravel_rust_macros::model;
 /// Update a model with struct syntax. It returns the model's update builder, so `.quietly()`
 /// chains, and awaiting it writes the columns that changed.
@@ -246,6 +256,9 @@ pub use laravel_rust_macros::model;
 /// `title: "New title"` is `.title("New title")`, and `..input` is `.fill(input)`, before the
 /// other fields. `views += 1` and `views -= 1` add and subtract in the database, as
 /// `views = views + 1`, like `increment` and `decrement`.
+///
+/// After the update, the model holds the new values. If the write fails, it keeps them, and
+/// `refresh` reloads its row.
 pub use laravel_rust_macros::update;
 #[doc(hidden)]
 pub use serde as __serde;
