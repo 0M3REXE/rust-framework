@@ -4,12 +4,12 @@
 - [The current time](#the-current-time)
 - [Formatting dates](#formatting-dates)
 - [Date arithmetic](#date-arithmetic)
-    - [Lengths of time](#lengths-of-time)
     - [Comparing dates](#comparing-dates)
     - [The time between dates](#the-time-between-dates)
+    - [Lengths of time](#lengths-of-time)
 - [Timezones](#timezones)
 - [Parsing dates](#parsing-dates)
-- [Storing and serializing dates](#storing-and-serializing-dates)
+- [Storing dates](#storing-and-serializing-dates)
 - [Dates in views](#dates-in-views)
 - [Testing](#testing)
 
@@ -20,18 +20,18 @@ Whether you're showing when a post was published or checking whether an invitati
 
 You'll mostly use three of its types:
 
-| Type | |
+| Type | Use it for |
 | --- | --- |
 | `Zoned` | A moment in a timezone, for showing and calculating dates. `laravel::now()` returns one. |
 | `Timestamp` | A moment without a timezone, for storing and comparing, like a Unix timestamp. |
 | `civil::Date` | A date on the calendar, without a time, such as a birthday. |
 
-The `Dates` trait in `laravel::time` adds helpers to all three, such as `is_past`, `plus`, `minus`, differences, and formatting. The [prelude](README.md#the-prelude) imports it.
+The `Dates` trait in `laravel::time` adds helpers to all three, such as `is_past`, `plus`, `minus`, `diff_in_days`, and `format`. The [prelude](README.md#the-prelude) imports it.
 
 <a name="the-current-time"></a>
 ## The current time
 
-`laravel::now()` returns the current time as a `Zoned` in UTC. The framework's clock, time travel in tests, and scheduled tasks always use UTC:
+`laravel::now()` returns the current time as a `Zoned` in UTC:
 
 ```rust
 let now = laravel::now();
@@ -41,7 +41,7 @@ now.date();          // 2026-10-05
 now.weekday();       // Monday
 ```
 
-Always read the time with `laravel::now()`, not Jiff's `Zoned::now()` or the standard library's `SystemTime::now()`, so your [tests](#testing) can move the clock.
+Always read the time with `laravel::now()`, not Jiff's `Zoned::now()` or the standard library's `SystemTime::now()`, so your [tests](#testing) can move the clock. `laravel::time::today()` returns today's date in UTC, as a `civil::Date`.
 
 <a name="formatting-dates"></a>
 ## Formatting dates
@@ -59,12 +59,12 @@ now.format("%A, %-I:%M %p");     // Monday, 2:30 PM
 now.format("%Y-%m-%d");          // 2026-10-05
 ```
 
-Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fmt/strtime/). `format` writes a `Timestamp` in UTC. It panics on an invalid format, or on one that asks a `civil::Date` for a time of day, and the message names the format. When you print a `Zoned` with `Display`, it uses RFC 9557, which is ISO 8601 plus the timezone's name, such as `2026-10-05T14:30:00-05:00[America/Chicago]`. A `Timestamp` uses RFC 3339, such as `2026-10-05T19:30:00Z`.
+Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fmt/strtime/). `format` panics on an invalid format, so test the formats you write. A `Timestamp` formats in UTC.
 
 <a name="date-arithmetic"></a>
 ## Date arithmetic
 
-Add and subtract time with `plus` and `minus`, which return a new date. With `ToSpan` in scope, which the prelude also imports, you can build spans from integers in any unit:
+Add and subtract time with `plus` and `minus`, which return a new date. With `ToSpan` in scope, which the prelude also imports, you may build spans from integers in any unit:
 
 ```rust
 use laravel::time::{Dates, ToSpan};
@@ -75,14 +75,15 @@ now.plus(1.week());
 now.minus(3.days());
 now.plus(2.hours().minutes(30));
 now.plus(1.month());                    // January 31 → February 28
-invitation.created_at.plus(7.days());   // a Timestamp, counted in UTC
 ```
 
-Calendar units follow the date's timezone, so adding a day across a daylight saving change still gives the same time of day. A `Timestamp` counts calendar units in UTC. `plus` and `minus` panic when the result is outside the years -9999 to 9999. For dates from user input, use Jiff's `checked_add` and `checked_sub`, which return an error instead.
+Calendar units follow the date's timezone, so adding a day across a daylight saving change keeps the same time of day. `plus` and `minus` panic when the result is outside the years -9999 to 9999, so for a span from user input, use Jiff's `checked_add` and `checked_sub`, which return an error instead.
 
 To move to the start or end of a period, use these methods:
 
 ```rust
+use laravel::time::Unit;
+
 now.start_of_day()?;
 now.end_of_day()?;
 now.first_of_month()?;
@@ -90,43 +91,30 @@ now.last_of_month()?;
 now.round(Unit::Minute)?;
 ```
 
-<a name="lengths-of-time"></a>
-### Lengths of time
-
-Anywhere Laravel Rust takes a length of time, such as a cache lifetime or a job's delay, you can pass a span like `5.minutes()` or a `std::time::Duration`. Where it holds or reports one, such as a config setting, a queued job's delay, or a query's elapsed time, it uses an `ExactDuration`. That compares and orders with spans, and dereferences to a `std::time::Duration`:
-
-```rust
-use laravel::time::ToSpan;
-
-assert_eq!(job.delay(), 5.minutes());
-
-if query.elapsed > 100.milliseconds() {
-    tracing::warn!(sql = %query.sql, "Slow query");
-}
-
-config.session.lifetime = 2.hours().into();
-```
-
-An `ExactDuration` adds and subtracts with another one or a `Duration`, so `total += query.elapsed` works, and it serializes the same way a `Duration` does. Pass it to a library that takes a `Duration`, such as Tokio's `sleep`, with `*` or `into`.
-
-A job's delay and a temporary URL's expiration also take the time to wait or last until, such as `laravel::now().end_of_day()?` or a `Timestamp`. Their parameters take a `Moment`, which is either a span from now or a time.
-
-To set a config field, or to compare an `Option`, convert the span with `into`. An `Option` only compares with an `Option` of the same type, so write `options.timeout == Some(2.minutes().into())`.
-
 <a name="comparing-dates"></a>
 ### Comparing dates
 
-To check whether a date has passed, use `is_past`, or `is_future` for one that hasn't come yet. Both compare with `laravel::now()`, so tests can move the clock:
+To check whether a date has passed, use `is_past`, or `is_future` for one that hasn't come yet. Both compare with `laravel::now()`. This handler sends users to the billing page once their 30-day trial is over:
 
 ```rust
-if invitation.expires_at.is_past() {
-    laravel::abort!(410, "This invitation has expired.");
+use laravel::auth::Authenticated;
+
+pub async fn show(user: Authenticated<User>) -> laravel::Result<Response> {
+    if user.created_at.plus(30.days()).is_past() {
+        return Ok(Redirect::to("/billing").into_response());
+    }
+
+    Ok(view("dashboard", data! { name => &user.name }).into_response())
 }
 ```
 
-The other checks are `is_today`, `is_tomorrow`, `is_yesterday`, `is_weekend`, and `is_weekday`. They use a `Zoned`'s own timezone, and UTC for a `Timestamp`. To ask about a user's day, convert first: `post.created_at.in_tz("America/Chicago")?.is_today()`.
+The other checks are `is_today`, `is_tomorrow`, `is_yesterday`, `is_weekend`, and `is_weekday`. They use a `Zoned`'s own timezone, and UTC for a `Timestamp`. To ask about a user's day, convert the date first:
 
-To compare two dates, use the usual operators, `is_same_day(&other)`, or `is_between(&start, &end)`, which includes both ends. `laravel::time::today()` returns today's date in UTC as a `civil::Date`.
+```rust
+user.created_at.in_tz("America/Chicago")?.is_today();
+```
+
+To compare two dates, use the usual operators, `is_same_day(&other)`, or `is_between(&start, &end)`, which includes both ends.
 
 <a name="the-time-between-dates"></a>
 ### The time between dates
@@ -134,23 +122,50 @@ To compare two dates, use the usual operators, `is_same_day(&other)`, or `is_bet
 `diff_in_days`, `diff_in_hours`, `diff_in_minutes`, and `diff_in_seconds` count the whole units from one date to another. The result is negative when the other date is earlier:
 
 ```rust
-let days_left = laravel::now().diff_in_days(&deadline);
+let trial_ends_at = user.created_at.plus(30.days());
+
+let days_left = laravel::now().timestamp().diff_in_days(&trial_ends_at);
 ```
 
-Days follow the calendar, so a 23-hour day across a daylight saving change still counts as one day. For a span in several units, use Jiff's `until` and `since`.
+For a span in several units, use Jiff's `until` and `since`.
 
-`for_humans` describes the time from now in words, as the [`for_humans` filter](#dates-in-views) does in views:
+`for_humans` describes the time from now in words, as the [`for_humans` filter](#dates-in-views) does in templates:
 
 ```rust
-post.created_at.for_humans();           // 3 minutes ago
-invitation.expires_at.for_humans();     // in 2 days
-birthday.for_humans();                  // today, for a civil::Date
+user.created_at.for_humans();                   // 3 minutes ago
+user.created_at.plus(30.days()).for_humans();   // in 4 weeks
+laravel::time::today().for_humans();            // today
+```
+
+<a name="lengths-of-time"></a>
+### Lengths of time
+
+Anywhere Laravel Rust takes a length of time, such as a cache lifetime or a job's delay, you may pass a span like `10.minutes()`:
+
+```rust
+use laravel::cache;
+use laravel::time::ToSpan;
+
+let count = User::query().count().await?;
+
+cache::put("users:count", count, 10.minutes()).await?;
+```
+
+A job's delay and a temporary URL's expiration also take a time to wait or last until, such as `laravel::now().end_of_day()?`.
+
+Where Laravel Rust holds or reports a length of time, such as in configuration, it uses an `ExactDuration`. It compares with spans, and dereferences to a `std::time::Duration` for libraries that take one. To set one in [configuration](configuration.md), convert a span with `into`:
+
+```rust
+Application::configure()
+    .with_config(|config, _| {
+        config.session.lifetime = 2.hours().into();
+    })
 ```
 
 <a name="timezones"></a>
 ## Timezones
 
-Laravel Rust has no application-wide timezone setting and doesn't read `APP_TIMEZONE`. When you show local times or interpret a user's calendar input, convert between timezones explicitly. Jiff bundles the IANA time zone database, so names such as `America/Chicago` work even on a system without one:
+Laravel Rust has no application-wide timezone setting, and its clock, time travel in tests, and scheduled tasks all use UTC. When you show local times or read a user's calendar input, convert between timezones with `in_tz`. Jiff includes the IANA time zone database, so names such as `America/Chicago` work even on a server without one:
 
 ```rust
 let tokyo = laravel::now().in_tz("Asia/Tokyo")?;
@@ -167,79 +182,73 @@ use laravel::time::{Timestamp, Zoned, civil};
 let timestamp: Timestamp = "2026-10-05T19:30:00Z".parse()?;
 let zoned: Zoned = "2026-10-05T14:30:00-05:00[America/Chicago]".parse()?;
 let date: civil::Date = "2026-10-05".parse()?;
+```
 
+To build a date from its parts, start from `civil::date`:
+
+```rust
 let meeting = civil::date(2026, 10, 5).at(14, 30, 0, 0).in_tz("America/Chicago")?;
 ```
 
-Request [input](requests.md#typed-input-values) deserializes into these types like any other value: `let since: Option<civil::Date> = request.get("since")?;`.
-
-For validated input, declare [`date`](validation.md#calendar-dates) on a `civil::Date` field or [`datetime`](validation.md#date-times) on a `Timestamp` field. These rules check the submitted format before Serde builds the typed value, and the before and after rules can compare two dates or two timestamps.
-
-For other formats, use [`date_format`](validation.md#date-formats) on a `String` field, then parse it yourself with `civil::Date::strptime("%d/%m/%Y", &input.birthday)?`.
+Request [input](requests.md#typed-input-values) deserializes into these types like any other value. For a form, declare the [`date`](validation.md#calendar-dates) rule on a `civil::Date` field, or [`datetime`](validation.md#date-times) on a `Timestamp` field. For other formats, use [`date_format`](validation.md#date-formats) on a `String` field, then parse it with `civil::Date::strptime("%d/%m/%Y", &input)?`.
 
 <a name="storing-and-serializing-dates"></a>
-## Storing and serializing dates
+## Storing dates
 
-Store moments, such as a post's `created_at`, as `Timestamp`s, and convert them to `Zoned` values when you show them. Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, and a `Zoned` serializes as RFC 9557 with its timezone's name. Either one round-trips through JSON, files, or database columns:
-
-```rust
-#[derive(Serialize, Deserialize)]
-struct Post {
-    title: String,
-    created_at: Timestamp,
-}
-```
-
-Dates from `chrono` or `time` serialize the same way, so the view filters work with them too.
-
-In the database, a `Timestamp` field reads the columns that the schema builder's [`timestamps()`](schema.md#column-types) and `soft_deletes()` add, on every database. A `civil::Date` reads a `date` column:
+Store moments, such as a post's `created_at`, as `Timestamp`s, and convert them to `Zoned` values when you show them. A `Timestamp` field reads the columns that the schema builder's [`timestamps()`](schema.md#column-types) and `soft_deletes()` add, and a `civil::Date` field reads a `date` column:
 
 ```rust
 use laravel::db;
 use laravel::time::{Timestamp, civil::Date};
 
 #[derive(db::FromRow)]
-struct Post {
-    title: String,
-    published_on: Option<Date>,
-    created_at: Timestamp,
-    deleted_at: Option<Timestamp>,
+pub struct Post {
+    pub title: String,
+    pub published_on: Option<Date>,
+    pub created_at: Timestamp,
 }
 
 let recent: Vec<Post> = db::table("posts")
-    .filter(col("created_at").gt(laravel::now().minus(7.days()).timestamp()))
+    .filter(db::col("created_at").gt(laravel::now().minus(7.days()).timestamp()))
     .get()
     .await?;
 ```
 
-Write a `Timestamp` in `values!` the same way, such as `values! { published_at: laravel::now().timestamp() }`. A column stored without a timezone holds a UTC time. See [Dates, timestamps, and decimals](database.md#dates-timestamps-and-decimals) for how each database stores them.
+Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, so it round-trips through JSON and your [Inertia](inertia.md) props. See [Dates, timestamps, and decimals](database.md#dates-timestamps-and-decimals) for how each database stores them.
 
 <a name="dates-in-views"></a>
 ## Dates in views
 
-In templates, the `date` filter formats a date with `strftime` directives, and `for_humans` describes how long ago or until it is, as `Dates::for_humans` does in Rust. Dates display in UTC unless you pass a timezone, as in `date(tz="America/Chicago")`:
+In [templates](templates.md), the `date` filter formats a date with `strftime` directives, and `for_humans` describes how long ago or until it is. Dates display in UTC unless you pass a timezone:
 
 ```html
 <time datetime="{{ post.created_at }}">{{ post.created_at|date }}</time>   {# October 5, 2026 #}
 {{ post.created_at|date("%b %-d, %H:%M") }}                               {# Oct 5, 14:30 #}
+{{ post.created_at|date(tz="America/Chicago") }}                          {# October 5, 2026 #}
 {{ post.created_at|for_humans }}                                           {# 3 minutes ago #}
 ```
-
-See [Available filters](templates.md#available-filters) in the templates docs for the rest.
 
 <a name="testing"></a>
 ## Testing
 
-Instead of waiting in tests, move the application's clock with `travel`, which takes a span, or `travel_to`, which takes a date:
+Instead of waiting in a test, move the application's clock with `travel`, which takes a span, or `travel_to`, which takes a date:
 
 ```rust
-use laravel::time::{ToSpan, civil};
+use laravel::testing::prelude::*;
+use laravel::time::civil;
 
-app.travel(25.hours());
-app.travel(1.month());
-app.travel_to(civil::date(2026, 12, 25).at(9, 0, 0, 0).in_tz("America/Chicago")?);
-app.freeze_time();
-app.travel_back();
+#[laravel::test]
+async fn the_trial_ends_after_30_days(app: Application) -> laravel::Result<()> {
+    app.travel_to(civil::date(2026, 10, 5).at(9, 0, 0, 0).in_tz("UTC")?);
+
+    // Sign up a user...
+
+    app.travel(31.days());
+
+    // Assert that the dashboard redirects to billing...
+
+    Ok(())
+}
 ```
 
-See [Time travel](testing.md#time-travel) for details.
+`freeze_time` stops the clock, and `travel_back` returns it to the real time. See [Time travel](testing.md#time-travel) for more.
