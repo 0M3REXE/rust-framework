@@ -1,4 +1,33 @@
 //! The `logging` configuration section.
+//!
+//! # Lines
+//!
+//! Each line carries the span of the work it was written in: a `request` span
+//! with the request's `id`, `method`, `path`, and `route`, a `command` span
+//! with the command's name, a `scheduled_task` span with the task's
+//! description, or a `job` span with the job's ID, name, connection, queue,
+//! and attempt. In the `json` format, that span is the first object in the
+//! line's `spans` list, and the line's `span` object when the line isn't in a
+//! span of the application's own. Values added with
+//! [`context::add`](crate::context::add) are the line's `context` object.
+//!
+//! When a command fails, the `stdout` and `stderr` channels leave out the
+//! reported error, because the command already displays it. With
+//! `APP_ENV=local`, text lines on those channels show a finished request as
+//! `GET /users 200 12ms`. Files, JSON, and added layers keep the full fields.
+//!
+//! Queries, cache operations, Redis commands, and mail also run in `debug`
+//! spans of their own, for tracing. The channels leave those spans and
+//! OpenTelemetry attributes out. A layer added with
+//! [`with_logging`](crate::foundation::ApplicationBuilder::with_logging)
+//! receives every field. Field names are stable. Message wording may change.
+//!
+//! # Colors
+//!
+//! Text lines on `stdout` and `stderr` are colored when they go to a terminal.
+//! `FORCE_COLOR=1` keeps colors when output is piped, and a nonempty
+//! `NO_COLOR` turns them off, even with `FORCE_COLOR`. Files and JSON are never
+//! colored.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -97,6 +126,9 @@ impl Logging {
 
 /// What's logged: a level, or a filter of levels per module. Parsing checks
 /// the value, so a typo stops the application instead of silencing the logs.
+///
+/// Besides `tracing`'s levels, `notice` is `info`, `warning` is `warn`, and
+/// `critical`, `alert`, and `emergency` are `error`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLevel(String);
 
