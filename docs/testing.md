@@ -1,33 +1,34 @@
 # Testing
 
 - [Introduction](#introduction)
-- [Testing console commands](#testing-console-commands)
-- [Unit and application tests](#unit-and-application-tests)
+- [Writing tests](#unit-and-application-tests)
+    - [Running tests](#running-tests)
+- [Configuring your tests](#configuring-your-tests)
 - [Making requests](#making-requests)
     - [Customizing request headers](#customizing-request-headers)
     - [Sending input](#sending-input)
     - [Cookies and sessions](#cookies-and-sessions)
     - [Acting as a user](#acting-as-a-user)
     - [Following redirects](#following-redirects)
+- [Available assertions](#available-assertions)
 - [Testing JSON APIs](#testing-json-apis)
 - [Testing Inertia pages](#testing-inertia-pages)
 - [Testing views](#testing-views)
 - [Testing head metadata](#testing-head-metadata)
-- [Available assertions](#available-assertions)
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
-- [Testing events](#testing-events)
-- [Testing processes](#testing-processes)
-- [Faking HTTP requests](#faking-http-requests)
+    - [Refreshing the database](#refreshing-the-database)
+    - [Database assertions](#database-assertions)
+- [Faking events, processes, and HTTP requests](#testing-events)
 - [Swapping services](#swapping-services)
 - [Time travel](#time-travel)
 - [Testing without requests](#testing-without-requests)
-- [Configuring your tests](#configuring-your-tests)
+- [Testing console commands](#testing-console-commands)
 
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust is built with testing in mind, so a test that proves a page works can be a single line. The test client sends requests through your whole application and gives you assertions to check the responses:
+Laravel Rust is built with testing in mind, so a test that proves a page works can be a single line. The test client sends requests through your whole application, and gives you assertions to check the responses. The skeleton's `tests/welcome.rs` starts with a test like this one:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -38,78 +39,133 @@ async fn the_application_returns_a_successful_response(app: Application) {
 }
 ```
 
-`get` makes a `GET` request, and `assert_ok` asserts a `200` status code. Requests go through middleware, routing, and error handling without opening a socket or running a server.
+`get` makes a `GET` request, and `assert_ok` asserts a `200` status code. The request goes through middleware, routing, and error handling without opening a socket or starting a server.
 
-The request methods come from the `MakesHttpRequests` trait. `laravel::testing::prelude` brings it in with everything in the [prelude](README.md#the-prelude), along with `MakesConsoleRequests` for commands, `RunsJobs` for [testing jobs](queues.md#testing-a-job), and `InteractsWithDatabase` for [the database](#testing-the-database). The examples on this page assume it. Without it, import the traits from `laravel::testing`.
-
-<a name="testing-console-commands"></a>
-## Testing console commands
-
-`command`, from `MakesConsoleRequests`, runs a console command and captures its output, so you can assert on the output and the exit status:
-
-```rust
-app.command("mail:send 42 --queue=high")
-    .await
-    .assert_successful()
-    .assert_error_output_contains("Sent.");
-```
-
-To answer a command's prompts, call `expects_question`, `expects_confirmation`, `expects_choice`, `expects_password`, or `expects_multiselect` before you await the command. Answers must pass the command's validation, and an unmet expectation fails the test. See [Testing commands](console.md#testing-commands).
+`laravel::testing::prelude` imports everything in the [prelude](README.md#the-prelude), plus the traits that add the test client's methods to `Application`. The examples on this page assume it.
 
 <a name="unit-and-application-tests"></a>
-## Unit and application tests
+## Writing tests
 
-Use `#[laravel::test]` for both unit and application tests. The test's signature says what it needs, and a test without arguments runs without an application:
+Use `#[laravel::test]` for every test. The test's arguments say what it needs. A test without arguments runs without an application, as a unit test. Put your tests in the `tests/` directory, as the skeleton does:
 
 ```rust
-#[laravel::test]
-fn names_are_trimmed() {
-    assert_eq!(" Taylor ".trim(), "Taylor");
-}
+use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn asynchronous_work_completes() -> laravel::Result<()> {
-    let value = calculate().await?;
-    assert_eq!(value, 42);
+fn titles_become_slugs() {
+    assert_eq!("Laravel Rust Is Here!".slug(), "laravel-rust-is-here");
+}
+```
+
+An `Application` argument gives the test a fresh application of its own. The whole test runs inside the application, so you may call helpers such as `laravel::crypt` or `laravel::config()` directly. Name the argument `_app` when you only need the helpers:
+
+```rust
+use laravel::crypt;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+fn secrets_can_be_decrypted(_app: Application) -> laravel::Result<()> {
+    let payload = crypt::encrypt_string("secret")?;
+
+    assert_eq!(crypt::decrypt_string(&payload)?, "secret");
+
     Ok(())
 }
 ```
 
-Async tests get a current-thread Tokio runtime with timers and I/O enabled. Tests can return `Result` and use `#[ignore]` or `#[should_panic]`. `#[test]` and `#[tokio::test]` still work if you need Tokio's runtime options.
+Tests may be async or not, and may return a `Result`. Each test gets its own services, clock, and memoized values, so tests don't affect each other.
 
-An `Application` argument asks for a fresh application, booted before your test runs. The whole test runs in its [context](context.md), so you can call helpers directly:
+<a name="running-tests"></a>
+### Running tests
+
+Run your tests with Cargo:
+
+```shell
+cargo test
+```
+
+Tests run in parallel. `cargo nextest run` works too.
+
+<a name="configuring-your-tests"></a>
+## Configuring your tests
+
+Application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It builds your application with `for_testing`, which ignores your `.env` file and your shell's environment, and sets these variables instead:
+
+| Variable | Value |
+| --- | --- |
+| `APP_ENV` | `testing` |
+| `APP_DEBUG` | `true` |
+| `APP_KEY` | A new key for each application |
+| `APP_BASE_PATH` | The path you pass, usually `env!("CARGO_MANIFEST_DIR")` |
+| `SESSION_DRIVER` | `memory` |
+| `CACHE_STORE` | `memory` |
+| `FEATURE_STORE` | `memory` |
+| `BCRYPT_ROUNDS` | `4` |
+| `QUEUE_CONNECTION` | `sync` |
+
+Your tests may still write files or call other services, so configure those as your application needs. To set other variables for every test, or replace the ones above, pass one to `with_env`, or several to `with_envs`, in `src/testing.rs`:
 
 ```rust
-use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
 
-#[laravel::test]
-async fn the_current_team_is_found(_app: Application) -> laravel::Result<()> {
-    let team = current_team().await?;
-    assert_eq!(team.map(|team| team.name), Some("Laravel".to_owned()));
-    Ok(())
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([("BILLING_CURRENCY", "eur"), ("SESSION_LIFETIME", "5")])
 }
 ```
 
-Name the argument `_app` when you need only the context. Application tests can be synchronous too. Each test gets its own services, clock, and memoized values.
+To configure the application for only some tests, write a function that starts from `app::testing::configure()` and returns an `Application`, then name it in the test's attribute:
 
-By default, application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It builds your application's routes and services with `for_testing`, which ignores `.env` and your shell's environment and sets the [testing variables](#configuring-your-tests), such as a fresh encryption key and in-memory sessions and cache. Your tests can still write files or call external services, so configure those as your application needs.
+```rust
+use laravel::testing::prelude::*;
 
-Place application tests in `tests/`, as the skeleton does. Tests inside your library can use `#[laravel::test(app = crate::testing::create)]`, and packages can supply their own factory, as described in [Configuring your tests](#configuring-your-tests).
+fn app_in_euros() -> Application {
+    app::testing::configure().with_env("BILLING_CURRENCY", "eur").create()
+}
+
+#[laravel::test(app = app_in_euros)]
+async fn prices_are_shown_in_euros(app: Application) {
+    app.get("/pricing").await.assert_see("€");
+}
+```
+
+Tests inside your library, rather than in `tests/`, name the skeleton's factory the same way: `#[laravel::test(app = crate::testing::create)]`.
+
+To test that your application refuses to start, such as with an invalid environment variable, call `try_create` instead of `create`. It returns the reason as an error:
+
+```rust
+let error = app::testing::configure()
+    .with_env("APP_DEBUG", "maybe")
+    .try_create()
+    .expect_err("the application should refuse to start");
+```
 
 <a name="making-requests"></a>
 ## Making requests
 
-To make a request, use `get`, `post`, `put`, `patch`, or `delete`, or `request` with any `Method`. Await the request to send it and get a `TestResponse` to make assertions on. When you create an application yourself rather than taking it as an argument, the first request boots it. If booting fails, the test fails with the reason.
+To make a request, call `get`, `post`, `put`, `patch`, or `delete` with a path, then await it. Awaiting sends the request and returns a `TestResponse` for your [assertions](#available-assertions):
+
+```rust
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn posts_are_listed(app: Application) {
+    app.get("/posts").await.assert_ok().assert_see("Posts");
+}
+```
+
+Requests go to the host in your `APP_URL`, from the IP address `127.0.0.1`. The test client marks each request as coming from your own pages, as a browser does, so [CSRF protection](csrf.md) lets it through.
 
 <a name="customizing-request-headers"></a>
 ### Customizing request headers
 
-To set the request's headers, use `header`. A value may be a `String` you build, such as `format!("team-{id}")`:
+To set a request's headers, call `header`:
 
 ```rust
 app.get("/users")
     .header("accept", "application/json")
-    .header("x-header", "Value")
+    .header("accept-language", "fr")
     .await
     .assert_ok();
 ```
@@ -117,41 +173,38 @@ app.get("/users")
 To call an API with a bearer token, use `token`, which sets the `Authorization` header:
 
 ```rust
-app.get("/api/user").token(&token).await.assert_ok();
+app.get("/api/me").token("my-api-token").await.assert_ok();
 ```
 
-Requests go to the scheme, host, and port in your `APP_URL`, so with `APP_URL=https://example.com`, `app.get("/dashboard")` requests `https://example.com/dashboard`. The leading `/` is optional. A full URL, which has a scheme, goes where it says, such as `app.get("http://admin.example.com/")` for a [domain route](routing.md#domain-routing). A path sent with a `Host` header goes to that host over `APP_URL`'s scheme.
-
-The test client sends `Sec-Fetch-Site: same-origin`, like a browser on your own pages, so [CSRF protection](csrf.md) lets requests through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
-
-Requests come from `127.0.0.1`. To send one from another address, such as a load balancer's when you test which proxies you [trust](middleware.md#trusting-proxies), use `with_ip`:
+To send a request from another IP address, such as when you test [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), use `with_ip`:
 
 ```rust
-app.get("/ip")
-    .with_ip([10, 0, 0, 1])
-    .header("x-forwarded-for", "203.0.113.7")
-    .await
-    .assert_see("203.0.113.7");
+app.get("/ip").with_ip([203, 0, 113, 7]).await.assert_see("203.0.113.7");
 ```
 
 <a name="sending-input"></a>
 ### Sending input
 
-Send a JSON body with `json`, which also asks for a JSON response, or a form body with `form`:
+To send a form, as a browser does, use `form`. To send JSON, use `json`, which also asks for a JSON response:
 
 ```rust
-app.post("/users")
-    .json(json!({ "name": "Taylor" }))
-    .await
-    .assert_redirect_to_route(users::show, 1);
+use laravel::testing::prelude::*;
 
-app.post("/login")
-    .form([("email", "taylor@laravel.com"), ("password", "secret")])
-    .await
-    .assert_redirect_to("/dashboard");
+#[laravel::test]
+async fn users_can_sign_up(app: Application) {
+    app.post("/sign-up")
+        .form([("name", "Taylor"), ("email", "taylor@laravel.com"), ("password", "secret123"), ("password_confirmation", "secret123")])
+        .await
+        .assert_redirect_to("/dashboard");
+
+    app.post("/api/users")
+        .json(json!({ "name": "Abigail", "email": "abigail@laravel.com" }))
+        .await
+        .assert_created();
+}
 ```
 
-To upload a file, `attach` an [`Attachment`](http-client.md#attaching-files), the same type the HTTP client sends. The request becomes `multipart/form-data` with any `form` fields alongside, and the file's content type is guessed from its name:
+To upload a file, `attach` an [`Attachment`](http-client.md#attaching-files). The request becomes a multipart form, with any `form` fields alongside. `Attachment::from_path` reads a file relative to your application's base path:
 
 ```rust
 use laravel::http::client::Attachment;
@@ -163,9 +216,9 @@ app.post("/avatar")
     .assert_ok();
 ```
 
-`Attachment::from_path` reads a file relative to your application's base path. For contents built in the test, use `Attachment::from_data(bytes, "taylor.png")`. Files can't go with a `json` body, so send the other fields with `form`.
+For a file built in the test, use `Attachment::from_data(bytes, "taylor.png")`.
 
-To send a body exactly as given, such as a webhook's payload or input that isn't valid JSON, use `body` and set its content type with `header`. If you call more than one of `body`, `json`, and `form`, the last call sets the body:
+To send a body exactly as given, such as a webhook's payload, use `body`, and set its content type with `header`:
 
 ```rust
 app.post("/webhooks/stripe")
@@ -178,7 +231,7 @@ app.post("/webhooks/stripe")
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
 
-To send back the cookies a response set, and with them the user's session, use `with_cookies_from`:
+Each request starts with no cookies, as a new browser does. To carry the cookies from one response to the next request, and with them the user's session, use `with_cookies_from`:
 
 ```rust
 let first = app.post("/cart").json(json!({ "item": 1 })).await;
@@ -188,28 +241,6 @@ app.get("/cart")
     .await
     .assert_see("1 item");
 ```
-
-As in a browser, cookies that the response removed, such as with `without_cookie`, aren't sent back. Neither are cookies that expire after the response arrives, such as the session cookie once you [travel](#time-travel) past its lifetime. The other cookies go back encrypted, as the browser received them.
-
-To send a cookie of your own, use `cookie` with its plain value. The route reads the value you gave, whether or not its middleware decrypts cookies. The `web` group's `EncryptCookies` decrypts them, and API routes don't:
-
-```rust
-app.get("/").cookie("theme", "dark").await.assert_see("dark");
-
-app.get("/api/theme").cookie("theme", "dark").await.assert_see("dark");
-```
-
-A cookie you send with `cookie` replaces one with the same name from `with_cookies_from`.
-
-To check a cookie that a response set, use `assert_cookie`, which compares the decrypted value. `assert_cookie_expired` asserts that the response removes a cookie:
-
-```rust
-app.post("/theme").await.assert_cookie("theme", "dark");
-
-app.post("/tour/dismiss").await.assert_cookie_expired("tour");
-```
-
-The response's `cookie` and `cookies` methods also return decrypted values, so you can send one back with the request's `cookie`. To see a cookie as the browser receives it, encrypted unless it's [excluded from encryption](cookies.md#excluding-cookies-from-encryption), read `headers().get_all("set-cookie")`.
 
 To start a request with session data, use `with_session`. To check what the request left in the session, including flashed data, use `assert_session_has` and `assert_session_missing`:
 
@@ -222,15 +253,35 @@ app.post("/cart/checkout")
     .assert_session_missing("cart");
 ```
 
-Keys can use "dot" notation, such as `cart.0`, and the response's `session(key)` method returns a value for your own assertions. These methods work only for routes that start a session, as the `web` group's routes do.
+Session keys may use "dot" notation, such as `cart.0`. These methods work only for routes that start a session, as the `web` group's routes do.
+
+To send a cookie of your own, use `cookie` with its plain value. To check a cookie that a response set, use `assert_cookie`, which compares the decrypted value, or `assert_cookie_expired` for a cookie the response removes:
+
+```rust
+app.get("/").cookie("theme", "dark").await.assert_see("dark");
+
+app.post("/theme").form([("theme", "dark")]).await.assert_cookie("theme", "dark");
+
+app.post("/tour/dismiss").await.assert_cookie_expired("tour");
+```
 
 <a name="acting-as-a-user"></a>
 ### Acting as a user
 
-To send a request as a logged-in user, use `acting_as`. See [Authentication](authentication.md#testing):
+To send a request as a logged-in user, use `acting_as`, as [Authentication](authentication.md#testing) describes:
 
 ```rust
-app.get("/dashboard").acting_as(&user).await.assert_ok();
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn users_see_their_dashboard(app: Application) -> laravel::Result<()> {
+    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+
+    app.get("/dashboard").acting_as(&user).await.assert_ok();
+
+    Ok(())
+}
 ```
 
 <a name="following-redirects"></a>
@@ -247,50 +298,81 @@ app.post("/posts")
     .assert_see("Post created!");
 ```
 
-The test client follows each redirect with a `GET` and sends the cookies the responses set, so the session and its flashed data carry over. A `307` or `308` repeats the request's method and body instead. The client doesn't follow a redirect to another scheme or host, such as a payment provider, so you can check it with `assert_redirect_to`. More than ten redirects fail the test as a likely redirect loop.
+The test client follows each redirect with a `GET`, and carries the cookies along, so the session and its flashed data reach the final page. It doesn't follow a redirect to another site, such as a payment provider, so you may check it with `assert_redirect_to`.
 
-Passing the final response to `with_cookies_from` sends every cookie set along the way, unless a later response replaced or removed it. The final response's own `cookie`, `cookies`, and `assert_cookie` see only the cookies it set itself.
+<a name="available-assertions"></a>
+## Available assertions
+
+`TestResponse` has the assertions below. Each one returns the response, so you may chain them. A failure shows the response's status, the start of its body, and the error it was rendered for, if any.
+
+| Assertion | Asserts |
+| --- | --- |
+| `assert_status(code)` | The status code, as a number or a `StatusCode` |
+| `assert_ok()`, `assert_created()`, `assert_no_content()` | A `200`, `201`, or `204` |
+| `assert_unauthorized()`, `assert_forbidden()`, `assert_not_found()` | A `401`, `403`, or `404` |
+| `assert_unprocessable()`, `assert_server_error()` | A `422` or `500` |
+| `assert_redirect()` | A redirect |
+| `assert_redirect_to(path)` | A redirect to the path or URL |
+| `assert_redirect_to_route(handler, params)` | A redirect to the route of a handler |
+| `assert_header(name, value)`, `assert_header_missing(name)` | A header's value, or that it's missing |
+| `assert_cookie(name, value)`, `assert_cookie_expired(name)` | A cookie's decrypted value, or that the response removes it |
+| `assert_see(text)`, `assert_dont_see(text)` | That the body contains the text, or doesn't, whether or not it's HTML-escaped |
+| `assert_see_in_order(&[..])` | That the body contains the texts in order |
+| `assert_see_html(markup)` | That the body contains the markup exactly as written |
+| `assert_json(json)`, `assert_exact_json(json)`, `assert_json_path(path, value)` | The JSON body, as [Testing JSON APIs](#testing-json-apis) describes |
+| `assert_inertia()` | That the response is an [Inertia page](#testing-inertia-pages) |
+| `assert_view_is(name)`, `assert_view_has(key, value)` | The [view](#testing-views) the response rendered, and its data |
+| `assert_valid(&[..])`, `assert_invalid(&[..])` | No validation errors, or errors for the fields, in the JSON or the session |
+| `assert_invalid_messages(&[(field, text)])` | A validation error for each field that contains its text |
+| `assert_session_has(key, value)`, `assert_session_missing(key)` | What the request left in the session |
+| `assert_error::<E>()` | That the response was rendered for an [error](#testing-errors) of the type |
+
+`TestResponse`'s Rustdoc lists every assertion. For anything they don't cover, the response also has `status`, `header`, `cookie`, `text`, and `json`.
+
+Assertions borrow the response. To keep using it afterward, such as to read its body or send its cookies with the next request, bind it first:
+
+```rust
+let response = app.get("/").await;
+
+response.assert_ok().assert_see("Posts");
+
+let html = response.text();
+```
 
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
-`assert_json` asserts that the response's JSON contains the given JSON. The response can have keys you don't mention:
+`assert_json` asserts that the response's JSON contains the given JSON. The response may have keys you don't mention, and a list may have more items after the ones you give:
 
 ```rust
-app.get("/api/users/1")
-    .await
-    .assert_ok()
-    .assert_json(json!({ "name": "Taylor" }));
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn users_are_listed(app: Application) {
+    app.get("/api/users")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "data": [{ "name": "Taylor" }, { "name": "Abigail" }] }));
+}
 ```
 
-`assert_json` matches lists item by item from the start. The response's list must begin with the items you give, in order, and can have more after them. This test asserts that the first users are Taylor and Abigail:
+A failure names where the JSON first differs, such as `data.1.name`.
 
-```rust
-app.get("/api/users")
-    .await
-    .assert_json(json!({ "data": [{ "name": "Taylor" }, { "name": "Abigail" }] }));
-```
-
-A failure names where the JSON first differs, such as `data.1.name`. To assert on a single value, use `assert_json_path` with a "dot" notation path, such as `.assert_json_path("0.name", "Taylor")`. To count the items in the body's top-level list, use `assert_json_count(2)`. For a list deeper in the body, give `assert_json_count_at` its path, as in `.assert_json_count_at("data", 15)`.
-
-To assert the whole body, use `assert_exact_json`, which allows no extra keys or items and expects lists in the same order. `assert_similar_json` is the same, but allows lists in any order:
+To assert one value, use `assert_json_path` with a "dot" notation path. To count the items in a list, use `assert_json_count`, or `assert_json_count_at` for a list at a path:
 
 ```rust
 app.get("/api/users")
     .await
-    .assert_exact_json(json!({ "data": [{ "id": 1, "name": "Taylor" }, { "id": 2, "name": "Abigail" }] }));
-
-app.get("/api/tags")
-    .await
-    .assert_similar_json(json!(["rust", "laravel"]));
+    .assert_json_path("data.0.name", "Taylor")
+    .assert_json_count_at("data", 2);
 ```
 
-For anything else, the response's `json` method returns its body as a `serde_json::Value`.
+To assert the whole body, with no extra keys or items, use `assert_exact_json`. `assert_similar_json` is the same, but accepts lists in any order.
 
 <a name="testing-inertia-pages"></a>
 ## Testing Inertia pages
 
-To test an [Inertia](inertia.md) page, use `assert_inertia`, then assert on the page's component and props:
+To test an [Inertia](inertia.md) page, call `assert_inertia`, then assert on the page's component and props:
 
 ```rust
 app.get("/users/1")
@@ -302,27 +384,12 @@ app.get("/users/1")
     .missing("user.password");
 ```
 
-See [Testing pages](inertia.md#testing-pages) for every page assertion, including scoped assertions on nested props.
-
-To test a [partial reload](inertia.md#testing-partial-reloads), reload the page with `reload_only` or `reload_except`, then assert on the page the reload returns:
-
-```rust
-app.get("/posts/1")
-    .await
-    .assert_inertia()
-    .missing("reviews")
-    .reload_only(&["reviews"])
-    .await
-    .has_count("reviews", 3)
-    .missing("post");
-```
-
-The reload is an Inertia visit to the page's URL, with the page's component and asset version. It sends the original request's headers, cookies, [user](#acting-as-a-user), and IP address, and the cookies that the response set, so the session continues. Each reload asserts that the reloaded page has the same component, URL, and asset version.
+[Testing pages](inertia.md#testing-pages) lists every page assertion, and shows how to test partial reloads.
 
 <a name="testing-views"></a>
 ## Testing views
 
-A response that rendered a [view](views.md) remembers which view it rendered and the data the view received:
+A response that rendered a [view](views.md) remembers the view's name and the data it received:
 
 ```rust
 app.get("/users")
@@ -335,7 +402,7 @@ app.get("/users")
 <a name="testing-head-metadata"></a>
 ## Testing head metadata
 
-`assert_head` reads a response's [head metadata](head.md): the `<head>` of an HTML page, or the `head` prop of an Inertia visit:
+`assert_head` reads a response's [head metadata](head.md), whether it's an HTML page or an Inertia page:
 
 ```rust
 app.get("/posts/1")
@@ -343,82 +410,15 @@ app.get("/posts/1")
     .assert_head()
     .title("Hello World · Laravel")
     .meta("og:title", "Hello World · Laravel")
-    .link("canonical", "http://localhost/posts/1")
     .missing("robots");
 ```
 
-To check [structured data](head.md#structured-data), assert on a schema's type with `.schema("BlogPosting")`. [Testing the head](head.md#testing-the-head) lists every assertion.
-
-<a name="available-assertions"></a>
-## Available assertions
-
-`TestResponse` has the assertions in the table below. Each returns the response, so you can chain them. A failure shows the response's status, the start of its body (from the `<body>` of an HTML page), and the error it was rendered for, if any, with its causes.
-
-Assertions borrow the response. To keep using it afterward, such as to read its body or send its cookies with the next request, bind it first:
-
-```rust
-let response = app.get("/").await;
-
-response.assert_ok().assert_see("Posts");
-let html = response.text();
-```
-
-> [!NOTE]
-> Binding the result of an assertion, as in `let response = app.get("/").await.assert_ok();`, doesn't compile, because the response it borrows is dropped at the end of the line.
-
-| Assertion | Asserts |
-| --- | --- |
-| `assert_status(code)` | The status code, as a number or a `StatusCode`. |
-| `assert_ok()` | A `200 OK`. |
-| `assert_created()` | A `201 Created`. |
-| `assert_no_content()` | A `204 No Content`. |
-| `assert_unauthorized()` | A `401 Unauthorized`. |
-| `assert_forbidden()` | A `403 Forbidden`. |
-| `assert_not_found()` | A `404 Not Found`. |
-| `assert_method_not_allowed()` | A `405 Method Not Allowed`. |
-| `assert_unprocessable()` | A `422 Unprocessable Content`. |
-| `assert_server_error()` | A `500 Internal Server Error`. |
-| `assert_redirect()` | A redirect. |
-| `assert_redirect_to(path)` | A redirect to the given path or URL. A path resolves against the request's own scheme and host, as the application saw them. |
-| `assert_redirect_to_route(handler, params)` | A redirect to the route a handler handles. |
-| `assert_header(name, value)` | A header's value. |
-| `assert_header_missing(name)` | That a header is missing. |
-| `assert_cookie(name, value)` | The value the application gave a cookie, decrypted. |
-| `assert_cookie_expired(name)` | That the response removes a cookie. |
-| `assert_see(text)` | That the body contains the text, escaped as a view prints a value or as written in a template, so `"O'Reilly"` matches `O&#039;Reilly` and `O'Reilly`. |
-| `assert_dont_see(text)` | That the body contains the text in neither form. |
-| `assert_see_in_order(&[..])` | That the body contains the texts in order, each in either form. |
-| `assert_see_html(markup)`, `assert_dont_see_html(markup)`, `assert_see_html_in_order(&[..])` | The same, for markup matched exactly as written, such as `<h1>Posts</h1>` or `&lt;script&gt;`. |
-| `assert_json(json)` | That the JSON body contains the given JSON, with lists matched item by item from the first. |
-| `assert_exact_json(json)` | That the JSON body is exactly the given JSON, with lists in order. |
-| `assert_similar_json(json)` | That the JSON body is the given JSON, with lists in any order. |
-| `assert_json_path(path, value)` | The value at a path of the JSON body. |
-| `assert_json_count(count)`, `assert_json_count_at(path, count)` | How many items the JSON body's top-level list or object has, or the list or object at a path. |
-| `assert_inertia()` | That the response is an Inertia page, for assertions on it. |
-| `assert_head()` | The response's head metadata, for assertions on it. |
-| `assert_view_is(name)` | That the response rendered the view. |
-| `assert_view_has(key, value)` | That the view was given the value at a dot-notation key, such as `user.name`, compared as it serializes. |
-| `assert_view_missing(key)` | That the view wasn't given a value at the key. |
-| `assert_fragment_is(block)` | That the view rendered only the block. |
-| `assert_invalid(&[..])` | Validation errors for the fields, in the JSON or the session. Pass `&[]` to accept errors for any field. |
-| `assert_invalid_messages(&[(field, text)])` | A validation error for each field containing its text, such as `("email", "required")`. |
-| `assert_valid(&[..])` | No validation errors for the fields. Pass `&[]` to assert no errors at all. |
-| `assert_session_has(key, value)` | That the session has the value, as the request left it. |
-| `assert_session_missing(key)` | That the session has no value for the key. |
-| `assert_session_has_errors(&[..])` | Validation errors for the fields, in the session, for the default form. |
-| `assert_session_has_errors_in(form, &[..])` | Validation errors for the fields, in the session, for the named [form](validation.md#pages-with-several-forms). |
-| `assert_error::<E>()` | That the response was rendered for an error of the type, including one wrapped in context or kept as another error's source. |
-| `assert_error_where(\|error: &E\| ..)` | That the response's error is of the type and passes the check. |
-| `assert_reported::<E>()` | That an error of the type was [reported](#testing-errors). |
-| `assert_nothing_reported()` | That no error was reported. |
-| `assert_body_failed()` | That the body failed part way, as a broken stream's body does. |
-
-For anything the assertions don't cover, the response also has `status`, `header`, `headers`, `cookie` and `cookies` (decrypted, as `assert_cookie` compares them), `text`, `json`, and `view_data`.
+[Testing the head](head.md#testing-the-head) lists every assertion.
 
 <a name="testing-errors"></a>
 ## Testing errors
 
-A response rendered for an error keeps the error, so you can check the error instead of reading its page. `assert_error` checks its type, and `assert_error_where` checks its fields too:
+A response rendered for an [error](errors.md) keeps the error, so you may check the error instead of reading its page. Say your checkout handler fails with a `PaymentFailed` error of your own. `assert_error` checks the error's type, and `assert_error_where` checks its fields too:
 
 ```rust
 app.post("/checkout").await.assert_status(402).assert_error::<PaymentFailed>();
@@ -428,26 +428,42 @@ app.post("/checkout")
     .assert_error_where(|error: &PaymentFailed| error.reason == "insufficient funds");
 ```
 
-Both match an error wrapped in context, as `error.is::<E>()` does. When the response has no error, or an error of another type, the failure message shows the actual error. `response.error()` returns the error itself.
-
-`assert_reported::<E>()` asserts that an error of that type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_nothing_reported()` asserts that nothing was.
-
-A [streamed](responses.md#streamed-responses) body can fail part way, after the server sends the status and headers. A failed body fails your test unless you expect it with `assert_body_failed()`. `text()` then returns what was sent before the failure:
-
-```rust
-let response = app.get("/export").await;
-
-response.assert_ok().assert_body_failed();
-assert_eq!(response.text(), "id,name\n");
-```
+`assert_reported::<E>()` asserts that an error of the type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or you passed it to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_nothing_reported()` asserts that nothing was.
 
 <a name="testing-the-database"></a>
 ## Testing the database
 
-To check what your application wrote to the [database](database.md), use the assertions from the `InteractsWithDatabase` trait. The testing prelude brings it in when you enable a database driver feature:
+<a name="refreshing-the-database"></a>
+### Refreshing the database
+
+To give each test a database that your [migrations](migrations.md) built, call `refresh_database` in `src/testing.rs`, as the skeleton does. Point `DATABASE_URL` at a database for your tests:
 
 ```rust
-use serde_json::json;
+use laravel::foundation::ApplicationBuilder;
+
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
+        .refresh_database()
+}
+```
+
+Each test borrows a numbered copy of that database, such as `laravel_test_1`, that no other running test uses, so tests run in parallel. Laravel Rust creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases. It runs your migrations again when they change.
+
+Each test runs in a transaction that's never committed, so its changes disappear when the test ends. Keep these differences in mind:
+
+- Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
+- Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
+- Rows that a test writes aren't visible to other processes, such as a queue worker you started yourself.
+
+<a name="database-assertions"></a>
+### Database assertions
+
+To check what your application wrote, use `assert_database_has` and the other database assertions. Each one reads the table when you await it:
+
+```rust
+use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn cancelling_an_import_fails_it(app: Application) {
@@ -459,139 +475,49 @@ async fn cancelling_an_import_fails_it(app: Application) {
 }
 ```
 
-Each assertion reads the table when you await it:
-
 | Assertion | Asserts |
 | --- | --- |
-| `assert_database_has(table, columns)` | That a row has all the given column values. |
-| `assert_database_missing(table, columns)` | That no row has all the given column values. |
-| `assert_database_count(table, count)` | That the table has exactly `count` rows. |
-| `assert_database_empty(table)` | That the table has no rows. |
+| `assert_database_has(table, columns)` | That a row has all the given column values |
+| `assert_database_missing(table, columns)` | That no row has all the given column values |
+| `assert_database_count(table, count)` | That the table has exactly `count` rows |
+| `assert_database_empty(table)` | That the table has no rows |
 
-The columns are a JSON object, or any value that serializes as one, such as a struct. The assertion reads each column as the database writes it as text and compares it with the value you give:
+`null` matches SQL NULL, and numbers and booleans match however the database stores them. Write dates and times in the database's own text format: PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that came closest, in that format.
 
-- `null` matches SQL NULL.
-- A string matches the text exactly, including its case.
-- A number matches the same number, so `19.99` matches a `DECIMAL(10, 3)` column's `19.990`.
-- A boolean matches `true`, `t`, or `1`, or `false`, `f`, or `0`, which covers each driver's booleans.
-- An array or an object matches the same JSON, with its keys in any order.
-
-Write dates and times in the database's own text format. PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that match the most columns, in that format, and the line of your test that made the assertion.
-
-The assertions read the default connection's writer, so they see what your application just wrote. To read another connection, name it with `connection`. A table name can include its schema:
-
-```rust
-app.assert_database_count("reporting.audits", 1).connection("reporting").await;
-```
-
-<a name="refreshing-the-database"></a>
-### Refreshing the database
-
-To give each test a database that your [migrations](migrations.md) built, call `refresh_database` in `src/testing.rs`:
-
-```rust
-pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
-        .refresh_database()
-}
-```
-
-When a test's application boots, it borrows a database of its own and keeps it until the test ends. The borrowed databases are numbered copies of the one you configure. With `laravel_test`, the first test uses `laravel_test_1`, a test that runs at the same time uses `laravel_test_2`, and so on. For SQLite, `database.sqlite` becomes `database_1.sqlite`. When a test ends, the next test can borrow its database. Laravel Rust never uses the configured database itself.
-
-Tests run in parallel without waiting for each other, under both `cargo test` and `cargo nextest`. Laravel Rust marks the databases in use with lock files in the temporary directory, so tests in other threads and other processes borrow other databases.
-
-Each test runs in a transaction that's never committed, so its changes disappear when the test ends. The application's own transactions become savepoints inside it. They commit and roll back as usual, and `db::after_commit` callbacks run when they commit.
-
-When the application boots, Laravel Rust rebuilds the borrowed database in these cases:
-
-1. The database doesn't exist yet. Laravel Rust creates it on PostgreSQL and MySQL, so the connection's user needs permission to create databases.
-2. Your migrations changed since the database was built. Adding, deleting, or editing a migration file counts as a change.
-3. A previous test committed its transaction, such as with a DDL statement on MySQL.
-
-To rebuild it, Laravel Rust drops every table and runs every migration, as `migrate:fresh` does. Later tests reuse the database without running migrations, until one of these cases happens again.
-
-Laravel Rust detects a changed migration from the migration file alone. If a migration calls code in another file and you change that code, drop the numbered databases, such as `laravel_test_1`, or delete the numbered SQLite files. The next tests rebuild them.
-
-An in-memory SQLite database, such as `sqlite::memory:`, starts empty in each test, so Laravel Rust migrates it for every test.
-
-The transaction changes how the database behaves in tests:
-
-- Each connection uses one physical connection. A query waits for it while another query or a transaction holds it, such as in a task you spawned. After 5 seconds, the query fails with an error that says so.
-- Rows that a test wrote aren't visible to other processes, such as a queue worker you started separately.
-- Only the default connection gets a database of its own. Other connections also run in a transaction, but they use the database they're configured with, which Laravel Rust doesn't migrate. Tests that run at the same time share those databases.
-- A handle from `outside_transaction()`, such as the database cache store's locks, runs apart from the application's transactions, as it does outside tests. On PostgreSQL and MySQL, it uses a second connection to the test's database, in a transaction of its own. Its queries don't see the rows that the test wrote, and the test's queries and assertions don't see its writes. On SQLite, which allows one writer, it uses the test's connection, so its writes roll back with the test and wait while an application transaction holds the connection.
-- Auto-increment IDs keep counting from one test to the next on PostgreSQL and MySQL, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
-- If a query in a transaction is canceled before the database answers, such as by a timeout, Laravel Rust discards the connection. The test loses everything that it wrote before, and later queries start in a new transaction.
-- On MySQL, a DDL statement such as `CREATE TABLE` commits the test's transaction. Later statements in the test commit as they run, and the application's transactions fail. Laravel Rust rebuilds that database before the next test uses it. Create tables in migrations, not in tests.
-
-`refresh_database` only works when `APP_ENV` is `testing`, which `for_testing` sets. In any other environment, the application refuses to start.
+To read a connection other than the default, name it with `connection`, as in `app.assert_database_count("audits", 1).connection("reporting").await`.
 
 <a name="testing-events"></a>
-## Testing events
+<a name="testing-processes"></a>
+<a name="faking-http-requests"></a>
+## Faking events, processes, and HTTP requests
 
-Use `laravel::event::fake()` to record events without running their listeners:
+A test shouldn't send real HTTP requests or run real programs, and you may want to check that an event was dispatched without running its listeners. Laravel Rust has a fake for each. A fake records what your application did, so you can assert on it, and lasts while you hold its handle.
+
+To record [events](events.md#testing-events) without running their listeners, call `laravel::event::fake()`. To run one listener on its own, see [Testing a listener](events.md#testing-a-listener). Say placing an order dispatches an `OrderPlaced` event of your own:
 
 ```rust
+use laravel::event;
+use laravel::testing::prelude::*;
+
 #[laravel::test]
-async fn placing_an_order_dispatches_an_event(app: laravel::Application) {
-    let events = laravel::event::fake();
+async fn placing_an_order_dispatches_an_event(app: Application) {
+    let events = event::fake();
 
     app.post("/orders").await.assert_created();
 
     events.assert_dispatched::<OrderPlaced>();
-    events.assert_dispatched_where::<OrderPlaced>(|event| event.order_id == 42);
     events.assert_dispatched_times::<OrderPlaced>(1);
 }
 ```
 
-The fake covers the application's requests, commands, and scopes for as long as you keep it. Dropping it restores normal dispatch. Use `.only::<T>()` to fake only some event types, and `dispatched::<T>()` to inspect the events themselves. See [Testing events](events.md#testing-events) for more.
-
-To test one listener, run it with `app.listener`. The event's other listeners don't run:
-
-```rust
-let audit = app.swap(AuditLog::fake());
-
-app.listener(record_order, OrderPlaced { order_id: 42 }).await?;
-
-audit.assert_recorded(42);
-```
-
-See [Testing a listener](events.md#testing-a-listener).
-
-<a name="testing-processes"></a>
-## Testing processes
-
-Call `laravel::process::fake()` to record the external processes your application runs, without running them:
-
-```rust
-#[laravel::test]
-async fn importing_runs_the_script(app: laravel::Application) {
-    let processes = laravel::process::fake()
-        .with("git rev-parse *", "a1b2c3\n")
-        .prevent_stray_processes();
-
-    app.post("/imports").await.assert_ok();
-
-    processes.assert_ran("git rev-parse HEAD");
-}
-```
-
-A process that no pattern matches succeeds with no output, unless you prevent stray processes. Like an event fake, the fake belongs to this application and lasts while its handle is alive. See [Testing](processes.md#testing) in the processes docs for results, sequences, and assertions.
-
-<a name="faking-http-requests"></a>
-## Faking HTTP requests
-
-Use `laravel::http::client::fake()` to answer your application's outgoing HTTP requests without the network:
+To answer your application's [outgoing HTTP requests](http-client.md#testing) without the network, call `laravel::http::client::fake()` with a URL pattern and a response:
 
 ```rust
 use laravel::http::client;
-use laravel::testing::MakesHttpRequests;
-use serde_json::json;
+use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn shows_a_github_profile(app: laravel::Application) {
+async fn profiles_show_the_github_name(app: Application) {
     let http = client::fake().with("api.github.com/users/*", json!({ "name": "Taylor Otwell" }));
 
     app.get("/profile").await.assert_ok().assert_see("Taylor Otwell");
@@ -600,16 +526,31 @@ async fn shows_a_github_profile(app: laravel::Application) {
 }
 ```
 
-Like process fakes, the fake belongs to this application and lasts while its handle is alive. Requests that no pattern matches get an empty `200`, or fail after `prevent_stray_requests()`. See [Testing](http-client.md#testing) in the HTTP client docs for sequences, failed connections, callbacks, and assertions.
+To record the [processes](processes.md#testing) your application runs without running them, call `laravel::process::fake()`:
+
+```rust
+use laravel::process;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn deploying_reads_the_commit(app: Application) {
+    let processes = process::fake().with("git rev-parse *", "a1b2c3\n");
+
+    app.post("/deploys").await.assert_ok();
+
+    processes.assert_ran("git rev-parse HEAD");
+}
+```
+
+[Mail](mail.md#testing), [notifications](notifications.md#testing), [queues](queues.md#testing), and [file storage](filesystem.md#testing) have fakes of their own, which their guides describe.
 
 <a name="swapping-services"></a>
 ## Swapping services
 
-To test code that calls an external system, such as a payment provider, swap the real [service](container.md) for a fake. `swap` registers a value in place of the application's service and returns its shared handle for your assertions:
+To test code that calls an outside system of your own, such as a payment provider, swap the real [service](container.md) for a fake. Say your `Stripe` service has a `fake` constructor that records charges instead of making them. `swap` puts the fake in place of the application's service, and returns a handle for your assertions:
 
 ```rust
-use laravel::Application;
-use laravel::testing::MakesHttpRequests;
+use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn checkout_charges_the_customer(app: Application) {
@@ -621,108 +562,76 @@ async fn checkout_charges_the_customer(app: Application) {
 }
 ```
 
-When handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Billing>`, keep your own handle to the fake and swap it in with `swap_as`:
+Swap before you make the requests that use the service. When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Billing>`, keep your own `Arc` of a fake that implements the trait, such as a `FakeBilling` of your own, and swap it in with `swap_as`:
 
 ```rust
+use std::sync::Arc;
+
 let billing = Arc::new(FakeBilling::default());
+
 app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
 ```
-
-Swap before you make the requests that use the service. Everything that resolves the service after the swap receives the fake, including other services' factories, and the real factory never runs. A service that was already built with the original keeps it.
 
 <a name="time-travel"></a>
 ## Time travel
 
-To test what happens later, such as a signed URL or a session expiring, move your application's time forward instead of waiting:
+To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. Say your invitation links work for a day:
 
 ```rust
-use laravel::time::ToSpan;
+use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn invitations_expire_after_a_day(app: laravel::Application) {
-    let url = invitation_url().expect("invitation URL");
+async fn invitations_expire_after_a_day(app: Application) {
+    let invitation = app.post("/invitations").await;
+    let link = invitation.json()["link"].as_str().unwrap().to_owned();
 
     app.travel(25.hours());
 
-    app.get(&url).await.assert_forbidden();
+    app.get(&link).await.assert_forbidden();
 }
 ```
 
-`travel` takes a span in any unit, including calendar units such as `1.month()` counted in UTC, or a `std::time::Duration`. Time then stays where it traveled to. You can also use these methods:
+`travel` takes a span in any unit, such as `25.hours()` or `1.month()`. Time then stays where it traveled to. You may also call these methods:
 
-- `travel_to(time)` travels to an instant, such as a `Zoned` or a `Timestamp`. A `Zoned` keeps its instant but not its timezone, and `laravel::now()` stays in UTC.
+- `travel_to(time)` travels to a time, such as a `Zoned` or a `Timestamp`.
 - `freeze_time()` stops time where it is.
 - `travel_back()` returns to the present.
 
-Each application has its own clock, so parallel tests don't affect each other. Signed URLs, sessions, and the expiry of cookies your tests receive use this clock. In your own code, read the time with [`laravel::now()`](time.md#the-current-time), not `Zoned::now()` or `SystemTime::now()`, so tests can move it.
+Each test's application has its own clock, so tests running at the same time don't move each other's clocks. In your own code, read the time with [`laravel::now()`](time.md#the-current-time), not `Zoned::now()` or `SystemTime::now()`, so tests can move it.
 
 <a name="testing-without-requests"></a>
 ## Testing without requests
 
-Not everything worth testing is a request. Give your test an `Application` argument, as in [Unit and application tests](#unit-and-application-tests), and you can call helpers such as `laravel::resolve` or `laravel::once` directly. See [The context](context.md#working-outside-a-request) for what's available there. If you create an application yourself, wrap code that uses helpers in `app.scope(..)`. The application's own `resolve` method and the request methods don't need a scope.
-
-To seed data before a request, resolve the service from the application. You get the same instance your handlers get:
+Not everything worth testing is a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application. You get the same instance your handlers get. Say your application has a `Cart` service:
 
 ```rust
-let posts = app.resolve::<Posts>().await;
-posts.create("Hello").await;
+use laravel::testing::prelude::*;
 
-app.get("/").await.assert_see("Hello");
-```
+#[laravel::test]
+async fn the_cart_starts_empty(app: Application) {
+    let cart = app.resolve::<Cart>().await;
 
-<a name="configuring-your-tests"></a>
-## Configuring your tests
-
-To customize the test application, write a factory that starts from the skeleton's `app::testing::configure()`, then name it in the attribute:
-
-```rust
-use laravel::Application;
-
-fn configured_app() -> Application {
-    app::testing::configure()
-        .with_config(|config, _| {
-            config.app.name = "My Test App".to_owned();
-        })
-        .create()
-}
-
-#[laravel::test(app = configured_app)]
-async fn the_app_uses_its_configuration(_app: Application) {
-    assert_eq!(laravel::config().app.name, "My Test App");
+    assert_eq!(cart.count(), 0);
 }
 ```
 
-The factory is a synchronous function that returns an `Application`, and Laravel Rust boots it for you. To test a package without the skeleton, start from `Application::configure().for_testing(env!("CARGO_MANIFEST_DIR"))`. See [Testing packages](packages.md#testing-packages) for an example.
+[The context](context.md#working-outside-a-request) describes the helpers that work outside a request.
 
-To set environment variables for your tests, or replace the ones `for_testing` sets, pass one to `with_env`, or several to `with_envs`, in `src/testing.rs`:
+<a name="testing-console-commands"></a>
+## Testing console commands
+
+`command` runs a [console command](console.md) and captures its output, so you may assert on the output and the exit status:
 
 ```rust
-pub fn configure() -> ApplicationBuilder {
-    crate::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([("BILLING_CURRENCY", "eur"), ("SESSION_LIFETIME", "5")])
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn newsletters_can_be_sent(app: Application) {
+    app.command("newsletter:send --queue=high")
+        .await
+        .assert_successful()
+        .assert_output_contains("Sent.");
 }
 ```
 
-The variables replace any with the same name, whichever method runs first. To replace the whole environment instead, pass an `Env` to `replace_env`. `for_testing` sets these variables:
-
-| Variable | Value |
-| --- | --- |
-| `APP_ENV` | `testing` |
-| `APP_DEBUG` | `true` |
-| `APP_KEY` | A new key for each application |
-| `APP_BASE_PATH` | The path you pass, usually `env!("CARGO_MANIFEST_DIR")` |
-| `SESSION_DRIVER` | `memory` |
-| `CACHE_STORE` | `memory` |
-| `FEATURE_STORE` | `memory` |
-| `BCRYPT_ROUNDS` | `4` |
-| `QUEUE_CONNECTION` | `sync` |
-
-To test that your application *refuses* to start, such as with an invalid route or environment variable, use `try_create`. It returns the reason as a `StartupError`:
-
-```rust
-let error = app::testing::configure()
-    .with_env("APP_DEBUG", "maybe")
-    .try_create()
-    .expect_err("the application should refuse to start");
-```
+To answer a command's prompts, call `expects_question`, `expects_confirmation`, or the other `expects_` methods before you await the command. [Testing commands](console.md#testing-commands) shows each one.

@@ -93,6 +93,8 @@ impl Application {
     /// Move the application's time to the given time, and stop it there. The
     /// time is a [`Zoned`](crate::time::Zoned), such as one from
     /// [`laravel::now`](crate::now), or a [`Timestamp`](crate::time::Timestamp).
+    /// A `Zoned` keeps its instant but not its time zone, so `laravel::now()`
+    /// stays in UTC.
     ///
     /// # Panics
     ///
