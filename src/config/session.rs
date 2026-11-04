@@ -33,6 +33,8 @@ pub struct Session {
     #[env("SESSION_CONNECTION")]
     pub connection: Option<String>,
     /// The table the `database` driver uses, optionally qualified by its schema, as `app.sessions`.
+    /// It may contain only letters, digits, and underscores. Any other name stops the application
+    /// from starting.
     #[env("SESSION_TABLE", default = "sessions")]
     pub table: String,
     /// The odds of cleaning up expired sessions on a request, 2 in 100 by default.
@@ -82,10 +84,14 @@ fn cookie_name(app_name: &str) -> String {
 pub enum Driver {
     /// In files, under [`Session::files`].
     File,
-    /// In a database table, [`Session::table`], on [`Session::connection`].
+    /// In a database table, [`Session::table`], on [`Session::connection`]. Sessions are always read
+    /// from the write connection, never a read replica, and expired rows are deleted as the
+    /// [`lottery`](Session::lottery) decides.
     Database,
     /// In Redis, on the Redis connection [`Session::connection`] names, with the cache prefix. Needs the
-    /// `redis` feature.
+    /// `redis` feature. Each request writes its session's key again with the session's lifetime, so
+    /// Redis expires idle sessions. Unless `REDIS_URL` names a database, the default connection uses a
+    /// different database from the `cache` connection, so clearing the cache keeps sessions.
     Redis,
     /// In the encrypted session cookie itself.
     #[default]

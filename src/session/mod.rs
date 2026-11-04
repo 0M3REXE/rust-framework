@@ -18,6 +18,11 @@
 //! The configured [driver](crate::config::session::Driver) keeps the data in
 //! the encrypted session cookie itself, in files, in a database table, in
 //! Redis, in memory, or in a store that an application or package registers.
+//!
+//! Each request reads the session when it starts, and [`StartSession`] saves
+//! the whole session when the request finishes. When two requests for the
+//! same session overlap, the one that finishes last overwrites the other's
+//! changes, so keep data that concurrent requests change in a database.
 
 #[cfg(feature = "database")]
 mod database;

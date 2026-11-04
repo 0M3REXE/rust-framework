@@ -22,7 +22,8 @@ use crate::config::UnknownValue;
 /// A cookie without a lifetime lasts until the browser closes. A
 /// `("name", "value")` pair converts to such a cookie. A cookie that doesn't
 /// set its own attributes gets the session cookie's `Path`, `Domain`, `Secure`
-/// and `SameSite`, and it is `HttpOnly`.
+/// and `SameSite`, and it is `HttpOnly`. Outside an application, the defaults
+/// are `Path=/`, `SameSite=Lax`, and `HttpOnly`.
 #[derive(Debug, Clone)]
 #[must_use = "a cookie does nothing unless it's attached to a response"]
 pub struct Cookie(cookie::Cookie<'static>);
