@@ -2,7 +2,7 @@
 
 Welcome to Laravel Rust! It's a full-stack web framework for Rust, with expressive APIs, clear conventions, frontend tooling, typed configuration, and async handlers.
 
-If you're new here, start with [Installation](installation.md), then read [Routing](routing.md). Already know Laravel Classic? [Coming from Laravel Classic](coming-from-laravel.md) maps what you know to Laravel Rust.
+If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
 <a name="the-prelude"></a>
 ### The prelude
@@ -27,7 +27,6 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 ## Getting started
 
 - [Installation](installation.md)
-- [Coming from Laravel Classic](coming-from-laravel.md)
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
 
