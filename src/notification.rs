@@ -170,6 +170,8 @@ pub struct Sms;
 /// The Slack channel. A notification sends it with a `slack` method in its
 /// [`#[notification]`](macro@crate::notification) impl, which returns a
 /// [`slack::Message`](crate::slack::Message), and its notifiables implement [`ReceivesSlack`].
+/// A queued Slack message retries when Slack is rate limiting or unavailable, and fails at once
+/// when Slack refuses it for any other reason, such as `channel_not_found`.
 #[derive(Debug, Clone, Copy)]
 pub struct Slack;
 
