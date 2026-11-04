@@ -374,6 +374,9 @@ pub struct AfterCommitError {
 /// Rollback and failed attempts discard their callbacks.
 /// After a confirmed commit, the callbacks run in a task of their own, so they finish even if the caller
 /// stops waiting, and graceful shutdown waits for them. A callback error or panic stops the remaining callbacks.
+/// A transaction's callbacks run in the order they were registered, after those of the transactions
+/// nested in it. Work started with `task::background` never belongs to a transaction, so its callbacks
+/// run immediately. Callbacks live in memory, so they're lost if the process exits before they run.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {

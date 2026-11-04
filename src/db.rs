@@ -95,6 +95,7 @@ pub use crate::__db_values as values;
 pub use laravel_rust_macros::Enum;
 /// Map named struct fields from database columns, with optional `#[db(rename = "column")]` attributes.
 /// The derive uses the driver-neutral codecs. Missing columns and incompatible values return errors.
+/// `SQLx`'s own `query_as` uses `SQLx`'s `FromRow` trait, not this one.
 pub use laravel_rust_macros::FromRow;
 /// Bind a serializable application type as JSON. When the type also implements `Deserialize`,
 /// it decodes from a JSON column too, so it works as a `FromRow` field.
@@ -673,6 +674,12 @@ pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
 
 /// Run a callback in a writer transaction on the default connection.
 /// Commit when the callback succeeds, and roll back when it returns an error.
+///
+/// The transaction runs one statement at a time, so queries started together with `join!` take turns
+/// on its connection. While one `join!` branch runs a nested transaction, queries from the other
+/// branches fail, because they would otherwise run inside its savepoint. When a query is canceled
+/// before the database answers, such as by a timeout, it may or may not have run, so the transaction
+/// rejects further queries and rolls back.
 ///
 /// # Errors
 /// Returns connection lookup, startup, callback, commit, rollback or deferred callback failures.
