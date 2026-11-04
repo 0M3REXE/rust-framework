@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Knowing the path a request takes makes it clear where each piece of your application belongs. This guide follows a Laravel Rust application from startup, through a request, and back out with a response, so you know where to register services, add middleware, and handle errors.
+You feel more confident with a tool when you understand how it works. This guide gives you a high-level tour of a Laravel Rust application: how it starts, how it handles a request, and how the response makes its way back out. Along the way, you'll see where to register services, add middleware, and handle errors. If some of the terms are new, don't worry. Each one links to the guide that covers it.
 
 <a name="starting-up"></a>
 ## Starting up
@@ -21,25 +21,21 @@ Knowing the path a request takes makes it clear where each piece of your applica
 <a name="creating-the-application"></a>
 ### Creating the application
 
-Your application begins in `src/app.rs`, with `Application::configure()`. The builder collects your config files, service providers, routes, middleware, and error handling. Nothing runs until the application is created with `run()` in your `main` function or with `create()` in your tests. Laravel Rust then puts it together in this order:
+Your application begins in `src/app.rs`, with `Application::configure()`. The builder collects your providers, routes, middleware, and other settings, but nothing runs yet. Your `main` function calls `run()` to start the application, and your tests call `create()`. Laravel Rust then puts the application together in this order:
 
-1. **Configuration.** Laravel Rust reads the environment and the `.env` file in the working directory. Every service provider sets its config defaults, then Laravel Rust reads your application's derived sections, then your config files run, so your application has the last word. If any environment variable is invalid, the application stops and lists every invalid variable.
-2. **Providers register.** Each provider's `register` method runs, in order, with the final configuration. A provider declares services and configures the rest of the framework, such as events, sessions, the cache, routes, middleware, views, logging, error handling, commands, and the schedule. Nothing is built yet.
-3. **Your application registers.** Laravel Rust discovers your [service functions](container.md#service-functions), tagged listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks run in the order they appear in the builder, after every provider.
-4. **Everything is checked.** Any of these problems stops the application with a list of what's wrong: conflicting routes, a `GET` route at the [health route](routing.md#the-health-route)'s path, invalid commands or aliases, scheduled tasks for unknown commands, two log channels that write to the same place, and an unknown session or cache driver.
+1. **Configuration.** Laravel Rust reads your environment variables and `.env` file. [Service providers](providers.md) set their defaults, then your [config files](configuration.md#config-files) run, so your application has the last word.
+2. **Providers register.** Each package's provider declares its services and adds its routes, middleware, commands, and so on.
+3. **Your application registers.** Laravel Rust finds your [service functions](container.md#service-functions), listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks in `src/app.rs` run, after every provider.
+4. **Everything is checked.** Mistakes such as an invalid environment variable, two routes that conflict, or a task scheduled for a command that doesn't exist stop the application with a list of what's wrong.
 
-These steps run in every test too, so a mistake in your routes fails your test suite instead of a request.
+These steps run in every test too, so a mistake in your routes fails your test suite instead of a request in production.
 
 <a name="booting"></a>
 ### Booting
 
-The application boots before any console command runs, including `serve`, `help`, and `list`. In tests, it boots on the first request a test sends. Entering `Application::scope` or resolving a service through the application also boots it.
+Next, the application boots: every provider's `boot` method runs, followed by your application's `booted` callbacks. The application boots once, before it serves its first request or runs a command, and every request and command after that shares its [services](container.md#services-are-shared). If a boot hook fails, the application stops before it handles anything.
 
-Booting runs every provider's `boot` method, followed by your application's `booted` callbacks. If a boot hook fails, the application stops before it handles anything.
-
-Laravel Rust builds each service the first time something resolves it, such as a handler's `Inject<T>` argument or a boot hook, and then shares it. If a service fails to build, only the code that resolved it fails, such as one request with a server error, and the next resolution tries again.
-
-The application boots only once. Every request and command shares the same [services](container.md#services-are-shared), and each gets a fresh [context](context.md). Booting and service factories run in their own context, so a task that a boot hook starts with `laravel::task::spawn` doesn't keep the context of the request that happened to boot the application.
+Booting doesn't build your services. Laravel Rust builds each one the first time something asks for it, such as a handler's `Inject<T>` argument, and then shares it.
 
 <a name="handling-a-request"></a>
 ## Handling a request
@@ -47,35 +43,29 @@ The application boots only once. Every request and command shares the same [serv
 <a name="the-kernel"></a>
 ### The kernel
 
-Every request first passes through Laravel Rust's HTTP kernel:
+Every request first enters Laravel Rust's HTTP kernel. Think of the kernel as a black box that is your whole application: it receives a request and returns a response. Before it passes the request on, the kernel gives it a [request ID](logging.md#request-ids) for your logs and a [context](context.md), which helpers such as `laravel::config()` and `laravel::url::route` read.
 
-1. **Trusted proxies.** The kernel removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](middleware.md#trusting-proxies).
-2. **The request ID.** The request gets its [ID](logging.md#request-ids), and the kernel tags every log line written while it handles the request with that ID.
-3. **The context.** The request gets its [context](context.md), which helpers such as `laravel::url::route` and `laravel::resolve` read.
-4. **Errors and panics.** The kernel [renders failures as responses](errors.md). Any panic that escapes everything else becomes a `500`.
-5. **Services.** The application boots, if it hasn't yet, and the request gets its services.
-
-The kernel answers requests for the [health route](routing.md#the-health-route) itself, once the application has booted and before any middleware runs. On the way back out, the kernel adds the request's ID to the `X-Request-Id` header and logs the method, path, status, and duration.
+The kernel also [renders errors as responses](errors.md). Any error or panic that nothing else handled becomes an error page, so one failing request never takes down the server.
 
 <a name="global-middleware-and-routing"></a>
 ### Global middleware and routing
 
-Next, the request passes through the global [middleware](middleware.md), which run before routing. By default, the global middleware are `TrustHosts`, `HandleCors`, `SpoofMethods`, `TrimStrings`, and `ConvertEmptyStringsToNull`, plus any you've appended.
+Next, the request passes through the global [middleware](middleware.md), which run on every request, before routing. They handle work such as CORS, and trimming the strings in form input.
 
-Then the router finds the matching route. If no route matches, Laravel Rust serves a matching file from `public/`. If no file matches either, your fallback route handles the request, or the response is a `404`.
+Then the router finds the route that matches the request. If no route matches, Laravel Rust serves a matching file from `public/`. If no file matches either, your fallback route handles the request, or the response is a `404`.
 
 <a name="the-route"></a>
 ### The route
 
 The matched route runs its middleware, then its handler:
 
-1. **The route file's group.** Routes from your web route file run the `web` group, which holds `EncryptCookies`, `StartSession`, `PreventRequestForgery`, and, in the skeleton, `HandleInertiaRequests`. API routes run the `api` group.
-2. **The route's own middleware.** These come from the route and from the groups it's in.
-3. **The handler.** It returns a response within the route's [limits](middleware.md#limits) on body size and time.
+1. **The route file's group.** Routes from your web route file run the `web` group, which starts the session, checks the CSRF token, and, in the skeleton, shares data with your Inertia pages. API routes run the `api` group.
+2. **The route's own middleware.** These come from the route and from the groups it's in, such as authentication.
+3. **The handler.** It does your application's work and returns a response.
 
-Laravel Rust renders errors and panics from the handler into a response before the route's middleware see it. It renders errors that the route's own middleware return just inside the group. In both cases, the error page still has access to what the group set up, such as the session. The finished response then travels back out through the middleware in reverse order.
+The response then travels back out through the middleware in reverse order, giving each a chance to inspect or change it. When a handler returns an error or panics, Laravel Rust renders the error page first, so the route's middleware see a finished response, just like any other.
 
 <a name="focus-on-service-providers"></a>
 ## Focus on service providers
 
-Packages plug into an application through service providers, which configure, register, and boot services and can add routes, middleware, and more. Your application doesn't need a provider of its own, because `src/app.rs` has the same hooks, such as `with_services` and `booted`, and they always run after every package's provider. [Service providers](providers.md) covers these hooks in detail.
+Packages plug into an application through service providers, which configure, register, and boot their services, and can add routes, middleware, and more. Your application doesn't need a provider of its own, because `src/app.rs` has the same hooks, such as `with_services` and `booted`, and they always run after every package's provider. [Service providers](providers.md) covers these hooks in detail.

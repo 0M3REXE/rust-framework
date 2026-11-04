@@ -109,6 +109,8 @@ impl Ticks {
 impl Tick {
     /// Name the tick, for its log lines and for [`Application::tick`](crate::Application::tick).
     /// Without a name, a function tick is known by its path, and a closure tick by where it's added.
+    /// Two ticks with the same name stop the application from starting, so a package should start
+    /// its ticks' names with the package's name, as in `flags:refresh`.
     pub fn name(&mut self, name: impl Into<String>) -> &mut Self {
         self.name = Some(name.into());
         self
