@@ -1,4 +1,50 @@
 //! The `opentelemetry` configuration section.
+//!
+//! # Spans
+//!
+//! With the `opentelemetry` feature, Laravel Rust exports these spans, with
+//! OpenTelemetry's semantic conventions:
+//!
+//! | Span | Name | Attributes |
+//! | --- | --- | --- |
+//! | Each request | The method and route, or the method alone when no route matches | `http.request.method`, `http.route`, `url.path`, `url.scheme`, and `http.response.status_code`. A `5xx` response marks the span as failed |
+//! | Each outgoing request, including its retries | The method | `http.request.method`, `url.full` without its query or credentials, `server.address`, `server.port`, and `http.response.status_code`. A `4xx` or `5xx` response, or no response, marks the span as failed |
+//! | Each console command, except `serve`, `schedule:work`, and `queue:work` | The command's name | `process.exit.code`. A nonzero exit code marks the span as failed |
+//! | Each attempt of a queued job | The job's name | `messaging.system`, `messaging.operation.type`, `messaging.destination.name` for the queue, and `messaging.message.id` for the job's ID. `messaging.system` is `aws_sqs` on SQS and Laravel Cloud, and the connection's driver otherwise. A failed attempt marks the span as failed |
+//! | Each scheduled task | The task's description | |
+//! | Each database query | The statement, such as `SELECT` | `db.system.name`, `db.operation.name`, and `db.query.text`, with placeholders rather than bound values |
+//! | Each cache operation | `cache.get`, `cache.put`, `cache.remove`, `cache.increment`, or `cache.flush` | `cache.store`, `cache.key`, and `cache.hit` for a read |
+//! | Each Redis command or pipeline | The command, or `PIPELINE` | `db.system.name` and `db.operation.name`, without the arguments |
+//! | Each mail render and transport call | `mail.render` or `mail.send` | `mail.mailer`, `mail.transport`, `mail.message.id`, `mail.recipients` as a count, and `mail.provider.message_id`, without addresses, subjects, or bodies |
+//!
+//! Spans also keep the fields that log lines show, such as the request's `id`.
+//! A request's span ends when the server has sent the whole response,
+//! including a streamed body. A queue worker sends no spans for its own
+//! upkeep, so an idle worker sends nothing.
+//!
+//! # Trace context
+//!
+//! A request with valid W3C Trace Context headers, `traceparent` and
+//! `tracestate`, continues the trace they name, and follows its decision on
+//! whether to sample. A request without them, or with invalid ones, starts a
+//! new trace. Any client can send the headers, which change only how the
+//! tracing tool groups the request's spans. Outgoing requests send the headers
+//! for their own spans.
+//!
+//! A queued job stores the trace context of the span that dispatched it, so
+//! each attempt, including retries, is a span in the dispatching trace. The
+//! next job in a chain continues the trace of the job before it. A job
+//! dispatched outside any span starts a new trace on each attempt.
+//!
+//! # Shutdown
+//!
+//! The exporter sends a batch every five seconds by default. When
+//! [`Application::run`](crate::Application::run) returns, after the command
+//! and its background work finish, and when the server stops, it exports the
+//! waiting spans, waiting at most five seconds. An application that installs
+//! the logger itself keeps the logger's guard until it stops, and sets the
+//! exporter's variables in the process's environment, since nothing loads
+//! `.env` into it.
 
 use super::{Env, Section};
 
