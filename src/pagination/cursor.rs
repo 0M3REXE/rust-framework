@@ -239,7 +239,7 @@ fn to_json(value: &Value<'static>) -> Json {
 /// The value `to_json` wrote, or `None` for JSON it doesn't write.
 fn from_json(json: Json) -> Option<Value<'static>> {
     Some(match json {
-        Json::Null => Value::Text(None),
+        Json::Null => return None,
         Json::Bool(value) => value.into(),
         Json::Number(number) => match (number.as_i64(), number.as_u64()) {
             (Some(value), _) => value.into(),
@@ -353,6 +353,8 @@ mod query {
         /// What the cursor compares, with an alias replaced by the expression it names.
         compared: Expr,
         direction: Direction,
+        /// Why a row lacks the column, for the error when one does.
+        missing: String,
     }
 
     /// The query's ordering. Each item must be a column or a select alias, so each row's value can
@@ -381,15 +383,37 @@ mod query {
                 }
                 // `WHERE` and `HAVING` can't name a select alias, so compare the expression...
                 let compared = aliased(query, &order.expr).unwrap_or_else(|| order.expr.clone());
+                let missing = missing(query, &column);
 
                 Ok(Ordered {
                     column,
                     expr: order.expr.clone(),
                     compared,
                     direction: order.direction,
+                    missing,
                 })
             })
             .collect()
+    }
+
+    /// How to put `column` in each row, when the query's rows lack it: order by the alias the
+    /// query selects it under, or select it.
+    fn missing<M>(query: &Builder<M>, column: &str) -> String {
+        let alias = query.select.columns.iter().find_map(|selection| {
+            let alias = selection.alias.as_deref()?;
+            let selected = Selection::from(selection.expr.clone());
+            (selected.output_name() == Some(column)).then_some(alias)
+        });
+
+        match alias {
+            Some(alias) => format!(
+                "`cursor_paginate` reads `{column}` from each row, but the query selects it as `{alias}`, so order by `{alias}`"
+            ),
+            None if query.model_table.is_some() => {
+                format!("`cursor_paginate` reads `{column}` from each row, so add it with `add_select`")
+            }
+            None => format!("`cursor_paginate` reads `{column}` from each row, so select it"),
+        }
     }
 
     /// The expression that `expr` names when it's an unqualified column with a select alias's name.
@@ -439,7 +463,7 @@ mod query {
             .collect();
         query.select.offset = None;
 
-        query.limit(per_page.saturating_add(1))
+        query.limit(per_page.saturating_add(1).min(super::super::MAX_ROWS))
     }
 
     /// The rows past `cursor` in the order: those past its first column's value, or equal to it and
@@ -480,10 +504,8 @@ mod query {
     }
 
     fn read(row: &AnyRow, order: &Ordered) -> crate::Result<crate::db::Value<'static>> {
-        row.value(&order.column).map_err(|_| {
-            let message = format!("`cursor_paginate` reads `{}` from each row, so select it", order.column);
-            crate::abort_with(500, message)
-        })
+        row.value(&order.column)
+            .map_err(|_| crate::abort_with(500, order.missing.clone()))
     }
 
     /// The cursor at `row`, pointing at the rows after it, or before it.

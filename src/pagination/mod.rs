@@ -64,6 +64,10 @@ pub struct SimplePaginator<T> {
     pages: Pages,
 }
 
+/// Databases take offsets and limits as signed 64-bit integers.
+#[cfg(feature = "database")]
+const MAX_ROWS: u64 = i64::MAX as u64;
+
 /// Which page a paginator holds.
 #[derive(Clone, Debug)]
 struct Pages {
@@ -85,6 +89,12 @@ impl Pages {
     /// The 0-based index of the page's first item.
     const fn offset(&self) -> u64 {
         (self.current - 1).saturating_mul(self.per_page)
+    }
+
+    /// The offset of the page's first row, or `None` when it's past any row a table can hold.
+    #[cfg(feature = "database")]
+    fn fetched_offset(&self) -> Option<u64> {
+        Some(self.offset()).filter(|offset| *offset <= MAX_ROWS)
     }
 
     fn url(&self, page: u64) -> String {
@@ -645,10 +655,11 @@ where
             counted.select.offset = None;
             let total = counted.count().await?;
 
-            let items = if total == 0 {
-                Vec::new()
-            } else {
-                fetch(query.offset(pages.offset()).limit(pages.per_page)).await?
+            let items = match pages.fetched_offset() {
+                Some(offset) if offset < total => {
+                    fetch(query.offset(offset).limit(pages.per_page.min(MAX_ROWS))).await?
+                }
+                _ => Vec::new(),
             };
 
             Ok(Paginator::of(items, total, pages))
@@ -672,7 +683,15 @@ where
     pending("page", move |urls, requested| {
         let pages = Pages::new(urls, requested.as_deref(), per_page);
         Box::pin(async move {
-            let mut items = fetch(query.offset(pages.offset()).limit(pages.per_page.saturating_add(1))).await?;
+            let Some(offset) = pages.fetched_offset() else {
+                return Ok(SimplePaginator {
+                    items: Vec::new(),
+                    has_more: false,
+                    pages,
+                });
+            };
+            let limit = pages.per_page.saturating_add(1).min(MAX_ROWS);
+            let mut items = fetch(query.offset(offset).limit(limit)).await?;
             let has_more = items.len() as u64 > pages.per_page;
             items.truncate(usize::try_from(pages.per_page).unwrap_or(usize::MAX));
 

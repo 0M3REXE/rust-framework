@@ -233,6 +233,24 @@ async fn index() -> laravel::Result<Response> {
 }
 ```
 
+On the page, wrap the items in `<InfiniteScroll>` and set `data` to the prop's name. When the user scrolls near either end, the component loads the adjacent page and adds its items to `posts.data`:
+
+```tsx
+import { InfiniteScroll } from '@inertiajs/react';
+
+export default function Index({ posts }) {
+    return (
+        <InfiniteScroll data="posts">
+            {posts.data.map((post) => (
+                <article key={post.id}>{post.title}</article>
+            ))}
+        </InfiniteScroll>
+    );
+}
+```
+
+See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/infinite-scroll) for manual loading, loading states, and tables.
+
 <a name="rendering-links-in-views"></a>
 ### Rendering links in views
 

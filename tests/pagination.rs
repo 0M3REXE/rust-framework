@@ -241,6 +241,15 @@ async fn a_page_past_the_last_page_is_empty() {
     assert_eq!(titles(&page), Vec::<&str>::new());
     assert_eq!((page["from"].clone(), page["to"].clone()), (Value::Null, Value::Null));
     assert_eq!(page["prev_page_url"], "http://localhost/books?page=8");
+
+    // Offsets past the largest a database takes, an `i64`, are empty pages too, not query errors...
+    for path in [
+        "/books?page=4000000000000000000",
+        "/books/simple?page=4000000000000000000",
+    ] {
+        let far = app.get(path).await.assert_ok().json();
+        assert_eq!(far["data"], serde_json::json!([]), "{path}");
+    }
 }
 
 #[tokio::test]
@@ -629,7 +638,13 @@ async fn a_cursor_page_reads_its_cursor_from_the_request_and_ignores_rows_added_
     )));
     assert!(second["prev_page_url"].as_str().unwrap().contains("tag=rust&cursor="));
 
-    for cursor in ["", "nonsense", "eyJpZCI6MX0"] {
+    // A cursor without every ordered column, or with a NULL in one, can't place a row...
+    for cursor in [
+        "",
+        "nonsense",
+        "eyJpZCI6MX0",
+        "eyJwdWJsaXNoZWRfYXQiOm51bGwsImlkIjozLCJfcG9pbnRzVG9OZXh0SXRlbXMiOnRydWV9",
+    ] {
         let page = app.get(&format!("/articles?cursor={cursor}")).await.assert_ok().json();
         assert_eq!(titles(&page), ["F", "E"], "cursor={cursor}");
     }
@@ -656,8 +671,22 @@ async fn cursor_pagination_needs_ordered_columns_it_can_read_back() {
                 .cursor_paginate::<String>(2)
                 .await
                 .unwrap_err();
+            let aliased = db::table("articles")
+                .select(["id", "title as headline"])
+                .order_by("title")
+                .order_by("id")
+                .cursor_paginate::<(i64, String)>(2)
+                .await
+                .unwrap_err();
+            let joined = Article::query()
+                .join("authors", col("authors.id").eq(col("articles.author_id")))
+                .order_by(col("authors.name"))
+                .order_by(Article::id)
+                .cursor_paginate(2)
+                .await
+                .unwrap_err();
 
-            Ok::<_, laravel::Error>([unordered, expression, unselected].map(|error| error.to_string()))
+            Ok::<_, laravel::Error>([unordered, expression, unselected, aliased, joined].map(|error| error.to_string()))
         })
         .await
         .unwrap();
@@ -668,6 +697,8 @@ async fn cursor_pagination_needs_ordered_columns_it_can_read_back() {
             "`cursor_paginate` needs an `order_by`, so each row has one place in the order",
             "`cursor_paginate` orders by columns only, such as `\"created_at\"`",
             "`cursor_paginate` reads `id` from each row, so select it",
+            "`cursor_paginate` reads `title` from each row, but the query selects it as `headline`, so order by `headline`",
+            "`cursor_paginate` reads `name` from each row, so add it with `add_select`",
         ]
     );
 }
