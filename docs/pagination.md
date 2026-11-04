@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Pagination splits a long list of rows into pages. Laravel Omega reads the page from the request's `page` query parameter, fetches that page's rows, and returns a paginator. A paginator serializes to JSON with its items under `data`, beside the page numbers and a URL for every page. Return it from a handler, pass it to an Inertia page, or give it to a view.
+Pagination splits a long list of rows into pages. Laravel Omega reads the page from the request's `page` query parameter, fetches that page's rows, and returns a paginator. A paginator serializes to JSON with its items under `data`, beside its page numbers and page URLs. Return it from a handler, pass it to an Inertia page, or give it to a view.
 
 <a name="paginating-query-results"></a>
 ## Paginating query results
@@ -41,7 +41,7 @@ async fn index() -> laravel::Result<Json<Paginator<User>>> {
 }
 ```
 
-`paginate` runs two queries. The first counts the rows that the query matches, without its own `limit` and `offset`. The second fetches the page's rows. When no row matches, only the count runs. A page size of 0 is 1.
+`paginate` runs two queries. The first counts the rows that the query matches, without its own `limit` and `offset`. The second fetches the page's rows. When no row matches, only the count runs. A page size of 0 becomes 1.
 
 The result is a `laravel::pagination::Paginator<User>`. Read it with these methods:
 
@@ -49,11 +49,11 @@ The result is a `laravel::pagination::Paginator<User>`. Read it with these metho
 | --- | --- |
 | `items()`, `into_items()` | The rows on this page |
 | `current_page()`, `last_page()` | The page numbers, starting at 1. With no rows, the last page is 1 |
-| `per_page()`, `total()` | The page size, and the number of rows on every page together |
+| `per_page()`, `total()` | The page size, and the number of matching rows across all pages |
 | `has_more_pages()` | Whether a page follows this one |
 | `url(page)`, `previous_page_url()`, `next_page_url()` | Page URLs. The previous and next URLs are `None` on the first and last pages |
 
-`map` replaces each item, such as a model with a response struct, and keeps the page numbers:
+`map` turns each item into another type, such as a response struct, and keeps the page numbers:
 
 ```rust
 let users = db::table("users").order_by("name").paginate::<User>(15).await?.map(UserSummary::from);
@@ -62,7 +62,7 @@ let users = db::table("users").order_by("name").paginate::<User>(15).await?.map(
 <a name="paginating-models"></a>
 ### Paginating models
 
-A [model query](models.md) has the same methods, and returns models. Relations that the query loads with `with` are loaded into the page's models:
+A [model query](models.md) has the same methods and returns models. It loads the relations named in `with` into the page's models:
 
 ```rust
 async fn index() -> laravel::Result<Response> {
@@ -90,7 +90,7 @@ It returns a `SimplePaginator`, which has the same methods as `Paginator` except
 <a name="cursor-pagination"></a>
 ### Cursor pagination
 
-`cursor_paginate` pages by position in the order instead of by page number. Each page's cursor holds the ordered columns' values of its last row, and the next page starts after that row. The database doesn't count or skip rows, so pages stay fast deep into a large table. Rows inserted while a reader pages through the results don't shift the pages, so a feed shows no row twice:
+`cursor_paginate` pages by position in the order instead of by page number. A page's cursor holds the ordered columns' values of its last row, and the next page starts after that row. The database doesn't count or skip rows, so with an index on the ordered columns, a page deep in a large table costs about as much as the first. Rows inserted while a reader pages through the results don't shift the pages, so a feed doesn't show a row twice:
 
 ```rust
 let posts = Post::query()
@@ -101,7 +101,7 @@ let posts = Post::query()
     .await?;
 ```
 
-Order the query by columns that together hold a different value for each row, so end the ordering with the key. A model query with no `order_by` pages by its key. A cursor can't place a row whose ordered column is NULL, so ordering a model query by a column of an `Option` type fails before any query runs, whether or not a row holds NULL.
+Order the query by columns that together hold a different value for each row, such as a timestamp and then the key. A model query with no `order_by` pages by its key. A cursor can't place a row whose ordered column is NULL, so ordering a model query by a column of an `Option` type fails before any query runs, whether or not a row holds NULL.
 
 A query from `db::table` pages by its `order_by`. Select the ordered columns, because the cursor reads them from each row. An ordered column may be a select alias, and a grouped query may order by an aggregate's alias:
 
@@ -114,16 +114,16 @@ let posts = db::table("posts")
     .await?;
 ```
 
-The compiler can't see whether a `db::table` column holds NULL. When a fetched row holds NULL in an ordered column, `cursor_paginate` fails rather than skip rows. A NULL that sorts after the last page isn't fetched, so it can't fail, and that row is never shown. Order by columns that can't be NULL.
+A `db::table` query has no column types, so Laravel Omega can't check its ordering before the query runs. Instead, `cursor_paginate` fails when a fetched row holds NULL in an ordered column, so it doesn't skip rows silently. It catches only the rows that a page fetches. When NULLs sort after every other value, the pages can end before reaching them, and those rows never appear. Order by columns that can't be NULL.
 
-The cursor comes from the request's `cursor` query parameter. A missing cursor, and text that isn't a cursor of this ordering, is the first page. `.cursor_name(..)` reads another parameter, and `.cursor(..)` passes a cursor yourself, such as one from a JSON body.
+The cursor comes from the request's `cursor` query parameter. A missing or malformed cursor, or a cursor from another ordering, gives the first page. `.cursor_name(..)` reads another parameter. `.cursor(..)` takes a cursor that you pass, such as one from a JSON body.
 
-A `CursorPaginator` links only to the previous and next pages. It has `previous_cursor()`, `next_cursor()`, `on_first_page()`, and `has_more_pages()`, but no page numbers or total. A `db::table` query's `cursor_paginate` fails when the query has no ordering, orders by an expression that isn't a column or an alias, or has a `union`.
+A `CursorPaginator` links only to the previous and next pages. It has `previous_cursor()`, `next_cursor()`, `on_first_page()`, and `has_more_pages()`, but no page numbers or total. `cursor_paginate` fails when a `db::table` query has no ordering, and when any query orders by an expression that isn't a column or an alias, or has a `union`.
 
 <a name="choosing-the-page"></a>
 ### Choosing the page
 
-The page comes from the current request's `page` query parameter. A missing page, and a page that isn't a whole number of at least 1, such as `0` or `two`, is page 1. A page past the last page has no rows.
+The page comes from the current request's `page` query parameter. A missing page, or one that isn't a whole number of at least 1, such as `0` or `two`, gives page 1. A page past the last page has no rows.
 
 To show two paginated lists on one page, read each list's page from its own parameter with `page_name`. Page URLs use that parameter too:
 
@@ -195,7 +195,7 @@ With many pages, `links` lists the first two pages, the last two pages, and thre
 
 A `SimplePaginator` serializes without `last_page`, `last_page_url`, `links`, and `total`, and adds `current_page_url`.
 
-A `CursorPaginator` serializes `data`, `path`, `per_page`, `next_cursor`, `next_page_url`, `prev_cursor`, and `prev_page_url`. A cursor is opaque text for a URL. Pass it back unchanged.
+A `CursorPaginator` serializes `data`, `path`, `per_page`, `next_cursor`, `next_page_url`, `prev_cursor`, and `prev_page_url`. Treat a cursor as opaque text, and pass it back unchanged.
 
 <a name="rendering-links-with-inertia"></a>
 ### Rendering links with Inertia
@@ -236,7 +236,7 @@ async fn index() -> laravel::Result<Response> {
 <a name="rendering-links-in-views"></a>
 ### Rendering links in views
 
-In a [view](views.md), loop over `links` and style the links with your own classes:
+In a [view](views.md), loop over `links` and add your own classes:
 
 ```html
 <nav>
