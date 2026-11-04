@@ -65,7 +65,8 @@ impl File {
         }
     }
 
-    /// The name the browser gives the file, such as when saving it.
+    /// The name the browser gives the file, such as when saving it. A name such as `Résumé.pdf`
+    /// is sent as it is, with a transliterated `Resume.pdf` for older browsers.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self

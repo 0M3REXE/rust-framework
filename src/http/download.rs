@@ -38,8 +38,9 @@ pub struct Download {
 impl Download {
     super::response_headers::header_methods!(headers);
 
-    /// A download of content the application has: bytes, a string, or any
-    /// body, such as `Body::from_stream` of a stream that may fail part way.
+    /// A download of content the application has: bytes, a string, or any body, such as
+    /// `Body::from_stream` of a stream that may fail part way. Its content type comes from its
+    /// name, and a non-ASCII name works as it does for [`File::name`](super::File::name).
     pub fn new(name: impl Into<String>, contents: impl Into<Body>) -> Self {
         Self {
             name: name.into(),
