@@ -16,6 +16,7 @@
 //! [Pagination](https://github.com/laravel/omega-framework/blob/main/docs/pagination.md).
 
 use std::borrow::Cow;
+#[cfg(feature = "database")]
 use std::fmt;
 #[cfg(feature = "database")]
 use std::future::IntoFuture;
@@ -68,6 +69,21 @@ pub struct SimplePaginator<T> {
 #[cfg(feature = "database")]
 const MAX_ROWS: u64 = i64::MAX as u64;
 
+/// The page the current request asks for in its `page` query parameter, read as
+/// [`paginate`](crate::db::Builder::paginate) reads it, for building a [`Paginator`] yourself. A
+/// missing page, or one that isn't a whole number of at least 1, is page 1.
+///
+/// ```
+/// assert_eq!(laravel::pagination::current_page(), 1);
+/// ```
+pub fn current_page() -> u64 {
+    page_number(Urls::current("page").requested())
+}
+
+fn page_number(requested: Option<&str>) -> u64 {
+    requested.and_then(|page| page.parse::<u64>().ok()).unwrap_or(1).max(1)
+}
+
 /// Which page a paginator holds.
 #[derive(Clone, Debug)]
 struct Pages {
@@ -80,7 +96,7 @@ impl Pages {
     /// The page that `requested` names. A page that isn't a whole number of at least 1 is page 1.
     fn new(urls: Urls, requested: Option<&str>, per_page: u64) -> Self {
         Self {
-            current: requested.and_then(|page| page.parse::<u64>().ok()).unwrap_or(1).max(1),
+            current: page_number(requested),
             per_page: per_page.max(1),
             urls,
         }
@@ -145,7 +161,6 @@ impl Urls {
     }
 
     /// The current request's value for the query parameter `name`.
-    #[cfg(feature = "database")]
     fn requested(&self) -> Option<&str> {
         self.request_query
             .iter()
@@ -168,12 +183,18 @@ impl Urls {
         url
     }
 
-    fn append(&mut self, key: String, value: String) {
-        if key == self.name {
-            return;
+    #[track_caller]
+    fn append(&mut self, query: &impl Serialize) {
+        let encoded = serde_urlencoded::to_string(query)
+            .unwrap_or_else(|error| panic!("`appends` takes key-value pairs or a struct of single values: {error}"));
+        let pairs: Vec<(String, String)> =
+            serde_urlencoded::from_str(&encoded).expect("`serde_urlencoded` reads what it writes");
+        for (key, value) in pairs {
+            if key != self.name {
+                self.query.retain(|(existing, _)| *existing != key);
+                self.query.push((key, value));
+            }
         }
-        self.query.retain(|(existing, _)| *existing != key);
-        self.query.push((key, value));
     }
 
     fn with_query_string(&mut self) {
@@ -277,10 +298,23 @@ impl<T> Paginator<T> {
         self
     }
 
-    /// Add a query parameter to page URLs: `appends("sort", "votes")`.
+    /// Add query parameters to page URLs, from key-value pairs such as `[("view", "grid")]`, or
+    /// from a struct, such as the request's filters. A `None` value adds nothing.
+    ///
+    /// ```
+    /// use laravel::pagination::Paginator;
+    ///
+    /// let page = Paginator::new(vec!["Taylor"], 30, 15, 1).appends([("view", Some("grid")), ("sort", None)]);
+    /// assert_eq!(page.next_page_url().unwrap(), "/?view=grid&page=2");
+    /// ```
+    ///
+    /// # Panics
+    /// Panics when `query` isn't pairs or a struct of single values, such as a field that holds a
+    /// struct or a list.
     #[must_use]
-    pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
-        self.pages.urls.append(key.into(), value.to_string());
+    #[track_caller]
+    pub fn appends(mut self, query: impl Serialize) -> Self {
+        self.pages.urls.append(&query);
         self
     }
 
@@ -407,10 +441,16 @@ impl<T> SimplePaginator<T> {
         self
     }
 
-    /// Add a query parameter to page URLs: `appends("sort", "votes")`.
+    /// Add query parameters to page URLs, from key-value pairs such as `[("view", "grid")]`, or
+    /// from a struct, such as the request's filters. A `None` value adds nothing.
+    ///
+    /// # Panics
+    /// Panics when `query` isn't pairs or a struct of single values, such as a field that holds a
+    /// struct or a list.
     #[must_use]
-    pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
-        self.pages.urls.append(key.into(), value.to_string());
+    #[track_caller]
+    pub fn appends(mut self, query: impl Serialize) -> Self {
+        self.pages.urls.append(&query);
         self
     }
 
@@ -596,8 +636,9 @@ impl<P> fmt::Debug for Paginate<P> {
 #[cfg(feature = "database")]
 impl<T> Paginate<Paginator<T>> {
     /// Fetch page `page` instead of the page the request asks for, such as one from a JSON body.
-    pub fn page(mut self, page: u64) -> Self {
-        self.requested = Some(page.to_string());
+    /// `None` fetches the page the request asks for.
+    pub fn page(mut self, page: impl Into<Option<u64>>) -> Self {
+        self.requested = page.into().map(|page| page.to_string());
         self
     }
 
@@ -612,8 +653,9 @@ impl<T> Paginate<Paginator<T>> {
 #[cfg(feature = "database")]
 impl<T> Paginate<SimplePaginator<T>> {
     /// Fetch page `page` instead of the page the request asks for, such as one from a JSON body.
-    pub fn page(mut self, page: u64) -> Self {
-        self.requested = Some(page.to_string());
+    /// `None` fetches the page the request asks for.
+    pub fn page(mut self, page: impl Into<Option<u64>>) -> Self {
+        self.requested = page.into().map(|page| page.to_string());
         self
     }
 

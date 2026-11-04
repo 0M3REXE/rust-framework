@@ -33,6 +33,12 @@ struct Row {
     title: String,
 }
 
+#[derive(Serialize)]
+struct Listing {
+    view: &'static str,
+    sort: Option<&'static str>,
+}
+
 #[model]
 #[derive(Clone, Debug, Serialize)]
 pub struct Article {
@@ -80,6 +86,10 @@ fn app() -> Application {
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
+                route.get("/books/manual", async || {
+                    let page = laravel::pagination::current_page();
+                    Json(Paginator::new(vec![page], 10, 3, page))
+                });
                 route.get("/books", async || {
                     let books = db::table("books")
                         .select(["title"])
@@ -95,7 +105,10 @@ fn app() -> Application {
                         .paginate::<Row>(3)
                         .await?
                         .with_query_string()
-                        .appends("view", "grid list");
+                        .appends(Listing {
+                            view: "grid list",
+                            sort: None,
+                        });
                     Ok::<_, laravel::Error>(Json(books))
                 });
                 route.get("/books/models", async || {
@@ -228,7 +241,14 @@ async fn a_page_that_isnt_a_whole_number_of_at_least_one_is_the_first_page() {
         let response = app.get(&format!("/books?page={page}")).await.assert_ok().json();
         assert_eq!(response["current_page"], 1, "page={page}");
         assert_eq!(titles(&response), ["A", "B", "C"], "page={page}");
+        let manual = app.get(&format!("/books/manual?page={page}")).await.assert_ok().json();
+        assert_eq!(manual["data"], json!([1]), "page={page}");
     }
+    let manual = app.get("/books/manual?page=3").await.assert_ok().json();
+    assert_eq!(
+        (manual["data"].clone(), manual["current_page"].clone()),
+        (json!([3]), json!(3))
+    );
 }
 
 #[tokio::test]
@@ -477,7 +497,7 @@ async fn cursor_contract(app: Application) -> laravel::Result<()> {
 
         let second = headlines()
             .cursor_paginate::<Headline>(2)
-            .cursor(first.next_cursor().unwrap())
+            .cursor(first.next_cursor())
             .await?;
         assert_eq!(
             titles_of(&second, title),

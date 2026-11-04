@@ -193,7 +193,7 @@ Inertia's prop types control when a prop's data loads and how the client combine
 | `inertia::always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
 | `inertia::merge(value)` | Appended to its existing value on the page, as in "load more" lists. |
 | `inertia::once(..)` | Resolved once and remembered by the page. `.until(7.days())` makes the page forget it after that time. |
-| `inertia::scroll(paginator)` | A [paginator](pagination.md#infinite-scroll) for Inertia's `<InfiniteScroll>`. |
+| `inertia::scroll_with(async \|\| { .. })` | A [paginator](pagination.md#infinite-scroll) for Inertia's `<InfiniteScroll>`, fetched only when the prop is part of the response. `inertia::scroll(paginator)` takes one you already fetched. |
 
 ```rust
 inertia::render("Dashboard", props! {

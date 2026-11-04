@@ -1,7 +1,6 @@
 //! Pages that start after a cursor: the ordered values of the last row of the previous page.
 
 use std::borrow::Cow;
-use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::DecodePaddingMode;
@@ -115,10 +114,16 @@ impl<T> CursorPaginator<T> {
         self
     }
 
-    /// Add a query parameter to page URLs: `appends("sort", "votes")`.
+    /// Add query parameters to page URLs, from key-value pairs such as `[("view", "grid")]`, or
+    /// from a struct, such as the request's filters. A `None` value adds nothing.
+    ///
+    /// # Panics
+    /// Panics when `query` isn't pairs or a struct of single values, such as a field that holds a
+    /// struct or a list.
     #[must_use]
-    pub fn appends(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
-        self.urls.append(key.into(), value.to_string());
+    #[track_caller]
+    pub fn appends(mut self, query: impl Serialize) -> Self {
+        self.urls.append(&query);
         self
     }
 
@@ -326,9 +331,9 @@ where
 
 impl<T> Paginate<CursorPaginator<T>> {
     /// Fetch the page after or before `cursor`, such as one from a JSON body, instead of the
-    /// request's cursor.
-    pub fn cursor(mut self, cursor: impl Into<String>) -> Self {
-        self.requested = Some(cursor.into());
+    /// request's cursor. `None` reads the request's cursor.
+    pub fn cursor(mut self, cursor: impl Into<Option<String>>) -> Self {
+        self.requested = cursor.into();
         self
     }
 
