@@ -30,6 +30,9 @@ use crate::rate_limit::{Bucket, Limit, Quota};
 /// Routes with equal throttles share each client's count, unless a [`bucket`](Self::bucket) gives them
 /// separate counts. A throttle in global middleware runs
 /// before the session starts, so it counts every client by IP address.
+///
+/// Each response has `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers. When several
+/// throttles count a request, the headers report the one with the fewest requests left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Throttle {
     limits: Vec<Limit>,
