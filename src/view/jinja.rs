@@ -22,9 +22,15 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 /// `{% extends "layouts.app" %}`, and have Laravel Rust's helpers: the
 /// functions `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`,
 /// `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
-/// `old(name)`, `feature(name)` and `attributes(..)`, and the filter `js`. Strings escape
+/// `old(name)`, `feature(name)` and `attributes(..)`, and the filters `js`, `date` and
+/// `for_humans`. Strings escape
 /// HTML special characters without escaping slashes, `None` prints nothing,
 /// and printing or looping over data a view wasn't given is an error.
+///
+/// `date` and `for_humans` read a timestamp such as `2026-10-05T14:30:00Z`, a date and time
+/// without a zone, a date such as `2026-10-05`, or a Unix timestamp. They read a value without
+/// an offset as UTC, or in the timezone given as `date(tz=..)`. `for_humans` describes a date
+/// without a time in days, so today's date is `today`. A missing date displays nothing.
 ///
 /// Add filters and functions of your own with
 /// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
