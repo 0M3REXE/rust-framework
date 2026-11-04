@@ -361,6 +361,10 @@ pub(super) async fn transaction<T>(
     match connection {
         #[cfg(feature = "database-sqlite")]
         AnyConnection::Sqlite(connection) => without_checks(connection, Verify::References, callback).await,
+        #[cfg_attr(
+            not(any(feature = "database-mysql", feature = "database-postgres")),
+            expect(unreachable_patterns, reason = "only SQLite is enabled")
+        )]
         connection => connection.transaction(callback).await,
     }
 }
@@ -374,6 +378,7 @@ enum Verify {
 
 /// Run `callback` in a transaction on a connection whose foreign key checks are off, then turn
 /// them back on.
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
 async fn without_checks<DB, T>(
     connection: &crate::db::Connection<DB>,
     verify: Verify,

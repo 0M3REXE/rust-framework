@@ -921,6 +921,7 @@ impl<DB: Backend> Drop for Physical<DB> {
 /// How a backend turns foreign key checks off and on for one connection. They're a session
 /// setting, and SQLite ignores its setting inside a transaction, so they change before a
 /// transaction begins on the connection and after it ends.
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
 pub(super) trait ForeignKeyChecks: Backend {
     fn enabled(connection: &mut Self::Connection) -> BoxFuture<'_, Result<bool>>;
     fn set(connection: &mut Self::Connection, enabled: bool) -> BoxFuture<'_, Result<()>>;
@@ -965,10 +966,12 @@ impl ForeignKeyChecks for sqlx::MySql {
 
 /// Foreign key checks turned off on a connection. Dropping it before [`Self::restore`] discards
 /// the connection, so the pool never hands out a connection without checks.
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
 pub(super) struct ForeignKeysOff<DB: Backend> {
     pinned: Option<Pinned<DB>>,
 }
 
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
 impl<DB: ForeignKeyChecks> ForeignKeysOff<DB> {
     /// Turn checks off on the connection, outside any transaction. Returns `None` when they were off.
     pub(super) async fn turn_off(pinned: &Pinned<DB>) -> Result<Option<Self>> {
@@ -998,6 +1001,7 @@ impl<DB: ForeignKeyChecks> ForeignKeysOff<DB> {
     }
 }
 
+#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
 impl<DB: Backend> Drop for ForeignKeysOff<DB> {
     fn drop(&mut self) {
         if let Some(pinned) = &self.pinned {

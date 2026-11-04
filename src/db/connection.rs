@@ -401,6 +401,7 @@ impl<DB: Backend> Connection<DB> {
     /// checks to restore once the transaction ends, or `None` when they were off. Inside a pending
     /// transaction of this connection, checks can't change, so this begins a savepoint and returns
     /// `None`.
+    #[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
     pub(super) async fn begin_without_foreign_keys(
         &self,
     ) -> Result<(Transaction<'static, DB>, Option<super::transaction::ForeignKeysOff<DB>>)>

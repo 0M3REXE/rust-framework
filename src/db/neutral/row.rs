@@ -435,6 +435,14 @@ impl Decode for Uuid {
 /// pgvector sends a vector as its dimension count, an unused word, and big-endian floats, and
 /// MariaDB as packed little-endian floats.
 impl Decode for crate::db::Vector {
+    #[cfg_attr(
+        not(any(feature = "database-mysql", feature = "database-postgres")),
+        expect(
+            unused_variables,
+            unreachable_code,
+            reason = "only SQLite is enabled, which has no vector columns"
+        )
+    )]
     fn decode(row: &AnyRow, index: usize) -> Result<Self> {
         let components: Vec<f32> = match row {
             #[cfg(feature = "database-postgres")]
