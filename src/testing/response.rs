@@ -11,6 +11,7 @@ use http::{HeaderMap, StatusCode, header};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::find_error;
 use super::json::{Match, descend, difference, pretty, sorted};
 use crate::error::Error;
 use crate::exceptions::Handled;
@@ -1140,11 +1141,7 @@ impl TestResponse {
         E: std::error::Error + Send + Sync + 'static,
     {
         let expected = std::any::type_name::<E>();
-        let found = self.error().map(|error| {
-            error
-                .downcast_ref::<E>()
-                .or_else(|| error.chain().find_map(|cause| cause.downcast_ref::<E>()))
-        });
+        let found = self.error().map(find_error::<E>);
 
         match found {
             None => panic!(
@@ -1173,14 +1170,15 @@ impl TestResponse {
 
     /// Assert that an error of the given type was reported, meaning logged and
     /// passed to the application's reporters. The error may have failed the
-    /// request or been passed to [`report`](crate::report).
+    /// request or been passed to [`report`](crate::report), and may be kept as
+    /// another error's `#[source]`, as with [`assert_error`](Self::assert_error).
     ///
     /// # Panics
     ///
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_reported<E: std::error::Error + Send + Sync + 'static>(&self) -> &Self {
-        let reported = self.reported().any(Error::is::<E>);
+        let reported = self.reported().any(|error| find_error::<E>(error).is_some());
 
         assert!(
             reported,

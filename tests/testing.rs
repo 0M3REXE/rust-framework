@@ -454,6 +454,46 @@ async fn errors_rendered_as_the_redirect_are_reported() {
         .assert_reported::<std::io::Error>();
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the card was declined")]
+struct CardDeclined;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the checkout failed")]
+struct CheckoutFailed(#[source] CardDeclined);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ChargeCard;
+
+#[laravel::queue::job]
+impl ChargeCard {
+    async fn handle(self) -> laravel::Result<()> {
+        Err(CheckoutFailed(CardDeclined).into())
+    }
+}
+
+#[tokio::test]
+async fn errors_kept_as_a_source_match_every_error_assertion() {
+    use laravel::testing::RunsJobs;
+
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/checkout", || async {
+                    Err::<String, _>(laravel::Error::from(CheckoutFailed(CardDeclined)))
+                });
+            });
+        })
+        .create();
+
+    app.get("/checkout")
+        .await
+        .assert_error::<CardDeclined>()
+        .assert_reported::<CardDeclined>();
+    app.job(ChargeCard).await.assert_failed_with::<CardDeclined>();
+}
+
 #[tokio::test]
 async fn uris_without_a_leading_slash_are_paths() {
     let app = app();
