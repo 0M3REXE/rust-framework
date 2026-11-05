@@ -115,6 +115,7 @@ async fn answer(socket: tokio::net::TcpStream, replica: bool) {
         let reply: &[u8] = match command.as_str() {
             "SET" | "INCRBY" if replica => b"-READONLY You can't write against a read only replica.\r\n",
             "INCRBY" => b":1\r\n",
+            "LPUSH" => b"-WRONGTYPE Operation against a key holding the wrong kind of value\r\n",
             _ => b"+OK\r\n",
         };
         if writer.write_all(reply).await.is_err() {
@@ -142,28 +143,46 @@ async fn read_command(reader: &mut (impl AsyncBufRead + Unpin)) -> Option<String
 }
 
 #[tokio::test]
-async fn a_demoted_primary_reconnects_and_repeats_safe_commands() {
+async fn a_demoted_primary_reconnects_and_repeats_the_writes_it_refused() {
     let (url, connections) = demoted_primary().await;
     let mut connection = manager([("default", ConnectionConfig::new(url))])
         .default_connection()
         .unwrap();
 
-    connection.set("name", "Taylor").await.unwrap();
-
-    assert_eq!(connections.load(Ordering::SeqCst), 2);
-
-    let (url, connections) = demoted_primary().await;
-    let mut connection = manager([("default", ConnectionConfig::new(url))])
-        .default_connection()
-        .unwrap();
-
-    let error = connection.incr("visits", 1).await.unwrap_err();
-    assert_eq!(
-        error.kind(),
-        client::ErrorKind::Server(client::ServerErrorKind::ReadOnly)
-    );
     assert_eq!(connection.incr("visits", 1).await.unwrap(), 1);
     assert_eq!(connections.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_write_whose_socket_dropped_isnt_repeated() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    let writes = Arc::new(AtomicUsize::new(0));
+    let received = Arc::clone(&writes);
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let received = Arc::clone(&received);
+            tokio::spawn(async move {
+                let (reader, mut writer) = socket.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                while let Some(command) = read_command(&mut reader).await {
+                    if command == "SET" {
+                        received.fetch_add(1, Ordering::SeqCst);
+                        return;
+                    }
+                    writer.write_all(b"+OK\r\n").await.unwrap();
+                }
+            });
+        }
+    });
+    let mut connection = manager([("default", ConnectionConfig::new(url))])
+        .default_connection()
+        .unwrap();
+
+    let error = connection.set("name", "Taylor").await.unwrap_err();
+
+    assert!(error.is_connection_dropped(), "{error:?}");
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -255,12 +274,12 @@ async fn commands_are_logged_once_without_their_arguments() {
     let mut connection = manager([("default", ConnectionConfig::new(url))])
         .default_connection()
         .unwrap();
-    connection.incr("visits", 1).await.unwrap_err();
+    connection.lpush("visits", 1).await.unwrap_err();
 
     let failed = lines.find("Redis command failed");
-    assert_eq!(failed["fields"]["command"], "INCRBY");
+    assert_eq!(failed["fields"]["command"], "LPUSH");
     assert!(
-        failed["fields"]["error"].as_str().unwrap().contains("ReadOnly"),
+        failed["fields"]["error"].as_str().unwrap().contains("WRONGTYPE"),
         "{failed}"
     );
 }

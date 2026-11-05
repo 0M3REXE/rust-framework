@@ -208,7 +208,7 @@ cache::put("user:42:name", "Taylor", 10.minutes()).await?;
 cache::put("settings", json!({ "theme": "dark" }), 1.day()).await?;
 ```
 
-The cache stores values as JSON, so you may cache anything that implements `Serialize`, and read it back as anything that implements `Deserialize`. A value that can't be read as the type you ask for is an error, not a miss. When you change a struct you cache, flush the cache or change its keys when you deploy.
+The cache stores values as JSON, so you may cache anything that implements `Serialize`, and read it back as anything that implements `Deserialize`. A value that can't be read as the type you ask for is an error, not a miss. `remember` and `flexible` are the exception: they treat such a value as missing and replace it, so a deploy that changes a cached struct keeps working.
 
 `add` stores a value only if the key doesn't have one, and tells you whether it stored the value. The check and the write happen in one step, so when several requests race, exactly one of them wins:
 

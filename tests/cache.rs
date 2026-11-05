@@ -205,6 +205,27 @@ async fn remember_stores_what_the_callback_returns() -> laravel::Result<()> {
         .await
 }
 
+/// A deploy that changes a cached type, while values of the old type are still cached.
+#[tokio::test]
+async fn remember_and_flexible_replace_a_value_cached_as_another_type() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            cache::put("user", "Taylor", MINUTE).await?;
+            assert_eq!(cache::remember("user", MINUTE, async || Ok(taylor())).await?, taylor());
+            assert_eq!(cache::get::<User>("user").await?, Some(taylor()));
+
+            let name = cache::flexible("stats", MINUTE, HOUR, async || Ok(String::from("Taylor"))).await?;
+            assert_eq!(name, "Taylor");
+            let stats: User = cache::flexible("stats", MINUTE, HOUR, async || Ok(taylor())).await?;
+            assert_eq!(stats, taylor());
+            assert_eq!(cache::get::<User>("stats").await?, Some(taylor()));
+
+            assert!(cache::get::<u64>("user").await.is_err(), "get still fails");
+            Ok(())
+        })
+        .await
+}
+
 #[tokio::test]
 async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
     app()

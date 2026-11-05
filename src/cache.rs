@@ -507,8 +507,7 @@ pub async fn touch(key: &str, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
 ///
 /// # Errors
 ///
-/// Fails when the store can't be read or written, when the cached value can't be read
-/// as a `T`, or with the callback's error.
+/// Fails when the store can't be read or written, or with the callback's error.
 ///
 /// # Panics
 ///
@@ -527,8 +526,8 @@ where
 ///
 /// # Errors
 ///
-/// Fails when the store can't be read or written, when the cached value can't be read
-/// as a `T`, or with the callback's error when it runs before returning.
+/// Fails when the store can't be read or written, or with the callback's error when it runs
+/// before returning.
 ///
 /// # Panics
 ///
