@@ -8,6 +8,11 @@
 //! middleware. Headers returned alongside an error, such as
 //! `([(header::RETRY_AFTER, "60")], abort(429))`, stay on the response.
 //!
+//! A client error's message is the message of the error that set its status:
+//! the `abort` message, or the message of the error whose type has the status.
+//! [Context](crate::Error::context) is left out. A failure's message is
+//! "Server Error" outside debug mode.
+//!
 //! An error view for the status, such as `errors/404`, takes precedence over
 //! one for its class, such as `errors/4xx`. When no view matches, or the view
 //! fails to render, the built-in page renders instead.
@@ -103,11 +108,12 @@ pub use laravel_rust_macros::Status;
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct __Status {
-    pub of: fn(&Error) -> Option<StatusCode>,
+    pub of: fn(&Error) -> Option<(StatusCode, &(dyn StdError + 'static))>,
 }
 inventory::collect!(__Status);
 
-pub(crate) fn derived_status(error: &Error) -> Option<StatusCode> {
+/// The status an error's type derives with `#[status(..)]`, and the error of that type.
+pub(crate) fn derived_status(error: &Error) -> Option<(StatusCode, &(dyn StdError + 'static))> {
     inventory::iter::<__Status>
         .into_iter()
         .find_map(|status| (status.of)(error))
@@ -117,6 +123,8 @@ type Renderer = Arc<dyn Fn(&Error, &Request, StatusCode) -> Option<Response> + S
 type Reporter = Arc<dyn Fn(&Error) + Send + Sync>;
 /// Whether an error is of a type, as [`Error::is`] tells.
 type Matches = fn(&Error) -> bool;
+/// The error of a type inside an error, as [`Error::downcast_ref`] finds it.
+type Find = fn(&Error) -> Option<&(dyn StdError + 'static)>;
 type Responder = Arc<dyn Fn(crate::http::Response, &Error, &Request) -> crate::http::Response + Send + Sync>;
 
 /// How the application reports and renders errors, configured with
@@ -154,7 +162,7 @@ type Responder = Arc<dyn Fn(crate::http::Response, &Error, &Request) -> crate::h
 /// ```
 #[derive(Clone)]
 pub struct Exceptions {
-    statuses: Vec<(Matches, StatusCode)>,
+    statuses: Vec<(Find, StatusCode)>,
     renderers: Vec<Renderer>,
     reporters: Vec<Reporter>,
     ignored: Vec<Matches>,
@@ -210,7 +218,14 @@ impl Exceptions {
     #[track_caller]
     pub fn status<E: StdError + Send + Sync + 'static>(&mut self, status: impl IntoStatusCode) -> &mut Self {
         let status = status.into_status_code();
-        self.statuses.push((Error::is::<E>, status));
+        self.statuses.push((
+            |error| {
+                error
+                    .downcast_ref::<E>()
+                    .map(|error| error as &(dyn StdError + 'static))
+            },
+            status,
+        ));
         self
     }
 
@@ -351,7 +366,7 @@ impl ExceptionHandler {
     }
 
     pub(crate) fn respond(&self, error: Error, request: &Request) -> Response {
-        let status = self.status_of(&error);
+        let (status, _) = self.status_of(&error);
         record_status(status);
         let reported = self.report_with(&error, status, false);
 
@@ -366,7 +381,7 @@ impl ExceptionHandler {
                 Some(PendingError(failed)) => self.render_failed_renderer(&failed, request),
                 None => rendered,
             },
-            None => self.render(&error, status, request),
+            None => self.render(&error, request),
         };
 
         if let Some(headers) = error.headers() {
@@ -390,11 +405,11 @@ impl ExceptionHandler {
     }
 
     pub(super) fn render_failed_renderer(&self, failed: &Error, request: &Request) -> Response {
-        let status = self.status_of(failed);
+        let (status, _) = self.status_of(failed);
         record_status(status);
         self.report_with(failed, status, false);
 
-        self.render(failed, status, request)
+        self.render(failed, request)
     }
 
     pub(crate) fn render_panic(&self, panic: Error, request: &Request) -> Response {
@@ -415,18 +430,21 @@ impl ExceptionHandler {
         response
     }
 
-    fn status_of(&self, error: &Error) -> StatusCode {
-        error
-            .given_status()
-            .or_else(|| {
-                self.exceptions
-                    .statuses
-                    .iter()
-                    .rev()
-                    .find_map(|(matches, status)| matches(error).then_some(*status))
-            })
+    /// The status the error responds with, and the error whose type gave it, when its type did.
+    fn status_of<'e>(&self, error: &'e Error) -> (StatusCode, Option<&'e (dyn StdError + 'static)>) {
+        if let Some(status) = error.given_status() {
+            return (status, None);
+        }
+
+        self.exceptions
+            .statuses
+            .iter()
+            .rev()
+            .find_map(|(find, status)| Some((*status, find(error)?)))
             .or_else(|| derived_status(error))
-            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+            .map_or((StatusCode::INTERNAL_SERVER_ERROR, None), |(status, cause)| {
+                (status, Some(cause))
+            })
     }
 
     fn report_with(&self, error: &Error, status: StatusCode, console_rendered: bool) -> bool {
@@ -446,19 +464,22 @@ impl ExceptionHandler {
     }
 
     pub(crate) fn report(&self, error: &Error) -> bool {
-        self.report_with(error, self.status_of(error), false)
+        self.report_with(error, self.status_of(error).0, false)
     }
 
     pub(crate) fn report_for_console(&self, error: &Error) {
-        self.report_with(error, self.status_of(error), true);
+        self.report_with(error, self.status_of(error).0, true);
     }
 
-    fn render(&self, error: &Error, status: StatusCode, request: &Request) -> Response {
+    fn render(&self, error: &Error, request: &Request) -> Response {
+        let (status, cause) = self.status_of(error);
         let is_failure = status.is_server_error();
-        let message = if is_failure && !self.debug {
-            "Server Error".to_owned()
-        } else {
-            error.to_string()
+        // Context is for developers, so a client error shows the message of the error that set its status...
+        let message = match (is_failure, cause) {
+            (true, _) if !self.debug => "Server Error".to_owned(),
+            (true, _) => error.to_string(),
+            (false, Some(cause)) => cause.to_string(),
+            (false, None) => error.without_context().to_string(),
         };
 
         if request.expects_json() {

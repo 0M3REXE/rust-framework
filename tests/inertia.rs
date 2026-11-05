@@ -69,6 +69,9 @@ fn app() -> Application {
                 route.get("/admin", || async {
                     Err::<(), _>(laravel::abort_with(403, "Admins only."))
                 });
+                route.get("/invoices/42", || async {
+                    Err::<(), _>(laravel::abort(404).context("loading invoice 42 for tenant acme"))
+                });
                 route.get("/stats/missing", |inertia: Inertia| async move {
                     let stats = inertia::try_lazy(|| async { Err::<u32, _>(laravel::abort(404)) });
 
@@ -304,6 +307,19 @@ async fn unrelated_headers_do_not_override_the_configured_error_page() {
         .component("Error")
         .equals("status", 403)
         .equals("message", "Admins only.");
+}
+
+#[tokio::test]
+async fn the_error_page_leaves_out_the_errors_context() {
+    app()
+        .get("/invoices/42")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_not_found()
+        .assert_inertia()
+        .component("Error")
+        .equals("message", "Not Found");
 }
 
 #[tokio::test]

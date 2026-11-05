@@ -135,7 +135,7 @@ return Err(laravel::Error::new(409, BookingConflict));
 <a name="adding-context"></a>
 ### Adding context
 
-An error such as "No such file or directory" doesn't say what your application was doing. To say so, call `context` on the `laravel::Error`:
+An error such as "No such file or directory" doesn't say what your application was doing. To tell yourself and your logs, call `context` on the `laravel::Error`:
 
 ```rust
 let invoice = Invoice::find_or_fail(id)
@@ -143,7 +143,9 @@ let invoice = Invoice::find_or_fail(id)
     .map_err(|error| error.context(format!("the invoice `{id}` can't be loaded")))?;
 ```
 
-The context becomes the error's message, and the earlier message becomes its cause, so the logs read `the invoice `42` can't be loaded: no such table: invoices`. The error keeps its type and its status, so a `404` with context is still a `404`.
+The context becomes the error's message, and the earlier message becomes its cause, so the logs read `the invoice `42` can't be loaded: no such table: invoices`. The error keeps its type and its status, so a `404` with context is still a `404`. Context added with anyhow's `Context` trait works the same way.
+
+Context is for developers. It shows in the logs, in reports, and on the [debug page](#debug-mode), but never in a response, so it may name IDs and tenants your users shouldn't see. A `404` with context still tells the user `Not Found`. To word a message for users, see [Error pages](#error-pages).
 
 <a name="http-errors"></a>
 ## HTTP errors
@@ -276,6 +278,14 @@ Laravel Rust logs the error with the request's [context](logging.md#adding-conte
 ## Error pages
 
 Requests that [expect JSON](requests.md#content-negotiation), and every request to a route in the `api` group, get errors as JSON, such as `{ "message": "Not Found" }`. Every other request gets an error page. Laravel Rust has a plain built-in page that shows the status and the message.
+
+A client error, such as a `404` or a `409`, shows the message of the error that set its status. Write a message for users with `abort!` or `abort_with`, or with the `#[error("...")]` of an error type that [has its own status](#errors-with-their-own-status):
+
+```rust
+laravel::abort!(404, "That invoice doesn't exist.");
+```
+
+A `BookingConflict` [with a `409` status](#errors-with-their-own-status) tells the user "This time slot is already booked", even with context added. A failure, such as a `500`, tells the user "Server Error" unless debug mode is on.
 
 To give your error pages your application's look, add a [view](views.md) named for a status, such as `resources/views/errors/404.html`. You may also add a view for a whole class of statuses, such as `errors/4xx.html` and `errors/5xx.html`. The view receives the `status` and the `message`, which is "Server Error" for a failure:
 
