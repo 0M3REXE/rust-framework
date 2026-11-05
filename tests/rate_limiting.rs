@@ -1,6 +1,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use laravel::auth::{Auth, Authenticatable, Authenticate, RequestGuard, UserProvider};
+use laravel::cache::{MemoryStore, Store};
+use laravel::config::Env;
+use laravel::config::cache::StoreConfig;
 use laravel::hash::PasswordHash;
 use laravel::http::middleware::Throttle;
 use laravel::http::{IntoResponse, Next, Request, Response, middleware};
@@ -446,6 +450,65 @@ async fn of_many_attempts_exactly_the_limit_succeed() -> laravel::Result<()> {
         let results = futures_util::future::try_join_all(attempts).await?;
 
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 10);
+        Ok(())
+    })
+    .await
+}
+
+/// A memory store whose reads arrive a moment after it reads, as a store's across the network do, so
+/// concurrent attempts read a bucket that another attempt is about to swap.
+#[derive(Clone, Default)]
+struct RemoteStore(MemoryStore);
+
+impl Store for RemoteStore {
+    async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        let value = self.0.get(key).await;
+        tokio::task::yield_now().await;
+        value
+    }
+    async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        self.0.put(key, value, ttl).await
+    }
+    async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        self.0.add(key, value, ttl).await
+    }
+    async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        self.0.increment(key, by).await
+    }
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        self.0.forget(key).await
+    }
+    async fn flush(&self) -> laravel::Result<()> {
+        self.0.flush().await
+    }
+    async fn compare_and_swap(
+        &self,
+        key: &str,
+        current: Option<&str>,
+        new: String,
+        ttl: Duration,
+    ) -> laravel::Result<bool> {
+        self.0.compare_and_swap(key, current, new, ttl).await
+    }
+}
+
+#[tokio::test]
+async fn a_burst_of_concurrent_attempts_within_the_limit_all_succeed() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "remote")]))
+        .with_config(|config, _| {
+            config.cache.add_store("remote", StoreConfig::custom("remote"));
+        })
+        .with_cache(|cache, _| {
+            cache.extend("remote", |_app, _definition| async { Ok(RemoteStore::default()) });
+        })
+        .create();
+
+    app.scope(async || {
+        let attempts = (0..300).map(|_| rate_limit::attempt("imports", Limit::per_minute(1_000)));
+        let results = futures_util::future::try_join_all(attempts).await?;
+
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 300);
         Ok(())
     })
     .await

@@ -257,7 +257,7 @@ pub async fn clear(key: &str, limit: Limit) -> Result<()> {
 }
 
 /// How many times to read and swap a bucket before giving up, when other attempts keep changing it.
-const TRIES: usize = 100;
+const TRIES: u32 = 100;
 
 /// A key's bucket for a limit, which holds up to `max` attempts and gets one back every
 /// `span / max`. The cache keeps the time at which the bucket will be full again, in nanoseconds
@@ -298,7 +298,7 @@ impl Bucket {
     async fn take(&self, take: Take) -> Result<Result<Quota, TooManyAttempts>> {
         let cache = cache::manager().default_store()?;
 
-        for _ in 0..TRIES {
+        for lost in 0..TRIES {
             let now = now();
             let stored = cache.get::<u64>(&self.key).await?;
             let decision = self.rate.decide(stored, now);
@@ -328,6 +328,7 @@ impl Bucket {
                     .map(|_| self.rate.quota(Some(full_at), now))
                     .map_err(|wait| self.too_many(wait)));
             }
+            back_off(lost).await;
         }
 
         Err(self.contended())
@@ -337,7 +338,7 @@ impl Bucket {
     pub(crate) async fn give_back(&self) -> Result<()> {
         let cache = cache::manager().default_store()?;
 
-        for _ in 0..TRIES {
+        for lost in 0..TRIES {
             let now = now();
             let Some(stored) = cache.get::<u64>(&self.key).await? else {
                 return Ok(());
@@ -354,6 +355,7 @@ impl Bucket {
             {
                 return Ok(());
             }
+            back_off(lost).await;
         }
 
         Err(self.contended())
@@ -431,6 +433,17 @@ fn now() -> u64 {
         .unwrap_or_default();
 
     u64::try_from(since_epoch.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Wait a random time before reading a bucket again after losing a swap, of up to a limit that
+/// doubles with each loss to 64 milliseconds, so attempts that lost to the same swap don't all read
+/// and swap again at once.
+async fn back_off(lost: u32) {
+    let mut bytes = [0; 8];
+    let _ = getrandom::fill(&mut bytes);
+    let longest = 1 << lost.min(6);
+
+    tokio::time::sleep(Duration::from_millis(u64::from_le_bytes(bytes) % longest)).await;
 }
 
 /// How long the cache keeps a bucket: until it's full again, when it's no different from a bucket
