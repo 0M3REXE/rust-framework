@@ -51,6 +51,7 @@ use axum::body::Body;
 use axum::response::IntoResponse;
 use http::request::Parts;
 
+use ::inertia::PropError;
 use ::inertia::axum::InertiaLayer;
 use ::inertia::ssr::HttpGateway;
 pub use ::inertia::testing::AssertablePage;
@@ -452,15 +453,40 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
 /// Share the head as a lazy prop, so it resolves after the handler and sees runtime and error
 /// metadata. Partial reloads leave it out unless they ask for it, and the client keeps the last.
+///
+/// It's added once every other prop is in, and a page or shared prop with its name fails the
+/// render, since Inertia's client adds the head prop's strings to the document head as markup.
+/// An error page, which `rescue` renders, takes the head over such a prop instead, so it renders.
 fn share_head(inertia: &Inertia, context: &Context, rescue: bool) {
     let name = context.head_config().inertia_prop_name().to_owned();
 
-    // Look the context up when the prop resolves, since a captured one would keep the request alive...
-    let prop = try_lazy(|| async {
-        Context::current().map_or_else(|| Ok(Vec::new()), |context| crate::head::keyed(&context))
-    });
+    inertia.before_render(move |shared, page| {
+        if !rescue {
+            guard_head_prop(&name, "shared", shared.keys())?;
+            guard_head_prop(&name, "page", page.keys())?;
+        }
 
-    inertia.share(name, if rescue { prop.rescue() } else { prop });
+        // Look the context up when the prop resolves, since a captured one would keep the request alive...
+        let prop = try_lazy(|| async {
+            Context::current().map_or_else(|| Ok(Vec::new()), |context| crate::head::keyed(&context))
+        });
+        shared.insert(name, if rescue { prop.rescue() } else { prop });
+
+        Ok(())
+    });
+}
+
+fn guard_head_prop<'a>(name: &str, kind: &str, mut keys: impl Iterator<Item = &'a str>) -> Result<(), PropError> {
+    match keys.find(|key| {
+        key.strip_prefix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    }) {
+        Some(key) => Err(PropError::new(anyhow::anyhow!(
+            "the {kind} prop `{key}` would replace the head that Laravel Rust shares as the Inertia prop `{name}`: \
+             rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
+        ))),
+        None => Ok(()),
+    }
 }
 
 async fn render_prop_failure<M: Middleware>(

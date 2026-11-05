@@ -8,7 +8,8 @@ use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::foundation::ApplicationBuilder;
 use laravel::head::{self, Head, Robots};
-use laravel::inertia::{self, Inertia, props};
+use laravel::http::Request;
+use laravel::inertia::{self, Inertia, Props, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use serde_json::json;
@@ -26,6 +27,24 @@ const DASHBOARD_HEAD: [&str; 3] = [
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
+    async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        if request.uri().path() == "/shared-head" {
+            return Ok(props! { "head" => ["<img src=x onerror=alert(1)>"] });
+        }
+
+        Ok(Props::new())
+    }
+
+    fn configure(&self, config: inertia::Config) -> inertia::Config {
+        config.share(|request| {
+            if request.path() == "/configured-head" {
+                return props! { "head" => ["<img src=x onerror=alert(1)>"] };
+            }
+
+            Props::new()
+        })
+    }
+
     fn error_page(&self) -> Option<&str> {
         Some("Error")
     }
@@ -63,6 +82,16 @@ fn configure(root: &TempDir, debug: bool) -> ApplicationBuilder {
                 route.get("/table", |inertia: Inertia| async move {
                     inertia.render("Table", props! { "head" => ["Name", "<img src=x onerror=alert(1)>"] })
                 });
+                route.get("/columns", || async {
+                    Ok::<_, laravel::Error>(inertia::render("Table", props! {})?.with("head.columns", ["Name"]))
+                });
+                route.get("/shared-head", || async { inertia::render("Table", props! {}) });
+                route.get("/handler-head", |inertia: Inertia| async move {
+                    inertia.share("head", ["<img src=x onerror=alert(1)>"]);
+
+                    inertia.render("Table", props! {})
+                });
+                route.get("/configured-head", || async { inertia::render("Table", props! {}) });
                 route.get("/posts/{post}", || async {
                     head::merge(Head::new().title("Hello World"));
 
@@ -101,17 +130,38 @@ async fn inertia_visits_carry_the_keyed_head_as_a_prop() {
 }
 
 #[tokio::test]
-async fn a_page_prop_named_like_the_head_prop_stays_out_of_the_document_head() {
+async fn a_prop_named_like_the_head_prop_fails_the_page() {
     let (_root, app) = app("collision", ROOT_VIEW);
 
-    let html = app.get("/table").await.assert_ok().text();
-    let head = &html[..html.find("</head>").unwrap()];
+    for (uri, prop) in [
+        ("/table", "the page prop `head`"),
+        ("/columns", "the page prop `head.columns`"),
+        ("/shared-head", "the shared prop `head`"),
+        ("/handler-head", "the shared prop `head`"),
+        ("/configured-head", "the shared prop `head`"),
+    ] {
+        for inertia in [false, true] {
+            let mut request = app.get(uri);
+            if inertia {
+                request = request.header("x-inertia", "true");
+            }
+            let response = request.await;
 
-    assert!(!head.contains("<img"), "{head}");
-    assert!(
-        head.contains(r#"<title data-inertia="title">Laravel</title>"#),
-        "{head}"
-    );
+            response.assert_server_error();
+            assert!(!response.text().contains("<img"), "{uri}: {}", response.text());
+            assert_eq!(
+                response.error().map(ToString::to_string).as_deref(),
+                Some(
+                    format!(
+                        "{prop} would replace the head that Laravel Rust shares as the Inertia prop `head`: \
+                         rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
+                    )
+                    .as_str()
+                ),
+                "{uri}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
