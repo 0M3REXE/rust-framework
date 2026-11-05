@@ -409,8 +409,8 @@ impl Default for RedisQueue {
 /// ```
 ///
 /// A job's attempt number is SQS's approximate receive count, so a job can occasionally run once
-/// more or once less than its tries. A release or backoff longer than 12 hours ends after 12
-/// hours. `queue:clear` purges the queue, which SQS allows once a minute per queue.
+/// more or once less than its tries. A release or backoff ends at most 12 hours after the worker
+/// took the job. `queue:clear` purges the queue, which SQS allows once a minute per queue.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SqsQueue {
     /// The AWS region, or `None` for the region the AWS SDK finds, such as `AWS_REGION`.

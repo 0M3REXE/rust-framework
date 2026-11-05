@@ -223,7 +223,7 @@ impl ReservedJob for CloudJob {
                         &job.message_id,
                         job.receipt.as_deref(),
                         "released",
-                        Some(released_for(delay)),
+                        Some(released_for(delay, job.reserved.received.elapsed())),
                     )
                     .await?;
                 Reservation::Held
