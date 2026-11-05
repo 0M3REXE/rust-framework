@@ -455,7 +455,6 @@ An admin page or API receives a flag's name as text, so it can't pass the `#[fla
 use laravel::feature;
 use laravel::http::NoContent;
 use laravel::prelude::*;
-use laravel::routing::Bound;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
@@ -466,7 +465,7 @@ pub struct UpdateFlag {
     value: Option<serde_json::Value>,
 }
 
-pub async fn update(Bound(user): Bound<User>, Valid(input): Valid<UpdateFlag>) -> laravel::Result<NoContent> {
+pub async fn update(user: User, Valid(input): Valid<UpdateFlag>) -> laravel::Result<NoContent> {
     let flag = feature::find(&input.name).or_abort(404)?;
 
     match input.value {

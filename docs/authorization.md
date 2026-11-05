@@ -175,24 +175,23 @@ An error, such as a database outage, fails the request with a server error rathe
 <a name="checking-abilities"></a>
 ## Checking abilities
 
-Your user type has two methods for checking abilities. Pass each one the policy method, then the method's other arguments. In a handler, take the user as an `Authenticated<User>`, and the post with [`Bound<Post>`](routing.md#records-in-route-parameters), which finds the post that the route's `{post}` parameter names:
+Your user type has two methods for checking abilities. Pass each one the policy method, then the method's other arguments. In a handler, take the user as an `Authenticated<User>`, and the post as a `Post`, which [finds the post](models.md#route-model-binding) that the route's `{post}` parameter names:
 
 ```rust
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use laravel::routing::Bound;
 
 use crate::models::Post;
 use crate::policies::post::PostPolicy;
 
-pub async fn edit(user: Authenticated<User>, Bound(post): Bound<Post>) -> laravel::Result<inertia::Response> {
+pub async fn edit(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
     user.authorize(PostPolicy::update, &post).await?;
 
     inertia::render("posts/Edit", props! { "post" => &post })
 }
 
-pub async fn show(user: Authenticated<User>, Bound(post): Bound<Post>) -> laravel::Result<inertia::Response> {
+pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
     let can_delete = user.can(PostPolicy::delete, &post).await?;
 
     inertia::render("posts/Show", props! { "post" => &post, "canDelete" => can_delete })
@@ -211,9 +210,8 @@ The methods come from the `Authorizable` trait, which the [prelude](README.md#th
 ```rust
 use laravel::auth::Auth;
 use laravel::prelude::*;
-use laravel::routing::Bound;
 
-pub async fn show(auth: Auth<User>, Bound(post): Bound<Post>) -> laravel::Result<inertia::Response> {
+pub async fn show(auth: Auth<User>, post: Post) -> laravel::Result<inertia::Response> {
     auth.authorize(PostPolicy::view, &post).await?;
 
     // ...
@@ -257,7 +255,6 @@ A [form type](validation.md#authorizing-the-request) may name the policy method 
 
 ```rust
 use laravel::prelude::*;
-use laravel::routing::Bound;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
@@ -267,7 +264,7 @@ pub struct UpdatePost {
     title: String,
 }
 
-pub async fn update(Bound(post): Bound<Post>, Valid(input): Valid<UpdatePost>) -> laravel::Result<Redirect> {
+pub async fn update(post: Post, Valid(input): Valid<UpdatePost>) -> laravel::Result<Redirect> {
     // Only users who may update the post get here, with a valid title...
 
     Ok(Redirect::back())
@@ -315,9 +312,8 @@ Check abilities on the server, and send the results to the frontend so it can hi
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use laravel::routing::Bound;
 
-pub async fn show(user: Authenticated<User>, Bound(post): Bound<Post>) -> laravel::Result<inertia::Response> {
+pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
     let can = json!({
         "update": user.can(PostPolicy::update, &post).await?,
         "delete": user.can(PostPolicy::delete, &post).await?,
