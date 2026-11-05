@@ -47,14 +47,15 @@ REDIS_URL=rediss://app:secret@redis.internal:6380
 
 Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/`, and `#`, so the password `p@ss` becomes `p%40ss`.
 
-To add a connection, write a config file. This one adds a `reports` connection:
+To add a connection, edit the skeleton's `src/config/redis.rs` [config file](configuration.md#config-files). This one adds a `reports` connection:
 
 ```rust
 // src/config/redis.rs
-use laravel::config::Env;
 use laravel::config::redis::{ConnectionConfig, Redis};
+use laravel::config::{self, Env};
 
-pub fn config(env: &Env) -> Redis {
+#[config::section]
+fn redis(env: &Env) -> Redis {
     let mut redis = Redis::from_env(env);
 
     redis.add_connection("reports", ConnectionConfig::new("redis://reports.internal:6379").database(2));
@@ -63,7 +64,7 @@ pub fn config(env: &Env) -> Redis {
 }
 ```
 
-Then assign it in `src/config/mod.rs` with `config.redis = redis::config(env);`. Each connection waits up to 1 second to connect and 5 seconds for each command's response. The defaults are fine for most applications, and `connect_timeout` and `response_timeout` on a `ConnectionConfig` change them.
+Each connection waits up to 1 second to connect and 5 seconds for each command's response. The defaults are fine for most applications, and `connect_timeout` and `response_timeout` on a `ConnectionConfig` change them.
 
 <a name="clusters"></a>
 ### Clusters
