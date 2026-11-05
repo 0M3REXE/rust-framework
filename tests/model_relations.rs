@@ -87,6 +87,32 @@ pub struct Writer {
     pub blog_posts: HasMany<Post>,
 }
 
+/// Models whose relations, `User::post_tags` and `UserPost::tags`, snake-case to the same name.
+mod similar_relation_names {
+    use laravel::model::{BelongsToMany, HasMany, model};
+
+    use super::{Post, Tag};
+
+    #[model(table = "users")]
+    #[derive(Clone, Debug)]
+    pub struct User {
+        pub id: i64,
+        pub name: String,
+        #[has_many(foreign_key = "user_id")]
+        pub post_tags: HasMany<Post>,
+    }
+
+    #[model(table = "posts")]
+    #[derive(Clone, Debug)]
+    pub struct UserPost {
+        pub id: i64,
+        pub user_id: i64,
+        pub title: String,
+        #[belongs_to_many(table = "post_tag", parent_column = "post_id")]
+        pub tags: BelongsToMany<Tag>,
+    }
+}
+
 #[derive(Fill)]
 #[fills(Post)]
 pub struct NewPost {
@@ -1025,6 +1051,24 @@ async fn serialization_writes_loaded_relations_and_counts() -> laravel::Result<(
             assert!(!james.posts.is_loaded());
             assert_eq!(serde_json::to_value(&james)?, json!({ "id": 3, "name": "James" }));
 
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn relations_whose_model_and_field_names_snake_case_alike_stay_apart() -> laravel::Result<()> {
+    use similar_relation_names::{User, UserPost};
+
+    app()
+        .scope(async || {
+            seed().await?;
+            let user = User::query().with(User::post_tags).find_or_fail(2).await?;
+            let post = UserPost::query().with(UserPost::tags).find_or_fail(1).await?;
+
+            assert_eq!(titles(&user.post_tags), ["Four"]);
+            let tags: Vec<i64> = post.tags.iter().map(|tag| tag.id).collect();
+            assert_eq!(tags, [1, 2]);
             Ok(())
         })
         .await

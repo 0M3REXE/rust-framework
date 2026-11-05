@@ -244,15 +244,14 @@ impl Relation {
         } = self;
         let definition = self.definition(model, columns, key)?;
         let field = ident.unraw().to_string();
-        let static_name = format_ident!(
-            "__LARAVEL_{}_{}",
-            snake_case(&model.to_string()).to_uppercase(),
-            field.to_uppercase()
-        );
+        let static_name = format_ident!("__LARAVEL_{model}_{field}");
         let relation = quote!(::laravel::model::AnyRelation<#model, #related>);
 
         let definition = quote! {
             #[doc(hidden)]
+            // Named as the model and field are written, which snake-casing could make alike, such as
+            // `User::post_tags` and `UserPost::tags`.
+            #[allow(non_upper_case_globals)]
             static #static_name: &'static dyn #relation = &#definition;
         };
         let method = if self.kind == Kind::BelongsToMany {
