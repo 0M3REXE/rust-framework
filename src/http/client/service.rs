@@ -90,6 +90,16 @@ impl Client {
         }
     }
 
+    /// A client for a provider's API that follows no redirects, so credentials only reach the
+    /// provider, and that the transport never retries, so a queued delivery's tries are the only ones.
+    pub(crate) fn for_provider() -> Self {
+        Self::new().configure_transport(|transport| {
+            transport
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+        })
+    }
+
     /// Start a `GET` request using this client's settings, hooks and shared connections.
     /// Requests still use the current application's fakes and file paths.
     ///

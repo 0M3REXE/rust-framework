@@ -9,14 +9,7 @@ use crate::notification::Slack;
 use crate::queue::delivery::Refused;
 use crate::{Error, Result};
 
-/// Slack's client, which follows no redirects, so a bot token only goes to Slack...
-pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-    Client::new().configure_transport(|transport| {
-        transport
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-    })
-});
+pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(Client::for_provider);
 
 /// Where a notifiable receives Slack messages: a channel that a bot token posts to, or an
 /// incoming webhook.

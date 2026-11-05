@@ -9,13 +9,7 @@ use sha2::Sha256;
 use crate::config::broadcasting::Reverb;
 use crate::http::client::{self, Client};
 
-static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-    Client::new().configure_transport(|transport| {
-        transport
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-    })
-});
+static CLIENT: LazyLock<Client> = LazyLock::new(Client::for_provider);
 
 #[derive(Serialize)]
 struct Event<'a> {
