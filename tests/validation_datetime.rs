@@ -50,7 +50,7 @@ async fn datetimes_match_classic_or_the_explicit_format_and_precision_policy() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Appointment {
     #[serde(alias = "start")]
     #[validate(required, datetime, label = "start time")]
@@ -73,7 +73,7 @@ struct Appointment {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Schedule {
     starts_at: Timestamp,
     #[validate]
@@ -89,7 +89,7 @@ struct Deadline {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Offer {
     #[serde(alias = "policy")]
     #[validate]
@@ -99,7 +99,7 @@ struct Offer {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Raw {
     #[validate(datetime)]
     at: String,

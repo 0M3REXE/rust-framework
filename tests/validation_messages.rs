@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Input {
     #[serde(alias = "email")]
     #[validate(
@@ -73,7 +73,7 @@ struct Child {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Parent {
     #[serde(alias = "members")]
     #[validate]
@@ -221,7 +221,7 @@ async fn customized_errors_are_flashed_without_changing_keys_or_old_input() {
 #[tokio::test]
 async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
     #[derive(Debug, Deserialize, Validate)]
-    #[validate(public)]
+    #[validate(anyone)]
     #[expect(dead_code, reason = "only validation is exercised")]
     struct Decode {
         #[validate(label = "account number", messages(required = "Supply your :attribute."))]
@@ -420,7 +420,7 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         Yes,
     }
     #[derive(Debug, Deserialize, Validate)]
-    #[validate(public)]
+    #[validate(anyone)]
     #[expect(dead_code, reason = "only validation is exercised")]
     struct Decode {
         #[validate(messages(character = "One character, please."))]
@@ -603,7 +603,7 @@ async fn wildcard_names_keep_submitted_spelling_for_rules_decoding_and_reference
     }
 
     #[derive(Debug, Deserialize, Validate)]
-    #[validate(public)]
+    #[validate(anyone)]
     struct Input {
         #[validate(each)]
         members: Vec<Member>,
@@ -679,7 +679,7 @@ async fn custom_templates_support_defaults_overrides_and_scoped_references() {
     }
 
     #[derive(Deserialize, Validate)]
-    #[validate(public)]
+    #[validate(anyone)]
     struct Contacts {
         contacts: Vec<Contact>,
     }

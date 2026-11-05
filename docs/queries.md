@@ -262,7 +262,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct UserSearch {
     role: Option<String>,
     name: Option<String>,

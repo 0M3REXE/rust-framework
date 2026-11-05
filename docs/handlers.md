@@ -30,7 +30,7 @@ use crate::models::User;
 
 #[derive(Deserialize, Validate, Fill)]
 #[fills(User)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct NewUser {
     #[validate(required, max_length = 255)]
     pub name: String,

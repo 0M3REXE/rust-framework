@@ -48,7 +48,7 @@ async fn decimal_places_and_exact_multiples_match_classic_and_explicit_json_poli
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Product {
     #[serde(alias = "cost")]
     #[validate(bail, required, decimal(2), min_value = 0, label = "unit price")]
@@ -76,14 +76,14 @@ struct Product {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Catalog {
     #[validate]
     products: Vec<Product>,
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct FloatPrice {
     #[validate(required, decimal(2))]
     price: f64,
@@ -94,7 +94,7 @@ async fn decimal_fields_preserve_numeric_json_without_binary_float_conversion() 
     use laravel::numeric::Decimal;
 
     #[derive(Deserialize, Serialize, Validate)]
-    #[validate(public)]
+    #[validate(anyone)]
     struct Payment {
         #[validate(required, decimal(2))]
         amount: Decimal,

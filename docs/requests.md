@@ -37,7 +37,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct NewUser {
     #[validate(required, max_length = 100)]
     name: String,

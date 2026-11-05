@@ -143,7 +143,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct Login {
     #[validate(required, email)]
     email: String,
@@ -185,7 +185,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct SignUp {
     #[validate(required, max_length = 255)]
     name: String,
@@ -365,7 +365,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(authenticated)]
 pub struct LogoutOtherDevices {
     #[validate(required, current_password)]
     password: Password,
@@ -393,7 +393,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(authenticated)]
 pub struct UpdatePassword {
     #[validate(required, current_password)]
     current_password: Password,

@@ -335,7 +335,7 @@ use laravel::validation::{Valid, Validate};
 use crate::jobs::ProcessPodcast;
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct NewPodcast {
     #[validate(required, max_length = 255)]
     title: String,

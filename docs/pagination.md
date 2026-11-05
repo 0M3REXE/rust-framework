@@ -139,7 +139,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct Filters {
     search: Option<String>,
     sort: Option<String>,

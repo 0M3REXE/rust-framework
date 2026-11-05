@@ -33,7 +33,7 @@ struct Shipment {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Checkout {
     #[validate(min_items = 1, max_items = 2, each)]
     shipments: Vec<Shipment>,
@@ -214,7 +214,7 @@ async fn nested_generic_and_recursive_types_validate_only_submitted_objects() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct BareProfile {
     delivery: String,
     #[serde(alias = "location")]
@@ -276,7 +276,7 @@ async fn bare_validation_combines_child_rules_with_parent_rules_aliases_and_null
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct RequiredNested {
     #[validate(required, nested)]
@@ -305,7 +305,7 @@ async fn required_nested_empty_object_stops_child_rules() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct ConditionalScalars {
     enabled: bool,
     count: u32,
@@ -369,7 +369,7 @@ struct Siblings {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Scoped {
     #[validate(nested)]

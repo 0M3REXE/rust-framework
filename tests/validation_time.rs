@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::validation::errors;
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Appointment {
     #[validate(required, timezone)]
     timezone: String,
@@ -27,7 +27,7 @@ struct Appointment {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Schedule {
     #[validate]
     appointments: Vec<Appointment>,

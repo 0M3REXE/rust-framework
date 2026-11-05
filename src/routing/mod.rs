@@ -98,7 +98,7 @@ pub use laravel_rust_macros::resource;
 /// # use laravel::session::Session;
 /// # use laravel::validation::Valid;
 /// # #[derive(serde::Deserialize, laravel::validation::Validate)]
-/// # #[validate(public)]
+/// # #[validate(anyone)]
 /// # struct NewPost { #[validate(required)] title: String }
 /// #[debug_handler]
 /// async fn store(Valid(post): Valid<NewPost>, session: Session) -> String {

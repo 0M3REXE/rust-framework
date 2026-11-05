@@ -168,7 +168,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(authenticated)]
 pub struct UpdateEmail {
     #[validate(required, email)]
     email: String,

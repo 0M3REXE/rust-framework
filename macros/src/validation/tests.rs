@@ -363,8 +363,8 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
             "`form` configures the struct, so it belongs in `#[validate(..)]` above the struct",
         ),
         (
-            quote!(#[validate(required, public)]),
-            "`public` configures the struct, so it belongs in `#[validate(..)]` above the struct",
+            quote!(#[validate(required, anyone)]),
+            "`anyone` configures the struct, so it belongs in `#[validate(..)]` above the struct",
         ),
         (
             quote!(#[validate(authorize(PostPolicy::update))]),
@@ -384,8 +384,8 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
 fn struct_level_misuse_names_the_struct_settings() {
     for (attribute, expected) in [
         (
-            quote!(#[validate(publik)]),
-            "unknown struct setting `publik`; did you mean `public`?",
+            quote!(#[validate(anyon)]),
+            "unknown struct setting `anyon`; did you mean `anyone`?",
         ),
         (
             quote!(#[validate(forms = "login")]),
@@ -397,7 +397,7 @@ fn struct_level_misuse_names_the_struct_settings() {
         ),
         (
             quote!(#[validate(trusted)]),
-            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `public`, or `authorize(...)`",
+            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `anyone`, `authenticated`, or `authorize(...)`",
         ),
         (quote!(#[validate(required)]), "validation rules belong on input fields"),
         (quote!(#[validate(nested)]), "validation rules belong on input fields"),

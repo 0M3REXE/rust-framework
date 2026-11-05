@@ -48,7 +48,7 @@ async fn calendar_rules_match_classic_or_the_explicit_date_policy() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Booking {
     #[serde(alias = "arrival")]
     #[validate(required, date, label = "arrival date")]
@@ -75,7 +75,7 @@ struct Booking {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Itinerary {
     starts_on: Date,
     #[validate]
@@ -91,7 +91,7 @@ struct Limits {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Offer {
     #[serde(alias = "policy")]
     #[validate]
@@ -104,7 +104,7 @@ struct Offer {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct DefaultDates {
     #[serde(default)]
     starts_on: Date,

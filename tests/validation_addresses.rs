@@ -48,7 +48,7 @@ async fn address_rules_match_classic_or_the_documented_policy() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Contact {
     #[validate(required, email, label = "email address")]
     email: String,

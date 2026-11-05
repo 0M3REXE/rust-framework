@@ -483,7 +483,7 @@ use laravel::validation::{Valid, Validate};
 use crate::models::Post;
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct PostTags {
     pub tag_ids: Vec<i64>,
 }

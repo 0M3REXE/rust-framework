@@ -5,7 +5,7 @@
 //! use serde::Deserialize;
 //!
 //! #[derive(Deserialize, Validate)]
-//! #[validate(public)]
+//! #[validate(anyone)]
 //! struct NewUser {
 //!     #[validate(required, max_length = 100, label = "display name",
 //!         messages(required = "Please enter your :attribute."))]
@@ -247,7 +247,9 @@ impl<T: Validate> Validate for Box<T> {
 /// An input type that a request may submit: who may submit it, and the rules to validate it with.
 ///
 /// [`Valid`], [`ValidRequest`], [`Request::validate`], and [`Request::validate_with`] require it.
-/// For an input that anyone may submit, `#[validate(public)]` on the derived type implements it.
+/// For an input that anyone may submit, `#[validate(anyone)]` on the derived type implements it.
+/// `#[validate(authenticated)]` lets any logged-in user submit it, and gives a guest what
+/// [`Authenticate`](crate::auth::Authenticate) gives one: a redirect to the login page, or a `401`.
 /// `#[validate(authorize(PostPolicy::update, route("post")))]` implements it with a
 /// [policy](crate::auth::policy) method, given the records that route parameters name.
 /// `authorize` runs first, and `false` rejects the request with a `403`. `rules` receives the
@@ -294,7 +296,7 @@ impl<T: Validate> Validate for Box<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't say who may submit it",
     label = "`{Self}` doesn't implement `ValidatesRequest`",
-    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(authorize(PostPolicy::update))]` to check a policy, or `#[validate(public)]` to let anyone submit it"
+    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(authorize(PostPolicy::update))]` to check a policy, or `#[validate(authenticated)]` to let any logged-in user submit it, or `#[validate(anyone)]` to let anyone submit it"
 )]
 pub trait ValidatesRequest: Validate {
     /// Whether the request may submit this input, checked before validation.
@@ -1172,7 +1174,7 @@ where
 /// use laravel::validation::{ValidRequest, Validate};
 ///
 /// #[derive(serde::Deserialize, Validate)]
-/// #[validate(public)]
+/// #[validate(anyone)]
 /// struct Login {
 ///     #[validate(required, email)]
 ///     email: String,

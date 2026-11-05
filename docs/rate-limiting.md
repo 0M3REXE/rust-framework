@@ -213,7 +213,7 @@ use laravel::validation::{Validate, ValidRequest};
 const LOGIN: Limit = Limit::per_minute(5);
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct Login {
     #[validate(required, email)]
     email: String,

@@ -48,7 +48,7 @@ impl ValidationRule for Available {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct User {
     tenant: String,
     #[serde(alias = "handle")]
@@ -58,7 +58,7 @@ struct User {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Batch {
     #[validate]
     owner: User,
@@ -235,7 +235,7 @@ async fn operational_failure_aborts_validation_and_keeps_the_service_error() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct BailUser {
     tenant: String,
     #[validate(required, max_length = 5, Available, bail, messages(max_length = "Too long."))]
@@ -270,7 +270,7 @@ async fn bail_applies_before_its_position_and_only_stops_its_own_field() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct BailLists {
     tenant: String,

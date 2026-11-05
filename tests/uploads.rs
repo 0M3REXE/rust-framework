@@ -41,7 +41,7 @@ impl Middleware for SeesUploads {
 }
 
 #[derive(serde::Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Profile {
     #[validate(required)]
     name: String,
@@ -50,7 +50,7 @@ struct Profile {
 }
 
 #[derive(serde::Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Import {
     #[validate(extensions("csv"))]
     contacts: Option<UploadedFile>,
@@ -59,7 +59,7 @@ struct Import {
 }
 
 #[derive(serde::Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct AvatarChoice {
     avatar: Option<UploadedFile>,
     #[validate(required_without("avatar"))]

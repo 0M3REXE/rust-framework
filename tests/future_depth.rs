@@ -28,7 +28,7 @@ struct Project {
 struct ProjectCreated;
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct NewProject {
     #[validate(required, unique("projects", "name"))]
     name: String,

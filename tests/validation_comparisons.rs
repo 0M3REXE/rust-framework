@@ -44,7 +44,7 @@ async fn numeric_field_comparisons_and_complete_messages_match_classic() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct PriceRange {
     #[serde(alias = "low")]
     #[validate(required, label = "Minimum price")]
@@ -63,7 +63,7 @@ struct PriceRange {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Catalog {
     minimum: u64,
     #[validate]
@@ -79,7 +79,7 @@ struct Limits {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Offer {
     #[serde(alias = "prices")]
     #[validate]
@@ -89,7 +89,7 @@ struct Offer {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct DefaultRange {
     #[serde(default)]
     minimum: u64,

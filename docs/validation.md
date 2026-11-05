@@ -71,7 +71,7 @@ use laravel::validation::{Valid, Validate};
 use crate::models::Post;
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct StorePost {
     #[validate(required, max_length = 255, unique("posts"))]
     title: String,
@@ -88,7 +88,7 @@ pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
 
 Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel Rust sends the user back to the form with the errors, as [Validation responses](#validation-responses) describes. Rules run in the order you write them. All the rules are in [Available rules](#rules).
 
-`#[validate(public)]` says that anyone who can reach the route may submit the form. Every type you validate from a request says who may submit it, so a handler that validates a type without `public` or an [`authorize` function](#authorizing-the-request) doesn't compile. The rule examples later on this page leave it out.
+`#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request says who may submit it, so a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. The rule examples later on this page leave it out.
 
 A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
 
@@ -177,7 +177,7 @@ use laravel::hash::Password;
 use laravel::validation::Validate;
 
 #[derive(Deserialize, Validate)]
-#[validate(public, form = "login")]
+#[validate(anyone, form = "login")]
 pub struct Login {
     #[validate(required, email)]
     email: String,
@@ -258,7 +258,21 @@ async fn authorize(request: &Request) -> laravel::Result<bool> {
 }
 ```
 
-For a form that anyone may submit, such as a contact form, add `#[validate(public)]` instead of writing `authorize`. A public type that also needs a `rules` function implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)`.
+You may skip writing `authorize` for the two most common answers:
+
+- `#[validate(anyone)]` lets anyone submit the form, such as a contact form or a login form.
+- `#[validate(authenticated)]` lets any logged-in user submit it, such as a change-password form. A guest gets the same response as from the [`Authenticate`](authentication.md#protecting-routes) middleware: a redirect to the login page, or a `401` for a request that expects JSON.
+
+```rust
+#[derive(Deserialize, Validate)]
+#[validate(authenticated)]
+pub struct UpdateProfile {
+    #[validate(required, max_length = 255)]
+    name: String,
+}
+```
+
+A type that also needs a `rules` function implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)` or checks the user.
 
 <a name="authorizing-with-a-policy"></a>
 #### Authorizing with a policy
@@ -382,7 +396,7 @@ use laravel::prelude::*;
 use laravel::validation::{Rule, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct RenameTeam {
     #[validate(required, max_length = 255)]
     name: String,
@@ -417,7 +431,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate, invalid};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct Checkout {
     #[validate(max_length = 50)]
     coupon: Option<String>,
@@ -652,7 +666,7 @@ use laravel::time::civil::Date;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(authenticated)]
 pub struct UpdateProfile {
     #[validate(required, date_format("%d/%m/%Y"))]
     birthday: String,
@@ -842,7 +856,7 @@ use laravel::prelude::*;
 use laravel::validation::{Rule, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct StoreInvitation {
     #[validate(required, email)]
     email: String,
@@ -893,7 +907,7 @@ use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(authenticated)]
 pub struct UpdateProfile {
     #[validate(required, max_length = 255)]
     name: String,
@@ -1000,7 +1014,7 @@ pub struct Address {
 }
 ```
 
-Errors use dotted paths, such as `shipping.city` and `billing.postal_code`. A form submits nested fields with brackets, as in `shipping[city]`. The field's own rules, such as `required` on `billing`, run before the child's rules. Only the top-level type needs `#[validate(public)]` or `ValidatesRequest`.
+Errors use dotted paths, such as `shipping.city` and `billing.postal_code`. A form submits nested fields with brackets, as in `shipping[city]`. The field's own rules, such as `required` on `billing`, run before the child's rules. Only the top-level type says who may submit it.
 
 A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[validate]` to apply `T`'s rules.
 

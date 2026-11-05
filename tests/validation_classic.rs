@@ -24,7 +24,7 @@ struct Member {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Members {
     #[validate(each)]
     members: Option<Vec<Member>>,
@@ -38,7 +38,7 @@ struct Collection {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Collections {
     #[validate(each)]

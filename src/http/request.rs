@@ -1171,7 +1171,7 @@ impl Request {
     /// ```no_run
     /// # async fn store(request: laravel::http::Request) -> laravel::Result<()> {
     /// #[derive(serde::Deserialize, laravel::validation::Validate)]
-    /// #[validate(public)]
+    /// #[validate(anyone)]
     /// struct Input { #[validate(bail, required)] name: String }
     /// let input: Input = request.validate().await?;
     /// # Ok(())
@@ -1197,7 +1197,7 @@ impl Request {
     /// use laravel::validation::{Rule, Validate};
     ///
     /// #[derive(serde::Deserialize, Validate)]
-    /// #[validate(public)]
+    /// #[validate(anyone)]
     /// struct UpdateTeam {
     ///     #[validate(required, max_length = 255)]
     ///     name: String,

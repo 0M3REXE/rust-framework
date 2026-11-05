@@ -332,7 +332,7 @@ use crate::models::{Post, User};
 
 #[derive(Deserialize, Validate, Fill)]
 #[fills(Post)]
-#[validate(public)]
+#[validate(authenticated)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]
     pub title: String,
@@ -470,7 +470,7 @@ use crate::models::Post;
 
 #[derive(Deserialize, Validate, Fill)]
 #[fills(Post)]
-#[validate(public)]
+#[validate(anyone)]
 pub struct EditPost {
     #[validate(required, max_length = 255)]
     pub title: String,

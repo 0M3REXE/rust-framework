@@ -9,7 +9,7 @@ use syn::{Attribute, DeriveInput, LitStr, Token};
 use super::builtins::BUILTINS;
 use super::entries::{FIELD_SETTINGS, closest};
 
-pub(super) const STRUCT_SETTINGS: [&str; 3] = ["form", "public", "authorize"];
+pub(super) const STRUCT_SETTINGS: [&str; 4] = ["form", "anyone", "authenticated", "authorize"];
 
 /// The struct's own `#[validate(...)]` settings.
 pub(super) struct Settings {
@@ -21,8 +21,10 @@ pub(super) struct Settings {
 
 /// Who may submit the input.
 pub(super) enum Authorize {
-    /// `public`: anyone.
-    Public,
+    /// `anyone`: anyone who can reach the route.
+    Anyone,
+    /// `authenticated`: any logged-in user.
+    Authenticated,
     /// `authorize(PostPolicy::update, route("post"))`: the users the policy method allows, given
     /// the records that the route parameters name.
     Policy { ability: syn::Path, models: Vec<LitStr> },
@@ -62,7 +64,8 @@ impl Authorize {
         let name = &input.ident;
         let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
         let body = match self {
-            Self::Public => quote!(::core::future::ready(::core::result::Result::Ok(true))),
+            Self::Anyone => quote!(::core::future::ready(::core::result::Result::Ok(true))),
+            Self::Authenticated => quote!(::laravel::auth::__authenticated(request)),
             Self::Policy { ability, models } => {
                 let bindings: Vec<_> = (0..models.len())
                     .map(|index| quote::format_ident!("__laravel_model_{index}"))
@@ -103,17 +106,22 @@ pub(super) fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
             return Err(rules_error());
         };
         list.parse_nested_meta(|meta| {
-            if meta.path.is_ident("public") || meta.path.is_ident("authorize") {
+            let who = if meta.path.is_ident("anyone") {
+                Some(Authorize::Anyone)
+            } else if meta.path.is_ident("authenticated") {
+                Some(Authorize::Authenticated)
+            } else if meta.path.is_ident("authorize") {
+                let arguments;
+                syn::parenthesized!(arguments in meta.input);
+                Some(arguments.parse()?)
+            } else {
+                None
+            };
+            if let Some(who) = who {
                 if authorize.is_some() {
                     return Err(meta.error("the input already says who may submit it"));
                 }
-                authorize = Some(if meta.path.is_ident("public") {
-                    Authorize::Public
-                } else {
-                    let arguments;
-                    syn::parenthesized!(arguments in meta.input);
-                    arguments.parse()?
-                });
+                authorize = Some(who);
                 return Ok(());
             }
             if !meta.path.is_ident("form") {
@@ -153,7 +161,7 @@ fn unknown_setting(path: &syn::Path) -> Option<syn::Error> {
     }
     let help = match closest(&name, STRUCT_SETTINGS.into_iter()) {
         Some(setting) => format!("did you mean `{setting}`?"),
-        None => "the struct takes `form = \"...\"`, `public`, or `authorize(...)`".to_owned(),
+        None => "the struct takes `form = \"...\"`, `anyone`, `authenticated`, or `authorize(...)`".to_owned(),
     };
     Some(syn::Error::new_spanned(
         path,
