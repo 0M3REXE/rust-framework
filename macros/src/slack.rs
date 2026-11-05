@@ -42,55 +42,153 @@ impl Parse for Markdown {
     }
 }
 
-/// Format like `format!`, wrapping every argument, including those captured from the format
-/// string, so each formats as escaped markdown...
-pub(crate) fn expand_markdown(markdown: Markdown) -> TokenStream {
+/// Format like `format!`, but format each argument with its placeholder's spec first, then escape
+/// it unless it's `Markdown`. Stable Rust can't hand one formatter's spec to another, so the
+/// format string is split here and each placeholder becomes its own `format!`...
+pub(crate) fn expand_markdown(markdown: Markdown) -> syn::Result<TokenStream> {
     let Markdown {
         format,
         positional,
-        mut named,
+        named,
     } = markdown;
-    for captured in captures(&format.value()) {
-        if !named.iter().any(|(name, _)| *name == captured) {
-            let ident = syn::Ident::new(&captured, format.span());
-            named.push((ident.clone(), syn::parse_quote!(#ident)));
-        }
-    }
-    let wrap = |expr: &Expr| quote_spanned!(expr.span()=> ::laravel::slack::__Fragment(&(#expr)));
-    let positional = positional.iter().map(wrap);
-    let named = named.iter().map(|(name, expr)| {
-        let expr = wrap(expr);
-        quote!(#name = #expr)
-    });
+    let pieces = pieces(&format)?;
+    let positional_count = positional.len();
+    let (mut names, named): (Vec<String>, Vec<Expr>) =
+        named.into_iter().map(|(name, expr)| (name.to_string(), expr)).unzip();
+    let mut arguments: Vec<Expr> = positional.into_iter().chain(named).collect();
+    let mut used = vec![false; arguments.len()];
+    let mut next = 0;
+    let mut placeholders = Vec::new();
+    for piece in &pieces {
+        let Piece::Argument { argument, spec } = piece else {
+            continue;
+        };
+        let index = match argument {
+            Argument::Name(name) => match names.iter().position(|named| named == name) {
+                Some(position) => positional_count + position,
+                None => {
+                    names.push(name.clone());
+                    arguments.push(syn::parse_str(name)?);
+                    used.push(true);
 
-    quote! {
-        ::laravel::slack::Markdown::__formatted(::std::format!(#format #(, #positional)* #(, #named)*))
+                    arguments.len() - 1
+                }
+            },
+            Argument::Index(index) if *index < positional_count => *index,
+            Argument::Next if next < positional_count => {
+                next += 1;
+                next - 1
+            }
+            Argument::Index(_) | Argument::Next => {
+                return Err(syn::Error::new(
+                    format.span(),
+                    "the format string names more positional arguments than it was given",
+                ));
+            }
+        };
+        used[index] = true;
+        placeholders.push((index, spec));
     }
+    if let Some(unused) = used.iter().position(|used| !used) {
+        return Err(syn::Error::new(arguments[unused].span(), "argument never used"));
+    }
+
+    let bindings: Vec<_> = (0..arguments.len())
+        .map(|index| syn::Ident::new(&format!("__laravel_argument_{index}"), proc_macro2::Span::mixed_site()))
+        .collect();
+    let markdown = syn::Ident::new("__laravel_markdown", proc_macro2::Span::mixed_site());
+    let value = syn::Ident::new("__laravel_value", proc_macro2::Span::mixed_site());
+    let mut placeholders = placeholders.into_iter();
+    let pushes = pieces.iter().map(|piece| match piece {
+        Piece::Literal(text) => quote!(#markdown.push_str(#text);),
+        Piece::Argument { .. } => {
+            let (index, spec) = placeholders.next().expect("one placeholder per argument piece");
+            let (binding, span) = (&bindings[index], arguments[index].span());
+            let spec = LitStr::new(&format!("{{:{spec}}}"), format.span());
+
+            quote_spanned! {span=>
+                #markdown.push_str(
+                    ::laravel::slack::IntoMarkdown::__format(#binding, |#value| ::std::format!(#spec, #value)).as_str(),
+                );
+            }
+        }
+    });
+    let arguments = arguments.iter().map(|expr| quote_spanned!(expr.span()=> &(#expr)));
+
+    Ok(quote! {
+        match (#(#arguments,)*) {
+            (#(#bindings,)*) => {
+                let mut #markdown = ::std::string::String::new();
+                #(#pushes)*
+                ::laravel::slack::Markdown::__formatted(#markdown)
+            }
+        }
+    })
 }
 
-/// The identifiers a format string names inside its braces, as in `{name}` or `{name:>5}`...
-fn captures(format: &str) -> Vec<String> {
-    let mut captures = Vec::new();
-    let mut characters = format.chars().peekable();
+/// A run of literal markdown, or a placeholder with what it names and its spec, as in `{total:.2}`.
+#[derive(Debug, PartialEq)]
+enum Piece {
+    Literal(String),
+    Argument { argument: Argument, spec: String },
+}
+
+#[derive(Debug, PartialEq)]
+enum Argument {
+    Next,
+    Index(usize),
+    Name(String),
+}
+
+/// Split a format string into literal markdown, with `{{` and `}}` unescaped, and placeholders...
+fn pieces(format: &LitStr) -> syn::Result<Vec<Piece>> {
+    let error = |message: &str| syn::Error::new(format.span(), message);
+    let value = format.value();
+    let mut pieces = Vec::new();
+    let mut literal = String::new();
+    let mut characters = value.chars().peekable();
     while let Some(character) = characters.next() {
         match character {
-            '{' if characters.peek() == Some(&'{') => {
+            '{' | '}' if characters.peek() == Some(&character) => {
                 characters.next();
+                literal.push(character);
             }
+            '}' => return Err(error("unmatched `}` in format string; write `}}` for a literal brace")),
             '{' => {
-                let argument: String = characters.by_ref().take_while(|c| *c != '}').collect();
-                let name = argument.split(':').next().unwrap_or_default().trim();
-                let identifier = name.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
-                    && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-                if identifier && !captures.iter().any(|captured| captured == name) {
-                    captures.push(name.to_owned());
+                let mut placeholder = String::new();
+                loop {
+                    match characters.next() {
+                        Some('}') => break,
+                        Some(character) => placeholder.push(character),
+                        None => return Err(error("unclosed `{` in format string; write `{{` for a literal brace")),
+                    }
                 }
+                let (name, spec) = placeholder.split_once(':').unwrap_or((&placeholder, ""));
+                let argument = if name.is_empty() {
+                    Argument::Next
+                } else if let Ok(index) = name.parse() {
+                    Argument::Index(index)
+                } else if name.trim() == name && syn::parse_str::<syn::Ident>(name).is_ok() {
+                    Argument::Name(name.to_owned())
+                } else {
+                    return Err(error(&format!("invalid format argument `{name}`")));
+                };
+                if !literal.is_empty() {
+                    pieces.push(Piece::Literal(std::mem::take(&mut literal)));
+                }
+                pieces.push(Piece::Argument {
+                    argument,
+                    spec: spec.to_owned(),
+                });
             }
-            _ => {}
+            character => literal.push(character),
         }
     }
+    if !literal.is_empty() {
+        pieces.push(Piece::Literal(literal));
+    }
 
-    captures
+    Ok(pieces)
 }
 
 pub(crate) fn expand_action(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
@@ -143,10 +241,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn captures_are_the_names_inside_braces() {
+    fn format_strings_split_into_literals_and_placeholders() {
+        let format: LitStr = syn::parse_quote!("{{*}} {name} {0}{} {total:.2}}}");
+
         assert_eq!(
-            captures("{{literal}} {name} {0} {} {count:>5} {name} {a_1:?}"),
-            ["name", "count", "a_1"]
+            pieces(&format).unwrap(),
+            [
+                Piece::Literal("{*} ".into()),
+                Piece::Argument {
+                    argument: Argument::Name("name".into()),
+                    spec: String::new()
+                },
+                Piece::Literal(" ".into()),
+                Piece::Argument {
+                    argument: Argument::Index(0),
+                    spec: String::new()
+                },
+                Piece::Argument {
+                    argument: Argument::Next,
+                    spec: String::new()
+                },
+                Piece::Literal(" ".into()),
+                Piece::Argument {
+                    argument: Argument::Name("total".into()),
+                    spec: ".2".into()
+                },
+                Piece::Literal("}".into()),
+            ]
         );
     }
 }
