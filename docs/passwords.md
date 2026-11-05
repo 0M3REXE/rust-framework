@@ -54,7 +54,7 @@ pub async fn send_reset_link(passwords: Passwords<User>, Valid(form): Valid<Forg
 }
 ```
 
-`send_reset_link` does nothing when no user has the email, and the response is the same either way, so it doesn't reveal who has an account. It also does nothing when it sent the user a link in the last 60 seconds. A new link replaces the user's previous one.
+`send_reset_link` does nothing when no user has the email, and the response is the same either way, so the page doesn't say who has an account. It also does nothing when it sent the user a link in the last 60 seconds. A new link replaces the user's previous one.
 
 The email goes to `mail::to(&user)`, so your `User` needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. A [queue worker](queues.md#running-the-worker) sends it, so the response doesn't wait for your mail provider.
 
