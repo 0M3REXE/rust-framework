@@ -1,11 +1,31 @@
 use std::io;
 use std::path::Path;
 
-pub fn parse(contents: &str) -> Result<Vec<(String, String)>, dotenvy::Error> {
+/// The file's assignments. A mistake names its line and variable but never the line's text,
+/// which may hold secrets...
+pub fn parse(contents: &str) -> Result<Vec<(String, String)>, String> {
     // dotenvy skips the byte order mark only when loading, not when iterating...
     let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
 
-    dotenvy::from_read_iter(contents.as_bytes()).collect()
+    dotenvy::from_read_iter(contents.as_bytes())
+        .collect::<Result<_, _>>()
+        .map_err(|error| match error {
+            dotenvy::Error::LineParse(text, _) => invalid_line(contents, &text),
+            error => error.to_string(),
+        })
+}
+
+fn invalid_line(contents: &str, text: &str) -> String {
+    let Some(at) = contents.find(text) else {
+        return "a line is invalid".to_owned();
+    };
+    let start = contents[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let number = contents[..start].matches('\n').count() + 1;
+    let line = contents[start..].lines().next().unwrap_or_default().trim_start();
+    let name = line.strip_prefix("export ").unwrap_or(line);
+    let name = name.split_once('=').map_or(name, |(name, _)| name).trim();
+
+    format!("line {number} (`{name}`) is invalid")
 }
 
 pub fn value<'a>(vars: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -26,7 +46,7 @@ pub fn read(path: &Path) -> Result<Option<Vec<(String, String)>>, String> {
 
     parse(&contents)
         .map(Some)
-        .map_err(|error| format!("`{}` is invalid: {error}", path.display()))
+        .map_err(|error| format!("`{}`: {error}", path.display()))
 }
 
 /// Load a `.env` file's variables into the process's environment, without replacing variables that are
@@ -82,6 +102,25 @@ mod tests {
         let _ = std::fs::remove_file(&path);
 
         assert!(matches!(read, Err(message) if message.contains("is invalid")));
+    }
+
+    #[test]
+    fn mistakes_name_the_line_and_variable_without_the_values() {
+        for (contents, expected) in [
+            (
+                "APP_NAME=Laravel\nMAIL_PASSWORD=hunter2 secret\nAPP_KEY=base64:secret\n",
+                "line 2 (`MAIL_PASSWORD`) is invalid",
+            ),
+            (
+                "APP_NAME=Laravel\n\nexport APP_KEY=\"base64:secret\nDB_PASSWORD=secret\n",
+                "line 3 (`APP_KEY`) is invalid",
+            ),
+        ] {
+            let message = parse(contents).unwrap_err().to_string();
+
+            assert!(message.contains(expected), "{message}");
+            assert!(!message.contains("secret"), "{message}");
+        }
     }
 
     #[test]
