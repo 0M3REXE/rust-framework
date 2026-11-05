@@ -225,6 +225,27 @@ async fn session_flash_data_survives_an_outdated_assets_reload() {
 }
 
 #[tokio::test]
+async fn session_flash_data_is_not_kept_by_a_redirect_away_from_the_app() {
+    let app = app();
+    let saved = app.post("/profile").header("x-inertia", "true").await;
+    let away = app
+        .get("/helpers/location")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .with_cookies_from(&saved)
+        .await;
+    away.assert_status(409);
+
+    app.get("/status")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .with_cookies_from(&away)
+        .await
+        .assert_inertia()
+        .equals("status", serde_json::Value::Null);
+}
+
+#[tokio::test]
 async fn failed_submissions_redirect_back_with_flash_data_and_errors() {
     let app = app();
     let response = app.post("/").header("x-inertia", "true").header("referer", "/").await;

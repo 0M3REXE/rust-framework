@@ -118,6 +118,7 @@ mod server;
 mod session_database;
 #[cfg(feature = "redis")]
 mod session_redis;
+mod session_stores;
 mod signed;
 mod slack;
 mod sms;

@@ -11,7 +11,7 @@ use minijinja::{AutoEscape, Environment, ErrorKind, Output, State, UndefinedBeha
 use super::{Engine, Format, Html, Template, TemplateError, ViewFinder};
 use crate::context::Context;
 use crate::error::Result;
-use crate::html::escape_into;
+use crate::html::escape;
 
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
@@ -354,11 +354,7 @@ fn format(output: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Resu
         return minijinja::escape_formatter(output, state, value);
     }
     match value.as_str() {
-        Some(text) => {
-            let mut escaped = String::with_capacity(text.len());
-            escape_into(text, &mut escaped);
-            Ok(output.write_str(&escaped)?)
-        }
+        Some(text) => Ok(output.write_str(&escape(text))?),
         None => minijinja::escape_formatter(output, state, value),
     }
 }
@@ -378,9 +374,7 @@ fn escape_filter(value: &Value) -> Result<Value, minijinja::Error> {
     } else {
         value.to_string()
     };
-    let mut escaped = String::with_capacity(text.len());
-    escape_into(&text, &mut escaped);
-    Ok(Value::from_safe_string(escaped))
+    Ok(Value::from_safe_string(escape(&text)))
 }
 
 fn template_error(error: minijinja::Error, template: &Template<'_>, environment: &Environment<'_>) -> crate::Error {

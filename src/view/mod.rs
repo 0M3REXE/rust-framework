@@ -33,7 +33,7 @@
 //! Packages add engines for other kinds of templates, and views of their
 //! own, through [`ViewConfig`].
 
-mod attributes;
+pub(crate) mod attributes;
 mod config;
 mod engine;
 mod finder;

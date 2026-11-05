@@ -92,7 +92,7 @@ impl Middleware for StartSession {
         }
 
         // Version reloads haven't rendered a page, so keep flash data for the following full-page visit...
-        if response.status() == http::StatusCode::CONFLICT && response.headers().contains_key("x-inertia-location") {
+        if response.status() == http::StatusCode::CONFLICT && response.headers().contains_key("x-inertia-version") {
             session.reflash();
         }
 

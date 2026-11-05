@@ -211,11 +211,7 @@ fn append(name: &str, default: &AttributeValue, given: &AttributeValue) -> Attri
     use AttributeValue::{Flag, Html as Markup, Text};
 
     let markup = |value: &AttributeValue| match value {
-        Text(text) => {
-            let mut escaped = String::with_capacity(text.len());
-            escape_into(text, &mut escaped);
-            escaped
-        }
+        Text(text) => crate::html::escape(text),
         Markup(html) => html.as_str().to_owned(),
         Flag(_) => String::new(),
     };
@@ -256,7 +252,7 @@ fn join(name: &str, default: &str, given: &str) -> String {
 
 /// Whether a name is an attribute name, as HTML defines it. The name may hold
 /// anything except controls, spaces, quotes, `>`, `/`, `=` and noncharacters.
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|character| {
             let code = character as u32;
