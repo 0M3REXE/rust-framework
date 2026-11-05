@@ -229,7 +229,9 @@ impl ReservedJob for CloudJob {
                 Reservation::Held
             }
         };
-        self.finished("released", timestamp()).await;
+        if released == Reservation::Held {
+            self.finished("released", timestamp()).await;
+        }
 
         Ok(released)
     }
