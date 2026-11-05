@@ -168,14 +168,14 @@ In production, `migrate` and `migrate:fresh` ask for confirmation. To run withou
 <a name="dropping-all-tables"></a>
 ### Dropping all tables
 
-`migrate:fresh` drops every table in the database, then runs every migration. Use it to rebuild a development database:
+`migrate:fresh` drops every table and view in the database, then runs every migration. Use it to rebuild a development database:
 
 ```shell
 cargo run -- migrate:fresh
 ```
 
 > [!WARNING]
-> `migrate:fresh` drops every table, including tables no migration created, and deletes all of their data.
+> `migrate:fresh` drops every table and view, including those no migration created, and deletes all of their data.
 
 <a name="checking-which-migrations-have-run"></a>
 ### Checking which migrations have run

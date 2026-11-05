@@ -194,7 +194,8 @@ async fn fresh_drops_every_table_despite_foreign_keys_then_runs_every_migration(
             "CREATE TABLE a_teams (id INTEGER PRIMARY KEY); \
              CREATE TABLE z_members (team_id INTEGER NOT NULL REFERENCES a_teams (id)); \
              INSERT INTO a_teams (id) VALUES (1); \
-             INSERT INTO z_members (team_id) VALUES (1);",
+             INSERT INTO z_members (team_id) VALUES (1); \
+             CREATE VIEW member_teams AS SELECT team_id FROM z_members;",
         )
         .unprepared()
         .await?;
@@ -429,6 +430,7 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
             "CREATE TABLE teams (id BIGINT PRIMARY KEY); \
              CREATE TABLE members (team_id BIGINT NOT NULL REFERENCES teams (id)); \
              CREATE VIEW team_ids AS SELECT id FROM teams; \
+             CREATE VIEW constants AS SELECT 1 AS one; \
              INSERT INTO teams (id) VALUES (1); \
              INSERT INTO members (team_id) VALUES (1);",
         )
@@ -439,6 +441,11 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
         .query("SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
         .scalar::<String>()
         .await?;
+    let views = connection
+        .query("SELECT string_agg(viewname, ',') FROM pg_views WHERE schemaname = 'public'")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten();
 
     connection.close().await;
     observer
@@ -448,6 +455,7 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
         .statement()
         .await?;
     assert_eq!(tables, Some("migrations,users".to_owned()));
+    assert_eq!(views, None);
     Ok(())
 }
 
@@ -491,6 +499,10 @@ async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tabl
     connection
         .query("INSERT INTO z_members (team_id) VALUES (1)")
         .insert()
+        .await?;
+    connection
+        .query("CREATE VIEW member_teams AS SELECT team_id FROM z_members")
+        .statement()
         .await?;
     app.command("migrate:fresh").await.assert_successful();
     let tables = connection

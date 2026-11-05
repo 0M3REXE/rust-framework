@@ -34,9 +34,9 @@ pub(crate) use commands::register as register_commands;
 /// Two migrations with the same name stop the application from starting. Each `migrate` run records
 /// its migrations with one batch number, one higher than the previous run's.
 ///
-/// `migrate:fresh` drops every table, whatever created it, regardless of foreign keys. On PostgreSQL
-/// it drops the tables in every schema on the search path, with the views that depend on them, and
-/// leaves other views, sequences no table owns, and types such as enums. When a PostgreSQL or MySQL
+/// `migrate:fresh` drops every table and view, whatever created it, regardless of foreign keys. On
+/// PostgreSQL it drops those in every schema on the search path, and leaves sequences no table owns
+/// and types such as enums. When a PostgreSQL or MySQL
 /// database is missing, `migrate` and `migrate:fresh` offer to create it. `--force` creates it
 /// without asking, and `--no-interaction` without `--force` leaves it missing and fails.
 ///
