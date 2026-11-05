@@ -130,7 +130,7 @@ async fn nested_object_errors_reach_redirects_and_old_input() {
         ])
         .await
         .assert_redirect_to("/form")
-        .assert_session_has_errors(&["shipments.7.address.city"])
+        .assert_invalid(&["shipments.7.address.city"])
         .assert_session_has("_old_input.shipments.7.address.city", "longer");
 }
 

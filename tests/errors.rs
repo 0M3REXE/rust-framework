@@ -1291,7 +1291,7 @@ async fn invalid_input_from_web_group_middleware_redirects_back_with_errors() {
         .form([("title", "Hello")])
         .await
         .assert_redirect_to("http://localhost/posts/create")
-        .assert_session_has_errors(&["terms"]);
+        .assert_invalid(&["terms"]);
 }
 
 #[tokio::test]

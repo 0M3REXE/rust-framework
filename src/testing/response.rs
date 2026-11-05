@@ -867,7 +867,8 @@ impl TestResponse {
 
     /// Assert validation errors in JSON or the session's `default` form.
     /// An empty list asserts that at least one field failed. Names are literal
-    /// dotted paths.
+    /// dotted paths. For a [named form](crate::validation::InvalidInput::for_form),
+    /// use [`assert_invalid_in`](Self::assert_invalid_in).
     ///
     /// # Panics
     ///
@@ -875,12 +876,52 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_invalid(&self, fields: &[&str]) -> &Self {
         let errors = self.validation_errors();
-        assert!(!errors.is_empty(), "expected validation errors\n\n{}", self.summary());
+        if errors.is_empty() {
+            let hint = self
+                .named_form_with_errors()
+                .map(|form| format!(", but the `{form}` form has some: use `assert_invalid_in(\"{form}\", ..)`"))
+                .unwrap_or_default();
+            panic!("expected validation errors{hint}\n\n{}", self.summary());
+        }
+
+        self.assert_fields_invalid(&errors, fields, "")
+    }
+
+    /// Assert validation errors in the session for the named
+    /// [form](crate::validation::InvalidInput::for_form), as with
+    /// [`assert_invalid`](Self::assert_invalid).
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.post("/login").await.assert_invalid_in("login", &["email"]);
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the route has no session, the form has no errors, or a named field has none.
+    #[track_caller]
+    pub fn assert_invalid_in(&self, form: &str, fields: &[&str]) -> &Self {
+        self.expect_session();
+        let errors = self.form_errors(form);
+        let in_form = format!(" in the `{form}` form");
+        assert!(
+            !errors.is_empty(),
+            "expected validation errors{in_form}\n\n{}",
+            self.summary()
+        );
+
+        self.assert_fields_invalid(&errors, fields, &in_form)
+    }
+
+    #[track_caller]
+    fn assert_fields_invalid(&self, errors: &Map<String, Value>, fields: &[&str], in_form: &str) -> &Self {
         for field in fields {
             assert!(
                 errors.contains_key(*field),
-                "expected validation errors for `{field}`, but the errors are:\n{}\n\n{}",
-                pretty(&errors),
+                "expected validation errors for `{field}`{in_form}, but the errors are:\n{}\n\n{}",
+                pretty(errors),
                 self.summary()
             );
         }
@@ -947,60 +988,25 @@ impl TestResponse {
         self
     }
 
-    /// Assert the session contains errors for the given fields, for the
-    /// `default` form.
-    ///
-    /// # Panics
-    ///
-    /// Panics when there is no session or a checked field has no errors.
-    #[track_caller]
-    pub fn assert_session_has_errors(&self, fields: &[&str]) -> &Self {
-        self.assert_session_has_errors_in("default", fields)
+    fn form_errors(&self, form: &str) -> Map<String, Value> {
+        self.session("errors")
+            .and_then(|forms| forms.get(form))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
     }
 
-    /// Assert the session contains errors for the given fields, for the named
-    /// [form](crate::validation::InvalidInput::for_form).
-    ///
-    /// ```no_run
-    /// # use laravel::testing::MakesHttpRequests;
-    /// # async fn test(app: laravel::Application) {
-    /// app.post("/login").await.assert_session_has_errors_in("login", &["email"]);
-    /// # }
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// Panics when there is no session or a checked field has no errors.
-    #[track_caller]
-    pub fn assert_session_has_errors_in(&self, form: &str, fields: &[&str]) -> &Self {
-        self.expect_session();
-        let errors = self
-            .session("errors")
-            .and_then(|forms| forms.get(form))
-            .and_then(Value::as_object);
-        assert!(
-            errors.is_some_and(|errors| !errors.is_empty()),
-            "expected session validation errors for the `{form}` form\n\n{}",
-            self.summary()
-        );
-        for field in fields {
-            assert!(
-                errors.is_some_and(|errors| errors.contains_key(*field)),
-                "expected session errors for `{field}` for the `{form}` form, but the errors are:\n{}\n\n{}",
-                errors.map(pretty).unwrap_or_default(),
-                self.summary()
-            );
-        }
-        self
+    fn named_form_with_errors(&self) -> Option<&str> {
+        let forms = self.session("errors")?.as_object()?;
+
+        forms
+            .iter()
+            .find(|(form, errors)| *form != "default" && errors.as_object().is_some_and(|errors| !errors.is_empty()))
+            .map(|(form, _)| form.as_str())
     }
 
     fn validation_errors(&self) -> Map<String, Value> {
-        let mut errors = self
-            .session("errors")
-            .and_then(|forms| forms.get("default"))
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
+        let mut errors = self.form_errors("default");
         if let Ok(Value::Object(json)) = serde_json::from_slice::<Value>(&self.body)
             && let Some(json) = json.get("errors").and_then(Value::as_object)
         {

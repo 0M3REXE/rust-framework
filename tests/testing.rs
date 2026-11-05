@@ -75,6 +75,13 @@ fn app() -> Application {
                     route.post("/invalid", || async {
                         Redirect::to("/").with_errors(InvalidInput::new().with("title", "The title field is required."))
                     });
+                    route.post("/invalid/login", || async {
+                        Redirect::to("/").with_errors(
+                            InvalidInput::new()
+                                .with("email", "These credentials don't match our records.")
+                                .for_form("login"),
+                        )
+                    });
                     route.get("/cookies/set", || async {
                         Response::new("set").with_cookie(("theme", "dark"))
                     });
@@ -757,24 +764,37 @@ async fn validation_messages_are_matched_by_part() {
 
 #[tokio::test]
 async fn session_validation_failures_show_the_errors() {
-    let response = app().post("/invalid").await;
+    let app = app();
+    let response = app.post("/invalid").await;
 
-    response
-        .assert_invalid(&["title"])
-        .assert_session_has_errors(&["title"]);
+    response.assert_invalid(&["title"]);
     let invalid = failure(|| {
         response.assert_invalid(&["body"]);
-    });
-    let session = failure(|| {
-        response.assert_session_has_errors(&["body"]);
     });
     let valid = failure(|| {
         response.assert_valid(&[]);
     });
 
-    for message in [invalid, session, valid] {
+    for message in [invalid, valid] {
         assert!(message.contains("The title field is required."), "{message}");
     }
+}
+
+#[tokio::test]
+async fn named_form_errors_are_asserted_in_their_form() {
+    let response = app().post("/invalid/login").await;
+
+    response.assert_invalid_in("login", &["email"]);
+    let message = failure(|| {
+        response.assert_invalid(&["email"]);
+    });
+
+    assert!(
+        message.contains(
+            "expected validation errors, but the `login` form has some: use `assert_invalid_in(\"login\", ..)`"
+        ),
+        "{message}"
+    );
 }
 
 #[tokio::test]
