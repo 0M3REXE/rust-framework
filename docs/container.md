@@ -115,6 +115,46 @@ async fn checkout(stripe: Inject<Stripe>) -> laravel::Result<Checkout> {
 
 When the service needs the [container](#anywhere-else) itself, such as for a dependency that only some configurations use, take a `Container` argument and call its `resolve` method.
 
+This version of `Checkout` runs fraud checks only when `CHECKOUT_FRAUD_CHECKS` is on. `FraudCheck` is another service of your own, and an application that leaves the checks off never builds it, so it doesn't need to register one:
+
+```rust
+// src/services/checkout.rs
+use std::sync::Arc;
+
+use laravel::config::Section;
+use laravel::container::{Container, Inject, singleton};
+
+use crate::services::fraud::FraudCheck;
+use crate::services::stripe::Stripe;
+
+#[derive(Clone, Section)]
+pub struct CheckoutConfig {
+    #[env("CHECKOUT_FRAUD_CHECKS", default = false)]
+    pub fraud_checks: bool,
+}
+
+pub struct Checkout {
+    stripe: Arc<Stripe>,
+    fraud: Option<Arc<FraudCheck>>,
+}
+
+#[singleton]
+async fn checkout(stripe: Inject<Stripe>, config: Section<CheckoutConfig>, container: Container) -> laravel::Result<Checkout> {
+    let fraud = if config.fraud_checks {
+        Some(container.resolve::<FraudCheck>().await?)
+    } else {
+        None
+    };
+
+    Ok(Checkout {
+        stripe: stripe.into(),
+        fraud,
+    })
+}
+```
+
+`resolve` returns the service as an `Arc<T>`, ready to keep in a field.
+
 <a name="services-built-from-their-fields"></a>
 ### Services built from their fields
 
