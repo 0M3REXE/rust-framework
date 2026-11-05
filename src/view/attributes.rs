@@ -256,7 +256,7 @@ fn join(name: &str, default: &str, given: &str) -> String {
 
 /// Whether a name is an attribute name, as HTML defines it. The name may hold
 /// anything except controls, spaces, quotes, `>`, `/`, `=` and noncharacters.
-fn is_valid_name(name: &str) -> bool {
+pub(crate) fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|character| {
             let code = character as u32;
