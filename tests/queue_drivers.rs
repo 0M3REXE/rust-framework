@@ -968,7 +968,6 @@ mod sqs {
         let mut cloud: CloudQueue = config.to_string().parse().unwrap();
         cloud.connection.endpoint = Some(endpoint());
         cloud.events = format!("unix://{}", events_socket.display());
-        assert_eq!(cloud.queues, std::slice::from_ref(&name));
         let app = application(&directory, cloud.into()).await;
         app.scope(async || {
             Later.dispatch().await?;

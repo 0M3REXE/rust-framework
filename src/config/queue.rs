@@ -631,8 +631,6 @@ impl fmt::Debug for AwsCredentials {
 pub struct CloudQueue {
     /// The SQS queues behind the managed queues.
     pub connection: SqsQueue,
-    /// The names of the managed queues.
-    pub queues: Vec<String>,
     /// The agent's Unix socket, when the agent is enabled.
     pub agent: Option<PathBuf>,
     /// The socket Laravel Cloud receives queue events and failed jobs on, as
@@ -644,8 +642,6 @@ pub struct CloudQueue {
 #[derive(Deserialize)]
 struct CloudConfig {
     connection: CloudConnection,
-    #[serde(default)]
-    queues: CloudQueues,
     #[serde(default)]
     agent: Option<CloudAgent>,
 }
@@ -678,16 +674,6 @@ struct CloudOverflow {
     store: Option<String>,
     #[serde(default)]
     always: bool,
-}
-
-/// The managed queues: a list of names, or a map keyed by them.
-#[derive(Deserialize, Default)]
-#[serde(untagged)]
-enum CloudQueues {
-    #[default]
-    None,
-    Names(Vec<String>),
-    Keyed(BTreeMap<String, serde_json::Value>),
 }
 
 #[derive(Deserialize)]
@@ -734,11 +720,6 @@ impl FromStr for CloudQueue {
                         store: overflow.store.filter(|store| !store.is_empty()),
                         always: overflow.always,
                     }),
-            },
-            queues: match config.queues {
-                CloudQueues::None => Vec::new(),
-                CloudQueues::Names(names) => names,
-                CloudQueues::Keyed(queues) => queues.into_keys().collect(),
             },
             agent: config
                 .agent
@@ -976,7 +957,6 @@ mod tests {
             cloud.connection.credentials, None,
             "Laravel Cloud's own credentials apply"
         );
-        assert_eq!(cloud.queues, ["default", "emails"]);
         assert_eq!(
             cloud.agent.as_deref(),
             Some(std::path::Path::new("/tmp/cloud-agent.sock"))
