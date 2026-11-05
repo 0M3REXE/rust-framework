@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::spanned::Spanned;
-use syn::{Field, GenericArgument, Ident, LitStr, Meta, PathArguments, Type, parse_quote};
+use syn::{Field, Ident, LitStr, Meta, Type, parse_quote};
 
 use crate::model::{Column, snake_case};
 use crate::syntax;
@@ -561,8 +561,8 @@ fn related(ty: &Type, kind: Kind) -> syn::Result<(TokenStream, String, bool)> {
         };
         syn::Error::new_spanned(ty, format!("a `#[{}]` field's type is {expected}", kind.attribute()))
     };
-    let inner = generic(ty, kind.field_type()).ok_or_else(wrong)?;
-    let (related, optional) = match generic(inner, "Option") {
+    let inner = syntax::type_argument(ty, kind.field_type()).ok_or_else(wrong)?;
+    let (related, optional) = match syntax::option_inner(inner) {
         Some(_) if matches!(kind, Kind::HasMany | Kind::BelongsToMany) => return Err(wrong()),
         Some(related) => (related, true),
         None => (inner, false),
@@ -576,20 +576,4 @@ fn related(ty: &Type, kind: Kind) -> syn::Result<(TokenStream, String, bool)> {
         .unwrap_or_default();
 
     Ok((related.to_token_stream(), name, optional))
-}
-
-/// `T` in `Wrapper<T>`, when `ty` is `Wrapper<T>` by the last segment of its path.
-fn generic<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
-    let Type::Path(path) = ty else { return None };
-    let segment = path.path.segments.last()?;
-    if segment.ident != wrapper {
-        return None;
-    }
-    let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
-        return None;
-    };
-    match arguments.args.iter().collect::<Vec<_>>()[..] {
-        [GenericArgument::Type(inner)] => Some(inner),
-        _ => None,
-    }
 }

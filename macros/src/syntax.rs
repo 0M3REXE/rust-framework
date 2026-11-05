@@ -3,10 +3,11 @@
 use std::fmt::Display;
 
 use proc_macro2::Span;
+use quote::ToTokens;
 use syn::spanned::Spanned;
 use syn::{
-    Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemImpl, Lit, LitStr, PathArguments,
-    ReturnType, Signature, Type,
+    Attribute, Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemFn, ItemImpl, Lit, LitStr,
+    PathArguments, ReturnType, Signature, Type, Visibility,
 };
 
 /// Fail with `message` at the signature unless the function is async, safe, not `const`, and has
@@ -29,13 +30,30 @@ pub(crate) fn is_plain(signature: &Signature) -> bool {
         && signature.variadic.is_none()
 }
 
+/// Take the function's visibility and doc comments for the struct a macro generates in its place,
+/// leaving the function private so it can nest inside the struct's impl.
+pub(crate) fn take_visibility_and_docs(function: &mut ItemFn) -> (Visibility, Vec<Attribute>) {
+    let visibility = std::mem::replace(&mut function.vis, Visibility::Inherited);
+    let (documentation, attributes) = std::mem::take(&mut function.attrs)
+        .into_iter()
+        .partition(|attribute| attribute.path().is_ident("doc"));
+    function.attrs = attributes;
+
+    (visibility, documentation)
+}
+
 /// The `T` in `Option<T>`.
 pub(crate) fn option_inner(ty: &Type) -> Option<&Type> {
+    type_argument(ty, "Option")
+}
+
+/// The `T` in `Wrapper<T>`, when the type's path ends in `wrapper`, such as `Vec` for `Vec<String>`.
+pub(crate) fn type_argument<'a>(ty: &'a Type, wrapper: &str) -> Option<&'a Type> {
     let Type::Path(path) = ty else {
         return None;
     };
     let segment = path.path.segments.last()?;
-    if segment.ident != "Option" {
+    if segment.ident != wrapper {
         return None;
     }
     let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
@@ -79,12 +97,17 @@ pub(crate) fn output_span(signature: &Signature) -> Span {
 /// The name of the type an inherent impl without generic parameters is for, or an error naming
 /// the `attribute` that requires one.
 pub(crate) fn inherent_impl<'a>(implementation: &'a ItemImpl, attribute: &str) -> syn::Result<&'a Ident> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
+    let generics = &implementation.generics;
+    let offending: Option<&dyn ToTokens> = if let Some((_, path, _)) = &implementation.trait_ {
+        Some(path)
+    } else if !generics.params.is_empty() {
+        Some(generics)
+    } else {
+        generics.where_clause.as_ref().map(|clause| clause as &dyn ToTokens)
+    };
+    if let Some(offending) = offending {
         return Err(syn::Error::new_spanned(
-            implementation,
+            offending,
             format!("`{attribute}` requires an inherent impl without generic parameters"),
         ));
     }

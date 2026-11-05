@@ -6,7 +6,7 @@
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
-//! - `laravel::db::{query!, migrations!, FromRow, Json, Enum}`
+//! - `laravel::db::{query!, raw!, migrations!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
@@ -69,13 +69,27 @@ fn expand<T: Parse>(
         .into()
 }
 
-fn no_arguments(name: &str, args: TokenStream) -> syn::Result<()> {
-    let args = proc_macro2::TokenStream::from(args);
-    if args.is_empty() {
-        return Ok(());
-    }
+/// Parse an attribute macro's arguments and the item it's on, then expand them.
+fn attribute<A: Parse, T: Parse>(
+    args: TokenStream,
+    input: TokenStream,
+    expand_item: impl FnOnce(A, T) -> syn::Result<proc_macro2::TokenStream>,
+) -> TokenStream {
+    expand(input, |item| expand_item(syn::parse(args)?, item))
+}
 
-    Err(syn::Error::new_spanned(args, format!("`{name}` takes no arguments")))
+/// The arguments of an attribute that takes none.
+struct NoArguments;
+
+impl Parse for NoArguments {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let args: proc_macro2::TokenStream = input.parse()?;
+        if args.is_empty() {
+            return Ok(Self);
+        }
+
+        Err(syn::Error::new_spanned(args, "this attribute takes no arguments"))
+    }
 }
 
 #[proc_macro_derive(Authenticatable, attributes(auth))]
@@ -90,7 +104,7 @@ pub fn must_verify_email(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| auth_page::expand(syn::parse(args)?, function))
+    attribute(args, input, auth_page::expand)
 }
 
 #[proc_macro_derive(FromRow, attributes(db))]
@@ -100,7 +114,7 @@ pub fn from_row(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |item| model::expand(syn::parse(args)?, item))
+    attribute(args, input, model::expand)
 }
 
 #[proc_macro_derive(Fill, attributes(fill, fills))]
@@ -110,16 +124,12 @@ pub fn fill(input: TokenStream) -> TokenStream {
 
 #[proc_macro]
 pub fn create(input: TokenStream) -> TokenStream {
-    write::expand_create(input.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    expand(input, write::expand_create)
 }
 
 #[proc_macro]
 pub fn update(input: TokenStream) -> TokenStream {
-    write::expand_update(input.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
+    expand(input, write::expand_update)
 }
 
 #[proc_macro_derive(Json)]
@@ -154,17 +164,17 @@ pub fn validate(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |item| command::expand(syn::parse(args)?, item))
+    attribute(args, input, command::expand)
 }
 
 #[proc_macro_attribute]
 pub fn listener(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |item| listener::expand(syn::parse(args)?, item))
+    attribute(args, input, listener::expand)
 }
 
 #[proc_macro_attribute]
 pub fn flag(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| feature::expand(syn::parse(args)?, function))
+    attribute(args, input, feature::expand)
 }
 
 #[proc_macro_derive(Event, attributes(event))]
@@ -189,25 +199,19 @@ pub fn resource(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn debug_handler(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| {
-        no_arguments("debug_handler", args)?;
-        debug_handler::expand(function)
-    })
+    attribute(args, input, |NoArguments, function| debug_handler::expand(function))
 }
 
 #[proc_macro_attribute]
 pub fn notification(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |implementation| {
-        no_arguments("notification", args)?;
+    attribute(args, input, |NoArguments, implementation| {
         notification::expand(implementation)
     })
 }
 
 #[proc_macro_attribute]
 pub fn notification_channel(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |implementation| {
-        notification::expand_channel(syn::parse(args)?, implementation)
-    })
+    attribute(args, input, notification::expand_channel)
 }
 
 #[proc_macro]
@@ -217,27 +221,22 @@ pub fn slack_markdown(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn slack_action(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |implementation| {
-        slack::expand_action(syn::parse(args)?, implementation)
-    })
+    attribute(args, input, slack::expand_action)
 }
 
 #[proc_macro_attribute]
 pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |implementation| job::expand(syn::parse(args)?, implementation))
+    attribute(args, input, job::expand)
 }
 
 #[proc_macro_attribute]
 pub fn job_middleware(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| {
-        no_arguments("middleware", args)?;
-        job_middleware::expand(function)
-    })
+    attribute(args, input, |NoArguments, function| job_middleware::expand(function))
 }
 
 #[proc_macro_attribute]
 pub fn queue_callback(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |item| queue_callback::expand_item(syn::parse(args)?, item))
+    attribute(args, input, queue_callback::expand_item)
 }
 
 #[proc_macro_derive(Section, attributes(env, section))]
@@ -247,23 +246,17 @@ pub fn section(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn config_section(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| {
-        no_arguments("section", args)?;
-        section::expand_function(function)
-    })
+    attribute(args, input, |NoArguments, function| section::expand_function(function))
 }
 
 #[proc_macro_attribute]
 pub fn schedule_tasks(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| {
-        no_arguments("tasks", args)?;
-        schedule::expand(function)
-    })
+    attribute(args, input, |NoArguments, function| schedule::expand(function))
 }
 
 #[proc_macro_attribute]
 pub fn singleton(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| service::expand_singleton(args.into(), function))
+    attribute(args, input, service::expand_singleton)
 }
 
 #[proc_macro_derive(Service, attributes(service))]
@@ -273,31 +266,24 @@ pub fn service(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn middleware(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| {
-        no_arguments("middleware", args)?;
-        middleware::expand(function)
-    })
+    attribute(args, input, |NoArguments, function| middleware::expand(function))
 }
 
 #[proc_macro_attribute]
 pub fn policy(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |implementation| {
-        no_arguments("policy", args)?;
+    attribute(args, input, |NoArguments, implementation| {
         policy::expand(implementation)
     })
 }
 
 #[proc_macro_attribute]
 pub fn once(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| {
-        no_arguments("once", args)?;
-        once::expand(function)
-    })
+    attribute(args, input, |NoArguments, function| once::expand(function))
 }
 
 #[proc_macro_attribute]
 pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| testing::expand(syn::parse(args)?, function))
+    attribute(args, input, testing::expand)
 }
 
 #[proc_macro]

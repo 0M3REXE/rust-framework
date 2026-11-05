@@ -4,7 +4,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Type};
 
-use crate::syntax::option_inner;
+use crate::syntax::{option_inner, type_argument};
 use entries::{Children, Entry, ParsedRules, Scope, Target};
 use names::{names, rename};
 use settings::{Settings, settings};
@@ -37,7 +37,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
         let (nullable, ty) = optional(&field.ty);
-        let item = list_item(ty).map(optional);
+        let item = type_argument(ty, "Vec").map(optional);
         let target = Target {
             scope: Scope::Field,
             field,
@@ -84,7 +84,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         if let Some(lookup) = ["unique", "exists"]
             .into_iter()
             .find(|rule| parsed.builtins.contains(*rule))
-            && list_item(option_inner(ty).unwrap_or(ty)).is_some()
+            && type_argument(option_inner(ty).unwrap_or(ty), "Vec").is_some()
         {
             return Err(syn::Error::new_spanned(
                 field,
@@ -194,16 +194,4 @@ fn depends_on_generics(ty: &Type, generics: &syn::Generics) -> bool {
 /// Whether the type is an `Option`, and the type it holds.
 fn optional(ty: &Type) -> (bool, &Type) {
     option_inner(ty).map_or((false, ty), |inner| (true, inner))
-}
-
-fn list_item(ty: &Type) -> Option<&Type> {
-    if let Type::Path(path) = ty
-        && let Some(segment) = path.path.segments.last()
-        && segment.ident == "Vec"
-        && let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments
-        && let Some(syn::GenericArgument::Type(ty)) = arguments.args.first()
-    {
-        return Some(ty);
-    }
-    None
 }

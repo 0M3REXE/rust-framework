@@ -231,11 +231,7 @@ pub(crate) fn expand(args: Args, mut function: ItemFn) -> syn::Result<TokenStrea
     let unused_scope =
         (args.before.is_none() || matches!(scope, ScopeParam::None)).then(|| quote!(let _ = __laravel_scope;));
 
-    let visibility = std::mem::replace(&mut function.vis, syn::Visibility::Inherited);
-    let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
-        .into_iter()
-        .partition(|attribute| attribute.path().is_ident("doc"));
-    function.attrs = attributes;
+    let (visibility, documentation) = syntax::take_visibility_and_docs(&mut function);
     // Injected parameters arrive by value, whether or not the function consumes them...
     function
         .attrs
