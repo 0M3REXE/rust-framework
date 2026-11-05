@@ -22,7 +22,7 @@ use crate::validation::InvalidInput;
 /// The length of the remember tokens that guards generate.
 const TOKEN_LENGTH: usize = 60;
 
-/// The message a failed [`Auth::attempt`] gives the `email` field.
+/// The message a failed [`Auth::attempt`] gives the user type's login field.
 const FAILED: &str = "These credentials do not match our records.";
 
 /// The session guard's remember cookie.
@@ -480,8 +480,9 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// When no user matches, fails like a failed validation, with "These credentials do not match
-    /// our records." on the `email` field. A browser form goes back with the error and its input,
-    /// and a JSON client gets a `422`. Otherwise, fails as [`validate`](Self::validate) and
+    /// our records." on the user type's [`LOGIN_FIELD`](Authenticatable::LOGIN_FIELD), such as
+    /// `email`. A browser form goes back with the error and its input, and a JSON client gets a
+    /// `422`. Otherwise, fails as [`validate`](Self::validate) and
     /// [`login`](Self::login) do.
     pub fn attempt<'a>(&'a self, login: &'a str, password: &'a Password) -> PendingAttempt<'a, U> {
         PendingAttempt {
@@ -607,7 +608,7 @@ impl<U: Authenticatable> Auth<U> {
 
     async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
         let Some(user) = self.validate(login, password).await? else {
-            return Err(InvalidInput::new().with("email", FAILED).into());
+            return Err(InvalidInput::new().with(U::LOGIN_FIELD, FAILED).into());
         };
 
         self.log_in(&user, remember).await?;
