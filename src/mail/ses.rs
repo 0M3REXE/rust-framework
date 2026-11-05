@@ -100,7 +100,7 @@ impl Transport for SesTransport {
                 let message = format!("SES didn't send the email: {}", DisplayErrorContext(&error));
                 match error.raw_response().map(|response| response.status().as_u16()) {
                     Some(status) if crate::http::client::is_permanent_status(status) => {
-                        Error::new(500, super::Rejected(message))
+                        Error::new(500, crate::queue::delivery::Refused(message))
                     }
                     _ => crate::abort_with(500, message),
                 }

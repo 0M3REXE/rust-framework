@@ -420,32 +420,9 @@ impl<C: Channel> Job for __Deliver<C> {
     async fn handle(self, attempt: &Attempt) -> Result<()> {
         let (route, message): (C::Route, C::Message) = crate::crypt::decrypt(&self.payload)?;
 
-        delivery::settle(attempt, C::send(route, message).await, rejected)
+        delivery::settle(attempt, C::send(route, message).await)
     }
 }
-
-/// Whether a provider refused the message in a way that retrying can't change...
-fn rejected(error: &crate::Error) -> bool {
-    error.chain().any(|source| {
-        source.is::<Undeliverable>()
-            || source
-                .downcast_ref::<crate::http::client::Error>()
-                .is_some_and(crate::http::client::Error::is_permanent)
-    })
-}
-
-/// A message that a provider refused for good without an HTTP error, such as Slack's
-/// `channel_not_found`. A queued delivery fails without another attempt.
-#[derive(Debug)]
-pub(crate) struct Undeliverable(pub(crate) String);
-
-impl fmt::Display for Undeliverable {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Undeliverable {}
 
 /// A channel that delivers notification `T` to notifiable `N`: [`Mail`] when `T` implements
 /// [`ToMail<N>`] and `N` implements [`ReceivesMail`], [`Sms`] likewise, and a package
@@ -1089,37 +1066,4 @@ mod sealed {
     tuples!(A, B);
     tuples!(A, B, C);
     tuples!(A, B, C, D);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rejected;
-    use crate::http::client;
-
-    #[tokio::test]
-    async fn only_permanent_provider_rejections_skip_retries() {
-        crate::Application::configure()
-            .replace_env(crate::config::Env::default())
-            .create()
-            .scope(async || {
-                for (status, permanent) in [
-                    (400, true),
-                    (404, true),
-                    (422, true),
-                    (409, false),
-                    (429, false),
-                    (503, false),
-                ] {
-                    let _http = client::fake().with("hooks.example.com/*", client::response().status(status));
-
-                    let error = client::post("https://hooks.example.com/1")
-                        .ensure_successful()
-                        .await
-                        .unwrap_err();
-
-                    assert_eq!(rejected(&error.into()), permanent, "HTTP {status}");
-                }
-            })
-            .await;
-    }
 }
