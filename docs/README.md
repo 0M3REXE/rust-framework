@@ -53,14 +53,6 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Error handling](errors.md)
 - [Logging](logging.md)
 - [Tracing](tracing.md)
-- [Database](database.md)
-- [Query builder](queries.md)
-- [Pagination](pagination.md)
-- [Models](models.md)
-- [Model relationships](model-relationships.md)
-- [Schema builder](schema.md)
-- [Migrations](migrations.md)
-- [Redis](redis.md)
 
 ## Frontend
 
@@ -78,7 +70,6 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
-- [Lottery](lottery.md)
 - [Mail](mail.md)
 - [Notifications](notifications.md)
 - [Slack](slack.md)
@@ -87,9 +78,13 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Queues](queues.md)
 - [Console](console.md)
 - [Task scheduling](scheduling.md)
-- [Dates and time](time.md)
-- [Strings](strings.md)
 - [Package development](packages.md)
+
+## Utilities
+
+- [Dates and time](time.md)
+- [Lottery](lottery.md)
+- [Strings](strings.md)
 
 ## Security
 
@@ -99,6 +94,20 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Encryption](encryption.md)
 - [Hashing](hashing.md)
 - [Resetting passwords](passwords.md)
+
+## Database
+
+- [Getting started](database.md)
+- [Query builder](queries.md)
+- [Pagination](pagination.md)
+- [Schema builder](schema.md)
+- [Migrations](migrations.md)
+- [Redis](redis.md)
+
+## Models
+
+- [Getting started](models.md)
+- [Relationships](model-relationships.md)
 
 ## Testing
 
