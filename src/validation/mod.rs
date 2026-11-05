@@ -33,7 +33,7 @@
 //! errors for a huge list of bad items name only the first items.
 //!
 //! The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and
-//! `skip`. It recognizes `String`, `Option`, `Vec`, [`Patch`], and [`Password`](crate::hash::Password)
+//! `skip`. It recognizes `String`, `Option`, `Vec`, [`Sometimes`], and [`Password`](crate::hash::Password)
 //! fields by their written type, so type aliases, `flatten`, and `deserialize_with` need a manual
 //! [`Validate`] implementation. Field names can't contain dots, which mean nesting in rule paths. Serde's
 //! `untagged` and `flatten` buffering may convert numbers through floating point before a
@@ -89,10 +89,10 @@ mod collections;
 #[cfg(feature = "database")]
 mod database;
 mod passwords;
-mod patch;
+mod sometimes;
 #[cfg(feature = "database")]
 pub use database::{Exists, Unique};
-pub use patch::Patch;
+pub use sometimes::Sometimes;
 mod dates;
 mod files;
 pub(crate) mod messages;
@@ -694,7 +694,7 @@ impl Rules {
 
     /// Check a field only when the input has it, skipping every rule of a missing field, including
     /// `required`, as Laravel Classic's `sometimes` does. The derive calls it for a
-    /// [`Patch`] field.
+    /// [`Sometimes`] field.
     #[must_use]
     pub fn sometimes(mut self, name: impl Into<String>) -> Self {
         self.0.entry(name.into()).or_default().sometimes = true;

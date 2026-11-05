@@ -13,7 +13,7 @@ use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
 use crate::hash::PasswordHash;
 use crate::numeric::Decimal;
 use crate::time::{Timestamp, Zoned};
-use crate::validation::Patch;
+use crate::validation::Sometimes;
 use futures_util::future::BoxFuture;
 
 /// Column values for a model `M` from a struct's fields, which a create or an update's `fill` sets.
@@ -165,7 +165,7 @@ pub struct Assignments<M> {
     pending: Vec<BoxFuture<'static, Result<Box<dyn Assign<M>>>>>,
     /// Whether a value creates a row before it's known, such as a `#[belongs_to]` parent.
     pub(super) creates_rows: bool,
-    /// The columns of the [`Patch`] fields that the request left out, which a create names when
+    /// The columns of the [`Sometimes`] fields that the request left out, which a create names when
     /// it lacks a required column.
     pub(super) left_out: Vec<&'static str>,
 }
@@ -217,16 +217,16 @@ impl<M: Model> Assignments<M> {
         self.push(column, value.fill());
     }
 
-    /// Set `column` to the value of a present [`Patch`] field, and leave it alone when the request
+    /// Set `column` to the value of a present [`Sometimes`] field, and leave it alone when the request
     /// left the field out.
-    pub fn __patch<T, V>(&mut self, column: Column<M, T>, value: Patch<V>)
+    pub fn __sometimes<T, V>(&mut self, column: Column<M, T>, value: Sometimes<V>)
     where
         T: IntoExpr + Clone + Send + Sync + 'static,
         V: FillValue<T>,
     {
         match value {
-            Patch::Missing => self.left_out.push(column.name()),
-            Patch::Present(value) => self.__set(column, value),
+            Sometimes::Missing => self.left_out.push(column.name()),
+            Sometimes::Present(value) => self.__set(column, value),
         }
     }
 

@@ -80,7 +80,7 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
 /// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash. A
-/// [`Patch`](crate::validation::Patch) field fills its column only when the request sent the field.
+/// [`Sometimes`](crate::validation::Sometimes) field fills its column only when the request sent the field.
 ///
 /// ```no_run
 /// # use laravel::model::model;

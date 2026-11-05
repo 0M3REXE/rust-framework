@@ -278,7 +278,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(sometimes)]),
-            "unknown validation rule `sometimes`; declare the field as `Patch<T>` with `#[serde(default)]`",
+            "unknown validation rule `sometimes`; declare the field as `Sometimes<T>` with `#[serde(default)]`",
         ),
         (
             quote!(#[validate(unique)]),
@@ -876,15 +876,15 @@ fn rejects_rules_it_cannot_apply_reliably() {
 }
 
 #[test]
-fn a_patch_field_checks_its_value_only_when_present() {
+fn a_sometimes_field_checks_its_value_only_when_present() {
     let result = expand(syn::parse_quote!(
         struct EditProfile {
             #[serde(default)]
             #[validate(required, max_length = 255)]
-            name: Patch<String>,
+            name: Sometimes<String>,
             #[serde(default)]
             #[validate(max_length = 1000)]
-            bio: laravel::validation::Patch<Option<String>>,
+            bio: laravel::validation::Sometimes<Option<String>>,
         }
     ))
     .unwrap()
@@ -897,13 +897,13 @@ fn a_patch_field_checks_its_value_only_when_present() {
     );
     assert!(
         result.contains("Children :: < String >"),
-        "the rules check the type inside `Patch`: {result}"
+        "the rules check the type inside `Sometimes`: {result}"
     );
 
     let defaulted = expand(syn::parse_quote!(
         #[serde(default)]
         struct EditProfile {
-            bio: Patch<Option<String>>,
+            bio: Sometimes<Option<String>>,
         }
     ));
     assert!(defaulted.is_ok(), "the struct's `#[serde(default)]` covers its fields");
@@ -911,13 +911,13 @@ fn a_patch_field_checks_its_value_only_when_present() {
     let error = expand(syn::parse_quote!(
         struct EditProfile {
             #[serde(rename = "about")]
-            bio: Patch<Option<String>>,
+            bio: Sometimes<Option<String>>,
         }
     ))
     .unwrap_err()
     .to_string();
     assert_eq!(
         error,
-        "a `Patch` field needs `#[serde(default)]`, so a request that leaves it out decodes as `Patch::Missing`"
+        "a `Sometimes` field needs `#[serde(default)]`, so a request that leaves it out decodes as `Sometimes::Missing`"
     );
 }

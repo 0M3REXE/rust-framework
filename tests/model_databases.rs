@@ -7,7 +7,7 @@ use laravel::model::{BelongsTo, BelongsToMany, Fill, HasMany, HasOne, Relation, 
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::{Patch, Valid, Validate};
+use laravel::validation::{Sometimes, Valid, Validate};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -73,10 +73,10 @@ pub struct Profile {
 pub struct EditProfile {
     #[serde(default)]
     #[validate(required, max_length = 20)]
-    pub name: Patch<String>,
+    pub name: Sometimes<String>,
     #[serde(default)]
     #[validate(max_length = 20)]
-    pub bio: Patch<Option<String>>,
+    pub bio: Sometimes<Option<String>>,
 }
 
 fn app(connection: ConnectionConfig) -> Application {
@@ -324,8 +324,8 @@ async fn profile(app: &Application, id: i64) -> laravel::Result<(String, Option<
     .await
 }
 
-/// A `Patch` field fills its column only when the request sends it, and a sent `null` clears it.
-async fn patch_contract(app: Application) -> laravel::Result<()> {
+/// A `Sometimes` field fills its column only when the request sends it, and a sent `null` clears it.
+async fn sometimes_contract(app: Application) -> laravel::Result<()> {
     app.scope(async || create_tables().await).await?;
     app.post("/profiles")
         .json(json!({ "name": "Taylor", "bio": "Builds Laravel" }))
@@ -417,16 +417,16 @@ async fn patch_contract(app: Application) -> laravel::Result<()> {
     let error = app
         .scope(async || {
             let input = EditProfile {
-                name: Patch::Missing,
-                bio: Patch::Present(Some("Writes docs".to_owned())),
+                name: Sometimes::Missing,
+                bio: Sometimes::Present(Some("Writes docs".to_owned())),
             };
             Ok::<_, laravel::Error>(create!(Profile { ..input }).await.unwrap_err().to_string())
         })
         .await?;
     assert!(
         error.contains(
-            "can't create a `Profile` without `name`; the request left out the `Patch` field for `name`, so \
-             declare a field that a create needs without `Patch`"
+            "can't create a `Profile` without `name`; the request left out the `Sometimes` field for `name`, so \
+             declare a field that a create needs without `Sometimes`"
         ),
         "{error}"
     );
@@ -486,27 +486,27 @@ async fn models_write_and_load_relations_on_mysql() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn patch_fields_fill_only_what_the_request_sends_on_sqlite() -> laravel::Result<()> {
+async fn sometimes_fields_fill_only_what_the_request_sends_on_sqlite() -> laravel::Result<()> {
     let mut connection = ConnectionConfig::new("sqlite::memory:");
     connection.max_connections = 1;
 
-    patch_contract(app(connection)).await
+    sometimes_contract(app(connection)).await
 }
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn patch_fields_fill_only_what_the_request_sends_on_postgres() -> laravel::Result<()> {
-    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_patches").await?;
+async fn sometimes_fields_fill_only_what_the_request_sends_on_postgres() -> laravel::Result<()> {
+    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_sometimes").await?;
 
-    patch_contract(app(connection)).await
+    sometimes_contract(app(connection)).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
-async fn patch_fields_fill_only_what_the_request_sends_on_mysql() -> laravel::Result<()> {
-    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_patches").await?;
+async fn sometimes_fields_fill_only_what_the_request_sends_on_mysql() -> laravel::Result<()> {
+    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_sometimes").await?;
 
-    patch_contract(app(connection)).await
+    sometimes_contract(app(connection)).await
 }

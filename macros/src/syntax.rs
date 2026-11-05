@@ -47,9 +47,9 @@ pub(crate) fn option_inner(ty: &Type) -> Option<&Type> {
     type_argument(ty, "Option")
 }
 
-/// The `T` in `Patch<T>`.
-pub(crate) fn patch_inner(ty: &Type) -> Option<&Type> {
-    type_argument(ty, "Patch")
+/// The `T` in `Sometimes<T>`.
+pub(crate) fn sometimes_inner(ty: &Type) -> Option<&Type> {
+    type_argument(ty, "Sometimes")
 }
 
 /// The `T` in `Wrapper<T>`, when the type's path ends in `wrapper`, such as `Vec` for `Vec<String>`.

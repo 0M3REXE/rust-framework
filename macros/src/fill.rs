@@ -28,8 +28,8 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         let Some(column) = column(field)? else {
             continue;
         };
-        let set = if crate::syntax::patch_inner(&field.ty).is_some() {
-            quote!(__patch)
+        let set = if crate::syntax::sometimes_inner(&field.ty).is_some() {
+            quote!(__sometimes)
         } else {
             quote!(__set)
         };
@@ -109,16 +109,16 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_field_fills_only_when_present() {
+    fn a_sometimes_field_fills_only_when_present() {
         let input =
-            "#[fills(User)] struct EditProfile { name: String, bio: laravel::validation::Patch<Option<String>> }";
+            "#[fills(User)] struct EditProfile { name: String, bio: laravel::validation::Sometimes<Option<String>> }";
         let expanded = expand(syn::parse_str(input).unwrap()).unwrap().to_string();
         assert!(
             expanded.contains("values . __set (User :: name , self . name)"),
             "{expanded}"
         );
         assert!(
-            expanded.contains("values . __patch (User :: bio , self . bio)"),
+            expanded.contains("values . __sometimes (User :: bio , self . bio)"),
             "{expanded}"
         );
     }

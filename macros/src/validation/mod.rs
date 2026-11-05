@@ -4,7 +4,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, Fields, Type};
 
-use crate::syntax::{option_inner, patch_inner, type_argument};
+use crate::syntax::{option_inner, sometimes_inner, type_argument};
 use entries::{Children, Entry, ParsedRules, Scope, Target};
 use names::{names, rename};
 use settings::{Settings, settings};
@@ -36,9 +36,9 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let mut detects_children = false;
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
-        require_patch_default(&input.attrs, field)?;
-        let patch = patch_inner(&field.ty);
-        let (nullable, ty) = optional(patch.unwrap_or(&field.ty));
+        require_sometimes_default(&input.attrs, field)?;
+        let sometimes_field = sometimes_inner(&field.ty);
+        let (nullable, ty) = optional(sometimes_field.unwrap_or(&field.ty));
         let item = type_argument(ty, "Vec").map(optional);
         let target = Target {
             scope: Scope::Field,
@@ -96,7 +96,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let presentation = parsed.presentation(&field_name, Scope::Field);
         let rules = parsed.rule_list(ty);
         let nullable = nullable.then(|| quote!(.nullable(#field_name)));
-        let sometimes = patch.is_some().then(|| quote!(.sometimes(#field_name)));
+        let sometimes = sometimes_field.is_some().then(|| quote!(.sometimes(#field_name)));
         let aliases = names_field
             .aliases
             .iter()
@@ -199,16 +199,16 @@ fn optional(ty: &Type) -> (bool, &Type) {
     option_inner(ty).map_or((false, ty), |inner| (true, inner))
 }
 
-/// Fail unless a `Patch` field, or its struct, has `#[serde(default)]`. Without it, serde decodes a
-/// missing `Patch<Option<T>>` as `Present(None)`, which clears the column.
-fn require_patch_default(container: &[Attribute], field: &syn::Field) -> syn::Result<()> {
-    if patch_inner(&field.ty).is_none() || serde_default(container) || serde_default(&field.attrs) {
+/// Fail unless a `Sometimes` field, or its struct, has `#[serde(default)]`. Without it, serde decodes a
+/// missing `Sometimes<Option<T>>` as `Present(None)`, which clears the column.
+fn require_sometimes_default(container: &[Attribute], field: &syn::Field) -> syn::Result<()> {
+    if sometimes_inner(&field.ty).is_none() || serde_default(container) || serde_default(&field.attrs) {
         return Ok(());
     }
 
     Err(syn::Error::new_spanned(
         &field.ty,
-        "a `Patch` field needs `#[serde(default)]`, so a request that leaves it out decodes as `Patch::Missing`",
+        "a `Sometimes` field needs `#[serde(default)]`, so a request that leaves it out decodes as `Sometimes::Missing`",
     ))
 }
 

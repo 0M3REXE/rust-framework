@@ -433,7 +433,7 @@ impl<M: Model> Builder<M> {
 /// Insert the draft with the timestamps and a key, and read the row back, so the model holds the
 /// database's defaults, and dispatch `Created`. A driver that returns inserted rows reads it back
 /// from the insert. MySQL reads it from the writer by its key. A missing required column whose
-/// [`Patch`](crate::validation::Patch) field the request left out, one of `left_out`, says so.
+/// [`Sometimes`](crate::validation::Sometimes) field the request left out, one of `left_out`, says so.
 async fn insert<M: Model>(
     draft: Draft<M>,
     left_out: &[&'static str],
@@ -445,7 +445,7 @@ async fn insert<M: Model>(
     let missing = missing_columns::<M>(&values);
     if !missing.is_empty() {
         let mut message = format!("can't create a `{}` without {}", M::META.name, listed(&missing));
-        let patched: Vec<String> = left_out
+        let left_out_required: Vec<String> = left_out
             .iter()
             .filter(|column| {
                 values.get(column).is_none()
@@ -456,11 +456,11 @@ async fn insert<M: Model>(
             })
             .map(|column| format!("`{column}`"))
             .collect();
-        if !patched.is_empty() {
+        if !left_out_required.is_empty() {
             message = format!(
-                "{message}; the request left out the `Patch` field for {}, so declare a field that a create \
-                 needs without `Patch`",
-                listed(&patched)
+                "{message}; the request left out the `Sometimes` field for {}, so declare a field that a create \
+                 needs without `Sometimes`",
+                listed(&left_out_required)
             );
         }
         return Err(crate::abort_with(500, message).at(location));
