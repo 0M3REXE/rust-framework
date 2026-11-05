@@ -114,7 +114,6 @@ impl CloudDriver {
                 Opened::Due(reserved) => {
                     return Ok(Some(AgentJob {
                         agent: Arc::clone(agent),
-                        sqs: Arc::clone(sqs),
                         message_id: message.id,
                         receipt: message.receipt,
                         queue: queue.to_owned(),
@@ -163,7 +162,6 @@ impl CloudJob {
             Source::Sqs(job) => job.delete().await,
             Source::Agent(job) => {
                 job.agent.processed(job).await?;
-                job.sqs.forget(&job.reserved).await;
                 Ok(Reservation::Held)
             }
         }
@@ -268,7 +266,6 @@ impl ReservedJob for CloudJob {
 
 pub(crate) struct AgentJob {
     agent: Arc<Agent>,
-    sqs: Arc<Sqs>,
     message_id: String,
     receipt: Option<String>,
     queue: String,

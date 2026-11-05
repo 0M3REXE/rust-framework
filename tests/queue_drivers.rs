@@ -822,7 +822,10 @@ mod sqs {
             .scope(async || laravel::cache::get::<String>(&key).await)
             .await
             .unwrap();
-        assert_eq!(cached, None);
+        assert!(
+            cached.is_some_and(|payload| payload.contains(&data)),
+            "a finished job's payload stays until it expires, for a worker that received the job after a lapsed lease"
+        );
 
         let directory = crate::support::TempDir::new("queue-sqs-too-large");
         let app = application(&directory, connection().queue(&name).into()).await;

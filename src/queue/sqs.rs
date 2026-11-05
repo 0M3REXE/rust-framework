@@ -316,16 +316,6 @@ impl Sqs {
         Ok(Opened::Due(reserved))
     }
 
-    pub(crate) async fn forget(&self, reserved: &Reserved) {
-        let Some(key) = &reserved.cached else {
-            return;
-        };
-        let forgotten = async { self.cache()?.forget(key).await }.await;
-        if let Err(error) = forgotten {
-            tracing::warn!(target: "laravel::queue", key, %error, "A finished job's payload couldn't be removed from the cache");
-        }
-    }
-
     async fn receive(self: &Arc<Self>, queue: &str) -> Result<Option<SqsJob>> {
         let url = self.url(queue).await?;
         loop {
@@ -581,12 +571,10 @@ impl ReservedJob for SqsJob {
     }
 
     async fn delete(&self) -> Result<Reservation> {
-        let deleted = self.sqs.delete(&self.url, &self.receipt).await?;
-        if deleted {
-            self.sqs.forget(&self.reserved).await;
-        }
-
-        Ok(Reservation::held_if(deleted))
+        self.sqs
+            .delete(&self.url, &self.receipt)
+            .await
+            .map(Reservation::held_if)
     }
 
     /// Hide the message for the delay, so the job keeps its place, and a FIFO queue's group
