@@ -220,7 +220,7 @@ Reverb speaks the Pusher protocol, so install Echo's React package along with `l
 npm install @laravel/echo-react laravel-echo pusher-js
 ```
 
-Echo reads the Reverb server's address from Vite's environment. Add these lines to your `.env` file below the server's `REVERB_` variables. The browser gets the application key, never the secret:
+Echo reads the Reverb server's address from Vite's environment. The skeleton's `.env` passes the server's values to Vite with these lines. The browser gets the application key, never the secret:
 
 ```ini
 VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
