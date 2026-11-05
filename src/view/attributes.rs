@@ -211,11 +211,7 @@ fn append(name: &str, default: &AttributeValue, given: &AttributeValue) -> Attri
     use AttributeValue::{Flag, Html as Markup, Text};
 
     let markup = |value: &AttributeValue| match value {
-        Text(text) => {
-            let mut escaped = String::with_capacity(text.len());
-            escape_into(text, &mut escaped);
-            escaped
-        }
+        Text(text) => crate::html::escape(text),
         Markup(html) => html.as_str().to_owned(),
         Flag(_) => String::new(),
     };
