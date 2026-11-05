@@ -37,13 +37,15 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-To return JSON, wrap any `Serialize` value in `Json`. Here, `Users` stands for your application's users [service](container.md):
+To return JSON, wrap any `Serialize` value in `Json`:
 
 ```rust
 use laravel::prelude::*;
 
-pub async fn index(users: Inject<Users>) -> laravel::Result<Json<Vec<User>>> {
-    let users = users.all().await?;
+use crate::models::User;
+
+pub async fn index() -> laravel::Result<Json<Vec<User>>> {
+    let users = User::all().await?;
 
     Ok(Json(users))
 }
@@ -56,20 +58,26 @@ APIs often answer a new resource with `201 Created`, and a deletion with `204 No
 
 ```rust
 use laravel::http::{Created, NoContent};
+use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::Valid;
 
-pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Created<User>> {
-    let user = users.create(request.parse()?).await?;
+use crate::models::Post;
 
-    Ok(Created(user))
+pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Created<Post>> {
+    let post = create!(Post { ..input }).await?;
+
+    Ok(Created(post))
 }
 
-pub async fn destroy(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<NoContent> {
-    users.delete(id).await?;
+pub async fn destroy(post: Post) -> laravel::Result<NoContent> {
+    post.delete().await?;
 
     Ok(NoContent)
 }
 ```
+
+`NewPost` is the post's [fill struct](models.md#fill-structs), and `destroy` takes the post that the route names.
 
 To give the new resource's URL, add a `Location` header. Adding a header turns the `Created` into a `Response`:
 
@@ -78,12 +86,12 @@ use laravel::http::{Created, header};
 use laravel::prelude::*;
 use laravel::url;
 
-pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Response> {
-    let user = users.create(request.parse()?).await?;
+pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Response> {
+    let post = create!(Post { ..input }).await?;
 
-    let location = url::route(users::show, user.id)?;
+    let location = url::route(posts::show, &post)?;
 
-    Ok(Created(user).with_header(header::LOCATION, location))
+    Ok(Created(post).with_header(header::LOCATION, location))
 }
 ```
 
@@ -199,10 +207,10 @@ To redirect to one of your application's routes, name the route by [its handler]
 ```rust
 use laravel::prelude::*;
 
-pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Redirect> {
-    let user = users.create(request.parse()?).await?;
+pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
+    let post = create!(Post { ..input }).await?;
 
-    Ok(Redirect::route(users::show, user.id))
+    Ok(Redirect::route(posts::show, &post))
 }
 ```
 

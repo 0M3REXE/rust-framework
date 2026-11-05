@@ -131,9 +131,9 @@ To render a page, call `inertia::render` in a handler with a page component's na
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
 
-pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Response> {
-    let user = users.find(id).await?.or_abort(404)?;
+use crate::models::User;
 
+pub async fn show(user: User) -> laravel::Result<Response> {
     inertia::render("Users/Show", props! { user })
 }
 ```
@@ -188,14 +188,14 @@ Some props are slow to load, or only some visits need them. Inertia's prop types
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
 
-pub async fn show(users: Inject<Users>, posts: Inject<Posts>, Params(id): Params<u64>) -> laravel::Result<Response> {
-    let user = users.find(id).await?.or_abort(404)?;
+use crate::models::{Post, User};
 
+pub async fn show(user: User) -> laravel::Result<Response> {
     let user_id = user.id;
 
     inertia::render("Users/Show", props! {
         user,
-        posts => inertia::defer(async move || posts.for_user(user_id).await),
+        posts => inertia::defer(async move || Post::query().filter(Post::user_id.eq(user_id)).get().await),
     })
 }
 ```

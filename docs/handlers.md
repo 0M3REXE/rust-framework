@@ -17,31 +17,47 @@ Instead of writing all of your request handling in your route files, you may org
 <a name="basic-handlers"></a>
 ### Basic handlers
 
-Here's a module with handlers for listing, showing, and creating users. Each handler asks for what it needs through its arguments, here the app's `Users` [service](container.md), and returns a [response](responses.md):
+Here's a module with handlers for listing, showing, and creating users. Each handler asks for what it needs through its arguments, such as the user that the route names or the validated form, and returns a [response](responses.md):
 
 ```rust
 // src/http/handlers/users.rs
 use laravel::inertia::{self, Response, props};
+use laravel::model::{Fill, create};
 use laravel::prelude::*;
+use laravel::validation::{Valid, Validate};
 
-pub async fn index(users: Inject<Users>) -> laravel::Result<Response> {
-    inertia::render("Users/Index", props! { users => users.all().await? })
+use crate::models::User;
+
+#[derive(Deserialize, Validate, Fill)]
+#[fills(User)]
+#[validate(public)]
+pub struct NewUser {
+    #[validate(required, max_length = 255)]
+    pub name: String,
+    #[validate(required, email)]
+    pub email: String,
+    #[validate(required, min_length = 8)]
+    pub password: String,
 }
 
-pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Response> {
-    let user = users.find(id).await?.or_abort(404)?;
+pub async fn index() -> laravel::Result<Response> {
+    let users = User::all().await?;
 
+    inertia::render("Users/Index", props! { users })
+}
+
+pub async fn show(user: User) -> laravel::Result<Response> {
     inertia::render("Users/Show", props! { user })
 }
 
-pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Redirect> {
-    let user = users.create(request.parse()?).await?;
+pub async fn store(Valid(input): Valid<NewUser>) -> laravel::Result<Redirect> {
+    let user = create!(User { ..input }).await?;
 
-    Ok(Redirect::route(show, user.id))
+    Ok(Redirect::route(show, &user))
 }
 ```
 
-A handler that returns `laravel::Result` may use `?` on any error, and Laravel Rust [renders](errors.md) the error as a response. Here, `or_abort(404)` turns a user that doesn't exist into a `404` page.
+`show` takes the [user that the route names](models.md#route-model-binding), and a user that doesn't exist gets a `404` page. A handler that returns `laravel::Result` may use `?` on any error, and Laravel Rust [renders](errors.md) the error as a response.
 
 Declare the module in `src/http/handlers/mod.rs`:
 

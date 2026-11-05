@@ -22,7 +22,7 @@ Import everything else from its module, such as `laravel::foundation::ServicePro
 
 Tests use `laravel::testing::prelude` instead. It adds the test clients' traits to the prelude, as [Testing](testing.md) describes.
 
-Examples also assume your own application's types, such as `User` and `Users`, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
+Examples also assume your own application's models, such as `User` and `Post`, as [Models](models.md) describes, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
 
 ## Getting started
 

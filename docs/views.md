@@ -92,10 +92,12 @@ The `data!` macro builds a view's data. It takes variables by name, and `name =>
 use laravel::prelude::*;
 use laravel::view::View;
 
-pub async fn index(users: Inject<Users>) -> View {
-    let users = users.all().await;
+use crate::models::User;
 
-    view("users.index", data! { users, title => "Users", "page-class" => "wide" })
+pub async fn index() -> laravel::Result<View> {
+    let users = User::all().await?;
+
+    Ok(view("users.index", data! { users, title => "Users", "page-class" => "wide" }))
 }
 ```
 
@@ -153,10 +155,10 @@ Templates escape everything they display. To pass markup that your handler built
 use laravel::prelude::*;
 use laravel::view::{Html, View};
 
-pub async fn show(posts: Inject<Posts>, Params(id): Params<u64>) -> laravel::Result<View> {
-    let post = posts.find(id).await?.or_abort(404)?;
+use crate::models::Post;
 
-    let body = Html::raw(markdown::to_html(&post.body));
+pub async fn show(post: Post) -> laravel::Result<View> {
+    let body = Html::raw(markdown::to_html(post.body.as_deref().unwrap_or_default()));
 
     Ok(view("posts.show", data! { post }).with_html("body", body))
 }
@@ -197,12 +199,15 @@ Sometimes a client needs only one part of a page, such as the results of a searc
 use laravel::prelude::*;
 use laravel::view::View;
 
-pub async fn index(users: Inject<Users>, request: Request) -> View {
-    let users = users.search(&request.query("q").unwrap_or_default()).await;
+use crate::models::User;
+
+pub async fn index(request: Request) -> laravel::Result<View> {
+    let search = request.query("q").unwrap_or_default();
+    let users = User::query().filter(User::name.contains(&search)).get().await?;
 
     let partial = request.query("fragment").as_deref() == Some("results");
 
-    view("users.index", data! { users }).fragment_if(partial, "results")
+    Ok(view("users.index", data! { users }).fragment_if(partial, "results"))
 }
 ```
 

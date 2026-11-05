@@ -21,16 +21,16 @@
 
 Search engines and link previews read a page's `<head>`: its title, description, canonical URL, robots rules, and social tags. `laravel::head` builds these tags on the server, so the first HTML response carries them, whether the page is a [view](views.md) or an [Inertia](inertia.md) page.
 
-Every layer of metadata is a `Head`. Your application sets defaults, routes add their own, and handlers add the page's. A handler that shows a blog post sets the post's title and description:
+Every layer of metadata is a `Head`. Your application sets defaults, routes add their own, and handlers add the page's. A handler that shows a blog post sets the post's title, and a description from the post's `excerpt` column:
 
 ```rust
 use laravel::head::{self, Head};
 use laravel::prelude::*;
 use laravel::view::View;
 
-pub async fn show(posts: Inject<Posts>, Params(id): Params<u64>) -> laravel::Result<View> {
-    let post = posts.find(id).await?.or_abort(404)?;
+use crate::models::Post;
 
+pub async fn show(post: Post) -> laravel::Result<View> {
     head::merge(Head::new().title(&post.title).description(&post.excerpt));
 
     Ok(view("posts.show", data! { post }))
@@ -141,16 +141,16 @@ Groups nest, and an inner group's or a route's metadata wins over an outer group
 <a name="metadata-for-a-page"></a>
 ## Metadata for a page
 
-`head::merge` adds metadata to the current request. Call it in a handler or a middleware before the response renders. You may call it more than once:
+`head::merge` adds metadata to the current request. Call it in a handler or a middleware before the response renders. You may call it more than once. This handler gives a post its social image from the post's `hero_url` and `hero_alt` columns, and hides unpublished posts from search engines:
 
 ```rust
 use laravel::head::{self, Head, OgImage, OgType};
 use laravel::prelude::*;
 use laravel::view::View;
 
-pub async fn show(posts: Inject<Posts>, Params(id): Params<u64>) -> laravel::Result<View> {
-    let post = posts.find(id).await?.or_abort(404)?;
+use crate::models::Post;
 
+pub async fn show(post: Post) -> laravel::Result<View> {
     head::merge(
         Head::new()
             .title(&post.title)
@@ -158,7 +158,7 @@ pub async fn show(posts: Inject<Posts>, Params(id): Params<u64>) -> laravel::Res
             .og_image(OgImage::new(&post.hero_url).alt(&post.hero_alt).size(1200, 630)),
     );
 
-    if post.is_draft() {
+    if post.published_at.is_none() {
         head::merge(Head::new().hidden_from_robots());
     }
 
