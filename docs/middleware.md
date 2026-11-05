@@ -87,6 +87,7 @@ pub async fn add_server_timing(request: Request, next: Next) -> laravel::Result<
     let mut response = next.run(request).await;
 
     let timing = format!("app;dur={}", started.elapsed().as_millis());
+
     response.headers_mut().insert("server-timing", HeaderValue::try_from(timing)?);
 
     Ok(response)

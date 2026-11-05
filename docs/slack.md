@@ -344,6 +344,7 @@ use laravel::model::update;
 
 pub async fn connect(app: Section<SlackApp>, session: Session) -> Redirect {
     let state = laravel::str::random(40);
+
     session.put("slack_state", &state);
 
     Redirect::to(format!(
@@ -366,6 +367,7 @@ struct Webhook {
 
 pub async fn callback(app: Section<SlackApp>, user: Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let state = request.session()?.pull::<String>("slack_state");
+
     laravel::abort_unless(state.is_some() && state == request.query("state"), 403)?;
 
     let code = request.query("code").or_abort(400)?;

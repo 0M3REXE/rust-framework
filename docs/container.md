@@ -418,6 +418,7 @@ impl Billing for FakeBilling {
 #[laravel::test]
 async fn checkout_charges_the_customer(app: Application) {
     let billing = Arc::new(FakeBilling::default());
+
     app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
 
     app.post("/checkout").await.assert_redirect();
