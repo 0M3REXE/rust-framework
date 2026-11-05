@@ -172,11 +172,14 @@ impl<M: Model> CreateBuilder<M> {
         if self.writes_related() {
             return Ok((self, None));
         }
-        let values = std::mem::take(&mut self.values).resolve().await?;
+        let mut values = std::mem::take(&mut self.values);
+        let left_out = std::mem::take(&mut values.left_out);
+        let values = values.resolve().await?;
         let mut update = Self::at(self.location);
         update.values = Assignments::resolved(values.iter().map(|value| value.duplicate()).collect());
         update.quietly = self.quietly;
         self.values = Assignments::resolved(values);
+        self.values.left_out = left_out;
 
         Ok((self, Some(update)))
     }
@@ -197,16 +200,17 @@ impl<M: Model> CreateBuilder<M> {
     fn run(self) -> BoxFuture<'static, Result<M>> {
         let Self {
             attributes,
-            values,
+            mut values,
             creates,
             after,
             quietly,
             location,
         } = self;
         let created = async move {
+            let left_out = std::mem::take(&mut values.left_out);
             let mut draft = draft(attributes, values, creates).await?;
             M::creating(&mut draft).await?;
-            let model = insert(draft, location).await?;
+            let model = insert(draft, &left_out, location).await?;
             for after in after {
                 after(&model).await?;
             }
@@ -428,14 +432,37 @@ impl<M: Model> Builder<M> {
 
 /// Insert the draft with the timestamps and a key, and read the row back, so the model holds the
 /// database's defaults, and dispatch `Created`. A driver that returns inserted rows reads it back
-/// from the insert. MySQL reads it from the writer by its key.
-async fn insert<M: Model>(draft: Draft<M>, location: &'static Location<'static>) -> Result<M> {
+/// from the insert. MySQL reads it from the writer by its key. A missing required column whose
+/// [`Sometimes`](crate::validation::Sometimes) field the request left out, one of `left_out`, says so.
+async fn insert<M: Model>(
+    draft: Draft<M>,
+    left_out: &[&'static str],
+    location: &'static Location<'static>,
+) -> Result<M> {
     let mut values = draft.values();
     Timestamps::of::<M>().inserting(std::slice::from_mut(&mut values));
     let key = M::META.key.name();
     let missing = missing_columns::<M>(&values);
     if !missing.is_empty() {
-        let message = format!("can't create a `{}` without {}", M::META.name, listed(&missing));
+        let mut message = format!("can't create a `{}` without {}", M::META.name, listed(&missing));
+        let left_out_required: Vec<String> = left_out
+            .iter()
+            .filter(|column| {
+                values.get(column).is_none()
+                    && M::META
+                        .columns
+                        .iter()
+                        .any(|field| field.name == **column && field.required)
+            })
+            .map(|column| format!("`{column}`"))
+            .collect();
+        if !left_out_required.is_empty() {
+            message = format!(
+                "{message}; the request left out the `Sometimes` field for {}, so declare a field that a create \
+                 needs without `Sometimes`",
+                listed(&left_out_required)
+            );
+        }
         return Err(crate::abort_with(500, message).at(location));
     }
     if values.get(key).is_none()

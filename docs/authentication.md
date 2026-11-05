@@ -140,9 +140,9 @@ To log a user in from your login form, take `Auth<User>` as a handler argument a
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct Login {
     #[validate(required, email)]
@@ -182,9 +182,9 @@ use laravel::auth::Auth;
 use laravel::hash::{self, Password};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct SignUp {
     #[validate(required, max_length = 255)]
@@ -362,9 +362,9 @@ To log the user out on their other devices, and keep this one logged in, ask for
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct LogoutOtherDevices {
     #[validate(required, current_password)]
@@ -390,9 +390,9 @@ To change the logged-in user's password, call `update_password`. It hashes the p
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct UpdatePassword {
     #[validate(required, current_password)]

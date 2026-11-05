@@ -61,9 +61,9 @@ use laravel::auth::Authenticated;
 use laravel::crypt;
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct GitHubToken {
     #[validate(required)]

@@ -38,9 +38,9 @@ The forgot password form asks for the user's email. Pass it to `send_reset_link`
 ```rust
 use laravel::auth::Passwords;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct ForgotPassword {
     #[validate(required, email)]
@@ -68,9 +68,9 @@ use laravel::auth::{self, Passwords};
 use laravel::hash::Password;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct ResetPassword {
     #[validate(required)]

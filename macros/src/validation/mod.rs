@@ -4,7 +4,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Type};
 
-use crate::syntax::{option_inner, type_argument};
+use crate::syntax::{option_inner, sometimes_inner, type_argument};
 use entries::{Children, Entry, ParsedRules, Scope, Target};
 use names::{names, rename};
 use settings::{Settings, settings};
@@ -36,7 +36,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let mut detects_children = false;
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
-        let (nullable, ty) = optional(&field.ty);
+        let sometimes_field = sometimes_inner(&field.ty);
+        let (nullable, ty) = optional(sometimes_field.unwrap_or(&field.ty));
         let item = type_argument(ty, "Vec").map(optional);
         let target = Target {
             scope: Scope::Field,
@@ -94,11 +95,12 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let presentation = parsed.presentation(&field_name, Scope::Field);
         let rules = parsed.rule_list(ty);
         let nullable = nullable.then(|| quote!(.nullable(#field_name)));
+        let sometimes = sometimes_field.is_some().then(|| quote!(.sometimes(#field_name)));
         let aliases = names_field
             .aliases
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
-        let field_rules = quote!(rules.field(#field_name, #rules) #nullable #(#aliases)*);
+        let field_rules = quote!(rules.field(#field_name, #rules) #nullable #sometimes #(#aliases)*);
         let nullable_items = item
             .is_some_and(|(nullable_item, _)| nullable_item)
             .then(|| quote!(.nullable_items(#field_name)));

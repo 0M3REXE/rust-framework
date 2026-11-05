@@ -255,9 +255,9 @@ A [form type](validation.md#authorizing-the-request) may name the policy method 
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authorize(PostPolicy::update, route("post")))]
 pub struct UpdatePost {
     #[validate(required, max_length = 255)]

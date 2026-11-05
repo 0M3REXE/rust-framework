@@ -455,9 +455,9 @@ An admin page or API receives a flag's name as text, so it can't pass the `#[fla
 use laravel::feature;
 use laravel::http::NoContent;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct UpdateFlag {
     #[validate(required)]

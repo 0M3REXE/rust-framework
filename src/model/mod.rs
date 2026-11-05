@@ -79,18 +79,14 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// `#[fills(User)]` names the model. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
-/// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash.
+/// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash. A
+/// [`Sometimes`](crate::validation::Sometimes) field fills its column only when the request sent the field.
 ///
 /// ```no_run
 /// # use laravel::model::model;
 /// # use laravel::hash::PasswordHash;
 /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, pub email: String, pub password: PasswordHash }
-/// use laravel::model::Fill;
-/// use laravel::validation::Validate;
-/// use serde::Deserialize;
-///
-/// #[derive(Deserialize, Validate, Fill)]
-/// #[fills(User)]
+/// #[laravel::form(fills = User)]
 /// pub struct Register {
 ///     #[validate(required, max_length = 255)]
 ///     pub name: String,

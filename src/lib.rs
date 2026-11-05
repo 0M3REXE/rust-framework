@@ -154,6 +154,34 @@ pub use laravel_rust_macros::embed;
 /// ```
 pub use laravel_rust_macros::test;
 
+/// Declare a struct that a request fills: it derives `Deserialize` and
+/// [`Validate`](crate::validation::Validate), and with `fills = Model`, [`Fill`](crate::model::Fill)
+/// with `#[fills(Model)]`. Each [`Sometimes`](crate::validation::Sometimes) field gets
+/// `#[serde(default)]`, so deserializers outside the framework, such as `serde_json`, also decode a
+/// missing field as `Missing`. The struct's other attributes stay as written.
+///
+/// ```
+/// use laravel::validation::{Sometimes, Valid};
+///
+/// #[laravel::form]
+/// #[validate(anyone)]
+/// pub struct EditProfile {
+///     #[validate(required, max_length = 255)]
+///     pub name: Sometimes<String>,
+///     #[validate(max_length = 1000)]
+///     pub bio: Sometimes<Option<String>>,
+/// }
+///
+/// async fn update(Valid(input): Valid<EditProfile>) -> &'static str {
+///     if input.bio.is_null() { "Removed the bio" } else { "Saved" }
+/// }
+///
+/// let input: EditProfile = serde_json::from_str(r#"{"bio": null}"#).unwrap();
+/// assert!(input.name.is_missing());
+/// assert!(input.bio.is_null());
+/// ```
+pub use laravel_rust_macros::form;
+
 /// Make a notification from the impl holding its `mail` and `sms` methods. Importing
 /// `laravel::notification` brings in both this attribute and the module. See
 /// [`notification`](mod@notification).

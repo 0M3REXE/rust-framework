@@ -38,9 +38,9 @@ You may hash a password by calling `make`. It returns a [`PasswordHash`](#storin
 use laravel::hash::{self, Password};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct SignUp {
     #[validate(required, max_length = 255)]

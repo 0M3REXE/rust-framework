@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, Visitor};
 use serde_json::{Map, Value};
 
-use crate::validation::{InvalidInput, messages::Message};
+use crate::validation::{InvalidInput, Sometimes, messages::Message};
 
 const MAX_READINGS: usize = 256;
 
@@ -710,6 +710,11 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
         let (key, slot) = self.value.take().expect("a key before its value");
         let child = self.parent.child(key, slot);
 
+        // Serde reported this field missing on an earlier reading, and a `Sometimes` field the input leaves out is `Missing`...
+        if self.map.is_some_and(|map| !map.contains_key(key)) && is_sometimes::<V::Value>() {
+            return seed.deserialize(LeftOut).map_err(|failure| failure.at(&child.path));
+        }
+
         if let Some(failed) = self.parent.state.failed(&child.path)
             && !matches!(self.parent.slot, Slot::Placeholder(_))
         {
@@ -717,6 +722,33 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
         }
         let path = child.path.clone();
         seed.deserialize(child).map_err(|failure| failure.at(&path))
+    }
+}
+
+fn is_sometimes<T>() -> bool {
+    let sometimes = std::any::type_name::<Sometimes<()>>();
+    let generic = sometimes.strip_suffix("()>").expect("a generic type name");
+    std::any::type_name::<T>().starts_with(generic)
+}
+
+/// The input of a [`Sometimes`] field that the input leaves out, which decodes as `Missing`.
+struct LeftOut;
+
+impl<'a> de::Deserializer<'a> for LeftOut {
+    type Error = Failure;
+
+    fn deserialize_any<V: Visitor<'a>>(self, _visitor: V) -> Result<V::Value, Failure> {
+        Err(Failure::new(Kind::Invalid))
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'a>>(self, _name: &'static str, visitor: V) -> Result<V::Value, Failure> {
+        visitor.visit_none()
+    }
+
+    serde::forward_to_deserialize_any! {
+        <W: Visitor<'a>>
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
+        unit_struct seq tuple tuple_struct map struct enum identifier ignored_any
     }
 }
 
@@ -960,6 +992,48 @@ mod tests {
         let invalid = read::<NewUser>(&json!({ "name": null, "age": 40, "nickname": null })).unwrap_err();
 
         assert_eq!(errors(&invalid), [("name", "The name field is required.")]);
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct EditProfile {
+        name: Sometimes<String>,
+        bio: Sometimes<Option<String>>,
+        age: Sometimes<u8>,
+        email: String,
+    }
+
+    #[test]
+    fn a_sometimes_field_tells_a_missing_value_from_null() {
+        let profile: EditProfile = read(&json!({ "bio": null, "email": "taylor@laravel.com" })).unwrap();
+        assert_eq!(
+            profile,
+            EditProfile {
+                name: Sometimes::Missing,
+                bio: Sometimes::Present(None),
+                age: Sometimes::Missing,
+                email: "taylor@laravel.com".to_owned(),
+            }
+        );
+
+        let profile: EditProfile =
+            read(&json!({ "name": "Taylor", "bio": "Hi", "age": "40", "email": "taylor@laravel.com" })).unwrap();
+        assert_eq!(profile.name, Sometimes::Present("Taylor".to_owned()));
+        assert_eq!(profile.bio, Sometimes::Present(Some("Hi".to_owned())));
+        assert_eq!(profile.age, Sometimes::Present(40));
+    }
+
+    #[test]
+    fn a_sometimes_field_reports_the_values_the_input_sends() {
+        let invalid = read::<EditProfile>(&json!({ "name": null, "age": "forty" })).unwrap_err();
+
+        assert_eq!(
+            errors(&invalid),
+            [
+                ("name", "The name field is required."),
+                ("age", "The age field must be an integer."),
+                ("email", "The email field is required."),
+            ]
+        );
     }
 
     #[derive(Debug, Deserialize)]

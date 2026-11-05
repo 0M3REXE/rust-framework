@@ -2,7 +2,7 @@
 //! and documents them:
 //!
 //! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, MustVerifyEmail, policy}`
-//! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
+//! - `laravel::embed!`, `#[laravel::form]`, `#[laravel::once]` and `#[laravel::test]`
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
@@ -29,6 +29,7 @@ mod embed;
 mod event;
 mod feature;
 mod fill;
+mod form;
 mod from_row;
 mod job;
 mod job_middleware;
@@ -120,6 +121,11 @@ pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Fill, attributes(fill, fills))]
 pub fn fill(input: TokenStream) -> TokenStream {
     expand(input, fill::expand)
+}
+
+#[proc_macro_attribute]
+pub fn form(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(args, input, form::expand)
 }
 
 #[proc_macro]
