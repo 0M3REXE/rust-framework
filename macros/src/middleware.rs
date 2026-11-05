@@ -53,8 +53,8 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let extractions = extracted.iter().zip(&bindings).map(|(ty, binding)| {
         quote_spanned! {ty.span()=>
             let #binding = match ::laravel::http::__extract::<#ty>(&mut __laravel_request).await {
-                ::std::result::Result::Ok(value) => value,
-                ::std::result::Result::Err(rejection) => return ::std::result::Result::Ok(*rejection),
+                ::std::result::Result::Ok(__laravel_value) => __laravel_value,
+                ::std::result::Result::Err(__laravel_rejection) => return ::std::result::Result::Ok(*__laravel_rejection),
             };
         }
     });

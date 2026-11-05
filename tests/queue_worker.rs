@@ -38,6 +38,16 @@ impl Flaky {
 }
 
 #[derive(Serialize, Deserialize)]
+struct Reject;
+
+#[job]
+impl Reject {
+    async fn handle(self) -> laravel::Result<()> {
+        Err(std::io::Error::other("payload \x1b]0;pwned\x07 rejected").into())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 struct Poll;
 
 #[job(queue = "polls")]
@@ -579,6 +589,23 @@ mod sqlite {
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].error, "the job ran longer than its timeout of 100ms");
+    }
+
+    #[tokio::test]
+    async fn job_failures_remove_terminal_escapes_from_the_error() {
+        let (_directory, url) = sqlite("queue-escapes");
+        let app = application(url).await;
+        dispatch(&app, Reject).await;
+
+        let result = work(&app, "").await;
+        let output = result.error_output();
+        let (before, after) = output.split_once(" failed  ").expect(output);
+        let (_duration, error) = after.split_once('\n').expect(output);
+        assert_eq!(
+            before,
+            "Processing jobs from `database:default`. Press Ctrl+C to stop.\nintegration::queue_worker::Reject"
+        );
+        assert_eq!(error, "payload  rejected\n");
     }
 
     #[tokio::test]

@@ -215,8 +215,8 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
         .any(|item| matches!(item, ImplItem::Fn(method) if method.sig.ident == "check"));
     let check = check.then(|| {
         quote! {
-            fn check(message: &Self::Message) -> ::laravel::Result<()> {
-                <#ty>::check(message)
+            fn check(__laravel_message: &Self::Message) -> ::laravel::Result<()> {
+                <#ty>::check(__laravel_message)
             }
         }
     });
@@ -235,10 +235,10 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
             type Message = #message;
 
             fn send(
-                route: Self::Route,
-                message: Self::Message,
+                __laravel_route: Self::Route,
+                __laravel_message: Self::Message,
             ) -> impl ::core::future::Future<Output = ::laravel::Result<()>> + ::core::marker::Send {
-                <#ty>::send(route, message)
+                <#ty>::send(__laravel_route, __laravel_message)
             }
 
             #check

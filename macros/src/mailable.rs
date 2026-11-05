@@ -34,7 +34,7 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
         // needed for fields that aren't `Copy`.
         inserts.push(quote_spanned! {span=>
             #[allow(clippy::needless_borrows_for_generic_args)]
-            data.insert(#key, &self.#ident);
+            __laravel_data.insert(#key, &self.#ident);
         });
         if let Role::Recipient(method) = role {
             recipients.push(quote_spanned!(span=> .#method(&self.#ident)));
@@ -45,9 +45,9 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
         quote!(::laravel::view::ViewData::new())
     } else {
         quote! {{
-            let mut data = ::laravel::view::ViewData::new();
+            let mut __laravel_data = ::laravel::view::ViewData::new();
             #(#inserts)*
-            data
+            __laravel_data
         }}
     };
     let words = words(&name.unraw().to_string());
@@ -69,14 +69,16 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
         (view, None) => {
             let view =
                 view.unwrap_or_else(|| LitStr::new(&format!("mail.{}", words.join("-").to_lowercase()), name.span()));
-            quote!(let message = message.view(::laravel::view::view(#view, #data));)
+            quote!(let __laravel_message = __laravel_message.view(::laravel::view::view(#view, #data));)
         }
-        (None, Some(text)) => quote!(let message = message.text(::laravel::view::view(#text, #data));),
+        (None, Some(text)) => {
+            quote!(let __laravel_message = __laravel_message.text(::laravel::view::view(#text, #data));)
+        }
         (Some(view), Some(text)) => quote! {
-            let data = #data;
-            let message = message
-                .view(::laravel::view::view(#view, ::std::clone::Clone::clone(&data)))
-                .text(::laravel::view::view(#text, data));
+            let __laravel_data = #data;
+            let __laravel_message = __laravel_message
+                .view(::laravel::view::view(#view, ::std::clone::Clone::clone(&__laravel_data)))
+                .text(::laravel::view::view(#text, __laravel_data));
         },
     };
     let (impl_generics, type_generics, where_clause) = mailable.generics.split_for_impl();
@@ -85,9 +87,9 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::laravel::mail::Mailable for #name #type_generics #where_clause {
             fn build(self) -> ::laravel::Result<::laravel::mail::Message> {
-                let message = ::laravel::mail::Message::new().subject(#subject) #(#recipients)*;
+                let __laravel_message = ::laravel::mail::Message::new().subject(#subject) #(#recipients)*;
                 #body
-                ::std::result::Result::Ok(message #(#attachments)*)
+                ::std::result::Result::Ok(__laravel_message #(#attachments)*)
             }
         }
     })

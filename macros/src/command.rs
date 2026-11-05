@@ -1,4 +1,4 @@
-use proc_macro2::TokenStream;
+use proc_macro2::{Group, Ident, TokenStream, TokenTree};
 use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
@@ -181,7 +181,8 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
                 ));
             };
             let ident = &pattern.ident;
-            fields.push(quote! { #(#field_attributes)* pub #ident: #ty });
+            let field = in_module(quote! { #(#field_attributes)* pub #ident: #ty });
+            fields.push(field);
             Parameter::Argument(ident)
         };
         if !field_attributes.is_empty() && !matches!(parameter, Parameter::Argument(_)) {
@@ -201,7 +202,9 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
             Parameter::Provided(binding) => binding.clone(),
             Parameter::Dependency(ty) => {
                 let binding = format_ident!("__laravel_dependency_{index}");
-                resolve.push(quote_spanned! {ty.span()=>
+                let span = ty.span();
+                let ty = in_module(quote!(#ty));
+                resolve.push(quote_spanned! {span=>
                     let #binding: #ty = <#ty as ::laravel::container::__Injectable>::resolve(::core::any::type_name::<Self>()).await?;
                 });
                 quote!(#binding)
@@ -263,10 +266,38 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#path>(),
                 definition: || <#path as ::laravel::console::clap::CommandFactory>::command(),
-                register: |commands| { commands.add::<#path>(); },
+                register: |__laravel_commands| { __laravel_commands.add::<#path>(); },
             }
         }
     })
+}
+
+/// Rewrites the `self::` and `super::` paths in an argument or a type the user wrote beside a command function, so
+/// that they name the same items from inside the command's module, one level down.
+fn in_module(tokens: TokenStream) -> TokenStream {
+    let mut in_path = false;
+    let mut rewritten = TokenStream::new();
+    for token in tokens {
+        let starts_path = !in_path;
+        in_path = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == ':');
+        match token {
+            TokenTree::Ident(ident) if starts_path && ident == "self" => {
+                rewritten.extend([TokenTree::Ident(Ident::new("super", ident.span()))]);
+            }
+            TokenTree::Ident(ident) if starts_path && ident == "super" => {
+                rewritten.extend(quote_spanned!(ident.span()=> super::));
+                rewritten.extend([TokenTree::Ident(ident)]);
+            }
+            TokenTree::Group(group) => {
+                let mut nested = Group::new(group.delimiter(), in_module(group.stream()));
+                nested.set_span(group.span());
+                rewritten.extend([TokenTree::Group(nested)]);
+            }
+            token => rewritten.extend([token]),
+        }
+    }
+
+    rewritten
 }
 
 /// The binding for a `&mut Console` or `&Application` argument, each of which a command takes at most once.

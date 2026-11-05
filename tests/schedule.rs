@@ -1720,6 +1720,28 @@ async fn interrupts_stop_admitting_repeats_and_drain_active_attempts_through_hoo
 }
 
 #[tokio::test]
+async fn task_failures_remove_terminal_escapes_from_the_error() {
+    let app = configure()
+        .with_schedule(|schedule, _| {
+            schedule
+                .call(|| async {
+                    Err(laravel::Error::from(std::io::Error::other(
+                        "payload \x1b]0;pwned\x07 rejected",
+                    )))
+                })
+                .name("reject");
+        })
+        .create();
+    let result = app.command("schedule:run").await;
+    result.assert_exit_code(1);
+    let output = result.error_output();
+    let (task, after) = output.split_once(" failed  ").expect(output);
+    let (_duration, error) = after.split_once('\n').expect(output);
+    assert_eq!(task, "reject");
+    assert_eq!(error, "payload  rejected\n");
+}
+
+#[tokio::test]
 async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppresses_progress() {
     let app = configure()
         .with_schedule(|schedule, _| {

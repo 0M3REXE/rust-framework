@@ -15,6 +15,7 @@ use self::control::{Next, Signals};
 use super::QueueManager;
 use super::events::JobOutcome;
 use super::worker::{Processed, Worker};
+use crate::console::markup::clean;
 use crate::console::theme::elapsed;
 use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
@@ -146,8 +147,9 @@ impl Work {
                     });
                     error_wait = Some(wait);
                     console.error(format!(
-                        "couldn't reserve a job, trying again in {}: {error}",
-                        elapsed(wait)
+                        "couldn't reserve a job, trying again in {}: {}",
+                        elapsed(wait),
+                        clean(&error.to_string())
                     ));
                     Context::expect("queue:work").report_rendered(&error);
                     Some(wait)
@@ -194,7 +196,7 @@ fn write(
         Ok(processed) => report(&processed, console),
         Err(error) if stops_worker(&error) => return Some(error),
         Err(error) => {
-            console.error(format!("a job couldn't be settled: {error}"));
+            console.error(format!("a job couldn't be settled: {}", clean(&error.to_string())));
             Context::expect("queue:work").report_rendered(&error);
         }
     }
@@ -212,7 +214,7 @@ fn report(processed: &Processed, console: &mut Console) {
     };
     if let Some(error) = &processed.error {
         line.push('\n');
-        line.push_str(error);
+        line.push_str(&clean(error));
     }
     match processed.outcome {
         JobOutcome::Succeeded => console.success(line),

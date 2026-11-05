@@ -49,7 +49,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             /// `from_env` records invalid and missing required values in `env`, and they stop the
             /// application from starting.
             pub fn from_env(env: &::laravel::config::Env) -> Self {
-                let default = <Self as ::std::default::Default>::default();
+                let __laravel_default = <Self as ::std::default::Default>::default();
 
                 Self { #(#reads),* }
             }
@@ -59,7 +59,9 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             ::laravel::config::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#name>(),
-                configure: |config, env| ::laravel::config::__configure(config, env, #name::from_env),
+                configure: |__laravel_config, __laravel_env| {
+                    ::laravel::config::__configure(__laravel_config, __laravel_env, #name::from_env)
+                },
             }
         }
     })
@@ -206,7 +208,7 @@ impl<'a> Field<'a> {
     fn read(&self) -> TokenStream {
         let ident = &self.ident;
         let Some(source) = &self.source else {
-            return quote!(#ident: default.#ident);
+            return quote!(#ident: __laravel_default.#ident);
         };
 
         let optional = option_inner(self.ty);
@@ -226,9 +228,9 @@ impl<'a> Field<'a> {
         };
 
         if optional.is_some() {
-            quote!(#ident: #value.or(default.#ident))
+            quote!(#ident: #value.or(__laravel_default.#ident))
         } else {
-            quote!(#ident: #value.unwrap_or(default.#ident))
+            quote!(#ident: #value.unwrap_or(__laravel_default.#ident))
         }
     }
 
@@ -408,10 +410,10 @@ impl Format {
         match self {
             Self::Duration(unit) => {
                 let unit = unit.parser();
-                quote!(env.get::<#unit>(#name).map(|duration| ::std::convert::Into::into(duration.0)))
+                quote!(env.get::<#unit>(#name).map(|__laravel_duration| ::std::convert::Into::into(__laravel_duration.0)))
             }
             Self::List(separator) => quote!(
-                env.get::<::std::string::String>(#name).map(|list| ::laravel::config::__split(&list, #separator))
+                env.get::<::std::string::String>(#name).map(|__laravel_list| ::laravel::config::__split(&__laravel_list, #separator))
             ),
             Self::FromStr => quote_spanned!(value_ty.span()=> env.get::<#value_ty>(#name)),
         }

@@ -63,6 +63,9 @@ impl HeadConfig {
 
     /// Name the Inertia prop that carries the head, `head` by default. Pass the same name to the
     /// client's `serverHead` option: `head.inertia_prop("_head")` with `serverHead: '_head'`.
+    ///
+    /// A page or shared prop with this name fails the request with a server error, since the client
+    /// adds the prop's strings to the document head as HTML.
     pub fn inertia_prop(&mut self, name: impl Into<String>) -> &mut Self {
         self.inertia_prop = name.into();
         self

@@ -113,6 +113,44 @@ async fn list_queues(
     Ok(())
 }
 
+/// A command in a module of its own, whose types name its parent module's items with `super::`.
+mod reports {
+    use laravel::console::clap;
+
+    pub struct Report {
+        pub title: &'static str,
+    }
+
+    #[derive(Clone, Debug, clap::ValueEnum)]
+    pub enum Format {
+        Csv,
+        Pdf,
+    }
+
+    pub fn shout(title: &str) -> Result<String, String> {
+        if title.is_empty() {
+            return Err("the heading is empty".to_owned());
+        }
+
+        Ok(title.to_uppercase())
+    }
+
+    pub mod commands {
+        use laravel::console::{Console, command};
+        use laravel::container::Inject;
+
+        #[command("reports:export")]
+        pub async fn export(
+            #[arg(long, value_enum)] format: Option<super::Format>,
+            #[arg(long, value_parser = super::shout)] heading: Option<String>,
+            report: Inject<super::Report>,
+            console: &mut Console,
+        ) {
+            console.line(format!("{} as {format:?} under {heading:?}", report.title));
+        }
+    }
+}
+
 fn configure() -> ApplicationBuilder {
     Application::configure()
         .replace_env(Env::default())
@@ -123,13 +161,15 @@ fn configure() -> ApplicationBuilder {
         })
         .with_services(|services| {
             services.instance(Mailer);
+            services.instance(reports::Report { title: "Sales" });
         })
         .with_commands(|commands: &mut Commands, _| {
             commands
                 .add::<send_emails>()
                 .add::<check_queue>()
                 .add::<work>()
-                .add::<list_queues>();
+                .add::<list_queues>()
+                .add::<reports::commands::export>();
         })
 }
 
@@ -229,6 +269,16 @@ async fn function_commands_trap_signals_through_the_console() {
         .await
         .assert_successful()
         .assert_error_output_contains("Stopped cleanly.");
+}
+
+#[tokio::test]
+async fn function_commands_take_types_named_relative_to_their_module() {
+    let app = configure().create();
+
+    app.command("reports:export --format pdf --heading q3")
+        .await
+        .assert_successful()
+        .assert_output_contains(r#"Sales as Some(Pdf) under Some("Q3")"#);
 }
 
 #[tokio::test]

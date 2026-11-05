@@ -117,7 +117,7 @@ fn app() -> Application {
                     Ok::<_, laravel::Error>(inertia.render(
                         "Posts/Show",
                         props! {
-                            "head" => "<title>Hello</title>",
+                            "title" => "Hello",
                             "visits" => visits,
                             "team" => request.header("x-team").map(str::to_owned),
                             "reviews" => inertia::optional(|| async { ["Great"] }),
@@ -702,11 +702,11 @@ async fn pages_reload_as_the_client_that_visited_them() {
     page.reload_only(&["reviews"])
         .await
         .equals("reviews", ["Great"])
-        .missing("head")
+        .missing("title")
         .missing("appName");
-    page.reload_except(&["head"])
+    page.reload_except(&["title"])
         .await
-        .missing("head")
+        .missing("title")
         .equals("reviews", ["Great"])
         .equals("appName", "Test");
 }

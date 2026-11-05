@@ -16,8 +16,8 @@ pub(crate) fn expand_json(input: DeriveInput) -> TokenStream {
             #(#predicates,)*
             for<'__decode> #name #types: ::laravel::db::__DeserializeOwned,
         {
-            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
-                <::laravel::db::Json<Self> as ::laravel::db::Decode>::decode(row, index).map(|json| json.0)
+            fn decode(__laravel_row: &::laravel::db::AnyRow, __laravel_index: usize) -> ::laravel::Result<Self> {
+                <::laravel::db::Json<Self> as ::laravel::db::Decode>::decode(__laravel_row, __laravel_index).map(|__laravel_json| __laravel_json.0)
             }
         }
     };
@@ -46,8 +46,8 @@ pub(crate) fn expand_enum(input: DeriveInput) -> syn::Result<TokenStream> {
     let (implementation, types, constraints) = input.generics.split_for_impl();
     let decode = quote! {
         impl #implementation ::laravel::db::Decode for #name #types #constraints {
-            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
-                ::laravel::db::__decode_enum(row, index)
+            fn decode(__laravel_row: &::laravel::db::AnyRow, __laravel_index: usize) -> ::laravel::Result<Self> {
+                ::laravel::db::__decode_enum(__laravel_row, __laravel_index)
             }
         }
     };
@@ -78,17 +78,17 @@ fn binding(name: &Ident, mut generics: Generics, encode: Ident, null: Ident) -> 
         impl #implementation ::core::convert::From<#name #types>
             for ::laravel::db::Value<'_> #constraints
         {
-            fn from(value: #name #types) -> Self { Self::#encode(value) }
+            fn from(__laravel_value: #name #types) -> Self { Self::#encode(__laravel_value) }
         }
         impl #implementation ::core::convert::From<&#name #types>
             for ::laravel::db::Value<'_> #constraints
         {
-            fn from(value: &#name #types) -> Self { Self::#encode(value) }
+            fn from(__laravel_value: &#name #types) -> Self { Self::#encode(__laravel_value) }
         }
         impl #implementation ::core::convert::From<&&#name #types>
             for ::laravel::db::Value<'_> #constraints
         {
-            fn from(value: &&#name #types) -> Self { Self::#encode(*value) }
+            fn from(__laravel_value: &&#name #types) -> Self { Self::#encode(*__laravel_value) }
         }
     }
 }

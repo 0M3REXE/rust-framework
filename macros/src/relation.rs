@@ -196,10 +196,10 @@ impl Relation {
             quote! {
                 #[doc(hidden)]
                 fn #function<S: ::laravel::model::__serde::Serializer>(
-                    field: &#ty,
-                    serializer: S,
+                    __laravel_field: &#ty,
+                    __laravel_serializer: S,
                 ) -> ::core::result::Result<S::Ok, S::Error> {
-                    field.__serialize(&[#(#keys),*], serializer)
+                    __laravel_field.__serialize(&[#(#keys),*], __laravel_serializer)
                 }
             }
         });
@@ -210,9 +210,9 @@ impl Relation {
             quote! {
                 #[doc(hidden)]
                 fn #function<'de, D: ::laravel::model::__serde::Deserializer<'de>>(
-                    deserializer: D,
+                    __laravel_deserializer: D,
                 ) -> ::core::result::Result<#ty, D::Error> {
-                    <#ty>::__deserialize(deserializer, #name, &[#(#keys),*])
+                    <#ty>::__deserialize(__laravel_deserializer, #name, &[#(#keys),*])
                 }
             }
         });
@@ -244,15 +244,14 @@ impl Relation {
         } = self;
         let definition = self.definition(model, columns, key)?;
         let field = ident.unraw().to_string();
-        let static_name = format_ident!(
-            "__LARAVEL_{}_{}",
-            snake_case(&model.to_string()).to_uppercase(),
-            field.to_uppercase()
-        );
+        let static_name = format_ident!("__LARAVEL_{model}_{field}");
         let relation = quote!(::laravel::model::AnyRelation<#model, #related>);
 
         let definition = quote! {
             #[doc(hidden)]
+            // Named as the model and field are written, which snake-casing could make alike, such as
+            // `User::post_tags` and `UserPost::tags`.
+            #[allow(non_upper_case_globals)]
             static #static_name: &'static dyn #relation = &#definition;
         };
         let method = if self.kind == Kind::BelongsToMany {
@@ -274,7 +273,7 @@ impl Relation {
             }
         };
         let lookup = quote_spanned! {ty.span()=>
-            if method == ::laravel::model::__method_id(&Self::#ident) {
+            if __laravel_method == ::laravel::model::__method_id(&Self::#ident) {
                 return ::core::option::Option::Some(&#static_name);
             }
         };
@@ -317,7 +316,7 @@ impl Relation {
                             #model::#foreign,
                             #owner,
                             ::core::borrow::Borrow::borrow(&#ident),
-                            |model| &mut model.#ident,
+                            |__laravel_model| &mut __laravel_model.#ident,
                             #name,
                         ))
                     }
@@ -378,10 +377,10 @@ impl Relation {
         let parent = snake_case(&model.to_string());
         let related_name = snake_case(&self.related_name);
         let definition = quote!(::laravel::model::Definition::<#model, #related, _, #ty>);
-        let field = quote!(|model| &mut model.#ident);
+        let field = quote!(|__laravel_model| &mut __laravel_model.#ident);
         let key_of = |column: &Column| {
             let ident = &column.ident;
-            quote!(|model| ::laravel::model::ForeignKey::key(&model.#ident))
+            quote!(|__laravel_model| ::laravel::model::ForeignKey::key(&__laravel_model.#ident))
         };
 
         Ok(match self.kind {
@@ -447,7 +446,7 @@ impl Relation {
                             related_column: #related_column,
                         },
                         <#model as #model_trait>::META.key.name(),
-                        |model| ::core::option::Option::Some(&model.#key_ident),
+                        |__laravel_model| ::core::option::Option::Some(&__laravel_model.#key_ident),
                         <#related as #model_trait>::META.key.name(),
                         #field,
                     )
@@ -467,7 +466,7 @@ impl Relation {
         let owner = self.owner()?;
 
         Ok(Some(quote! {
-            let query = ::laravel::model::__owned_by(query, #foreign, #owner, parents).await?;
+            let __laravel_query = ::laravel::model::__owned_by(__laravel_query, #foreign, #owner, __laravel_parents).await?;
         }))
     }
 

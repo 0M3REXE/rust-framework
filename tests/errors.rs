@@ -16,6 +16,8 @@ use serde_json::json;
 
 use crate::support::{TempDir, WithDir};
 
+use self::refunds::Refund;
+
 #[derive(Debug, thiserror::Error)]
 #[error("The card was declined")]
 struct PaymentFailed;
@@ -949,17 +951,28 @@ async fn the_application_configures_exceptions_with_the_final_config() {
 #[status(409)]
 struct BookingConflict;
 
-#[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
-#[status(400)]
-enum Refund {
-    #[error("The card was declined: {reason}")]
-    #[status(StatusCode::PAYMENT_REQUIRED)]
-    Declined { reason: &'static str },
-    #[error("The amount {0} is below the minimum")]
-    #[status(422)]
-    BelowMinimum(u64),
-    #[error("The refund window has closed")]
-    Closed,
+/// The refund errors beside a middleware named `error`, which is a unit struct that a parameter
+/// named `error` in the derived status lookup would match.
+mod refunds {
+    use laravel::http::{Next, Request, Response, StatusCode};
+
+    #[laravel::http::middleware]
+    pub(super) async fn error(request: Request, next: Next) -> Response {
+        next.run(request).await
+    }
+
+    #[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
+    #[status(400)]
+    pub(super) enum Refund {
+        #[error("The card was declined: {reason}")]
+        #[status(StatusCode::PAYMENT_REQUIRED)]
+        Declined { reason: &'static str },
+        #[error("The amount {0} is below the minimum")]
+        #[status(422)]
+        BelowMinimum(u64),
+        #[error("The refund window has closed")]
+        Closed,
+    }
 }
 
 #[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
@@ -986,10 +999,12 @@ async fn derived_statuses_respond_by_type_and_variant_unless_the_application_map
                     Err::<(), _>(BookingConflict).context("Booking failed")?;
                     Ok::<_, laravel::Error>(())
                 });
-                route.post("/declined", || async {
-                    Err::<(), _>(Refund::Declined { reason: "expired" })?;
-                    Ok::<_, laravel::Error>(())
-                });
+                route
+                    .post("/declined", || async {
+                        Err::<(), _>(Refund::Declined { reason: "expired" })?;
+                        Ok::<_, laravel::Error>(())
+                    })
+                    .middleware(refunds::error);
                 route.post("/small", || async {
                     Err::<(), _>(Refund::BelowMinimum(10))?;
                     Ok::<_, laravel::Error>(())

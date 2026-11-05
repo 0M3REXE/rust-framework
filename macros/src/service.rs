@@ -46,7 +46,7 @@ pub(crate) fn expand_singleton(args: TokenStream, function: ItemFn) -> syn::Resu
             ::laravel::container::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name_of_val(&#name),
-                register: |app| { #register },
+                register: |__laravel_app| { #register },
             }
         }
     })
@@ -116,7 +116,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> syn::Result<TokenStream> {
             ::laravel::container::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#name>(),
-                register: |app| { #register },
+                register: |__laravel_app| { #register },
             }
         }
     })
@@ -147,16 +147,19 @@ fn field_value(field: &syn::Field) -> syn::Result<TokenStream> {
 }
 
 fn dependency(ty: &Type) -> TokenStream {
-    quote_spanned!(ty.span()=> <#ty as ::laravel::container::__Dependency>::resolve(&container).await?)
+    quote_spanned!(ty.span()=> <#ty as ::laravel::container::__Dependency>::resolve(&__laravel_container).await?)
 }
 
 fn register(build: TokenStream, contracts: &[Type], transient: bool) -> TokenStream {
-    let contracts = contracts
-        .iter()
-        .map(|contract| quote_spanned!(contract.span()=> .__contract::<#contract>(|service| service)));
+    let contracts = contracts.iter().map(
+        |contract| quote_spanned!(contract.span()=> .__contract::<#contract>(|__laravel_service| __laravel_service)),
+    );
 
     quote! {
-        app.__service(|container: ::laravel::container::Container| async move { #build }, #transient)
+        __laravel_app.__service(
+            |__laravel_container: ::laravel::container::Container| async move { #build },
+            #transient,
+        )
             #(#contracts)*;
     }
 }

@@ -163,7 +163,7 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
         let span = password.ty.span();
         (
             quote_spanned!(span=> ::laravel::auth::__private::PasswordField::password(&self.#field)),
-            quote_spanned!(span=> ::laravel::auth::__private::PasswordField::set_password(&mut self.#field, password)),
+            quote_spanned!(span=> ::laravel::auth::__private::PasswordField::set_password(&mut self.#field, __laravel_password)),
         )
     };
     let (remember_token, set_remember_token) = {
@@ -172,7 +172,7 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
         (
             quote_spanned!(span=> ::laravel::auth::__private::RememberTokenField::remember_token(&self.#field)),
             quote_spanned!(span=>
-                ::laravel::auth::__private::RememberTokenField::set_remember_token(&mut self.#field, token)
+                ::laravel::auth::__private::RememberTokenField::set_remember_token(&mut self.#field, __laravel_token)
             ),
         )
     };
@@ -202,11 +202,11 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
         impl #impl_generics ::laravel::auth::__private::DerivedAuthenticatable for #name #type_generics #where_clause {
             const USERNAME: ::std::option::Option<&'static str> = #username;
 
-            fn set_password(&mut self, password: ::laravel::hash::PasswordHash) {
+            fn set_password(&mut self, __laravel_password: ::laravel::hash::PasswordHash) {
                 #set_password
             }
 
-            fn set_remember_token(&mut self, token: ::std::string::String) {
+            fn set_remember_token(&mut self, __laravel_token: ::std::string::String) {
                 #set_remember_token
             }
         }
@@ -229,7 +229,7 @@ pub(crate) fn expand_must_verify_email(user: DeriveInput) -> syn::Result<TokenSt
         ::laravel::auth::__private::EmailVerifiedField::verified(&self.#verified_field)
     );
     let verify = quote_spanned!(verified_at.ty.span()=>
-        ::laravel::auth::__private::EmailVerifiedField::verify(&mut user.#verified_field)
+        ::laravel::auth::__private::EmailVerifiedField::verify(&mut __laravel_user.#verified_field)
     );
     if !user.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
@@ -257,14 +257,14 @@ pub(crate) fn expand_must_verify_email(user: DeriveInput) -> syn::Result<TokenSt
         ::laravel::__inventory::submit! {
             ::laravel::auth::__VerifiedUser {
                 user: ::core::any::TypeId::of::<#name>,
-                verified: |user| {
+                verified: |__laravel_user| {
                     ::core::option::Option::is_some_and(
-                        <dyn ::core::any::Any>::downcast_ref::<#name>(user),
+                        <dyn ::core::any::Any>::downcast_ref::<#name>(__laravel_user),
                         <#name as ::laravel::auth::MustVerifyEmail>::has_verified_email,
                     )
                 },
-                verify: |user| {
-                    if let ::core::option::Option::Some(user) = <dyn ::core::any::Any>::downcast_mut::<#name>(user) {
+                verify: |__laravel_user| {
+                    if let ::core::option::Option::Some(__laravel_user) = <dyn ::core::any::Any>::downcast_mut::<#name>(__laravel_user) {
                         #verify
                     }
                 },

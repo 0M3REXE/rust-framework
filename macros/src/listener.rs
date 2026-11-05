@@ -124,7 +124,7 @@ fn expand_function(listen: TokenStream, function: ItemFn) -> syn::Result<TokenSt
             ::laravel::event::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name_of_val(&#name),
-                register: |events| { events.#listen(#name); },
+                register: |__laravel_events| { __laravel_events.#listen(#name); },
             }
         }
     })
@@ -320,7 +320,7 @@ fn registration(ty: &Type) -> TokenStream {
             ::laravel::event::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: ::std::any::type_name::<#ty>,
-                register: |events| { events.__listen_queued::<#ty>(); },
+                register: |__laravel_events| { __laravel_events.__listen_queued::<#ty>(); },
             }
         }
     }

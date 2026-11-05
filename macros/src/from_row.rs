@@ -37,7 +37,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             (false, _) => (quote!(#ty), quote!()),
             (true, Some(inner)) => (
                 quote!(::core::option::Option<::laravel::db::Json<::core::option::Option<#inner>>>),
-                quote!(.and_then(|value| value.0)),
+                quote!(.and_then(|__laravel_value| __laravel_value.0)),
             ),
             (true, None) => (quote!(::laravel::db::Json<#ty>), quote!(.0)),
         };
@@ -46,13 +46,13 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             .make_where_clause()
             .predicates
             .push(parse_quote_spanned!(span=> #decoded: ::laravel::db::Decode));
-        assignments.push(quote_spanned!(span=> #ident: row.try_get::<#decoded>(#column)? #unwrap));
+        assignments.push(quote_spanned!(span=> #ident: __laravel_row.try_get::<#decoded>(#column)? #unwrap));
     }
     let (implementation, types, constraints) = generics.split_for_impl();
 
     Ok(quote! {
         impl #implementation ::laravel::db::FromRow for #name #types #constraints {
-            fn from_row(row: &::laravel::db::AnyRow) -> ::laravel::Result<Self> {
+            fn from_row(__laravel_row: &::laravel::db::AnyRow) -> ::laravel::Result<Self> {
                 ::core::result::Result::Ok(Self { #(#assignments),* })
             }
         }
