@@ -432,7 +432,10 @@ impl ExceptionHandler {
         }
 
         for report in &self.exceptions.reporters {
-            report(error);
+            // A reporter's panic would escape every error boundary, so log it instead...
+            if let Err(panicked) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| report(error))) {
+                log(&panic::into_error(&*panicked), false);
+            }
         }
         log(error, console_rendered);
 
