@@ -7,7 +7,7 @@ use laravel::http::StatusCode;
 use laravel::http::{Json, Redirect, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
+use laravel::validation::{Rule, Rules, Sometimes, Valid, Validate, ValidatesRequest, ValidationError, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::borrow::Borrow;
@@ -30,6 +30,13 @@ struct Address {
     #[validate(required)]
     city: String,
     country: String,
+}
+
+// Without `#[serde(default)]`, so the framework's decoder tells a missing field from an empty one...
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct Rename {
+    nickname: Sometimes<String>,
 }
 
 async fn store(Valid(user): Valid<NewUser>) -> Json<NewUser> {
@@ -66,6 +73,9 @@ fn app() -> Application {
                 route.get("/users", store);
                 route.post("/manual", manual);
                 route.post("/login", login);
+                route.post("/nicknames", |Valid(rename): Valid<Rename>| async move {
+                    Json(json!({ "nickname": rename.nickname.present() }))
+                });
                 route.post(
                     "/addresses",
                     |Valid(address): Valid<Address>| async move { Json(address) },
@@ -152,6 +162,33 @@ async fn blank_and_null_strings_without_rules_are_required() {
         .await
         .assert_status(422)
         .assert_json_path("errors", json!({ "country": ["The country field must be a string."] }));
+}
+
+#[tokio::test]
+async fn a_sometimes_string_without_rules_is_required_only_when_sent() {
+    let app = app();
+    let required = json!({ "nickname": ["The nickname field is required."] });
+
+    app.post("/api/nicknames")
+        .form([("nickname", "")])
+        .await
+        .assert_status(422)
+        .assert_json_path("errors", &required);
+    app.post("/api/nicknames")
+        .json(json!({ "nickname": null }))
+        .await
+        .assert_status(422)
+        .assert_json_path("errors", &required);
+    app.post("/api/nicknames")
+        .form([("other", "")])
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "nickname": null }));
+    app.post("/api/nicknames")
+        .form([("nickname", "Taylor")])
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "nickname": "Taylor" }));
 }
 
 #[tokio::test]

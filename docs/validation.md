@@ -111,7 +111,7 @@ pub struct StorePost {
 
 Ordinary rules, such as `max_length` and `date`, skip a field that's missing, blank, or `null`. Add `required` when an empty value should fail.
 
-An `Option` field can't tell a missing field from a `null` one. When that difference matters, such as in a `PATCH` request that sends only the changed fields, declare the field as `Sometimes<T>` with `#[serde(default)]`. Validation skips every rule of a `Sometimes` field that the request leaves out, `required` included. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows a complete example.
+An `Option` field can't tell a missing field from a `null` one. When that difference matters, such as in a `PATCH` request that sends only the changed fields, declare the field as `Sometimes<T>`. Validation skips every rule of a `Sometimes` field that the request leaves out, `required` included. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows a complete example.
 
 <a name="bail"></a>
 ### Stopping on a field's first failure

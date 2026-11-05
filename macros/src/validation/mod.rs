@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::ParseStream;
 use syn::spanned::Spanned;
-use syn::{Attribute, Data, DeriveInput, Fields, Type};
+use syn::{Data, DeriveInput, Fields, Type};
 
 use crate::syntax::{option_inner, sometimes_inner, type_argument};
 use entries::{Children, Entry, ParsedRules, Scope, Target};
@@ -36,7 +36,6 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let mut detects_children = false;
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
-        require_sometimes_default(&input.attrs, field)?;
         let sometimes_field = sometimes_inner(&field.ty);
         let (nullable, ty) = optional(sometimes_field.unwrap_or(&field.ty));
         let item = type_argument(ty, "Vec").map(optional);
@@ -197,25 +196,4 @@ fn depends_on_generics(ty: &Type, generics: &syn::Generics) -> bool {
 /// Whether the type is an `Option`, and the type it holds.
 fn optional(ty: &Type) -> (bool, &Type) {
     option_inner(ty).map_or((false, ty), |inner| (true, inner))
-}
-
-/// Fail unless a `Sometimes` field, or its struct, has `#[serde(default)]`. Without it, serde decodes a
-/// missing `Sometimes<Option<T>>` as `Present(None)`, which clears the column.
-fn require_sometimes_default(container: &[Attribute], field: &syn::Field) -> syn::Result<()> {
-    if sometimes_inner(&field.ty).is_none() || serde_default(container) || serde_default(&field.attrs) {
-        return Ok(());
-    }
-
-    Err(syn::Error::new_spanned(
-        &field.ty,
-        "a `Sometimes` field needs `#[serde(default)]`, so a request that leaves it out decodes as `Sometimes::Missing`",
-    ))
-}
-
-/// Whether the attributes include serde's `default`, as `#[serde(default)]` or `#[serde(default = "..")]`.
-fn serde_default(attrs: &[Attribute]) -> bool {
-    attrs.iter().filter(|attr| attr.path().is_ident("serde")).any(|attr| {
-        attr.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-            .is_ok_and(|metas| metas.iter().any(|meta| meta.path().is_ident("default")))
-    })
 }

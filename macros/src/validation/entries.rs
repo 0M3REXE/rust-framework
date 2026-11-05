@@ -218,7 +218,7 @@ fn rule_alternative(name: &str) -> Option<&'static str> {
         "in" => "use `one_of`",
         "not_in" => "use `not_one_of`",
         "nullable" => "declare the field as `Option<T>`",
-        "sometimes" => "declare the field as `Sometimes<T>` with `#[serde(default)]`",
+        "sometimes" => "declare the field as `Sometimes<T>`",
         "integer" | "numeric" => "declare the field with a numeric type, such as `u32` or `f64`",
         "boolean" => "declare the field as `bool`",
         "array" => "declare the field as a `Vec` or map",
