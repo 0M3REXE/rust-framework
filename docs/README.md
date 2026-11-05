@@ -80,21 +80,6 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Task scheduling](scheduling.md)
 - [Package development](packages.md)
 
-## Utilities
-
-- [Dates and time](time.md)
-- [Lottery](lottery.md)
-- [Strings](strings.md)
-
-## Security
-
-- [Authentication](authentication.md)
-- [Authorization](authorization.md)
-- [Email verification](verification.md)
-- [Encryption](encryption.md)
-- [Hashing](hashing.md)
-- [Resetting passwords](passwords.md)
-
 ## Database
 
 - [Getting started](database.md)
@@ -108,6 +93,21 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 
 - [Getting started](models.md)
 - [Relationships](model-relationships.md)
+
+## Security
+
+- [Authentication](authentication.md)
+- [Authorization](authorization.md)
+- [Email verification](verification.md)
+- [Encryption](encryption.md)
+- [Hashing](hashing.md)
+- [Resetting passwords](passwords.md)
+
+## Utilities
+
+- [Dates and time](time.md)
+- [Lottery](lottery.md)
+- [Strings](strings.md)
 
 ## Testing
 
