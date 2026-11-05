@@ -589,12 +589,7 @@ impl Task {
                 command.args(&self.arguments);
                 command
             }
-            Action::Shell(script) => {
-                let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-                let mut command = Command::new(shell);
-                command.arg(flag).arg(script);
-                command
-            }
+            Action::Shell(script) => crate::process::shell(script),
         };
 
         command
