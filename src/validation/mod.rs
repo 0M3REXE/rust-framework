@@ -33,9 +33,9 @@
 //! errors for a huge list of bad items name only the first items.
 //!
 //! The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and
-//! `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](crate::hash::Password) fields by
-//! their written type, so type aliases, `flatten`, and `deserialize_with` need a manual [`Validate`]
-//! implementation. Field names can't contain dots, which mean nesting in rule paths. Serde's
+//! `skip`. It recognizes `String`, `Option`, `Vec`, [`Patch`], and [`Password`](crate::hash::Password)
+//! fields by their written type, so type aliases, `flatten`, and `deserialize_with` need a manual
+//! [`Validate`] implementation. Field names can't contain dots, which mean nesting in rule paths. Serde's
 //! `untagged` and `flatten` buffering may convert numbers through floating point before a
 //! [`Decimal`](crate::numeric::Decimal) field sees them, so send quoted decimal strings on those paths.
 //!
@@ -89,8 +89,10 @@ mod collections;
 #[cfg(feature = "database")]
 mod database;
 mod passwords;
+mod patch;
 #[cfg(feature = "database")]
 pub use database::{Exists, Unique};
+pub use patch::Patch;
 mod dates;
 mod files;
 pub(crate) mod messages;
@@ -492,6 +494,7 @@ enum Each {
 struct Definition {
     rules: Vec<Rule>,
     nullable: bool,
+    sometimes: bool,
     aliases: Vec<String>,
     children: Option<Children>,
     nullable_items: bool,
@@ -689,6 +692,15 @@ impl Rules {
         self
     }
 
+    /// Check a field only when the input has it, skipping every rule of a missing field, including
+    /// `required`, as Laravel Classic's `sometimes` does. The derive calls it for a
+    /// [`Patch`] field.
+    #[must_use]
+    pub fn sometimes(mut self, name: impl Into<String>) -> Self {
+        self.0.entry(name.into()).or_default().sometimes = true;
+        self
+    }
+
     /// Accept another input name, as with serde's `alias`. The primary name wins.
     #[must_use]
     pub fn alias(mut self, name: impl Into<String>, alias: impl Into<String>) -> Self {
@@ -856,6 +868,9 @@ impl Rules {
                 request,
                 message_key: None,
             };
+            if value.is_none() && definition.sometimes {
+                continue;
+            }
             if !validate_rules(&definition.rules, definition.nullable, &field, validation).await? {
                 continue;
             }

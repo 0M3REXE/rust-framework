@@ -277,6 +277,10 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
             "unknown validation rule `nullable`; declare the field as `Option<T>`",
         ),
         (
+            quote!(#[validate(sometimes)]),
+            "unknown validation rule `sometimes`; declare the field as `Patch<T>` with `#[serde(default)]`",
+        ),
+        (
             quote!(#[validate(unique)]),
             "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
         ),
@@ -869,4 +873,51 @@ fn rejects_rules_it_cannot_apply_reliably() {
             Some("`Validate` requires a struct with named fields")
         );
     }
+}
+
+#[test]
+fn a_patch_field_checks_its_value_only_when_present() {
+    let result = expand(syn::parse_quote!(
+        struct EditProfile {
+            #[serde(default)]
+            #[validate(required, max_length = 255)]
+            name: Patch<String>,
+            #[serde(default)]
+            #[validate(max_length = 1000)]
+            bio: laravel::validation::Patch<Option<String>>,
+        }
+    ))
+    .unwrap()
+    .to_string();
+    assert!(result.contains(". sometimes (\"name\")"), "{result}");
+    assert!(!result.contains(". nullable (\"name\")"), "{result}");
+    assert!(
+        result.contains(". nullable (\"bio\") . sometimes (\"bio\")"),
+        "{result}"
+    );
+    assert!(
+        result.contains("Children :: < String >"),
+        "the rules check the type inside `Patch`: {result}"
+    );
+
+    let defaulted = expand(syn::parse_quote!(
+        #[serde(default)]
+        struct EditProfile {
+            bio: Patch<Option<String>>,
+        }
+    ));
+    assert!(defaulted.is_ok(), "the struct's `#[serde(default)]` covers its fields");
+
+    let error = expand(syn::parse_quote!(
+        struct EditProfile {
+            #[serde(rename = "about")]
+            bio: Patch<Option<String>>,
+        }
+    ))
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        error,
+        "a `Patch` field needs `#[serde(default)]`, so a request that leaves it out decodes as `Patch::Missing`"
+    );
 }
