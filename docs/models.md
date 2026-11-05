@@ -522,9 +522,9 @@ pub async fn update(Authenticated(mut user): Authenticated<User>, Valid(input): 
 
 A request with `{"name": "Taylor"}` changes the name and keeps the bio. A request with `{"bio": null}` clears the bio and keeps the name.
 
-Validation checks a `Sometimes` field only when the request sends it. Here, `required` accepts a request without `name`, and rejects a `name` that's `null` or blank. A `Sometimes<String>` without `required` still needs text when the request sends it, so an empty `name` fails with "The name field is required."
+Validation checks a `Sometimes` field only when the request sends it. Here, `required` accepts a request without `name`, and rejects a `name` that's `null` or blank. A `Sometimes<String>` field that the request sends must hold text, even without `required`. To let a sent field be empty, declare it `Sometimes<Option<String>>`.
 
-To see what the request sent, match on the field, or call `present`, `is_missing`, or `into_option`, which work like their `Option` counterparts. `is_cleared` is true when a `Sometimes<Option<T>>` field is `null`:
+To see what the request sent, match on the field, or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_cleared()` says whether a `Sometimes<Option<T>>` field was sent as `null`:
 
 ```rust
 pub async fn update(
@@ -544,7 +544,7 @@ pub async fn update(
 }
 ```
 
-A create skips a missing `Sometimes` field too, and the column gets its database default. Declare the fields that a create needs without `Sometimes`, so validation requires them. When a create misses a required column because the request left out its `Sometimes` field, the error says so.
+A create skips a missing `Sometimes` field too, and the column gets its database default. Declare the fields that a create needs without `Sometimes`, so validation requires them.
 
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
