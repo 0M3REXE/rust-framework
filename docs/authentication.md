@@ -160,7 +160,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 }
 ```
 
-When the email or password is wrong, `attempt` fails as a [validation](validation.md) error does. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. A failure takes as long whether or not the account exists, so an attacker can't use the timing to find out who has one.
+When the email or password is wrong, `attempt` fails as a [validation](validation.md) error does. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If `User` marks a field `#[auth(username)]`, the error goes on that field instead, so give the form field the same name. A failure takes as long whether or not the account exists, so an attacker can't use the timing to find out who has one.
 
 On success, `attempt` gives the session a new ID, stores the user in it, and returns the user. `Redirect::intended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the route you give it.
 

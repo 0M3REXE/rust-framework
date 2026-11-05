@@ -367,7 +367,7 @@ impl<M> fmt::Debug for Changes<M> {
 /// use laravel::event::{Event, listener};
 /// use laravel::model::Created;
 ///
-/// #[listener(after_commit)]
+/// #[listener]
 /// async fn send_welcome(event: Event<Created<User>>) -> laravel::Result<()> {
 ///     let address = &event.model.email;
 ///     Ok(())

@@ -313,10 +313,10 @@ async fn sessions_can_be_kept_in_a_store_of_the_apps_own() {
         .with_routing(|routing, _| {
             routing.web(routes);
         })
-        .with_sessions({
+        .with_services({
             let store = store.clone();
-            move |sessions, _| {
-                sessions.extend("counting", move |_| {
+            move |app| {
+                app.sessions().extend("counting", move |_| {
                     let store = store.clone();
                     async move { Ok(store) }
                 });
@@ -387,17 +387,14 @@ async fn named_session_drivers_can_be_registered_by_packages(#[case] override_pa
 
     if override_package {
         let store = application.clone();
-        builder = builder
-            .with_services(move |services| {
-                services.instance(store);
-            })
-            .with_sessions(|sessions, _| {
-                sessions.extend("package", |app| async move {
-                    assert_eq!(app.config().session.lifetime, Duration::from_secs(90));
-                    let store = app.resolve::<CountingStore>().await?;
-                    Ok(store)
-                });
+        builder = builder.with_services(move |app| {
+            app.instance(store);
+            app.sessions().extend("package", |app| async move {
+                assert_eq!(app.config().session.lifetime, Duration::from_secs(90));
+                let store = app.resolve::<CountingStore>().await?;
+                Ok(store)
             });
+        });
     }
 
     let app = builder.create();
@@ -449,10 +446,10 @@ async fn session_driver_factory_errors_fail_the_requests_that_use_sessions() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("SESSION_DRIVER", "broken"), ("APP_DEBUG", "true")]))
         .with_config(|config, _| config.app.key = Some(key()))
-        .with_sessions({
+        .with_services({
             let attempts = Arc::clone(&attempts);
-            move |sessions, _| {
-                sessions.extend("broken", move |_| {
+            move |app| {
+                app.sessions().extend("broken", move |_| {
                     attempts.fetch_add(1, Ordering::SeqCst);
                     async { Err::<MemoryStore, _>(anyhow::anyhow!("session connection failed").into()) }
                 });
@@ -476,8 +473,9 @@ async fn session_driver_factory_errors_fail_the_requests_that_use_sessions() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("SESSION_DRIVER", "unbound"), ("APP_DEBUG", "true")]))
         .with_config(|config, _| config.app.key = Some(key()))
-        .with_sessions(|sessions, _| {
-            sessions.extend("unbound", |app| async move { app.resolve::<CountingStore>().await });
+        .with_services(|app| {
+            app.sessions()
+                .extend("unbound", |app| async move { app.resolve::<CountingStore>().await });
         })
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -496,10 +494,10 @@ async fn named_factories_can_replace_builtin_session_drivers() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("SESSION_DRIVER", "memory")]))
         .with_config(|config, _| config.app.key = Some(key()))
-        .with_sessions({
+        .with_services({
             let store = store.clone();
-            move |sessions, _| {
-                sessions.extend("MEMORY", move |_| {
+            move |app| {
+                app.sessions().extend("MEMORY", move |_| {
                     let store = store.clone();
                     async move { Ok(store) }
                 });

@@ -24,7 +24,6 @@ struct Project {
 }
 
 #[derive(Event)]
-#[event(after_commit)]
 struct ProjectCreated;
 
 #[derive(Deserialize, Validate)]

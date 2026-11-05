@@ -32,7 +32,7 @@ fn application(connection: ConnectionConfig) -> Application {
                 .insert("reporting".into(), ConnectionConfig::new("sqlite::memory:"));
         })
         .with_events(|events, _| {
-            events.listen(audit_team);
+            events.listen_at_dispatch(audit_team);
         })
         .with_routing(|routing, _| {
             routing.api(|route| {
@@ -83,7 +83,7 @@ struct TeamCreated {
     id: i64,
 }
 
-/// An awaited listener, which runs inside the dispatching transaction.
+/// A listener that runs at dispatch, inside the dispatching transaction.
 async fn audit_team(event: Event<TeamCreated>) -> laravel::Result<()> {
     let id = event.id;
     db::query!("INSERT INTO team_audits (team_id) VALUES ({id})")

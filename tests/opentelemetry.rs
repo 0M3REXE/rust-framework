@@ -162,9 +162,9 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
             config.queue.default = "memory".to_owned();
             config.queue.failed = FailedJobs::Discard;
         })
-        .with_queue(|queue, _| {
+        .with_services(|app| {
             let jobs = MemoryQueue::default();
-            queue.extend("memory", move |_, _| {
+            app.queue().extend("memory", move |_, _| {
                 let jobs = jobs.clone();
                 async move { Ok(jobs) }
             });

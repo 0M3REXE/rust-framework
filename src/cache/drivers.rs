@@ -29,14 +29,12 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 /// use laravel::config::cache::StoreConfig;
 ///
 /// Application::configure()
-///     .with_services(|app| {
-///         app.singleton(|_| async { Ok(MemoryStore::default()) });
-///     })
 ///     .with_config(|config, _| {
 ///         config.cache.add_store("shared", StoreConfig::custom("shared"));
 ///     })
-///     .with_cache(|cache, _| {
-///         cache.extend("shared", |app, _definition| async move { app.resolve::<MemoryStore>().await });
+///     .with_services(|app| {
+///         app.singleton(|_| async { Ok(MemoryStore::default()) });
+///         app.cache().extend("shared", |app, _definition| async move { app.resolve::<MemoryStore>().await });
 ///     });
 /// ```
 ///
@@ -65,7 +63,7 @@ impl Drivers {
     /// store's first cache operation, in a context of its own, as a service's factory does. If the
     /// factory fails or panics, that operation fails, and the next operation calls the factory again.
     /// A factory that resolves a service whose own factory uses the store fails with a "depends on
-    /// itself" error. The application's `with_cache` callbacks run after every provider's
+    /// itself" error. The application's `with_services` callbacks run after every provider's
     /// `register`, so their registrations replace the providers'.
     pub fn extend<S, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where

@@ -297,6 +297,11 @@ pub trait Authenticatable: Clone + Send + Sync + 'static {
     /// The user's ID, as the session and the remember cookie store it.
     type Id: Serialize + DeserializeOwned + PartialEq + Send + Sync + 'static;
 
+    /// The login form field that [`Auth::attempt`] reports a failed login on. The derive sets it
+    /// to the field marked `#[auth(username)]`, or else the email field. When you implement the
+    /// trait yourself for a user who logs in by another field, set it to that field's name.
+    const LOGIN_FIELD: &'static str = "email";
+
     /// The ID that [`UserProvider::find`] finds the user by.
     fn auth_id(&self) -> Self::Id;
 

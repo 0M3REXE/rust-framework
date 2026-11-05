@@ -173,8 +173,9 @@ Laravel Rust applications don't need an `AppServiceProvider`, because the applic
 | `app.exceptions()` | `with_exceptions` |
 | `app.logging()` | `with_logging` |
 | `app.head()` | `with_head` |
-| `app.sessions()`, `app.cache()`, `app.mail()`, `app.queue()`, `app.features()` | `with_sessions`, `with_cache`, `with_mail`, `with_queue`, `with_features` |
 | `app.migrations()` | `with_migrations` |
+
+Register drivers for sessions, the cache, mail, queues, and feature flags in `with_services`, such as with `app.cache().extend(..)`.
 
 Only your application registers [authentication guards](authentication.md#registering-a-guard), with `with_auth`.
 

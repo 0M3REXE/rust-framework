@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -5,19 +6,19 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
-use laravel::db::{self, sqlx::Sqlite};
+use laravel::db::{self, Driver, col, sqlx::Sqlite};
 use laravel::event::{self, Event};
 use laravel::testing::MakesHttpRequests;
 use tokio::sync::Notify;
 
+use crate::support::TempDir;
+
 #[derive(Event)]
-#[event(after_commit)]
 struct OrderPlaced {
     id: i64,
 }
 
 #[derive(Event)]
-#[event(after_commit)]
 #[cfg(any())]
 struct Excluded(DoesNotExist);
 
@@ -26,7 +27,6 @@ struct OrderAudited {
 }
 
 #[derive(Event)]
-#[event(after_commit)]
 struct ReportFiled {
     id: i64,
 }
@@ -66,7 +66,7 @@ fn application() -> Application {
     configure()
         .with_events(|events, _| {
             events.listen(record_order);
-            events.listen(|event: Event<OrderAudited>, records: Inject<Records>| async move {
+            events.listen_at_dispatch(|event: Event<OrderAudited>, records: Inject<Records>| async move {
                 records.push(format!("audited {}", event.id));
             });
         })
@@ -126,7 +126,7 @@ async fn fail_order() -> laravel::Result<&'static str> {
 }
 
 #[tokio::test]
-async fn marked_events_dispatch_after_commit_and_are_discarded_on_rollback() {
+async fn handlers_dispatching_in_a_transaction_run_listeners_after_commit_unless_they_run_in_it() {
     let app = application();
 
     app.post("/orders").await.assert_ok().assert_see("placed");
@@ -143,7 +143,7 @@ async fn marked_events_dispatch_after_commit_and_are_discarded_on_rollback() {
 }
 
 #[tokio::test]
-async fn marked_events_dispatch_immediately_without_a_transaction() -> laravel::Result<()> {
+async fn events_dispatch_immediately_without_a_transaction() -> laravel::Result<()> {
     let app = application();
     app.scope(async || {
         create_orders().await?;
@@ -221,35 +221,6 @@ async fn savepoint_events_wait_for_the_root_and_rolled_back_savepoints_discard_t
 }
 
 #[tokio::test]
-async fn listener_failures_after_commit_keep_committed_data() -> laravel::Result<()> {
-    #[derive(Event)]
-    #[event(after_commit)]
-    struct Rejected;
-
-    let app = configure()
-        .with_events(|events, _| {
-            events.listen(|_: Event<Rejected>| async { Err(laravel::abort_with(500, "Listener failed")) });
-        })
-        .create();
-    app.scope(async || {
-        create_orders().await?;
-        let connection = db::default_connection_for::<Sqlite>()?;
-        let error = connection
-            .transaction(async |tx| {
-                tx.query("INSERT INTO orders (id) VALUES (6)").insert().await?;
-                event::dispatch(Rejected).await
-            })
-            .await
-            .unwrap_err();
-        assert!(error.is::<db::AfterCommitError>());
-        let orders: Option<i64> = connection.query("SELECT COUNT(*) FROM orders").scalar().await?;
-        assert_eq!(orders, Some(1));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() -> laravel::Result<()> {
     let app = application();
     let records = app.resolve::<Records>().await;
@@ -269,20 +240,30 @@ async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() 
             .transaction(async |tx| {
                 tx.query("INSERT INTO orders (id) VALUES (8)").insert().await?;
                 OrderPlaced { id: 8 }.dispatch_background()?;
+                event::dispatch_background(OrderAudited { id: 8 })?;
+                tokio::task::yield_now().await;
+                assert!(
+                    records.all().is_empty(),
+                    "at_dispatch listeners wait too in the background"
+                );
                 Ok(())
             })
             .await
     })
     .await?;
-    tokio::time::timeout(Duration::from_secs(5), records.notify.notified())
-        .await
-        .expect("background listener runs after commit");
-    assert_eq!(records.all(), ["placed 8 (1 stored)"]);
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(5), records.notify.notified())
+            .await
+            .expect("background listeners run after commit");
+    }
+    let mut all = records.all();
+    all.sort();
+    assert_eq!(all, ["audited 8", "placed 8 (1 stored)"]);
     Ok(())
 }
 
 #[tokio::test]
-async fn fakes_record_marked_events_when_the_transaction_commits() -> laravel::Result<()> {
+async fn fakes_record_events_when_the_transaction_commits() -> laravel::Result<()> {
     let app = application();
     app.scope(async || {
         create_orders().await?;
@@ -326,11 +307,12 @@ struct OrderShipped {
     id: i64,
 }
 
-#[laravel::event::listener(after_commit)]
+#[laravel::event::listener]
 async fn notify_customer(event: Event<OrderShipped>, records: Inject<Records>) {
     records.push(format!("notified {}", event.id));
 }
 
+#[laravel::event::listener(at_dispatch)]
 async fn record_shipment(event: Event<OrderShipped>, records: Inject<Records>) {
     records.push(format!("shipped {}", event.id));
 }
@@ -345,11 +327,11 @@ async fn ship(id: i64, outcome: laravel::Result<()>) -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn after_commit_listeners_wait_while_the_others_run_immediately() -> laravel::Result<()> {
+async fn at_dispatch_listeners_run_during_dispatch_while_the_others_wait() -> laravel::Result<()> {
     let app = configure()
         .with_events(|events, _| {
-            events.listen_after_commit(notify_customer);
-            events.listen(record_shipment);
+            events.listen(notify_customer);
+            events.listen_at_dispatch(record_shipment);
         })
         .create();
     let records = app.resolve::<Records>().await;
@@ -384,67 +366,239 @@ async fn after_commit_listeners_wait_while_the_others_run_immediately() -> larav
 }
 
 #[tokio::test]
-async fn tagged_after_commit_listeners_are_discovered_and_failures_follow_the_commit() -> laravel::Result<()> {
+async fn tagged_listeners_are_discovered_with_their_transaction_timing() -> laravel::Result<()> {
     let app = configure()
         .with_events(|events, _| {
             events.discover(env!("CARGO_CRATE_NAME"));
-            events.listen_after_commit(|_: Event<OrderShipped>| async {
-                Err(laravel::abort_with(500, "Notification failed"))
-            });
-        })
-        .create();
-    let error = app.scope(async || ship(4, Ok(())).await).await.unwrap_err();
-    assert!(error.is::<db::AfterCommitError>());
-    assert_eq!(app.resolve::<Records>().await.all(), ["notified 4"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn background_after_commit_listeners_are_scheduled_separately_at_commit() -> laravel::Result<()> {
-    let app = configure()
-        .with_events(|events, _| {
-            events.listen_after_commit(notify_customer);
-            events.listen(record_shipment);
         })
         .create();
     let records = app.resolve::<Records>().await;
-    let wait_for = |count: usize| {
-        let records = records.clone();
-        async move {
-            while records.all().len() < count {
-                tokio::time::timeout(Duration::from_secs(5), records.notify.notified())
-                    .await
-                    .expect("background listener runs");
-            }
-        }
-    };
     app.scope(async || {
-        let connection = db::default_connection_for::<Sqlite>()?;
-        let shipped = wait_for(1);
-        let rejected: laravel::Result<()> = connection
-            .transaction(async move |_| {
-                event::dispatch_background(OrderShipped { id: 5 })?;
-                shipped.await;
-                Err(laravel::abort_with(409, "Shipment rejected"))
-            })
-            .await;
-        assert!(rejected.is_err());
-
-        let shipped = wait_for(2);
-        let records = records.clone();
-        connection
-            .transaction(async move |_| {
-                event::dispatch_background(OrderShipped { id: 6 })?;
-                shipped.await;
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                assert_eq!(records.all(), ["shipped 5", "shipped 6"]);
-                Ok(())
+        db::default_connection_for::<Sqlite>()?
+            .transaction({
+                let records = records.clone();
+                async move |_| {
+                    event::dispatch(OrderShipped { id: 4 }).await?;
+                    assert_eq!(records.all(), ["shipped 4"]);
+                    Ok(())
+                }
             })
             .await
     })
     .await?;
-    wait_for(3).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(records.all(), ["shipped 5", "shipped 6", "notified 6"]);
+    assert_eq!(records.all(), ["shipped 4", "notified 4"]);
     Ok(())
+}
+
+#[derive(Event)]
+#[event(at_dispatch)]
+struct StockCounted {
+    name: &'static str,
+}
+
+#[tokio::test]
+async fn at_dispatch_events_run_every_listener_during_dispatch() -> laravel::Result<()> {
+    let app = configure()
+        .with_events(|events, _| {
+            events.listen(|event: Event<StockCounted>, records: Inject<Records>| async move {
+                records.push(format!("counted {}", event.name));
+            });
+        })
+        .create();
+    let records = app.resolve::<Records>().await;
+    let rolled_back: laravel::Result<()> = app
+        .scope(async || {
+            db::transaction(async |_| {
+                StockCounted { name: "bolts" }.dispatch().await?;
+                assert_eq!(records.all(), ["counted bolts"]);
+                Err(laravel::abort_with(409, "Roll back"))
+            })
+            .await
+        })
+        .await;
+    assert!(rolled_back.is_err());
+    assert_eq!(records.all(), ["counted bolts"]);
+    Ok(())
+}
+
+struct Order {
+    name: &'static str,
+}
+
+struct Reservation {
+    name: &'static str,
+}
+
+struct Rejection;
+
+async fn stored(name: &str) -> laravel::Result<u64> {
+    db::table("event_orders").filter(col("name").eq(name)).count().await
+}
+
+async fn store(name: &str) -> laravel::Result<()> {
+    db::table("event_orders").insert(db::values! { name: name }).await?;
+    Ok(())
+}
+
+fn contract_application(connection: ConnectionConfig) -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.connections.insert("primary".into(), connection);
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+        })
+        .with_events(|events, _| {
+            events
+                .listen(|order: Event<Order>, records: Inject<Records>| async move {
+                    records.push(format!("{} ({} stored)", order.name, stored(order.name).await?));
+                    Ok::<_, laravel::Error>(())
+                })
+                .listen_at_dispatch(|reservation: Event<Reservation>| async move {
+                    if reservation.name == "fail" {
+                        return Err(laravel::abort_with(409, "Out of stock"));
+                    }
+                    store(reservation.name).await
+                })
+                .listen(|_: Event<Rejection>| async { Err(laravel::abort_with(500, "Receipt failed")) });
+        })
+        .create()
+}
+
+/// Fail the current attempt of a retrying transaction with an error that the driver retries.
+async fn conflict() -> laravel::Result<()> {
+    let connection = db::default_connection()?;
+    match connection.driver() {
+        Driver::Postgres => {
+            connection
+                .query("DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40001'; END $$")
+                .unprepared()
+                .await?;
+        }
+        Driver::MySql | Driver::MariaDb => {
+            connection
+                .query("SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = 1213, MESSAGE_TEXT = 'Deadlock'")
+                .unprepared()
+                .await?;
+        }
+        // A write committed after the transaction's first read makes its next write fail as busy...
+        Driver::Sqlite => {
+            connection
+                .outside_transaction()
+                .table("event_orders")
+                .insert(db::values! { name: "conflict" })
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn transaction_contract(connection: ConnectionConfig) -> laravel::Result<()> {
+    let app = contract_application(connection);
+    let records = app.resolve::<Records>().await;
+    app.scope(async || {
+        let schema = db::default_connection()?;
+        schema.schema().drop_if_exists("event_orders").await?;
+        schema
+            .schema()
+            .create("event_orders", |table| {
+                table.id();
+                table.string("name");
+            })
+            .await?;
+
+        db::transaction(async |_| {
+            store("committed").await?;
+            event::dispatch(Order { name: "committed" }).await?;
+            assert!(records.all().is_empty(), "a listener waits for the commit");
+            Ok(())
+        })
+        .await?;
+        assert_eq!(records.all(), ["committed (1 stored)"]);
+
+        let rolled_back: laravel::Result<()> = db::transaction(async |_| {
+            store("rolled back").await?;
+            event::dispatch(Order { name: "rolled back" }).await?;
+            Err(laravel::abort_with(409, "Roll back"))
+        })
+        .await;
+        assert!(rolled_back.is_err());
+        assert_eq!(
+            records.all(),
+            ["committed (1 stored)"],
+            "a rollback discards the listener"
+        );
+
+        let attempts = AtomicUsize::new(0);
+        db::transaction_with_attempts(3, async |_| {
+            stored("retried").await?;
+            event::dispatch(Order { name: "retried" }).await?;
+            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                conflict().await?;
+            }
+            store("retried").await
+        })
+        .await?;
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            records.all(),
+            ["committed (1 stored)", "retried (1 stored)"],
+            "a failed attempt discards its listener"
+        );
+
+        let rolled_back: laravel::Result<()> = db::transaction(async |_| {
+            event::dispatch(Reservation { name: "reserved" }).await?;
+            assert_eq!(stored("reserved").await?, 1, "the listener runs in the transaction");
+            Err(laravel::abort_with(409, "Roll back"))
+        })
+        .await;
+        assert!(rolled_back.is_err());
+        assert_eq!(stored("reserved").await?, 0, "the listener's write rolls back");
+
+        let error = db::transaction(async |_| {
+            store("unreserved").await?;
+            event::dispatch(Reservation { name: "fail" }).await
+        })
+        .await
+        .unwrap_err();
+        assert!(!error.is::<db::AfterCommitError>());
+        assert_eq!(error.to_string(), "Out of stock");
+        assert_eq!(stored("unreserved").await?, 0, "the listener's error rolls back");
+
+        let error = db::transaction(async |_| {
+            store("receipt").await?;
+            event::dispatch(Rejection).await
+        })
+        .await
+        .unwrap_err();
+        assert!(error.is::<db::AfterCommitError>());
+        assert_eq!(stored("receipt").await?, 1, "a held listener's error keeps the commit");
+
+        schema.schema().drop_if_exists("event_orders").await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sqlite_transactions_hold_listeners_until_commit() -> laravel::Result<()> {
+    let root = TempDir::new("event-transactions");
+    let mut connection = ConnectionConfig::new(format!("sqlite://{}?mode=rwc", root.join("database.sqlite").display()));
+    connection.max_connections = 2;
+    transaction_contract(connection).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_transactions_hold_listeners_until_commit() -> laravel::Result<()> {
+    transaction_contract(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?)).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_transactions_hold_listeners_until_commit() -> laravel::Result<()> {
+    transaction_contract(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?)).await
 }

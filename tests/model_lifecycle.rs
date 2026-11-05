@@ -195,12 +195,12 @@ impl Recorded {
     }
 }
 
-#[listener]
+#[listener(at_dispatch)]
 async fn greet_member(event: Event<Created<Member>>, recorded: Inject<Recorded>) {
     recorded.push(format!("created {}", event.model.name));
 }
 
-#[listener(after_commit)]
+#[listener]
 async fn welcome_member(event: Event<Created<Member>>, recorded: Inject<Recorded>) {
     recorded.push(format!("welcome {}", event.model.name));
 }
@@ -541,7 +541,7 @@ async fn query_writes_dispatch_no_events() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn after_commit_listeners_wait_for_the_transaction_and_skip_rollbacks() -> laravel::Result<()> {
+async fn listeners_wait_for_the_transaction_and_skip_rollbacks_unless_they_run_in_it() -> laravel::Result<()> {
     let app = configure()
         .with_events(|events, _| {
             events.discover(env!("CARGO_CRATE_NAME"));

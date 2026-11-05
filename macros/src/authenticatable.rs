@@ -144,12 +144,16 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
     let password = fields.require(Role::Password)?;
     let remember_token = fields.require(Role::RememberToken)?;
     // Only a marked field is the username, so a `username` handle beside `email` doesn't replace it...
-    let username = match fields.marked(Role::Username).or_else(|| fields.find(Role::Email)) {
-        Some(field) => {
-            let name = field_name(field).unraw().to_string();
-            quote!(::core::option::Option::Some(#name))
-        }
-        None => quote!(::core::option::Option::None),
+    let username = fields
+        .marked(Role::Username)
+        .or_else(|| fields.find(Role::Email))
+        .map(|field| field_name(field).unraw().to_string());
+    let (login_field, username) = match username {
+        Some(name) => (
+            quote!(const LOGIN_FIELD: &'static str = #name;),
+            quote!(::core::option::Option::Some(#name)),
+        ),
+        None => (quote!(), quote!(::core::option::Option::None)),
     };
 
     let id_type = &id.ty;
@@ -178,6 +182,8 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::laravel::auth::Authenticatable for #name #type_generics #where_clause {
             type Id = #id_type;
+
+            #login_field
 
             fn auth_id(&self) -> #id_type {
                 ::std::clone::Clone::clone(&self.#id)

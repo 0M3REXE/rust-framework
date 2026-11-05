@@ -79,10 +79,10 @@ async fn stores_use_drivers_registered_by_name() -> laravel::Result<()> {
                     StoreConfig::custom("Stub").settings(StubSettings { label: "second" }),
                 );
         })
-        .with_cache({
+        .with_services({
             let created = Arc::clone(&created);
-            move |cache, _| {
-                cache.extend("STUB", move |_app, definition| {
+            move |app| {
+                app.cache().extend("STUB", move |_app, definition| {
                     let created = Arc::clone(&created);
                     async move {
                         let label = definition.settings::<StubSettings>()?.label;
@@ -143,8 +143,8 @@ async fn first_use_error(store: CustomStore) -> String {
         .with_config(move |config, _| {
             config.cache.add_store("stub", store);
         })
-        .with_cache(|cache, _| {
-            cache.extend("stub", |_app, definition| async move {
+        .with_services(|app| {
+            app.cache().extend("stub", |_app, definition| async move {
                 definition.settings::<StubSettings>()?;
                 Ok(StubStore::default())
             });
@@ -177,8 +177,8 @@ async fn a_driver_that_fails_to_build_keeps_its_status_and_headers() {
                 .cache
                 .add_store("unavailable", StoreConfig::custom("unavailable"));
         })
-        .with_cache(|cache, _| {
-            cache.extend("unavailable", |_app, _definition| async {
+        .with_services(|app| {
+            app.cache().extend("unavailable", |_app, _definition| async {
                 Err::<MemoryStore, _>(laravel::abort(503).with_header("retry-after", "30"))
             });
         })
@@ -211,10 +211,10 @@ fn with_stub_store() -> ApplicationBuilder {
 async fn failing_or_panicking_drivers_fail_their_operations_and_are_tried_again() -> laravel::Result<()> {
     let attempts = Arc::new(AtomicUsize::new(0));
     let app = with_stub_store()
-        .with_cache({
+        .with_services({
             let attempts = Arc::clone(&attempts);
-            move |cache, _| {
-                cache.extend("stub", move |_app, _definition| {
+            move |app| {
+                app.cache().extend("stub", move |_app, _definition| {
                     let attempt = attempts.fetch_add(1, Ordering::SeqCst);
                     async move {
                         match attempt {
@@ -263,10 +263,10 @@ async fn failing_or_panicking_drivers_fail_their_operations_and_are_tried_again(
 async fn an_operation_that_stops_waiting_doesnt_cancel_its_stores_creation() -> laravel::Result<()> {
     let attempts = Arc::new(AtomicUsize::new(0));
     let app = with_stub_store()
-        .with_cache({
+        .with_services({
             let attempts = Arc::clone(&attempts);
-            move |cache, _| {
-                cache.extend("stub", move |_app, _definition| {
+            move |app| {
+                app.cache().extend("stub", move |_app, _definition| {
                     attempts.fetch_add(1, Ordering::SeqCst);
                     async {
                         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -308,8 +308,8 @@ async fn a_driver_and_transient_service_cycle_fails_rather_than_hangs() {
                 Ok(Warmed)
             });
         })
-        .with_cache(|cache, _| {
-            cache.extend("stub", |app, _definition| async move {
+        .with_services(|app| {
+            app.cache().extend("stub", |app, _definition| async move {
                 app.resolve::<Warmed>().await?;
                 Ok(MemoryStore::default())
             });
@@ -336,8 +336,8 @@ async fn a_driver_needing_a_service_that_uses_its_store_fails_rather_than_hangs(
                 Ok(Warmed)
             });
         })
-        .with_cache(|cache, _| {
-            cache.extend("stub", |app, _definition| async move {
+        .with_services(|app| {
+            app.cache().extend("stub", |app, _definition| async move {
                 app.resolve::<Warmed>().await?;
                 Ok(MemoryStore::default())
             });
@@ -396,8 +396,8 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
         .with_providers(|providers| {
             providers.add(StubPackage);
         })
-        .with_cache(|cache, _| {
-            cache.extend("memory", |_app, definition| async move {
+        .with_services(|app| {
+            app.cache().extend("memory", |_app, definition| async move {
                 assert_eq!(definition.config(), &StoreConfig::Memory);
                 Ok(MemoryStore::default())
             });
@@ -412,10 +412,10 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
 fn memo_app() -> (Application, StubStore) {
     let stub = StubStore::default();
     let app = with_stub_store()
-        .with_cache({
+        .with_services({
             let stub = stub.clone();
-            move |cache, _| {
-                cache.extend("stub", move |_app, _definition| {
+            move |app| {
+                app.cache().extend("stub", move |_app, _definition| {
                     let stub = stub.clone();
                     async move { Ok(stub) }
                 });
@@ -542,10 +542,10 @@ async fn an_abandoned_store_build_lets_go_of_the_application() {
                 services.instance(Witness(dropped));
             }
         })
-        .with_cache({
+        .with_services({
             let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
-            move |cache, _| {
-                cache.extend("slow", move |_app, _definition| {
+            move |app| {
+                app.cache().extend("slow", move |_app, _definition| {
                     let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
                     async move {
                         entered.notify_one();

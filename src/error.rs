@@ -151,12 +151,17 @@ impl Error {
     #[must_use]
     pub fn status(&self) -> StatusCode {
         self.status
-            .or_else(|| crate::exceptions::derived_status(self))
+            .or_else(|| crate::exceptions::derived_status(self).map(|(status, _)| status))
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
     pub(crate) const fn given_status(&self) -> Option<StatusCode> {
         self.status
+    }
+
+    /// The error's message without the [context](Self::context) added to it.
+    pub(crate) fn without_context(&self) -> &anyhow::Error {
+        &self.inner
     }
 
     pub(crate) fn headers(&self) -> Option<&HeaderMap> {
@@ -207,9 +212,9 @@ impl Error {
             .chain(self.inner.chain())
     }
 
-    /// Say what the application was doing when the error happened. The
-    /// context becomes the error's message, and the earlier message
-    /// becomes its cause:
+    /// Say what the application was doing when the error happened, for the
+    /// logs and the developer. The context becomes the error's message, and
+    /// the earlier message becomes its cause:
     ///
     /// ```
     /// # async fn find(id: u64) -> laravel::Result<String> { Err(laravel::abort(503)) }
@@ -224,6 +229,10 @@ impl Error {
     ///
     /// The error keeps everything else: its type for [`is`](Self::is),
     /// its status, its headers, its causes, and its [location](Self::location).
+    ///
+    /// Responses leave the context out. A client error, such as a `404`, shows
+    /// the message of the error that set its status, and a server error shows
+    /// the context only on the debug page.
     pub fn context(mut self, context: impl fmt::Display) -> Self {
         self.context.push(Message(context.to_string()));
 

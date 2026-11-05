@@ -3,8 +3,9 @@
 //! Applications discover tagged listeners in the `app` crate automatically. Register
 //! other listeners with [`ApplicationBuilder::with_events`](crate::foundation::ApplicationBuilder::with_events).
 //! Dispatching awaits listeners in registration order and returns the first failure.
-//! Events marked [`#[event(after_commit)]`](derive@Event), and listeners registered with
-//! [`Dispatcher::listen_after_commit`], wait for the active database transaction to commit.
+//! Inside a database transaction, listeners wait for it to commit, unless the event is marked
+//! [`#[event(at_dispatch)]`](derive@Event) or the listener is registered with
+//! [`Dispatcher::listen_at_dispatch`].
 //!
 //! ```
 //! use laravel::{Application, event::Event};
@@ -54,15 +55,15 @@ use crate::context::Context;
 /// `Inject<T>` services and [`Section<T>`](struct@crate::config::Section) config sections.
 /// Return `()` or `laravel::Result<()>`.
 /// The attribute rejects generic, unsafe and non-async functions.
-/// `#[listener(after_commit)]` registers with [`Dispatcher::listen_after_commit`].
+/// `#[listener(at_dispatch)]` registers with [`Dispatcher::listen_at_dispatch`].
 ///
 /// ```
 /// use laravel::event::{Event, listener};
 /// struct OrderPlaced;
 /// #[listener]
-/// async fn record_order(_: Event<OrderPlaced>) {}
-/// #[listener(after_commit)]
 /// async fn send_receipt(_: Event<OrderPlaced>) {}
+/// #[listener(at_dispatch)]
+/// async fn reserve_stock(_: Event<OrderPlaced>) {}
 /// laravel::Application::configure();
 /// ```
 ///
@@ -142,16 +143,15 @@ pub use laravel_rust_macros::listener;
 /// any `Send + Sync + 'static` type. The derive adds the methods and marks the
 /// type as an event.
 ///
-/// `#[event(after_commit)]` holds every dispatch until the active database
-/// transaction commits, and discards it if the transaction rolls back. Without an
-/// active transaction, the event dispatches immediately. Generic event types can't
-/// wait for commit.
+/// `#[event(at_dispatch)]` runs every listener of the event when it's dispatched, inside any
+/// active database transaction, as [`Dispatcher::listen_at_dispatch`] does for one listener.
+/// Generic event types can't take it.
 ///
 /// ```no_run
 /// use laravel::event::Event;
 ///
 /// #[derive(Event)]
-/// #[event(after_commit)]
+/// #[event(at_dispatch)]
 /// struct OrderPlaced { id: u64 }
 ///
 /// async fn place_order() -> laravel::Result<()> {
@@ -163,7 +163,7 @@ pub use laravel_rust_macros::listener;
 ///
 /// ```compile_fail
 /// #[derive(laravel::event::Event)]
-/// #[event(after_commit)]
+/// #[event(at_dispatch)]
 /// struct Invalid<T>(T);
 /// ```
 pub use laravel_rust_macros::Event;
@@ -206,9 +206,9 @@ struct Registered {
     call: Call,
     #[cfg_attr(
         not(feature = "database"),
-        expect(dead_code, reason = "only transactions defer listeners until after commit")
+        expect(dead_code, reason = "only transactions hold listeners until the commit")
     )]
-    after_commit: bool,
+    at_dispatch: bool,
 }
 
 /// Listeners configured during application setup, then shared read-only.
@@ -226,7 +226,9 @@ pub struct Dispatcher {
 impl Dispatcher {
     /// Append a function or closure, inferring its event and injected service types.
     ///
-    /// The event is the first argument. Other arguments must be `Inject<T>` or `Section<T>`.
+    /// Inside a database transaction, dispatch holds the listener until the outermost transaction
+    /// commits, and discards it on rollback. The event is the first argument. Other arguments
+    /// must be `Inject<T>` or `Section<T>`.
     /// Listeners are async and return `()` or `laravel::Result<()>`.
     ///
     /// ```
@@ -243,19 +245,20 @@ impl Dispatcher {
         self.register(listener, false)
     }
 
-    /// Append a listener that waits for the active database transaction to commit.
+    /// Append a listener that runs when the event is dispatched, inside any active database
+    /// transaction.
     ///
-    /// Inside a transaction, dispatch holds this listener until the outermost
-    /// transaction commits, and discards it on rollback. The event's other listeners
-    /// run immediately. Without a transaction, the listener runs in place like any other.
+    /// `dispatch` runs this listener before it returns, so its writes commit or roll back with
+    /// the transaction, and its error fails the dispatch. The event's other listeners still wait
+    /// for the commit. Without a transaction, the listener runs like any other.
     ///
     /// ```
     /// use laravel::event::{Dispatcher, Event};
     /// struct OrderPlaced;
-    /// async fn send_receipt(_: Event<OrderPlaced>) {}
-    /// Dispatcher::default().listen_after_commit(send_receipt);
+    /// async fn reserve_stock(_: Event<OrderPlaced>) {}
+    /// Dispatcher::default().listen_at_dispatch(reserve_stock);
     /// ```
-    pub fn listen_after_commit<E, Args, H>(&mut self, listener: H) -> &mut Self
+    pub fn listen_at_dispatch<E, Args, H>(&mut self, listener: H) -> &mut Self
     where
         E: Send + Sync + 'static,
         H: Listener<E, Args>,
@@ -267,10 +270,10 @@ impl Dispatcher {
     /// listener struct may have fields its registration can't fill.
     #[doc(hidden)]
     pub fn __listen_queued<L: QueuedListener>(&mut self) -> &mut Self {
-        self.listen_after_commit(queued::push::<L>)
+        self.listen(queued::push::<L>)
     }
 
-    fn register<E, Args, H>(&mut self, listener: H, after_commit: bool) -> &mut Self
+    fn register<E, Args, H>(&mut self, listener: H, at_dispatch: bool) -> &mut Self
     where
         E: Send + Sync + 'static,
         H: Listener<E, Args>,
@@ -285,10 +288,10 @@ impl Dispatcher {
                 listener.call(Event(event)).await
             })
         });
-        self.listeners.entry(TypeId::of::<E>()).or_default().push(Registered {
-            call,
-            after_commit: after_commit || H::AFTER_COMMIT,
-        });
+        self.listeners
+            .entry(TypeId::of::<E>())
+            .or_default()
+            .push(Registered { call, at_dispatch });
 
         self
     }
@@ -329,13 +332,6 @@ impl Dispatcher {
         )
     }
 
-    #[cfg(feature = "database")]
-    fn holds_listeners<E: 'static>(&self) -> bool {
-        self.listeners
-            .get(&TypeId::of::<E>())
-            .is_some_and(|listeners| listeners.iter().any(|listener| listener.after_commit))
-    }
-
     async fn run<E: Send + Sync + 'static>(&self, event: E, options: crate::broadcast::Options) -> Result<()> {
         match self.fakes.intercept(event) {
             Ok(()) => Ok(()),
@@ -351,14 +347,7 @@ impl Dispatcher {
             return Ok(());
         };
         for listener in listeners.iter().filter(|listener| selected(listener)) {
-            let call = (listener.call)(Arc::clone(&event));
-            #[cfg(feature = "database")]
-            if listener.after_commit {
-                crate::db::after_commit(move || call).await?;
-                continue;
-            }
-
-            call.await?;
+            (listener.call)(Arc::clone(&event)).await?;
         }
 
         Ok(())
@@ -376,9 +365,12 @@ impl fmt::Debug for Dispatcher {
 
 /// Await every listener for this exact event type, in registration order.
 ///
-/// Inside a database transaction, dispatch holds an [`#[event(after_commit)]`](derive@Event)
-/// event until the transaction commits. Listener failures then return
-/// [`AfterCommitError`](crate::db::AfterCommitError) from the transaction. With no listeners,
+/// Inside a database transaction, dispatch runs the listeners registered with
+/// [`Dispatcher::listen_at_dispatch`], or every listener of an
+/// [`#[event(at_dispatch)]`](derive@Event) event, and returns. It holds the other listeners
+/// until the outermost transaction commits, and discards them if it rolls back. A held
+/// listener's failure returns from the transaction as
+/// [`AfterCommitError`](crate::db::AfterCommitError), with the data committed. With no listeners,
 /// dispatch succeeds. The first error stops dispatch and returns to the caller, and dispatch
 /// doesn't undo earlier side effects. Cancellation drops the current listener future and skips
 /// the remaining listeners. Dispatch spawns no tasks, and held listeners run in the task that
@@ -418,22 +410,44 @@ pub(crate) fn dispatch_with<E: Send + Sync + 'static>(
         let dispatcher = Dispatcher::of(context.services());
 
         #[cfg(feature = "database")]
-        if waits_for_commit::<E>() {
-            return crate::db::after_commit(move || async move { dispatcher.run(event, options).await }).await;
+        if crate::db::callbacks::current().is_some() && !runs_at_dispatch::<E>() {
+            return hold(dispatcher, event, options).await;
         }
 
         dispatcher.run(event, options).await
     }
 }
 
+#[cfg(feature = "database")]
+async fn hold<E: Send + Sync + 'static>(
+    dispatcher: Inject<Dispatcher>,
+    event: E,
+    options: crate::broadcast::Options,
+) -> Result<()> {
+    // A fake records the event at the commit, so a rolled-back event isn't recorded...
+    if dispatcher.fakes.records::<E>() {
+        return crate::db::after_commit(move || async move { dispatcher.run(event, options).await }).await;
+    }
+
+    let event: Payload = Arc::new(event);
+    dispatcher
+        .run_listeners::<E>(Arc::clone(&event), |listener| listener.at_dispatch)
+        .await?;
+    crate::db::after_commit(move || async move {
+        crate::broadcast::dispatch::<E>(event.as_ref(), options).await?;
+        dispatcher
+            .run_listeners::<E>(event, |listener| !listener.at_dispatch)
+            .await
+    })
+    .await
+}
+
 /// Dispatch in a background task without waiting for listener completion.
 ///
-/// Inside a database transaction, an [`#[event(after_commit)]`](derive@Event) event
-/// starts its background task when the transaction commits. A rollback discards the event.
-/// For other events, queued and after-commit listeners wait for the commit in their own
-/// task, and the other listeners start straight away, outside the transaction. They don't see
-/// its uncommitted rows, and their writes stay when it rolls back.
-/// The task keeps the caller's context and tracing span. The exception handler reports
+/// Inside a database transaction, the background task starts when the outermost transaction
+/// commits, and a rollback discards the event. Listeners marked `at_dispatch` wait for the
+/// commit too, because a background task can't join the transaction. The task keeps the caller's
+/// context and tracing span. The exception handler reports
 /// listener errors and panics. The task may finish during server shutdown or after the
 /// process's console command, and is cancelled at the deadline. Nested and test command
 /// invocations, and runtimes the application doesn't manage, don't wait for the task. The task
@@ -461,9 +475,7 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
     let dispatcher = Dispatcher::of(context.services());
 
     #[cfg(feature = "database")]
-    if waits_for_commit::<E>()
-        && let Some(frame) = crate::db::callbacks::current()
-    {
+    if let Some(frame) = crate::db::callbacks::current() {
         let context = context.without_database_transaction();
         return crate::db::callbacks::defer_sync(frame, move || {
             spawn(context, dispatcher, event, Context::committed_work)
@@ -485,40 +497,6 @@ fn spawn<E: Send + Sync + 'static>(
         Err(event) => Arc::new(event),
     };
 
-    #[cfg(feature = "database")]
-    if let Some(frame) = crate::db::callbacks::current()
-        && (dispatcher.holds_listeners::<E>() || crate::broadcast::queued::<E>())
-    {
-        let held = {
-            let context = context.clone().without_database_transaction();
-            let dispatcher = dispatcher.clone();
-            let event = Arc::clone(&event);
-            move || {
-                let (runtime, work) =
-                    crate::task::admit(&context, Context::committed_work, "background event dispatch")?;
-                crate::task::run_background(context, &runtime, work, async move {
-                    if crate::broadcast::queued::<E>() {
-                        crate::broadcast::dispatch::<E>(event.as_ref(), crate::broadcast::Options::default()).await?;
-                    }
-                    dispatcher
-                        .run_listeners::<E>(event, |listener| listener.after_commit)
-                        .await
-                });
-                Ok(())
-            }
-        };
-        crate::db::callbacks::defer_sync(frame, held)?;
-        crate::task::run_background(context, &runtime, work, async move {
-            if !crate::broadcast::queued::<E>() {
-                crate::broadcast::dispatch::<E>(event.as_ref(), crate::broadcast::Options::default()).await?;
-            }
-            dispatcher
-                .run_listeners::<E>(event, |listener| !listener.after_commit)
-                .await
-        });
-        return Ok(());
-    }
-
     crate::task::run_background(context, &runtime, work, async move {
         crate::broadcast::dispatch::<E>(event.as_ref(), crate::broadcast::Options::default()).await?;
         dispatcher.run_listeners::<E>(event, |_| true).await
@@ -537,10 +515,6 @@ fn spawn<E: Send + Sync + 'static>(
     note = "a listener takes `Event<T>`, then up to fifteen `Inject<T>` services or `Section<T>` config sections, and returns `()` or `laravel::Result<()>`"
 )]
 pub trait Listener<E, Args>: Send + Sync + 'static {
-    /// Whether the listener always waits for the active database transaction to commit.
-    #[doc(hidden)]
-    const AFTER_COMMIT: bool = false;
-
     /// Invoke this listener, resolving its service arguments in the current context.
     fn call(&self, event: Event<E>) -> impl Future<Output = Result<()>> + Send;
 }
@@ -580,15 +554,15 @@ listener!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
 
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct __AfterCommit {
+pub struct __AtDispatch {
     pub type_id: fn() -> TypeId,
 }
-inventory::collect!(__AfterCommit);
+inventory::collect!(__AtDispatch);
 
 #[cfg(feature = "database")]
-fn waits_for_commit<E: 'static>() -> bool {
+fn runs_at_dispatch<E: 'static>() -> bool {
     static EVENTS: std::sync::LazyLock<HashSet<TypeId>> = std::sync::LazyLock::new(|| {
-        inventory::iter::<__AfterCommit>
+        inventory::iter::<__AtDispatch>
             .into_iter()
             .map(|event| (event.type_id)())
             .collect()
@@ -747,9 +721,8 @@ mod tests {
 
     #[cfg(feature = "database-sqlite")]
     #[tokio::test]
-    async fn after_commit_background_events_run_when_their_transaction_commits_during_shutdown() {
+    async fn background_events_run_when_their_transaction_commits_during_shutdown() {
         struct Committed;
-        inventory::submit! { __AfterCommit { type_id: || TypeId::of::<Committed>() } }
 
         let ran = Arc::new(Notify::new());
         let app = crate::Application::configure()

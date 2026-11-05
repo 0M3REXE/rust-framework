@@ -125,7 +125,10 @@ mod tests {
                 "duplicate `FromRow` `json`",
             ),
             ("struct Record { #[db(json = true)] value: String }", "expected `,`"),
-            ("struct Record { #[db(json(nullable))] value: Option<String> }", "expected `,`"),
+            (
+                "struct Record { #[db(json(nullable))] value: Option<String> }",
+                "expected `,`",
+            ),
         ] {
             let error = expand(syn::parse_str(input).unwrap()).unwrap_err().to_string();
             assert!(error.contains(message), "{input}: {error}");

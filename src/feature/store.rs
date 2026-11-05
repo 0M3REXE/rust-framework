@@ -252,8 +252,8 @@ type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Store>> + Send
 /// #     async fn stored_names(&self) -> laravel::Result<Vec<String>> { Ok(Vec::new()) }
 /// # }
 ///
-/// Application::configure().with_features(|features, _| {
-///     features.extend("local", |_app| async { Ok(LocalStore::default()) });
+/// Application::configure().with_services(|app| {
+///     app.features().extend("local", |_app| async { Ok(LocalStore::default()) });
 /// });
 /// ```
 #[derive(Default)]

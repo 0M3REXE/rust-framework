@@ -399,8 +399,8 @@ async fn cache_clear_fails_for_an_unknown_or_unreachable_store() {
                 .cache
                 .add_store("unreachable", StoreConfig::custom("unreachable"));
         })
-        .with_cache(|cache, _| {
-            cache.extend("unreachable", |_app, _definition| async {
+        .with_services(|app| {
+            app.cache().extend("unreachable", |_app, _definition| async {
                 Err::<MemoryStore, _>(laravel::abort_with(503, "the cache server is down"))
             });
         })
@@ -706,8 +706,9 @@ async fn get_releases_a_lock_taken_while_its_caller_stopped_waiting_for_the_stor
         .with_config(|config, _| {
             config.cache.add_store("slow", StoreConfig::custom("slow"));
         })
-        .with_cache(|cache, _| {
-            cache.extend("slow", |_app, _definition| async { Ok(SlowLocks::default()) });
+        .with_services(|app| {
+            app.cache()
+                .extend("slow", |_app, _definition| async { Ok(SlowLocks::default()) });
         })
         .create();
 

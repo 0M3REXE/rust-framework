@@ -391,6 +391,8 @@ db::transaction(async |_tx| {
 
 Inside the transaction, `dispatch` returns the job's ID straight away, and the queue gets the job once the transaction commits. If the push fails after the commit, the transaction returns an error, but the data stays committed, as [after-commit work](database.md#after-commit-work-from-business-logic) describes. Dispatch the job again on its own rather than retrying the transaction.
 
+[Events](events.md#database-transactions) dispatched in a transaction wait for the commit in the same way.
+
 <a name="running-a-job-straight-away"></a>
 ### Running a job straight away
 

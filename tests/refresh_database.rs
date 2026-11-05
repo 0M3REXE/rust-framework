@@ -1,11 +1,13 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::Env;
 use laravel::db::{AnyConnection, DatabaseManager, Migrations};
+use laravel::event::Event;
 use laravel::foundation::StartupError;
+use laravel::model::{Created, create, model};
 
 use crate::migrations::{audits, users};
 use crate::support::TempDir;
@@ -190,6 +192,53 @@ async fn application_transactions_commit_into_the_tests_transaction_and_run_afte
     assert!(failed.is_err());
     assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 1);
     Ok(())
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+}
+
+#[tokio::test]
+async fn model_listeners_run_in_the_tests_transaction_and_wait_for_the_applications_commit() -> laravel::Result<()> {
+    let root = TempDir::new("refresh-events");
+    let welcomed = Arc::new(Mutex::new(Vec::new()));
+    let app = configure(&sqlite(&root))
+        .with_migrations(users())
+        .refresh_database()
+        .with_events({
+            let welcomed = Arc::clone(&welcomed);
+            move |events, _| {
+                events.listen(move |event: Event<Created<User>>| {
+                    let welcomed = Arc::clone(&welcomed);
+                    async move { welcomed.lock().unwrap().push(event.model.email.clone()) }
+                });
+            }
+        })
+        .create();
+
+    app.scope(async || {
+        create!(User {
+            email: "taylor@laravel.com"
+        })
+        .await?;
+        assert_eq!(*welcomed.lock().unwrap(), ["taylor@laravel.com"]);
+
+        laravel::db::transaction(async |_| {
+            create!(User {
+                email: "abigail@laravel.com"
+            })
+            .await?;
+            assert_eq!(*welcomed.lock().unwrap(), ["taylor@laravel.com"]);
+            Ok(())
+        })
+        .await?;
+        assert_eq!(*welcomed.lock().unwrap(), ["taylor@laravel.com", "abigail@laravel.com"]);
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

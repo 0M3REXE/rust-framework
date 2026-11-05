@@ -350,8 +350,17 @@ pub struct Member {
     pub remember_token: Option<String>,
 }
 
-async fn member_login(auth: Auth<Member>, Valid(form): Valid<Login>) -> laravel::Result<String> {
-    let member = auth.attempt(&form.email, &form.password).await?;
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct MemberLogin {
+    #[validate(required)]
+    username: String,
+    #[validate(required)]
+    password: Password,
+}
+
+async fn member_login(auth: Auth<Member>, Valid(form): Valid<MemberLogin>) -> laravel::Result<String> {
+    let member = auth.attempt(&form.username, &form.password).await?;
 
     Ok(member.email)
 }
@@ -397,14 +406,14 @@ async fn the_field_marked_username_finds_users_by_its_column() -> laravel::Resul
     .await?;
 
     app.post("/login")
-        .form(json!({ "email": "taylor", "password": "secret-password" }))
+        .form(json!({ "username": "taylor", "password": "secret-password" }))
         .await
         .assert_ok()
         .assert_see("taylor@laravel.com");
     app.post("/login")
-        .form(json!({ "email": "taylor@laravel.com", "password": "secret-password" }))
+        .form(json!({ "username": "taylor@laravel.com", "password": "secret-password" }))
         .await
-        .assert_invalid(&["email"]);
+        .assert_invalid_messages(&[("username", "These credentials do not match our records.")]);
 
     Ok(())
 }

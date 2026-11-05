@@ -7,9 +7,10 @@
 //! # Delivery
 //!
 //! Broadcast preparation and queueing run before the event's listeners, and an error in either
-//! stops the dispatch. A later listener failure doesn't undo a delivery job the queue already
-//! accepted. The dispatcher evaluates the event's condition, channels, name, and payload once, at
-//! dispatch, and stores them in the delivery job, so every attempt publishes the same values.
+//! stops the dispatch. Inside a database transaction, they wait for the commit, after the
+//! event's `at_dispatch` listeners. A later listener failure doesn't undo a delivery job the
+//! queue already accepted. The dispatcher evaluates the event's condition, channels, name, and
+//! payload once, and stores them in the delivery job, so every attempt publishes the same values.
 //! Credentials come from the worker's configuration. Delivery jobs allow three attempts, with
 //! one-second and five-second backoffs, and store the payload in queue storage. The `sync` queue
 //! connection publishes in the dispatching process. The `log` and `discard` connections follow
@@ -517,11 +518,6 @@ fn registration<E: 'static>() -> Option<&'static __Registration> {
             .collect()
     });
     REGISTRY.get(&TypeId::of::<E>()).copied()
-}
-
-#[cfg(feature = "database")]
-pub(crate) fn queued<E: 'static>() -> bool {
-    registration::<E>().is_some_and(|registration| !registration.now)
 }
 
 pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), options: Options) -> Result<()> {

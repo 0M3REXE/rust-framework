@@ -499,8 +499,9 @@ async fn a_burst_of_concurrent_attempts_within_the_limit_all_succeed() -> larave
         .with_config(|config, _| {
             config.cache.add_store("remote", StoreConfig::custom("remote"));
         })
-        .with_cache(|cache, _| {
-            cache.extend("remote", |_app, _definition| async { Ok(RemoteStore::default()) });
+        .with_services(|app| {
+            app.cache()
+                .extend("remote", |_app, _definition| async { Ok(RemoteStore::default()) });
         })
         .create();
 

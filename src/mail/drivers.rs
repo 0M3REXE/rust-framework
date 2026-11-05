@@ -42,8 +42,8 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 ///     .with_config(|config, _| {
 ///         config.mail.add_mailer("postmark", MailerConfig::custom("postmark"));
 ///     })
-///     .with_mail(|mail, _| {
-///         mail.extend("postmark", async |_app, _definition| Ok(Postmark { token: "secret".into() }));
+///     .with_services(|app| {
+///         app.mail().extend("postmark", async |_app, _definition| Ok(Postmark { token: "secret".into() }));
 ///     });
 /// ```
 ///

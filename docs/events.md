@@ -13,8 +13,7 @@
     - [Listener structs](#listener-structs)
     - [Debouncing listeners](#debouncing-listeners)
 - [Database transactions](#database-transactions)
-    - [Dispatching events after commit](#dispatching-events-after-commit)
-    - [Handling events after commit](#handling-events-after-commit)
+    - [Running listeners in the transaction](#running-listeners-in-the-transaction)
 - [Broadcasting events](broadcasting.md)
 - [Testing events](#testing-events)
     - [Faking selected events](#faking-selected-events)
@@ -149,7 +148,7 @@ if let Err(error) = event.dispatch().await {
 
 A listener can't stop the event from reaching later listeners, so authorize and validate before you dispatch.
 
-A listener that you dispatch inside a [database transaction](database.md#transactions) runs inside it, so its writes roll back with yours. A rollback can't unsend an email, though. To send email only for data that commits, [hold the event until the transaction commits](#database-transactions).
+Inside a [database transaction](#database-transactions), `dispatch` returns as soon as it holds the event, and the listeners run after the commit. A held listener's error comes back from `db::transaction` instead, after the data commits.
 
 <a name="background-dispatch"></a>
 ### Background dispatch
@@ -160,7 +159,7 @@ When a request shouldn't wait for its listeners, dispatch the event in the backg
 OrderPlaced { order_id: order.id, email: user.email.clone(), total }.dispatch_background()?;
 ```
 
-The listeners run in a background task of the same process, and Laravel Rust reports their errors. Inside a [database transaction](database.md#transactions), they run outside it, so they don't see its uncommitted rows, and their writes stay if it rolls back. To start them only once the data commits, [hold the event until the transaction commits](#database-transactions). During graceful shutdown, the server waits for background events up to its deadline. `dispatch_background` returns an error only when it can't start the task, such as after shutdown has begun.
+The listeners run in a background task of the same process, and Laravel Rust reports their errors. Inside a [database transaction](#database-transactions), the task starts once the transaction commits, and a rollback discards the event. During graceful shutdown, the server waits for background events up to its deadline. `dispatch_background` returns an error only when it can't start the task, such as after shutdown has begun.
 
 > [!WARNING]
 > A background event isn't stored anywhere and isn't retried, so a crash or deploy can lose it. For work that must happen, use a [queued listener](#queued-listeners).
@@ -270,26 +269,9 @@ Each product's listener now runs once, 30 seconds after its last update. Without
 <a name="database-transactions"></a>
 ## Database transactions
 
-A listener that sends an email inside a transaction could announce data that later rolls back. Laravel Rust can hold an event, or some of its listeners, until the transaction commits. Held listeners run after the commit, so they can read the committed data, and a rollback discards them.
+An event dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit. Its listeners run after the outermost transaction commits, and a rollback discards them. That way, a listener never emails a receipt for an order that rolled back, and it reads the committed rows. [Jobs](queues.md#database-transactions) and [broadcasts](broadcasting.md#delivery-and-transactions) wait for the commit in the same way.
 
-<a name="dispatching-events-after-commit"></a>
-### Dispatching events after commit
-
-To hold every dispatch of an event, mark the event with `#[event(after_commit)]`:
-
-```rust
-use laravel::event::Event;
-
-#[derive(Event)]
-#[event(after_commit)]
-pub struct OrderPlaced {
-    pub order_id: i64,
-    pub email: String,
-    pub total: i64,
-}
-```
-
-Inside a [transaction](database.md#transactions), `dispatch` now holds the event until the transaction commits. With no transaction in progress, the event dispatches immediately. Say your application also has a `Payment` model. This version of `place_order` creates an order and its payment together, and announces the order only once both are saved:
+Say your application also has a `Payment` model. This version of `place_order` creates an order and its payment together, and announces the order only once both are saved:
 
 ```rust
 use laravel::db;
@@ -306,25 +288,32 @@ db::transaction(async |_| {
 .await?;
 ```
 
-If a held listener fails, the transaction returns its error as an `AfterCommitError`, but the data stays committed. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail.
+Inside the transaction, `dispatch` returns `Ok` as soon as it holds the event. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail. With no transaction in progress, `dispatch` runs the listeners straight away.
 
-<a name="handling-events-after-commit"></a>
-### Handling events after commit
+When `transaction_with_attempts` retries a transaction, only the attempt that commits runs the listeners.
 
-When only some listeners should wait, mark those listeners with `#[listener(after_commit)]` instead. The event's other listeners still run immediately:
+<a name="running-listeners-in-the-transaction"></a>
+### Running listeners in the transaction
+
+Some listeners belong inside the transaction. A listener that reserves stock for the order should succeed or fail with the order. Mark such a listener with `#[listener(at_dispatch)]`, which runs it when you dispatch the event instead of after the commit:
 
 ```rust
 use laravel::event::{Event, listener};
+use laravel::model::create;
 
-#[listener(after_commit)]
-pub async fn send_receipt(event: Event<OrderPlaced>) -> laravel::Result<()> {
-    mail::to(&event.email).send(OrderReceipt { order_id: event.order_id }).await?;
+use crate::models::Reservation;
+
+#[listener(at_dispatch)]
+pub async fn reserve_stock(event: Event<OrderPlaced>) -> laravel::Result<()> {
+    create!(Reservation { order_id: event.order_id }).await?;
 
     Ok(())
 }
 ```
 
-To register such a listener yourself, call `events.listen_after_commit(send_receipt)` in `with_events`.
+`dispatch` runs this listener before it returns, so its writes commit or roll back with yours. Its error fails `dispatch`, and returning that error with `?` rolls the transaction back. The event's other listeners still wait for the commit. Keep these listeners fast, because the transaction holds its row locks while they run.
+
+To run every listener of an event at dispatch, mark the event with `#[event(at_dispatch)]` instead. To register such a listener yourself, call `events.listen_at_dispatch(reserve_stock)` in `with_events`.
 
 <a name="testing-events"></a>
 ## Testing events

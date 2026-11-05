@@ -16,9 +16,10 @@ use crate::testing::{FakeGuard, FakeStack};
 /// Separate applications never share fake state.
 ///
 /// A faked [`dispatch_background`](super::dispatch_background) records the event before it
-/// returns. Inside a database transaction, the fake records an
-/// [`#[event(after_commit)]`](derive@super::Event) event when the transaction commits, and not
-/// at all if it rolls back.
+/// returns. Inside a database transaction, the fake records an event when the outermost
+/// transaction commits, and not at all if it rolls back. The exception is
+/// [`dispatch`](super::dispatch) of an [`#[event(at_dispatch)]`](derive@super::Event) event,
+/// which the fake records straight away.
 ///
 /// # Panics
 ///
@@ -260,6 +261,11 @@ impl Fakes {
 
         state.events.push((type_name::<E>(), Arc::new(event)));
         Ok(())
+    }
+
+    #[cfg(feature = "database")]
+    pub(super) fn records<E: 'static>(&self) -> bool {
+        self.active().is_some_and(|recording| recording.state().records::<E>())
     }
 }
 

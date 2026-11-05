@@ -49,6 +49,15 @@ async fn checkout_with_context() -> laravel::Result<&'static str> {
     Ok("paid")
 }
 
+async fn checkout_with_error_context() -> laravel::Result<&'static str> {
+    charge().map_err(|error| laravel::Error::from(error).context("charging order 7"))?;
+    Ok("paid")
+}
+
+async fn send_invoice() -> laravel::Result<&'static str> {
+    Err(laravel::abort(404).context("loading invoice 42 for tenant acme"))
+}
+
 async fn upload() -> laravel::Result<&'static str> {
     Err(std::io::Error::other("the disk is full")).context("The upload can't be saved")?
 }
@@ -101,6 +110,8 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 route.post("/invite", invite);
                 route.get("/disk", disk);
                 route.post("/checkout-with-context", checkout_with_context);
+                route.post("/checkout-with-error-context", checkout_with_error_context);
+                route.post("/invoices/42/send", send_invoice);
                 route.post("/upload", upload);
                 route.post("/dispatch", dispatch);
                 route.get("/recommendations", || async {
@@ -777,10 +788,40 @@ async fn context_doesnt_hide_an_errors_type() {
         .header("accept", "application/json")
         .await;
 
-    response
-        .assert_status(402)
-        .assert_json(json!({ "message": "The order can't be paid for" }));
+    response.assert_status(402);
     assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+}
+
+#[rstest::rstest]
+#[case::abort("/invoices/42/send", 404, "Not Found", "loading invoice 42 for tenant acme")]
+#[case::error_context("/checkout-with-error-context", 402, "The card was declined", "charging order 7")]
+#[case::anyhow_context(
+    "/checkout-with-context",
+    402,
+    "The card was declined",
+    "The order can't be paid for"
+)]
+#[tokio::test]
+async fn client_errors_show_the_message_of_the_error_that_set_their_status(
+    #[case] path: &str,
+    #[case] status: u16,
+    #[case] message: &str,
+    #[case] context: &str,
+) {
+    let json = app(true, &Arc::default())
+        .post(path)
+        .header("accept", "application/json")
+        .await;
+
+    json.assert_status(status).assert_json(json!({ "message": message }));
+    assert!(json.error().is_some_and(|error| error.to_string().contains(context)));
+
+    quiet_app()
+        .post(path)
+        .await
+        .assert_status(status)
+        .assert_see(message)
+        .assert_dont_see(context);
 }
 
 #[tokio::test]
@@ -988,7 +1029,7 @@ async fn derived_statuses_respond_by_type_and_variant_unless_the_application_map
     app.post("/bookings")
         .header("accept", "application/json")
         .await
-        .assert_json(json!({ "message": "Booking failed" }))
+        .assert_json(json!({ "message": "This time slot is already booked" }))
         .assert_nothing_reported();
 }
 

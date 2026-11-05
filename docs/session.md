@@ -246,12 +246,12 @@ Then register the store as a driver in `src/app.rs`, and select it with `SESSION
 
 ```rust
 Application::configure()
-    .with_sessions(|sessions, _| {
-        sessions.extend("memcached", |_app| async { Ok(MemcachedStore {}) });
+    .with_services(|app| {
+        app.sessions().extend("memcached", |_app| async { Ok(MemcachedStore {}) });
     })
 ```
 
-The factory receives the [container](container.md), so it may resolve services, such as a client you registered as a singleton. A package registers its driver through `app.sessions()` in its [service provider's](providers.md) `register` method.
+The factory receives the [container](container.md), so it may resolve services, such as a client you registered as a singleton. A package registers its driver the same way, in its [service provider's](providers.md) `register` method.
 
 <a name="testing"></a>
 ## Testing

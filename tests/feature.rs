@@ -1157,8 +1157,8 @@ async fn custom_store_drivers_receive_the_reads_and_writes() -> laravel::Result<
     let registered = store.clone();
     let app = configure()
         .with_env("FEATURE_STORE", "Shared")
-        .with_features(move |features, _| {
-            features.extend("shared", move |_app| {
+        .with_services(move |app| {
+            app.features().extend("shared", move |_app| {
                 let store = registered.clone();
                 async move { Ok(store) }
             });
@@ -1193,8 +1193,8 @@ async fn stores_can_define_flags_the_code_doesnt() -> laravel::Result<()> {
     let registered = store.clone();
     let app = configure()
         .with_env("FEATURE_STORE", "shared")
-        .with_features(move |features, _| {
-            features.extend("shared", move |_app| {
+        .with_services(move |app| {
+            app.features().extend("shared", move |_app| {
                 let store = registered.clone();
                 async move { Ok(store) }
             });
