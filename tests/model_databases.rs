@@ -3,10 +3,13 @@
 
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
-use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, Relation, create, model, update};
+use laravel::model::{BelongsTo, BelongsToMany, Fill, HasMany, HasOne, Relation, create, model, update};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::{Patch, Valid, Validate};
+use serde::Deserialize;
+use serde_json::json;
 
 #[model]
 #[derive(Clone, Debug)]
@@ -56,6 +59,26 @@ pub struct Node {
     pub children: HasMany<Node>,
 }
 
+#[model]
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub id: i64,
+    pub name: String,
+    pub bio: Option<String>,
+}
+
+#[derive(Deserialize, Validate, Fill)]
+#[fills(Profile)]
+#[validate(anyone)]
+pub struct EditProfile {
+    #[serde(default)]
+    #[validate(required, max_length = 20)]
+    pub name: Patch<String>,
+    #[serde(default)]
+    #[validate(max_length = 20)]
+    pub bio: Patch<Option<String>>,
+}
+
 fn app(connection: ConnectionConfig) -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -63,7 +86,25 @@ fn app(connection: ConnectionConfig) -> Application {
             config.database.default = "app".into();
             config.database.add_connection("app", connection);
         })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/profiles", store_profile);
+                route.patch("/profiles/{profile}", edit_profile);
+            });
+        })
         .create()
+}
+
+async fn store_profile(Valid(input): Valid<EditProfile>) -> laravel::Result<String> {
+    let profile = Profile::create().fill(input).await?;
+
+    Ok(profile.id.to_string())
+}
+
+async fn edit_profile(mut profile: Profile, Valid(input): Valid<EditProfile>) -> laravel::Result<&'static str> {
+    update!(profile { ..input }).await?;
+
+    Ok("saved")
 }
 
 async fn create_tables() -> laravel::Result<()> {
@@ -107,6 +148,14 @@ async fn create_tables() -> laravel::Result<()> {
             table.id();
             table.big_integer("parent_id").nullable();
             table.string("name");
+        })
+        .await?;
+    connection
+        .schema()
+        .create("profiles", |table| {
+            table.id();
+            table.string("name");
+            table.string("bio").nullable();
         })
         .await?;
 
@@ -267,9 +316,127 @@ async fn contract(app: Application) -> laravel::Result<()> {
     .await
 }
 
-/// A connection to a new, empty database named `omega_models` on the server that `url` points at.
+async fn profile(app: &Application, id: i64) -> laravel::Result<(String, Option<String>)> {
+    app.scope(async || {
+        let profile = Profile::find_or_fail(id).await?;
+        Ok((profile.name, profile.bio))
+    })
+    .await
+}
+
+/// A `Patch` field fills its column only when the request sends it, and a sent `null` clears it.
+async fn patch_contract(app: Application) -> laravel::Result<()> {
+    app.scope(async || create_tables().await).await?;
+    app.post("/profiles")
+        .json(json!({ "name": "Taylor", "bio": "Builds Laravel" }))
+        .await
+        .assert_ok()
+        .assert_see("1");
+
+    let saved = [
+        (
+            json!({ "name": "Taylor Otwell" }),
+            ("Taylor Otwell", Some("Builds Laravel")),
+        ),
+        (json!({}), ("Taylor Otwell", Some("Builds Laravel"))),
+        (json!({ "bio": "Builds Rust" }), ("Taylor Otwell", Some("Builds Rust"))),
+        (json!({ "bio": null }), ("Taylor Otwell", None)),
+        (json!({ "name": "Taylor", "bio": "Back" }), ("Taylor", Some("Back"))),
+    ];
+    for (body, (name, bio)) in saved {
+        app.patch("/profiles/1")
+            .json(&body)
+            .await
+            .assert_ok()
+            .assert_see("saved");
+        assert_eq!(
+            profile(&app, 1).await?,
+            (name.to_owned(), bio.map(str::to_owned)),
+            "after PATCH {body}"
+        );
+    }
+
+    app.patch("/profiles/1")
+        .form([("name", "Taylor Otwell")])
+        .await
+        .assert_ok();
+    assert_eq!(
+        profile(&app, 1).await?,
+        ("Taylor Otwell".to_owned(), Some("Back".to_owned())),
+        "a form without the field keeps the column"
+    );
+    app.patch("/profiles/1")
+        .form([("name", "Taylor"), ("bio", "")])
+        .await
+        .assert_ok();
+    assert_eq!(
+        profile(&app, 1).await?,
+        ("Taylor".to_owned(), None),
+        "an empty text input arrives as null and clears the column"
+    );
+
+    let invalid = [
+        (
+            json!({ "name": null }),
+            json!({ "name": ["The name field is required."] }),
+        ),
+        (
+            json!({ "name": "  " }),
+            json!({ "name": ["The name field is required."] }),
+        ),
+        (
+            json!({ "name": "Taylor Otwell, Builder of Laravel" }),
+            json!({ "name": ["The name field must not be greater than 20 characters."] }),
+        ),
+        (
+            json!({ "name": ["Taylor"] }),
+            json!({ "name": ["The name field must be a string."] }),
+        ),
+        (
+            json!({ "bio": "Builds Laravel and Laravel Rust" }),
+            json!({ "bio": ["The bio field must not be greater than 20 characters."] }),
+        ),
+    ];
+    for (body, errors) in invalid {
+        app.patch("/profiles/1")
+            .json(&body)
+            .await
+            .assert_unprocessable()
+            .assert_json_path("errors", errors);
+    }
+    assert_eq!(profile(&app, 1).await?, ("Taylor".to_owned(), None));
+
+    let created = app.post("/profiles").json(json!({ "name": "Abigail" })).await;
+    created.assert_ok();
+    assert_eq!(
+        profile(&app, created.text().parse()?).await?,
+        ("Abigail".to_owned(), None),
+        "a create leaves a missing field's column to its default"
+    );
+
+    let error = app
+        .scope(async || {
+            let input = EditProfile {
+                name: Patch::Missing,
+                bio: Patch::Present(Some("Writes docs".to_owned())),
+            };
+            Ok::<_, laravel::Error>(create!(Profile { ..input }).await.unwrap_err().to_string())
+        })
+        .await?;
+    assert!(
+        error.contains(
+            "can't create a `Profile` without `name`; the request left out the `Patch` field for `name`, so \
+             declare a field that a create needs without `Patch`"
+        ),
+        "{error}"
+    );
+
+    Ok(())
+}
+
+/// A connection to a new, empty database named `name` on the server that `url` points at.
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-async fn fresh_database(url: &str) -> laravel::Result<ConnectionConfig> {
+async fn fresh_database(url: &str, name: &str) -> laravel::Result<ConnectionConfig> {
     use laravel::config::database::Database;
     use laravel::db::DatabaseManager;
     use laravel::db::sqlx::AssertSqlSafe;
@@ -282,14 +449,14 @@ async fn fresh_database(url: &str) -> laravel::Result<ConnectionConfig> {
     };
     let connection = DatabaseManager::new(&Database::default(), "/tmp").connect(ConnectionConfig::new(url))?;
     for sql in [
-        format!("DROP DATABASE IF EXISTS omega_models{force}"),
-        "CREATE DATABASE omega_models".to_owned(),
+        format!("DROP DATABASE IF EXISTS {name}{force}"),
+        format!("CREATE DATABASE {name}"),
     ] {
         connection.query(AssertSqlSafe(sql)).statement().await?;
     }
     connection.close().await;
 
-    Ok(ConnectionConfig::new(format!("{server}/omega_models")))
+    Ok(ConnectionConfig::new(format!("{server}/{name}")))
 }
 
 #[tokio::test]
@@ -304,7 +471,7 @@ async fn models_write_and_load_relations_on_sqlite() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn models_write_and_load_relations_on_postgres() -> laravel::Result<()> {
-    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?).await?;
+    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_models").await?;
 
     contract(app(connection)).await
 }
@@ -313,7 +480,33 @@ async fn models_write_and_load_relations_on_postgres() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn models_write_and_load_relations_on_mysql() -> laravel::Result<()> {
-    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?).await?;
+    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_models").await?;
 
     contract(app(connection)).await
+}
+
+#[tokio::test]
+async fn patch_fields_fill_only_what_the_request_sends_on_sqlite() -> laravel::Result<()> {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+
+    patch_contract(app(connection)).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn patch_fields_fill_only_what_the_request_sends_on_postgres() -> laravel::Result<()> {
+    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_patches").await?;
+
+    patch_contract(app(connection)).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn patch_fields_fill_only_what_the_request_sends_on_mysql() -> laravel::Result<()> {
+    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_patches").await?;
+
+    patch_contract(app(connection)).await
 }

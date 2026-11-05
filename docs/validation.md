@@ -92,7 +92,7 @@ Your handler runs only when the input fits its type and passes its rules. Otherw
 
 A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
 
-The derive works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](hashing.md#password-length) fields by their written type, so a field with a type alias, `#[serde(flatten)]`, or `deserialize_with` needs [rules written by hand](#writing-rules-by-hand).
+The derive works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, [`Patch`](models.md#updating-only-the-fields-a-request-sends), and [`Password`](hashing.md#password-length) fields by their written type, so a field with a type alias, `#[serde(flatten)]`, or `deserialize_with` needs [rules written by hand](#writing-rules-by-hand).
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -110,6 +110,8 @@ pub struct StorePost {
 ```
 
 Ordinary rules, such as `max_length` and `date`, skip a field that's missing, blank, or `null`. Add `required` when an empty value should fail.
+
+An `Option` field can't tell a missing field from a `null` one. When that difference matters, such as in a `PATCH` request that sends only the changed fields, declare the field as `Patch<T>` with `#[serde(default)]`. Validation skips every rule of a `Patch` field that the request leaves out, `required` included. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows a complete example.
 
 <a name="bail"></a>
 ### Stopping on a field's first failure

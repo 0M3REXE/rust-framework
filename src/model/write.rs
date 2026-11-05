@@ -13,6 +13,7 @@ use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
 use crate::hash::PasswordHash;
 use crate::numeric::Decimal;
 use crate::time::{Timestamp, Zoned};
+use crate::validation::Patch;
 use futures_util::future::BoxFuture;
 
 /// Column values for a model `M` from a struct's fields, which a create or an update's `fill` sets.
@@ -164,6 +165,9 @@ pub struct Assignments<M> {
     pending: Vec<BoxFuture<'static, Result<Box<dyn Assign<M>>>>>,
     /// Whether a value creates a row before it's known, such as a `#[belongs_to]` parent.
     pub(super) creates_rows: bool,
+    /// The columns of the [`Patch`] fields that the request left out, which a create names when
+    /// it lacks a required column.
+    pub(super) left_out: Vec<&'static str>,
 }
 
 /// A column's value, ready to insert into a draft or set on a model.
@@ -213,6 +217,19 @@ impl<M: Model> Assignments<M> {
         self.push(column, value.fill());
     }
 
+    /// Set `column` to the value of a present [`Patch`] field, and leave it alone when the request
+    /// left the field out.
+    pub fn __patch<T, V>(&mut self, column: Column<M, T>, value: Patch<V>)
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>,
+    {
+        match value {
+            Patch::Missing => self.left_out.push(column.name()),
+            Patch::Present(value) => self.__set(column, value),
+        }
+    }
+
     /// Set `column` to the value that `value` resolves to.
     pub(super) fn push<T>(&mut self, column: Column<M, T>, value: impl Future<Output = Result<T>> + Send + 'static)
     where
@@ -242,6 +259,7 @@ impl<M: Model> Assignments<M> {
                 .map(|value| Box::pin(async { Ok(value) }) as _)
                 .collect(),
             creates_rows: false,
+            left_out: Vec::new(),
         }
     }
 }
@@ -251,6 +269,7 @@ impl<M> Default for Assignments<M> {
         Self {
             pending: Vec::new(),
             creates_rows: false,
+            left_out: Vec::new(),
         }
     }
 }

@@ -28,8 +28,13 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         let Some(column) = column(field)? else {
             continue;
         };
+        let set = if crate::syntax::patch_inner(&field.ty).is_some() {
+            quote!(__patch)
+        } else {
+            quote!(__set)
+        };
         sets.push(quote_spanned! {field.ty.span()=>
-            values.__set(#model::#column, self.#ident);
+            values.#set(#model::#column, self.#ident);
         });
     }
     let name = &input.ident;
@@ -101,6 +106,21 @@ mod tests {
         assert!(expanded.contains("Fill < User > for Register"), "{expanded}");
         assert!(expanded.contains("User :: nickname"), "{expanded}");
         assert!(!expanded.contains("note"), "{expanded}");
+    }
+
+    #[test]
+    fn a_patch_field_fills_only_when_present() {
+        let input =
+            "#[fills(User)] struct EditProfile { name: String, bio: laravel::validation::Patch<Option<String>> }";
+        let expanded = expand(syn::parse_str(input).unwrap()).unwrap().to_string();
+        assert!(
+            expanded.contains("values . __set (User :: name , self . name)"),
+            "{expanded}"
+        );
+        assert!(
+            expanded.contains("values . __patch (User :: bio , self . bio)"),
+            "{expanded}"
+        );
     }
 
     #[test]

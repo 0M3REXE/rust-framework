@@ -17,6 +17,7 @@
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
 - [Updating models](#updating-models)
+    - [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends)
     - [Incrementing a column](#incrementing-a-column)
     - [Building an update in steps](#building-an-update-in-steps)
     - [Reloading from the database](#reloading-from-the-database)
@@ -356,6 +357,8 @@ Two field attributes change how a field fills:
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
 
+A `Patch` field fills its column only when the request sends the field, for an API or a form that sends only what changed. [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends) shows how.
+
 A `String` field that fills a `PasswordHash` column stores the password's hash, never the plain text.
 
 <a name="required-columns"></a>
@@ -488,6 +491,63 @@ pub async fn update(mut post: Post, Valid(input): Valid<EditPost>) -> laravel::R
 The fields work as they do in `create!`. A `#[belongs_to]` relationship takes the related model, so `update!(post { user: &other })` sets `user_id`. After the update, `post` holds the new values. When nothing changed, the update runs no query, no hook, and no event.
 
 To update many rows without loading them, use the query builder: `Post::query().filter(..).update(db::values! { .. })`.
+
+<a name="updating-only-the-fields-a-request-sends"></a>
+### Updating only the fields a request sends
+
+An `Option` field fills NULL when the request leaves it out. That suits an HTML form, which sends every field and turns an empty text input into `null`. A JSON `PATCH` request, or an Inertia form that sends only the changed fields, leaves the other fields out, so an `Option` field would clear their columns.
+
+Declare those fields as `Patch<T>`, with `#[serde(default)]`. A field the request leaves out is `Patch::Missing`, and `..input` skips it, so the column keeps its value. A field the request sends is `Patch::Present`. For a `Patch<Option<T>>` field, a `null` is `Present(None)`, which clears the column:
+
+```rust
+use laravel::auth::Authenticated;
+use laravel::model::{Fill, update};
+use laravel::validation::{Patch, Valid, Validate};
+
+use crate::models::User;
+
+#[derive(Deserialize, Validate, Fill)]
+#[fills(User)]
+#[validate(authenticated)]
+pub struct EditProfile {
+    #[serde(default)]
+    #[validate(required, max_length = 255)]
+    pub name: Patch<String>,
+    #[serde(default)]
+    #[validate(max_length = 1000)]
+    pub bio: Patch<Option<String>>,
+}
+
+pub async fn update(Authenticated(mut user): Authenticated<User>, Valid(input): Valid<EditProfile>) -> laravel::Result<Redirect> {
+    update!(user { ..input }).await?;
+
+    Ok(Redirect::back())
+}
+```
+
+A request with `{"name": "Taylor"}` changes the name and keeps the bio. A request with `{"bio": null}` clears the bio and keeps the name. Without `#[serde(default)]`, the `Validate` derive doesn't compile.
+
+Validation checks a `Patch` field only when the request sends it. Here, `required` accepts a request without `name`, and rejects a `name` that's `null` or blank.
+
+`Patch` is an enum, so match on it to see what the request sent:
+
+```rust
+pub async fn update(
+    Authenticated(mut user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<EditProfile>,
+) -> laravel::Result<Redirect> {
+    if let Patch::Present(None) = input.bio {
+        session.flash("status", "Your bio was removed.");
+    }
+
+    update!(user { ..input }).await?;
+
+    Ok(Redirect::back())
+}
+```
+
+A create skips a missing `Patch` field too, and the column gets its database default. Declare the fields that a create needs without `Patch`, so validation requires them. When a create misses a required column because the request left out its `Patch` field, the error says so.
 
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
