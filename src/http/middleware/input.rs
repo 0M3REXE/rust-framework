@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use crate::error::Result;
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
+use crate::validation::PASSWORD_FIELDS;
 
 /// Trims whitespace from string input, except passwords and the given
 /// fields.
@@ -18,8 +19,6 @@ use crate::http::{Request, Response};
 pub struct TrimStrings {
     except: Arc<[String]>,
 }
-
-const PASSWORDS: [&str; 3] = ["current_password", "password", "password_confirmation"];
 
 impl TrimStrings {
     /// Trim every field except passwords and these, by dot-notation path.
@@ -30,7 +29,7 @@ impl TrimStrings {
         S: Into<String>,
     {
         Self {
-            except: PASSWORDS
+            except: PASSWORD_FIELDS
                 .into_iter()
                 .map(str::to_owned)
                 .chain(fields.into_iter().map(Into::into))
