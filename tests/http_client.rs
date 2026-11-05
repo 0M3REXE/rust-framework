@@ -801,6 +801,15 @@ async fn invalid_requests_fail_when_sent_without_panicking() {
             "{error}"
         );
 
+        for url in [
+            "/v1/users?api_key=secret",
+            "https://user:secret@example.com:99999/users?api_key=secret#secret",
+        ] {
+            let error = client::get(url).await.unwrap_err();
+            assert!(matches!(error, Error::Invalid(_)), "{error}");
+            assert!(!error.to_string().contains("secret"), "{error}");
+        }
+
         let error = client::base_url("https://example.com").await.unwrap_err();
         assert!(
             matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("has no URL")),

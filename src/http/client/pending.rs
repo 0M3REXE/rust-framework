@@ -16,6 +16,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::body::{FilePart, Payload, encode};
+use super::error::redact;
 use super::retry::{Backoff, Retry, RetryWhen};
 use super::service::{ConfigureTransport, open};
 use super::template;
@@ -105,10 +106,12 @@ impl PendingRequest {
             .map_err(|message| Error::Invalid(InvalidRequest::new(message)))?;
         let mut url = Url::parse(&expanded).map_err(|error| match error {
             url::ParseError::RelativeUrlWithoutBase => Error::Invalid(InvalidRequest::new(format!(
-                "the HTTP request's URL `{expanded}` isn't absolute, and the request has no base URL"
+                "the HTTP request's URL `{}` isn't absolute, and the request has no base URL",
+                redact(&expanded)
             ))),
             error => Error::Invalid(
-                InvalidRequest::new(format!("the HTTP request's URL `{expanded}` isn't valid")).with_source(error),
+                InvalidRequest::new(format!("the HTTP request's URL `{}` isn't valid", redact(&expanded)))
+                    .with_source(error),
             ),
         })?;
         if !self.query.is_empty() {
