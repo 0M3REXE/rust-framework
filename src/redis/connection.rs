@@ -23,10 +23,11 @@ use crate::config::redis::{ConnectionConfig, Source};
 ///
 /// Clones share one multiplexed connection, which opens on the first command. A connection is lost when its socket
 /// closes, when a command gets no response in time, or when the server answers `READONLY`, as a primary does after a
-/// failover demotes it. The command that was running fails, and the next command opens a new connection. After a
-/// closed socket or `READONLY`, commands that are safe to repeat, such as `GET` and `HGETALL`, run once more on the
-/// new connection instead of failing. So do writes that store the same values again: `SET` without options, `MSET`,
-/// and `HMSET`. No other write, pipeline, transaction, or script runs again. The new connection looks the host up
+/// failover demotes it. The next command opens a new connection. A command that the demoted primary refused never
+/// ran, so it runs once more on the new connection instead of failing. After a closed socket, the command may have
+/// run, so only commands that are safe to repeat run again: reads such as `GET` and `HGETALL`, and writes that store
+/// the same values again: `SET` without options, `MSET`, and `HMSET`. Other commands fail. Pipelines and transactions
+/// never run again. The new connection looks the host up
 /// again and selects the same database. When Redis is unreachable, opening it tries three more times, waiting up to
 /// a second between attempts, before the command fails.
 ///
@@ -294,7 +295,7 @@ impl ConnectionLike for Connection {
         let send = async move {
             let started = Instant::now();
             let reply = match self.0.target.send(cmd).await {
-                reply if is_lost_connection(&reply) && is_safe_to_repeat(cmd) => self.0.target.send(cmd).await,
+                reply if should_repeat(cmd, &reply) => self.0.target.send(cmd).await,
                 reply => reply,
             };
             self.log(Some(cmd), 1, || error_of(&reply), started);
@@ -553,12 +554,13 @@ impl Cluster {
     }
 }
 
-/// Whether a reply means the connection is lost, because the socket dropped or the server became a read-only
-/// replica, as a primary does when a failover demotes it. Server errors arrive as replies, not as `Err`.
-fn is_lost_connection(reply: &RedisResult<Value>) -> bool {
+/// Whether to run a command again on a new connection. A server that a failover demoted to a replica refuses
+/// every write with `READONLY`, so the command never ran. When the socket drops, the command may have run, so
+/// only a command that's safe to repeat runs again. Server errors arrive as replies, not as `Err`...
+fn should_repeat(cmd: &Cmd, reply: &RedisResult<Value>) -> bool {
     match reply {
         Ok(value) => is_read_only(value),
-        Err(error) => error.is_connection_dropped(),
+        Err(error) => error.is_connection_dropped() && is_safe_to_repeat(cmd),
     }
 }
 

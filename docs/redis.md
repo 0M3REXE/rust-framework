@@ -279,7 +279,7 @@ If a subscription loses its connection, it reconnects and subscribes again for u
 <a name="lost-connections"></a>
 ## Lost connections
 
-When Redis restarts, fails over, or stops answering, the command that was running fails, and the next command opens a new connection. After a failover, the new connection reaches the new primary. Reads such as `GET` and `HGETALL` run once more on the new connection instead of failing. Laravel Rust never repeats a write that may already have run, so handle errors from writes where retrying matters.
+When Redis restarts, fails over, or stops answering, the next command opens a new connection. After a failover, the new connection reaches the new primary, and a command the old primary refused runs there instead of failing, since it never ran. When Redis restarts or stops answering, the command that was running fails, unless it's a read such as `GET` or `HGETALL`, which runs once more on the new connection. Laravel Rust never repeats a write that may already have run, so handle errors from writes where retrying matters.
 
 <a name="managing-connections-at-runtime"></a>
 ## Managing connections at runtime
