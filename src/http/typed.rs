@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, Visitor};
 use serde_json::{Map, Value};
 
-use crate::validation::{InvalidInput, Sometimes, messages::Message};
+use crate::validation::{InvalidInput, MAX_FAILED_FIELDS, Sometimes, messages::Message};
 
 const MAX_READINGS: usize = 256;
 
@@ -116,7 +116,7 @@ fn read<T: DeserializeOwned>(
             entry => {
                 let message = entry.map_or(message, |entry| entry.message.clone());
                 let reported = (0..=path.len()).any(|len| errors.errors().contains_key(&key(&path[..len])));
-                if !reported {
+                if !reported && errors.errors().len() < MAX_FAILED_FIELDS {
                     errors.add(key(&path), format(&path, &message));
                 }
                 return Err(errors);
@@ -144,6 +144,9 @@ struct State<'f> {
 
 impl State<'_> {
     fn record(&self, path: &[String], message: &Message) {
+        if self.errors.borrow().errors().len() >= MAX_FAILED_FIELDS {
+            return;
+        }
         let message = (self.format)(path, message);
         self.errors.borrow_mut().add(key(path), message);
     }

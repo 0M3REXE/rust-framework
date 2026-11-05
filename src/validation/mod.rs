@@ -1025,9 +1025,9 @@ impl Rules {
     }
 }
 
-// Validation stops at this many failed fields...
+// Validation and typed decoding stop at this many failed fields...
 // Otherwise a huge list of bad items makes the errors, and the response, many times larger than the input...
-const MAX_FAILED_FIELDS: usize = 1_000;
+pub(crate) const MAX_FAILED_FIELDS: usize = 1_000;
 
 #[derive(Default)]
 pub(crate) struct Validation {
