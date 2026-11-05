@@ -1089,6 +1089,28 @@ async fn reads_that_need_one_query_shape_fail_before_running() {
         "`pluck` can't select one column of a `union`; select it in each query"
     );
     assert_eq!(
+        union.find::<i64>(1).await.unwrap_err().to_string(),
+        "`find` can't filter a `union`; filter each query"
+    );
+    assert_eq!(
+        union
+            .chunk_by_id::<i64>(2, "x")
+            .try_next()
+            .await
+            .unwrap_err()
+            .to_string(),
+        "`chunk_by_id` can't filter a `union`; filter each query"
+    );
+    assert_eq!(
+        union
+            .lazy_by_id::<i64>(2, "x")
+            .try_next()
+            .await
+            .unwrap_err()
+            .to_string(),
+        "`chunk_by_id` can't filter a `union`; filter each query"
+    );
+    assert_eq!(
         sqlite()
             .table("a")
             .group_by(["team"])

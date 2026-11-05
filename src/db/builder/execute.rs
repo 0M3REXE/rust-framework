@@ -175,9 +175,14 @@ impl Builder {
     /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
     pub fn find<T: FromRow + Send + 'static>(&self, id: impl IntoExpr) -> BoxFuture<'static, Result<Option<T>>> {
-        let mut query = self.limited(1);
-        query.filter.push(col("id").eq(id));
-        let query = self.prepare(Statement::Select(&query));
+        // A filter applies to a union's first query only...
+        let query = if self.select.unions.is_empty() {
+            let mut query = self.limited(1);
+            query.filter.push(col("id").eq(id));
+            self.prepare(Statement::Select(&query))
+        } else {
+            self.failed("`find` can't filter a `union`; filter each query".into())
+        };
         Box::pin(async move { query.select_one_as::<T>().await })
     }
 
@@ -497,6 +502,9 @@ impl Builder {
             let execution = execution?;
             if size == 0 {
                 Err(crate::abort_with(500, "`chunk_by_id` needs a size of at least 1").at(location))?;
+            }
+            if !query.unions.is_empty() {
+                Err(crate::abort_with(500, "`chunk_by_id` can't filter a `union`; filter each query").at(location))?;
             }
             let Some(key) = key else {
                 Err(crate::abort_with(500, "the `chunk_by_id` key must be a column name, such as `\"id\"`").at(location))?;
