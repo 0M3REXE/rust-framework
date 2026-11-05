@@ -12,7 +12,7 @@
 //!
 //! Paths are relative to a disk's root. Absolute paths, `..` segments, and backslashes fail with
 //! [`InvalidPath`], and local operations can't follow symbolic links outside the root. The
-//! `.omega-storage-` file name prefix is reserved for the temporary files that writes use.
+//! `.laravel-storage-` file name prefix is reserved for the temporary files that writes use.
 //!
 //! A local write replaces its file only after every byte is written. On Unix, it creates files
 //! with mode `0644` on public disks and `0600` on others. Once a local operation starts,

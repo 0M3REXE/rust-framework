@@ -644,6 +644,9 @@ impl Transfer {
     }
 }
 
+/// The name prefix of a local write's temporary file, which paths can't use.
+pub(super) const TEMPORARY_PREFIX: &str = ".laravel-storage-";
+
 pub(crate) fn normalize(path: &str, allow_empty: bool) -> Result<String> {
     if path.starts_with('/') || path.contains('\\') || path.chars().any(char::is_control) {
         return Err(error::invalid_path(
@@ -653,10 +656,10 @@ pub(crate) fn normalize(path: &str, allow_empty: bool) -> Result<String> {
     }
     let mut parts = Vec::new();
     for part in path.split('/') {
-        if part.starts_with(".omega-storage-") {
+        if part.starts_with(TEMPORARY_PREFIX) {
             return Err(error::invalid_path(
                 path,
-                "the `.omega-storage-` prefix is reserved for unpublished writes",
+                format!("the `{TEMPORARY_PREFIX}` prefix is reserved for unpublished writes"),
             ));
         }
         match part {
