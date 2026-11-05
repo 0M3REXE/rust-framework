@@ -25,11 +25,9 @@ use crate::config::redis::{ConnectionConfig, Source};
 /// closes, when a command gets no response in time, or when the server answers `READONLY`, as a primary does after a
 /// failover demotes it. The next command opens a new connection. A command that the demoted primary refused never
 /// ran, so it runs once more on the new connection instead of failing. After a closed socket, the command may have
-/// run, so only commands that are safe to repeat run again: reads such as `GET` and `HGETALL`, and writes that store
-/// the same values again: `SET` without options, `MSET`, and `HMSET`. Other commands fail. Pipelines and transactions
-/// never run again. The new connection looks the host up
-/// again and selects the same database. When Redis is unreachable, opening it tries three more times, waiting up to
-/// a second between attempts, before the command fails.
+/// run, so only reads, such as `GET` and `HGETALL`, run again. Writes fail. Pipelines and transactions never run
+/// again. The new connection looks the host up again and selects the same database. When Redis is unreachable,
+/// opening it tries three more times, waiting up to a second between attempts, before the command fails.
 ///
 /// Every command of the [`client`](crate::redis::client) crate runs on a connection: the typed
 /// [`Commands`](crate::redis::Commands), [pipelines](crate::redis::client::Pipeline) and
@@ -556,11 +554,11 @@ impl Cluster {
 
 /// Whether to run a command again on a new connection. A server that a failover demoted to a replica refuses
 /// every write with `READONLY`, so the command never ran. When the socket drops, the command may have run, so
-/// only a command that's safe to repeat runs again. Server errors arrive as replies, not as `Err`...
+/// only a read runs again. Server errors arrive as replies, not as `Err`...
 fn should_repeat(cmd: &Cmd, reply: &RedisResult<Value>) -> bool {
     match reply {
         Ok(value) => is_read_only(value),
-        Err(error) => error.is_connection_dropped() && is_safe_to_repeat(cmd),
+        Err(error) => error.is_connection_dropped() && is_read(cmd),
     }
 }
 
@@ -574,25 +572,16 @@ fn is_read_only(value: &Value) -> bool {
     matches!(value, Value::ServerError(error) if error.kind() == Some(ServerErrorKind::ReadOnly))
 }
 
-/// Whether a command can run again after a lost connection, whether or not it ran the first time:
-/// reads, and writes that store the same values again.
-fn is_safe_to_repeat(cmd: &Cmd) -> bool {
-    let mut args = cmd.args_iter();
-    let Some(Arg::Simple(name)) = args.next() else {
+/// Whether a command only reads, so it can run again whether or not it ran the first time.
+fn is_read(cmd: &Cmd) -> bool {
+    let Some(Arg::Simple(name)) = cmd.args_iter().next() else {
         return false;
     };
 
-    // `SET` with options such as `NX` or `GET` can behave differently the second time...
-    if name.eq_ignore_ascii_case(b"set") {
-        return args.len() == 2;
-    }
-
-    SAFE_TO_REPEAT
-        .iter()
-        .any(|safe| name.eq_ignore_ascii_case(safe.as_bytes()))
+    READS.iter().any(|read| name.eq_ignore_ascii_case(read.as_bytes()))
 }
 
-const SAFE_TO_REPEAT: &[&str] = &[
+const READS: &[&str] = &[
     "bitcount",
     "bitpos",
     "dbsize",
@@ -611,7 +600,6 @@ const SAFE_TO_REPEAT: &[&str] = &[
     "hkeys",
     "hlen",
     "hmget",
-    "hmset",
     "hstrlen",
     "hvals",
     "keys",
@@ -620,7 +608,6 @@ const SAFE_TO_REPEAT: &[&str] = &[
     "lpos",
     "lrange",
     "mget",
-    "mset",
     "ping",
     "pttl",
     "randomkey",
@@ -656,16 +643,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeats_reads_and_plain_sets_only() {
-        assert!(is_safe_to_repeat(::redis::cmd("GET").arg("name")));
-        assert!(is_safe_to_repeat(::redis::cmd("hgetall").arg("user:1")));
-        assert!(is_safe_to_repeat(::redis::cmd("SET").arg("name").arg("Taylor")));
+    fn reads_are_told_apart_from_writes() {
+        assert!(is_read(::redis::cmd("GET").arg("name")));
+        assert!(is_read(::redis::cmd("hgetall").arg("user:1")));
 
-        assert!(!is_safe_to_repeat(
-            ::redis::cmd("SET").arg("name").arg("Taylor").arg("NX")
-        ));
-        assert!(!is_safe_to_repeat(::redis::cmd("INCR").arg("visits")));
-        assert!(!is_safe_to_repeat(::redis::cmd("LPUSH").arg("queue").arg("job")));
-        assert!(!is_safe_to_repeat(::redis::cmd("EVALSHA").arg("abc").arg(0)));
+        assert!(!is_read(::redis::cmd("SET").arg("name").arg("Taylor")));
+        assert!(!is_read(::redis::cmd("INCR").arg("visits")));
+        assert!(!is_read(::redis::cmd("EVALSHA").arg("abc").arg(0)));
     }
 }

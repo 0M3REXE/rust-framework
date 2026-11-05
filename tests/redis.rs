@@ -154,6 +154,38 @@ async fn a_demoted_primary_reconnects_and_repeats_the_writes_it_refused() {
 }
 
 #[tokio::test]
+async fn a_write_whose_socket_dropped_isnt_repeated() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    let writes = Arc::new(AtomicUsize::new(0));
+    let received = Arc::clone(&writes);
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let received = Arc::clone(&received);
+            tokio::spawn(async move {
+                let (reader, mut writer) = socket.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                while let Some(command) = read_command(&mut reader).await {
+                    if command == "SET" {
+                        received.fetch_add(1, Ordering::SeqCst);
+                        return;
+                    }
+                    writer.write_all(b"+OK\r\n").await.unwrap();
+                }
+            });
+        }
+    });
+    let mut connection = manager([("default", ConnectionConfig::new(url))])
+        .default_connection()
+        .unwrap();
+
+    let error = connection.set("name", "Taylor").await.unwrap_err();
+
+    assert!(error.is_connection_dropped(), "{error:?}");
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn a_connection_that_stops_answering_is_replaced_after_a_timeout() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("redis://{}", listener.local_addr().unwrap());
