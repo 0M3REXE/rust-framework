@@ -10,7 +10,7 @@ use std::sync::Arc;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
-use super::Container;
+use super::{Container, Lazy};
 use crate::config::Config;
 use crate::console::Commands;
 use crate::error::Result;
@@ -28,9 +28,9 @@ use crate::view::ViewConfig;
 
 pub(super) type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Erased>> + Send + Sync>;
 
-pub(super) enum Source {
+pub(super) enum Kind {
     Instance(Erased),
-    Singleton(Factory),
+    Singleton(Factory, Lazy<Erased>),
     Transient(Factory),
 }
 
@@ -45,7 +45,7 @@ pub(crate) struct Binding {
     pub(super) name: &'static str,
     /// The provider that registered it, or `None` for the application.
     pub(super) provider: Option<&'static str>,
-    pub(super) source: Source,
+    pub(super) kind: Kind,
 }
 
 /// Declares services and subsystem definitions, in
@@ -347,7 +347,7 @@ impl Registrar {
     /// });
     /// ```
     pub fn instance_as<T: ?Sized + Send + Sync + 'static>(&mut self, service: Arc<T>) -> &mut Self {
-        self.register::<T>(Source::Instance(Arc::new(service)))
+        self.register::<T>(Kind::Instance(Arc::new(service)))
     }
 
     /// Register a service built anew by an async factory on every resolution.
@@ -473,8 +473,8 @@ impl Registrar {
         });
 
         self.register::<T>(match lifetime {
-            Lifetime::Singleton => Source::Singleton(factory),
-            Lifetime::Transient => Source::Transient(factory),
+            Lifetime::Singleton => Kind::Singleton(factory, Lazy::default()),
+            Lifetime::Transient => Kind::Transient(factory),
         })
     }
 
@@ -551,12 +551,12 @@ impl Registrar {
         }
     }
 
-    fn register<T: ?Sized + 'static>(&mut self, source: Source) -> &mut Self {
+    fn register<T: ?Sized + 'static>(&mut self, kind: Kind) -> &mut Self {
         let binding = Binding {
             type_id: TypeId::of::<T>(),
             name: type_name::<T>(),
             provider: self.provider,
-            source,
+            kind,
         };
 
         if let (Some(discovering), Some(registered_by)) = (&mut self.discovering, self.provider)

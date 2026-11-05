@@ -8,8 +8,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
-use super::Lazy;
-use super::registrar::{Binding, Factory, Lifetime, Source};
+use super::registrar::{Binding, Factory, Kind, Lifetime};
 use super::{Requirement, boot_error, unregistered};
 use crate::config::Config;
 use crate::context::{self, Context};
@@ -23,12 +22,6 @@ struct Slot {
     kind: Kind,
 }
 
-enum Kind {
-    Instance(Erased),
-    Singleton(Factory, Lazy<Erased>),
-    Transient(Factory),
-}
-
 impl Slot {
     fn new(binding: Binding) -> Self {
         Self {
@@ -37,11 +30,7 @@ impl Slot {
                 name: binding.name,
             },
             provider: binding.provider,
-            kind: match binding.source {
-                Source::Instance(service) => Kind::Instance(service),
-                Source::Singleton(factory) => Kind::Singleton(factory, Lazy::default()),
-                Source::Transient(factory) => Kind::Transient(factory),
-            },
+            kind: binding.kind,
         }
     }
 
@@ -278,7 +267,7 @@ impl Services {
             type_id: TypeId::of::<T>(),
             name: type_name::<T>(),
             provider: None,
-            source: Source::Instance(Arc::new(service)),
+            kind: Kind::Instance(Arc::new(service)),
         });
 
         let replaced = self
