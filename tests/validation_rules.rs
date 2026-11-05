@@ -122,6 +122,22 @@ async fn list_rules_collect_custom_builtin_and_decoding_errors() {
 }
 
 #[tokio::test]
+async fn a_huge_list_of_failing_items_reports_only_the_first_thousand_fields() {
+    let response = app()
+        .post("/api/orders")
+        .json(json!({ "items": [{"name": "rust", "quantity": 1}], "tags": vec![""; 5_000], "reference": "order-one" }))
+        .await;
+    let errors = response.assert_status(422).json()["errors"]
+        .as_object()
+        .unwrap()
+        .clone();
+
+    assert_eq!(errors.len(), 1_000);
+    assert_eq!(errors["tags.999"], json!(["The tags.999 field is required."]));
+    assert!(!errors.contains_key("tags.1000"));
+}
+
+#[tokio::test]
 async fn lists_accept_json_and_sparse_form_keys_with_aliases() {
     let app = app();
     app.post("/api/orders")
