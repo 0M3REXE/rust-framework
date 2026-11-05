@@ -150,7 +150,7 @@ impl Default for LogLevel {
     }
 }
 
-/// A single word must be a level. `tracing` would read a typo such as
+/// Each directive without a `=` must be a level. `tracing` would read a typo such as
 /// `verbose` as the name of a module, and log nothing else.
 impl FromStr for LogLevel {
     type Err = InvalidLogLevel;
@@ -159,28 +159,38 @@ impl FromStr for LogLevel {
         const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
 
         // `tracing` reads spaces around a comma as part of a module's name, which matches nothing...
-        let filter = filter.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+        let directives = filter
+            .split(',')
+            .map(str::trim)
+            .filter(|directive| !directive.is_empty())
+            .map(|directive| match directive.rsplit_once('=') {
+                Some((target, level)) => Ok(format!("{target}={}", level_name(level))),
+                None if LEVELS
+                    .iter()
+                    .any(|level| level.eq_ignore_ascii_case(level_name(directive))) =>
+                {
+                    Ok(level_name(directive).to_owned())
+                }
+                None => Err(InvalidLogLevel(format!(
+                    "`{directive}` isn't one of: {}, or a filter such as `info,my_app=debug`",
+                    LEVELS.join(", ")
+                ))),
+            });
+        let filter = directives.collect::<Result<Vec<_>, _>>()?.join(",");
 
-        let filter = match filter.to_ascii_lowercase().as_str() {
-            "notice" => "info",
-            "warning" => "warn",
-            "critical" | "alert" | "emergency" => "error",
-            _ => &filter,
-        };
+        EnvFilter::try_new(&filter).map_err(|error| InvalidLogLevel(error.to_string()))?;
 
-        let is_level = LEVELS.iter().any(|level| level.eq_ignore_ascii_case(filter));
-        let is_filter = filter.contains(['=', ',']);
+        Ok(Self(filter))
+    }
+}
 
-        if !is_level && !is_filter {
-            return Err(InvalidLogLevel(format!(
-                "`{filter}` isn't one of: {}, or a filter such as `info,my_app=debug`",
-                LEVELS.join(", ")
-            )));
-        }
-
-        EnvFilter::try_new(filter).map_err(|error| InvalidLogLevel(error.to_string()))?;
-
-        Ok(Self(filter.to_owned()))
+/// Laravel Classic's levels as their closest `tracing` level.
+fn level_name(level: &str) -> &str {
+    match level.to_ascii_lowercase().as_str() {
+        "notice" => "info",
+        "warning" => "warn",
+        "critical" | "alert" | "emergency" => "error",
+        _ => level,
     }
 }
 
@@ -377,6 +387,15 @@ mod tests {
                 "{filter:?}"
             );
         }
+    }
+
+    #[test]
+    fn levels_in_filters_are_levels_too() {
+        assert_eq!(
+            "warning,my_app=notice".parse::<LogLevel>().unwrap().as_str(),
+            "warn,my_app=info"
+        );
+        assert!("info,verbose".parse::<LogLevel>().is_err());
     }
 
     #[test]

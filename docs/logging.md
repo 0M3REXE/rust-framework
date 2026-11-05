@@ -50,7 +50,7 @@ You may also give each module its own level, with `tracing`'s filter syntax. Thi
 LOG_LEVEL=info,app=debug,sqlx=warn
 ```
 
-`RUST_LOG` takes the same syntax, and wins over `LOG_LEVEL` when you set both. A level that Laravel Rust doesn't recognize, such as `LOG_LEVEL=verbose`, stops your application from starting, rather than silently hiding your logs.
+`RUST_LOG` takes the same syntax, and wins over `LOG_LEVEL` when you set both. A level that Laravel Rust doesn't recognize, such as `LOG_LEVEL=verbose` or `LOG_LEVEL=info,verbose`, stops your application from starting, rather than silently hiding your logs.
 
 <a name="formats"></a>
 ### Formats
