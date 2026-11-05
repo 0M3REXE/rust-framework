@@ -140,7 +140,7 @@ pub use self::store::{Drivers, FeatureStore, StoredValues};
 /// - Without a scope parameter, the feature has one value for the whole application.
 ///
 /// The other parameters are [`Inject<T>`](crate::container::Inject) services and
-/// [`Section<T>`](crate::config::Section) config sections, in any order. They're resolved only
+/// [`Section<T>`](struct@crate::config::Section) config sections, in any order. They're resolved only
 /// when the function runs, so a check that finds a stored value doesn't resolve them, and a
 /// stored value doesn't change when the config does.
 ///
