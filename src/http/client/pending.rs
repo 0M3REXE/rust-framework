@@ -29,7 +29,8 @@ use crate::clock::exact_duration;
 /// with a verb, such as [`get`](Self::get), to start each request from the same options.
 ///
 /// Invalid options, such as a header name with a space, don't panic. Sending the request
-/// returns [`Error::Invalid`]. The request's debug output leaves out its credentials.
+/// returns [`Error::Invalid`]. The request's debug output leaves out its `Authorization`,
+/// `Proxy-Authorization` and `Cookie` headers.
 #[derive(Clone)]
 #[must_use = "a pending request does nothing unless it's awaited"]
 pub struct PendingRequest {
@@ -227,7 +228,11 @@ impl PendingRequest {
     pub fn header(mut self, name: &str, value: impl AsRef<str>) -> Self {
         let value = value.as_ref();
         match (HeaderName::try_from(name), HeaderValue::try_from(value)) {
-            (Ok(name), Ok(value)) => {
+            (Ok(name), Ok(mut value)) => {
+                value.set_sensitive(matches!(
+                    name,
+                    header::AUTHORIZATION | header::PROXY_AUTHORIZATION | header::COOKIE
+                ));
                 self.headers.insert(name, value);
             }
             (Err(_), _) => self.invalidate(InvalidRequest::new(format!("`{name}` isn't a valid header name"))),
@@ -267,28 +272,15 @@ impl PendingRequest {
 
     /// Authenticate with a bearer token, in the `Authorization` header.
     pub fn token(self, token: impl AsRef<str>) -> Self {
-        self.authorization(format!("Bearer {}", token.as_ref()))
+        self.header(header::AUTHORIZATION.as_str(), format!("Bearer {}", token.as_ref()))
     }
 
     /// Authenticate with HTTP basic authentication.
     pub fn basic_auth(self, username: impl AsRef<str>, password: impl AsRef<str>) -> Self {
         let credentials = format!("{}:{}", username.as_ref(), password.as_ref());
+        let encoded = base64::engine::general_purpose::STANDARD.encode(credentials);
 
-        self.authorization(format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(credentials)
-        ))
-    }
-
-    fn authorization(mut self, value: String) -> Self {
-        match HeaderValue::try_from(value) {
-            Ok(mut value) => {
-                value.set_sensitive(true);
-                self.headers.insert(header::AUTHORIZATION, value);
-            }
-            Err(_) => self.invalidate(InvalidRequest::new("the credentials aren't a valid header value")),
-        }
-        self
+        self.header(header::AUTHORIZATION.as_str(), format!("Basic {encoded}"))
     }
 
     /// Send this `User-Agent`, instead of the [client's](Client::user_agent).

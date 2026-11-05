@@ -838,6 +838,15 @@ fn debug_output_hides_credentials() {
     let debug = format!("{request:?}");
     assert!(!debug.contains("secret"), "{debug}");
     assert!(debug.contains("Sensitive"), "{debug}");
+
+    let request = client::get("https://example.com").headers([
+        ("Authorization", "Token header-secret"),
+        ("Proxy-Authorization", "Basic proxy-secret"),
+        ("Cookie", "session=cookie-secret"),
+    ]);
+
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("secret"), "{debug}");
 }
 
 #[tokio::test]
