@@ -908,20 +908,12 @@ mod transactions {
 
     #[tokio::test]
     async fn background_queued_broadcasts_wait_for_commit_and_are_discarded_on_rollback() -> laravel::Result<()> {
-        let local = Arc::new(Notify::new());
         let committed = Arc::new(Notify::new());
         let app = database(configure())
             .with_events({
-                let local = Arc::clone(&local);
                 let committed = Arc::clone(&committed);
                 move |events, _| {
                     events.listen(move |_: Event<Queued>| {
-                        let local = Arc::clone(&local);
-                        async move {
-                            local.notify_one();
-                        }
-                    });
-                    events.listen_after_commit(move |_: Event<Queued>| {
                         let committed = Arc::clone(&committed);
                         async move {
                             committed.notify_one();
@@ -936,9 +928,7 @@ mod transactions {
             let rollback: laravel::Result<()> = connection
                 .transaction(async |_| {
                     Queued { id: 1 }.dispatch_background()?;
-                    tokio::time::timeout(Duration::from_secs(5), local.notified())
-                        .await
-                        .unwrap();
+                    tokio::task::yield_now().await;
                     broadcasts.assert_nothing_broadcasted();
                     Err(laravel::abort_with(409, "discard background broadcast"))
                 })
@@ -947,9 +937,7 @@ mod transactions {
             connection
                 .transaction(async |_| {
                     Queued { id: 2 }.dispatch_background()?;
-                    tokio::time::timeout(Duration::from_secs(5), local.notified())
-                        .await
-                        .unwrap();
+                    tokio::task::yield_now().await;
                     broadcasts.assert_nothing_broadcasted();
                     Ok(())
                 })
@@ -965,8 +953,7 @@ mod transactions {
     }
 
     #[tokio::test]
-    async fn queued_delivery_waits_for_commit_and_savepoints_while_immediate_delivery_does_not() -> laravel::Result<()>
-    {
+    async fn queued_and_immediate_event_broadcasts_wait_for_commit_and_savepoints() -> laravel::Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
         let app = database(configure())
             .with_events({
@@ -987,10 +974,10 @@ mod transactions {
             connection
                 .transaction(async |tx| {
                     Queued { id: 1 }.dispatch().await?;
-                    assert_eq!(calls.load(Ordering::SeqCst), 1);
+                    assert_eq!(calls.load(Ordering::SeqCst), 0);
                     broadcasts.assert_not_broadcasted::<Queued>();
                     Updated { id: 10 }.dispatch().await?;
-                    broadcasts.assert_broadcasted_times::<Updated>(1);
+                    broadcasts.assert_not_broadcasted::<Updated>();
 
                     let mut committed = tx.begin().await?;
                     committed.scope(async |_| Queued { id: 2 }.dispatch().await).await?;
@@ -1009,6 +996,8 @@ mod transactions {
                 .collect::<Vec<_>>();
             ids.sort_unstable();
             assert_eq!(ids, [1, 2]);
+            broadcasts.assert_broadcasted_times::<Updated>(1);
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
             let rollback: laravel::Result<()> = connection
                 .transaction(async |_| {
                     Queued { id: 4 }.dispatch().await?;
@@ -1019,8 +1008,8 @@ mod transactions {
             assert!(rollback.is_err());
             broadcasts
                 .assert_broadcasted_times::<Queued>(2)
-                .assert_broadcasted_times::<Updated>(2);
-            assert_eq!(calls.load(Ordering::SeqCst), 4);
+                .assert_broadcasted_times::<Updated>(1);
+            assert_eq!(calls.load(Ordering::SeqCst), 2);
             Ok(())
         })
         .await
@@ -1039,20 +1028,19 @@ mod transactions {
     }
 
     #[derive(Event)]
-    #[event(broadcast(public = "snapshots"))]
+    #[event(in_transaction, broadcast(public = "snapshots"))]
     struct Snapshot {
         pub observed: Observed,
     }
 
     #[derive(Event)]
-    #[event(after_commit, broadcast(public = "snapshots"))]
+    #[event(broadcast(public = "snapshots"))]
     struct HeldSnapshot {
         pub observed: Observed,
     }
 
     #[tokio::test]
-    async fn normal_events_snapshot_at_dispatch_but_whole_event_after_commit_snapshots_after_commit()
-    -> laravel::Result<()> {
+    async fn in_transaction_events_snapshot_at_dispatch_but_held_events_snapshot_at_commit() -> laravel::Result<()> {
         let app = database(configure()).create();
         let value = Arc::new(AtomicUsize::new(7));
         let early_calls = Arc::new(AtomicUsize::new(0));
