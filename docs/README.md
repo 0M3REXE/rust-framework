@@ -70,10 +70,6 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
-- [Mail](mail.md)
-- [Notifications](notifications.md)
-- [Slack](slack.md)
-- [SMS](sms.md)
 - [Processes](processes.md)
 - [Queues](queues.md)
 - [Console](console.md)
@@ -102,6 +98,13 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Encryption](encryption.md)
 - [Hashing](hashing.md)
 - [Resetting passwords](passwords.md)
+
+## Communication
+
+- [Mail](mail.md)
+- [Notifications](notifications.md)
+- [Slack](slack.md)
+- [SMS](sms.md)
 
 ## Utilities
 
