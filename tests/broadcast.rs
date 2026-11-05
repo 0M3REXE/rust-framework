@@ -48,7 +48,7 @@ fn shipped() -> Shipped {
 }
 
 #[derive(Event)]
-#[event(broadcast_now(public = "updates"))]
+#[event(broadcast(public = "updates", immediately))]
 struct Updated {
     pub id: u64,
 }
@@ -67,7 +67,7 @@ impl Broadcast for Manual {
 }
 
 #[derive(Event)]
-#[event(broadcast_now)]
+#[event(broadcast(immediately))]
 struct Custom {
     enabled: bool,
     destinations: bool,
@@ -154,30 +154,30 @@ async fn one_off_channels_preserve_payloads_and_wire_names_without_a_local_event
             assert_eq!(calls.load(Ordering::SeqCst), 0);
         }
 
-        let records = broadcasts.broadcasted_named("Updated");
+        let records = broadcasts.broadcast_named("Updated");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].payload, payload);
         assert_eq!(records[0].channels, ["updates"]);
         assert_eq!(records[0].connection, "discard");
         assert_eq!(records[0].socket, None);
         assert!(records[0].queued);
-        let records = broadcasts.broadcasted_named("order.shipped");
+        let records = broadcasts.broadcast_named("order.shipped");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].channels, ["private-orders.42"]);
         assert_eq!(records[0].payload, json!({"status": "sent"}));
-        let records = broadcasts.broadcasted_named(".room.changed");
+        let records = broadcasts.broadcast_named(".room.changed");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].channels, ["presence-rooms.9"]);
         assert_eq!(records[0].payload, json!({"members": 2}));
         assert!(!records[0].queued);
-        assert!(broadcasts.broadcasted_named("room.changed").is_empty());
-        assert!(broadcasts.broadcasted_named("updated").is_empty());
-        assert!(broadcasts.broadcasted_named("order").is_empty());
+        assert!(broadcasts.broadcast_named("room.changed").is_empty());
+        assert!(broadcasts.broadcast_named("updated").is_empty());
+        assert!(broadcasts.broadcast_named("order").is_empty());
 
         Updated { id: 8 }.dispatch().await.unwrap();
         broadcasts.assert_broadcasted_times::<Updated>(1);
         assert_eq!(broadcasts.broadcasted::<Updated>()[0].payload, json!({"id": 8}));
-        let records = broadcasts.broadcasted_named("Updated");
+        let records = broadcasts.broadcast_named("Updated");
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].payload, payload);
         assert_eq!(records[1].payload, json!({"id": 8}));
@@ -277,11 +277,11 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
             .await
             .unwrap();
         assert_eq!(serializations.load(Ordering::SeqCst), 2);
-        let record = &broadcasts.broadcasted_named("changed")[0];
+        let record = &broadcasts.broadcast_named("changed")[0];
         assert_eq!(record.connection, "secondary");
         assert_eq!(record.socket, None);
         assert_eq!(
-            broadcasts.broadcasted_named("changed")[0].payload,
+            broadcasts.broadcast_named("changed")[0].payload,
             json!({"label": "borrowed"})
         );
     })
@@ -872,7 +872,7 @@ mod transactions {
                     Ok(())
                 })
                 .await?;
-            let records = broadcasts.broadcasted_named("progress");
+            let records = broadcasts.broadcast_named("progress");
             assert_eq!(records.len(), 2);
             let private = records
                 .iter()
@@ -890,7 +890,7 @@ mod transactions {
                     broadcast::public("updates")
                         .send_now("progress", json!({"id": 5}))
                         .await?;
-                    let records = broadcasts.broadcasted_named("progress");
+                    let records = broadcasts.broadcast_named("progress");
                     assert_eq!(records.len(), 3);
                     assert_eq!(records[2].payload, json!({"id": 5}));
                     assert!(!records[2].queued);
@@ -898,7 +898,7 @@ mod transactions {
                 })
                 .await;
             assert!(rollback.is_err());
-            let records = broadcasts.broadcasted_named("progress");
+            let records = broadcasts.broadcast_named("progress");
             assert_eq!(records.len(), 3);
             assert_eq!(records[2].payload, json!({"id": 5}));
             Ok(())
@@ -1249,7 +1249,7 @@ mod shadowed_prelude {
 
 #[cfg(feature = "inertia")]
 #[derive(Event)]
-#[event(broadcast_now)]
+#[event(broadcast(immediately))]
 struct OrderStatusChanged {
     pub order_id: u64,
     pub status: &'static str,

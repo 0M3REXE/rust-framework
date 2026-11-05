@@ -90,18 +90,23 @@ impl Options {
                         return Err(meta.error("duplicate `after_commit`"));
                     }
                     options.after_commit = true;
-                } else if meta.path.is_ident("broadcast") || meta.path.is_ident("broadcast_now") {
+                } else if meta.path.is_ident("broadcast") {
                     if options.broadcast.is_some() {
-                        return Err(meta.error("only one of `broadcast` or `broadcast_now` may be specified"));
+                        return Err(meta.error("duplicate `broadcast`"));
                     }
                     let mut broadcast = Broadcast {
-                        now: meta.path.is_ident("broadcast_now"),
+                        immediately: false,
                         channels: Vec::new(),
                         name: None,
                     };
                     if meta.input.peek(syn::token::Paren) {
                         meta.parse_nested_meta(|channel| {
-                            if channel.path.is_ident("name") {
+                            if channel.path.is_ident("immediately") {
+                                if broadcast.immediately {
+                                    return Err(channel.error("duplicate `immediately`"));
+                                }
+                                broadcast.immediately = true;
+                            } else if channel.path.is_ident("name") {
                                 if broadcast.name.is_some() {
                                     return Err(channel.error("duplicate broadcast `name`"));
                                 }
@@ -113,17 +118,17 @@ impl Options {
                                 let kind = channel.path.get_ident().expect("the path is a channel kind").clone();
                                 broadcast.channels.push((kind, channel.value()?.parse()?));
                             } else {
-                                return Err(channel.error("expected `public`, `private`, `presence`, or `name`"));
+                                return Err(channel.error("expected `public`, `private`, `presence`, `name`, or `immediately`"));
                             }
                             Ok(())
                         })?;
-                        if broadcast.channels.is_empty() {
-                            return Err(meta.error("broadcast shorthand requires at least one channel; use bare `broadcast` for a manual implementation"));
+                        if broadcast.channels.is_empty() && broadcast.name.is_some() {
+                            return Err(meta.error("broadcast `name` requires at least one channel; a manual implementation names itself with `broadcast_as`"));
                         }
                     }
                     options.broadcast = Some(broadcast);
                 } else {
-                    return Err(meta.error("expected `after_commit`, `broadcast`, or `broadcast_now`"));
+                    return Err(meta.error("expected `after_commit` or `broadcast`"));
                 }
                 Ok(())
             })?;
@@ -133,7 +138,7 @@ impl Options {
 }
 
 struct Broadcast {
-    now: bool,
+    immediately: bool,
     channels: Vec<(Ident, LitStr)>,
     name: Option<LitStr>,
 }
@@ -201,7 +206,7 @@ impl Broadcast {
         let name = &event.ident;
         let default_name = LitStr::new(name.to_string().trim_start_matches("r#"), name.span());
         let broadcast_name = self.name.as_ref().unwrap_or(&default_name);
-        let now = self.now;
+        let immediately = self.immediately;
         let channels = self
             .channels
             .iter()
@@ -234,7 +239,7 @@ impl Broadcast {
             }
             #implementation
             ::laravel::__inventory::submit! {
-                ::laravel::broadcast::__Registration::new::<#name>(#now)
+                ::laravel::broadcast::__Registration::new::<#name>(#immediately)
             }
         })
     }
@@ -354,7 +359,7 @@ mod tests {
 
     #[test]
     fn manual_broadcast_only_generates_payload_and_descriptor() {
-        for (attribute, now) in [("broadcast", "false"), ("broadcast_now", "true")] {
+        for (attribute, now) in [("broadcast", "false"), ("broadcast(immediately)", "true")] {
             let output = generated(&format!(
                 "#[event({attribute}, after_commit)] struct Example {{ pub id: u64 }}"
             ));
@@ -369,7 +374,9 @@ mod tests {
     #[test]
     fn unit_and_empty_named_events_generate_empty_payloads() {
         for shape in ["struct Example;", "struct Example {}"] {
-            let output = generated(&format!("#[event(broadcast_now(public = \"updates\"))] {shape}"));
+            let output = generated(&format!(
+                "#[event(broadcast(public = \"updates\", immediately))] {shape}"
+            ));
             assert!(output.contains("__Registration :: new :: < Example > (true)"));
             assert!(output.contains("Value :: Object (payload)"));
             assert!(!output.contains("let mut payload"));
@@ -393,11 +400,15 @@ mod tests {
     #[test]
     fn invalid_broadcast_options_are_errors() {
         for (options, expected) in [
-            ("broadcast, broadcast", "only one"),
-            ("broadcast, broadcast_now", "only one"),
+            ("broadcast, broadcast", "duplicate"),
+            ("broadcast(immediately, immediately)", "duplicate"),
             ("after_commit, after_commit", "duplicate"),
             ("broadcast()", "expected nested attribute"),
             ("broadcast(name = \"custom\")", "requires at least one channel"),
+            (
+                "broadcast(immediately, name = \"custom\")",
+                "requires at least one channel",
+            ),
             ("broadcast(public = \"a\", name = \"a\", name = \"b\")", "duplicate"),
             ("broadcast(with = \"payload\")", "expected `public`"),
             ("broadcast(public = 5)", "expected string literal"),
