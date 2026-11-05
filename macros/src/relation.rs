@@ -152,6 +152,7 @@ impl Relation {
         let ident = field.ident.clone().expect("named fields have names");
         let (related, related_name, optional) = related(&field.ty, kind)?;
         let field_name = ident.unraw().to_string();
+        reject_rename(field, &field_name)?;
         if serde.serialize.is_some() || serde.deserialize.is_some() {
             let serialize = serde.serialize.map(|_| {
                 let path = format!("{model}::__serialize_{field_name}");
@@ -560,6 +561,31 @@ fn options(kind: Kind, attr: &syn::Attribute) -> syn::Result<Vec<(String, LitStr
     })?;
 
     Ok(options)
+}
+
+/// Fail for `#[serde(rename)]`, which serde ignores on the flattened field that holds a relation.
+fn reject_rename(field: &Field, name: &str) -> syn::Result<()> {
+    for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("rename") {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    format!(
+                        "a relation serializes as the entries `{name}` and `{name}_count` of the model's map, so \
+                         `#[serde(rename)]` can't rename it: rename the field, or the model's keys with \
+                         `#[serde(rename_all = \"..\")]`"
+                    ),
+                ));
+            }
+            if meta.input.peek(syn::Token![=]) {
+                meta.value()?.parse::<syn::Expr>()?;
+            } else if !meta.input.is_empty() && !meta.input.peek(syn::Token![,]) {
+                meta.input.parse::<proc_macro2::Group>()?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 /// The related model of a relation field's type, its name, and whether the relation can be empty.
