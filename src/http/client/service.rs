@@ -388,30 +388,29 @@ impl Client {
             .transport(request)
             .map_err(|reason| Error::Connection(ConnectionError::unavailable(url, reason)))?;
 
-        let mut builder = transport
+        let builder = transport
             .request(request.head.method.clone(), url.clone())
             .headers(request.head.headers.clone());
-        if !request.streaming && !timeout.is_zero() {
-            builder = builder.timeout(timeout);
-        }
         let builder = request.body.apply(builder).await?;
 
-        let response = within(timeout, url, builder.send()).await?;
-        let status = response.status();
-        let headers = response.headers().clone();
-        let final_url = response.url().clone();
-        let body = if request.streaming {
-            Body::Network(response, timeout)
-        } else {
-            Body::Read(within(timeout, url, response.bytes()).await?)
-        };
+        // A stream's body is handed over unread, and its timeout limits each wait for more...
+        within(timeout, url, async {
+            let response = builder.send().await?;
+            let (status, headers, url) = (response.status(), response.headers().clone(), response.url().clone());
+            let body = if request.streaming {
+                Body::Network(response, timeout)
+            } else {
+                Body::Read(response.bytes().await?)
+            };
 
-        Ok(StreamedResponse {
-            status,
-            headers,
-            url: final_url,
-            body,
+            Ok(StreamedResponse {
+                status,
+                headers,
+                url,
+                body,
+            })
         })
+        .await
     }
 
     fn transport<'a>(&'a self, request: &'a Prepared) -> Result<&'a reqwest::Client, String> {

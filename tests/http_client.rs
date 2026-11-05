@@ -326,6 +326,12 @@ async fn timeouts_and_refused_connections_are_connection_errors() {
             .unwrap_err();
         assert!(error.is_timeout(), "{error:?}");
 
+        let error = client::get(format!("{url}/trickle"))
+            .timeout(200.milliseconds())
+            .await
+            .unwrap_err();
+        assert!(error.is_timeout(), "the timeout limits the whole body: {error:?}");
+
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
