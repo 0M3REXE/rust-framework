@@ -6,6 +6,7 @@ use syn::{FnArg, ItemFn, ReturnType};
 use crate::syntax::{self, is_named};
 
 pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
+    let (visibility, documentation) = syntax::take_visibility_and_docs(&mut function);
     let signature = &function.sig;
     syntax::require_async(
         signature,
@@ -45,11 +46,6 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     };
 
     let name = signature.ident.clone();
-    let visibility = std::mem::replace(&mut function.vis, syn::Visibility::Inherited);
-    let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
-        .into_iter()
-        .partition(|attribute| attribute.path().is_ident("doc"));
-    function.attrs = attributes;
 
     let bindings: Vec<_> = (0..extracted.len())
         .map(|index| format_ident!("__laravel_argument_{index}"))

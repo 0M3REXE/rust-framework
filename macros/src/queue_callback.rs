@@ -89,14 +89,9 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         arguments.push(quote!(#binding));
     }
 
+    let (visibility, documentation) = syntax::take_visibility_and_docs(&mut function);
     let name = &function.sig.ident;
     let output = &function.sig.output;
-    let visibility = &function.vis;
-    let documentation: Vec<_> = function
-        .attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("doc"))
-        .collect();
     let definition = quote! {
         #(#documentation)*
         #[expect(non_camel_case_types, reason = "callback constructors use their function's name")]
@@ -106,8 +101,6 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
     };
     let name = function.sig.ident.clone();
     let output = quote!(#output);
-    function.vis = syn::Visibility::Inherited;
-    function.attrs.retain(|attr| !attr.path().is_ident("doc"));
 
     let methods: Vec<_> = if error { vec!["catch"] } else { vec!["then", "finally"] }
         .into_iter()

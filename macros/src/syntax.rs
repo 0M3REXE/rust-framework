@@ -6,8 +6,8 @@ use proc_macro2::Span;
 use quote::ToTokens;
 use syn::spanned::Spanned;
 use syn::{
-    Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemImpl, Lit, LitStr, PathArguments,
-    ReturnType, Signature, Type,
+    Attribute, Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemFn, ItemImpl, Lit, LitStr,
+    PathArguments, ReturnType, Signature, Type, Visibility,
 };
 
 /// Fail with `message` at the signature unless the function is async, safe, not `const`, and has
@@ -28,6 +28,18 @@ pub(crate) fn is_plain(signature: &Signature) -> bool {
         && signature.generics.params.is_empty()
         && signature.generics.where_clause.is_none()
         && signature.variadic.is_none()
+}
+
+/// Take the function's visibility and doc comments for the struct a macro generates in its place,
+/// leaving the function private so it can nest inside the struct's impl.
+pub(crate) fn take_visibility_and_docs(function: &mut ItemFn) -> (Visibility, Vec<Attribute>) {
+    let visibility = std::mem::replace(&mut function.vis, Visibility::Inherited);
+    let (documentation, attributes) = std::mem::take(&mut function.attrs)
+        .into_iter()
+        .partition(|attribute| attribute.path().is_ident("doc"));
+    function.attrs = attributes;
+
+    (visibility, documentation)
 }
 
 /// The `T` in `Option<T>`.
