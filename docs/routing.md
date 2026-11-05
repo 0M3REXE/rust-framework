@@ -8,7 +8,7 @@
     - [Listing your routes](#listing-your-routes)
 - [Route parameters](#route-parameters)
     - [Optional parameters](#optional-parameters)
-    - [Records in route parameters](#records-in-route-parameters)
+    - [Models in route parameters](#records-in-route-parameters)
 - [Routes are identified by their handlers](#routes-are-identified-by-their-handlers)
 - [Route groups](#route-groups)
     - [Prefixes](#prefixes)
@@ -232,33 +232,19 @@ pub async fn show(Params(params): Params<ArchiveParams>) -> String {
 Tuples work too, with an `Option` for each optional parameter, so `Params<(u16, Option<u8>)>` fits `/archive/{year}/{month?}`.
 
 <a name="records-in-route-parameters"></a>
-### Records in route parameters
+### Models in route parameters
 
-When a parameter holds a record's key, such as the post's ID in `/posts/{post}`, you may have Laravel Rust find the record before your handler runs. Implement `RouteModel` for the record's type, then take `Bound<Post>` as a handler argument:
+When a parameter holds a model's key, such as the post's ID in `/posts/{post}`, take the [model](models.md#route-model-binding) as a handler argument. Laravel Rust finds the post before your handler runs, and responds with a `404` when there's none:
 
 ```rust
-use laravel::db;
-use laravel::routing::{Bound, RouteModel};
+use crate::models::Post;
 
-impl RouteModel for Post {
-    const PARAMETER: &'static str = "post";
-    type Key = i64;
-
-    async fn find(id: i64) -> laravel::Result<Option<Self>> {
-        db::query!("SELECT * FROM posts WHERE id = {id}").select_one_as().await
-    }
-}
-
-pub async fn show(Bound(post): Bound<Post>) -> String {
+pub async fn show(post: Post) -> String {
     post.title
 }
 ```
 
-`PARAMETER` names the route parameter, and `Key` is its type. A key that doesn't parse, or that `find` returns `None` for, is a `404`, and your handler doesn't run.
-
-If you use [models](models.md#route-model-binding), you don't need any of this. A model implements `RouteModel` for you, and a handler takes it as an argument without `Bound`: `pub async fn show(post: Post)`.
-
-To find a record outside a handler's arguments, such as in middleware, call `request.model` with the parameter's name:
+To find a model outside a handler's arguments, such as in middleware, call `request.model` with the parameter's name:
 
 ```rust
 let post: Post = request.model("post").await?;
