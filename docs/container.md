@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Registering services](#registering-services)
     - [Service functions](#service-functions)
+    - [Depending on other services](#depending-on-other-services)
     - [Services built from their fields](#services-built-from-their-fields)
     - [Registering services in `src/app.rs`](#registering-services-in-app)
     - [Trait contracts](#trait-contracts)
@@ -77,12 +78,47 @@ That's all. Laravel Rust finds every service function in your application, so th
 
 The function runs the first time something asks for `Stripe`. If it fails, whatever asked for the service gets the error, and the next request tries again. A client that couldn't connect during a brief outage recovers on its own.
 
+<a name="depending-on-other-services"></a>
+### Depending on other services
+
+Services often need other services. A checkout needs Stripe to take payments, for example. Take the other service as an `Inject<T>` argument, and keep it in an `Arc<T>` field. `.into()` turns the one into the other:
+
+```rust
+// src/services/checkout.rs
+use std::sync::Arc;
+
+use laravel::container::{Inject, singleton};
+
+use crate::services::stripe::Stripe;
+
+pub struct Checkout {
+    stripe: Arc<Stripe>,
+    pub currency: String,
+}
+
+impl Checkout {
+    pub async fn pay(&self, cents: u64) -> laravel::Result<()> {
+        self.stripe.charge(cents).await
+    }
+}
+
+#[singleton]
+async fn checkout(stripe: Inject<Stripe>) -> laravel::Result<Checkout> {
+    Ok(Checkout {
+        stripe: stripe.into(),
+        currency: "usd".to_owned(),
+    })
+}
+```
+
+`Checkout` shares the same `Stripe` as every handler that takes `Inject<Stripe>`. A dependency registered as a [trait contract](#trait-contracts) works the same way, in an `Arc<dyn Billing>` field.
+
 When the service needs the [container](#anywhere-else) itself, such as for a dependency that only some configurations use, take a `Container` argument and call its `resolve` method.
 
 <a name="services-built-from-their-fields"></a>
 ### Services built from their fields
 
-For a service that only holds other services, derive `Service`, and the container builds the struct from its fields. It resolves each `Arc<T>` field as a service, and reads each `Section<T>` field from your configuration:
+When a service only holds other services and config, you may skip the function. Derive `Service`, and the container builds the struct from its fields. It resolves each `Arc<T>` field as a service, and reads each `Section<T>` field from your configuration:
 
 ```rust
 // src/services/checkout.rs
@@ -129,7 +165,7 @@ Application::configure()
 
 The factory sees the application's final configuration, and returns a `laravel::Result`, so you can use `?`. A factory that needs another service resolves it from the container it receives, as in `app.resolve::<Stripe>().await?`. To build the service anew each time instead, use `bind`.
 
-Don't wrap a value in an `Arc` yourself: register `Stripe`, and ask for `Inject<Stripe>`.
+Register the service itself, such as `Stripe`, rather than an `Arc<Stripe>`. The container already shares one instance, and `Inject<Stripe>` finds it. `Arc<T>` belongs only in the fields of services that [depend on other services](#depending-on-other-services).
 
 <a name="trait-contracts"></a>
 ### Trait contracts
