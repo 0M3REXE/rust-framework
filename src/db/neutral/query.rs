@@ -403,17 +403,6 @@ impl<'c> AnyQuery<'c> {
         }).collect()), error => Err(error))
     }
 
-    /// Collect unbound native batch results using the same read routing as `select_result_sets`.
-    ///
-    /// # Errors
-    /// Rejects bindings and returns acquisition or execution errors.
-    pub async fn unprepared_result_sets(self) -> Result<Vec<AnyResultSet>> {
-        dispatch!(self, AnyQuery, query => query.unprepared_result_sets().await.map(|sets| sets.into_iter().map(|set| AnyResultSet {
-            rows: set.rows.into_iter().map(Into::into).collect(),
-            result: set.result.into(),
-        }).collect()), error => Err(error))
-    }
-
     /// Stream native-backed rows. The stream keeps the managed cursor's connection and context.
     pub fn cursor(self) -> BoxStream<'c, Result<AnyRow>> {
         dispatch!(self, AnyQuery, query => query.cursor().map_ok(AnyRow::from).boxed(), error => futures_util::stream::once(async move { Err(error) }).boxed())

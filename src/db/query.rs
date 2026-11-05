@@ -375,24 +375,6 @@ where
         .await
     }
 
-    /// Collect native result groups from unprepared SQL, supporting batches where the driver permits them.
-    /// The method rejects bindings. Routing and modification semantics match `select_result_sets`.
-    ///
-    /// # Errors
-    /// Fails on bindings, acquisition or execution errors.
-    pub async fn unprepared_result_sets(self) -> Result<Vec<ResultSet<DB>>> {
-        if !self.bindings.is_empty() {
-            return Err(crate::abort_with(
-                500,
-                "unprepared database statements don't accept bindings",
-            ));
-        }
-        self.run(Access::Read, |connection, query| {
-            Box::pin(collect_sets(sqlx::raw_sql(query.sql()).fetch_many(connection)))
-        })
-        .await
-    }
-
     /// Execute on the writer and return the native result. The method marks records modified before
     /// execution, so zero-row statements and execution failures after acquisition count too.
     ///

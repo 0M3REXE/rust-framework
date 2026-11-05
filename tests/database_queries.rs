@@ -187,20 +187,6 @@ async fn scalars_and_result_groups_preserve_empty_null_and_multiple_completion_s
     assert_eq!(sets[0].rows[0].try_get::<i64, _>(0)?, 7);
     assert!(sets[1].rows.is_empty());
     assert_eq!(sets[2].rows[0].try_get::<i64, _>(0)?, 19);
-    let sets = connection
-        .query("SELECT 23; SELECT 29")
-        .unprepared_result_sets()
-        .await?;
-    assert_eq!(sets.len(), 2);
-    assert_eq!(sets[1].rows[0].try_get::<i64, _>(0)?, 29);
-    assert!(
-        connection
-            .query("SELECT ?")
-            .bind(1)
-            .unprepared_result_sets()
-            .await
-            .is_err()
-    );
     assert_eq!(connection.driver_name(), "SQLite");
     assert!(!connection.server_version().await?.is_empty());
     Ok(())
@@ -703,14 +689,6 @@ async fn postgres_replays_only_opted_in_queries_and_literals_ignore_string_escap
             .await?,
         Some(bytes)
     );
-    let sets = connection
-        .query("SELECT 3; SELECT 7 WHERE false; SELECT 13")
-        .unprepared_result_sets()
-        .await?;
-    assert_eq!(sets.len(), 3);
-    assert!(sets[1].rows.is_empty());
-    assert_eq!(sets[2].rows[0].try_get::<i32, _>(0)?, 13);
-
     connection
         .query("ALTER SEQUENCE omega_disconnect_sequence RESTART WITH 1")
         .statement()
