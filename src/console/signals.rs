@@ -214,8 +214,13 @@ impl ScriptedSignals {
         (!remaining.is_empty()).then(|| format!("the command didn't trap these scripted signals: {remaining:?}"))
     }
 
-    fn front(&self) -> Option<Signal> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).front().copied()
+    fn queued(&self) -> Vec<Signal> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .copied()
+            .collect()
     }
 
     fn pop(&self) {
@@ -259,16 +264,19 @@ impl SignalScope {
                 self.add(registration);
             }
 
-            if let Some(signal) = self.scripted.front()
-                && self
-                    .callbacks
-                    .iter()
-                    .any(|registration| registration.signals.contains(&signal))
-            {
-                self.scripted.pop();
-                self.call(signal);
-                tokio::task::yield_now().await;
-                continue;
+            if let Some((&signal, later)) = self.scripted.queued().split_first() {
+                if self.traps(signal) {
+                    self.scripted.pop();
+                    self.call(signal);
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                // Scripted signals arrive in order, so the trapped one would wait forever...
+                if let Some(trapped) = later.iter().find(|later| self.traps(**later)) {
+                    return io::Error::other(format!(
+                        "the command doesn't trap the scripted signal {signal:?}, which is sent before {trapped:?}"
+                    ));
+                }
             }
 
             tokio::select! {
@@ -298,6 +306,12 @@ impl SignalScope {
             }
         }
         self.callbacks.push(registration);
+    }
+
+    fn traps(&self, signal: Signal) -> bool {
+        self.callbacks
+            .iter()
+            .any(|registration| registration.signals.contains(&signal))
     }
 
     fn call(&mut self, signal: Signal) {
