@@ -5,20 +5,20 @@ use syn::{Data, DeriveInput, Fields, Ident, LitStr, Visibility};
 
 pub(crate) fn expand(event: DeriveInput) -> syn::Result<TokenStream> {
     let options = Options::parse(&event)?;
-    let in_transaction = options.in_transaction;
+    let at_dispatch = options.at_dispatch;
     let name = &event.ident;
     let (impl_generics, type_generics, where_clause) = event.generics.split_for_impl();
-    if in_transaction && (!event.generics.params.is_empty() || where_clause.is_some()) {
+    if at_dispatch && (!event.generics.params.is_empty() || where_clause.is_some()) {
         return Err(syn::Error::new_spanned(
             &event.generics,
-            "`#[event(in_transaction)]` requires an event type without generic parameters",
+            "`#[event(at_dispatch)]` requires an event type without generic parameters",
         ));
     }
     let predicates = where_clause.map(|clause| &clause.predicates);
-    let marker = in_transaction.then(|| {
+    let marker = at_dispatch.then(|| {
         quote! {
             ::laravel::__inventory::submit! {
-                ::laravel::event::__InTransaction {
+                ::laravel::event::__AtDispatch {
                     type_id: || ::std::any::TypeId::of::<#name>(),
                 }
             }
@@ -72,7 +72,7 @@ pub(crate) fn expand(event: DeriveInput) -> syn::Result<TokenStream> {
 
 #[derive(Default)]
 struct Options {
-    in_transaction: bool,
+    at_dispatch: bool,
     broadcast: Option<Broadcast>,
 }
 
@@ -85,11 +85,11 @@ impl Options {
             .filter(|attribute| attribute.path().is_ident("event"))
         {
             attribute.parse_nested_meta(|meta| {
-                if meta.path.is_ident("in_transaction") {
-                    if options.in_transaction {
-                        return Err(meta.error("duplicate `in_transaction`"));
+                if meta.path.is_ident("at_dispatch") {
+                    if options.at_dispatch {
+                        return Err(meta.error("duplicate `at_dispatch`"));
                     }
-                    options.in_transaction = true;
+                    options.at_dispatch = true;
                 } else if meta.path.is_ident("broadcast") {
                     if options.broadcast.is_some() {
                         return Err(meta.error("duplicate `broadcast`"));
@@ -128,7 +128,7 @@ impl Options {
                     }
                     options.broadcast = Some(broadcast);
                 } else {
-                    return Err(meta.error("expected `in_transaction` or `broadcast`"));
+                    return Err(meta.error("expected `at_dispatch` or `broadcast`"));
                 }
                 Ok(())
             })?;
@@ -300,8 +300,8 @@ mod tests {
     #[test]
     fn generic_events_cant_run_their_listeners_in_the_transaction() {
         for input in [
-            "#[event(in_transaction)] struct Example<T>(T);",
-            "#[event(in_transaction)] struct Example<'a>(&'a str);",
+            "#[event(at_dispatch)] struct Example<T>(T);",
+            "#[event(at_dispatch)] struct Example<'a>(&'a str);",
         ] {
             let error = expand(syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains("without generic parameters"), "{error}");
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn unknown_options_are_errors() {
         let error = expand(syn::parse_str("#[event(in_transacton)] struct Example;").unwrap()).unwrap_err();
-        assert!(error.to_string().contains("expected `in_transaction`"), "{error}");
+        assert!(error.to_string().contains("expected `at_dispatch`"), "{error}");
     }
 
     fn generated(input: &str) -> String {
@@ -325,7 +325,7 @@ mod tests {
     fn shorthand_generates_channels_payload_and_registration() {
         let output = generated(
             r#"
-            #[event(in_transaction, broadcast(private = "orders.{order_id}", public = "shipping",
+            #[event(at_dispatch, broadcast(private = "orders.{order_id}", public = "shipping",
                 private = "orders.{order_id}.updates", presence = "rooms.{room_id}", name = "custom"))]
             struct Shipped {
                 pub order_id: u64,
@@ -351,7 +351,7 @@ mod tests {
             assert!(!output.contains(&format!("to_value (& self . {excluded})")));
         }
         assert!(output.contains("__Registration :: new :: < Shipped > (false)"));
-        assert!(output.contains(":: laravel :: event :: __InTransaction"));
+        assert!(output.contains(":: laravel :: event :: __AtDispatch"));
         for bound in ["Serialize", "Deserialize", "Clone"] {
             assert!(!output.contains(bound));
         }
@@ -361,13 +361,13 @@ mod tests {
     fn manual_broadcast_only_generates_payload_and_descriptor() {
         for (attribute, now) in [("broadcast", "false"), ("broadcast(immediately)", "true")] {
             let output = generated(&format!(
-                "#[event({attribute}, in_transaction)] struct Example {{ pub id: u64 }}"
+                "#[event({attribute}, at_dispatch)] struct Example {{ pub id: u64 }}"
             ));
             assert!(output.contains("impl :: laravel :: broadcast :: __Event for Example"));
             assert!(!output.contains("impl :: laravel :: broadcast :: Broadcast"));
             assert!(output.contains("to_value (& self . id) ?"));
             assert!(output.contains(&format!("__Registration :: new :: < Example > ({now})")));
-            assert!(output.contains("__InTransaction"));
+            assert!(output.contains("__AtDispatch"));
         }
     }
 
@@ -402,7 +402,7 @@ mod tests {
         for (options, expected) in [
             ("broadcast, broadcast", "duplicate"),
             ("broadcast(immediately, immediately)", "duplicate"),
-            ("in_transaction, in_transaction", "duplicate"),
+            ("at_dispatch, at_dispatch", "duplicate"),
             ("broadcast()", "expected nested attribute"),
             ("broadcast(name = \"custom\")", "requires at least one channel"),
             (

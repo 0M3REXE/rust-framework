@@ -1028,7 +1028,7 @@ mod transactions {
     }
 
     #[derive(Event)]
-    #[event(in_transaction, broadcast(public = "snapshots"))]
+    #[event(at_dispatch, broadcast(public = "snapshots"))]
     struct Snapshot {
         pub observed: Observed,
     }
@@ -1040,7 +1040,7 @@ mod transactions {
     }
 
     #[tokio::test]
-    async fn in_transaction_events_snapshot_at_dispatch_but_held_events_snapshot_at_commit() -> laravel::Result<()> {
+    async fn at_dispatch_events_snapshot_at_dispatch_but_held_events_snapshot_at_commit() -> laravel::Result<()> {
         let app = database(configure()).create();
         let value = Arc::new(AtomicUsize::new(7));
         let early_calls = Arc::new(AtomicUsize::new(0));

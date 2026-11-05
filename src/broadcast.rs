@@ -8,7 +8,7 @@
 //!
 //! Broadcast preparation and queueing run before the event's listeners, and an error in either
 //! stops the dispatch. Inside a database transaction, they wait for the commit, after the
-//! event's in-transaction listeners. A later listener failure doesn't undo a delivery job the
+//! event's `at_dispatch` listeners. A later listener failure doesn't undo a delivery job the
 //! queue already accepted. The dispatcher evaluates the event's condition, channels, name, and
 //! payload once, and stores them in the delivery job, so every attempt publishes the same values.
 //! Credentials come from the worker's configuration. Delivery jobs allow three attempts, with

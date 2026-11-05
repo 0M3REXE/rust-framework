@@ -18,7 +18,7 @@ use crate::testing::{FakeGuard, FakeStack};
 /// A faked [`dispatch_background`](super::dispatch_background) records the event before it
 /// returns. Inside a database transaction, the fake records an event when the outermost
 /// transaction commits, and not at all if it rolls back. The exception is
-/// [`dispatch`](super::dispatch) of an [`#[event(in_transaction)]`](derive@super::Event) event,
+/// [`dispatch`](super::dispatch) of an [`#[event(at_dispatch)]`](derive@super::Event) event,
 /// which the fake records straight away.
 ///
 /// # Panics

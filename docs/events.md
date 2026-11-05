@@ -295,7 +295,7 @@ When `transaction_with_attempts` retries a transaction, only the attempt that co
 <a name="running-listeners-in-the-transaction"></a>
 ### Running listeners in the transaction
 
-Some listeners belong inside the transaction. A listener that reserves stock for the order should succeed or fail with the order. Mark such a listener with `#[listener(in_transaction)]`:
+Some listeners belong inside the transaction. A listener that reserves stock for the order should succeed or fail with the order. Mark such a listener with `#[listener(at_dispatch)]`, which runs it when you dispatch the event instead of after the commit:
 
 ```rust
 use laravel::event::{Event, listener};
@@ -303,7 +303,7 @@ use laravel::model::create;
 
 use crate::models::Reservation;
 
-#[listener(in_transaction)]
+#[listener(at_dispatch)]
 pub async fn reserve_stock(event: Event<OrderPlaced>) -> laravel::Result<()> {
     create!(Reservation { order_id: event.order_id }).await?;
 
@@ -311,9 +311,9 @@ pub async fn reserve_stock(event: Event<OrderPlaced>) -> laravel::Result<()> {
 }
 ```
 
-`dispatch` runs this listener before it returns, so its writes commit or roll back with yours. Its error fails `dispatch`, and returning that error with `?` rolls the transaction back. The event's other listeners still wait for the commit. Keep in-transaction listeners fast, because the transaction holds its row locks while they run.
+`dispatch` runs this listener before it returns, so its writes commit or roll back with yours. Its error fails `dispatch`, and returning that error with `?` rolls the transaction back. The event's other listeners still wait for the commit. Keep these listeners fast, because the transaction holds its row locks while they run.
 
-To run every listener of an event inside the transaction, mark the event with `#[event(in_transaction)]` instead. To register an in-transaction listener yourself, call `events.listen_in_transaction(reserve_stock)` in `with_events`.
+To run every listener of an event at dispatch, mark the event with `#[event(at_dispatch)]` instead. To register such a listener yourself, call `events.listen_at_dispatch(reserve_stock)` in `with_events`.
 
 <a name="testing-events"></a>
 ## Testing events

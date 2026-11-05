@@ -583,7 +583,7 @@ When no transaction is open, the work runs right away. When the transaction roll
 
 The work runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the work fails, `db::transaction` returns an `AfterCommitError`, but the data stays committed. The work lives in memory, so it's lost if the process stops before it runs. For work that must not be lost, [dispatch a job](queues.md) instead. A job dispatched in a transaction waits for the commit too.
 
-[Events](events.md#database-transactions) dispatched in a transaction wait for the commit too. A listener marked `in_transaction` runs inside the transaction instead.
+[Events](events.md#database-transactions) dispatched in a transaction wait for the commit too. A listener marked `at_dispatch` runs inside the transaction instead.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself

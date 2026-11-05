@@ -195,7 +195,7 @@ impl Recorded {
     }
 }
 
-#[listener(in_transaction)]
+#[listener(at_dispatch)]
 async fn greet_member(event: Event<Created<Member>>, recorded: Inject<Recorded>) {
     recorded.push(format!("created {}", event.model.name));
 }

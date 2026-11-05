@@ -66,7 +66,7 @@ fn application() -> Application {
     configure()
         .with_events(|events, _| {
             events.listen(record_order);
-            events.listen_in_transaction(|event: Event<OrderAudited>, records: Inject<Records>| async move {
+            events.listen_at_dispatch(|event: Event<OrderAudited>, records: Inject<Records>| async move {
                 records.push(format!("audited {}", event.id));
             });
         })
@@ -244,7 +244,7 @@ async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() 
                 tokio::task::yield_now().await;
                 assert!(
                     records.all().is_empty(),
-                    "in-transaction listeners wait too in the background"
+                    "at_dispatch listeners wait too in the background"
                 );
                 Ok(())
             })
@@ -312,7 +312,7 @@ async fn notify_customer(event: Event<OrderShipped>, records: Inject<Records>) {
     records.push(format!("notified {}", event.id));
 }
 
-#[laravel::event::listener(in_transaction)]
+#[laravel::event::listener(at_dispatch)]
 async fn record_shipment(event: Event<OrderShipped>, records: Inject<Records>) {
     records.push(format!("shipped {}", event.id));
 }
@@ -327,11 +327,11 @@ async fn ship(id: i64, outcome: laravel::Result<()>) -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn in_transaction_listeners_run_during_dispatch_while_the_others_wait() -> laravel::Result<()> {
+async fn at_dispatch_listeners_run_during_dispatch_while_the_others_wait() -> laravel::Result<()> {
     let app = configure()
         .with_events(|events, _| {
             events.listen(notify_customer);
-            events.listen_in_transaction(record_shipment);
+            events.listen_at_dispatch(record_shipment);
         })
         .create();
     let records = app.resolve::<Records>().await;
@@ -391,13 +391,13 @@ async fn tagged_listeners_are_discovered_with_their_transaction_timing() -> lara
 }
 
 #[derive(Event)]
-#[event(in_transaction)]
+#[event(at_dispatch)]
 struct StockCounted {
     name: &'static str,
 }
 
 #[tokio::test]
-async fn in_transaction_events_run_every_listener_during_dispatch() -> laravel::Result<()> {
+async fn at_dispatch_events_run_every_listener_during_dispatch() -> laravel::Result<()> {
     let app = configure()
         .with_events(|events, _| {
             events.listen(|event: Event<StockCounted>, records: Inject<Records>| async move {
@@ -456,7 +456,7 @@ fn contract_application(connection: ConnectionConfig) -> Application {
                     records.push(format!("{} ({} stored)", order.name, stored(order.name).await?));
                     Ok::<_, laravel::Error>(())
                 })
-                .listen_in_transaction(|reservation: Event<Reservation>| async move {
+                .listen_at_dispatch(|reservation: Event<Reservation>| async move {
                     if reservation.name == "fail" {
                         return Err(laravel::abort_with(409, "Out of stock"));
                     }

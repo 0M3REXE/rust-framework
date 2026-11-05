@@ -12,12 +12,12 @@ use crate::job;
 use crate::queue::{self, Provided};
 use crate::syntax;
 
-const OPTIONS: &str = "`in_transaction`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
+const OPTIONS: &str = "`at_dispatch`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
      `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
 
 pub(crate) enum Args {
     AfterCommit,
-    InTransaction,
+    AtDispatch,
     Queued(Box<Queued>),
 }
 
@@ -29,7 +29,7 @@ pub(crate) struct Queued {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut in_transaction = None;
+        let mut at_dispatch = None;
         let mut queued = None;
         let mut connection = None;
         let mut delay = None;
@@ -38,7 +38,7 @@ impl Parse for Args {
             let key = option.path().get_ident().map(ToString::to_string).unwrap_or_default();
             let span = option.path().span();
             let given = match option {
-                Meta::Path(_) if key == "in_transaction" => in_transaction.replace(span).is_some(),
+                Meta::Path(_) if key == "at_dispatch" => at_dispatch.replace(span).is_some(),
                 Meta::Path(_) if key == "queued" => queued.replace(span).is_some(),
                 Meta::NameValue(option) if key == "connection" => connection
                     .replace(syntax::string(&option.value, "connection")?)
@@ -72,16 +72,16 @@ impl Parse for Args {
                     "queue options apply to queued listeners: add `queued`, as in `#[listener(queued, tries = 3)]`",
                 ));
             }
-            return Ok(if in_transaction.is_some() {
-                Self::InTransaction
+            return Ok(if at_dispatch.is_some() {
+                Self::AtDispatch
             } else {
                 Self::AfterCommit
             });
         }
-        if let Some(in_transaction) = in_transaction {
+        if let Some(at_dispatch) = at_dispatch {
             return Err(syn::Error::new(
-                in_transaction,
-                "queued listeners run on the queue after the database transaction commits: remove `in_transaction`",
+                at_dispatch,
+                "queued listeners run on the queue after the database transaction commits: remove `at_dispatch`",
             ));
         }
         let job = syn::parse2(quote!(#(#job_options),*))?;
@@ -95,7 +95,7 @@ pub(crate) fn expand(args: Args, item: Item) -> syn::Result<TokenStream> {
         (Args::Queued(queued), Item::Fn(function)) => expand_queued_function(*queued, function),
         (Args::Queued(queued), Item::Impl(implementation)) => expand_queued_impl(*queued, implementation),
         (Args::AfterCommit, Item::Fn(function)) => expand_function(quote!(listen), function),
-        (Args::InTransaction, Item::Fn(function)) => expand_function(quote!(listen_in_transaction), function),
+        (Args::AtDispatch, Item::Fn(function)) => expand_function(quote!(listen_at_dispatch), function),
         (_, Item::Impl(implementation)) => Err(syn::Error::new_spanned(
             implementation.impl_token,
             "a listener impl runs on the queue: add `queued`, as in `#[listener(queued)]`",
@@ -486,12 +486,12 @@ mod tests {
         for (args, message) in [
             ("tries = 3", "add `queued`"),
             ("connection = \"redis\"", "add `queued`"),
-            ("queued, in_transaction", "remove `in_transaction`"),
+            ("queued, at_dispatch", "remove `at_dispatch`"),
             ("queued, queued", "given twice"),
             ("queued, delay = 1, delay = 2", "given twice"),
             ("queued, retries = 3", "unknown listener option"),
             ("after", "unknown listener option"),
-            ("in_transaction = true", "unknown listener option"),
+            ("at_dispatch = true", "unknown listener option"),
             ("after_commit", "unknown listener option"),
             ("queued, connection = redis", "is a string"),
             ("queued, tries = 0", "at least 1"),
@@ -514,10 +514,10 @@ mod tests {
     }
 
     #[test]
-    fn in_transaction_listeners_register_with_listen_in_transaction() {
-        let args: Args = syn::parse_str("in_transaction").unwrap();
+    fn at_dispatch_listeners_register_with_listen_at_dispatch() {
+        let args: Args = syn::parse_str("at_dispatch").unwrap();
         let expanded = expand(args, syn::parse_str("async fn example(e: Event<E>) {}").unwrap()).unwrap();
-        assert!(expanded.to_string().contains("listen_in_transaction"), "{expanded}");
+        assert!(expanded.to_string().contains("listen_at_dispatch"), "{expanded}");
     }
 
     #[test]

@@ -4,8 +4,8 @@
 //! other listeners with [`ApplicationBuilder::with_events`](crate::foundation::ApplicationBuilder::with_events).
 //! Dispatching awaits listeners in registration order and returns the first failure.
 //! Inside a database transaction, listeners wait for it to commit, unless the event is marked
-//! [`#[event(in_transaction)]`](derive@Event) or the listener is registered with
-//! [`Dispatcher::listen_in_transaction`].
+//! [`#[event(at_dispatch)]`](derive@Event) or the listener is registered with
+//! [`Dispatcher::listen_at_dispatch`].
 //!
 //! ```
 //! use laravel::{Application, event::Event};
@@ -55,14 +55,14 @@ use crate::context::Context;
 /// `Inject<T>` services and [`Section<T>`](struct@crate::config::Section) config sections.
 /// Return `()` or `laravel::Result<()>`.
 /// The attribute rejects generic, unsafe and non-async functions.
-/// `#[listener(in_transaction)]` registers with [`Dispatcher::listen_in_transaction`].
+/// `#[listener(at_dispatch)]` registers with [`Dispatcher::listen_at_dispatch`].
 ///
 /// ```
 /// use laravel::event::{Event, listener};
 /// struct OrderPlaced;
 /// #[listener]
 /// async fn send_receipt(_: Event<OrderPlaced>) {}
-/// #[listener(in_transaction)]
+/// #[listener(at_dispatch)]
 /// async fn reserve_stock(_: Event<OrderPlaced>) {}
 /// laravel::Application::configure();
 /// ```
@@ -143,15 +143,15 @@ pub use laravel_rust_macros::listener;
 /// any `Send + Sync + 'static` type. The derive adds the methods and marks the
 /// type as an event.
 ///
-/// `#[event(in_transaction)]` runs every listener of the event inside the active database
-/// transaction, as [`Dispatcher::listen_in_transaction`] does for one listener. Generic event
-/// types can't take it.
+/// `#[event(at_dispatch)]` runs every listener of the event when it's dispatched, inside any
+/// active database transaction, as [`Dispatcher::listen_at_dispatch`] does for one listener.
+/// Generic event types can't take it.
 ///
 /// ```no_run
 /// use laravel::event::Event;
 ///
 /// #[derive(Event)]
-/// #[event(in_transaction)]
+/// #[event(at_dispatch)]
 /// struct OrderPlaced { id: u64 }
 ///
 /// async fn place_order() -> laravel::Result<()> {
@@ -163,7 +163,7 @@ pub use laravel_rust_macros::listener;
 ///
 /// ```compile_fail
 /// #[derive(laravel::event::Event)]
-/// #[event(in_transaction)]
+/// #[event(at_dispatch)]
 /// struct Invalid<T>(T);
 /// ```
 pub use laravel_rust_macros::Event;
@@ -208,7 +208,7 @@ struct Registered {
         not(feature = "database"),
         expect(dead_code, reason = "only transactions hold listeners until the commit")
     )]
-    in_transaction: bool,
+    at_dispatch: bool,
 }
 
 /// Listeners configured during application setup, then shared read-only.
@@ -245,7 +245,8 @@ impl Dispatcher {
         self.register(listener, false)
     }
 
-    /// Append a listener that runs inside the active database transaction.
+    /// Append a listener that runs when the event is dispatched, inside any active database
+    /// transaction.
     ///
     /// `dispatch` runs this listener before it returns, so its writes commit or roll back with
     /// the transaction, and its error fails the dispatch. The event's other listeners still wait
@@ -255,9 +256,9 @@ impl Dispatcher {
     /// use laravel::event::{Dispatcher, Event};
     /// struct OrderPlaced;
     /// async fn reserve_stock(_: Event<OrderPlaced>) {}
-    /// Dispatcher::default().listen_in_transaction(reserve_stock);
+    /// Dispatcher::default().listen_at_dispatch(reserve_stock);
     /// ```
-    pub fn listen_in_transaction<E, Args, H>(&mut self, listener: H) -> &mut Self
+    pub fn listen_at_dispatch<E, Args, H>(&mut self, listener: H) -> &mut Self
     where
         E: Send + Sync + 'static,
         H: Listener<E, Args>,
@@ -272,7 +273,7 @@ impl Dispatcher {
         self.listen(queued::push::<L>)
     }
 
-    fn register<E, Args, H>(&mut self, listener: H, in_transaction: bool) -> &mut Self
+    fn register<E, Args, H>(&mut self, listener: H, at_dispatch: bool) -> &mut Self
     where
         E: Send + Sync + 'static,
         H: Listener<E, Args>,
@@ -290,7 +291,7 @@ impl Dispatcher {
         self.listeners
             .entry(TypeId::of::<E>())
             .or_default()
-            .push(Registered { call, in_transaction });
+            .push(Registered { call, at_dispatch });
 
         self
     }
@@ -365,8 +366,8 @@ impl fmt::Debug for Dispatcher {
 /// Await every listener for this exact event type, in registration order.
 ///
 /// Inside a database transaction, dispatch runs the listeners registered with
-/// [`Dispatcher::listen_in_transaction`], or every listener of an
-/// [`#[event(in_transaction)]`](derive@Event) event, and returns. It holds the other listeners
+/// [`Dispatcher::listen_at_dispatch`], or every listener of an
+/// [`#[event(at_dispatch)]`](derive@Event) event, and returns. It holds the other listeners
 /// until the outermost transaction commits, and discards them if it rolls back. A held
 /// listener's failure returns from the transaction as
 /// [`AfterCommitError`](crate::db::AfterCommitError), with the data committed. With no listeners,
@@ -409,7 +410,7 @@ pub(crate) fn dispatch_with<E: Send + Sync + 'static>(
         let dispatcher = Dispatcher::of(context.services());
 
         #[cfg(feature = "database")]
-        if crate::db::callbacks::current().is_some() && !runs_in_transaction::<E>() {
+        if crate::db::callbacks::current().is_some() && !runs_at_dispatch::<E>() {
             return hold(dispatcher, event, options).await;
         }
 
@@ -430,12 +431,12 @@ async fn hold<E: Send + Sync + 'static>(
 
     let event: Payload = Arc::new(event);
     dispatcher
-        .run_listeners::<E>(Arc::clone(&event), |listener| listener.in_transaction)
+        .run_listeners::<E>(Arc::clone(&event), |listener| listener.at_dispatch)
         .await?;
     crate::db::after_commit(move || async move {
         crate::broadcast::dispatch::<E>(event.as_ref(), options).await?;
         dispatcher
-            .run_listeners::<E>(event, |listener| !listener.in_transaction)
+            .run_listeners::<E>(event, |listener| !listener.at_dispatch)
             .await
     })
     .await
@@ -444,8 +445,8 @@ async fn hold<E: Send + Sync + 'static>(
 /// Dispatch in a background task without waiting for listener completion.
 ///
 /// Inside a database transaction, the background task starts when the outermost transaction
-/// commits, and a rollback discards the event. In-transaction listeners wait for the commit
-/// too, because a background task can't join the transaction. The task keeps the caller's
+/// commits, and a rollback discards the event. Listeners marked `at_dispatch` wait for the
+/// commit too, because a background task can't join the transaction. The task keeps the caller's
 /// context and tracing span. The exception handler reports
 /// listener errors and panics. The task may finish during server shutdown or after the
 /// process's console command, and is cancelled at the deadline. Nested and test command
@@ -553,15 +554,15 @@ listener!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
 
 #[doc(hidden)]
 #[derive(Debug)]
-pub struct __InTransaction {
+pub struct __AtDispatch {
     pub type_id: fn() -> TypeId,
 }
-inventory::collect!(__InTransaction);
+inventory::collect!(__AtDispatch);
 
 #[cfg(feature = "database")]
-fn runs_in_transaction<E: 'static>() -> bool {
+fn runs_at_dispatch<E: 'static>() -> bool {
     static EVENTS: std::sync::LazyLock<HashSet<TypeId>> = std::sync::LazyLock::new(|| {
-        inventory::iter::<__InTransaction>
+        inventory::iter::<__AtDispatch>
             .into_iter()
             .map(|event| (event.type_id)())
             .collect()
