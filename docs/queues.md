@@ -288,7 +288,7 @@ Jobs queued before you add a field don't have that field, so give new fields a d
 <a name="debounced-jobs"></a>
 ### Debounced jobs
 
-Sometimes only the latest of many quick dispatches needs to run. Laravel Rust doesn't have unique jobs yet, and debouncing covers many of the same cases. For example, a product edited three times in a few seconds needs its search index updated once. Give the job a `debounce_for` option, and a `debounce_id` method that says which dispatches replace each other:
+Sometimes only the latest of many quick dispatches needs to run. For example, a product edited three times in a few seconds needs its search index updated once. Give the job a `debounce_for` option, and a `debounce_id` method that says which dispatches replace each other:
 
 ```rust
 use laravel::container::Inject;
@@ -561,7 +561,7 @@ impl ProcessPodcast {
 <a name="job-middleware"></a>
 ## Job middleware
 
-Job middleware wrap code around a job's `handle`, so several jobs can share a check. For example, a middleware might delete a job for an account that has since been closed, or release a job while a service it calls is down. Laravel Rust doesn't include job middleware for rate limiting or overlap prevention yet, so write your own, using [rate limiting](rate-limiting.md#outside-a-request) or a [cache lock](cache.md#atomic-locks).
+Job middleware wrap code around a job's `handle`, so several jobs can share a check. For example, a middleware might delete a job for an account that has since been closed, or release a job while a service it calls is down. To keep a job within a rate limit, or stop it from overlapping with itself, build a middleware on [rate limiting](rate-limiting.md#outside-a-request) or a [cache lock](cache.md#atomic-locks).
 
 <a name="defining-middleware"></a>
 ### Defining middleware
