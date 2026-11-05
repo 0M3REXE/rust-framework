@@ -324,6 +324,7 @@ The test client follows each redirect with a `GET`, and carries the cookies alon
 | `assert_view_is(name)`, `assert_view_has(key, value)` | The [view](#testing-views) the response rendered, and its data |
 | `assert_valid(&[..])`, `assert_invalid(&[..])` | No validation errors, or errors for the fields, in the JSON or the session |
 | `assert_invalid_messages(&[(field, text)])` | A validation error for each field that contains its text |
+| `assert_invalid_in(form, &[..])` | Errors for the fields in a [named form](validation.md#pages-with-several-forms) |
 | `assert_session_has(key, value)`, `assert_session_missing(key)` | What the request left in the session |
 | `assert_error::<E>()` | That the response was rendered for an [error](#testing-errors) of the type |
 

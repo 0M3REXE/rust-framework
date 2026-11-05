@@ -1248,4 +1248,4 @@ async fn a_post_needs_a_title(app: Application) {
 }
 ```
 
-`assert_invalid_messages` checks that each field has an error containing the text. `assert_valid(&[])` checks that there were no errors at all. For a page with [several forms](#pages-with-several-forms), check a named form's errors with `assert_session_has_errors_in("login", &["email"])`.
+`assert_invalid_messages` checks that each field has an error containing the text. `assert_valid(&[])` checks that there were no errors at all. For a page with [several forms](#pages-with-several-forms), check a named form's errors with `assert_invalid_in("login", &["email"])`.

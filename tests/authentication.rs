@@ -522,7 +522,7 @@ async fn failed_attempts_go_back_with_an_error_on_the_email_field() {
 
         response
             .assert_redirect_to("http://localhost/login")
-            .assert_session_has_errors(&["email"]);
+            .assert_invalid(&["email"]);
         app.get("/dashboard")
             .with_cookies_from(&response)
             .await
@@ -743,9 +743,7 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
         .await
         .assert_redirect_to("http://localhost/login");
 
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
     log_in(&app, "new-password", false)
         .await
         .assert_redirect_to("http://localhost/dashboard");
@@ -812,7 +810,7 @@ async fn the_current_password_must_match_to_change_it() {
         .with_cookies_from(&response)
         .form(json!({ "current_password": "wrong-password", "password": "new-password" }))
         .await
-        .assert_session_has_errors(&["current_password"]);
+        .assert_invalid(&["current_password"]);
     app.post("/password")
         .acting_as(&users.get("taylor@example.com"))
         .json(json!({ "current_password": "wrong-password", "password": "new-password" }))
@@ -890,10 +888,8 @@ async fn users_without_a_password_cant_log_in_with_one() {
     let app = app(&users);
     users.add("taylor@example.com", None);
 
-    log_in(&app, "", false).await.assert_session_has_errors(&["password"]);
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "", false).await.assert_invalid(&["password"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
 }
 
 #[rstest]
@@ -919,7 +915,7 @@ async fn failed_logins_take_as_long_whether_or_not_the_account_exists(#[case] st
         app.post("/login")
             .form(json!({ "email": email, "password": "wrong-password" }))
             .await
-            .assert_session_has_errors(&["email"]);
+            .assert_invalid(&["email"]);
         started.elapsed()
     };
 
@@ -1127,9 +1123,7 @@ async fn reset_links_reset_the_password_once() {
     let response = reset(&app, &token, &email, "new-password").await;
     response.assert_redirect_to("http://localhost/login");
     assert_eq!(reset_error(&response), None);
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
     log_in(&app, "new-password", false)
         .await
         .assert_redirect_to("http://localhost/dashboard");

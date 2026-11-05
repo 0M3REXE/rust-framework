@@ -287,7 +287,8 @@ impl TestJobResult {
         self
     }
 
-    /// Assert that the job failed with an error of this type.
+    /// Assert that the job failed with an error of this type, including one kept as
+    /// another error's `#[source]`.
     ///
     /// # Panics
     ///
@@ -295,7 +296,7 @@ impl TestJobResult {
     #[track_caller]
     pub fn assert_failed_with<E: StdError + Send + Sync + 'static>(&self) -> &Self {
         assert!(
-            self.error().is_some_and(Error::is::<E>),
+            self.error().and_then(super::find_error::<E>).is_some(),
             "expected job `{}` to fail with `{}`, but it {}",
             self.job,
             std::any::type_name::<E>(),
