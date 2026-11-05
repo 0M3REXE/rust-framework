@@ -9,6 +9,7 @@ use super::query::{__query, key_is, on};
 use super::update::UpdateBuilder;
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
+use crate::auth::RememberToken;
 use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
 use crate::hash::PasswordHash;
 use crate::numeric::Decimal;
@@ -31,8 +32,8 @@ pub trait Fill<M: Model>: Send {
 
 /// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T`, a
 /// reference to one, a `T` for an `Option<T>` column, a `&str` for a `String` column, a `Zoned`,
-/// such as `laravel::now()`, for a `Timestamp` column, or a `String` or `&str` for a
-/// [`PasswordHash`] column, which stores its hash.
+/// such as `laravel::now()`, for a `Timestamp` column, a `String` or `&str` for a [`PasswordHash`]
+/// column, which stores its hash, or a `String` or `&str` for a [`RememberToken`] column.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
@@ -85,6 +86,30 @@ impl FillValue<PasswordHash> for String {
 impl FillValue<PasswordHash> for &str {
     fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
         crate::hash::make(self.to_owned())
+    }
+}
+
+impl FillValue<RememberToken> for String {
+    fn fill(self) -> impl Future<Output = Result<RememberToken>> + Send + 'static {
+        FillValue::<RememberToken>::fill(RememberToken::from(self))
+    }
+}
+
+impl FillValue<RememberToken> for &str {
+    fn fill(self) -> impl Future<Output = Result<RememberToken>> + Send + 'static {
+        FillValue::<RememberToken>::fill(RememberToken::from(self))
+    }
+}
+
+impl FillValue<Option<RememberToken>> for String {
+    fn fill(self) -> impl Future<Output = Result<Option<RememberToken>>> + Send + 'static {
+        FillValue::<Option<RememberToken>>::fill(RememberToken::from(self))
+    }
+}
+
+impl FillValue<Option<RememberToken>> for &str {
+    fn fill(self) -> impl Future<Output = Result<Option<RememberToken>>> + Send + 'static {
+        FillValue::<Option<RememberToken>>::fill(RememberToken::from(self))
     }
 }
 

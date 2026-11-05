@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use laravel::auth::{Access, Authenticatable, UserProvider, policy};
+use laravel::auth::{Access, Authenticatable, RememberToken, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Value};
 use laravel::hash::PasswordHash;
@@ -910,7 +910,7 @@ async fn first_or_create_returns_a_row_another_connection_committed_inside_a_pos
 pub struct Account {
     id: i64,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 struct Accounts;

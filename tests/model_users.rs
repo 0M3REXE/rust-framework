@@ -4,13 +4,16 @@
 use std::sync::Mutex;
 
 use laravel::auth::VerificationEmail;
-use laravel::auth::{self, Auth, Authenticatable, Authenticate, Authenticated, EmailVerification, MustVerifyEmail};
+use laravel::auth::{
+    self, Auth, Authenticatable, Authenticate, Authenticated, EmailVerification, MustVerifyEmail, RememberToken,
+    UserProvider,
+};
 use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::event::Event;
 use laravel::hash::{Password, PasswordHash};
 use laravel::mail::{self, Address};
-use laravel::model::{self, Updated, create, model};
+use laravel::model::{self, Updated, create, model, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -26,7 +29,7 @@ pub struct User {
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
     pub password: PasswordHash,
-    pub remember_token: Option<String>,
+    pub remember_token: Option<RememberToken>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -245,7 +248,7 @@ async fn remember_tokens_are_stored_without_touching_updated_at_or_dispatching_u
     let remember = response.cookie("remember_web").expect("a remember cookie");
     let taylor = stored_taylor(&app).await?;
     let token = taylor.remember_token.clone().expect("the token is stored");
-    assert_eq!(token.len(), 60);
+    assert_eq!(token.as_str().len(), 60);
     assert_eq!(taylor.updated_at, "2026-11-03T09:00:00Z".parse::<Timestamp>().unwrap());
     assert_eq!(updates(&app).await, Vec::<Vec<&str>>::new());
 
@@ -347,7 +350,7 @@ pub struct Member {
     pub username: String,
     pub email: String,
     pub password: PasswordHash,
-    pub remember_token: Option<String>,
+    pub remember_token: Option<RememberToken>,
 }
 
 #[derive(Deserialize, Validate)]
@@ -414,6 +417,115 @@ async fn the_field_marked_username_finds_users_by_its_column() -> laravel::Resul
         .form(json!({ "username": "taylor@laravel.com", "password": "secret-password" }))
         .await
         .assert_invalid_messages(&[("username", "These credentials do not match our records.")]);
+
+    Ok(())
+}
+
+/// Stores remember tokens with `update!`, as the authentication guide's own provider does.
+struct Members;
+
+impl UserProvider for Members {
+    type User = Member;
+
+    async fn find(&self, id: &i64) -> laravel::Result<Option<Member>> {
+        Member::find(*id).await
+    }
+
+    async fn find_for_login(&self, username: &str) -> laravel::Result<Option<Member>> {
+        Member::first_where(Member::username.eq(username)).await
+    }
+
+    async fn update_password(&self, member: &Member, password: &PasswordHash) -> laravel::Result<()> {
+        let mut member = member.clone();
+
+        update!(member { password }).await
+    }
+
+    async fn update_remember_token(&self, member: &Member, token: &str) -> laravel::Result<()> {
+        let mut member = member.clone();
+
+        update!(member { remember_token: token }).quietly().await
+    }
+}
+
+async fn remember_member(auth: Auth<Member>, Valid(form): Valid<MemberLogin>) -> laravel::Result<Redirect> {
+    auth.attempt(&form.username, &form.password).remember(true).await?;
+
+    Ok(Redirect::to("/me"))
+}
+
+async fn me(member: Authenticated<Member>) -> String {
+    member.username.clone()
+}
+
+#[tokio::test]
+async fn remember_tokens_stored_with_update_log_users_back_in() -> laravel::Result<()> {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(|config, _| {
+            let mut connection = ConnectionConfig::new("sqlite::memory:");
+            connection.max_connections = 1;
+            config.database.default = "app".into();
+            config.database.add_connection("app", connection);
+        })
+        .with_services(|app| {
+            app.instance(Members);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Members>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/login", remember_member);
+                route.middleware(Authenticate).group(|route| {
+                    route.get("/me", me);
+                });
+            });
+        })
+        .create();
+    app.scope(async || {
+        laravel::db::default_connection()?
+            .schema()
+            .create("members", |table| {
+                table.id();
+                table.string("user_name");
+                table.string("email");
+                table.string("password");
+                table.remember_token();
+            })
+            .await?;
+        create!(Member {
+            username: "taylor",
+            email: "taylor@laravel.com",
+            password: "secret-password",
+        })
+        .await?;
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    let response = app
+        .post("/login")
+        .form(json!({ "username": "taylor", "password": "secret-password" }))
+        .await;
+    response.assert_redirect_to("/me");
+    let remember = response.cookie("remember_web").expect("a remember cookie");
+
+    let member = app.scope(async || Member::find_or_fail(1).await).await?;
+    let token = member
+        .remember_token
+        .as_ref()
+        .map(RememberToken::as_str)
+        .expect("the token is stored");
+    assert_eq!(token.len(), 60);
+    assert!(!format!("{member:?}").contains(token));
+
+    app.get("/me")
+        .cookie("remember_web", &remember)
+        .await
+        .assert_ok()
+        .assert_see("taylor");
+    app.get("/me").await.assert_unauthorized();
 
     Ok(())
 }

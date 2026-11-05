@@ -41,7 +41,7 @@ The skeleton is already set up for authentication: it has a `User` model, a migr
 Your user is a [model](models.md) that derives `Authenticatable`. The derive reads the user's ID, password hash, and remember token from the `id`, `password`, and `remember_token` fields. The skeleton's `User`, in `src/models/user.rs`, looks like this:
 
 ```rust
-use laravel::auth::Authenticatable;
+use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::model;
 use laravel::time::Timestamp;
@@ -56,11 +56,13 @@ pub struct User {
     #[serde(skip)]
     pub password: PasswordHash,
     #[serde(skip)]
-    pub remember_token: Option<String>,
+    pub remember_token: Option<RememberToken>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 ```
+
+Neither `PasswordHash` nor `RememberToken` implements `Serialize`, so `User` compiles only once you skip both fields. That way, the hash and the token never reach a page or a JSON response.
 
 Users log in with their email address. To log them in by another column, such as a username, mark its field with `#[auth(username)]`.
 

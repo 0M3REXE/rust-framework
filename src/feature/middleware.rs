@@ -140,7 +140,7 @@ where
 ///
 /// ```no_run
 /// # #[derive(Clone, laravel::auth::Authenticatable)]
-/// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+/// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
 /// use laravel::feature::ShareFeatures;
 ///
 /// laravel::Application::configure().with_middleware(|middleware, _| {

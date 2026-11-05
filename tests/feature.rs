@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use laravel::auth::{Authenticated, UserProvider};
+use laravel::auth::{Authenticated, RememberToken, UserProvider};
 use laravel::config::Section;
 use laravel::container::Inject;
 use laravel::feature::{self, EnsureFeatureIsActive, FeatureStore, HasFeatures, ScopeKey, StoredValues, flag};
@@ -144,7 +144,7 @@ pub(crate) async fn ticket(_member: &Member) -> laravel::Result<Option<usize>> {
 pub(crate) struct Customer {
     pub(crate) id: u64,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 pub(crate) fn customer(id: u64) -> Customer {
@@ -593,7 +593,7 @@ async fn users_have_features_without_scope_code() {
 struct Admin {
     id: String,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 #[test]

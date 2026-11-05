@@ -756,7 +756,7 @@ impl Request {
     /// ```no_run
     /// # use laravel::auth::{Authorizable, policy};
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
-    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
     /// # pub struct PostPolicy;
     /// # #[policy] impl PostPolicy { pub fn create(user: &User) -> bool { user.id > 0 } }
     /// # async fn example(request: laravel::http::Request) -> laravel::Result<()> {

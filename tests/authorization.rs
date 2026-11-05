@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use laravel::auth::{Access, Auth, Authenticatable, Authenticated, Authorizable, UserProvider, policy};
+use laravel::auth::{Access, Auth, Authenticatable, Authenticated, Authorizable, RememberToken, UserProvider, policy};
 use laravel::hash::PasswordHash;
 use laravel::routing::{Bound, RouteModel};
 use laravel::testing::prelude::*;
@@ -13,7 +13,7 @@ struct User {
     id: u64,
     is_admin: bool,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 fn user(id: u64) -> User {

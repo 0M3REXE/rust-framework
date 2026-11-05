@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use laravel::auth::{Auth, Authenticatable, Authenticate, RequestGuard, UserProvider};
+use laravel::auth::{Auth, Authenticatable, Authenticate, RememberToken, RequestGuard, UserProvider};
 use laravel::cache::{MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
@@ -17,7 +17,7 @@ use laravel::time::{Timestamp, ToSpan};
 struct User {
     id: u64,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 fn user(id: u64) -> User {
@@ -66,7 +66,7 @@ impl RequestGuard for IdTokens {
 struct Device {
     id: u64,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 struct DeviceTokens;

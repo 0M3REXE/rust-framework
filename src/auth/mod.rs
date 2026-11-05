@@ -47,6 +47,7 @@ mod middleware;
 mod pages;
 mod passwords;
 mod policy;
+mod remember_token;
 mod verification;
 
 use std::any::{Any, type_name};
@@ -71,6 +72,7 @@ pub(crate) use self::pages::Pages;
 pub use self::pages::{__Page, __PageKind};
 pub use self::passwords::{Passwords, ResetPasswordEmail};
 pub use self::policy::{Ability, Access, Authorizable, Decision};
+pub use self::remember_token::RememberToken;
 #[doc(hidden)]
 pub use self::verification::__VerifiedUser;
 #[cfg(feature = "database")]
@@ -210,7 +212,7 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 /// Derive it. The derive reads the `id`, `password`, and `remember_token` fields:
 ///
 /// ```
-/// use laravel::auth::Authenticatable;
+/// use laravel::auth::{Authenticatable, RememberToken};
 /// use laravel::hash::PasswordHash;
 ///
 /// #[derive(Clone, Authenticatable)]
@@ -218,16 +220,18 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 ///     pub id: i64,
 ///     pub email: String,
 ///     pub password: Option<PasswordHash>,
-///     pub remember_token: Option<String>,
+///     pub remember_token: Option<RememberToken>,
 /// }
 /// ```
 ///
 /// The ID field's type is the [`Id`](Self::Id). The password field is a [`PasswordHash`] or an
-/// `Option<PasswordHash>`, and the remember token field is a `String` or an `Option<String>`. Mark
-/// fields with other names with `#[auth(id)]`, `#[auth(password)]`, or `#[auth(remember_token)]`:
+/// `Option<PasswordHash>`, and the remember token field is a [`RememberToken`] or an
+/// `Option<RememberToken>`. Neither type implements `Serialize`, so a user that derives `Serialize`
+/// can't send the hash or the token in a response by accident. Mark fields with other names with
+/// `#[auth(id)]`, `#[auth(password)]`, or `#[auth(remember_token)]`:
 ///
 /// ```
-/// use laravel::auth::Authenticatable;
+/// use laravel::auth::{Authenticatable, RememberToken};
 /// use laravel::hash::PasswordHash;
 ///
 /// #[derive(Clone, Authenticatable)]
@@ -237,7 +241,7 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 ///     #[auth(password)]
 ///     pub password_hash: PasswordHash,
 ///     #[auth(remember_token)]
-///     pub remember: Option<String>,
+///     pub remember: Option<RememberToken>,
 /// }
 /// ```
 ///
@@ -261,7 +265,7 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 /// pub struct User {
 ///     pub id: i64,
 ///     pub password: String,
-///     pub remember_token: Option<String>,
+///     pub remember_token: Option<laravel::auth::RememberToken>,
 /// }
 /// ```
 ///
@@ -802,6 +806,7 @@ impl<P: UserProvider> Provider<P::User> for P {
 
 #[doc(hidden)]
 pub mod __private {
+    use super::RememberToken;
     use crate::hash::PasswordHash;
 
     /// What `#[derive(Authenticatable)]` knows about a user's fields beyond the trait, which
@@ -853,7 +858,7 @@ pub mod __private {
     /// The remember token field types `#[derive(Authenticatable)]` accepts.
     #[diagnostic::on_unimplemented(
         message = "`{Self}` can't be an `Authenticatable` remember token field",
-        label = "expected `String` or `Option<String>`"
+        label = "expected `RememberToken` or `Option<RememberToken>`"
     )]
     pub trait RememberTokenField {
         fn remember_token(&self) -> Option<&str>;
@@ -861,23 +866,23 @@ pub mod __private {
         fn set_remember_token(&mut self, token: String);
     }
 
-    impl RememberTokenField for String {
+    impl RememberTokenField for RememberToken {
         fn remember_token(&self) -> Option<&str> {
-            Some(self)
+            Some(self.as_str())
         }
 
         fn set_remember_token(&mut self, token: String) {
-            *self = token;
+            *self = token.into();
         }
     }
 
-    impl RememberTokenField for Option<String> {
+    impl RememberTokenField for Option<RememberToken> {
         fn remember_token(&self) -> Option<&str> {
-            self.as_deref()
+            self.as_ref().map(RememberToken::as_str)
         }
 
         fn set_remember_token(&mut self, token: String) {
-            *self = Some(token);
+            *self = Some(token.into());
         }
     }
 

@@ -16,7 +16,7 @@
 //! #     id: i64,
 //! #     is_staff: bool,
 //! #     password: Option<laravel::hash::PasswordHash>,
-//! #     remember_token: Option<String>,
+//! #     remember_token: Option<laravel::auth::RememberToken>,
 //! # }
 //! /// Staff get the new API, then one customer in a hundred.
 //! #[flag]
@@ -946,7 +946,7 @@ impl<S: HasFeatures> Features<'_, S> {
     ///
     /// ```no_run
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
-    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
     /// use laravel::feature::HasFeatures;
     ///
     /// # async fn example(user: User) -> laravel::Result<()> {
@@ -972,7 +972,7 @@ impl<S: HasFeatures> Features<'_, S> {
     ///
     /// ```no_run
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
-    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
     /// use laravel::feature::HasFeatures;
     ///
     /// # async fn example(user: User) -> laravel::Result<()> {

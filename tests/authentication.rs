@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use laravel::OrAbort;
 use laravel::auth::{
     self, Auth, Authenticatable, Authenticate, Authenticated, EmailVerification, EnsureEmailIsVerified,
-    MustVerifyEmail, Passwords, RedirectIfAuthenticated, RequestGuard, ResetPasswordEmail, UserProvider,
+    MustVerifyEmail, Passwords, RedirectIfAuthenticated, RememberToken, RequestGuard, ResetPasswordEmail, UserProvider,
     VerificationEmail,
 };
 use laravel::axum::extract::FromRequestParts;
@@ -30,7 +30,7 @@ struct User {
     email: String,
     email_verified_at: Option<Timestamp>,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 impl From<&User> for Address {
@@ -94,7 +94,7 @@ impl UserProvider for Users {
     }
 
     async fn update_remember_token(&self, user: &User, token: &str) -> laravel::Result<()> {
-        self.update(user.id, |user| user.remember_token = Some(token.to_owned()));
+        self.update(user.id, |user| user.remember_token = Some(token.into()));
         Ok(())
     }
 
@@ -1387,7 +1387,7 @@ fn derived_users_read_the_fields_marked_with_auth() {
         #[auth(password)]
         hash: PasswordHash,
         #[auth(remember_token)]
-        token: String,
+        token: RememberToken,
         // Unmarked fields with the conventional names don't count once another field is marked...
         id: u64,
         password: Option<PasswordHash>,
@@ -1396,7 +1396,7 @@ fn derived_users_read_the_fields_marked_with_auth() {
     let member = Member {
         handle: "taylor".to_owned(),
         hash: PasswordHash::from("$2y$04$hash"),
-        token: "token".to_owned(),
+        token: RememberToken::from("token"),
         id: 7,
         password: None,
     };
@@ -1537,7 +1537,7 @@ async fn verification_links_fail_when_changed_expired_or_not_for_this_user_and_a
 struct Member {
     id: u64,
     password: Option<PasswordHash>,
-    remember_token: Option<String>,
+    remember_token: Option<RememberToken>,
 }
 
 struct Members;
