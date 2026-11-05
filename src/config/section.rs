@@ -133,6 +133,7 @@ builtin! {
     #[cfg(feature = "database")]
     database: super::database::Database,
     cors: super::cors::Cors,
+    features: super::features::Features,
     hashing: super::hashing::Hashing,
     #[cfg(feature = "inertia")]
     inertia: super::inertia::Inertia,
@@ -143,6 +144,7 @@ builtin! {
     queue: super::queue::Queue,
     redis: super::redis::Redis,
     server: super::server::Server,
+    slack: super::slack::Slack,
     sms: super::sms::Sms,
 }
 
@@ -213,6 +215,59 @@ pub fn __split(list: &str, separator: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::foundation::ServiceProvider;
+
+    #[test]
+    fn every_framework_section_can_be_replaced() {
+        // Destructuring without `..` fails to compile when `Config` gains a section, so add it to `builtin!` too...
+        let Config {
+            app,
+            broadcasting,
+            session,
+            cache,
+            filesystems,
+            #[cfg(feature = "database")]
+            database,
+            cors,
+            features,
+            hashing,
+            #[cfg(feature = "inertia")]
+            inertia,
+            logging,
+            mail,
+            #[cfg(feature = "opentelemetry")]
+            opentelemetry,
+            queue,
+            redis,
+            server,
+            slack,
+            sms,
+            sections: _,
+            section_problems: _,
+        } = Config::default();
+        let mut config = Config::default();
+
+        app.__assign(&mut config);
+        broadcasting.__assign(&mut config);
+        session.__assign(&mut config);
+        cache.__assign(&mut config);
+        filesystems.__assign(&mut config);
+        #[cfg(feature = "database")]
+        database.__assign(&mut config);
+        cors.__assign(&mut config);
+        features.__assign(&mut config);
+        hashing.__assign(&mut config);
+        #[cfg(feature = "inertia")]
+        inertia.__assign(&mut config);
+        logging.__assign(&mut config);
+        mail.__assign(&mut config);
+        #[cfg(feature = "opentelemetry")]
+        opentelemetry.__assign(&mut config);
+        queue.__assign(&mut config);
+        redis.__assign(&mut config);
+        server.__assign(&mut config);
+        slack.__assign(&mut config);
+        sms.__assign(&mut config);
+    }
 
     #[derive(Clone)]
     struct Discovered(&'static str);
