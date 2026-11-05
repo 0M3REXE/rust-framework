@@ -62,7 +62,7 @@ struct Work {
 #[crate::console::command]
 impl Work {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<()> {
-        let mut stop = trap_stop(&self)?;
+        let mut stop = trap_stop(console)?;
         let (connection, queue) = manager.route(self.connection.as_deref(), None)?;
         let worker = Arc::new(Worker::new(&manager, &connection).await?);
         let queues = if self.queue.is_empty() {

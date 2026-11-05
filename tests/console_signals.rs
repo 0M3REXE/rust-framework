@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::Env;
-use laravel::console::{Command, Console, Signal, clap};
+use laravel::console::{Console, Signal, clap};
 use laravel::container::Inject;
 use laravel::testing::MakesConsoleRequests;
 
@@ -35,7 +35,7 @@ impl Work {
         let stop = worker.clone();
         let mut calls = 0;
         let panic_callback = self.panic_callback;
-        self.trap([Signal::Interrupt, Signal::Interrupt], move |signal| {
+        console.trap([Signal::Interrupt, Signal::Interrupt], move |signal| {
             assert_eq!(signal, Signal::Interrupt);
             assert_eq!(laravel::context::get::<String>("task").unwrap(), "work");
             assert!(laravel::console::commands().find_subcommand("work").is_some());
@@ -50,7 +50,7 @@ impl Work {
             stop.signal_received.notify_one();
         })?;
         let observer = worker.clone();
-        self.trap(Signal::Interrupt, move |_| {
+        console.trap(Signal::Interrupt, move |_| {
             observer.events.lock().unwrap().push("observer".into())
         })?;
 
@@ -172,7 +172,6 @@ async fn callback_panics_are_reported_as_command_failures() {
 struct Lifetime {
     dropped: Arc<AtomicUsize>,
     registered: tokio::sync::Notify,
-    context: Mutex<Option<laravel::context::Context>>,
 }
 
 struct Capture(Arc<AtomicUsize>);
@@ -191,12 +190,10 @@ struct CheckLifetime {
 
 #[laravel::console::command]
 impl CheckLifetime {
-    async fn handle(self, lifetime: Inject<Lifetime>) -> laravel::Result<()> {
+    async fn handle(self, lifetime: Inject<Lifetime>, console: &mut Console) -> laravel::Result<()> {
         let capture = Capture(Arc::clone(&lifetime.dropped));
-        let context = laravel::context::Context::current().unwrap();
-        *lifetime.context.lock().unwrap() = Some(context.clone());
-        self.trap(Signal::Interrupt, move |_| {
-            let _ = (&capture, &context);
+        console.trap(Signal::Interrupt, move |_| {
+            let _ = &capture;
         })?;
         if self.ending == "error" {
             return Err(std::io::Error::other("handler failed").into());
@@ -232,15 +229,6 @@ async fn callbacks_and_captured_contexts_are_released_on_success_error_and_panic
         app.command_args(["lifetime", ending]).await.assert_exit_code(expected);
         let lifetime = app.resolve::<Lifetime>().await;
         assert_eq!(lifetime.dropped.load(Ordering::Relaxed), 1);
-        let context = lifetime.context.lock().unwrap().take().unwrap();
-        context
-            .scope(async {
-                let error = CheckLifetime { ending: "ok".into() }
-                    .trap(Signal::Interrupt, |_| {})
-                    .unwrap_err();
-                assert!(error.to_string().contains("finished"));
-            })
-            .await;
     }
 }
 
@@ -255,7 +243,6 @@ async fn cancelling_the_command_future_releases_its_callbacks() {
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert_eq!(lifetime.dropped.load(Ordering::Relaxed), 1);
-    lifetime.context.lock().unwrap().take();
 }
 
 #[derive(clap::Parser)]
@@ -264,8 +251,8 @@ struct Nested;
 
 #[laravel::console::command]
 impl Nested {
-    async fn handle(self, app: &Application, worker: Inject<Worker>) -> laravel::Result<()> {
-        self.trap(Signal::Interrupt, move |_| {
+    async fn handle(self, app: &Application, worker: Inject<Worker>, console: &mut Console) -> laravel::Result<()> {
+        console.trap(Signal::Interrupt, move |_| {
             worker.events.lock().unwrap().push("parent".into())
         })?;
         app.command("work")
@@ -313,13 +300,13 @@ struct UnixSignals {
 #[cfg(unix)]
 #[laravel::console::command]
 impl UnixSignals {
-    async fn handle(self, worker: Inject<Worker>) -> laravel::Result<()> {
+    async fn handle(self, worker: Inject<Worker>, console: &mut Console) -> laravel::Result<()> {
         if let Some(number) = self.invalid {
-            self.trap(Signal::Unix(number), |_| {})?;
+            console.trap(Signal::Unix(number), |_| {})?;
             return Ok(());
         }
         let observed = worker.clone();
-        self.trap([Signal::Hangup, Signal::Terminate], move |signal| {
+        console.trap([Signal::Hangup, Signal::Terminate], move |signal| {
             observed.events.lock().unwrap().push(format!("{signal:?}"));
             if signal == Signal::Terminate {
                 observed.stopping.store(true, Ordering::Relaxed);
@@ -384,68 +371,13 @@ async fn unsupported_and_forbidden_signals_are_errors_even_in_captured_tests() {
 }
 
 #[derive(clap::Parser)]
-#[command(name = "reentrant")]
-struct Reentrant;
-
-#[laravel::console::command]
-impl Reentrant {
-    async fn handle(self, worker: Inject<Worker>) -> laravel::Result<()> {
-        let observed = worker.clone();
-        let mut registered = false;
-        self.trap(Signal::Interrupt, move |_| {
-            observed.events.lock().unwrap().push("outer".into());
-            if !registered {
-                registered = true;
-                let inner = observed.clone();
-                Reentrant
-                    .trap(Signal::Interrupt, move |_| {
-                        inner.events.lock().unwrap().push("inner".into());
-                        inner.stopping.store(true, Ordering::Relaxed);
-                    })
-                    .unwrap();
-            }
-        })?;
-        while !worker.stopping.load(Ordering::Relaxed) {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn callbacks_can_register_additional_traps_without_reentrancy_locks() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_services(|services| {
-            services.instance(Worker::default());
-        })
-        .with_commands(|commands, _| {
-            commands.add::<Reentrant>();
-        })
-        .create();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        app.command("reentrant")
-            .sends_signal(Signal::Interrupt)
-            .sends_signal(Signal::Interrupt),
-    )
-    .await
-    .unwrap()
-    .assert_successful();
-    assert_eq!(
-        *app.resolve::<Worker>().await.events.lock().unwrap(),
-        ["outer", "outer", "inner"]
-    );
-}
-
-#[derive(clap::Parser)]
 #[command(name = "invalid-trap")]
 struct InvalidTrap;
 
 #[laravel::console::command]
 impl InvalidTrap {
-    async fn handle(self) -> laravel::Result<()> {
-        self.trap([], |_| {})?;
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        console.trap([], |_| {})?;
         Ok(())
     }
 }
@@ -462,22 +394,6 @@ async fn empty_traps_are_registration_errors() {
         .await
         .assert_exit_code(1)
         .assert_error_output_contains("at least one signal");
-}
-
-#[test]
-#[should_panic(expected = "Command::trap()")]
-fn traps_require_a_command_invocation() {
-    Reentrant.trap(Signal::Interrupt, |_| {}).unwrap();
-}
-
-#[tokio::test]
-#[should_panic(expected = "Command::trap()")]
-async fn application_scopes_do_not_allow_command_traps() {
-    application("Scope")
-        .scope(async || {
-            Reentrant.trap(Signal::Interrupt, |_| {}).unwrap();
-        })
-        .await;
 }
 
 #[tokio::test]

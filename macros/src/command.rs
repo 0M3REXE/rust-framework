@@ -275,6 +275,11 @@ fn provided(argument: &PatType, passed: &mut Vec<&'static str>) -> syn::Result<O
         ("&mut Console", quote!(__laravel_console))
     } else if is_reference_to(&argument.ty, "Application") {
         ("&Application", quote!(__laravel_application))
+    } else if is_reference_to(&argument.ty, "Console") {
+        return Err(syn::Error::new_spanned(
+            &argument.ty,
+            "take the console as `&mut Console`",
+        ));
     } else {
         return Ok(None);
     };
@@ -311,6 +316,10 @@ mod tests {
                 "impl Example { async fn handle(self, a: &Application, b: &Application) {} }",
                 "at most one",
             ),
+            (
+                "impl Example { async fn handle(self, console: &Console) {} }",
+                "`&mut Console`",
+            ),
         ] {
             let error = expand_impl(syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
@@ -330,6 +339,7 @@ mod tests {
                 "async fn work(a: &mut Console, b: &mut Console) {}",
                 "at most one",
             ),
+            ("\"work\"", "async fn work(console: &Console) {}", "`&mut Console`"),
             (
                 "\"work\"",
                 "async fn work(/// Docs.\n mailer: Inject<Mailer>) {}",
