@@ -167,6 +167,9 @@ pub mod __private {
 
     use super::{Rules, Validate};
 
+    /// The serde crate that `#[laravel::form]` derives `Deserialize` from.
+    pub use serde;
+
     /// A `contains(..)` argument, as JSON...
     pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {
         value.into()

@@ -3,12 +3,11 @@
 
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
-use laravel::model::{BelongsTo, BelongsToMany, Fill, HasMany, HasOne, Relation, create, model, update};
+use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, Relation, create, model, update};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::{Sometimes, Valid, Validate};
-use serde::Deserialize;
+use laravel::validation::{Sometimes, Valid};
 use serde_json::json;
 
 #[model]
@@ -67,14 +66,11 @@ pub struct Profile {
     pub bio: Option<String>,
 }
 
-#[derive(Deserialize, Validate, Fill)]
-#[fills(Profile)]
+#[laravel::form(fills = Profile)]
 #[validate(anyone)]
 pub struct EditProfile {
-    #[serde(default)]
     #[validate(required, max_length = 20)]
     pub name: Sometimes<String>,
-    #[serde(default)]
     #[validate(max_length = 20)]
     pub bio: Sometimes<Option<String>>,
 }

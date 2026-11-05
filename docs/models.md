@@ -324,17 +324,16 @@ A field takes a value of its column's type, or one of these:
 <a name="fill-structs"></a>
 ### Fill structs
 
-Most creates take their values from a form. A struct that derives `Fill` holds the columns a request may write: `#[fills(Post)]` names the model, and each field fills the column of the same name. Put `..input` at the end of `create!` to fill the columns from it:
+Most creates take their values from a form. A fill struct holds the columns a request may write. Declare it with `#[laravel::form(fills = Post)]`, which names the model and derives `Deserialize`, [`Validate`](validation.md), and `Fill`. Each field fills the column of the same name. Put `..input` at the end of `create!` to fill the columns from it:
 
 ```rust
 use laravel::auth::Authenticated;
-use laravel::model::{Fill, create};
-use laravel::validation::{Valid, Validate};
+use laravel::model::create;
+use laravel::validation::Valid;
 
 use crate::models::{Post, User};
 
-#[derive(Deserialize, Validate, Fill)]
-#[fills(Post)]
+#[laravel::form(fills = Post)]
 #[validate(authenticated)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]
@@ -468,13 +467,12 @@ A user with a new email is inserted with both timestamps. A user whose email exi
 `update!` sets columns on a model you have, then writes the columns that changed, along with `updated_at`. This handler takes the post from the route, as [route model binding](#route-model-binding) describes, and fills it from a form:
 
 ```rust
-use laravel::model::{Fill, update};
-use laravel::validation::{Valid, Validate};
+use laravel::model::update;
+use laravel::validation::Valid;
 
 use crate::models::Post;
 
-#[derive(Deserialize, Validate, Fill)]
-#[fills(Post)]
+#[laravel::form(fills = Post)]
 #[validate(anyone)]
 pub struct EditPost {
     #[validate(required, max_length = 255)]
@@ -497,23 +495,20 @@ To update many rows without loading them, use the query builder: `Post::query().
 
 An `Option` field fills NULL when the request leaves it out. That suits an HTML form, which sends every field and turns an empty text input into `null`. A JSON `PATCH` request, or an Inertia form that sends only the changed fields, leaves the other fields out, so an `Option` field would clear their columns.
 
-Declare those fields as `Sometimes<T>`, with `#[serde(default)]`. A field the request leaves out is `Sometimes::Missing`, and `..input` skips it, so the column keeps its value. A field the request sends is `Sometimes::Present`. For a `Sometimes<Option<T>>` field, a `null` is `Present(None)`, which clears the column:
+Declare those fields as `Sometimes<T>`. A field the request leaves out is `Sometimes::Missing`, and `..input` skips it, so the column keeps its value. A field the request sends is `Sometimes::Present`. For a `Sometimes<Option<T>>` field, a `null` is `Present(None)`, which clears the column:
 
 ```rust
 use laravel::auth::Authenticated;
-use laravel::model::{Fill, update};
-use laravel::validation::{Sometimes, Valid, Validate};
+use laravel::model::update;
+use laravel::validation::{Sometimes, Valid};
 
 use crate::models::User;
 
-#[derive(Deserialize, Validate, Fill)]
-#[fills(User)]
+#[laravel::form(fills = User)]
 #[validate(authenticated)]
 pub struct EditProfile {
-    #[serde(default)]
     #[validate(required, max_length = 255)]
     pub name: Sometimes<String>,
-    #[serde(default)]
     #[validate(max_length = 1000)]
     pub bio: Sometimes<Option<String>>,
 }
@@ -525,11 +520,11 @@ pub async fn update(Authenticated(mut user): Authenticated<User>, Valid(input): 
 }
 ```
 
-A request with `{"name": "Taylor"}` changes the name and keeps the bio. A request with `{"bio": null}` clears the bio and keeps the name. Without `#[serde(default)]`, the `Validate` derive doesn't compile.
+A request with `{"name": "Taylor"}` changes the name and keeps the bio. A request with `{"bio": null}` clears the bio and keeps the name.
 
-Validation checks a `Sometimes` field only when the request sends it. Here, `required` accepts a request without `name`, and rejects a `name` that's `null` or blank.
+Validation checks a `Sometimes` field only when the request sends it. Here, `required` accepts a request without `name`, and rejects a `name` that's `null` or blank. A `Sometimes<String>` without `required` still needs text when the request sends it, so an empty `name` fails with "The name field is required."
 
-`Sometimes` is an enum, so match on it to see what the request sent:
+To see what the request sent, match on the field, or call `present`, `is_missing`, or `into_option`, which work like their `Option` counterparts. `is_cleared` is true when a `Sometimes<Option<T>>` field is `null`:
 
 ```rust
 pub async fn update(
@@ -537,8 +532,10 @@ pub async fn update(
     session: Session,
     Valid(input): Valid<EditProfile>,
 ) -> laravel::Result<Redirect> {
-    if let Sometimes::Present(None) = input.bio {
+    if input.bio.is_cleared() {
         session.flash("status", "Your bio was removed.");
+    } else if let Some(name) = input.name.present() {
+        session.flash("status", format!("Saved your profile, {name}."));
     }
 
     update!(user { ..input }).await?;
