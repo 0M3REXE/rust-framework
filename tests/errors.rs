@@ -1345,3 +1345,33 @@ async fn application_renderers_replace_the_built_in_responses_for_invalid_input_
         .assert_header("x-ratelimit-limit", "1")
         .assert_header("x-ratelimit-remaining", "0");
 }
+
+#[tokio::test]
+async fn a_reporter_that_panics_doesnt_stop_the_response() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/disk", disk);
+                route.get("/recommendations", || async {
+                    laravel::report(std::io::Error::other("no recommendations"));
+                    "no recommendations today"
+                });
+            });
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions.report_all(|_| panic!("the error tracker is down"));
+        })
+        .create();
+
+    app.get("/disk")
+        .header("accept", "application/json")
+        .await
+        .assert_server_error()
+        .assert_json(json!({ "message": "Server Error" }));
+    app.get("/disk").await.assert_server_error().assert_see("Server Error");
+    app.get("/recommendations")
+        .await
+        .assert_ok()
+        .assert_see("no recommendations today");
+}

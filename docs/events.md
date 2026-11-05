@@ -160,7 +160,7 @@ When a request shouldn't wait for its listeners, dispatch the event in the backg
 OrderPlaced { order_id: order.id, email: user.email.clone(), total }.dispatch_background()?;
 ```
 
-The listeners run in a background task of the same process, and Laravel Rust reports their errors. During graceful shutdown, the server waits for background events up to its deadline. `dispatch_background` returns an error only when it can't start the task, such as after shutdown has begun.
+The listeners run in a background task of the same process, and Laravel Rust reports their errors. Inside a [database transaction](database.md#transactions), they run outside it, so they don't see its uncommitted rows, and their writes stay if it rolls back. To start them only once the data commits, [hold the event until the transaction commits](#database-transactions). During graceful shutdown, the server waits for background events up to its deadline. `dispatch_background` returns an error only when it can't start the task, such as after shutdown has begun.
 
 > [!WARNING]
 > A background event isn't stored anywhere and isn't retried, so a crash or deploy can lose it. For work that must happen, use a [queued listener](#queued-listeners).

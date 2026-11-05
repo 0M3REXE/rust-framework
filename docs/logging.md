@@ -50,7 +50,7 @@ You may also give each module its own level, with `tracing`'s filter syntax. Thi
 LOG_LEVEL=info,app=debug,sqlx=warn
 ```
 
-`RUST_LOG` takes the same syntax, and wins over `LOG_LEVEL` when you set both. A level that Laravel Rust doesn't recognize, such as `LOG_LEVEL=verbose`, stops your application from starting, rather than silently hiding your logs.
+`RUST_LOG` takes the same syntax, and wins over `LOG_LEVEL` when you set both. A level that Laravel Rust doesn't recognize, such as `LOG_LEVEL=verbose` or `LOG_LEVEL=info,verbose`, stops your application from starting, rather than silently hiding your logs.
 
 <a name="formats"></a>
 ### Formats
@@ -92,10 +92,11 @@ To give a channel its own format, list your channels in a `src/config/logging.rs
 
 ```rust
 // src/config/logging.rs
-use laravel::config::Env;
 use laravel::config::logging::{LogChannel, LogFormat, Logging};
+use laravel::config::{self, Env};
 
-pub fn config(env: &Env) -> Logging {
+#[config::section]
+fn logging(env: &Env) -> Logging {
     Logging {
         channels: vec![
             LogChannel::stderr(),
@@ -106,7 +107,7 @@ pub fn config(env: &Env) -> Logging {
 }
 ```
 
-Then register the file in `src/config/mod.rs`, alongside your other config files, with `mod logging;` and `config.logging = logging::config(env);`.
+Then declare the file in `src/config/mod.rs` with `mod logging;`. A channel listed in code ignores its `LOG_<CHANNEL>_LEVEL` variable, so give it a level with `level`, as the daily channel above does.
 
 <a name="writing-log-messages"></a>
 ## Writing log messages

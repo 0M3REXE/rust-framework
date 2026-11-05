@@ -22,6 +22,8 @@ use crate::{Error, Result};
 ///
 /// If the connection can't take the job, the dispatch returns the connection's error. On the
 /// `sync` connection, the listener runs in the dispatch, and its error fails the dispatch.
+/// Inside a database transaction, the job waits for the commit, so these errors return from the
+/// transaction as [`AfterCommitError`](crate::db::AfterCommitError) instead.
 pub trait QueuedListener: Send + Sync + 'static {
     /// The event this listener handles.
     type Event: Serialize + DeserializeOwned + Send + Sync + 'static;

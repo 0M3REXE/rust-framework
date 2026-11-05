@@ -194,10 +194,19 @@ impl Context {
         }
     }
 
+    /// The context a factory runs in. A transient belongs to the one resolution that builds it, so
+    /// it runs in the resolving context, such as a request. A singleton outlives that context, so
+    /// it runs in one of its own.
     pub(crate) fn building(app: Arc<App>, scope: BuildScope) -> Self {
+        let resolving = scope
+            .is_transient()
+            .then(Self::current)
+            .flatten()
+            .filter(|context| Arc::ptr_eq(&context.state.app, &app));
+
         Self {
             building: Some(scope),
-            ..Self::new(app, None)
+            ..resolving.unwrap_or_else(|| Self::new(app, None))
         }
     }
 
