@@ -59,7 +59,8 @@ impl Attachment {
         }
     }
 
-    /// Send the file with this name instead.
+    /// Send the file with this name instead. A name with a line break or another control
+    /// character fails the request with [`Error::Invalid`](super::Error::Invalid).
     pub fn named(mut self, file_name: impl Into<String>) -> Self {
         self.file_name = file_name.into();
         self

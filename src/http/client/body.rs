@@ -65,6 +65,16 @@ impl Outgoing {
                 )));
             }
         };
+        // The multipart encoder leaves line breaks in file names, which would let one rewrite its part's headers...
+        if let Some(part) = attachments
+            .iter()
+            .find(|part| part.attachment.file_name.contains(char::is_control))
+        {
+            return Err(Error::Invalid(InvalidRequest::new(format!(
+                "the file name of the `{}` attachment can't hold a line break or other control character",
+                part.name
+            ))));
+        }
         let parts = attachments
             .iter()
             .map(|part| {
