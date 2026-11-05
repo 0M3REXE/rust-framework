@@ -251,22 +251,20 @@ impl Job for Deliver {
         let config = crate::config();
         let sender = config.sms.sender(&self.sender)?;
 
-        delivery::settle(attempt, super::deliver(&self.sender, sender, &sms).await, rejected)
+        delivery::settle_with(attempt, super::deliver(&self.sender, sender, &sms).await, conflicted)
     }
 }
 
 inventory::submit! { crate::queue::__Registration::new::<Deliver>() }
 
-/// Whether the provider refused the message in a way that retrying can't change...
-fn rejected(error: &Error) -> bool {
+/// Whether Telnyx refused the message with a conflict that retrying can't change, such as a
+/// messaging profile that can't send. Other refusals are [`delivery::refused`]'s.
+fn conflicted(error: &Error) -> bool {
     error.chain().any(|source| {
         source
             .downcast_ref::<crate::http::client::Error>()
             .and_then(crate::http::client::Error::response)
-            .is_some_and(|response| match response.status().as_u16() {
-                409 => !in_progress(response),
-                status => crate::http::client::is_permanent_status(status),
-            })
+            .is_some_and(|response| response.status().as_u16() == 409 && !in_progress(response))
     })
 }
 
@@ -342,12 +340,16 @@ mod tests {
 
                     let error = super::super::to("+15555550123").send("Hi").await.unwrap_err();
 
-                    assert_eq!(rejected(&error), permanent, "HTTP {status}");
+                    assert_eq!(
+                        delivery::refused(&error) || conflicted(&error),
+                        permanent,
+                        "HTTP {status}"
+                    );
                 }
 
                 let _http = client::fake().with("api.telnyx.com/*", client::failed_connection());
                 let error = super::super::to("+15555550123").send("Hi").await.unwrap_err();
-                assert!(!rejected(&error));
+                assert!(!delivery::refused(&error) && !conflicted(&error));
             })
             .await;
     }

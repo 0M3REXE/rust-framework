@@ -142,15 +142,24 @@ struct Registration {
     callback: Callback,
 }
 
-/// Send registrations to the runner without retaining callbacks in the context.
-#[derive(Clone)]
-pub(crate) struct Callbacks {
-    sender: mpsc::UnboundedSender<Registration>,
-    captured: bool,
+/// Send a console's registrations to its command's signal scope.
+#[derive(Debug)]
+pub(crate) struct Callbacks(mpsc::UnboundedSender<Registration>);
+
+impl Default for Callbacks {
+    /// A console's callbacks before its command runs, which no scope receives.
+    fn default() -> Self {
+        Self(mpsc::unbounded_channel().0)
+    }
 }
 
 impl Callbacks {
-    pub(crate) fn register(&self, signals: Signals, callback: impl FnMut(Signal) + Send + 'static) -> io::Result<()> {
+    fn register(
+        &self,
+        captured: bool,
+        signals: Signals,
+        callback: impl FnMut(Signal) + Send + 'static,
+    ) -> io::Result<()> {
         let mut unique = HashSet::new();
         let signals: Vec<_> = signals
             .0
@@ -169,13 +178,13 @@ impl Callbacks {
             signal.validate()?;
         }
 
-        let listeners = if self.captured {
+        let listeners = if captured {
             Vec::new()
         } else {
             signals.iter().copied().map(Listener::new).collect::<io::Result<_>>()?
         };
 
-        self.sender
+        self.0
             .send(Registration {
                 signals,
                 listeners,
@@ -223,18 +232,17 @@ pub(crate) struct SignalScope {
 }
 
 impl SignalScope {
-    pub(crate) fn new(captured: bool, scripted: ScriptedSignals) -> (Callbacks, Self) {
+    /// Start receiving the console's registrations, replacing those of any earlier command.
+    pub(crate) fn new(console: &mut Console) -> Self {
         let (sender, receiver) = mpsc::unbounded_channel();
-        (
-            Callbacks { sender, captured },
-            Self {
-                receiver,
-                callbacks: Vec::new(),
-                listening: HashSet::new(),
-                listeners: FuturesUnordered::new(),
-                scripted,
-            },
-        )
+        console.traps = Callbacks(sender);
+        Self {
+            receiver,
+            callbacks: Vec::new(),
+            listening: HashSet::new(),
+            listeners: FuturesUnordered::new(),
+            scripted: console.signals.clone(),
+        }
     }
 
     pub(crate) async fn run<F: Future>(mut self, future: F) -> crate::Result<F::Output> {
@@ -440,16 +448,12 @@ impl Console {
     ///
     /// Fails for an empty signal selection, an unsupported or uncatchable signal, or an OS
     /// registration failure.
-    #[expect(clippy::missing_panics_doc, reason = "only command invocations hand out a console")]
     pub fn trap(
         &self,
         signals: impl Into<Signals>,
         callback: impl FnMut(Signal) + Send + 'static,
     ) -> std::io::Result<()> {
-        crate::context::Context::expect("Console::trap()")
-            .command_signals()
-            .expect("a console belongs to a command invocation")
-            .register(signals.into(), callback)
+        self.traps.register(self.is_captured(), signals.into(), callback)
     }
 
     /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.

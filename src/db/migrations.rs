@@ -24,6 +24,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+use self::missing_database::MissingDatabase;
 use super::{AnyConnection, AnyTransaction};
 use crate::Result;
 
@@ -156,6 +158,32 @@ impl<'m> Migrator<'m> {
 
     async fn table_exists(&self) -> Result<bool> {
         self.connection.schema().has_table("migrations").await
+    }
+
+    /// The connection's database, when it doesn't exist, as on a new machine.
+    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+    async fn missing_database(&self) -> Result<Option<MissingDatabase>> {
+        let Err(error) = self.table_exists().await else {
+            return Ok(None);
+        };
+        match MissingDatabase::from_error(&self.connection, &error)? {
+            Some(missing) => Ok(Some(missing)),
+            None => Err(error),
+        }
+    }
+
+    /// Run the pending migrations in one batch, after the latest, calling `starting` with each
+    /// one's name before it runs. Returns how many ran.
+    async fn migrate(&self, mut starting: impl FnMut(&str)) -> Result<usize> {
+        self.create_table().await?;
+        let ran = self.ran().await?;
+        let pending = self.pending(&ran);
+        let batch = ran.iter().map(|ran| ran.batch).max().unwrap_or(0) + 1;
+        for migration in &pending {
+            starting(migration.name);
+            self.run(migration, batch).await?;
+        }
+        Ok(pending.len())
     }
 
     /// The recorded migrations, oldest first. Without a `migrations` table, nothing has run.

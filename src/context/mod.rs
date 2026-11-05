@@ -86,7 +86,6 @@ struct State {
     app: Arc<App>,
     console_definition: OnceLock<clap::Command>,
     command_span: OnceLock<tracing::Span>,
-    command_signals: OnceLock<crate::console::signals::Callbacks>,
     memos: Memos,
     cache_memos: crate::cache::Memos,
     feature_memos: crate::feature::Memos,
@@ -175,7 +174,6 @@ impl Context {
                 app,
                 console_definition: OnceLock::new(),
                 command_span: OnceLock::new(),
-                command_signals: OnceLock::new(),
                 memos: Memos::default(),
                 cache_memos: crate::cache::Memos::default(),
                 feature_memos: crate::feature::Memos::default(),
@@ -375,14 +373,6 @@ impl Context {
             .get()
             .cloned()
             .unwrap_or_else(tracing::Span::none)
-    }
-
-    pub(crate) fn set_command_signals(&self, callbacks: crate::console::signals::Callbacks) {
-        let _ = self.state.command_signals.set(callbacks);
-    }
-
-    pub(crate) fn command_signals(&self) -> Option<&crate::console::signals::Callbacks> {
-        self.state.command_signals.get()
     }
 
     pub(crate) fn clock(&self) -> &Clock {

@@ -24,6 +24,7 @@ pub struct Console {
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,
+    pub(super) traps: super::signals::Callbacks,
     closed: Closed,
     failure: Option<io::Error>,
     /// Whether a prompt was just answered on the terminal, so the next output starts after a blank line.
@@ -100,6 +101,7 @@ impl Console {
             verbosity: Verbosity::Normal,
             questions: Vec::new(),
             signals: super::signals::ScriptedSignals::default(),
+            traps: super::signals::Callbacks::default(),
             closed: Closed::default(),
             failure: None,
             answered: false,

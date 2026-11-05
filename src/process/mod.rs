@@ -151,7 +151,6 @@ impl Process {
         Self {
             invocation: Invocation {
                 command,
-                #[cfg(windows)]
                 shell: false,
                 program: arguments.next().unwrap_or_default(),
                 arguments: arguments.collect(),
@@ -182,11 +181,7 @@ impl Process {
 
         let mut process = Self::new([program, flag, &script]);
         process.invocation.command = script;
-        #[cfg(windows)]
-        {
-            process.invocation.shell = true;
-        }
-
+        process.invocation.shell = true;
         process
     }
 
@@ -437,7 +432,6 @@ impl fmt::Debug for Process {
 #[derive(Clone)]
 pub struct Invocation {
     command: String,
-    #[cfg(windows)]
     shell: bool,
     program: OsString,
     arguments: Vec<OsString>,
@@ -569,16 +563,13 @@ fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
         return Err(crate::abort_with(500, "a process needs a program to run"));
     }
 
-    let mut command = tokio::process::Command::new(&invocation.program);
-    // `cmd` splits its own command line, so the script goes verbatim, and `/S` strips just the quotes around it...
-    #[cfg(windows)]
-    if invocation.shell {
-        command.raw_arg("/S /C").raw_arg(format!("\"{}\"", invocation.command));
+    let mut command = if invocation.shell {
+        shell(&invocation.command)
     } else {
+        let mut command = tokio::process::Command::new(&invocation.program);
         command.args(&invocation.arguments);
-    }
-    #[cfg(not(windows))]
-    command.args(&invocation.arguments);
+        command
+    };
     command
         .current_dir(&invocation.path)
         .stdin(if invocation.input.is_some() {
@@ -605,6 +596,30 @@ fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
     command.spawn().map_err(|error| failed_to_start(invocation, error))
 }
 
+/// A command that runs `script` with the system's shell: `sh -c` on Unix, `cmd /S /C` on Windows.
+pub(crate) fn shell(script: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        let mut command = tokio::process::Command::new("cmd");
+        command.raw_arg(cmd_arguments(script));
+        command
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = tokio::process::Command::new("sh");
+        command.arg("-c").arg(script);
+        command
+    }
+}
+
+/// `cmd`'s arguments for `script`. `cmd` splits its own command line, so the script goes verbatim,
+/// and `/S` strips just the quotes around it. Quoting it as a program argument would escape its
+/// quotes as `\"`, which `cmd` runs as written.
+#[cfg(any(windows, test))]
+fn cmd_arguments(script: &str) -> String {
+    format!("/S /C \"{script}\"")
+}
+
 fn failed_to_start(invocation: &Invocation, error: std::io::Error) -> crate::Error {
     let hint = if invocation.program.to_string_lossy().contains(char::is_whitespace) {
         "; pass its arguments as separate items, such as `[\"node\", \"report.js\"]`"
@@ -628,4 +643,17 @@ fn display(arguments: &[OsString]) -> String {
     let words: Vec<Cow<'_, str>> = arguments.iter().map(|argument| argument.to_string_lossy()).collect();
 
     shlex::try_join(words.iter().map(AsRef::as_ref)).unwrap_or_else(|_| words.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmd_receives_the_script_verbatim() {
+        assert_eq!(
+            cmd_arguments(r#"echo "two words" | findstr "two" > C:\out\"#),
+            r#"/S /C "echo "two words" | findstr "two" > C:\out\""#
+        );
+    }
 }

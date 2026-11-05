@@ -4,11 +4,10 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use tracing::Instrument;
 
-use super::drivers::{Factory, MailerDefinition};
+use super::drivers::MailerDefinition;
 use super::{Email, SentMessage};
 use crate::Result;
-use crate::container::{self, Container, Lazy};
-use crate::context::Context;
+use crate::container::LazyDriver;
 use crate::foundation::logging::MAIL_TARGET;
 
 /// Sends rendered email through a provider: the contract behind every mailer.
@@ -176,7 +175,7 @@ impl Transport for SesUnavailable {
     async fn send(&self, _: &Email) -> Result<SentMessage> {
         Err(crate::Error::new(
             500,
-            super::Rejected(format!("mailer `{}` needs the `ses` feature", self.0)),
+            crate::queue::delivery::Refused(format!("mailer `{}` needs the `ses` feature", self.0)),
         ))
     }
 }
@@ -221,51 +220,10 @@ impl Transport for FailoverTransport {
 
 /// A custom transport, created by its driver's factory on the mailer's first send. A failed
 /// factory runs again on the next send.
-pub(super) struct LazyTransport {
-    definition: MailerDefinition,
-    factory: Factory,
-    services: Container,
-    work: Arc<str>,
-    transport: Lazy<Arc<dyn ErasedTransport>>,
-}
-
-impl LazyTransport {
-    pub(super) fn new(definition: MailerDefinition, factory: Factory, services: Container) -> Self {
-        Self {
-            work: format!("the mailer `{}`", definition.name()).into(),
-            definition,
-            factory,
-            services,
-            transport: Lazy::default(),
-        }
-    }
-
-    async fn transport(&self) -> Result<Arc<dyn ErasedTransport>> {
-        if let Some(transport) = self.transport.get() {
-            return Ok(transport);
-        }
-
-        let _waiting = container::wait_for_work(&Context::expect("laravel::mail"), &self.work)?;
-        self.transport.get_or_try_init(|| self.create()).await
-    }
-
-    fn create(&self) -> impl Future<Output = Result<Arc<dyn ErasedTransport>>> + Send + 'static {
-        let (factory, definition) = (Arc::clone(&self.factory), self.definition.clone());
-        let name = definition.name().to_owned();
-        let create = self
-            .services
-            .build_work(&self.work, move |services| factory(services, definition));
-
-        async move {
-            create
-                .await
-                .map_err(|error| error.context(format!("failed to create mailer `{name}`")))
-        }
-    }
-}
+pub(super) type LazyTransport = LazyDriver<MailerDefinition, Arc<dyn ErasedTransport>>;
 
 impl ErasedTransport for LazyTransport {
     fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>> {
-        Box::pin(async move { self.transport().await?.send(email).await })
+        Box::pin(async move { self.get().await?.send(email).await })
     }
 }

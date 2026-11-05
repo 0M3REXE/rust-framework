@@ -74,6 +74,26 @@ fn floats_that_overflow_the_requested_type_are_unprocessable() {
     assert_eq!(request.get::<f64>("price").unwrap(), Some(1e100));
 }
 
+#[test]
+fn a_huge_list_of_mistyped_items_reports_only_the_first_thousand_fields() {
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "only deserialized")]
+    struct Order {
+        ids: Vec<u32>,
+    }
+    let request = request(&format!("/orders?{}", "ids[]=a&".repeat(5_000)), &[]);
+
+    let error = request.parse::<Order>().unwrap_err();
+
+    let errors = error
+        .downcast_ref::<laravel::validation::InvalidInput>()
+        .unwrap()
+        .errors();
+    assert_eq!(errors.len(), 1_000);
+    assert_eq!(errors["ids.999"], ["The ids.999 field must be an integer."]);
+    assert!(!errors.contains_key("ids.1000"));
+}
+
 #[tokio::test]
 async fn numeric_json_spelling_does_not_change_untagged_input_types() {
     #[derive(Debug, Deserialize, PartialEq)]

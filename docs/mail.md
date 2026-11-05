@@ -48,10 +48,12 @@ Laravel Rust doesn't include an SMTP transport. A package can add one, as [Writi
 The skeleton defines its mailers in `src/config/mail.rs`, where you may add your own:
 
 ```rust
-use laravel::config::Env;
+// src/config/mail.rs
 use laravel::config::mail::{Mail, MailerConfig, Resend, Ses};
+use laravel::config::{self, Env};
 
-pub fn config(env: &Env) -> Mail {
+#[config::section]
+fn mail(env: &Env) -> Mail {
     let mut mail = Mail::from_env(env);
 
     mail.add_mailer("resend", Resend::from_env(env));

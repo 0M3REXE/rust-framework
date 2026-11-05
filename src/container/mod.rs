@@ -20,16 +20,16 @@ mod lazy;
 mod registrar;
 mod services;
 
+#[doc(hidden)]
+pub use callback::Requirement;
 pub(crate) use callback::{BoxedCall, boxed, describe};
 pub use callback::{Callback, CallbackResult};
-#[doc(hidden)]
-pub use callback::{Dependency, Requirement};
-pub(crate) use lazy::Lazy;
+pub(crate) use lazy::{Lazy, LazyDriver};
 pub use registrar::Registrar;
 #[doc(hidden)]
 pub use registrar::{__Registration, __Service};
 pub use services::Container;
-pub(crate) use services::{BuildScope, Services, wait_for_work};
+pub(crate) use services::{BuildScope, Services};
 
 use std::any::{TypeId, type_name};
 use std::fmt;
@@ -151,7 +151,7 @@ impl __Dependency for Container {
     }
 }
 
-/// A service or config section that a job, listener, callback or feature receives as it runs,
+/// A service or config section that a job, listener, callback, feature or command receives as it runs,
 /// resolved in the current context for the `owner` it names in errors.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -161,6 +161,11 @@ impl __Dependency for Container {
 )]
 pub trait __Injectable: sealed::Injectable + Sized + Send + 'static {
     fn resolve(owner: &'static str) -> impl Future<Output = Result<Self>> + Send;
+
+    /// The service this injects, so its owner can check that it's registered before it runs.
+    fn requirement() -> Option<Requirement> {
+        None
+    }
 }
 
 impl<T: ?Sized + Send + Sync + 'static> __Injectable for Inject<T> {
@@ -172,6 +177,13 @@ impl<T: ?Sized + Send + Sync + 'static> __Injectable for Inject<T> {
                 .await
                 .map_err(|error| error.for_boot(format!("injecting `{owner}` failed")))
         }
+    }
+
+    fn requirement() -> Option<Requirement> {
+        Some(Requirement {
+            type_id: TypeId::of::<T>(),
+            name: type_name::<T>(),
+        })
     }
 }
 

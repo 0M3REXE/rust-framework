@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use laravel::Application;
-use laravel::config::{Config, Env};
+use laravel::config::{Config, Env, Section};
 use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 use laravel::event::Event;
@@ -901,6 +901,34 @@ async fn filters_use_utc_inclusive_overnight_windows_and_injected_services() {
         assert_eq!(records(&app).await.last().unwrap(), expected, "{time}");
     }
     assert_eq!(records(&app).await, ["day", "night", "night", "night", "night", "day"]);
+}
+
+#[tokio::test]
+async fn callbacks_and_filters_take_config_sections() {
+    struct Digest {
+        subject: &'static str,
+        enabled: bool,
+    }
+
+    let app = configure()
+        .with_config(|config, _| {
+            config.set(Digest {
+                subject: "Weekly digest",
+                enabled: true,
+            });
+        })
+        .with_schedule(|schedule, _| {
+            schedule
+                .call(|digest: Section<Digest>, records: Inject<Records>| async move {
+                    records.push(digest.subject);
+                })
+                .when(|digest: Section<Digest>| async move { digest.enabled });
+        })
+        .create();
+
+    app.command("schedule:run").await.assert_successful();
+
+    assert_eq!(records(&app).await, ["Weekly digest"]);
 }
 
 #[tokio::test]

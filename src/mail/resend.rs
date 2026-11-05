@@ -78,13 +78,7 @@ impl TransportOption for Topic {
     const NAME: &'static str = "resend.topic";
 }
 
-static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-    Client::new().configure_transport(|transport| {
-        transport
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-    })
-});
+static CLIENT: LazyLock<Client> = LazyLock::new(Client::for_provider);
 
 /// Sends email with Resend's `POST /emails`.
 pub(super) struct ResendTransport {

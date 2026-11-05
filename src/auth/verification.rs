@@ -42,7 +42,7 @@ pub struct InvalidVerificationLink;
 /// Derive it. The derive reads the `email` and `email_verified_at` fields:
 ///
 /// ```
-/// use laravel::auth::{Authenticatable, MustVerifyEmail};
+/// use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
 /// use laravel::hash::PasswordHash;
 /// use laravel::time::Timestamp;
 ///
@@ -52,7 +52,7 @@ pub struct InvalidVerificationLink;
 ///     pub email: String,
 ///     pub email_verified_at: Option<Timestamp>,
 ///     pub password: Option<PasswordHash>,
-///     pub remember_token: Option<String>,
+///     pub remember_token: Option<RememberToken>,
 /// }
 /// ```
 ///
@@ -82,7 +82,7 @@ pub struct InvalidVerificationLink;
 /// # use laravel::auth::{Authenticatable, MustVerifyEmail};
 /// # use laravel::hash::PasswordHash;
 /// # #[derive(Clone, Authenticatable)]
-/// # pub struct User { pub id: i64, pub email: String, pub password: Option<PasswordHash>, pub remember_token: Option<String> }
+/// # pub struct User { pub id: i64, pub email: String, pub password: Option<PasswordHash>, pub remember_token: Option<laravel::auth::RememberToken> }
 /// impl MustVerifyEmail for User {
 ///     fn email_for_verification(&self) -> &str { &self.email }
 ///     fn has_verified_email(&self) -> bool { true }
@@ -145,7 +145,7 @@ pub(crate) fn verify_of<U: 'static>() -> Option<fn(&mut dyn Any)> {
 /// #     pub email: String,
 /// #     pub email_verified_at: Option<laravel::time::Timestamp>,
 /// #     pub password: Option<PasswordHash>,
-/// #     pub remember_token: Option<String>,
+/// #     pub remember_token: Option<laravel::auth::RememberToken>,
 /// # }
 /// # impl From<&User> for Address { fn from(user: &User) -> Self { Address::new(&user.email) } }
 /// # }

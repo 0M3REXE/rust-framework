@@ -280,8 +280,8 @@ impl Task {
     }
 
     /// Run after an execution attempt, including failed before hooks and task errors.
-    /// Handlers take `Event<TaskResult>` and optional `Inject<T>` services. Completion hooks run in
-    /// order, and one hook's error doesn't stop the next.
+    /// Handlers take `Event<TaskResult>`, then optional `Inject<T>` services and `Section<T>` config
+    /// sections. Completion hooks run in order, and one hook's error doesn't stop the next.
     ///
     /// ```
     /// use laravel::{event::Event, schedule::TaskResult};
@@ -589,12 +589,7 @@ impl Task {
                 command.args(&self.arguments);
                 command
             }
-            Action::Shell(script) => {
-                let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-                let mut command = Command::new(shell);
-                command.arg(flag).arg(script);
-                command
-            }
+            Action::Shell(script) => crate::process::shell(script),
         };
 
         command

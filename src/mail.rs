@@ -209,19 +209,6 @@ pub fn render<M: Mailable>(mailable: M) -> Result<Email> {
     pending::render(&context, mailable, message::Envelope::default())
 }
 
-/// An email that sending again can't deliver, such as one over the size limit or one a provider
-/// refused. A queued email fails without another attempt.
-#[derive(Debug)]
-struct Rejected(String);
-
-impl fmt::Display for Rejected {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Rejected {}
-
 /// Reject text that would break a header onto another line...
 fn check_line(value: &str, what: &str) -> Result<()> {
     if value.chars().any(|c| c.is_control() && c != '\t') {
@@ -310,8 +297,12 @@ fn build(
     let settings = &config.mailers[name];
     let driver = settings.driver().to_ascii_lowercase();
     let transport: Arc<dyn ErasedTransport> = if let Some(factory) = drivers.0.get(&driver) {
-        let definition = MailerDefinition::new(name, settings.clone());
-        Arc::new(LazyTransport::new(definition, Arc::clone(factory), services.clone()))
+        Arc::new(LazyTransport::new(
+            format!("mailer `{name}`"),
+            MailerDefinition::new(name, settings.clone()),
+            Arc::clone(factory),
+            services.clone(),
+        ))
     } else {
         match settings {
             MailerConfig::Resend(settings) => Arc::new(resend::ResendTransport::new(settings.clone())),

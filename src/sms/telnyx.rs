@@ -8,13 +8,7 @@ use crate::config::sms::Telnyx;
 use crate::http::client::{self, Client};
 use crate::{Error, Result};
 
-static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-    Client::new().configure_transport(|transport| {
-        transport
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-    })
-});
+static CLIENT: LazyLock<Client> = LazyLock::new(Client::for_provider);
 
 /// Send the message with Telnyx's `POST /v2/messages`.
 pub(super) async fn send(settings: &Telnyx, sms: &Sms) -> Result<SentSms> {

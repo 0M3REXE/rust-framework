@@ -55,8 +55,6 @@ use indexmap::IndexMap;
 use tracing::Instrument;
 
 use crate::Application;
-use crate::config::Section;
-use crate::container::{self, Inject};
 use crate::context::Context;
 use crate::error::Result;
 
@@ -252,42 +250,12 @@ impl CommandResult for Result<u8> {
     }
 }
 
-#[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` can't be a parameter of a command's `handle` method",
-    label = "not `&mut Console`, `&Application`, `Inject<T>` or `Section<T>`",
-    note = "`handle` takes at most one `&mut Console`, at most one `&Application`, and any number of `Inject<T>` services and `Section<T>` config sections"
-)]
-pub trait __Dependency: sealed::Dependency + Sized {
-    fn resolve() -> impl Future<Output = Result<Self>> + Send;
-}
-
-impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
-    fn resolve() -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("console command injection");
-
-        async move { container::inject(&context).await }
-    }
-}
-
-impl<T: Send + Sync + 'static> __Dependency for Section<T> {
-    fn resolve() -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("console command injection");
-
-        async move { Section::of(context.config()) }
-    }
-}
-
 mod sealed {
     pub trait Result {}
     impl Result for () {}
     impl Result for u8 {}
     impl Result for crate::Result<()> {}
     impl Result for crate::Result<u8> {}
-
-    pub trait Dependency {}
-    impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
-    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
 }
 
 type Run = for<'a> fn(clap::ArgMatches, &'a Application, &'a mut Console) -> BoxFuture<'a, Result<u8>>;
@@ -530,10 +498,7 @@ impl Commands {
             ));
         }
 
-        let (callbacks, signals) = signals::SignalScope::new(console.is_captured(), console.signals.clone());
-        context.set_command_signals(callbacks);
-
-        signals
+        signals::SignalScope::new(console)
             .run((registered.run)(matches, app, console))
             .instrument(context.command_span())
             .await?

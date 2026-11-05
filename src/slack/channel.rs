@@ -5,17 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use super::Message;
 use crate::http::client::{self, Client};
-use crate::notification::{Slack, Undeliverable};
+use crate::notification::Slack;
+use crate::queue::delivery::Refused;
 use crate::{Error, Result};
 
-/// Slack's client, which follows no redirects, so a bot token only goes to Slack...
-pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-    Client::new().configure_transport(|transport| {
-        transport
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-    })
-});
+pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(Client::for_provider);
 
 /// Where a notifiable receives Slack messages: a channel that a bot token posts to, or an
 /// incoming webhook.
@@ -151,10 +145,7 @@ async fn post_message(channel: String, token: Option<String>, message: &Message)
             500,
             format!("Slack couldn't post the message: {error}"),
         )),
-        Some(error) => Err(Error::new(
-            500,
-            Undeliverable(format!("Slack refused the message: {error}")),
-        )),
+        Some(error) => Err(Error::new(500, Refused(format!("Slack refused the message: {error}")))),
     }
 }
 
@@ -178,7 +169,7 @@ async fn post_webhook(url: &str, message: &Message) -> Result<()> {
         response.text()
     );
     Err(if crate::http::client::is_permanent_status(status) {
-        Error::new(500, Undeliverable(reason))
+        Error::new(500, Refused(reason))
     } else {
         crate::abort_with(500, reason)
     })
@@ -224,7 +215,7 @@ mod tests {
 
                     let error = Slack::send(Route::channel("C1"), Message::new("Hi")).await.unwrap_err();
 
-                    let found = error.chain().any(|source| source.is::<Undeliverable>());
+                    let found = error.chain().any(|source| source.is::<Refused>());
                     assert_eq!(found, undeliverable, "{error}");
                 }
                 for (status, undeliverable) in [(404, true), (400, true), (429, false), (500, false)] {
@@ -233,7 +224,7 @@ mod tests {
 
                     let error = Slack::send(webhook, Message::new("Hi")).await.unwrap_err();
 
-                    let found = error.chain().any(|source| source.is::<Undeliverable>());
+                    let found = error.chain().any(|source| source.is::<Refused>());
                     assert_eq!(found, undeliverable, "HTTP {status}: {error}");
                 }
             })

@@ -22,7 +22,7 @@ use crate::hash::PasswordHash;
 /// session guard finds users with the model's queries:
 ///
 /// ```no_run
-/// use laravel::auth::Authenticatable;
+/// use laravel::auth::{Authenticatable, RememberToken};
 /// use laravel::hash::PasswordHash;
 /// use laravel::model::{self, model};
 ///
@@ -32,7 +32,7 @@ use crate::hash::PasswordHash;
 ///     pub id: i64,
 ///     pub email: String,
 ///     pub password: PasswordHash,
-///     pub remember_token: Option<String>,
+///     pub remember_token: Option<RememberToken>,
 /// }
 ///
 /// laravel::Application::configure().with_auth(|auth, _| {
@@ -44,7 +44,7 @@ use crate::hash::PasswordHash;
 /// marked `#[auth(username)]`. A model without either doesn't compile:
 ///
 /// ```compile_fail,E0080
-/// # use laravel::auth::Authenticatable;
+/// # use laravel::auth::{Authenticatable, RememberToken};
 /// # use laravel::hash::PasswordHash;
 /// # use laravel::model::{self, model};
 /// #[model]
@@ -53,7 +53,7 @@ use crate::hash::PasswordHash;
 ///     pub id: i64,
 ///     pub username: String,
 ///     pub password: PasswordHash,
-///     pub remember_token: Option<String>,
+///     pub remember_token: Option<RememberToken>,
 /// }
 ///
 /// laravel::Application::configure().with_auth(|auth, _| {

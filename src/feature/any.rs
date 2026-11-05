@@ -13,7 +13,7 @@ use crate::error::Result;
 ///
 /// ```no_run
 /// # #[derive(Clone, laravel::auth::Authenticatable)]
-/// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+/// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
 /// use laravel::OrAbort;
 /// use laravel::feature::{self, HasFeatures};
 ///
@@ -85,7 +85,7 @@ impl AnyFlag {
     ///
     /// ```no_run
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
-    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
     /// use laravel::feature;
     ///
     /// let user_flags: Vec<&str> = feature::defined()

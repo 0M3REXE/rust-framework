@@ -756,7 +756,7 @@ impl Request {
     /// ```no_run
     /// # use laravel::auth::{Authorizable, policy};
     /// # #[derive(Clone, laravel::auth::Authenticatable)]
-    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<laravel::auth::RememberToken> }
     /// # pub struct PostPolicy;
     /// # #[policy] impl PostPolicy { pub fn create(user: &User) -> bool { user.id > 0 } }
     /// # async fn example(request: laravel::http::Request) -> laravel::Result<()> {
@@ -1258,9 +1258,9 @@ impl Request {
     /// # Errors
     ///
     /// Fails with [`InvalidInput`](crate::validation::InvalidInput), a `422 Unprocessable
-    /// Content`, naming every field that doesn't match the type: a missing
-    /// `email` is "The email field is required." In input of more than about a thousand values,
-    /// the error names only the first missing fields.
+    /// Content`, naming each field that doesn't match the type: a missing
+    /// `email` is "The email field is required." The error names at most 1,000 fields, and in
+    /// input of more than about a thousand values, only the first missing fields.
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T> {
         super::typed::deserialize_input(&self.input)
             .map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))

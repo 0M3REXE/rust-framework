@@ -1,6 +1,7 @@
 //! The job tail that email, text messages, and notification channel messages share when queued:
 //! where the job goes, how often it retries, and which errors end it.
 
+use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
@@ -39,18 +40,49 @@ pub(crate) fn options() -> JobOptions {
         .backoff([Duration::from_secs(10), Duration::from_secs(60)])
 }
 
-/// End a delivery attempt. An error that `rejected` says retrying can't change fails the job
-/// for good, and any other error retries it.
-pub(crate) fn settle<T>(attempt: &Attempt, delivered: Result<T>, rejected: fn(&Error) -> bool) -> Result<()> {
+/// End a delivery attempt. An error that [`refused`] picks out fails the job for good, and any
+/// other error retries it.
+pub(crate) fn settle<T>(attempt: &Attempt, delivered: Result<T>) -> Result<()> {
+    settle_with(attempt, delivered, |_| false)
+}
+
+/// [`settle`], also failing the job for good on the errors that `refused` picks out, such as a
+/// provider's conflict that retrying can't change.
+pub(crate) fn settle_with<T>(attempt: &Attempt, delivered: Result<T>, refused: fn(&Error) -> bool) -> Result<()> {
     match delivered {
         Ok(_) => Ok(()),
-        Err(error) if rejected(&error) => {
+        Err(error) if self::refused(&error) || refused(&error) => {
             attempt.fail(error);
             Ok(())
         }
         Err(error) => Err(error),
     }
 }
+
+/// Whether a provider refused the message in a way that retrying can't change: a [`Refused`], or
+/// a 4xx response other than a timeout, a conflict, or a rate limit.
+pub(crate) fn refused(error: &Error) -> bool {
+    error.chain().any(|source| {
+        source.is::<Refused>()
+            || source
+                .downcast_ref::<crate::http::client::Error>()
+                .is_some_and(crate::http::client::Error::is_permanent)
+    })
+}
+
+/// A message that sending again can't deliver, without an HTTP error that says so, such as an
+/// email over the size limit or Slack's `channel_not_found`. A queued delivery fails without
+/// another attempt.
+#[derive(Debug)]
+pub(crate) struct Refused(pub(crate) String);
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Push a delivery job to `connection` and `queue`, after `delay`.
 pub(crate) async fn dispatch<J: Job>(job: J, connection: String, queue: String, delay: Option<Moment>) -> Result<()> {
@@ -73,4 +105,37 @@ where
     return crate::db::after_commit(record).await;
     #[cfg(not(feature = "database"))]
     return record().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refused;
+    use crate::http::client;
+
+    #[tokio::test]
+    async fn only_permanent_provider_rejections_skip_retries() {
+        crate::Application::configure()
+            .replace_env(crate::config::Env::default())
+            .create()
+            .scope(async || {
+                for (status, permanent) in [
+                    (400, true),
+                    (404, true),
+                    (422, true),
+                    (409, false),
+                    (429, false),
+                    (503, false),
+                ] {
+                    let _http = client::fake().with("hooks.example.com/*", client::response().status(status));
+
+                    let error = client::post("https://hooks.example.com/1")
+                        .ensure_successful()
+                        .await
+                        .unwrap_err();
+
+                    assert_eq!(refused(&error.into()), permanent, "HTTP {status}");
+                }
+            })
+            .await;
+    }
 }

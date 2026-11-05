@@ -500,15 +500,26 @@ Global middleware run before routing, so `current_route()` returns `None` there.
 
 When JavaScript on another domain calls your application, such as a single-page app calling your API, browsers first ask whether you allow it. Laravel Rust answers these cross-origin resource sharing (CORS) requests for you, using the `cors` section of your [configuration](configuration.md). By default, any origin may call routes under `api/*`, and no other routes.
 
-To change who may call your application, set the section in a config file:
+To change who may call your application, edit the `cors` section in the skeleton's `src/config/cors.rs` [config file](configuration.md#config-files). This version adds a `webhooks/*` path, allows only `https://app.example.com`, and lets requests carry cookies. The other fields keep the skeleton's values:
 
 ```rust
-use laravel::config::cors::Allowed;
+// src/config/cors.rs
+use laravel::config;
+use laravel::config::cors::{Allowed, Cors};
+use laravel::time::ToSpan;
 
-pub fn configure(config: &mut Config, env: &Env) {
-    config.cors.paths = vec!["api/*".to_owned(), "webhooks/*".to_owned()];
-    config.cors.origins = Allowed::only(["https://app.example.com"]);
-    config.cors.credentials = true;
+#[config::section]
+fn cors() -> Cors {
+    Cors {
+        paths: vec!["api/*".to_owned(), "sanctum/csrf-cookie".to_owned(), "webhooks/*".to_owned()],
+        methods: Allowed::Any,
+        origins: Allowed::only(["https://app.example.com"]),
+        origin_patterns: Vec::new(),
+        headers: Allowed::Any,
+        exposed_headers: Vec::new(),
+        max_age: Some(0.seconds().into()),
+        credentials: true,
+    }
 }
 ```
 

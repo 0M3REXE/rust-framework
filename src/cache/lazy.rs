@@ -1,85 +1,42 @@
-use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 
-use super::drivers::{Factory, StoreDefinition};
+use super::drivers::StoreDefinition;
 use super::store::ErasedStore;
-use crate::container::{self, Container, Lazy};
-use crate::context::Context;
+use crate::container::LazyDriver;
 use crate::error::Result;
 
-pub(super) struct LazyStore {
-    definition: StoreDefinition,
-    factory: Factory,
-    services: Container,
-    work: Arc<str>,
-    store: Lazy<Arc<dyn ErasedStore>>,
-}
-
-impl LazyStore {
-    pub(super) fn new(definition: StoreDefinition, factory: Factory, services: Container) -> Self {
-        Self {
-            work: format!("the cache store `{}`", definition.name()).into(),
-            definition,
-            factory,
-            services,
-            store: Lazy::default(),
-        }
-    }
-
-    async fn store(&self) -> Result<Arc<dyn ErasedStore>> {
-        if let Some(store) = self.store.get() {
-            return Ok(store);
-        }
-
-        let _waiting = container::wait_for_work(&Context::expect("laravel::cache"), &self.work)?;
-        self.store.get_or_try_init(|| self.create()).await
-    }
-
-    fn create(&self) -> impl Future<Output = Result<Arc<dyn ErasedStore>>> + Send + 'static {
-        let (factory, definition) = (Arc::clone(&self.factory), self.definition.clone());
-        let name = definition.name().to_owned();
-        let create = self
-            .services
-            .build_work(&self.work, move |services| factory(services, definition));
-
-        async move {
-            create
-                .await
-                .map_err(|error| error.context(format!("failed to create cache store `{name}`")))
-        }
-    }
-}
+pub(super) type LazyStore = LazyDriver<StoreDefinition, Arc<dyn ErasedStore>>;
 
 impl ErasedStore for LazyStore {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(async move { self.store().await?.get(key).await })
+        Box::pin(async move { self.get().await?.get(key).await })
     }
 
     fn put<'a>(&'a self, key: &'a str, value: String, ttl: Duration) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move { self.store().await?.put(key, value, ttl).await })
+        Box::pin(async move { self.get().await?.put(key, value, ttl).await })
     }
 
     fn add<'a>(&'a self, key: &'a str, value: String, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.add(key, value, ttl).await })
+        Box::pin(async move { self.get().await?.add(key, value, ttl).await })
     }
 
     fn increment<'a>(&'a self, key: &'a str, by: i64) -> BoxFuture<'a, Result<Option<i64>>> {
-        Box::pin(async move { self.store().await?.increment(key, by).await })
+        Box::pin(async move { self.get().await?.increment(key, by).await })
     }
 
     fn forget<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.forget(key).await })
+        Box::pin(async move { self.get().await?.forget(key).await })
     }
 
     fn flush(&self) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move { self.store().await?.flush().await })
+        Box::pin(async move { self.get().await?.flush().await })
     }
 
     fn increment_or_add<'a>(&'a self, key: &'a str, by: i64, ttl: Duration) -> BoxFuture<'a, Result<i64>> {
-        Box::pin(async move { self.store().await?.increment_or_add(key, by, ttl).await })
+        Box::pin(async move { self.get().await?.increment_or_add(key, by, ttl).await })
     }
 
     fn compare_and_swap<'a>(
@@ -89,42 +46,42 @@ impl ErasedStore for LazyStore {
         new: String,
         ttl: Duration,
     ) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.compare_and_swap(key, current, new, ttl).await })
+        Box::pin(async move { self.get().await?.compare_and_swap(key, current, new, ttl).await })
     }
 
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.touch(key, ttl).await })
+        Box::pin(async move { self.get().await?.touch(key, ttl).await })
     }
 
     fn many<'a>(&'a self, keys: &'a [String]) -> BoxFuture<'a, Result<Vec<Option<String>>>> {
-        Box::pin(async move { self.store().await?.many(keys).await })
+        Box::pin(async move { self.get().await?.many(keys).await })
     }
 
     fn put_many(&self, values: Vec<(String, String)>, ttl: Duration) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move { self.store().await?.put_many(values, ttl).await })
+        Box::pin(async move { self.get().await?.put_many(values, ttl).await })
     }
 
     fn prune(&self) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move { self.store().await?.prune().await })
+        Box::pin(async move { self.get().await?.prune().await })
     }
 
     fn acquire_lock<'a>(&'a self, name: &'a str, owner: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.acquire_lock(name, owner, ttl).await })
+        Box::pin(async move { self.get().await?.acquire_lock(name, owner, ttl).await })
     }
 
     fn release_lock<'a>(&'a self, name: &'a str, owner: &'a str) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.release_lock(name, owner).await })
+        Box::pin(async move { self.get().await?.release_lock(name, owner).await })
     }
 
     fn force_release_lock<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move { self.store().await?.force_release_lock(name).await })
+        Box::pin(async move { self.get().await?.force_release_lock(name).await })
     }
 
     fn refresh_lock<'a>(&'a self, name: &'a str, owner: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { self.store().await?.refresh_lock(name, owner, ttl).await })
+        Box::pin(async move { self.get().await?.refresh_lock(name, owner, ttl).await })
     }
 
     fn lock_owner<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(async move { self.store().await?.lock_owner(name).await })
+        Box::pin(async move { self.get().await?.lock_owner(name).await })
     }
 }

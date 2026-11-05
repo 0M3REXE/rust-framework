@@ -44,7 +44,7 @@ async fn prune_recent_users() -> laravel::Result<()> {
 }
 ```
 
-A callback may be an async function or closure that returns `()` or `laravel::Result<()>`. It may take services as `Inject<T>` arguments, which the scheduler resolves when the task runs. Each task runs in a fresh [application context](context.md), so configuration, services, and error reporting work as they do in a handler. The `schedule` function may also take the final `&Config` when its tasks depend on configuration.
+A callback may be an async function or closure that returns `()` or `laravel::Result<()>`. It may take services as `Inject<T>` and [config sections](configuration.md#your-own-config-sections) as `Section<T>`, which the scheduler resolves when the task runs. Each task runs in a fresh [application context](context.md), so configuration, services, and error reporting work as they do in a handler. The `schedule` function may also take the final `&Config` when its tasks depend on configuration.
 
 For work that takes more than a few seconds, [dispatch a queued job](queues.md#dispatching-jobs) from the callback, so a deploy or a crash doesn't lose it.
 
@@ -130,7 +130,7 @@ schedule.command("emails:send").hourly().between("08:00", "17:00");
 schedule.command("emails:send").daily().environments(["staging", "production"]);
 ```
 
-`when` runs a task only when an async predicate returns `true`, and `skip` skips it when one does. A predicate returns `bool` or `laravel::Result<bool>`, and may take services as `Inject<T>` arguments:
+`when` runs a task only when an async predicate returns `true`, and `skip` skips it when one does. A predicate returns `bool` or `laravel::Result<bool>`, and may take services as `Inject<T>` and config sections as `Section<T>`:
 
 ```rust
 schedule
@@ -301,7 +301,7 @@ schedule
     });
 ```
 
-Hooks may take services as `Inject<T>` arguments, like callbacks.
+Hooks may take services as `Inject<T>` and config sections as `Section<T>`, like callbacks.
 
 <a name="lifecycle-events"></a>
 ## Events

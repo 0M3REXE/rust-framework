@@ -12,12 +12,12 @@ use super::fake::{Delivery, Kind, QueuedEmail};
 use super::message::Envelope;
 use super::transport::Mailer;
 use super::{Email, MailManager, Mailable, Recipients, SentMessage};
+use crate::Result;
 use crate::context::Context;
 use crate::foundation::Background;
 use crate::foundation::logging::MAIL_TARGET;
 use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::time::Moment;
-use crate::{Error, Result};
 
 /// An email's recipients and mailer, waiting for a mailable to send. Start one with
 /// [`mail::to`](super::to) or [`mail::mailer`](super::mailer).
@@ -377,22 +377,11 @@ impl Job for Deliver {
         let email = Email::decrypt(&self.email)?;
         let manager = MailManager::of(&Context::expect("laravel::mail delivery"));
 
-        delivery::settle(attempt, manager.mailer(&self.mailer)?.deliver(email).await, rejected)
+        delivery::settle(attempt, manager.mailer(&self.mailer)?.deliver(email).await)
     }
 }
 
 inventory::submit! { crate::queue::__Registration::new::<Deliver>() }
-
-/// Whether a provider refused the email in a way that retrying can't change: a 4xx other than
-/// a timeout, a conflict, or a rate limit...
-fn rejected(error: &Error) -> bool {
-    error.chain().any(|source| {
-        source.is::<super::Rejected>()
-            || source
-                .downcast_ref::<crate::http::client::Error>()
-                .is_some_and(crate::http::client::Error::is_permanent)
-    })
-}
 
 #[cfg(test)]
 mod tests {
@@ -451,7 +440,7 @@ mod tests {
                         .await
                         .unwrap_err();
 
-                    assert_eq!(rejected(&error), permanent, "HTTP {status}");
+                    assert_eq!(delivery::refused(&error), permanent, "HTTP {status}");
                 }
 
                 let _http = client::fake().with("api.resend.com/*", client::failed_connection());
@@ -459,7 +448,7 @@ mod tests {
                     .send(Message::new().text("Hi"))
                     .await
                     .unwrap_err();
-                assert!(!rejected(&error));
+                assert!(!delivery::refused(&error));
             })
             .await;
     }
@@ -503,7 +492,7 @@ mod tests {
                 })
                 .await;
 
-            assert_eq!(rejected(&error), permanent, "HTTP {status}: {error}");
+            assert_eq!(delivery::refused(&error), permanent, "HTTP {status}: {error}");
         }
     }
 }

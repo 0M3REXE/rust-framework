@@ -259,17 +259,26 @@ A layer receives every message at every level, so use `with_filter` from the `tr
 <a name="sentry"></a>
 ### Sentry
 
-For example, to send errors to [Sentry](https://sentry.io), add Sentry's `sentry` and `sentry-tracing` crates, initialize Sentry in your `main`, and add its layer, filtered to errors:
+For example, to send errors to [Sentry](https://sentry.io), add the `sentry` crate with its `tracing` feature, and the `tracing-subscriber` crate. Then, in `src/app.rs`, add Sentry's error layer and start Sentry in a boot hook:
 
 ```rust
+// src/app.rs
+use laravel::Application;
+use sentry::integrations::tracing::ErrorLayer;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::LevelFilter;
 
 Application::configure()
     .with_logging(|logging, _| {
-        logging.layer(sentry_tracing::layer().with_filter(LevelFilter::ERROR));
+        logging.layer(ErrorLayer::new().with_filter(LevelFilter::ERROR));
     })
+    .with_services(|app| {
+        app.singleton(|_| async { Ok(sentry::init(sentry::ClientOptions::new())) });
+    })
+    .booted(|app| async move { app.resolve::<sentry::ClientInitGuard>().await.map(drop) })
 ```
+
+Start Sentry in the boot hook, not in `main`. Your application loads `.env` into the process environment just before it boots, so `sentry::init` reads the `SENTRY_DSN` you set there. The container keeps the guard that `sentry::init` returns, and dropping it when your application exits sends the events still waiting. That matters for console commands, which often fail just before they exit.
 
 The error handler logs every failure at the `error` level, so failures arrive in Sentry along with the errors you log yourself. Sentry's layer doesn't include the values you [add to the context](#adding-context). To send failures with those values, or to send failures somewhere a layer can't reach, register a [reporter](errors.md#reporting-errors), which may read the values with `context::all()`.
 

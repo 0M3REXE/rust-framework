@@ -68,8 +68,8 @@ impl Ticks {
     /// previous tick finishes, so ticks never overlap.
     ///
     /// The callback is an async function or closure that returns `()` or
-    /// `laravel::Result<()>`, and may take `Inject<T>` services, which are
-    /// resolved on each tick. Errors and panics are reported, and the next
+    /// `laravel::Result<()>`, and may take `Inject<T>` services and `Section<T>` config
+    /// sections, which are resolved on each tick. Errors and panics are reported, and the next
     /// tick runs as usual.
     #[track_caller]
     pub fn every<H, Args>(&mut self, interval: impl Into<ZonedArithmetic>, callback: H) -> &mut Tick
