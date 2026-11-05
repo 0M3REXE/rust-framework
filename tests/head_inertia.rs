@@ -60,6 +60,9 @@ fn configure(root: &TempDir, debug: bool) -> ApplicationBuilder {
 
                     inertia.render("Dashboard", props! { "greeting" => "Hello" })
                 });
+                route.get("/table", |inertia: Inertia| async move {
+                    inertia.render("Table", props! { "head" => ["Name", "<img src=x onerror=alert(1)>"] })
+                });
                 route.get("/posts/{post}", || async {
                     head::merge(Head::new().title("Hello World"));
 
@@ -95,6 +98,20 @@ async fn inertia_visits_carry_the_keyed_head_as_a_prop() {
         .assert_inertia()
         .equals("head", DASHBOARD_HEAD)
         .equals("greeting", "Hello");
+}
+
+#[tokio::test]
+async fn a_page_prop_named_like_the_head_prop_stays_out_of_the_document_head() {
+    let (_root, app) = app("collision", ROOT_VIEW);
+
+    let html = app.get("/table").await.assert_ok().text();
+    let head = &html[..html.find("</head>").unwrap()];
+
+    assert!(!head.contains("<img"), "{head}");
+    assert!(
+        head.contains(r#"<title data-inertia="title">Laravel</title>"#),
+        "{head}"
+    );
 }
 
 #[tokio::test]

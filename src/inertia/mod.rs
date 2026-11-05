@@ -50,7 +50,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use axum::body::Body;
 use axum::response::IntoResponse;
 use http::request::Parts;
-use serde::Deserialize;
 
 use ::inertia::axum::InertiaLayer;
 use ::inertia::ssr::HttpGateway;
@@ -518,20 +517,15 @@ impl<M: Middleware> ::inertia::RootView for AppRootView<M> {
     }
 }
 
-/// The root view's head: the `head` prop's keyed tags, then the SSR elements they don't own. It
-/// reuses the prop's strings, so the document and the prop carry the same tags.
+/// The root view's head: the head's keyed tags, then the SSR elements they don't own. The head is
+/// resolved again rather than read from the page's props, where a page prop of the same name may
+/// replace it.
 fn root_head(view: &::inertia::View<'_>) -> Result<String> {
     let Some(context) = Context::current() else {
         return Ok(view.head.join("\n"));
     };
 
-    let prop = view.page.props.get(context.head_config().inertia_prop_name());
-    let keyed = match prop.and_then(|prop| Vec::<String>::deserialize(prop).ok()) {
-        Some(keyed) => keyed,
-        None => crate::head::keyed(&context)?,
-    };
-
-    Ok(crate::head::inertia_head(&keyed, view.head))
+    Ok(crate::head::inertia_head(&crate::head::keyed(&context)?, view.head))
 }
 
 /// A first visit's page: its body, head elements and data for the root view.
