@@ -457,14 +457,17 @@ Inertia's client sends the page's socket ID with each request. So when your hand
 <a name="set-up-the-client"></a>
 ### Set up the client
 
-Live props need Inertia's client 3.11 or later. Pass a transport to the `live` option of `createInertiaApp`. For Reverb with React, configure Echo and pass the `echo()` transport in `resources/js/app.tsx`:
+Live props need Inertia's client 3.11 or later. Pass a transport to the `live` option of `createInertiaApp`. For Reverb with React, [install and configure Echo](broadcasting.md#installing-echo), then pass the `echo()` transport in `resources/js/app.tsx`:
 
 ```js
 import { createInertiaApp } from '@inertiajs/react';
 import { echo } from '@inertiajs/react/echo';
 import { configureEcho } from '@laravel/echo-react';
 
-configureEcho({ broadcaster: 'reverb' });
+configureEcho({
+    broadcaster: 'reverb',
+    namespace: false,
+});
 
 createInertiaApp({
     live: echo(),

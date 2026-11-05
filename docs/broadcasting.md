@@ -8,6 +8,11 @@
     - [Custom broadcasts](#custom-broadcasts)
 - [Authorizing subscriptions](#authorizing-subscriptions)
 - [Receiving broadcasts](#receiving-broadcasts)
+    - [Installing Echo](#installing-echo)
+    - [Listening for events](#listening-for-events)
+    - [Public and presence channels](#public-and-presence-channels)
+    - [Client events](#client-events)
+    - [Connection status](#connection-status)
 - [Dispatch options](#dispatch-options)
 - [One-off broadcasts](#one-off-broadcasts)
 - [Queues and transactions](#delivery-and-transactions)
@@ -204,15 +209,51 @@ The skeleton registers an `example-channel` that returns `true`. Replace it with
 <a name="receiving-broadcasts"></a>
 ## Receiving broadcasts
 
-In the browser, [Laravel Echo](https://github.com/laravel/echo) subscribes to channels and listens for events. With React, configure Echo once, then listen in a component with `useEcho`:
+In the browser, [Laravel Echo](https://github.com/laravel/echo) subscribes to channels and listens for events. Echo provides hooks for React, which the skeleton uses.
+
+<a name="installing-echo"></a>
+### Installing Echo
+
+Reverb speaks the Pusher protocol, so install Echo's React package along with `laravel-echo` and `pusher-js`:
+
+```shell
+npm install @laravel/echo-react laravel-echo pusher-js
+```
+
+Echo reads the Reverb server's address from Vite's environment. Add these lines to your `.env` file below the server's `REVERB_` variables. The browser gets the application key, never the secret:
+
+```ini
+VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
+VITE_REVERB_HOST="${REVERB_HOST}"
+VITE_REVERB_PORT="${REVERB_PORT}"
+VITE_REVERB_SCHEME="${REVERB_SCHEME}"
+```
+
+Then configure Echo once, at the top of `resources/js/app.tsx`:
 
 ```js
-import { configureEcho, useEcho } from '@laravel/echo-react';
+import { configureEcho } from '@laravel/echo-react';
 
-configureEcho({ broadcaster: 'reverb' });
+configureEcho({
+    broadcaster: 'reverb',
+    namespace: false,
+});
+```
+
+By default, Echo prefixes every event name with an `App.Events` namespace, which Laravel Rust's events don't have. `namespace: false` turns the prefix off, so you listen for an event by the name it broadcasts with, such as `'OrderShipped'`.
+
+Finally, rebuild your assets with `npm run build`, or run `npm run dev` while you develop.
+
+<a name="listening-for-events"></a>
+### Listening for events
+
+Call `useEcho` in a component with the channel name, the event name, and a callback. Echo sends the authorization request for the private channel, and leaves the channel when the component unmounts:
+
+```js
+import { useEcho } from '@laravel/echo-react';
 
 export function OrderStatus({ order }) {
-    useEcho(`orders.${order.id}`, '.OrderShipped', (event) => {
+    useEcho(`orders.${order.id}`, 'OrderShipped', (event) => {
         console.log(event.tracking_number);
     });
 
@@ -220,11 +261,121 @@ export function OrderStatus({ order }) {
 }
 ```
 
-`useEcho` subscribes to a private channel, and Echo sends the authorization request for you. `useEchoPublic` and `useEchoPresence` subscribe to the other kinds.
+The callback receives the event's payload. You may listen for several events on the same channel by passing an array of names:
 
-Put a dot before each event name, as in `'.OrderShipped'` or `'.order.shipped'`. Without the dot, Echo adds the `App.Events` namespace to the name, and never hears the event.
+```js
+useEcho(`orders.${order.id}`, ['OrderShipped', 'OrderCancelled'], (event) => {
+    console.log(event.order_id);
+});
+```
 
-To reload or update Inertia props when an event arrives, use [live props](inertia.md#broadcast-new-values) instead.
+In TypeScript, you may describe the payload so the callback is typed:
+
+```ts
+type OrderShippedPayload = {
+    order_id: number;
+    tracking_number: string;
+};
+
+useEcho<OrderShippedPayload>(`orders.${order.id}`, 'OrderShipped', (event) => {
+    console.log(event.tracking_number);
+});
+```
+
+`useEcho` also returns functions that stop and restart listening, or leave the channel early:
+
+```js
+const { stopListening, listen, leaveChannel } = useEcho(`orders.${order.id}`, 'OrderShipped', (event) => {
+    console.log(event.tracking_number);
+});
+
+// Stop listening without leaving the channel...
+stopListening();
+
+// Start listening again...
+listen();
+
+// Leave the channel...
+leaveChannel();
+```
+
+> [!WARNING]
+> With `namespace: false`, Echo turns each dot in a name into a backslash. Put a dot before a name that contains dots, as in `'.order.shipped'` or `'.export.progress'`. The leading dot tells Echo to use the rest of the name as it is.
+
+<a name="public-and-presence-channels"></a>
+### Public and presence channels
+
+`useEcho` subscribes to private channels. To subscribe to a public channel, use `useEchoPublic`:
+
+```js
+import { useEchoPublic } from '@laravel/echo-react';
+
+useEchoPublic('deploys', 'DeployFinished', (event) => {
+    console.log(event.environment);
+});
+```
+
+A presence channel also tells each subscriber who else is subscribed. Subscribe with `useEchoPresence`, then pass callbacks to the channel's `here`, `joining`, and `leaving` methods. `here` receives the members already on the channel, and `joining` and `leaving` receive one member each. A member is the information your channel's callback returned in its `Member`:
+
+```js
+import { useEffect, useState } from 'react';
+import { useEchoPresence } from '@laravel/echo-react';
+
+export function TeamMembers({ team }) {
+    const [members, setMembers] = useState([]);
+    const { channel } = useEchoPresence(`teams.${team.id}`);
+
+    useEffect(() => {
+        channel()
+            ?.here((members) => setMembers(members))
+            .joining((member) => setMembers((members) => [...members, member]))
+            .leaving((member) => setMembers((members) => members.filter((other) => other.name !== member.name)));
+    }, [channel]);
+
+    return members.map((member) => <span key={member.name}>{member.name}</span>);
+}
+```
+
+<a name="client-events"></a>
+### Client events
+
+Sometimes a browser needs to tell other browsers something that your application doesn't need to hear, such as "this user is typing". Send it straight through Reverb with the channel's `whisper` method, and listen for it with `listenForWhisper`. Client events work on private and presence channels:
+
+```js
+import { useEffect } from 'react';
+import { useEchoPresence } from '@laravel/echo-react';
+
+export function MessageBox({ team, user }) {
+    const { channel } = useEchoPresence(`teams.${team.id}`);
+
+    useEffect(() => {
+        channel()?.listenForWhisper('typing', (event) => {
+            console.log(`${event.name} is typing...`);
+        });
+    }, [channel]);
+
+    const typing = () => channel()?.whisper('typing', { name: user.name });
+
+    return <textarea onChange={typing} />;
+}
+```
+
+<a name="connection-status"></a>
+### Connection status
+
+To show whether the browser is connected, read the connection's status with `useConnectionStatus`. The status is `connected`, `connecting`, `reconnecting`, `disconnected`, or `failed`:
+
+```js
+import { useConnectionStatus } from '@laravel/echo-react';
+
+export function ConnectionIndicator() {
+    const status = useConnectionStatus();
+
+    return <div>Connection: {status}</div>;
+}
+```
+
+To reload or update Inertia props when an event arrives, use [live props](inertia.md#live-props) instead.
 
 <a name="dispatch-options"></a>
 ## Dispatch options
@@ -261,7 +412,7 @@ broadcast::private(format!("exports.{export_id}"))
     .await?;
 ```
 
-`broadcast::public`, `broadcast::private`, and `broadcast::presence` take the channel name without its prefix. `send` delivers through the queue, as events do, and `send_now` publishes at once. Both take the options in [Dispatch options](#dispatch-options). Echo listens for this message as `'.export.progress'`.
+`broadcast::public`, `broadcast::private`, and `broadcast::presence` take the channel name without its prefix. `send` delivers through the queue, as events do, and `send_now` publishes at once. Both take the options in [Dispatch options](#dispatch-options). Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots.
 
 A one-off broadcast doesn't dispatch an event, so no listener runs.
 
@@ -270,17 +421,17 @@ A one-off broadcast doesn't dispatch an event, so no listener runs.
 
 Dispatching a broadcast event prepares its channels and payload, then queues a job that publishes them. If Reverb is down, the job retries. Like every job, it waits for the current [database transaction](queues.md#database-transactions) to commit, and a rollback discards it, so browsers never hear about data that rolled back.
 
-To publish without the queue, replace `broadcast` with `broadcast_now`. Dispatch then publishes at once and returns Reverb's error if it fails. It doesn't wait for a transaction, unless you mark the event [`after_commit`](events.md#dispatching-events-after-commit), which holds the whole event, listeners included:
+To publish without the queue, add `immediately` to `broadcast`. Dispatch then publishes at once and returns Reverb's error if it fails. It doesn't wait for a transaction, unless you mark the event [`after_commit`](events.md#dispatching-events-after-commit), which holds the whole event, listeners included:
 
 ```rust
 #[derive(Event)]
-#[event(after_commit, broadcast_now(public = "orders"))]
+#[event(after_commit, broadcast(public = "orders", immediately))]
 pub struct OrderShipped {
     pub order_id: i64,
 }
 ```
 
-Most applications should keep the queue, so a Reverb outage doesn't fail the request. Use `broadcast_now` when the update must reach browsers without waiting for a worker.
+Most applications should keep the queue, so a Reverb outage doesn't fail the request. Use `immediately` when the update must reach browsers without waiting for a worker.
 
 <a name="testing"></a>
 ## Testing
@@ -316,7 +467,7 @@ async fn shipping_an_order_broadcasts_it(app: Application) -> laravel::Result<()
 The fake also provides `assert_broadcasted`, `assert_broadcasted_times`, `assert_not_broadcasted`, and `assert_nothing_broadcasted`. To check a one-off broadcast, read it by its event name:
 
 ```rust
-let records = broadcasts.broadcasted_named("export.progress");
+let records = broadcasts.broadcast_named("export.progress");
 
 assert_eq!(records[0].channels, ["private-exports.42"]);
 assert_eq!(records[0].payload, json!({ "percent": 75 }));
