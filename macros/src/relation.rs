@@ -425,6 +425,17 @@ impl Relation {
                 let table = option("table", names.join("_"));
                 let parent_column = option("parent_column", format!("{parent}_id"));
                 let related_column = option("related_column", format!("{related_name}_id"));
+                if parent_column.value() == related_column.value() {
+                    return Err(syn::Error::new_spanned(
+                        ident,
+                        format!(
+                            "`{}` gives both of its join table's columns the name `{}`; name the related model's \
+                             column, such as `#[belongs_to_many(related_column = \"friend_id\")]`",
+                            ident.unraw(),
+                            parent_column.value()
+                        ),
+                    ));
+                }
                 let key_ident = &key.ident;
                 let model_trait = quote!(::laravel::model::Model);
                 quote! {

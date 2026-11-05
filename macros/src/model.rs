@@ -971,6 +971,16 @@ mod tests {
                 "struct User { id: i64, #[has_many] load: HasMany<Post> }",
                 "#[column(\"load\")]",
             ),
+            (
+                "",
+                "struct User { id: i64, #[belongs_to_many] friends: BelongsToMany<User> }",
+                "`friends` gives both of its join table's columns the name `user_id`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[belongs_to_many(related_column = \"user_id\")] friends: BelongsToMany<User> }",
+                "`friends` gives both of its join table's columns the name `user_id`",
+            ),
         ] {
             let error = syn::parse_str::<Options>(options)
                 .and_then(|options| expand(options, syn::parse_str(input).unwrap()))
