@@ -66,7 +66,7 @@ struct Item {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Order {
     #[serde(alias = "products")]
     #[validate(required, each)]
@@ -155,7 +155,7 @@ async fn lists_accept_json_and_sparse_form_keys_with_aliases() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Optional {
     #[validate(each)]
     items: Option<Vec<Option<Item>>>,
@@ -301,7 +301,7 @@ struct MatchingItem {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct MatchingBatch {
     #[validate(each)]

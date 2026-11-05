@@ -9,7 +9,12 @@ use crate::error::Result;
 /// Parameters fill domain placeholders first, then the path. Pass a single value, a tuple of
 /// values in order, or `[("name", value)]` pairs. Named parameters that
 /// aren't in the domain or URI are added to the query string. Trailing optional
-/// parameters may be omitted.
+/// parameters may be omitted, and a `None` omits its parameter, but an optional segment in the
+/// middle can't be skipped. Values are percent-encoded.
+///
+/// A route with a domain takes the URL's host from its domain. Its domain parameters are never
+/// taken from the current request, so always pass them, and each must be a single host label.
+/// The scheme and port come from the current request, or from `APP_URL` outside of one.
 ///
 /// ```no_run
 /// # mod users { pub async fn index() {} pub async fn show() {} }
@@ -28,7 +33,8 @@ use crate::error::Result;
 /// # Errors
 ///
 /// Fails when the handler handles no route, or routes with different URIs or domains,
-/// or when a parameter is missing or has no placeholder.
+/// or when a parameter is missing or empty, or when there are more positional parameters than
+/// placeholders.
 ///
 /// # Panics
 ///

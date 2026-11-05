@@ -33,7 +33,7 @@ async fn membership_matches_classic_with_explicit_strict_contains_differences() 
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Roles {
     #[serde(alias = "permissions")]
     #[validate(
@@ -50,7 +50,7 @@ struct Roles {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Codes {
     #[validate(contains(1), doesnt_contain(2))]
     codes: Vec<u32>,
@@ -75,21 +75,21 @@ struct Group {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Mixed {
     #[validate(contains("editor", 1, -2, true, Value::Null, json!({"id": 7})), doesnt_contain(1.0))]
     values: Vec<Value>,
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Buckets {
     #[validate(each(
         min_items = 1,

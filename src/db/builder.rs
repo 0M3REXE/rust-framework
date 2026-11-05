@@ -486,7 +486,8 @@ impl<M> Builder<M> {
     /// Keep the rows whose vector `column` has a cosine similarity of at least `min_similarity` to
     /// `embedding`, most similar first. Similarity is 1 minus the
     /// [cosine distance](Expr::cosine_distance), so 1 means the same direction. It runs on
-    /// PostgreSQL with the pgvector extension and on MariaDB 11.7 or later.
+    /// PostgreSQL with the pgvector extension and on MariaDB 11.7 or later. `embedding` must have as
+    /// many dimensions as the column: PostgreSQL fails when it doesn't, and MariaDB returns no rows.
     ///
     /// ```
     /// use laravel::db;

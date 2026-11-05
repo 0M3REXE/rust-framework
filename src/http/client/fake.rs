@@ -58,6 +58,11 @@ pub fn fake() -> HttpFake {
 
 /// A fake response, for [`HttpFake::with`]: an empty `200` to start from.
 ///
+/// A [streamed](super::PendingRequest::stream) fake's body arrives one line at a time. A faked
+/// error status, sequence, or failed connection applies before the stream begins, and the fake
+/// always delivers the whole body. To test a stream that stalls or breaks part way, send the
+/// request to a local server instead.
+///
 /// ```
 /// use laravel::http::client;
 ///

@@ -2,7 +2,7 @@
 
 Welcome to Laravel Rust! It's a full-stack web framework for Rust, with expressive APIs, clear conventions, frontend tooling, typed configuration, and async handlers.
 
-If you're new here, start with [Installation](installation.md), then read [Routing](routing.md). Already know Laravel Classic? [Coming from Laravel Classic](coming-from-laravel.md) maps what you know to Laravel Rust.
+If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
 <a name="the-prelude"></a>
 ### The prelude
@@ -22,12 +22,11 @@ Import everything else from its module, such as `laravel::foundation::ServicePro
 
 Tests use `laravel::testing::prelude` instead. It adds the test clients' traits to the prelude, as [Testing](testing.md) describes.
 
-Examples also assume your own application's types, such as `User` and `Users`, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
+Examples also assume your own application's models, such as `User` and `Post`, as [Models](models.md) describes, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
 
 ## Getting started
 
 - [Installation](installation.md)
-- [Coming from Laravel Classic](coming-from-laravel.md)
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
 
@@ -54,14 +53,6 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Error handling](errors.md)
 - [Logging](logging.md)
 - [Tracing](tracing.md)
-- [Database](database.md)
-- [Query builder](queries.md)
-- [Pagination](pagination.md)
-- [Models](models.md)
-- [Model relationships](model-relationships.md)
-- [Schema builder](schema.md)
-- [Migrations](migrations.md)
-- [Redis](redis.md)
 
 ## Frontend
 
@@ -79,25 +70,47 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
-- [Lottery](lottery.md)
-- [Mail](mail.md)
-- [Notifications](notifications.md)
-- [Slack](slack.md)
-- [SMS](sms.md)
 - [Processes](processes.md)
 - [Queues](queues.md)
 - [Console](console.md)
 - [Task scheduling](scheduling.md)
-- [Dates and time](time.md)
-- [Strings](strings.md)
 - [Package development](packages.md)
+
+## Database
+
+- [Getting started](database.md)
+- [Query builder](queries.md)
+- [Pagination](pagination.md)
+- [Schema builder](schema.md)
+- [Migrations](migrations.md)
+- [Redis](redis.md)
+
+## Models
+
+- [Getting started](models.md)
+- [Relationships](model-relationships.md)
 
 ## Security
 
 - [Authentication](authentication.md)
 - [Authorization](authorization.md)
+- [Email verification](verification.md)
 - [Encryption](encryption.md)
 - [Hashing](hashing.md)
+- [Resetting passwords](passwords.md)
+
+## Communication
+
+- [Mail](mail.md)
+- [Notifications](notifications.md)
+- [Slack](slack.md)
+- [SMS](sms.md)
+
+## Utilities
+
+- [Dates and time](time.md)
+- [Lottery](lottery.md)
+- [Strings](strings.md)
 
 ## Testing
 
@@ -106,4 +119,4 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 <a name="whats-next"></a>
 ## What's next
 
-Some features aren't built yet: route parameter constraints, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx, the [query builder](queries.md) writes SQL for you, [models](models.md) map rows to structs, and the [schema builder](schema.md) creates and changes tables. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.
+Some features aren't built yet: route parameter constraints, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx, the [query builder](queries.md) writes SQL for you, [models](models.md) map rows to structs, and the [schema builder](schema.md) creates and changes tables. [Validation](validation.md) covers the common rules, including database rules, but wildcard field paths and translated messages aren't built yet.

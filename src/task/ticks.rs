@@ -21,6 +21,15 @@ use crate::exceptions::panic;
 /// runs them. Console commands and tests don't, and a test runs one with
 /// [`Application::tick`](crate::Application::tick).
 ///
+/// Each tick runs in a context of its own, where `resolve`, `config`, and `once` work as they do
+/// in a request, and its log lines carry a `tick` span with the tick's name, whatever the log
+/// level. Creating the application fails with `StartupError::Ticks` for a zero interval, a jitter
+/// as long as the interval, an empty name, two ticks with one name, or an unregistered service.
+///
+/// When the server stops, it stops starting ticks, waits for the requests, background work, and
+/// ticks in progress, and then runs the [`run_on_shutdown`](Tick::run_on_shutdown) ticks. At the
+/// shutdown deadline, it cuts off any tick still running.
+///
 /// ```
 /// use laravel::container::Inject;
 /// use laravel::time::ToSpan;
@@ -109,6 +118,8 @@ impl Ticks {
 impl Tick {
     /// Name the tick, for its log lines and for [`Application::tick`](crate::Application::tick).
     /// Without a name, a function tick is known by its path, and a closure tick by where it's added.
+    /// Two ticks with the same name stop the application from starting, so a package should start
+    /// its ticks' names with the package's name, as in `flags:refresh`.
     pub fn name(&mut self, name: impl Into<String>) -> &mut Self {
         self.name = Some(name.into());
         self

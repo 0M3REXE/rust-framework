@@ -3,6 +3,10 @@
 //! A [`Connection`] runs any command of the [`client`] crate: its typed [`Commands`], pipelines and
 //! scripts. Looking up a connection never opens it. The connection's first command opens it.
 //!
+//! TLS connections use rustls. Building the application installs rustls's `ring` crypto provider
+//! for the whole process, unless the application installed one first. To use another provider,
+//! such as `aws-lc-rs`, install it in `main` before the application starts.
+//!
 //! ```no_run
 //! # async fn example() -> laravel::Result<()> {
 //! use laravel::redis::{self, Commands};

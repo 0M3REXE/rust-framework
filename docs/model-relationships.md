@@ -5,13 +5,13 @@
     - [Belongs to](#belongs-to)
     - [Has one and has many](#has-one-and-has-many)
     - [Belongs to many](#belongs-to-many)
+- [Querying related models](#querying-related-models)
 - [Eager loading](#eager-loading)
     - [Nested eager loading](#nested-eager-loading)
     - [Constraining eager loads](#constraining-eager-loads)
     - [Counting related rows](#counting-related-rows)
     - [Loading into models you already have](#loading-into-models-you-already-have)
-- [Reading loaded relationships](#reading-loaded-relationships)
-- [Querying related models](#querying-related-models)
+    - [Reading loaded relationships](#reading-loaded-relationships)
 - [Filtering by related rows](#filtering-by-related-rows)
 - [Creating related models](#creating-related-models)
 - [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
@@ -20,16 +20,16 @@
 <a name="introduction"></a>
 ## Introduction
 
-A relationship is a field of a [model](models.md) that holds related models. Each relationship has three names:
+Tables are often related to each other. A blog post belongs to the user who wrote it, and it has many comments. Relationships let you declare these connections on your [models](models.md) once, then load, query, and create the related models without writing the joins yourself.
 
-| You write | It is |
-| --- | --- |
-| `post.comments` | The comments a query loaded. Reading them runs no query |
-| `post.comments()` | A query of this post's comments |
-| `Post::comments` | The relationship itself, which `with`, `has`, and `with_count` take |
+A relationship is a field of a model, marked with an attribute such as `#[has_many]`. Here's a `Post` that belongs to a user and has many comments:
 
 ```rust
+// src/models/post.rs
 use laravel::model::{BelongsTo, HasMany, model};
+use laravel::time::Timestamp;
+
+use crate::models::{Comment, User};
 
 #[model]
 #[derive(Clone, Debug, Serialize)]
@@ -37,103 +37,190 @@ pub struct Post {
     pub id: i64,
     pub user_id: i64,
     pub title: String,
+    #[default]
+    pub votes: i64,
+    pub published_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 
     #[belongs_to]
     pub user: BelongsTo<User>,
     #[has_many]
     pub comments: HasMany<Comment>,
 }
-
-let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(id).await?;
-let author: &str = &post.user.name;
-let approved = post.comments().filter(Comment::approved.eq(true)).count().await?;
 ```
 
-A relationship field never runs a query. Every query has an `.await`, so you can see where each query runs.
+```rust
+// src/models/comment.rs
+use laravel::model::{BelongsTo, model};
 
-`Post::comments.with(..)`, `.query(..)`, and `.exists()` are methods of the `laravel::model::Relation` trait. `laravel::prelude::*` imports it.
+use crate::models::User;
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Comment {
+    pub id: i64,
+    pub post_id: i64,
+    pub user_id: i64,
+    pub body: String,
+    #[default]
+    pub approved: bool,
+
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+}
+```
+
+Each relationship then has three names, and the difference matters:
+
+| You write | It is |
+| --- | --- |
+| `post.comments` | The comments a query loaded. Reading them runs no query |
+| `post.comments()` | A query of this post's comments |
+| `Post::comments` | The relationship itself, which `with`, `has`, and `with_count` take |
+
+This handler uses all three. It loads the post with its user and comments, then counts the approved comments with a query of its own:
+
+```rust
+use laravel::inertia::{self, props};
+
+use crate::models::{Comment, Post};
+
+pub async fn show(Params(id): Params<i64>) -> laravel::Result<inertia::Response> {
+    let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(id).await?;
+
+    let author = &post.user.name;
+    let approved = post.comments().filter(Comment::approved.eq(true)).count().await?;
+
+    inertia::render("Posts/Show", props! { post, approved })
+}
+```
+
+Reading a relationship field never runs a query. Every query has an `.await`, so you can always see where one runs.
 
 <a name="declaring-relationships"></a>
 ## Declaring relationships
 
 Mark a field with a relationship attribute, and give it the matching type:
 
-| Attribute | Field type | Derefs to |
+| Attribute | Field type | Reads like |
 | --- | --- | --- |
 | `#[belongs_to]` | `BelongsTo<User>` or `BelongsTo<Option<User>>` | `User` or `Option<User>` |
 | `#[has_one]` | `HasOne<Profile>` or `HasOne<Option<Profile>>` | `Profile` or `Option<Profile>` |
 | `#[has_many]` | `HasMany<Post>` | `[Post]` |
 | `#[belongs_to_many]` | `BelongsToMany<Tag>` | `[Tag]` |
 
-A relationship field isn't a column. A model that a query returns starts with every relationship unloaded, and `update` never writes one. A relationship field's default is also unloaded, so `#[derive(Default)]` and struct literals still work.
+A relationship field isn't a column. A model that a query returns starts with every relationship unloaded, and an update never writes one. `#[model]` adds a method named after each relationship, such as `post.comments()`, so a relationship can't have the name of another method that `#[model]` adds, such as `load`.
 
-`#[model]` adds a method named after each relationship field, such as `post.comments()`. A relationship field can't have the name of another method that `#[model]` adds, such as `load`.
+The `with`, `query`, and `exists` methods on a relationship, such as `Post::comments.with(..)`, come from the `laravel::model::Relation` trait. The prelude imports it.
 
 <a name="belongs-to"></a>
 ### Belongs to
 
-A `#[belongs_to]` relationship reads a foreign key column of this model. By default, the foreign key is the field's name followed by `_id`, and it refers to the related model's key:
+A `#[belongs_to]` relationship reads a foreign key column of this model. By default, the foreign key is the field's name followed by `_id`, and it holds the related model's key. `user` reads `user_id`:
 
 ```rust
+use laravel::model::{BelongsTo, model};
+
+use crate::models::User;
+
 #[model]
 #[derive(Clone)]
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
     pub editor_id: Option<i64>,
-    pub author_uuid: Uuid,
 
     #[belongs_to]
     pub user: BelongsTo<User>,
     #[belongs_to]
     pub editor: BelongsTo<Option<User>>,
-    #[belongs_to(foreign_key = "author_uuid", owner_key = "uuid")]
-    pub author: BelongsTo<Author>,
 }
 ```
 
-The field type must match the foreign key. Declare `BelongsTo<User>` for a foreign key that isn't an `Option`, and `BelongsTo<Option<User>>` for one that is. A mismatch fails to compile with a message that names the type to declare.
+Declare `BelongsTo<User>` for a foreign key that isn't an `Option`, and `BelongsTo<Option<User>>` for a nullable one, as `editor` does. Loading a `BelongsTo<User>` fails when no user has the key, so declare `BelongsTo<Option<User>>` whenever the related row may be missing.
 
-Loading a `BelongsTo<User>` fails when no user has the key, because the field type says there is always one. When the related row can be missing, declare `BelongsTo<Option<User>>`.
+When your columns don't follow the convention, name them. This `author` reads the post's `author_email` column, which holds a user's `email` rather than their key:
+
+```rust
+#[belongs_to(foreign_key = "author_email", owner_key = "email")]
+pub author: BelongsTo<User>,
+```
 
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
 
-A `#[has_one]` or `#[has_many]` relationship reads a foreign key column of the related model. By default, the foreign key is this model's name in snake case followed by `_id`, such as `user_id` for `User` and `blog_post_id` for `BlogPost`. It holds this model's key:
+A `#[has_one]` or `#[has_many]` relationship reads a foreign key column of the related model. By default, the foreign key is this model's name in snake case followed by `_id`, such as `user_id` for `User` and `blog_post_id` for `BlogPost`, and it holds this model's key. To give the skeleton's `User` its posts, add a field:
 
 ```rust
+// src/models/user.rs
+use laravel::auth::Authenticatable;
+use laravel::model::{HasMany, model};
+
+use crate::models::Post;
+
 #[model]
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize, Authenticatable)]
 pub struct User {
     pub id: i64,
+    pub name: String,
     pub email: String,
+    // The skeleton's other fields...
 
     #[has_many]
     pub posts: HasMany<Post>,
-    #[has_one]
-    pub profile: HasOne<Option<Profile>>,
-    #[has_many(foreign_key = "owner_email", local_key = "email")]
-    pub invoices: HasMany<Invoice>,
 }
 ```
 
-`local_key` names the field of this model that the foreign key holds, instead of the key. Loading a `HasOne<Profile>` fails when the user has no profile, so declare `HasOne<Option<Profile>>` when a profile can be missing.
+A `#[has_one]` relationship works the same way, for a model with at most one row per user, such as a `Profile` with a `user_id` column. Loading a `HasOne<Profile>` fails when the user has no profile, so declare `HasOne<Option<Profile>>` when a profile may be missing:
+
+```rust
+#[has_one]
+pub profile: HasOne<Option<Profile>>,
+```
+
+`foreign_key` names another column of the related model, and `local_key` names the field of this model that it holds, instead of the key. These are the posts whose `author_email` holds the user's `email`:
+
+```rust
+#[has_many(foreign_key = "author_email", local_key = "email")]
+pub authored_posts: HasMany<Post>,
+```
 
 <a name="belongs-to-many"></a>
 ### Belongs to many
 
-A `#[belongs_to_many]` relationship links two models through a join table. Each join row holds one key of each model:
+A `#[belongs_to_many]` relationship links two models through a join table, such as posts and tags. A post has many tags, and each tag is on many posts. Each row of the join table holds one key of each model:
 
 ```rust
+// src/models/post.rs
+use laravel::model::{BelongsToMany, model};
+
+use crate::models::Tag;
+
 #[model]
-#[derive(Clone)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Post {
     pub id: i64,
+    // ...
 
     #[belongs_to_many]
     pub tags: BelongsToMany<Tag>,
 }
 ```
+
+```rust
+// src/models/tag.rs
+use laravel::model::model;
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+}
+```
+
+Create the join table in a [migration](migrations.md), with the names the relationship expects:
 
 | Option | Default | For `Post` and `Tag` |
 | --- | --- | --- |
@@ -141,95 +228,152 @@ pub struct Post {
 | `parent_column` | This model's name in snake case, followed by `_id` | `post_id` |
 | `related_column` | The related model's name in snake case, followed by `_id` | `tag_id` |
 
+Give a unique index to the join table's two key columns, so a post can't get the same tag twice. To use other names, pass the options:
+
 ```rust
 #[belongs_to_many(table = "role_user", parent_column = "member_id", related_column = "role_id")]
 pub roles: BelongsToMany<Role>,
 ```
 
+<a name="querying-related-models"></a>
+## Querying related models
+
+The relationship method returns a query of the related rows. `user.posts()` is a `db::Builder<Post>` that already keeps only this user's posts, so every [query builder](queries.md) clause works on it:
+
+```rust
+use laravel::auth::Authenticated;
+
+use crate::models::{Post, User};
+
+pub async fn drafts(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Vec<Post>>> {
+    let drafts = user.posts().filter(Post::published_at.is_null()).order_by(Post::created_at.desc()).get().await?;
+
+    Ok(Json(drafts))
+}
+```
+
+Other clauses work the same way:
+
+```rust
+let count = user.posts().count().await?;
+
+user.posts().filter(Post::votes.lt(-10)).delete().await?;
+```
+
+A condition you add with `|` still matches only this user's posts, so `user.posts().filter(Post::votes.gt(100) | Post::title.eq("Hello"))` never returns another user's post.
+
+For a `#[belongs_to_many]` relationship, the method returns a `model::ManyToMany`, which also [writes join rows](#attaching-and-syncing-join-rows). `post.tags().get()` and `post.tags().count()` work on it directly. To add clauses, call `query()` first:
+
+```rust
+let post = Post::find_or_fail(1).await?;
+
+let tags = post.tags().query().order_by(Tag::name).get().await?;
+```
+
 <a name="eager-loading"></a>
 ## Eager loading
 
-`with` loads a relationship into every model a query returns:
+Say you list 25 posts with each author's name. If you queried each post's author in the loop, you'd run 26 queries: one for the posts and one for each author. Eager loading needs two. `with` loads a relationship into every model a query returns:
 
 ```rust
-let users = User::query().with(User::posts).get().await?;
+use crate::models::Post;
+
+let posts = Post::query().with(Post::user).get().await?;
+
+for post in &posts {
+    println!("{} by {}", post.title, post.user.name);
+}
 ```
 
-The query of users runs first. Then one query loads the posts of all of those users, and puts each post into its user's `posts` field. Two queries load the posts of 25 users, not 26.
-
-`with` takes only relationships of the query's model. `User::query().with(Post::comments)` fails to compile.
+The query of posts runs first. Then one query loads the users of all those posts, and puts each user in its post's `user` field. To load several relationships, call `with` again: `.with(Post::user).with(Post::comments)`.
 
 <a name="nested-eager-loading"></a>
 ### Nested eager loading
 
-To load the relationships of the related models, call `with` on the relationship:
+To load the relationships of the related models, call `with` on the relationship. This loads each user's posts, and each post's comments and tags:
 
 ```rust
+use crate::models::{Post, User};
+
 let users = User::query()
     .with(User::posts.with(Post::comments).with(Post::tags))
     .get()
     .await?;
 ```
 
-Each level runs one query. A nested relationship must belong to the related model, so `User::posts.with(User::posts)` fails to compile.
+Each level runs one query.
 
 <a name="constraining-eager-loads"></a>
 ### Constraining eager loads
 
-`query` takes a closure that adds clauses to the related query:
+To load only some related models, pass a closure to the relationship's `query`. The closure adds clauses to the query that loads them. This loads each user's three newest published posts:
 
 ```rust
+use crate::models::{Post, User};
+
 let users = User::query()
-    .with(User::posts.query(|posts| posts.filter(!Post::published_at.is_null()).order_by(Post::published_at.desc()).limit(3)))
+    .with(User::posts.query(|posts| {
+        posts.filter(!Post::published_at.is_null()).order_by(Post::published_at.desc()).limit(3)
+    }))
     .get()
     .await?;
 ```
 
-A `limit` or `offset` applies to each user's posts, so every user gets their own 3 newest posts. Without an `order_by`, each user gets their posts with the lowest keys.
+A `limit` or `offset` applies to each user's posts, not to all the posts together, so every user gets their own three. Give a limited load an `order_by`, so you choose which posts each user gets.
 
-`with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's 3 posts.
-
-When `with` or `load` names one relationship more than once, one query loads it. That query loads the nested relationships of every mention, and uses the `query` clauses of the last mention that has them.
+`with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's three posts.
 
 <a name="counting-related-rows"></a>
 ### Counting related rows
 
-`with_count` counts the related rows of a relationship without loading them. The relationship field's `count()` returns the number:
+To show how many comments each post has without loading them, use `with_count`. The relationship field's `count()` returns the number:
 
 ```rust
-let users = User::query().with_count(User::posts).get().await?;
+use crate::models::Post;
 
-for user in &users {
-    println!("{} has {} posts", user.name, user.posts.count());
+let posts = Post::query().with_count(Post::comments).get().await?;
+
+for post in &posts {
+    println!("{} has {} comments", post.title, post.comments.count());
 }
 ```
 
-`with_count(User::posts.query(..))` counts only the rows that its clauses keep. On a `BelongsTo` or `HasOne` relationship, the count is 0 or 1.
+`with_count(Post::comments.query(..))` counts only the rows that the closure's clauses keep.
 
 <a name="loading-into-models-you-already-have"></a>
 ### Loading into models you already have
 
-`load` loads a relationship into a model you already have, or into a `Vec` or slice of models. The `LoadRelations` trait, which `laravel::prelude::*` imports, adds `load` to lists:
+`load` loads a relationship into a model you already have, such as one from [route model binding](models.md#route-model-binding), or into a `Vec` or slice of models. The `LoadRelations` trait adds `load` to lists, and the prelude imports it:
 
 ```rust
-use laravel::model::LoadRelations;
+use laravel::inertia::{self, props};
 
-user.load(User::posts).await?;
+use crate::models::{Post, User};
 
+pub async fn show(mut user: User) -> laravel::Result<inertia::Response> {
+    user.load(User::posts.with(Post::comments)).await?;
+
+    inertia::render("Users/Show", props! { user })
+}
+```
+
+```rust
 let mut users = User::all().await?;
-users.load(User::posts.with(Post::comments)).await?;
+
+users.load(User::posts).await?;
 ```
 
 <a name="reading-loaded-relationships"></a>
-## Reading loaded relationships
+### Reading loaded relationships
 
-A loaded relationship field derefs to its value, so you read it like the value:
+A loaded relationship field reads like its value. A `BelongsTo<User>` reads like a `User`, and a `HasMany<Comment>` like a slice of comments:
 
 ```rust
 let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(1).await?;
 
-post.user.name;
-post.comments.len();
+let author = &post.user.name;
+let count = post.comments.len();
+
 for comment in &post.comments {
     // ...
 }
@@ -249,33 +393,18 @@ When loading depends on a condition, use the methods that don't panic:
 | `try_loaded()` | `Some` of the loaded value, or `None` |
 | `count()` | The number from [`with_count`](#counting-related-rows). On `HasMany` and `BelongsToMany`, without `with_count`, the number of loaded models |
 
-<a name="querying-related-models"></a>
-## Querying related models
-
-The relationship method returns a query of the related rows, such as `db::Builder<Post>` for `user.posts()`. The query already keeps only this user's posts, and every [query builder](queries.md) clause works on it:
-
-```rust
-let drafts = user.posts().filter(Post::published_at.is_null()).count().await?;
-let popular = user.posts().filter(Post::votes.gt(100)).order_by(Post::votes.desc()).get().await?;
-user.posts().filter(Post::spam.eq(true)).delete().await?;
-```
-
-Each `filter` adds a condition that must also hold. A condition with `|` still matches only this user's posts:
-
-```rust
-user.posts().filter(Post::votes.gt(100) | Post::title.eq("Hello"));
-```
-
-For a `#[belongs_to_many]` relationship, the method returns a `model::ManyToMany`, which also [writes join rows](#attaching-and-syncing-join-rows). It derefs to the query, so `post.tags().get()` and `post.tags().count()` work. To add clauses, call `query()`:
-
-```rust
-let tags = post.tags().query().order_by(Tag::name).get().await?;
-```
-
 <a name="filtering-by-related-rows"></a>
 ## Filtering by related rows
 
-These query methods keep the models that have, or don't have, related rows:
+To keep only the models that have related rows, such as the users who wrote a post, use `has`:
+
+```rust
+use crate::models::{Post, User};
+
+let authors = User::query().has(User::posts).get().await?;
+let popular = User::query().has_where(User::posts, Post::votes.gt(10)).get().await?;
+let lurkers = User::query().doesnt_have(User::posts).get().await?;
+```
 
 | Method | Keeps the models that have |
 | --- | --- |
@@ -283,49 +412,55 @@ These query methods keep the models that have, or don't have, related rows:
 | `has_where(User::posts, condition)` | At least one post that meets `condition` |
 | `doesnt_have(User::posts)` | No posts |
 
+`User::posts.exists()` is the same condition as `has`, as a `db::Condition` to combine with `|`, `&`, and `!`, or to nest in `has_where`:
+
 ```rust
-let authors = User::query().has(User::posts).get().await?;
-let popular = User::query().has_where(User::posts, Post::votes.gt(10)).get().await?;
+let users = User::query().filter(User::posts.exists() | User::email.ends_with("@laravel.com")).get().await?;
 let commented = User::query().has_where(User::posts, Post::comments.exists()).get().await?;
-```
-
-`User::posts.exists()` returns the condition as a `db::Condition`, to combine with `|`, `&`, and `!`:
-
-```rust
-let users = User::query().filter(User::posts.exists() | User::admin.eq(true)).get().await?;
 ```
 
 <a name="creating-related-models"></a>
 ## Creating related models
 
-`create!` through a relationship query creates a related model and sets the foreign key. Write the query, then the fields:
+To add a comment to a post, `create!` through the relationship's query. Write the query, then the fields, and the create sets the foreign key for you:
 
 ```rust
+use laravel::auth::Authenticated;
 use laravel::model::create;
 
-let comment = create!(post.comments() { body: "First", user: &user }).await?;
-assert_eq!(comment.post_id, post.id);
+use crate::models::{Post, User};
 
-let comment = create!(post.comments() { ..input }).await?;
-let comments = create!([post.comments() { body: "One" }, post.comments() { body: "Two" }]).await?;
+pub async fn store(post: Post, Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    create!(post.comments() { body: "First!", user: &user }).await?;
+
+    Ok(Redirect::back())
+}
 ```
 
-Through a `#[belongs_to_many]` relationship, the create inserts the row and its join row in one transaction:
+The new comment's `post_id` is the post's key. Creating through the relationship works with a [fill struct](models.md#fill-structs), as `create!(post.comments() { ..input })`, and with a list:
+
+```rust
+let comments = create!([
+    post.comments() { body: "One", user: &user },
+    post.comments() { body: "Two", user: &user },
+])
+.await?;
+```
+
+Through a `#[belongs_to_many]` relationship, the create inserts the row and its join row together:
 
 ```rust
 let tag = create!(post.tags() { name: "Rust" }).await?;
 ```
 
-On the builder, `post.comments().create()` returns the related model's create builder with the foreign key set. `create_many` takes a list of creates or [fill structs](models.md#fill-structs), and inserts them in one transaction:
+To build the create in steps, `post.comments().create()` returns the comment's create builder with the foreign key set. `create_many` takes a list of creates or fill structs, and inserts them in one transaction:
 
 ```rust
-let comment = post.comments().create().body(&input.body).user(&user).await?;
-let tags = post.tags().create_many([Tag::create().name("Rust"), Tag::create().name("PHP")]).await?;
+let comment = post.comments().create().body("Nice post!").user(&user).await?;
+let tags = post.tags().create_many([Tag::create().name("Rust"), Tag::create().name("Laravel")]).await?;
 ```
 
-The relationship's foreign key replaces a value that the create sets for the same column.
-
-To create a model with its related models in one call, see [creating related models together](models.md#creating-related-models-together).
+To create a model with its related models in one call, such as a user with their first post, see [creating related models together](models.md#creating-related-models-together).
 
 To change which model a `#[belongs_to]` relationship refers to, update the relationship's field with the model:
 
@@ -340,42 +475,64 @@ The update sets `user_id` to the user's key, and puts the user in `post.user`, s
 <a name="attaching-and-syncing-join-rows"></a>
 ## Attaching and syncing join rows
 
-The `model::ManyToMany` that a `#[belongs_to_many]` method returns writes the join table:
+A `#[belongs_to_many]` method writes the join table too. When a user saves a post with the tags they picked, `sync` links exactly those tags:
+
+```rust
+use laravel::validation::{Valid, Validate};
+
+use crate::models::Post;
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+pub struct PostTags {
+    pub tag_ids: Vec<i64>,
+}
+
+pub async fn update(post: Post, Valid(input): Valid<PostTags>) -> laravel::Result<Redirect> {
+    post.tags().sync(&input.tag_ids).await?;
+
+    Ok(Redirect::back())
+}
+```
 
 | Method | What it does |
 | --- | --- |
 | `attach(tags)` | Inserts a join row for each tag |
 | `detach(tags)` | Deletes the join rows of the tags, and returns how many it deleted |
-| `sync(tags)` | Links exactly `tags`. It attaches the tags that aren't linked and detaches the linked tags that aren't in `tags` |
+| `sync(tags)` | Links exactly `tags`. It attaches the tags that aren't linked, and detaches the linked tags that aren't in `tags` |
 | `toggle(tags)` | Detaches the linked tags of `tags`, and attaches the others |
 | `update_join_row(tag, values)` | Sets `values` on the join row of `tag` |
 
-Each method takes a model or a key, by value or by reference, or an array, `Vec`, or slice of them:
+Each method takes a model or a key, by value or by reference, or an array, `Vec`, or slice of them. To pass an iterator, collect it into a `Vec` first:
 
 ```rust
-post.tags().attach([&php, &rust]).await?;
+use laravel::model::create;
+
+use crate::models::Tag;
+
+let laravel = create!(Tag { name: "Laravel" }).await?;
+let rust = create!(Tag { name: "Rust" }).await?;
+
+post.tags().attach([&laravel, &rust]).await?;
 post.tags().attach([1, 2]).await?;
-post.tags().detach(&php).await?;
-post.tags().detach(rust.id).await?;
-post.tags().sync(&tags).await?;
-post.tags().update_join_row(&php, db::values! { pinned: true }).await?;
+post.tags().detach(&laravel).await?;
+post.tags().update_join_row(&rust, db::values! { pinned: true }).await?;
 ```
 
-A model of another type, such as a `Post` passed to `post.tags().attach(..)`, fails to compile. To pass an iterator, collect it into a `Vec` first.
-
-`sync` and `toggle` return a `model::SyncChanges` with the keys they `attached` and `detached`:
+`sync` and `toggle` return a `model::SyncChanges`, with the keys they `attached` and `detached`:
 
 ```rust
 let changes = post.tags().sync([2, 3]).await?;
-assert_eq!(changes.attached, [3]);
-```
 
-Two requests that sync one post at the same time can both attach the same key. To reject the duplicate row, add a unique index on the join table's two key columns.
+if !changes.attached.is_empty() {
+    // Tell the followers of the new tags...
+}
+```
 
 <a name="serializing-relationships"></a>
 ## Serializing relationships
 
-When a model derives `Serialize`, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. An unloaded relationship is left out:
+When a model derives `Serialize`, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. An unloaded relationship is left out, so a page gets only what you loaded:
 
 ```rust
 let user = User::query()
@@ -388,6 +545,4 @@ let user = User::query()
 serde_json::to_string(&user)?;
 ```
 
-When a model derives `Deserialize`, it reads both keys back, so the restored model has the same relationships loaded and counted.
-
-A `#[serde(rename_all = "..")]` on the model renames both keys as it renames the columns. With `camelCase`, a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.
+A `#[serde(rename_all = "camelCase")]` on the model renames both keys as it renames the columns, so a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.

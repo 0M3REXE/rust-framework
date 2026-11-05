@@ -626,8 +626,9 @@ impl<M> Builder<M> {
     /// # Ok(()) }
     /// ```
     ///
-    /// MySQL updates rows that conflict on any unique index, whatever `unique_by` says. PostgreSQL
-    /// and SQLite need a unique index on exactly the `unique_by` columns.
+    /// MySQL updates rows that conflict on any unique index, whatever `unique_by` says, and needs
+    /// version 8.0.19 or later. PostgreSQL and SQLite need a unique index on exactly the `unique_by`
+    /// columns.
     ///
     /// A model query also sets the model's timestamps on each row and `updated_at` on each updated
     /// row, unless the rows or `updates` set them. With empty `updates`, it updates only

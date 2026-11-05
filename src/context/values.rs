@@ -113,6 +113,15 @@ pub fn forget_hidden(key: &str) {
 
 /// Every value added to the current context with [`add`].
 ///
+/// A `tracing` layer also receives events written outside the application,
+/// such as at startup, so it checks for a context first:
+///
+/// ```
+/// use laravel::context::{self, Context};
+///
+/// let values = Context::current().map(|_| context::all()).unwrap_or_default();
+/// ```
+///
 /// # Panics
 ///
 /// Panics outside of the application.

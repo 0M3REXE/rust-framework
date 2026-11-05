@@ -32,6 +32,27 @@
 //! Every [`Authenticatable`] user has features through [`HasFeatures`], and other scopes, such
 //! as teams, implement it. The free functions, such as [`active`], check application-wide
 //! features, and [`guest`] checks features for a visitor who isn't logged in.
+//!
+//! The store files a user's values under the type's name and the user's ID, as `User|42`, so
+//! renaming the user type loses its stored values. Within one request, command, or
+//! [`Application::scope`](crate::Application::scope), every check of a feature for one scope sees
+//! the same value: the first check reads the store, and later checks reuse it. When two requests
+//! check a feature for the same scope for the first time at once, both run the function, and both
+//! use the value the first one stored. [`load`] skips scopes the context already checked, so it
+//! never changes a value the request has seen. A `before` hook doesn't run for a guest when the
+//! feature takes `&User`.
+//!
+//! The `database` store's table must exist before the first check, which otherwise fails with the
+//! database's error. When `FEATURE_STORE` names a store no one registered, the application doesn't
+//! boot. [`ShareFeatures`] loads its features on every request through it, whether or not the view
+//! checks them, and `user.features().all()` and [`all`] in an Inertia `share` reuse what it
+//! loaded. `feature(..)` in a view whose request skipped `ShareFeatures` fails the render, and
+//! for a name that differs from a defined one only by `-` or `_`, the error and `feature:purge`'s
+//! warning suggest the defined name.
+//!
+//! [`Lottery::fix`](crate::lottery::Lottery::fix) gives its results to every draw in the
+//! application, in order, so in an HTTP test through `ShareFeatures`, other features without a
+//! stored value may take the fixed results first.
 
 mod any;
 mod check;
@@ -119,7 +140,7 @@ pub use self::store::{Drivers, FeatureStore, StoredValues};
 /// - Without a scope parameter, the feature has one value for the whole application.
 ///
 /// The other parameters are [`Inject<T>`](crate::container::Inject) services and
-/// [`Section<T>`](crate::config::Section) config sections, in any order. They're resolved only
+/// [`Section<T>`](struct@crate::config::Section) config sections, in any order. They're resolved only
 /// when the function runs, so a check that finds a stored value doesn't resolve them, and a
 /// stored value doesn't change when the config does.
 ///

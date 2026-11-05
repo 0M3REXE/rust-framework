@@ -262,6 +262,10 @@ impl Console {
     /// Captured, redirected, `NO_COLOR`, and `TERM=dumb` output omits recognized tags and
     /// styling. Quiet mode suppresses the line, as it does for [`line`](Self::line).
     ///
+    /// Tag names and attributes are case-sensitive, and hex colors aren't. Terminals without true
+    /// color get the nearest 256-color or ANSI color. `conceal` hides text only on the screen, so
+    /// don't rely on it for secrets.
+    ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
     /// console.markup("<fg=sky-400>Hello, Taylor.</>");

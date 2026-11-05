@@ -79,8 +79,12 @@ impl PendingSms {
     /// ```
     ///
     /// Awaiting checks the message and dispatches a delivery job holding it, encrypted with the
-    /// application key. Like other jobs, the delivery job waits for the current database
-    /// transaction to commit. It allows three attempts, ten seconds and then a minute apart.
+    /// application key. A worker decrypts it with the current key or a previous key. Like other
+    /// jobs, the delivery job waits for the current database transaction to commit. It allows
+    /// three attempts, ten seconds and then a minute apart, and every attempt sends the same
+    /// idempotency key. If Telnyx rejects the message with a `4xx` status, the job fails without
+    /// another attempt, except for `408`, `429`, and a `409` that says a request with the same
+    /// idempotency key is still running.
     #[track_caller]
     pub fn queue(self, message: impl Into<Message>) -> PendingQueue {
         PendingQueue {

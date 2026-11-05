@@ -108,14 +108,19 @@ impl Sms {
 pub enum SenderConfig {
     /// Through Telnyx's messaging API.
     Telnyx(Telnyx),
-    /// Into the application's log, without sending anything.
+    /// Into the application's log, without sending anything. It logs each message's `from` value,
+    /// recipient, and ID at `info`, and its text at `debug`.
     Log,
 }
 
 /// A sender using Telnyx's `POST /v2/messages`.
 ///
 /// Telnyx needs a `from` number, a messaging profile, or both. A messaging profile alone sends
-/// from the profile's number pool.
+/// from the profile's number pool. When both are set, each request sends both.
+///
+/// Each request sends the API key as a bearer token, and the message's ID as its
+/// `Idempotency-Key`. When a retry repeats a request that Telnyx already accepted, Telnyx returns
+/// its first response instead of sending the message again, for up to 24 hours.
 ///
 /// ```
 /// use laravel::config::sms::Telnyx;

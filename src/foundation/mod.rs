@@ -741,8 +741,29 @@ impl ApplicationBuilder {
     /// transactions are savepoints in it, and `db::after_commit` callbacks run when they commit.
     /// An in-memory SQLite database starts empty, so each test migrates its own.
     ///
-    /// See [Refreshing the database](https://github.com/laravel/rust-framework/blob/main/docs/testing.md#refreshing-the-database)
-    /// for what a test can't do inside the transaction.
+    /// Lock files in the temporary directory mark the copies in use, so tests in other threads and
+    /// processes, under `cargo test` or `cargo nextest`, borrow other copies. A changed migration is
+    /// detected from its file alone. After changing code that a migration calls, drop the numbered
+    /// copies, or delete the numbered SQLite files, and the next tests rebuild them.
+    ///
+    /// Inside the transaction:
+    ///
+    /// - A query waits for the connection while another query or a transaction holds it, such as
+    ///   in a spawned task, and fails after 5 seconds.
+    /// - Other processes, such as a queue worker started separately, don't see the test's rows.
+    /// - Only the default connection gets a copy of its own. Other connections run in a
+    ///   transaction on the database they're configured with, which isn't migrated, and tests
+    ///   running at the same time share it.
+    /// - A handle from `outside_transaction()` runs apart from the test's transaction. On
+    ///   PostgreSQL and MySQL it uses a second connection to the test's database, which doesn't
+    ///   see the test's rows. On SQLite it uses the test's connection, so its writes roll back
+    ///   with the test.
+    /// - Auto-increment IDs keep counting between tests on PostgreSQL and MySQL.
+    /// - A query canceled before the database answers, such as by a timeout, discards the
+    ///   connection and what the test wrote, and later queries start a new transaction.
+    /// - On MySQL, a DDL statement such as `CREATE TABLE` commits the transaction, so later
+    ///   statements commit as they run and the application's transactions fail. The copy is
+    ///   rebuilt before the next test uses it.
     #[cfg(feature = "database")]
     pub fn refresh_database(self) -> Self {
         self.registration(|app, _| {

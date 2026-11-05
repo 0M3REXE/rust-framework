@@ -10,8 +10,13 @@
 //! ```
 //!
 //! A limit allows its attempts all at once, then gives them back one at a time: a limit of 60 a
-//! minute allows a burst of 60, then one more each second. To limit requests to a route, use the
+//! minute allows a burst of 60, then one more each second. A key never gets more attempts than the
+//! limit within any span of the limit's length, so a key that uses up `Limit::per_hour(1)` gets its
+//! next attempt exactly an hour later. An attempt over the limit doesn't count, so retrying doesn't
+//! make the wait longer. To limit requests to a route, use the
 //! [`Throttle`](crate::http::middleware::Throttle) middleware.
+//!
+//! A key may be any string. The same key with different limits has separate counts.
 //!
 //! Limits need a store that can [compare and swap](crate::cache::Store::compare_and_swap), as
 //! the memory, database, and Redis stores can.
@@ -141,6 +146,8 @@ impl Quota {
 
 /// An attempt over a [`Limit`]. As an error, it responds with a `429 Too Many Requests` and the
 /// `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers.
+/// `Retry-After` is the number of seconds until the next attempt is allowed, and
+/// `X-RateLimit-Reset` is that time as a Unix timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Status)]
 #[error("Too Many Attempts.")]
 #[status(429)]

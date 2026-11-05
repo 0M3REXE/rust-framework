@@ -1153,7 +1153,12 @@ impl Rule {
     ///
     /// `T` is the field's Rust type. The rule decodes the submitted value as `T` and binds it, so
     /// form text like `"42"` matches an integer column. If the value doesn't decode, the rule
-    /// passes, and the field reports its type error.
+    /// passes, and the field reports its type error. A value the database can't store, such as a `u64`
+    /// above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails without a
+    /// query. Text comparisons follow the column's collation.
+    ///
+    /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
+    /// Rust name. A serde rename changes only the input name.
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
     /// skip and filter the rows it checks. To list it with other rules, pass the rules as a tuple.

@@ -23,6 +23,15 @@ const BROWSER_COOKIE_LIMIT: usize = 4096;
 /// Starts the session before the request is handled, and saves it after,
 /// with the configured driver.
 ///
+/// The session is saved after the handler returns and before the response
+/// body is sent, so changes made while a streamed body is sent are lost.
+///
+/// Browsers ignore cookies larger than 4 KB. When the `cookie` driver's
+/// encrypted session is larger, the request fails in debug mode and in
+/// tests. Otherwise, the error is reported and the response is sent, and
+/// the browser keeps its previous session. The session cookie must stay
+/// encrypted, so excluding it from `EncryptCookies` fails each request.
+///
 /// To keep sessions in a store of your own, such as a package's Memcached
 /// store, register it as a driver with [`Drivers::extend`](super::Drivers::extend)
 /// and select it with `SESSION_DRIVER`.

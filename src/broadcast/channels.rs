@@ -67,8 +67,20 @@ struct Route {
 /// Private and presence channel routes, also usable as an ordinary POST handler.
 ///
 /// Register with [`Routing::channels`](crate::routing::Routing::channels) to install
-/// `POST /broadcasting/auth` in the `web` group. Applications authenticate requests
-/// and make access decisions in their handlers or middleware.
+/// `POST /broadcasting/auth` in the `web` group, with sessions and CSRF protection.
+/// Applications authenticate requests and make access decisions in their handlers or
+/// middleware. For another path, middleware, or connection, route a `Channels` as an ordinary
+/// POST handler instead.
+///
+/// Patterns leave out the `private-` or `presence-` prefix. Matching is case-sensitive and covers
+/// the whole name. A `{parameter}` matches one nonempty dot-separated segment, and `Params` reads
+/// the channel's captures, not the endpoint's. Unregistered, unsupported, and encrypted channels
+/// are denied with a `403`.
+///
+/// The endpoint accepts `socket_id` and `channel_name` as form fields or JSON, and returns a
+/// `400` for a malformed channel name or socket ID before any handler runs. The server builds and
+/// signs each response, with `Cache-Control: no-store, private`, so submitted member data can't
+/// change it. Authorization requests keep session flash data for the next navigation.
 ///
 /// ```
 /// use laravel::{broadcast::Channels, routing::Params};

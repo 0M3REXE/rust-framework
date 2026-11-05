@@ -7,48 +7,46 @@
     - [Encrypting a value](#encrypting-a-value)
     - [Decrypting a value](#decrypting-a-value)
     - [Encrypting other types](#encrypting-other-types)
-    - [An encrypter of your own](#an-encrypter-of-your-own)
 
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust gives you authenticated encryption out of the box, so you can hand a secret to a browser or a database and trust that it comes back unread and unchanged. The encrypter uses AES-256 or AES-128, and every value carries a message authentication code (MAC) or uses GCM. A payload that someone has tampered with fails to decrypt.
+Sometimes you need to store a secret you'll read back later, such as a user's API token for another service. Hashing won't do, because you can't get the value back from a hash. The `laravel::crypt` module encrypts values with AES-256, and signs each one with a message authentication code (MAC), so a value that someone has changed fails to decrypt.
 
-The same encrypter protects your [cookies](cookies.md), including cookie sessions, and your other [session](session.md) drivers when `SESSION_ENCRYPT=true`.
+Laravel Rust uses the same encrypter for your [cookies](cookies.md), including the session cookie, so you're already using it.
 
 <a name="configuration"></a>
 ## Configuration
 
-Set the `APP_KEY` variable in your `.env` file before you use the encrypter. The `key:generate` command writes a secure key for you:
+The encrypter uses the key in the `APP_KEY` variable of your `.env` file. The `key:generate` command writes a secure random key there. You ran it when you [installed](installation.md) your application:
 
 ```shell
 cargo run -- key:generate
 ```
 
-Choose the cipher with `APP_CIPHER`. The default is `AES-256-CBC`. `AES-128-CBC`, `AES-128-GCM`, and `AES-256-GCM` are also available.
+Keep the key secret. Anyone with it can read your encrypted values and forge your cookies.
 
-Your application starts even with a missing or invalid key, so you can always run `key:generate`. Anything that needs encryption fails until the key is valid. To replace a key that's already set, even an invalid one, pass `--force`:
-
-```shell
-cargo run -- key:generate --force
-```
-
-> [!WARNING]
-> Data encrypted with the old key becomes unreadable unless you keep that key as a [previous key](#gracefully-rotating-encryption-keys).
+The default cipher, AES-256-CBC, is fine for most applications. You may choose `AES-128-CBC`, `AES-128-GCM`, or `AES-256-GCM` with `APP_CIPHER`.
 
 <a name="gracefully-rotating-encryption-keys"></a>
 ### Gracefully rotating encryption keys
 
-Changing your application's key makes every encrypted cookie unreadable, including the session cookie, which logs your users out. To avoid that, list your old keys in `APP_PREVIOUS_KEYS`, separated by commas:
+If you change your application's key, every encrypted cookie becomes unreadable, including the session cookie, so all your users are logged out. Anything else you encrypted with the old key can't be decrypted either.
+
+To avoid this, list your old keys in `APP_PREVIOUS_KEYS`, separated by commas, exactly as they were set in `APP_KEY`:
 
 ```ini
 APP_KEY="base64:J63qRTDLub5NuZvP+kb8YIorGS6qFYHKVo6u7179stY="
 APP_PREVIOUS_KEYS="base64:2nLsGFGzyoae2ax3EF2Lyq/hH6QghBGLIq5uL+Gp8/w="
 ```
 
-Laravel Rust always encrypts with the current key. To decrypt, it tries the current key first and then each previous key. Keep a previous key for as long as you need to read data encrypted with it.
+Laravel Rust always encrypts with the current key. To decrypt, it tries the current key first, then each previous key, so your users stay logged in. Keep a previous key for as long as you have data encrypted with it.
 
-List each previous key exactly as it was set in `APP_KEY`, including its `base64:` prefix. A previous key that isn't valid for the cipher makes encryption fail, with an error naming its position in the list.
+To replace a key that's already set, pass `--force` to `key:generate`, then move the old key into `APP_PREVIOUS_KEYS`:
+
+```shell
+cargo run -- key:generate --force
+```
 
 <a name="using-the-encrypter"></a>
 ## Using the encrypter
@@ -56,46 +54,74 @@ List each previous key exactly as it was set in `APP_KEY`, including its `base64
 <a name="encrypting-a-value"></a>
 ### Encrypting a value
 
-To encrypt a value, use the `encrypt_string` function:
+You may encrypt a string with `encrypt_string`. Say your `users` table has a nullable `github_token` column. This handler encrypts the token from a form before storing it:
 
 ```rust
-let payload = laravel::crypt::encrypt_string("my secret")?;
+use laravel::auth::Authenticated;
+use laravel::crypt;
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate};
+
+#[derive(Deserialize, Validate)]
+#[validate(authenticated)]
+pub struct GitHubToken {
+    #[validate(required)]
+    token: String,
+}
+
+pub async fn store(Authenticated(mut user): Authenticated<User>, Valid(form): Valid<GitHubToken>) -> laravel::Result<Redirect> {
+    let github_token = crypt::encrypt_string(&form.token)?;
+
+    update!(user { github_token: Some(github_token) }).await?;
+
+    Ok(Redirect::to("/settings"))
+}
 ```
 
 <a name="decrypting-a-value"></a>
 ### Decrypting a value
 
-To decrypt a value, use `decrypt_string`. If the value can't be decrypted, for example because its MAC is invalid, it returns an error:
+You may decrypt a value with `decrypt_string`. It returns an error when the value can't be decrypted, such as when someone changed it, or it was encrypted with a key you no longer have. This handler decrypts the token that the handler above stored, to sync the user's repositories:
 
 ```rust
-match laravel::crypt::decrypt_string(&payload) {
-    Ok(secret) => { /* ... */ }
-    Err(error) => { /* The payload was tampered with, or encrypted with another key... */ }
+use laravel::auth::Authenticated;
+use laravel::crypt;
+use laravel::prelude::*;
+
+pub async fn sync(user: Authenticated<User>) -> laravel::Result<Redirect> {
+    let Some(encrypted) = &user.github_token else {
+        return Ok(Redirect::to("/settings"));
+    };
+
+    let Ok(token) = crypt::decrypt_string(encrypted) else {
+        return Ok(Redirect::to("/settings").with("status", "Please connect your GitHub account again."));
+    };
+
+    // Call GitHub with the token...
+
+    Ok(Redirect::to("/repositories"))
 }
 ```
 
-These functions read your application's key from the [context](context.md), so they work anywhere your application is running.
+When you don't need to handle the failure, `crypt::decrypt_string(encrypted)?` responds with a server error instead.
 
 <a name="encrypting-other-types"></a>
 ### Encrypting other types
 
-To encrypt any serializable type, use `encrypt` and `decrypt`. They store the value as JSON:
+To encrypt any value that implements `Serialize`, use `encrypt`. It encrypts the value as JSON, and `decrypt` turns it back into your type:
 
 ```rust
-let payload = laravel::crypt::encrypt(&settings)?;
-let settings: Settings = laravel::crypt::decrypt(&payload)?;
+use laravel::crypt;
+
+#[derive(Serialize, Deserialize)]
+pub struct MailCredentials {
+    pub username: String,
+    pub password: String,
+}
+
+let credentials = MailCredentials { username: "taylor".into(), password: "secret".into() };
+let payload = crypt::encrypt(&credentials)?;
+
+let credentials: MailCredentials = crypt::decrypt(&payload)?;
 ```
-
-<a name="an-encrypter-of-your-own"></a>
-### An encrypter of your own
-
-To encrypt with a key other than your application's, create an `Encrypter` from the key and its cipher. The key takes either form `APP_KEY` does: the raw bytes, or `base64:` and the encoded key. AES-128 needs a 16-byte key, and AES-256 a 32-byte key:
-
-```rust
-use laravel::crypt::{Cipher, Encrypter};
-
-let encrypter = Encrypter::new(&key, Cipher::Aes256Gcm)?;
-let payload = encrypter.encrypt_string("my secret")?;
-```
-
-`Encrypter::generate_key(cipher)` generates a random key in the `base64:...` form, which you can store and pass to `new`.

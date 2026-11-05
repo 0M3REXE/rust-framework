@@ -137,6 +137,13 @@ struct UpdatePost {
 #[validate(authorize(PostPolicy::move_to, route("post"), route("category")))]
 struct MovePost {}
 
+#[derive(Deserialize, Validate)]
+#[validate(authenticated)]
+struct UpdateName {
+    #[validate(required)]
+    name: String,
+}
+
 async fn show(auth: Auth<User>, Bound(post): Bound<Post>) -> laravel::Result<String> {
     auth.authorize(PostPolicy::view, &post).await?;
 
@@ -157,6 +164,10 @@ async fn move_post(Valid(_): Valid<MovePost>) -> &'static str {
     "Moved"
 }
 
+async fn update_name(Valid(input): Valid<UpdateName>) -> String {
+    format!("Renamed to {}", input.name)
+}
+
 fn app() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -173,6 +184,7 @@ fn app() -> Application {
                 route.put("/posts/{post}", update);
                 route.delete("/posts/{post}", destroy);
                 route.put("/posts/{post}/categories/{category}", move_post);
+                route.put("/name", update_name);
             });
         })
         .create()
@@ -269,6 +281,29 @@ async fn form_types_pass_several_records_to_a_policy() {
         .acting_as(&user(9))
         .await
         .assert_ok();
+}
+
+#[tokio::test]
+async fn authenticated_form_types_reject_guests_before_validating() {
+    let app = app();
+
+    app.put("/name")
+        .json(json!({ "name": "" }))
+        .await
+        .assert_status(401)
+        .assert_json_path("message", "Unauthenticated.");
+    app.put("/name")
+        .acting_as(&user(2))
+        .json(json!({ "name": "" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["name"]);
+    app.put("/name")
+        .acting_as(&user(2))
+        .json(json!({ "name": "Taylor" }))
+        .await
+        .assert_ok()
+        .assert_see("Renamed to Taylor");
 }
 
 #[derive(Clone)]

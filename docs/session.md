@@ -10,36 +10,42 @@
     - [Flash data](#flash-data)
     - [Deleting data](#deleting-data)
     - [Regenerating the session ID](#regenerating-the-session-id)
-    - [Concurrent requests](#concurrent-requests)
+- [Concurrent requests](#concurrent-requests)
 - [Session stores of your own](#session-stores-of-your-own)
-    - [Example: Cloudflare Workers KV](#example-cloudflare-workers-kv)
+- [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Sessions let your application remember a user from one request to the next, such as the contents of a shopping cart or a status message after a redirect. Laravel Rust can keep session data in an encrypted cookie, in files, in your database, in Redis, or in a store of your own, and it handles the cookies, IDs, and encryption for you.
+HTTP is stateless, so each request arrives knowing nothing about the requests before it. Sessions let your application remember a user from one request to the next, such as the items in a shopping cart, or a status message to show after a redirect.
 
-The `StartSession` middleware starts sessions. The `web` [middleware group](middleware.md#middleware-groups) includes it, so every route in your web route file has a session. API routes are stateless and have none.
+The `StartSession` middleware starts the session. The `web` [middleware group](middleware.md#middleware-groups) includes it, so every route in your web route file has a session. Routes in the `api` group are stateless and have none.
 
 <a name="configuration"></a>
 ### Configuration
 
-Your application's session configuration is the `session` section of its [configuration](configuration.md). The `driver` option sets where Laravel Rust stores session data:
+The `SESSION_DRIVER` environment variable sets where Laravel Rust keeps session data:
 
-- `cookie`, the default, keeps sessions in an encrypted cookie, so they need no storage.
+- `cookie`, the default, keeps the session in an encrypted cookie, so it needs no storage.
 - `file` keeps sessions in `storage/framework/sessions`.
-- `database` keeps sessions in a table, through your [database](database.md) connection.
-- `redis` keeps sessions in [Redis](redis.md). See [Redis sessions](#redis-sessions).
-- `memory` keeps sessions in memory and is mainly for testing.
+- `database` keeps sessions in a [table](#the-database-session-table) in your database.
+- `redis` keeps sessions in [Redis](#redis-sessions).
+- `memory` keeps sessions in the server's memory, and is mainly for tests.
 
-Sessions expire after `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted, and `SESSION_ENCRYPT=true` encrypts the data stored by the other drivers too. If you [exclude the session cookie from encryption](cookies.md#excluding-cookies-from-encryption), requests fail instead of trusting a cookie the browser could have written.
+Sessions expire after `SESSION_LIFETIME` minutes without a request, 120 by default. The `cookie` driver always encrypts the session. To encrypt the data that the other drivers store too, set `SESSION_ENCRYPT=true`:
 
-Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Everything in the session counts toward the limit, including the input and errors flashed after a form fails validation, so one long text field can fill the cookie. When the encrypted cookie is over 4 KB, the request fails in debug mode and in tests. Elsewhere, Laravel Rust reports the error and sends the response, but the browser keeps its previous session. If you see this error, store less in the session or use another driver.
+```ini
+SESSION_DRIVER=database
+SESSION_LIFETIME=120
+SESSION_ENCRYPT=false
+```
+
+The `cookie` driver suits small sessions. Browsers ignore cookies larger than 4 KB, and the limit includes the input and errors that a failed form flashes, so one long text field can fill the cookie. In debug mode and in tests, a session too large for its cookie fails the request. If you see this error, store less in the session or switch to the `database` or `redis` driver.
 
 <a name="the-database-session-table"></a>
 ### The database session table
 
-The `database` driver needs a table, which Laravel Rust doesn't create for you. Create it in a [migration](migrations.md):
+The `database` driver needs a table to hold the sessions. Create it in a [migration](migrations.md):
 
 ```rust
 // database/migrations/2026_01_01_000000_create_sessions_table.rs
@@ -59,43 +65,28 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Every request with a session writes its row, so each row describes the session as of its latest request:
+If your users have UUIDs, create `user_id` with `table.uuid("user_id")` instead. Each row records the logged-in user's ID, IP address, and user agent as of the session's latest request, so you may use the table to show users where they're signed in.
 
-| Column | Holds |
-| --- | --- |
-| `id` | The session ID. |
-| `user_id` | The ID of the user logged in through the [session guard](authentication.md#registering-a-guard), or `NULL` for a guest. If your users have UUIDs, create it with `table.uuid("user_id")` instead. |
-| `ip_address` | The client's IP address, as `request.ip()` reports it, through a [trusted proxy](middleware.md#trusting-proxies) when there is one. |
-| `user_agent` | The client's `User-Agent` header, up to its first 500 characters. |
-| `payload` | The session's data as JSON, encrypted when `SESSION_ENCRYPT=true`. |
-| `last_activity` | The Unix timestamp of the latest request. |
-
-Together, these let you show users where they're signed in. `SESSION_ENCRYPT` encrypts only the payload, so protect the IP addresses and user agents as you would any other personal data.
-
-`SESSION_CONNECTION` names the [database connection](database.md#configuration) to use and falls back to the default connection. `SESSION_TABLE` names the table, `sessions` by default. The table name may be qualified by its schema, such as `app.sessions`, and may contain only letters, digits, and underscores. Any other name stops the application from starting. Laravel Rust always reads sessions from the writer, never a [read replica](database.md#read-and-write-connections), and session queries never join a transaction you have open.
-
-A request updates its session's row only if the row existed when the request read the session. If another request deletes the row in the meantime, such as by logging out, the row stays deleted, and the next request with the old session cookie starts a new session. When a user changes their password with [`update_password`](authentication.md#changing-a-password), Laravel Rust deletes the rows of the user's other sessions.
-
-Laravel Rust treats a session that has been idle longer than `SESSION_LIFETIME` as missing. Its row stays in the table until cleanup. On 2 in 100 requests, the `lottery` setting's default, the request first deletes every expired session and then runs as usual. Set `config.session.lottery` to a [`Lottery`](lottery.md) to change the odds.
+The driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use another, set `SESSION_CONNECTION` or `SESSION_TABLE`. Laravel Rust deletes expired sessions from the table now and then, as requests come in.
 
 <a name="redis-sessions"></a>
 ### Redis sessions
 
-The `redis` driver needs the `redis` Cargo feature. Select it in your environment:
+The `redis` driver needs Laravel Rust's `redis` Cargo feature. Select it in your environment:
 
-```dotenv
+```ini
 SESSION_DRIVER=redis
 ```
 
-Laravel Rust keeps each session under one key: the [cache prefix](cache.md#configuration) followed by the session ID. `SESSION_CONNECTION` names the [Redis connection](redis.md#configuration) and falls back to the default connection. Unless `REDIS_URL` names a database, the default connection uses a different database from the `cache` connection, so `cache:clear` doesn't sign anyone out. Every request with a session writes its key again, with a lifetime of `SESSION_LIFETIME`, so Redis expires idle sessions without any cleanup.
+The driver uses your default [Redis connection](redis.md#configuration), or the one `SESSION_CONNECTION` names. Redis expires idle sessions itself, and clearing your cache doesn't sign anyone out.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
 
-Take the session as a handler argument. `Session` is in `laravel::prelude`:
+To use the session, take a `Session` argument in your handler. `Session` is in the [prelude](README.md#the-prelude):
 
 ```rust
-use laravel::session::Session;
+use laravel::prelude::*;
 
 pub async fn show(session: Session) -> String {
     let name: Option<String> = session.get("name");
@@ -104,77 +95,69 @@ pub async fn show(session: Session) -> String {
 }
 ```
 
-The session works beside other arguments, including `Valid<T>`, which reads the body:
+Route middleware may take a `Session` argument too. A route without a session, such as an `api` route, fails with a server error that says the session is missing. Where a request may have no session, call `request.session()` instead, which returns a `Result`.
 
-```rust
-pub async fn store(session: Session, Valid(login): Valid<Login>) -> laravel::Result<Redirect> {
-    session.regenerate()?;
-    session.put("email", login.email);
-
-    Ok(Redirect::route(dashboard, ()))
-}
-```
-
-On a route without a session, such as an `api` route, the request fails with a server error that explains what's missing. Route middleware may take the session as an argument too. Global middleware can't, because they run before the `web` group starts the session. Where there may be no session, call `request.session()`, which returns a `Result`. To check for a session, use `request.session().is_ok()`.
-
-> [!NOTE]
-> Laravel Rust saves the session after your handler returns and before it sends the response body. If you return a streamed response, make your session changes first, because Laravel Rust doesn't save changes made while the response streams.
+Laravel Rust saves the session after your handler returns, before it sends the response body. If you return a [streamed response](responses.md#streamed-responses), change the session before you return it.
 
 <a name="retrieving-data"></a>
 ### Retrieving data
 
-The `get` method deserializes a value into the type you ask for, and returns `None` when the key isn't there. Keys may use "dot" notation to reach into nested data:
+The `get` method returns a value as the type you ask for, or `None` when the session doesn't have it. Keys may use "dot" notation to reach into nested data:
 
 ```rust
-let name: Option<String> = session.get("name");
 let theme: Option<String> = session.get("settings.theme");
+
 let cart: Vec<u64> = session.get("cart.items").unwrap_or_default();
 ```
 
-To check whether an item is in the session, use `has`. It returns `false` for `null` values, while `exists` returns `true` even then:
+To determine whether the session has an item, use `has`. It returns `false` when the item is `null`. To include `null` items, use `exists`:
 
 ```rust
-if session.has("users") {
+if session.has("cart") {
     // ...
 }
 ```
 
-To retrieve an item and delete it in a single statement, use `pull`:
+To retrieve an item and delete it at once, use `pull`. To retrieve all of the session's data, use `all`:
 
 ```rust
-let value: Option<String> = session.pull("key");
+let coupon: Option<String> = session.pull("coupon");
 ```
-
-To retrieve all of the session's data, use `all`.
 
 <a name="storing-data"></a>
 ### Storing data
 
-To store data in the session, use `put`. It accepts any `Serialize` value:
+To store data in the session, use `put`. It accepts any value that implements `Serialize`:
 
 ```rust
-session.put("name", "Taylor");
+session.put("settings.theme", "dark");
 session.put("cart.items", vec![1, 2, 3]);
 ```
 
 <a name="flash-data"></a>
 ### Flash data
 
-To store data for the next request only, such as a status message after a form submission, use `flash`:
+Sometimes you only need an item for the next request, such as a status message after a form submission. `flash` stores an item that the session keeps for one more request:
 
 ```rust
-session.flash("status", "Task was successful!");
+use laravel::prelude::*;
 
-Ok(Redirect::back())
+pub async fn store(session: Session) -> laravel::Result<Redirect> {
+    // Create the task...
+
+    session.flash("status", "Task was successful!");
+
+    Ok(Redirect::back())
+}
 ```
 
-You can also flash it as part of the redirect with [`with`](responses.md#redirecting-with-flashed-session-data):
+You may also flash data as part of the redirect, with [`with`](responses.md#redirecting-with-flashed-session-data):
 
 ```rust
 Ok(Redirect::back().with("status", "Task was successful!"))
 ```
 
-To keep flash data around for one more request, use `reflash`, or `keep` for specific keys. To store flash data for the current request only, use `now`:
+To keep all of the flash data for another request, use `reflash`. To keep only some of it, use `keep`. To flash data for the current request only, use `now`:
 
 ```rust
 session.reflash();
@@ -186,86 +169,53 @@ session.now("status", "Task was successful!");
 <a name="deleting-data"></a>
 ### Deleting data
 
-The `forget` method removes a piece of data from the session. To remove all data from the session, use `flush`. It keeps the [CSRF token](csrf.md), so the user's open forms still submit:
+The `forget` method removes an item from the session. To remove all of the session's data, use `flush`. It keeps the [CSRF token](csrf.md), so the user's open forms still submit:
 
 ```rust
-session.forget("name");
+session.forget("cart");
+
 session.flush();
 ```
 
 <a name="regenerating-the-session-id"></a>
 ### Regenerating the session ID
 
-Regenerate the session ID when a user logs in to prevent session fixation:
+Give the session a new ID when a user logs in, so that an attacker who planted a session ID in the user's browser can't use it. [Authentication](authentication.md) does this for you when users log in. If you write your own login, call `regenerate`. The session keeps its data under the new ID:
 
 ```rust
 session.regenerate()?;
 ```
 
-The session keeps its data under the new ID. When the response is sent, Laravel Rust destroys the data stored under the old ID, so a cookie that holds the old ID starts an empty session. The `cookie` driver keeps the data in the cookie itself, so there's nothing on the server to destroy. A copy of an earlier cookie still works until it expires. Use a store driver, such as `database`, when logging out must revoke a session. When a user logs out, use `invalidate`, which removes all of the session's data and gives it a new ID:
+When a user logs out, `invalidate` removes the session's data and gives it a new ID. Authentication's `logout` calls it for you:
 
 ```rust
 session.invalidate()?;
 ```
 
-The session also holds the user's [CSRF token](csrf.md), available as `session.token()`. `regenerate` and `invalidate` both give the session a new token, and `regenerate_token` replaces only the token. Until it's regenerated or invalidated, a session keeps its ID, `session.id()`, from one request to the next.
+Both methods also give the session a new CSRF token. With a server-side driver, such as `database`, the old ID no longer works. The `cookie` driver keeps no data on the server, so a copy of an old session cookie keeps working until it expires. Use a server-side driver when logging out must end the session everywhere.
 
 <a name="concurrent-requests"></a>
-### Concurrent requests
+## Concurrent requests
 
-Each request reads the session when it starts and saves all of it when it finishes. When two requests for the same session overlap, such as from polling, prefetching, or parallel page loads, the one that finishes last saves the session as it read it plus its own changes. The other request's changes are lost. Laravel Rust has no way to make a route wait for other requests on the same session, so keep data that concurrent requests change, such as a shopping cart, in your database instead of the session.
+Each request reads the session when it starts and saves the whole session when it finishes. When two requests for the same session overlap, such as a page's parallel API calls, the request that finishes last overwrites the other's changes. Keep data that overlapping requests change, such as a shopping cart, in your database instead of the session.
 
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
 
-To keep sessions somewhere the built-in drivers don't cover, such as Memcached, implement the `laravel::session::SessionStore` trait:
-
-| Method | Contract |
-| --- | --- |
-| `read(id, lifetime)` | Return the opaque stored payload as `Some(String)`, or `None` for a missing or expired session. Storage failures return an error. |
-| `write(id, payload, lifetime, identity, write)` | Persist the payload and refresh its lifetime. `identity` has the client's `ip_address()` and `user_agent()`, for stores that keep them. `write` is `Write::Existing` when `read` found the session at the start of the request, and `Write::New` otherwise. Storage failures return an error. |
-| `destroy(id)` | Remove the session. Destroying a session that's already missing succeeds. |
-| `destroy_others(user_id, except)` | Optionally remove the user's sessions other than `except`, after a password change. `user_id` matches what `identity.user_id()` returned when `write` stored the session. The default does nothing. Laravel Rust logs failures without failing the request. |
-| `collect_garbage(lifetime)` | Optionally remove expired sessions. The default does nothing. Laravel Rust logs failures without failing the request. |
-
-A request can still be running when another request destroys its session, such as a logout in another tab. When the slower request writes, it stores the destroyed session again unless the store prevents it. If your store can write a key only when the key already exists, use that write for `Write::Existing`. For `Write::New`, create the session or overwrite an expired copy. The `database` driver works this way. The `file`, `memory`, and `redis` drivers always overwrite.
-
-The first three methods are required, and all of them are asynchronous. Stores must be `Send + Sync + 'static`. Laravel Rust handles serialization, encryption, cookies, IDs, and flash data, so your store saves payloads and returns them unchanged. Session IDs are 40 ASCII letters and digits, so they're safe to use in keys and file names.
-
-<a name="example-cloudflare-workers-kv"></a>
-### Example: Cloudflare Workers KV
-
-Let's sketch a package that stores sessions with a hypothetical `cloudflare_kv::Client`, which supports async `get`, `put` with a TTL, and `delete`, and returns errors that convert into `laravel::Error`.
-
-> [!WARNING]
-> [Workers KV is eventually consistent](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency), so writes and deletes may not be visible right away. That makes it a poor fit for sessions that you must invalidate immediately, such as on logout. This example shows the extension API, not a recommendation.
-
-Start with the package's configuration and store:
+To keep sessions somewhere the built-in drivers don't cover, such as Memcached, implement the `SessionStore` trait:
 
 ```rust
-use std::sync::Arc;
 use std::time::Duration;
 
-use cloudflare_kv::Client as KvClient;
-use laravel::config::{Config, Env};
-use laravel::container::Registrar;
-use laravel::foundation::ServiceProvider;
 use laravel::session::{Identity, SessionStore, Write};
 
-#[derive(Clone)]
-pub struct KvSessionConfig {
-    pub namespace: String,
-    pub prefix: String,
+pub struct MemcachedStore {
+    // Your Memcached client...
 }
 
-pub struct KvSessionStore {
-    client: Arc<KvClient>,
-    prefix: String,
-}
-
-impl SessionStore for KvSessionStore {
-    async fn read(&self, id: &str, _lifetime: Duration) -> laravel::Result<Option<String>> {
-        Ok(self.client.get(&format!("{}{id}", self.prefix)).await?)
+impl SessionStore for MemcachedStore {
+    async fn read(&self, id: &str, lifetime: Duration) -> laravel::Result<Option<String>> {
+        // Return the payload stored under the ID...
     }
 
     async fn write(
@@ -273,75 +223,52 @@ impl SessionStore for KvSessionStore {
         id: &str,
         payload: String,
         lifetime: Duration,
-        _identity: &Identity,
-        _write: Write,
+        identity: &Identity,
+        write: Write,
     ) -> laravel::Result<()> {
-        self.client.put(&format!("{}{id}", self.prefix), payload, lifetime).await?;
-        Ok(())
+        // Store the payload under the ID, and expire it after the lifetime...
     }
 
     async fn destroy(&self, id: &str) -> laravel::Result<()> {
-        self.client.delete(&format!("{}{id}", self.prefix)).await?;
-        Ok(())
+        // Delete the payload stored under the ID...
     }
 }
 ```
 
-The client expires keys using the lifetime passed to `put`, so this store doesn't need `collect_garbage`. A store without automatic expiration should check a session's age in `read` and implement `collect_garbage`, which Laravel Rust runs according to the session's `lottery` setting.
+Laravel Rust serializes and encrypts the session for you, so your store saves each payload and returns it unchanged:
 
-Next, register the client and store as singletons, and register a named driver that resolves the store:
+- `read` returns the payload stored under the ID, or `None` when there's none, or it's older than `lifetime`.
+- `write` stores the payload. `identity` holds the user's ID, IP address, and user agent, for stores that keep them.
+- `destroy` deletes a session, such as after its ID is regenerated.
+- `collect_garbage` is optional. Implement it to delete expired sessions when your storage doesn't expire them itself.
+
+Then register the store as a driver in `src/app.rs`, and select it with `SESSION_DRIVER=memcached`:
 
 ```rust
-pub struct KvSessionProvider;
+Application::configure()
+    .with_sessions(|sessions, _| {
+        sessions.extend("memcached", |_app| async { Ok(MemcachedStore {}) });
+    })
+```
 
-impl ServiceProvider for KvSessionProvider {
-    fn config(&self, config: &mut Config, env: &Env) {
-        config.set(KvSessionConfig {
-            namespace: env.get("KV_SESSION_NAMESPACE").unwrap_or_else(|| "sessions".to_owned()),
-            prefix: env.get("KV_SESSION_PREFIX").unwrap_or_else(|| "session:".to_owned()),
-        });
-    }
+The factory receives the [container](container.md), so it may resolve services, such as a client you registered as a singleton. A package registers its driver through `app.sessions()` in its [service provider's](providers.md) `register` method.
 
-    fn register(&self, app: &mut Registrar) {
-        app.singleton(async |app| {
-            let config = app.config().section::<KvSessionConfig>();
-            Ok(KvClient::new(&config.namespace)?)
-        });
+<a name="testing"></a>
+## Testing
 
-        app.singleton(async |app| {
-            let client = app.resolve::<KvClient>().await?;
-            let config = app.config().section::<KvSessionConfig>();
+Tests use the `memory` driver. To start a request with session data, use `with_session`. To check what the request left in the session, including flash data, use `assert_session_has` and `assert_session_missing`:
 
-            Ok(KvSessionStore { client, prefix: config.prefix.clone() })
-        });
+```rust
+use laravel::testing::prelude::*;
 
-        app.sessions().extend("cloudflare-kv", async |app| {
-            app.resolve::<KvSessionStore>().await
-        });
-    }
+#[laravel::test]
+async fn checking_out_empties_the_cart(app: Application) {
+    app.post("/cart/checkout")
+        .with_session(json!({ "cart": [1, 2] }))
+        .await
+        .assert_session_has("status", "Order placed!")
+        .assert_session_missing("cart");
 }
 ```
 
-Add the provider to your application, overriding its configuration if you need to:
-
-```rust
-laravel::Application::configure()
-    .with_providers(|providers| {
-        providers.add(KvSessionProvider);
-    })
-    .with_config(|config, _| {
-        config.section_mut::<KvSessionConfig>().prefix = "my-app:session:".to_owned();
-    })
-    .create();
-```
-
-Then select the driver in your environment:
-
-```dotenv
-SESSION_DRIVER=cloudflare-kv
-KV_SESSION_NAMESPACE=sessions
-```
-
-The driver factory receives the same container as singleton factories, so it can read the final configuration with `app.config()` and resolve services. `Arc<S>` implements `SessionStore` whenever `S` does, so the factory can return the resolved singleton. Only the selected driver's factory runs, and only the first time a request uses the session. An unregistered driver name fails `.try_create()`. A failing factory fails that request with a server error, and Laravel Rust runs the factory again for the next request.
-
-Driver names are case-insensitive, and a later registration replaces an earlier one, including the built-in drivers. Your application's `with_sessions` callbacks run after every provider's `register`. To select a custom driver in Rust instead of the environment, use `Driver::Custom("cloudflare-kv".to_owned())` or `"cloudflare-kv".parse::<Driver>()?`.
+[Testing](testing.md#cookies-and-sessions) shows how to carry a session from one request to the next.

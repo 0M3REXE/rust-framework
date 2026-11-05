@@ -57,7 +57,7 @@ async fn numeric_rules_and_messages_match_classic() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Order {
     #[validate(required, min_value = 1, max_value = 100, label = "order quantity")]
     quantity: u32,
@@ -73,7 +73,7 @@ struct Order {
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Extremes {
     #[validate(between(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727))]
     signed: i128,

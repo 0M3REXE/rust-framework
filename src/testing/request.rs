@@ -27,7 +27,12 @@ use crate::view::RenderedView;
 ///
 /// A URI with a scheme, such as `https://example.com/users`, is a full URL.
 /// Anything else is a path, with or without its leading `/`: `users` requests `/users`.
-/// Each method panics when the URI is invalid.
+/// A path goes to the scheme, host, and port in `APP_URL`, or to the host in a `Host`
+/// header over `APP_URL`'s scheme. Each method panics when the URI is invalid.
+///
+/// Requests come from `127.0.0.1`, and send `Sec-Fetch-Site: same-origin`, as a browser
+/// does on the application's own pages, so CSRF protection lets them through. To test the
+/// protection, send `sec-fetch-site: cross-site` with [`header`](TestRequest::header).
 pub trait MakesHttpRequests {
     /// Send a request with any method to the application.
     #[track_caller]

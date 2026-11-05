@@ -125,7 +125,7 @@ use serde::{Deserialize, Serialize};
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Signup {
     #[validate(required, ascii, alpha_dash, lowercase, min_length = 3, max_length = 20)]
     username: String,
@@ -223,7 +223,7 @@ struct Shipment {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Shipments {
     #[validate]
     shipments: Vec<Shipment>,

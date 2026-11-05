@@ -60,7 +60,7 @@ impl BroadcastFake {
     }
 
     /// Broadcasts with this exact wire name, including typed events and one-off messages.
-    pub fn broadcasted_named(&self, name: &str) -> Vec<Broadcasted> {
+    pub fn broadcast_named(&self, name: &str) -> Vec<Broadcasted> {
         self.recording
             .records()
             .iter()

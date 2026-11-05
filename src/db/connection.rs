@@ -279,7 +279,11 @@ impl<DB: Backend> Connection<DB> {
     /// Inside a pending transaction of this connection, the closure runs once in a savepoint, because a
     /// deadlock aborts the whole transaction, so only the outermost transaction can retry.
     /// Each failed attempt rolls back and discards callbacks before another attempt begins, and each
-    /// attempt calls a fresh clone of the closure.
+    /// attempt calls a fresh clone of the closure. The next attempt begins straight away, without a backoff.
+    ///
+    /// These errors retry: PostgreSQL serialization failures and deadlocks (`40001` and `40P01`), MySQL
+    /// and MariaDB deadlocks and lock wait timeouts (`1213` and `1205`), and SQLite's `BUSY` and `LOCKED`
+    /// errors. Constraint violations and the closure's own errors don't.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]

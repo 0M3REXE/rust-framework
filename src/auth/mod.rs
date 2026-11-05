@@ -718,6 +718,16 @@ pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>>
     Ok(id.map(|id| format!("{}:{id}", guard.user_type())))
 }
 
+/// `Ok(true)` when the request has a logged-in user, for `#[validate(authenticated)]`. A guest
+/// gets what [`Authenticate`] gives one: a redirect to the login page, or a `401`.
+#[doc(hidden)]
+pub async fn __authenticated(request: &Request) -> Result<bool> {
+    match request_user_id(request).await? {
+        Some(_) => Ok(true),
+        None => Err(middleware::unauthenticated()),
+    }
+}
+
 /// Whether the password matches the request's user's, for code that doesn't know the user type,
 /// such as the `current_password` validation rule. The user is the one a request guard
 /// authenticated, or else the session guard's.

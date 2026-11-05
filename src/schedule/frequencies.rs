@@ -10,6 +10,8 @@ const DAY_OF_WEEK: usize = 4;
 impl Task {
     /// Replace the five-field minute cron expression. Seconds and years are not accepted.
     /// Restricted day-of-month and day-of-week fields match either field, not both.
+    /// Fields support lists, ranges, steps, month and weekday names, and the `L`, `W`, and `#`
+    /// calendar expressions, but not aliases such as `@daily`.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {

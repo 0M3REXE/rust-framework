@@ -53,7 +53,7 @@ impl UserProvider for Users {
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Registration {
     #[validate(required, email, unique("users"))]
     email: String,
@@ -70,42 +70,42 @@ struct Registration {
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct EditUser {
     #[validate(required, unique("users", "email", ignore = route("user")))]
     email: String,
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct EditTeam {
     #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
     name: String,
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct JoinTeam {
     #[validate(required, exists("teams", "id", filter = col("archived_at").is_null()))]
     team_id: i64,
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Invitation {
     #[validate(required, email)]
     email: String,
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct RenameTeam {
     #[validate(required, max_length = 10)]
     name: String,

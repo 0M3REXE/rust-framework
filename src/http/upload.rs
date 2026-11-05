@@ -38,6 +38,9 @@ use crate::error::{Error, Result};
 /// request and every clone are done with it. To keep it, use
 /// [`store`](UploadedFile::store) to copy it to a storage disk.
 ///
+/// Temporary files go in the system's temporary directory, which `TMPDIR` changes. Some
+/// containers keep that directory in memory, so make sure it has room for the largest uploads.
+///
 /// A [validated struct](crate::validation) can hold one, with the file's rules on the field.
 #[derive(Clone)]
 pub struct UploadedFile(Arc<Stored>);
@@ -52,7 +55,9 @@ struct Stored {
 
 impl UploadedFile {
     /// Persist this upload under a generated filename on the default disk.
-    /// Use `.disk("s3")` before awaiting to select another disk.
+    /// Use `.disk("s3")` before awaiting to select another disk. The filename gets an extension
+    /// when the file's contents are a recognized format. Awaiting returns the path relative to
+    /// the disk's root.
     pub fn store(&self, directory: impl Into<String>) -> PendingStore<'_> {
         PendingStore {
             file: self,

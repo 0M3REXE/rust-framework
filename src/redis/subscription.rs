@@ -17,7 +17,8 @@ const MAX_DELAY: Duration = Duration::from_secs(5);
 /// The [messages](Message) of a subscription, as a [`Stream`]. The subscription has its own connection, and
 /// dropping the subscription closes that connection.
 ///
-/// When the connection is lost, the subscription reconnects and subscribes again, retrying for up to 30 seconds.
+/// When the connection is lost, the subscription reconnects and subscribes again, retrying for up to 30 seconds,
+/// with a growing wait of up to 5 seconds between attempts, and logs a warning for each attempt.
 /// Messages published while it's reconnecting are lost. If it can't reconnect in time, the stream ends.
 pub struct Subscription(BoxStream<'static, Message>);
 

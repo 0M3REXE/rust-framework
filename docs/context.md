@@ -1,7 +1,7 @@
 # The context
 
 - [Introduction](#introduction)
-- [What the context holds](#what-the-context-holds)
+- [What needs a request](#what-the-context-holds)
 - [Memoizing with once](#memoizing-with-once)
     - [Keyed values](#keyed-values)
     - [Once closures](#once-closures)
@@ -13,81 +13,85 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust keeps track of the work at hand for you, so helpers such as `laravel::url::route`, `laravel::resolve`, and `laravel::once` never ask for the application or the request. They read the current context, which holds the application's routes, services, and configuration, plus values for the current work:
+Laravel Rust keeps track of the work at hand for you, so helpers such as `laravel::config`, `laravel::url::route`, and `laravel::resolve` never ask you to pass the application or the request. They read the current context, which holds the application's configuration, routes, and services, along with values for the current request or command.
+
+That means any function in your application may build a URL or resolve a service, without threading the application through its arguments:
 
 ```rust
-pub fn team_url(team: &Team) -> laravel::Result<String> {
-    laravel::url::route(teams::show, team.id)
+use crate::http::handlers::users;
+use crate::models::User;
+
+pub fn profile_url(user: &User) -> laravel::Result<String> {
+    laravel::url::route(users::show, user.id)
 }
 ```
 
-Each request and console command runs in its own context. Other work, such as a test, can run in one with `app.scope(..)`.
+Each request and console command runs in its own context, and so do your jobs, listeners, and scheduled tasks. Tests and other code may run in one with [`app.scope(..)`](#working-outside-a-request).
 
 <a name="what-the-context-holds"></a>
-## What the context holds
+## What needs a request
 
-Most helpers need only the application. A few need an actual request:
+Most helpers need only the application, so they work in any context: in a request, a command, a job, or a test. A few need an actual request:
 
-| Helper | Needs | Works in |
-| --- | --- | --- |
-| `laravel::config`, `laravel::resolve`, `laravel::crypt::*` | The application | Any context |
-| `laravel::url::route`, `laravel::url::to` | The application | Any context. URLs start with the request's host, or else `APP_URL`. |
-| `laravel::now` | The application | Any context, at the time a test traveled to, if any |
-| `laravel::once`, `laravel::once_for` | A context | Any context, memoizing until it ends |
-| `laravel::view`'s `render`, `laravel::view::vite`, `laravel::view::exists` | The application | Any context |
-| `laravel::view::share` | A context | Any context, for the views it renders |
-| `laravel::context::add`, `get`, and related functions | A context | Any context, until it ends |
-| `laravel::report` | The application | Any context. Outside the application, it only logs. |
-| `laravel::cookie`'s functions | A request | Requests only |
-| `Redirect::back` | A context | Any context. Without a request, it goes to the home page. |
-| `laravel::session::csrf_token`, `laravel::session::csrf_field` | A request with a session | The `web` group's routes |
+| Helper | Works in |
+| --- | --- |
+| `laravel::cookie`'s functions | Requests only |
+| `laravel::session::csrf_token`, `laravel::session::csrf_field` | Routes in the `web` group, which start the session |
+| `laravel::url::route`, `laravel::url::to` | Any context. URLs start with the request's host, or `APP_URL` outside a request |
+| `Redirect::back` | Any context. Outside a request, it goes to the home page |
 
 <a name="memoizing-with-once"></a>
 ## Memoizing with once
 
-Mark an async function with `#[laravel::once]` to compute its result once per context. Later calls get a copy of the first result:
+Sometimes several parts of a request need the same value, such as a count that both the handler and a shared Inertia prop show. Rather than query it twice, mark an async function with `#[laravel::once]`. Its body runs once per request, and later calls get a copy of the first result. You may put these functions in any module, such as `src/models/mod.rs`, next to your models:
 
 ```rust
+use crate::models::User;
+
 #[laravel::once]
-pub async fn current_team() -> laravel::Result<Option<Team>> {
-    Ok(laravel::resolve::<Teams>().await?.current().await)
+pub async fn user_count() -> laravel::Result<u64> {
+    User::query().count().await
 }
 ```
 
-The body runs only once, even when several callers run at the same time, and the next request starts fresh. If one caller stops waiting, such as on a timeout, the others still get the same result, and the body doesn't run again. Every caller gets a clone of the value, so return an `Arc` if the value is large. `once` remembers an error like any other result.
+The body runs only once, even when several callers ask at the same time, and the next request starts fresh. Every caller gets a clone of the value, so the value must implement `Clone`. Return an `Arc` if the value is large. `once` remembers an error like any other result.
 
 <a name="keyed-values"></a>
 ### Keyed values
 
-When the value depends on arguments, the arguments are its key. Each distinct argument gets its own value, computed once:
+When the value depends on arguments, the arguments are its key. Each distinct argument gets its own value, computed once per request:
 
 ```rust
+use crate::models::User;
+
 #[laravel::once]
-pub async fn find_user(id: u64) -> laravel::Result<Option<User>> {
-    Ok(laravel::resolve::<Users>().await?.find(id).await)
+pub async fn find_user(id: i64) -> laravel::Result<Option<User>> {
+    User::find(id).await
 }
 ```
 
-Arguments must be owned values that can be hashed, such as a `u64` or a `String` rather than a `&str`. The function can't be generic or take `self`, and its body must be `Send`, because whichever caller is waiting runs it.
+Arguments must be owned values that can be hashed, such as an `i64` or a `String`, not a `&str`. The function can't be generic or take `self`.
 
 <a name="once-closures"></a>
 ### Once closures
 
-To memoize a value computed in the middle of a function, use the `once` and `once_for` functions. Both take a closure, and `once_for` also takes the key:
+To memoize a value in the middle of a function, use the `laravel::once` and `laravel::once_for` functions. Both take a closure, and `once_for` also takes the key:
 
 ```rust
-pub async fn find_user(id: u64) -> laravel::Result<Option<User>> {
-    laravel::once_for(id, async |id| Ok(laravel::resolve::<Users>().await?.find(id).await)).await
+use crate::models::User;
+
+pub async fn find_user(id: i64) -> laravel::Result<Option<User>> {
+    laravel::once_for(id, async |id| User::find(id).await).await
 }
 ```
 
 > [!NOTE]
-> The closures you pass to `once` and `once_for` can't capture variables. A closure that captures one doesn't compile. Pass whatever the value depends on as the key instead.
+> The closures you pass to `once` and `once_for` can't capture variables, and a closure that captures one doesn't compile. Pass whatever the value depends on as the key instead.
 
 <a name="adding-values"></a>
 ## Adding values
 
-The context can also hold your own values, such as the tenant a request is for. Every log message written in the context carries them:
+The context can also hold your own values, such as the tenant a request is for. Every log message written in the context carries them, so you can find every line a tenant's request logged:
 
 ```rust
 laravel::context::add("tenant", "acme");
@@ -95,63 +99,54 @@ laravel::context::add("tenant", "acme");
 let tenant: Option<String> = laravel::context::get("tenant");
 ```
 
-See [Adding context](logging.md#adding-context) in the logging docs for more, including hidden values that stay out of your logs.
+See [Adding context](logging.md#adding-context) in the logging guide for more, including hidden values that stay out of your logs.
 
 <a name="working-outside-a-request"></a>
 ## Working outside a request
 
-`app.scope(..)` runs an async closure inside the application without a request, and boots the application first if needed. [Application tests](testing.md#unit-and-application-tests) create this scope for you:
+`app.scope(..)` runs an async closure inside the application without a request, booting the application first if needed. Inside a scope, URLs start with your `APP_URL`, and `once` remembers values until the scope ends.
+
+[Application tests](testing.md#unit-and-application-tests) with an `Application` argument already run in a scope, so they can call your helpers directly:
 
 ```rust
-#[laravel::test]
-async fn the_current_team_is_found(_app: laravel::Application) -> laravel::Result<()> {
-    let team = current_team().await?;
+use app::models::User;
+use laravel::model::create;
+use laravel::testing::prelude::*;
 
-    assert!(team.is_some());
+#[laravel::test]
+async fn users_are_found_by_id(_app: Application) -> laravel::Result<()> {
+    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+
+    let found = app::models::find_user(user.id).await?;
+
+    assert_eq!(found.map(|found| found.email), Some(user.email));
+
     Ok(())
 }
 ```
 
-Inside a scope, URLs start with your `APP_URL`, and each scope memoizes separately, like each request.
-
 <a name="spawned-tasks"></a>
 ## Spawned tasks
 
-A task you spawn with `tokio::spawn` doesn't have a context. Use [`laravel::task::spawn`](tasks.md#spawned-tasks) instead. It carries the current context and tracing span into the new task:
+A task you spawn with `tokio::spawn` doesn't have a context, so helpers inside it panic. Use [`laravel::task::spawn`](tasks.md#spawned-tasks) instead. It carries the current context and tracing span into the new task:
 
 ```rust
 let handle = laravel::task::spawn(async {
-    laravel::url::route(home, ())
+    laravel::url::to("/users")
 });
-let url = handle.await??;
+
+let url = handle.await?;
 ```
 
-If you need `tokio::spawn` directly, run the task's future in the context with `Context::scope`, and instrument its tracing span yourself:
-
-```rust
-use laravel::context::Context;
-
-let context = Context::current().expect("handling a request");
-
-tokio::spawn(context.scope(async {
-    let url = laravel::url::route(home, ());
-    // ...
-}));
-```
-
-Either way, the spawned task shares the context. `once` still computes each value only once, and the task's log messages carry the values you've [added](#adding-values).
-
-See [Concurrency and tasks](tasks.md) for concurrent operations, blocking work, and managed background tasks.
+The spawned task shares the context, so `once` still computes each value only once, and the task's log messages carry the values you've [added](#adding-values). See [Concurrency and tasks](tasks.md) for running work concurrently and in the background.
 
 <a name="outside-the-application"></a>
 ## Outside the application
 
-Calling one of these helpers outside the application, such as in a task spawned without its context, is a bug in your code. The helper panics and names itself:
+Calling one of these helpers outside the application, such as in a task spawned with `tokio::spawn`, is a bug in your code. The helper panics and names itself:
 
 ```text
 `laravel::url::to()` can only be used inside the application: while it handles a request or runs a command, in `Application::scope`, or in a task spawned with `laravel::task::spawn`
 ```
 
-That includes `laravel::now`, `once`, and cache stores. A test without an `Application` argument has no context either, so give the test one when the code it calls uses these helpers.
-
-Failures that can happen at runtime are errors instead. For example, `laravel::url::route` returns an `Err` when a route parameter is missing.
+A test without an `Application` argument has no context either. If the code it calls uses these helpers, give the test an `Application` argument.

@@ -180,7 +180,9 @@ impl Client {
     /// Configure the underlying reqwest transport, such as its certificates, proxy or redirect
     /// policy. Callbacks run in order when the transport is built, after the client's connect
     /// timeout is set. Concurrent first requests may run them concurrently, so keep them free of
-    /// side effects. Request timeouts, hooks, retries and fakes still apply.
+    /// side effects. Request timeouts, hooks, retries and fakes still apply. Set response deadlines
+    /// with [`timeout`](Self::timeout): a timeout set on the transport also limits streamed
+    /// responses, even when the client's timeout is zero.
     ///
     /// ```
     /// use laravel::http::client::{Client, reqwest};
@@ -211,7 +213,8 @@ impl Client {
     /// they were added, once for each request, before client defaults and body headers are applied.
     /// Inspect the request's [`url`](PendingRequest::url), [`method`](PendingRequest::method),
     /// [`header_value`](PendingRequest::header_value) or [`body_bytes`](PendingRequest::body_bytes)
-    /// to limit a hook to one API or sign its buffered body.
+    /// to limit a hook to one API or sign its buffered body. Later hooks can still change the
+    /// request, so add a signing hook last.
     ///
     /// ```
     /// use laravel::http::client::Client;

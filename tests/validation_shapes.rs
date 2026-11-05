@@ -41,7 +41,7 @@ async fn collection_shapes_match_classic_error_maps_and_unexpected_key_messages(
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Preferences {
     #[serde(alias = "settings")]
     #[validate(
@@ -54,7 +54,7 @@ struct Preferences {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Tags {
     #[serde(alias = "labels")]
     #[validate(
@@ -72,7 +72,7 @@ struct Tags {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct LiteralKeys {
     #[validate(allowed_keys("a.b", "*", ""), required_keys("a.b", "*"))]
     values: BTreeMap<String, Value>,
@@ -94,14 +94,14 @@ struct Group {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Buckets {
     #[validate(each(list, label = "bucket", messages(list = "Bucket :position must be a list.")))]
     buckets: Vec<Vec<Option<String>>>,
@@ -114,7 +114,7 @@ struct User {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct UserInput {
     #[validate(allowed_keys("name"), required_keys("name"), nested)]
     user: User,

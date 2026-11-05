@@ -27,7 +27,10 @@ pub(super) const LIMIT: u64 = 25 * 1024 * 1024;
 /// ```
 ///
 /// Bytes and uploads are read when you create the attachment. Storage files, local paths, and
-/// URLs are read when the email is sent, so a queued email carries only their location.
+/// URLs are read when the email is sent, so a queued email carries only their location. A queued
+/// email's job holds bytes and uploads encrypted and Base64-encoded, at about 2.4 times their size,
+/// which can pass a queue's message limit, such as SQS's 1 MiB. The queue encrypts the job, not a
+/// stored file, so a storage attachment is as private as its disk.
 #[derive(Clone)]
 pub struct Attachment {
     source: Source,

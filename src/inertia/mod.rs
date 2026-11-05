@@ -272,7 +272,13 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 }
 
 /// Listen for a broadcast event, for a [live](Prop::live) prop: one
-/// listener on each of the event's channels, for its broadcast name.
+/// listener on each of the event's channels, for its broadcast name. It
+/// doesn't dispatch the event or call `broadcast_when`.
+///
+/// Props that listen for the same event refresh together, in one request.
+/// A live prop may also be deferred, optional, once or always. The page
+/// lists its listeners even when the response leaves the prop out, and the
+/// client refreshes an optional live prop only after the page has loaded it.
 ///
 /// ```no_run
 /// use laravel::event::Event;

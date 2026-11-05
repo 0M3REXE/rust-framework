@@ -13,7 +13,7 @@ use super::InvalidInput;
 /// use laravel::validation::{Validate, ValidationError};
 ///
 /// #[derive(serde::Deserialize, Validate)]
-/// #[validate(public)]
+/// #[validate(anyone)]
 /// struct Input {
 ///     #[validate(required)]
 ///     name: String,

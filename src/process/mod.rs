@@ -25,6 +25,24 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! A run returns once the process exits. It doesn't wait for programs the process started in the
+//! background, such as a server launched with `&`, and its result leaves out what they write
+//! afterward. Passing a whole command line as one argument, such as `Process::new(["node
+//! report.js"])`, fails to start, with an error that says to split the arguments. Without an
+//! inherited `PATH`, Unix looks for the program in a short default list of directories. A negative
+//! timeout counts as zero.
+//!
+//! On Unix, each process leads its own process group. Signals, [`RunningProcess::stop`],
+//! timeouts, and dropping the process reach the whole group, so they also stop the programs it
+//! started. Pressing Ctrl+C signals the application but not the process, which stops when the
+//! application drops it. When a process exits on its own, programs it started in the background
+//! keep running, as does a program that moves to its own process group.
+//!
+//! Output without a line ending, such as a prompt or a progress bar redrawn with `\r`, reaches
+//! [`Process::on_output`] and [`RunningProcess::chunks`] right away. A chunk can end mid-word, so
+//! [`RunningProcess::wait_until`] can miss text split across two chunks. A started fake has already
+//! finished when `start` returns.
 
 mod driver;
 mod fake;

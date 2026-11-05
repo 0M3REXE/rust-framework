@@ -15,7 +15,7 @@ use std::borrow::Borrow;
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct NewUser {
     #[validate(required, max_length = 5)]
     name: String,
@@ -25,7 +25,7 @@ struct NewUser {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Address {
     #[validate(required)]
     city: String,
@@ -281,7 +281,7 @@ async fn rule_semantics_and_messages_match_classic_fixtures() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[serde(rename_all = "camelCase")]
 #[expect(dead_code, reason = "only decoding is exercised")]
 struct Renamed {
@@ -485,7 +485,7 @@ async fn inertia_redirects_and_version_reload_preserve_errors() {
 
 #[cfg(any(feature = "minijinja", feature = "inertia"))]
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public, form = "login")]
+#[validate(anyone, form = "login")]
 struct Login {
     #[validate(required)]
     email: String,
@@ -616,7 +616,7 @@ async fn inertia_pages_receive_a_forms_errors_under_its_name() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validated")]
 struct ChangePassword {
     #[validate(required, max_length = 5)]
@@ -720,7 +720,7 @@ async fn debug_output_of_a_validated_request_redacts_password_typed_fields() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 #[expect(dead_code, reason = "only validated")]
 struct NewPost {
     #[validate(required)]

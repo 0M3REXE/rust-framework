@@ -1,5 +1,10 @@
 //! Lifecycle events dispatched as scheduled tasks start, finish, fail or are skipped.
 //!
+//! A failed task dispatches [`ScheduledTaskFinished`] and then [`ScheduledTaskFailed`]. A failed
+//! constraint or election dispatches only `ScheduledTaskFailed`. A task that its environment or
+//! calendar excludes dispatches nothing. A listener's error makes `schedule:run` fail, but doesn't
+//! stop any task.
+//!
 //! ```
 //! use laravel::Application;
 //! use laravel::event::Event;

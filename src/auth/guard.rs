@@ -548,7 +548,8 @@ impl<U: Authenticatable> Auth<U> {
 
     /// Hash and store a new password for the logged-in user, through the provider. Sessions and
     /// remember cookies on the user's other devices stop working, and this one carries on with a
-    /// new session ID.
+    /// new session ID. With the `database` and `memory` session drivers, the user's other stored
+    /// sessions are deleted too. With other drivers, they last until they expire.
     ///
     /// ```no_run
     /// # use laravel::auth::{Auth, Authenticatable};
@@ -758,7 +759,8 @@ impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
 }
 
 impl<U: Authenticatable> PendingLogin<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    /// Also remember the user with a cookie, so they stay logged in after the session ends. The
+    /// encrypted `remember_web` cookie lasts 400 days, and holds the user's remember token.
     pub fn remember(mut self, remember: bool) -> Self {
         self.remember = remember;
         self
@@ -793,7 +795,8 @@ impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
 }
 
 impl<U: Authenticatable> PendingAttempt<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    /// Also remember the user with a cookie, so they stay logged in after the session ends. The
+    /// encrypted `remember_web` cookie lasts 400 days, and holds the user's remember token.
     pub fn remember(mut self, remember: bool) -> Self {
         self.remember = remember;
         self

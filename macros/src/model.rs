@@ -381,9 +381,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             /// The first row that meets `condition`, or a new row when none does. The new row takes
             /// the `column = value` comparisons that `condition` joins with `&`, and `values`
-            /// replaces them. When the insert violates a unique index, because another request
-            /// inserted the row after the lookup, it returns that row. Inside a transaction, the
-            /// insert runs in a savepoint, so the violation doesn't end the transaction.
+            /// replaces them. `eq(None)` and `is_null()` give the column NULL. When the insert
+            /// violates a unique index, because another request inserted the row after the lookup,
+            /// it returns that row. Without a unique index, both requests insert a row. Inside a
+            /// transaction, the insert runs in a savepoint, so the violation doesn't end the
+            /// transaction.
             #[track_caller]
             #vis fn first_or_create(
                 condition: impl ::laravel::db::IntoCondition,
@@ -395,7 +397,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             /// The first row that meets `condition`, updated with the columns of `values`, or a new
             /// row when none does. The new row takes the `column = value` comparisons that
             /// `condition` joins with `&`, and `values` replaces them. When the insert violates a
-            /// unique index, it updates the first row that meets `condition` instead.
+            /// unique index, it updates the first row that meets `condition` instead, unless the
+            /// create also creates related models, when it returns the database error.
             #[track_caller]
             #vis fn update_or_create(
                 condition: impl ::laravel::db::IntoCondition,
@@ -405,7 +408,9 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// Insert `rows`, and update the `updates` columns of rows that conflict on the
-            /// `unique_by` columns instead.
+            /// `unique_by` columns instead. Returns the number of affected rows, and MySQL counts an
+            /// updated row twice. It runs no hooks and dispatches no events. A row that creates a
+            /// related model fails before any query runs.
             #[track_caller]
             #vis fn upsert<V: ::laravel::model::IntoCreate<Self>>(
                 rows: impl ::core::iter::IntoIterator<Item = V>,
@@ -464,7 +469,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// Reload the model from its row, and reload the relations that were loaded, or fail
-            /// with `ModelNotFound` when the row is gone.
+            /// with `ModelNotFound` when the row is gone and leave the model as it was.
             #[track_caller]
             #vis fn refresh(&mut self) -> #future<Output = #result<()>> + #send + '_ {
                 let fresh = ::laravel::model::__refresh(self);

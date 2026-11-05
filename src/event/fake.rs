@@ -15,6 +15,11 @@ use crate::testing::{FakeGuard, FakeStack};
 /// HTTP requests, console commands and application scopes share the same fake.
 /// Separate applications never share fake state.
 ///
+/// A faked [`dispatch_background`](super::dispatch_background) records the event before it
+/// returns. Inside a database transaction, the fake records an
+/// [`#[event(after_commit)]`](derive@super::Event) event when the transaction commits, and not
+/// at all if it rolls back.
+///
 /// # Panics
 ///
 /// Panics outside an application context.

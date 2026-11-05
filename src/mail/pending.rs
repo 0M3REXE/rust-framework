@@ -98,8 +98,9 @@ impl PendingMail {
     /// ```
     ///
     /// Awaiting renders the email and dispatches a delivery job holding it, encrypted with the
-    /// application key. Like other jobs, the delivery job waits for the current database
-    /// transaction to commit. It allows three attempts, ten seconds and then a minute apart.
+    /// application key. A worker decrypts it with the current key or a previous key. Like other
+    /// jobs, the delivery job waits for the current database transaction to commit. It allows
+    /// three attempts, ten seconds and then a minute apart.
     #[track_caller]
     pub fn queue<M: Mailable>(self, mailable: M) -> PendingQueue<M> {
         PendingQueue {

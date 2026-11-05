@@ -122,8 +122,9 @@ impl NotificationFake {
     /// # Ok(()) }
     /// ```
     ///
-    /// The fake recognizes the notifiable by its address and number for each channel the
-    /// notification lists, so two notifiables with the same address and number count as one.
+    /// The fake recognizes the notifiable by its address, number, and Slack and package routes for
+    /// each channel the notification lists, so two notifiables that return the same ones count as
+    /// one.
     ///
     /// # Panics
     ///

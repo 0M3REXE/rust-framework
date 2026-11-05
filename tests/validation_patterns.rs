@@ -43,7 +43,7 @@ async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differenc
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Endpoint {
     #[serde(alias = "account")]
     #[validate(required, uuid = 7, label = "account ID")]
@@ -63,7 +63,7 @@ struct Endpoint {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct PatternInput {
     #[serde(alias = "product_code")]
     #[validate(bail, required, regex = r"\A[A-Z]{3}-[0-9]{4}\z", label = "product code")]
@@ -84,7 +84,7 @@ struct PatternInput {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct Batch {
     #[validate]
     endpoints: Vec<Endpoint>,
@@ -102,7 +102,7 @@ struct DecodedItem {
 }
 
 #[derive(Deserialize, Validate)]
-#[validate(public)]
+#[validate(anyone)]
 struct DecodedBatch {
     #[serde(alias = "entries")]
     #[validate]

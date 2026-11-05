@@ -30,6 +30,45 @@
 //! `cloud`, `sync` or `discard` driver, or a driver an application or package registered with
 //! [`Drivers::extend`]. A connection's driver is created when a job is first pushed to it, or a
 //! worker first works it.
+//!
+//! # Running jobs
+//!
+//! Each job runs in a fresh application context that starts with the dispatching context's
+//! values. Values a job adds carry on to its `failed` hook, the callbacks it causes, and the next
+//! job in its chain. Its log lines carry a `job` span with its ID, name, connection, queue and
+//! attempt number.
+//!
+//! Before each run, the worker fails a job for good, without running it, when its `retry_for`
+//! has passed, or when it has no `retry_for` and has already run `tries` times. A run that fails
+//! fails the job for good when the job called [`Attempt::fail`] or can't be decoded, when the run
+//! was its last, or when it used up the job's `max_errors`. Otherwise the worker retries the job
+//! after the backoff for that run's number. A release uses up a run too, so a retry after a
+//! release waits as if the release had failed. A job that fails for good is removed from its
+//! queue and kept with the failed jobs, then its `failed` hook runs, [`events::JobFailed`] is
+//! dispatched, and its error is reported. A job that can't be decoded doesn't run its `failed`
+//! hook or dispatch events.
+//!
+//! `queue:retry` pushes a failed job back with its ID, all its tries, and a fresh `retry_for`.
+//! When it succeeds, its chain continues, and a batch stops counting it as failed. A retried job
+//! on an SQS FIFO queue gets a new deduplication ID.
+//!
+//! # Workers
+//!
+//! `queue:work` fails for the `sync` and `discard` connections. When its backend is unavailable,
+//! a worker reports the error and tries again, doubling its wait up to a minute, or with
+//! `--stop-when-empty`, exits with status 1. A worker that's killed leaves its jobs reserved until
+//! their reservations lapse, about a minute later, and the interrupted run counts as an attempt
+//! and as an error toward `max_errors`.
+//!
+//! `queue:restart` and `queue:pause` reach workers through the default cache store. With the
+//! `memory` store, `queue:restart` warns that other processes won't see it, and with the
+//! `discard` store, it fails. An idle worker sees a restart after its current sleep or long
+//! poll, and a worker that started after the restart ignores it. While a worker can't read the
+//! cache, it logs a warning, keeps working, and uses the pauses it last read.
+//!
+//! `queue:pause --all` is separate from pauses of single queues: `queue:continue --all` doesn't
+//! resume a queue paused by name, and `queue:continue emails` doesn't resume `emails` while every
+//! queue is paused. A `--stop-when-empty` worker whose queues are all paused stops.
 
 mod attempt;
 mod batch;
@@ -221,6 +260,10 @@ pub use laravel_rust_macros::job_middleware as middleware;
 /// [`Section<T>`](struct@crate::config::Section) config sections, in any order. A chain calls only
 /// `catch` methods that don't take a `&Batch`.
 ///
+/// A callback isn't retried. Its error or panic is reported, and the job still counts as it
+/// ended. If the worker stops before calling it, it doesn't run, so dispatch a job from it for
+/// work that must happen.
+///
 /// ```no_run
 /// use laravel::container::Inject;
 /// use laravel::queue::{Batch, callback};
@@ -373,7 +416,9 @@ impl QueueManager {
 
     /// Count the jobs on a connection's queue by state, or return `None` when its driver can't.
     ///
-    /// The `sync` and `discard` connections keep no jobs, so their counts are zero.
+    /// The `sync` and `discard` connections keep no jobs, so their counts are zero. On SQS, the
+    /// counts are estimates, `oldest_pending` is `None`, and a released job counts as reserved
+    /// until its delay passes.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -658,7 +703,7 @@ pub fn chain<Kind>(jobs: impl IntoJobs<Kind>) -> PendingChain {
 /// types, or an iterable of jobs of one type. Iterables are consumed and encoded immediately.
 ///
 /// Awaiting returns the jobs' [`JobId`]s, in order. Unlike a [`batch`], the jobs aren't tracked
-/// together, so they need no batches tables. Inside a database transaction, the jobs wait for the
+/// together, so they need no batches tables. A debounced job is pushed on its own. Inside a database transaction, the jobs wait for the
 /// transaction to commit, and are discarded if it rolls back.
 ///
 /// # Errors
