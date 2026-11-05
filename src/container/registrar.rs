@@ -353,8 +353,10 @@ impl Registrar {
     /// Register a service built anew by an async factory on every resolution.
     ///
     /// Concurrent resolutions run independent factories. Cloning the returned handle
-    /// shares that particular instance. A transient binding has no per-request lifetime. A singleton
-    /// that stores the service keeps the instance it received when it was built.
+    /// shares that particular instance. A transient binding has no per-request lifetime, but its
+    /// factory runs in the context that resolves it, so it sees the request's
+    /// [context values](crate::context) and URL. A singleton's factory runs in a context of its
+    /// own, and a singleton that stores the service keeps the instance it received when it was built.
     /// Later registrations under the same type replace this one.
     ///
     /// ```

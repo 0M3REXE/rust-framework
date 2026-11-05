@@ -123,6 +123,10 @@ impl BuildScope {
         }))
     }
 
+    pub(crate) fn is_transient(&self) -> bool {
+        matches!(self.0.lifetime, Lifetime::Transient)
+    }
+
     pub(crate) fn active(&self) -> bool {
         !self.0.done.load(Ordering::Acquire)
     }

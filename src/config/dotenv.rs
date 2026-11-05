@@ -2,7 +2,7 @@ use std::io;
 use std::path::Path;
 
 /// The file's assignments. A mistake names its line and variable but never the line's text,
-/// which may hold secrets...
+/// which may hold secrets.
 pub fn parse(contents: &str) -> Result<Vec<(String, String)>, String> {
     // dotenvy skips the byte order mark only when loading, not when iterating...
     let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);

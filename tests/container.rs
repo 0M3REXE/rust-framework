@@ -266,6 +266,32 @@ async fn transient_bindings_are_fresh_per_resolution_but_keep_shared_dependencie
 }
 
 #[tokio::test]
+async fn transient_factories_run_in_the_resolving_request_and_singletons_dont() {
+    struct Tenant(Option<String>);
+    struct SharedTenant(Option<String>);
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services(|services| {
+            services.bind(|_| async { Ok(Tenant(laravel::context::get("tenant"))) });
+            services.singleton(|_| async { Ok(SharedTenant(laravel::context::get("tenant"))) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/tenant", || async {
+                    laravel::context::add("tenant", "acme");
+                    let tenant = laravel::resolve::<Tenant>().await?;
+                    let shared = laravel::resolve::<SharedTenant>().await?;
+                    Ok::<_, laravel::Error>(format!("{:?} {:?}", tenant.0, shared.0))
+                });
+            });
+        })
+        .create();
+
+    app.get("/tenant").await.assert_see(r#"Some("acme") None"#);
+}
+
+#[tokio::test]
 async fn transient_trait_factories_retry_failures_and_do_not_cache_successes() {
     trait Number: Send + Sync {
         fn value(&self) -> usize;

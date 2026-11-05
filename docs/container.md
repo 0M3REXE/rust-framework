@@ -179,7 +179,7 @@ pub struct Checkout {
 
 A field marked `#[service(default)]` starts from its type's `Default`. Use it for state the service [changes as it's used](#changing-a-services-state). Laravel Rust finds derived services the same way it finds service functions.
 
-Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct.
+Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct. A transient service's factory runs in the request that asks for it, so it may read the request's [context](context.md) and URL. A singleton is shared by every request, so its factory runs in a context of its own.
 
 <a name="registering-services-in-app"></a>
 ### Registering services in `src/app.rs`
