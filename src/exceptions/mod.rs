@@ -117,7 +117,7 @@ type Renderer = Arc<dyn Fn(&Error, &Request, StatusCode) -> Option<Response> + S
 type Reporter = Arc<dyn Fn(&Error) + Send + Sync>;
 /// Whether an error is of a type, as [`Error::is`] tells.
 type Matches = fn(&Error) -> bool;
-type Responder = Arc<dyn Fn(Response, &Error, &Request) -> Response + Send + Sync>;
+type Responder = Arc<dyn Fn(crate::http::Response, &Error, &Request) -> crate::http::Response + Send + Sync>;
 
 /// How the application reports and renders errors, configured with
 /// [`ApplicationBuilder::with_exceptions`](crate::foundation::ApplicationBuilder::with_exceptions)
@@ -315,7 +315,7 @@ impl Exceptions {
     /// with Inertia.
     pub fn respond(
         &mut self,
-        respond: impl Fn(Response, &Error, &Request) -> Response + Send + Sync + 'static,
+        respond: impl Fn(crate::http::Response, &Error, &Request) -> crate::http::Response + Send + Sync + 'static,
     ) -> &mut Self {
         self.responders.push(Arc::new(respond));
         self
@@ -377,7 +377,10 @@ impl ExceptionHandler {
             .exceptions
             .responders
             .iter()
-            .fold(response, |response, respond| respond(response, &error, request));
+            .fold(crate::http::Response::from_http(response), |response, respond| {
+                respond(response, &error, request)
+            })
+            .into_http();
 
         response.extensions_mut().insert(Handled {
             error: Arc::new(error),
