@@ -548,6 +548,31 @@ async fn sizes_count_due_jobs_and_lapsed_reservations_as_pending() {
     assert_eq!((due.pending, due.delayed, due.reserved), (3, 0, 1));
 }
 
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+async fn reserving_moves_at_most_a_hundred_due_jobs_per_script() {
+    let (app, queue) = application(None);
+    let notes: Vec<_> = (0..150).map(|note| format!("note {note:03}")).collect();
+    app.scope(async || {
+        for note in &notes {
+            Note(note.clone()).dispatch().delay(30.seconds()).await?;
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+    app.travel(30.seconds());
+
+    work(&app, "--max-jobs=1").await.assert_successful();
+    assert_eq!(records(&app).await.len(), 1);
+    let after = state(&app, &queue).await;
+    assert_eq!((after.available.len(), after.delayed.len(), after.notify), (99, 50, 99));
+
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await.len(), 150);
+    assert_eq!(state(&app, &queue).await, empty());
+}
+
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]

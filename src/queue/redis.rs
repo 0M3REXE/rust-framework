@@ -77,7 +77,8 @@ static SIZES: LazyLock<Script> = LazyLock::new(|| {
 static RESERVE: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
-        local due = redis.call('zrangebyscore', delayed, '-inf', ARGV[1])
+        -- A hundred at a time, so a large delayed dispatch coming due doesn't block the server...
+        local due = redis.call('zrangebyscore', delayed, '-inf', ARGV[1], 'limit', 0, 100)
         if #due > 0 then
             redis.call('zremrangebyrank', delayed, 0, #due - 1)
             for _, id in ipairs(due) do
