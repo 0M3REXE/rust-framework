@@ -129,9 +129,24 @@ pub fn needs_rehash(hash: impl AsRef<str>) -> bool {
     cost(hash.as_ref()) != Some(rounds)
 }
 
-/// Spend the time a [`check`] takes, without a hash to check against, so a failed login takes as
-/// long whether or not the account exists.
-pub(crate) async fn waste_time(password: &str) {
+/// Whether a login's password matches the account's hash, if the account exists. It takes at least
+/// as long as hashing with the configured rounds, so a failed login takes as long whether the
+/// account is missing, has no usable hash, or has a hash with fewer rounds.
+pub(crate) async fn check_login(password: &str, hash: Option<&PasswordHash>) -> bool {
+    let Some(hash) = hash.filter(|hash| is_bcrypt(hash.as_str())) else {
+        waste_time(password).await;
+        return false;
+    };
+
+    if !needs_rehash(hash) {
+        return check(password, hash).await;
+    }
+
+    tokio::join!(check(password, hash), waste_time(password)).0
+}
+
+/// Spend the time a [`check`] with the configured rounds takes, without a hash to check against.
+async fn waste_time(password: &str) {
     let rounds = rounds("laravel::auth");
     let password = password.as_bytes()[..password.len().min(MAX_PASSWORD_BYTES)].to_vec();
 

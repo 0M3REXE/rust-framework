@@ -428,20 +428,13 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails when the provider fails, or the new hash can't be made or stored.
     pub async fn validate(&self, login: &str, password: &Password) -> Result<Option<U>> {
         let provider = &self.stateful("validate")?.provider;
-        let Some(user) = provider.find_for_login(login).await? else {
-            hash::waste_time(password.as_str()).await;
-            return Ok(None);
-        };
-        let Some(hash) = user.auth_password() else {
-            hash::waste_time(password.as_str()).await;
+        let user = provider.find_for_login(login).await?;
+        let matches = hash::check_login(password.as_str(), user.as_ref().and_then(U::auth_password)).await;
+        let Some(user) = user.filter(|_| matches) else {
             return Ok(None);
         };
 
-        if !hash::check(password, hash).await {
-            return Ok(None);
-        }
-
-        if hash::needs_rehash(hash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
+        if user.auth_password().is_some_and(hash::needs_rehash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
             let rehashed = hash::make(password).await?;
             provider.update_password(&user, &rehashed).await?;
 
