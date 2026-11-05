@@ -259,9 +259,9 @@ A condition is a value, so you may name it, pass it to a function, and build it 
 ```rust
 use laravel::db::{self, Condition, col};
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct UserSearch {
     role: Option<String>,

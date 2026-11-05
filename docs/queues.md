@@ -330,11 +330,11 @@ The queue records each debounce ID's latest dispatch in your default [cache](cac
 
 ```rust
 use laravel::model::create;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
 use crate::jobs::ProcessPodcast;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct NewPodcast {
     #[validate(required, max_length = 255)]

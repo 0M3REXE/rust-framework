@@ -208,11 +208,11 @@ This login handler allows 5 failed attempts a minute for each email address and 
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::rate_limit::{self, Limit};
-use laravel::validation::{Validate, ValidRequest};
+use laravel::validation::ValidRequest;
 
 const LOGIN: Limit = Limit::per_minute(5);
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct Login {
     #[validate(required, email)]

@@ -86,12 +86,7 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// # use laravel::model::model;
 /// # use laravel::hash::PasswordHash;
 /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, pub email: String, pub password: PasswordHash }
-/// use laravel::model::Fill;
-/// use laravel::validation::Validate;
-/// use serde::Deserialize;
-///
-/// #[derive(Deserialize, Validate, Fill)]
-/// #[fills(User)]
+/// #[laravel::form(fills = User)]
 /// pub struct Register {
 ///     #[validate(required, max_length = 255)]
 ///     pub name: String,

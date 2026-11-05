@@ -34,9 +34,9 @@ Describe the input you expect as a type, and take a `Valid<T>` argument in your 
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct NewUser {
     #[validate(required, max_length = 100)]

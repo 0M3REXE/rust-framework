@@ -478,11 +478,11 @@ The update sets `user_id` to the user's key, and puts the user in `post.user`, s
 A `#[belongs_to_many]` method writes the join table too. When a user saves a post with the tags they picked, `sync` links exactly those tags:
 
 ```rust
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
 use crate::models::Post;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct PostTags {
     pub tag_ids: Vec<i64>,

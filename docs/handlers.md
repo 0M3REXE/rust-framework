@@ -22,14 +22,13 @@ Here's a module with handlers for listing, showing, and creating users. Each han
 ```rust
 // src/http/handlers/users.rs
 use laravel::inertia::{self, Response, props};
-use laravel::model::{Fill, create};
+use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
 use crate::models::User;
 
-#[derive(Deserialize, Validate, Fill)]
-#[fills(User)]
+#[laravel::form(fills = User)]
 #[validate(anyone)]
 pub struct NewUser {
     #[validate(required, max_length = 255)]

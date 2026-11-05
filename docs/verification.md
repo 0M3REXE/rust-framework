@@ -165,9 +165,9 @@ A new address needs verifying too. When a user changes their email, clear `email
 use laravel::auth::{Authenticated, EmailVerification};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct UpdateEmail {
     #[validate(required, email)]

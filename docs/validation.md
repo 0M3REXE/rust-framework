@@ -61,16 +61,16 @@ pub fn routes(route: &mut Router) {
 <a name="typed-input"></a>
 ### Defining the input
 
-In the handler file, describe the form's input as a struct. Derive `Deserialize` and `Validate`, and put each field's rules in a `#[validate(...)]` attribute. Then take `Valid<T>` as the handler's last argument:
+In the handler file, describe the form's input as a struct, and mark it `#[laravel::form]`, which derives `Deserialize` and `Validate` for it. Put each field's rules in a `#[validate(...)]` attribute. Then take `Valid<T>` as the handler's last argument:
 
 ```rust
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
 use crate::models::Post;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct StorePost {
     #[validate(required, max_length = 255, unique("posts"))]
@@ -92,7 +92,7 @@ Your handler runs only when the input fits its type and passes its rules. Otherw
 
 A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
 
-The derive works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, [`Sometimes`](models.md#updating-only-the-fields-a-request-sends), and [`Password`](hashing.md#password-length) fields by their written type, so a field with a type alias, `#[serde(flatten)]`, or `deserialize_with` needs [rules written by hand](#writing-rules-by-hand).
+`#[laravel::form]` works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, [`Sometimes`](models.md#updating-only-the-fields-a-request-sends), and [`Password`](hashing.md#password-length) fields by their written type, so a field with a type alias, `#[serde(flatten)]`, or `deserialize_with` needs [rules written by hand](#writing-rules-by-hand).
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -100,7 +100,7 @@ The derive works with serde's `rename`, `rename_all`, `alias`, `default`, and `s
 Declare a field the user may leave out as an `Option`. The global `TrimStrings` and `ConvertEmptyStringsToNull` [middleware](middleware.md) turn an empty text input into `null` before validation runs, and an `Option` field accepts it. The field's other rules still check a value when there is one:
 
 ```rust
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StorePost {
     #[validate(required, max_length = 255)]
     title: String,
@@ -176,9 +176,8 @@ When a page has two forms with the same field, such as a login form and a regist
 
 ```rust
 use laravel::hash::Password;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone, form = "login")]
 pub struct Login {
     #[validate(required, email)]
@@ -209,9 +208,9 @@ Most forms need more than rules. An update form should check that the user may c
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, ValidatesRequest};
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdateTeam {
     #[validate(required, max_length = 255)]
     name: String,
@@ -266,7 +265,7 @@ You may skip writing `authorize` for the two most common answers:
 - `#[validate(authenticated)]` lets any logged-in user submit it, such as a change-password form. A guest gets the same response as from the [`Authenticate`](authentication.md#protecting-routes) middleware: a redirect to the login page, or a `401` for a request that expects JSON.
 
 ```rust
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct UpdateProfile {
     #[validate(required, max_length = 255)]
@@ -282,11 +281,9 @@ A type that also needs a `rules` function implements `ValidatesRequest` itself, 
 When a [policy](authorization.md) decides who may submit a form, name the policy method instead of writing `authorize`. Give each record that the method takes as `route("...")`, the route parameter that names it:
 
 ```rust
-use laravel::validation::Validate;
-
 use crate::policies::PostPolicy;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authorize(PostPolicy::update, route("post")))]
 pub struct UpdatePost {
     #[validate(required, max_length = 255)]
@@ -395,9 +392,9 @@ Sometimes a rule needs a value that only the handler has, such as the ID of a re
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::{Rule, Validate};
+use laravel::validation::Rule;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct RenameTeam {
     #[validate(required, max_length = 255)]
@@ -430,9 +427,9 @@ Some checks happen only after the rules pass, such as asking a payment provider 
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate, invalid};
+use laravel::validation::{Valid, invalid};
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct Checkout {
     #[validate(max_length = 50)]
@@ -477,7 +474,7 @@ For a page with [several forms](#pages-with-several-forms), name the form with `
 <a name="writing-rules-by-hand"></a>
 ### Writing rules by hand
 
-When the derive can't describe your type, implement `Validate` yourself. `declared_rules` returns the rules for each field, using dots for nested fields, such as `address.city`:
+When `#[validate(...)]` attributes can't describe your type, derive only `Deserialize`, and implement `Validate` yourself. `declared_rules` returns the rules for each field, using dots for nested fields, such as `address.city`:
 
 ```rust
 use laravel::validation::{Rule, Rules, Validate};
@@ -492,18 +489,18 @@ impl Validate for StorePost {
 }
 ```
 
-A hand-written `Validate` doesn't infer rules from field types, so add `Rule::string()` and `.nullable(..)` yourself. To validate a request with the type, implement `ValidatesRequest` too. Each derive attribute in [Available rules](#rules) has a `Rule` constructor of the same name.
+A hand-written `Validate` doesn't infer rules from field types, so add `Rule::string()` and `.nullable(..)` yourself. To validate a request with the type, implement `ValidatesRequest` too. Each attribute in [Available rules](#rules) has a `Rule` constructor of the same name.
 
 To check a JSON object that didn't come from a request, call `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
 
 <a name="rules"></a>
 ## Available rules
 
-Each rule has a derive attribute and a `Rule` constructor with the same name, so `max_length = 100` is `Rule::max_length(100)`. An attribute's list of values is an array in the constructor, as in `one_of("draft", "published")` and `Rule::one_of(["draft", "published"])`. The tables below list the attributes. A few constructors differ:
+Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the same name, so `max_length = 100` is `Rule::max_length(100)`. An attribute's list of values is an array in the constructor, as in `one_of("draft", "published")` and `Rule::one_of(["draft", "published"])`. The tables below list the attributes. A few constructors differ:
 
 - `decimal(2, 4)` is `Rule::decimal_between(2, 4)`.
 - Bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`.
-- `Rule::regex`, `Rule::not_regex`, and `Rule::date_format` return a `Result`, because a pattern can be invalid. The derive checks patterns at compile time.
+- `Rule::regex`, `Rule::not_regex`, and `Rule::date_format` return a `Result`, because a pattern can be invalid. The attributes check patterns at compile time.
 - `Rule::unique::<T>` and `Rule::exists::<T>` name the field's type, as in `Rule::exists::<i64>("categories", "id")`.
 
 Unless a rule says otherwise, it skips a field that's missing, blank, or `null`. A field's type comes before its rules, so a `String` field already rejects a number, and a `u32` field already rejects `-1`.
@@ -559,9 +556,7 @@ Declare `confirmed` on the original field. You don't need to declare the confirm
 These rules check numbers, not text length, and they accept numeric text such as `"12.50"`. They compare exact decimal values, so `0.3` is a multiple of `0.1`:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreOrder {
     #[validate(required, min_value = 1, max_value = 100)]
     quantity: u32,
@@ -574,7 +569,7 @@ pub struct StoreOrder {
 `gt`, `gte`, `lt`, and `lte` always name another field, never a literal number. Use `min_value`, `max_value`, or `between` for a fixed limit. A comparison fails when the other field is missing, so add `required` to that field if clients must send it:
 
 ```rust
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct PriceRange {
     #[validate(required, min_value = 0, label = "minimum price")]
     minimum: u64,
@@ -590,9 +585,8 @@ pub struct PriceRange {
 
 ```rust
 use laravel::numeric::Decimal;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreProduct {
     #[validate(required, decimal(2), min_value = 0)]
     price: Decimal,
@@ -622,9 +616,8 @@ An HTML `<input type="date">` submits a date such as `2024-02-29`, which `date` 
 
 ```rust
 use laravel::time::civil::Date;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreBooking {
     #[validate(required, date, label = "arrival date")]
     starts_on: Date,
@@ -642,9 +635,8 @@ The comparison rules always name another field, never a literal date such as `"t
 
 ```rust
 use laravel::time::Timestamp;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreAppointment {
     #[validate(required, datetime, label = "start time")]
     starts_at: Timestamp,
@@ -665,9 +657,9 @@ pub struct StoreAppointment {
 
 ```rust
 use laravel::time::civil::Date;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct UpdateProfile {
     #[validate(required, date_format("%d/%m/%Y"))]
@@ -714,9 +706,7 @@ Use `date_format` instead of `date` or `datetime`, not alongside them. The date 
 These rules check text and never change it. `email` and `url` check the format only, without a DNS lookup or a request. Use an [asynchronous rule](#async-rules) when you need one:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdateContact {
     #[validate(required, email)]
     email: String,
@@ -735,9 +725,7 @@ You may decode a checked value into a typed field. IP addresses decode into `std
 Patterns use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax), without `/` delimiters. A pattern matches anywhere in the text, so anchor it with `\A` and `\z` to match the whole value:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreProduct {
     #[validate(required, regex = r"\A[A-Z]{3}-[0-9]{4}\z")]
     sku: String,
@@ -765,9 +753,8 @@ Use `accepted` for a checkbox that the user must tick, such as accepting your te
 
 ```rust
 use laravel::hash::Password;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct Register {
     #[validate(required, email)]
     email: String,
@@ -786,9 +773,7 @@ pub struct Register {
 `unique` checks that no row of a table already has the submitted value, such as an email address that's taken. `exists` checks that a row does, such as a category the user picked:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StorePost {
     #[validate(required, max_length = 255, unique("posts"))]
     slug: String,
@@ -811,7 +796,7 @@ The comparison follows the column's collation. A MySQL column with a case-insens
 When users update their profile, their own email address doesn't count as taken. `ignore = user` skips the logged-in user's row:
 
 ```rust
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdateProfile {
     #[validate(required, email, unique("users", ignore = user))]
     email: String,
@@ -823,7 +808,7 @@ On a page that edits another record, such as `PUT /teams/{team}`, `ignore = rout
 The rule finds the skipped row by its `id` column. To use another column, name it, as in `ignore = user("uuid")` or `ignore = route("team", "slug")`:
 
 ```rust
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdateTeam {
     #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
     name: String,
@@ -839,9 +824,8 @@ pub struct UpdateTeam {
 
 ```rust
 use laravel::db::col;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StorePost {
     #[validate(required, exists("categories", "id", filter = col("archived_at").is_null()))]
     category_id: i64,
@@ -855,9 +839,9 @@ When a condition needs a value from the handler, add the rule with `validate_wit
 ```rust
 use laravel::db::col;
 use laravel::prelude::*;
-use laravel::validation::{Rule, Validate};
+use laravel::validation::Rule;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(anyone)]
 pub struct StoreInvitation {
     #[validate(required, email)]
@@ -885,9 +869,8 @@ pub async fn store(Params(team): Params<i64>, request: Request) -> laravel::Resu
 
 ```rust
 use laravel::hash::Password;
-use laravel::validation::Validate;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdatePassword {
     #[validate(required, current_password)]
     current_password: Password,
@@ -906,9 +889,9 @@ Declare an [uploaded file](requests.md#files) as an `UploadedFile` field, with t
 ```rust
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::Valid;
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 #[validate(authenticated)]
 pub struct UpdateProfile {
     #[validate(required, max_length = 255)]
@@ -950,9 +933,7 @@ The [`LimitUploads`](middleware.md#body-size) middleware rejects a form that's t
 Some fields matter only when another field has a certain value. A shipping address is required when the customer wants delivery, and pickup instructions make no sense then. Declare such fields as `Option`, so they may be absent when their condition doesn't apply:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreShipment {
     #[validate(required, one_of("ship", "pickup"))]
     delivery: String,
@@ -992,19 +973,17 @@ A conditional rule doesn't remove a field. A field that isn't an `Option` must s
 <a name="nested-objects"></a>
 ## Nested objects
 
-A field whose type also derives `Validate` is validated with that type's own rules:
+A field whose type is also marked `#[laravel::form]` is validated with that type's own rules:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreOrder {
     shipping: Address,
     #[validate(required)]
     billing: Option<Address>,
 }
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct Address {
     #[validate(required, max_length = 255)]
     street: String,
@@ -1023,12 +1002,10 @@ A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[v
 <a name="validating-lists"></a>
 ## Validating lists
 
-A `Vec` field of a type that derives `Validate` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
+A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreOrder {
     #[validate(required, max_items = 50)]
     items: Vec<OrderItem>,
@@ -1036,7 +1013,7 @@ pub struct StoreOrder {
     tags: Vec<String>,
 }
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct OrderItem {
     #[validate(required, exists("products", "id"))]
     product_id: i64,
@@ -1064,9 +1041,7 @@ Rules outside `each(...)` apply to the list itself, so `required` rejects an emp
 `contains`, `doesnt_contain`, and `distinct` compare items exactly. Text is case-sensitive, and `1` and `"1"` are different, so write `contains("1")` for a form field, where every value is text:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdateRoles {
     #[validate(required, contains("member"), doesnt_contain("owner"), distinct)]
     roles: Vec<String>,
@@ -1081,9 +1056,7 @@ For a map of settings, `allowed_keys` rejects keys you don't expect, and `requir
 ```rust
 use std::collections::BTreeMap;
 
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct UpdatePreferences {
     #[validate(required, allowed_keys("theme", "locale"), required_keys("theme"))]
     preferences: BTreeMap<String, String>,
@@ -1098,9 +1071,7 @@ pub struct UpdatePreferences {
 Every built-in rule has an English message with the field's name filled in, such as "The email field is required." Use `label` to give the field a friendlier name, and `messages(...)` to replace a rule's message:
 
 ```rust
-use laravel::validation::Validate;
-
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreUser {
     #[validate(
         required,
@@ -1117,7 +1088,7 @@ A missing email now reads "Please enter your email address.", and an invalid one
 For a list, put the list's settings on the field and the items' settings inside `each(...)`:
 
 ```rust
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreArticle {
     #[validate(
         max_items = 10,
@@ -1157,7 +1128,7 @@ Rules::new()
 When the built-in rules don't cover a check, write your own. Implement `ValidationRule` and use the rule in `#[validate(...)]`. You don't register it anywhere:
 
 ```rust
-use laravel::validation::{Field, RuleError, Validate, ValidationRule};
+use laravel::validation::{Field, RuleError, ValidationRule};
 
 pub struct Slug;
 
@@ -1170,7 +1141,7 @@ impl ValidationRule for Slug {
     }
 }
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct StoreArticle {
     #[validate(required, max_length = 100, Slug)]
     slug: String,
@@ -1203,7 +1174,7 @@ Like the built-in rules, a custom rule skips a field that's missing, blank, or `
 Rules are async, so a rule may query a database or call another service. Resolve services with `laravel::resolve`, and return their errors with `?`. Here, an application `Blocklist` service rejects email domains it doesn't trust:
 
 ```rust
-use laravel::validation::{Field, RuleError, Validate, ValidationRule};
+use laravel::validation::{Field, RuleError, ValidationRule};
 
 pub struct TrustedEmail;
 
@@ -1221,7 +1192,7 @@ impl ValidationRule for TrustedEmail {
     }
 }
 
-#[derive(Deserialize, Validate)]
+#[laravel::form]
 pub struct Register {
     #[validate(bail, required, email, TrustedEmail)]
     email: String,
