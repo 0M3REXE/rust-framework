@@ -92,10 +92,9 @@ enum Stream {
 }
 
 impl Console {
-    pub(crate) fn terminal() -> Self {
-        super::theme::install();
+    fn new(output: Output) -> Self {
         Self {
-            output: Output::Terminal,
+            output,
             script: None,
             no_interaction: false,
             verbosity: Verbosity::Normal,
@@ -107,29 +106,21 @@ impl Console {
         }
     }
 
+    pub(crate) fn terminal() -> Self {
+        super::theme::install();
+        Self::new(Output::Terminal)
+    }
+
     pub(crate) fn captured() -> Self {
-        Self {
-            output: Output::Captured {
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            },
-            script: None,
-            no_interaction: false,
-            verbosity: Verbosity::Normal,
-            questions: Vec::new(),
-            signals: super::signals::ScriptedSignals::default(),
-            closed: Closed::default(),
-            failure: None,
-            answered: false,
-        }
+        Self::new(Output::Captured {
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn with_closed_stdout() -> Self {
-        Self {
-            output: Output::ClosedStdout { stderr: Vec::new() },
-            ..Self::captured()
-        }
+        Self::new(Output::ClosedStdout { stderr: Vec::new() })
     }
 
     pub(crate) const fn is_captured(&self) -> bool {
