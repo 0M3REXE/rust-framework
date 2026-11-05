@@ -95,8 +95,10 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 
 - [Authentication](authentication.md)
 - [Authorization](authorization.md)
+- [Email verification](verification.md)
 - [Encryption](encryption.md)
 - [Hashing](hashing.md)
+- [Resetting passwords](passwords.md)
 
 ## Testing
 
