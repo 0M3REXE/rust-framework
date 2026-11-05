@@ -64,16 +64,6 @@ impl TestResponse {
         self.headers.get(name).and_then(|value| value.to_str().ok())
     }
 
-    /// The cookies the response sets, by name, with the values the
-    /// application gave them, decrypted if they're encrypted. The
-    /// `Set-Cookie` [`headers`](Self::headers) hold the cookies as the browser
-    /// receives them.
-    pub fn cookies(&self) -> Vec<(String, String)> {
-        self.set_cookies()
-            .map(|cookie| (cookie.name().to_owned(), self.plaintext(&cookie)))
-            .collect()
-    }
-
     /// The value the application gave a cookie the response sets, decrypted
     /// if it's encrypted, so you can send it back with
     /// [`TestRequest::cookie`](super::TestRequest::cookie).
@@ -458,21 +448,6 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_see_in_order(&self, texts: &[&str]) -> &Self {
-        self.assert_in_order(texts, find)
-    }
-
-    /// Assert that the body contains the markup in the given order, exactly as written.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the assertion fails.
-    #[track_caller]
-    pub fn assert_see_html_in_order(&self, markup: &[&str]) -> &Self {
-        self.assert_in_order(markup, |body, markup| Some((body.find(markup)?, markup.len())))
-    }
-
-    #[track_caller]
-    fn assert_in_order(&self, texts: &[&str], find: impl Fn(&str, &str) -> Option<(usize, usize)>) -> &Self {
         let body = self.text();
         let mut rest = body.as_str();
         for text in texts {
