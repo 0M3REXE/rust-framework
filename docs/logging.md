@@ -92,10 +92,11 @@ To give a channel its own format, list your channels in a `src/config/logging.rs
 
 ```rust
 // src/config/logging.rs
-use laravel::config::Env;
 use laravel::config::logging::{LogChannel, LogFormat, Logging};
+use laravel::config::{self, Env};
 
-pub fn config(env: &Env) -> Logging {
+#[config::section]
+fn logging(env: &Env) -> Logging {
     Logging {
         channels: vec![
             LogChannel::stderr(),
@@ -106,7 +107,7 @@ pub fn config(env: &Env) -> Logging {
 }
 ```
 
-Then register the file in `src/config/mod.rs`, alongside your other config files, with `mod logging;` and `config.logging = logging::config(env);`.
+Then declare the file in `src/config/mod.rs` with `mod logging;`. A channel listed in code ignores its `LOG_<CHANNEL>_LEVEL` variable, so give it a level with `level`, as the daily channel above does.
 
 <a name="writing-log-messages"></a>
 ## Writing log messages
