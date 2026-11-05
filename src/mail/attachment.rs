@@ -266,7 +266,7 @@ impl Attachment {
             Source::Bytes { data } => data.clone(),
             Source::Path { path } => read_path(path, *remaining).await?,
             Source::Storage { disk, path } => read_storage(disk.as_deref(), path, *remaining).await?,
-            Source::Url { url } => download(url, *remaining).await?,
+            Source::Url { url } => download(url, self.file_name(), *remaining).await?,
         };
         let size = data.len() as u64;
         if size > *remaining {
@@ -315,8 +315,8 @@ impl Attachment {
                 return Err(crate::abort_with(
                     500,
                     format!(
-                        "the attachment URL `{}` must use HTTPS and can't include credentials",
-                        url.escape_debug()
+                        "the attachment `{}` must use HTTPS and can't include credentials in its URL",
+                        self.file_name().escape_debug()
                     ),
                 ));
             }
@@ -372,8 +372,9 @@ async fn read_storage(disk: Option<&str>, path: &str, limit: u64) -> Result<Byte
     }
 }
 
-/// Download a URL attachment, stopping as soon as it passes the limit.
-async fn download(url: &str, limit: u64) -> Result<Bytes> {
+/// Download a URL attachment, stopping as soon as it passes the limit. Errors name the file, not
+/// the URL, whose query can hold a signature.
+async fn download(url: &str, name: &str, limit: u64) -> Result<Bytes> {
     let response = crate::http::client::get(url)
         .timeout(Duration::from_secs(30))
         .ensure_successful()
@@ -383,7 +384,7 @@ async fn download(url: &str, limit: u64) -> Result<Bytes> {
         .header("content-length")
         .and_then(|length| length.parse::<u64>().ok());
     if declared.is_some_and(|length| length > limit) {
-        return Err(too_large(url));
+        return Err(too_large(name));
     }
 
     let mut contents = BytesMut::new();
@@ -391,7 +392,7 @@ async fn download(url: &str, limit: u64) -> Result<Bytes> {
     while let Some(chunk) = chunks.next().await {
         let chunk = chunk?;
         if (contents.len() + chunk.len()) as u64 > limit {
-            return Err(too_large(url));
+            return Err(too_large(name));
         }
         contents.extend_from_slice(&chunk);
     }

@@ -562,10 +562,7 @@ fn deliver(
             if now {
                 return record().await;
             }
-            #[cfg(feature = "database")]
-            return crate::db::after_commit(record).await;
-            #[cfg(not(feature = "database"))]
-            return record().await;
+            return crate::queue::delivery::record(record).await;
         }
         let connection = config
             .connection(&name)
