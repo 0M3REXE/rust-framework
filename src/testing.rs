@@ -66,11 +66,11 @@ pub fn __run<F: Future>(future: F) -> F::Output {
 /// session expiring, without waiting.
 ///
 /// ```no_run
-/// use std::time::Duration;
 /// use laravel::testing::MakesHttpRequests;
+/// use laravel::time::ToSpan;
 ///
 /// # async fn test(app: laravel::Application, url: &str) {
-/// app.travel(Duration::from_secs(31 * 60));
+/// app.travel(31.minutes());
 ///
 /// app.get(url).await.assert_forbidden();
 /// # }
