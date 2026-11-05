@@ -24,12 +24,12 @@ pub(crate) use callback::{BoxedCall, boxed, describe};
 pub use callback::{Callback, CallbackResult};
 #[doc(hidden)]
 pub use callback::{Dependency, Requirement};
-pub(crate) use lazy::Lazy;
+pub(crate) use lazy::{Lazy, LazyDriver};
 pub use registrar::Registrar;
 #[doc(hidden)]
 pub use registrar::{__Registration, __Service};
 pub use services::Container;
-pub(crate) use services::{BuildScope, Services, wait_for_work};
+pub(crate) use services::{BuildScope, Services};
 
 use std::any::{TypeId, type_name};
 use std::fmt;

@@ -310,8 +310,12 @@ fn build(
     let settings = &config.mailers[name];
     let driver = settings.driver().to_ascii_lowercase();
     let transport: Arc<dyn ErasedTransport> = if let Some(factory) = drivers.0.get(&driver) {
-        let definition = MailerDefinition::new(name, settings.clone());
-        Arc::new(LazyTransport::new(definition, Arc::clone(factory), services.clone()))
+        Arc::new(LazyTransport::new(
+            format!("mailer `{name}`"),
+            MailerDefinition::new(name, settings.clone()),
+            Arc::clone(factory),
+            services.clone(),
+        ))
     } else {
         match settings {
             MailerConfig::Resend(settings) => Arc::new(resend::ResendTransport::new(settings.clone())),

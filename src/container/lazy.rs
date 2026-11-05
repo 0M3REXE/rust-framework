@@ -7,6 +7,9 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 use tracing::Instrument;
 
+use super::Container;
+use super::services::wait_for_work;
+use crate::context::Context;
 use crate::error::Result;
 
 /// A value built on first use, such as a singleton service or a driver created from config.
@@ -75,6 +78,59 @@ impl<T> Clone for Lazy<T> {
 impl<T> Default for Lazy<T> {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(State::Idle)))
+    }
+}
+
+/// A driver its factory creates on first use, such as a cache store, mailer or queue connection
+/// whose driver a package registered. A factory that fails runs again on the next use.
+pub(crate) struct LazyDriver<D, T> {
+    /// The driver in messages, such as ``cache store `redis` ``.
+    what: String,
+    definition: D,
+    factory: Arc<dyn Fn(Container, D) -> BoxFuture<'static, Result<T>> + Send + Sync>,
+    services: Container,
+    driver: Lazy<T>,
+}
+
+impl<D: Clone + Send + 'static, T: Clone + Send + Sync + 'static> LazyDriver<D, T> {
+    pub(crate) fn new(
+        what: String,
+        definition: D,
+        factory: Arc<dyn Fn(Container, D) -> BoxFuture<'static, Result<T>> + Send + Sync>,
+        services: Container,
+    ) -> Self {
+        Self {
+            what,
+            definition,
+            factory,
+            services,
+            driver: Lazy::default(),
+        }
+    }
+
+    pub(crate) async fn get(&self) -> Result<T> {
+        if let Some(driver) = self.driver.get() {
+            return Ok(driver);
+        }
+
+        // Only a caller that is itself building a service can be part of a cycle. The build runs
+        // on the driver's own container, so a caller outside any context needn't wait for it.
+        let work = format!("the {}", self.what);
+        let _waiting = match Context::current() {
+            Some(context) => wait_for_work(&context, &work)?,
+            None => None,
+        };
+        self.driver
+            .get_or_try_init(|| {
+                let (factory, definition) = (Arc::clone(&self.factory), self.definition.clone());
+                let create = self
+                    .services
+                    .build_work(&work, move |services| factory(services, definition));
+                let failed = format!("failed to create {}", self.what);
+
+                async move { create.await.map_err(|error| error.context(failed)) }
+            })
+            .await
     }
 }
 

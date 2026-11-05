@@ -217,9 +217,9 @@ impl CacheManager {
 
     fn create(&self, name: &str, config: &StoreConfig) -> Result<Arc<dyn ErasedStore>> {
         if let Some(factory) = self.drivers.0.get(&config.driver().to_ascii_lowercase()) {
-            let definition = StoreDefinition::new(name, config.clone());
             return Ok(Arc::new(lazy::LazyStore::new(
-                definition,
+                format!("cache store `{name}`"),
+                StoreDefinition::new(name, config.clone()),
                 Arc::clone(factory),
                 self.services.clone(),
             )));
@@ -286,6 +286,7 @@ impl CacheManager {
     #[cfg(not(all(feature = "database", feature = "redis")))]
     fn unavailable(&self, name: &str, config: &StoreConfig, message: &'static str) -> Arc<dyn ErasedStore> {
         Arc::new(lazy::LazyStore::new(
+            format!("cache store `{name}`"),
             StoreDefinition::new(name, config.clone()),
             Arc::new(move |_, _| Box::pin(std::future::ready(Err(crate::abort_with(500, message))))),
             self.services.clone(),

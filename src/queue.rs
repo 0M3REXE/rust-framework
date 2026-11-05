@@ -102,8 +102,7 @@ use std::time::Duration;
 
 use crate::Result;
 use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
-use crate::container::{self, Container, Inject, Lazy, Services};
-use crate::context::Context;
+use crate::container::{self, Container, Inject, LazyDriver, Services};
 
 pub use self::attempt::Attempt;
 pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch, cancel_batch, find_batch};
@@ -327,6 +326,9 @@ pub use laravel_rust_macros::job_middleware as middleware;
 /// ```
 pub use laravel_rust_macros::queue_callback as callback;
 
+/// A connection whose driver its factory creates on first use.
+type LazyConnection = LazyDriver<ConnectionDefinition, Arc<dyn ErasedDriver>>;
+
 /// The application's queue connections, by name.
 ///
 /// Resolve it with [`manager`] or inject it with `Inject<QueueManager>`.
@@ -334,7 +336,7 @@ pub struct QueueManager {
     config: QueueConfig,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
-    created: Mutex<HashMap<String, Lazy<Arc<dyn ErasedDriver>>>>,
+    created: Mutex<HashMap<String, Arc<LazyConnection>>>,
     services: Container,
 }
 
@@ -454,42 +456,25 @@ impl QueueManager {
                 ),
             ));
         }
-        if let Some(driver) = self.created().get(name).and_then(Lazy::get) {
-            return Ok(driver);
-        }
+        let driver = self.created().get(name).cloned();
+        let driver = driver.unwrap_or_else(|| {
+            let factory = self
+                .drivers
+                .0
+                .get(&config.driver().to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_else(|| Arc::new(|services, definition| Box::pin(built_in(services, definition))));
+            let driver = LazyDriver::new(
+                format!("queue connection `{name}`"),
+                ConnectionDefinition::new(name, config.clone()),
+                factory,
+                self.services.clone(),
+            );
 
-        let work = format!("the queue connection `{name}`");
-        let _waiting = match Context::current() {
-            Some(context) => container::wait_for_work(&context, &work)?,
-            None => None,
-        };
-        let driver = self.created().entry(name.to_owned()).or_default().clone();
-        driver.get_or_try_init(|| self.create(name, config, &work)).await
-    }
+            Arc::clone(self.created().entry(name.to_owned()).or_insert(Arc::new(driver)))
+        });
 
-    fn create(
-        &self,
-        name: &str,
-        config: &ConnectionConfig,
-        work: &str,
-    ) -> impl Future<Output = Result<Arc<dyn ErasedDriver>>> + Send + 'static {
-        let factory = self
-            .drivers
-            .0
-            .get(&config.driver().to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| Arc::new(|services, definition| Box::pin(built_in(services, definition))));
-        let definition = ConnectionDefinition::new(name, config.clone());
-        let create = self
-            .services
-            .build_work(work, move |services| factory(services, definition));
-        let name = name.to_owned();
-
-        async move {
-            create
-                .await
-                .map_err(|error| error.context(format!("failed to create queue connection `{name}`")))
-        }
+        driver.get().await
     }
 
     #[cfg(all(feature = "sqs", feature = "database"))]
@@ -503,7 +488,7 @@ impl QueueManager {
             })
     }
 
-    fn created(&self) -> MutexGuard<'_, HashMap<String, Lazy<Arc<dyn ErasedDriver>>>> {
+    fn created(&self) -> MutexGuard<'_, HashMap<String, Arc<LazyConnection>>> {
         self.created.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
