@@ -33,6 +33,12 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
         ));
     };
     let (resolved, parameters) = (&types[..position], &types[position + 1..]);
+    if let Some(borrowed) = parameters.iter().find(|ty| is_borrowed(ty)) {
+        return Err(syn::Error::new_spanned(
+            borrowed,
+            "job middleware parameters are stored in the middleware, so they're owned: use `String` instead of `&str`",
+        ));
+    }
 
     let ReturnType::Type(_, output) = &signature.output else {
         return Err(syn::Error::new_spanned(
@@ -100,6 +106,11 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     })
 }
 
+/// Whether a parameter borrows for less than `'static`, so the middleware struct can't hold it.
+fn is_borrowed(ty: &syn::Type) -> bool {
+    matches!(ty, syn::Type::Reference(reference) if reference.lifetime.as_ref().is_none_or(|lifetime| lifetime.ident != "static"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +132,10 @@ mod tests {
             (
                 "async fn check(a: &Attempt, b: &Attempt, next: Next) -> Result<()> {}",
                 "at most one `&Attempt`",
+            ),
+            (
+                "async fn check(next: Next, key: &str) -> Result<()> {}",
+                "use `String` instead of `&str`",
             ),
         ] {
             let error = expand(syn::parse_str(input).unwrap()).unwrap_err();

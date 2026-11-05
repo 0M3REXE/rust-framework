@@ -1,8 +1,8 @@
 //! The `sqs` driver: jobs in Amazon SQS queues.
 //!
 //! A job's attempts are its message's receive count, which SQS keeps only approximately. A
-//! release hides the message for its delay, at most 12 hours, so the job keeps its place and its
-//! count. Each message wraps its payload in an envelope, which carries the job's message group,
+//! release hides the message for its delay, at most until 12 hours after it was received, so the
+//! job keeps its place and its count. Each message wraps its payload in an envelope, which carries the job's message group,
 //! and the time a dispatch delay ends when SQS can't delay the message that long: SQS delays a
 //! message at most 15 minutes, so a longer delay is sent in hops of up to 15 minutes.
 //!
@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aws_sdk_sqs::Client;
 use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
@@ -33,7 +33,7 @@ use crate::{Error, Result};
 /// The longest SQS delays a message, in seconds.
 const MAX_DELAY: i64 = 15 * 60;
 
-/// The longest SQS hides a received message, in seconds.
+/// The longest SQS hides a received message, in seconds, counted from when it was received.
 const MAX_VISIBILITY: i64 = 12 * 60 * 60;
 
 /// The largest message body SQS accepts, in bytes.
@@ -526,6 +526,7 @@ pub(crate) struct Reserved {
     pub(crate) payload: String,
     pub(crate) cached: Option<String>,
     pub(crate) attempts: u32,
+    pub(crate) received: Instant,
 }
 
 impl Reserved {
@@ -540,6 +541,7 @@ impl Reserved {
             payload,
             cached,
             attempts,
+            received: Instant::now(),
         }
     }
 }
@@ -591,7 +593,11 @@ impl ReservedJob for SqsJob {
     /// waits for it.
     async fn release(&self, delay: Duration) -> Result<Reservation> {
         self.sqs
-            .hide(&self.url, &self.receipt, released_for(delay))
+            .hide(
+                &self.url,
+                &self.receipt,
+                released_for(delay, self.reserved.received.elapsed()),
+            )
             .await
             .map(Reservation::held_if)
     }
@@ -601,18 +607,21 @@ pub(crate) fn is_fifo(url: &str) -> bool {
     url.ends_with(".fifo")
 }
 
-/// How long to hide a released message, in whole seconds: its delay, up to SQS's 12 hours.
-pub(crate) fn released_for(delay: Duration) -> i32 {
+/// How long to hide a released message, in whole seconds: its delay, up to the end of the 12
+/// hours SQS lets a message stay hidden after it was received, `held` ago.
+pub(crate) fn released_for(delay: Duration, held: Duration) -> i32 {
+    // A second more than `held` covers the time the receipt took to reach the worker...
+    let left = (MAX_VISIBILITY - seconds(held) - 1).max(0);
     let seconds = seconds(delay);
-    if seconds > MAX_VISIBILITY {
+    if seconds > left {
         tracing::warn!(
             target: "laravel::queue",
             seconds,
-            "SQS hides a released job for at most 12 hours, so it's available sooner than its delay"
+            "SQS hides a released job for at most 12 hours after it was received, so it's available sooner than its delay"
         );
     }
 
-    i32::try_from(seconds.min(MAX_VISIBILITY)).unwrap_or(0)
+    i32::try_from(seconds.min(left)).unwrap_or(0)
 }
 
 fn encode(envelope: &Envelope) -> Result<String> {
@@ -673,10 +682,16 @@ mod tests {
     }
 
     #[test]
-    fn releases_wait_at_most_twelve_hours() {
-        assert_eq!(released_for(Duration::ZERO), 0);
-        assert_eq!(released_for(Duration::from_millis(1500)), 2);
-        assert_eq!(released_for(Duration::from_secs(13 * 60 * 60)), 12 * 60 * 60);
+    fn releases_wait_at_most_until_twelve_hours_after_the_receipt() {
+        let held = Duration::from_millis(9500);
+
+        assert_eq!(released_for(Duration::ZERO, held), 0);
+        assert_eq!(released_for(Duration::from_millis(1500), held), 2);
+        assert_eq!(released_for(Duration::from_secs(13 * 60 * 60), held), 12 * 60 * 60 - 11);
+        assert_eq!(
+            released_for(Duration::from_secs(60), Duration::from_secs(13 * 60 * 60)),
+            0
+        );
     }
 
     #[test]

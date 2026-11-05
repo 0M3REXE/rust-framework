@@ -237,7 +237,13 @@ impl fmt::Display for JobTimedOut {
     }
 }
 
-/// The return types `handle` and `failed` support: `()` and `laravel::Result<()>`.
+/// The return types a job's `handle` and `failed` and a callback's methods support: `()` and
+/// `laravel::Result<()>`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a job or callback method's return type",
+    label = "return `()` or `laravel::Result<()>`",
+    note = "`?` converts other errors into a `laravel::Error`, and the method ends with `Ok(())`"
+)]
 pub trait JobResult: sealed::Result {
     /// Normalize the method's result.
     #[doc(hidden)]
