@@ -255,8 +255,8 @@ impl CommandResult for Result<u8> {
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be a parameter of a command's `handle` method",
-    label = "not `&mut Console`, `&Application` or `Inject<T>`",
-    note = "`handle` takes at most one `&mut Console`, at most one `&Application`, and any number of `Inject<T>` services"
+    label = "not `&mut Console`, `&Application`, `Inject<T>` or `Section<T>`",
+    note = "`handle` takes at most one `&mut Console`, at most one `&Application`, and any number of `Inject<T>` services and `Section<T>` config sections"
 )]
 pub trait __Dependency: sealed::Dependency + Sized {
     fn resolve() -> impl Future<Output = Result<Self>> + Send;

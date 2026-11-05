@@ -648,7 +648,7 @@ async fn it_creates_a_user(app: Application) {
 }
 ```
 
-Use `expects_choice` and `expects_multiselect` for menus, with the menu's values, such as `Environment::Staging`. The test fails on an unanswered expectation, a prompt you didn't expect, or an answer that fails validation. A prompt without a scripted answer uses its default.
+Use `expects_choice` and `expects_multiselect` for menus, with the menu's values, such as `Environment::Staging`. Once you script one answer, script them all. The test fails on an unanswered expectation, a prompt you didn't expect, or an answer that fails validation. Without any scripted answers, each prompt uses its default.
 
 To test a trap, send a simulated signal with `sends_signal`:
 
