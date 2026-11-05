@@ -138,8 +138,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         });
     }
     // A current password field is often only validated, so validating it counts as reading it.
-    let reads =
-        (!validated_only.is_empty()).then(|| quote!(let _ = |input: &Self| { #(let _ = &input.#validated_only;)* };));
+    let reads = (!validated_only.is_empty())
+        .then(|| quote!(let _ = |__laravel_input: &Self| { #(let _ = &__laravel_input.#validated_only;)* };));
     let detection = detects_children.then(|| {
         quote!(
             use ::laravel::validation::__private::{ValidatedChildren as _, UnvalidatedChildren as _};

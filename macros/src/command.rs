@@ -263,7 +263,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#path>(),
                 definition: || <#path as ::laravel::console::clap::CommandFactory>::command(),
-                register: |commands| { commands.add::<#path>(); },
+                register: |__laravel_commands| { __laravel_commands.add::<#path>(); },
             }
         }
     })

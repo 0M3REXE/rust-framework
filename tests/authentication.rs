@@ -24,6 +24,8 @@ use rstest::rstest;
 use serde::Deserialize;
 use serde_json::json;
 
+use self::login_page::show_login;
+
 #[derive(Clone, Debug, Authenticatable, MustVerifyEmail)]
 struct User {
     id: u64,
@@ -206,9 +208,20 @@ async fn reset_password_and_log_in(
     Ok(Redirect::route(dashboard, ()))
 }
 
-#[auth::page(login)]
-async fn show_login() -> &'static str {
-    "Log in"
+/// The login page beside a middleware named `auth`, which is a unit struct that a pattern named
+/// `auth` in the page's generated registration would match.
+mod login_page {
+    use laravel::http::{Next, Request, Response};
+
+    #[laravel::http::middleware]
+    pub(super) async fn auth(request: Request, next: Next) -> Response {
+        next.run(request).await
+    }
+
+    #[laravel::auth::page(login)]
+    pub(super) async fn show_login() -> &'static str {
+        "Log in"
+    }
 }
 
 async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
@@ -429,7 +442,10 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
             routing.web(|route| {
                 #[cfg(feature = "inertia")]
                 route.inertia("/home", "Home");
-                route.get("/login", show_login).middleware(RedirectIfAuthenticated);
+                route
+                    .get("/login", show_login)
+                    .middleware(RedirectIfAuthenticated)
+                    .middleware(login_page::auth);
                 route.post("/login", login);
                 route.get("/dashboard", dashboard).middleware(Authenticate);
                 route.get("/billing", billing);

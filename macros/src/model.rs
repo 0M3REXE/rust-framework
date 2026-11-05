@@ -158,7 +158,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         quote_spanned!(ty.span()=> ::laravel::model::Field::<Self> {
             name: #name,
             field: #field,
-            value: |model| ::laravel::model::__value::<#ty>(&model.#ident),
+            value: |__laravel_model| ::laravel::model::__value::<#ty>(&__laravel_model.#ident),
             required: #required,
             relations: &[#(#relations),*],
         })
@@ -167,7 +167,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let updated_at = stamp(&columns, "updated_at");
     let decoded = columns
         .iter()
-        .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: row.try_get::<#ty>(#name)?))
+        .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: __laravel_row.try_get::<#ty>(#name)?))
         .chain(relations.iter().map(|relation| relation.unloaded(name)));
     let mut definitions = Vec::new();
     let mut methods = Vec::new();
@@ -212,7 +212,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let lookup = (!relations.is_empty()).then(|| {
         quote! {
             fn __relation(
-                method: ::core::any::TypeId,
+                __laravel_method: ::core::any::TypeId,
             ) -> ::core::option::Option<&'static dyn ::core::any::Any> {
                 #(#lookups)*
                 ::core::option::Option::None
@@ -236,13 +236,13 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let find_in_route = (!scopes.is_empty()).then(|| {
         quote! {
             fn __find_in_route(
-                key: #route_key_ty,
-                parents: &[(::std::string::String, ::std::string::String)],
+                __laravel_key: #route_key_ty,
+                __laravel_parents: &[(::std::string::String, ::std::string::String)],
             ) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
                 async move {
-                    let query = ::laravel::model::__route_key_query::<Self>(key);
+                    let __laravel_query = ::laravel::model::__route_key_query::<Self>(__laravel_key);
                     #(#scopes)*
-                    query.first().await
+                    __laravel_query.first().await
                 }
             }
         }
@@ -256,7 +256,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             #[doc = #doc]
             #lint
             #vis const #ident: ::laravel::model::Column<Self, #ty> =
-                ::laravel::model::Column::__new(#name, |model| &model.#ident, |model| &mut model.#ident);
+                ::laravel::model::Column::__new(
+                    #name,
+                    |__laravel_model| &__laravel_model.#ident,
+                    |__laravel_model| &mut __laravel_model.#ident,
+                );
         }
     });
 
@@ -288,31 +292,31 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         #hooks
 
         impl ::laravel::model::IntoKeys<#name> for #name {
-            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
-                keys.push(::core::clone::Clone::clone(&self.#key_ident));
+            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+                __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for &#name {
-            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
-                keys.push(::core::clone::Clone::clone(&self.#key_ident));
+            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+                __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for #key_ty {
-            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
-                keys.push(self);
+            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+                __laravel_keys.push(self);
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for &#key_ty {
-            fn __push_keys(self, keys: &mut ::std::vec::Vec<#key_ty>) {
-                keys.push(::core::clone::Clone::clone(self));
+            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+                __laravel_keys.push(::core::clone::Clone::clone(self));
             }
         }
 
         impl ::laravel::db::FromRow for #name {
-            fn from_row(row: &::laravel::db::AnyRow) -> #result<Self> {
+            fn from_row(__laravel_row: &::laravel::db::AnyRow) -> #result<Self> {
                 ::core::result::Result::Ok(Self { #(#decoded),* })
             }
         }
@@ -472,16 +476,16 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             /// with `ModelNotFound` when the row is gone and leave the model as it was.
             #[track_caller]
             #vis fn refresh(&mut self) -> #future<Output = #result<()>> + #send + '_ {
-                let fresh = ::laravel::model::__refresh(self);
+                let __laravel_fresh = ::laravel::model::__refresh(self);
                 #(let #loaded_flags = self.#relation_idents.is_loaded();)*
                 async move {
-                    let mut fresh = fresh.await?;
+                    let mut __laravel_fresh = __laravel_fresh.await?;
                     #(
                         if #loaded_flags {
-                            fresh.load(Self::#relation_idents).await?;
+                            __laravel_fresh.load(Self::#relation_idents).await?;
                         }
                     )*
-                    *self = fresh;
+                    *self = __laravel_fresh;
                     ::core::result::Result::Ok(())
                 }
             }
@@ -506,8 +510,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             const PARAMETER: &'static str = #parameter;
             type Key = #route_key_ty;
 
-            fn find(key: #route_key_ty) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
-                ::laravel::model::__find_by_route_key(key)
+            fn find(__laravel_key: #route_key_ty) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
+                ::laravel::model::__find_by_route_key(__laravel_key)
             }
 
             #find_in_route
@@ -517,10 +521,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             type Rejection = ::laravel::Error;
 
             fn from_request_parts(
-                parts: &mut ::laravel::axum::http::request::Parts,
-                _state: &S,
+                __laravel_parts: &mut ::laravel::axum::http::request::Parts,
+                _: &S,
             ) -> #future<Output = #result<Self>> + #send {
-                ::laravel::model::__bind::<Self>(parts)
+                ::laravel::model::__bind::<Self>(__laravel_parts)
             }
         }
     })
@@ -648,14 +652,14 @@ fn builders(
         }
 
         impl ::core::convert::From<#model::CreateBuilder<#name>> for #create {
-            fn from(create: #model::CreateBuilder<#name>) -> Self {
-                Self(create)
+            fn from(__laravel_create: #model::CreateBuilder<#name>) -> Self {
+                Self(__laravel_create)
             }
         }
 
         impl ::core::convert::From<#create> for #model::CreateBuilder<#name> {
-            fn from(create: #create) -> Self {
-                create.0
+            fn from(__laravel_create: #create) -> Self {
+                __laravel_create.0
             }
         }
 
@@ -669,8 +673,8 @@ fn builders(
         }
 
         impl ::core::fmt::Debug for #create {
-            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                ::core::fmt::Debug::fmt(&self.0, formatter)
+            fn fmt(&self, __laravel_formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Debug::fmt(&self.0, __laravel_formatter)
             }
         }
 
@@ -737,8 +741,8 @@ fn builders(
         }
 
         impl ::core::fmt::Debug for #update<'_> {
-            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-                ::core::fmt::Debug::fmt(&self.0, formatter)
+            fn fmt(&self, __laravel_formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Debug::fmt(&self.0, __laravel_formatter)
             }
         }
     }
@@ -830,7 +834,7 @@ fn stamp(columns: &[Column], field: &str) -> TokenStream {
         Some(Column { ident, ty, name, .. }) => quote_spanned! {ty.span()=>
             ::core::option::Option::Some(::laravel::model::Stamp::<Self> {
                 name: #name,
-                set: |model, now| model.#ident = ::laravel::model::__stamp(now),
+                set: |__laravel_model, __laravel_now| __laravel_model.#ident = ::laravel::model::__stamp(__laravel_now),
             })
         },
         None => quote!(::core::option::Option::None),

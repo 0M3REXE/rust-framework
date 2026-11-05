@@ -34,14 +34,14 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             quote!(__set)
         };
         sets.push(quote_spanned! {field.ty.span()=>
-            values.#set(#model::#column, self.#ident);
+            __laravel_values.#set(#model::#column, self.#ident);
         });
     }
     let name = &input.ident;
 
     Ok(quote! {
         impl ::laravel::model::Fill<#model> for #name {
-            fn __fill(self, values: &mut ::laravel::model::Assignments<#model>) {
+            fn __fill(self, __laravel_values: &mut ::laravel::model::Assignments<#model>) {
                 #(#sets)*
             }
         }

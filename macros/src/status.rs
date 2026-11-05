@@ -48,7 +48,7 @@ pub(crate) fn expand(error: DeriveInput) -> syn::Result<TokenStream> {
                 ));
             }
             quote! {
-                match error {
+                match __laravel_error {
                     #(#arms)*
                 }
             }
@@ -64,15 +64,18 @@ pub(crate) fn expand(error: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         const _: () = {
             #[allow(unused_variables)]
-            fn status(error: &#name) -> ::std::option::Option<::laravel::http::StatusCode> {
+            fn status(__laravel_error: &#name) -> ::std::option::Option<::laravel::http::StatusCode> {
                 #body
             }
 
             ::laravel::__inventory::submit! {
                 ::laravel::exceptions::__Status {
-                    of: |error| {
-                        let error = error.downcast_ref::<#name>()?;
-                        ::std::option::Option::Some((status(error)?, error as &(dyn ::std::error::Error + 'static)))
+                    of: |__laravel_error| {
+                        let __laravel_error = __laravel_error.downcast_ref::<#name>()?;
+                        ::std::option::Option::Some((
+                            status(__laravel_error)?,
+                            __laravel_error as &(dyn ::std::error::Error + 'static),
+                        ))
                     },
                 }
             }
@@ -99,7 +102,7 @@ fn status(attributes: &[Attribute]) -> syn::Result<Option<TokenStream>> {
                     }
                     quote! {
                         match ::laravel::http::StatusCode::from_u16(#code) {
-                            ::std::result::Result::Ok(status) => status,
+                            ::std::result::Result::Ok(__laravel_status) => __laravel_status,
                             ::std::result::Result::Err(_) => ::core::unreachable!(),
                         }
                     }

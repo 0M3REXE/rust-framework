@@ -122,12 +122,12 @@ fn found_actions(module: &[&Ident]) -> TokenStream {
                 #[allow(unused_imports)]
                 use ::laravel::routing::{__AddAction as _, __SkipAction as _};
 
-                let resource = ::laravel::routing::Resource::new();
+                let __laravel_resource = ::laravel::routing::Resource::new();
                 #(
-                    let resource = (&::laravel::routing::__Probe(#names))
-                        .__action(resource, ::laravel::routing::Action::#variants);
+                    let __laravel_resource = (&::laravel::routing::__Probe(#names))
+                        .__action(__laravel_resource, ::laravel::routing::Action::#variants);
                 )*
-                resource
+                __laravel_resource
             }
         }
     }
