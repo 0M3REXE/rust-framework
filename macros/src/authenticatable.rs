@@ -97,7 +97,6 @@ impl<'a> UserFields<'a> {
         })
     }
 
-    /// The field marked with the role, or else the field named after it.
     /// The field marked with the role.
     fn marked(&self, role: Role) -> Option<&'a Field> {
         self.marked
@@ -106,6 +105,7 @@ impl<'a> UserFields<'a> {
             .map(|(_, field)| *field)
     }
 
+    /// The field marked with the role, or else the field named after it.
     fn find(&self, role: Role) -> Option<&'a Field> {
         self.marked(role).or_else(|| {
             self.fields
@@ -143,7 +143,7 @@ pub(crate) fn expand(user: DeriveInput) -> syn::Result<TokenStream> {
     let id = fields.require(Role::Id)?;
     let password = fields.require(Role::Password)?;
     let remember_token = fields.require(Role::RememberToken)?;
-    // Only a marked field is the username, so a `username` handle beside `email` doesn't replace it.
+    // Only a marked field is the username, so a `username` handle beside `email` doesn't replace it...
     let username = match fields.marked(Role::Username).or_else(|| fields.find(Role::Email)) {
         Some(field) => {
             let name = field_name(field).unraw().to_string();
