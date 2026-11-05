@@ -5,7 +5,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, FnArg, Item, ItemFn, ItemImpl, LitStr, Meta, Pat, PatType, Token, Type};
 
-use crate::syntax::{self, is_dependency, is_mut_reference_to, is_reference_to};
+use crate::syntax::{self, is_dependency, is_mut_reference_to, is_named, is_reference_to};
 
 pub(crate) fn expand(options: Options, item: Item) -> syn::Result<TokenStream> {
     match item {
@@ -42,7 +42,7 @@ fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
         } else {
             let name = format_ident!("__laravel_dependency_{index}");
             resolve.push(quote! {
-                let #name: #ty = <#ty as ::laravel::console::__Dependency>::resolve().await?;
+                let #name: #ty = <#ty as ::laravel::container::__Injectable>::resolve(::core::any::type_name::<Self>()).await?;
             });
             arguments.push(quote! { #name });
         }
@@ -202,7 +202,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
             Parameter::Dependency(ty) => {
                 let binding = format_ident!("__laravel_dependency_{index}");
                 resolve.push(quote_spanned! {ty.span()=>
-                    let #binding: #ty = <#ty as ::laravel::console::__Dependency>::resolve().await?;
+                    let #binding: #ty = <#ty as ::laravel::container::__Injectable>::resolve(::core::any::type_name::<Self>()).await?;
                 });
                 quote!(#binding)
             }
@@ -275,10 +275,15 @@ fn provided(argument: &PatType, passed: &mut Vec<&'static str>) -> syn::Result<O
         ("&mut Console", quote!(__laravel_console))
     } else if is_reference_to(&argument.ty, "Application") {
         ("&Application", quote!(__laravel_application))
-    } else if is_reference_to(&argument.ty, "Console") {
+    } else if is_reference_to(&argument.ty, "Console") || is_named(&argument.ty, "Console") {
         return Err(syn::Error::new_spanned(
             &argument.ty,
             "take the console as `&mut Console`",
+        ));
+    } else if is_named(&argument.ty, "Application") {
+        return Err(syn::Error::new_spanned(
+            &argument.ty,
+            "take the application as `&Application`",
         ));
     } else {
         return Ok(None);
@@ -320,6 +325,14 @@ mod tests {
                 "impl Example { async fn handle(self, console: &Console) {} }",
                 "`&mut Console`",
             ),
+            (
+                "impl Example { async fn handle(self, console: Console) {} }",
+                "`&mut Console`",
+            ),
+            (
+                "impl Example { async fn handle(self, app: Application) {} }",
+                "`&Application`",
+            ),
         ] {
             let error = expand_impl(syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
@@ -340,6 +353,7 @@ mod tests {
                 "at most one",
             ),
             ("\"work\"", "async fn work(console: &Console) {}", "`&mut Console`"),
+            ("\"work\"", "async fn work(console: Console) {}", "`&mut Console`"),
             (
                 "\"work\"",
                 "async fn work(/// Docs.\n mailer: Inject<Mailer>) {}",

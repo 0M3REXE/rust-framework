@@ -4,15 +4,14 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 
-use super::Inject;
+use super::__Injectable;
 use crate::Result;
-use crate::context::Context;
 
 /// An async function or closure whose arguments are services the container
 /// injects when it's called.
 ///
-/// `Callback` is implemented for functions and reusable closures that take up
-/// to sixteen `Inject<T>` arguments. Scheduled tasks, their hooks, and
+/// `Callback` is implemented for functions and reusable closures that take up to sixteen
+/// `Inject<T>` services and `Section<T>` config sections. Scheduled tasks, their hooks, and
 /// [ticks](crate::task::Ticks) take callbacks.
 ///
 /// ```
@@ -89,38 +88,10 @@ pub struct Requirement {
     pub(crate) name: &'static str,
 }
 
-#[doc(hidden)]
-pub trait Dependency: sealed::Dependency + Sized + Send + 'static {
-    fn resolve(callback: &'static str) -> impl Future<Output = Result<Self>> + Send;
-
-    fn requirement() -> Requirement;
-}
-
-impl<T: ?Sized + Send + Sync + 'static> Dependency for Inject<T> {
-    fn resolve(callback: &'static str) -> impl Future<Output = Result<Self>> + Send {
-        let context = Context::expect("callback injection");
-
-        async move {
-            super::inject(&context)
-                .await
-                .map_err(|error| error.for_boot(format!("injecting callback `{callback}` failed")))
-        }
-    }
-
-    fn requirement() -> Requirement {
-        Requirement {
-            type_id: TypeId::of::<T>(),
-            name: type_name::<T>(),
-        }
-    }
-}
-
 mod sealed {
     pub trait Result {}
     impl Result for () {}
     impl Result for crate::Result<()> {}
-    pub trait Dependency {}
-    impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
 }
 
 macro_rules! callback {
@@ -130,7 +101,7 @@ macro_rules! callback {
             H: Fn($($arg),*) -> F + Send + Sync + 'static,
             F: Future<Output = R> + Send,
             R: Send,
-            $($arg: Dependency,)*
+            $($arg: __Injectable,)*
         {
             type Output = R;
 
@@ -139,7 +110,7 @@ macro_rules! callback {
             }
 
             fn dependencies() -> Vec<Requirement> {
-                vec![$($arg::requirement()),*]
+                std::iter::empty()$(.chain($arg::requirement()))*.collect()
             }
         }
     };

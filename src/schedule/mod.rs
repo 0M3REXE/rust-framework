@@ -146,7 +146,7 @@ impl Schedule {
         self
     }
 
-    /// Schedule a reusable async callback, optionally taking `Inject<T>` services.
+    /// Schedule a reusable async callback, optionally taking `Inject<T>` services and `Section<T>` config sections.
     /// The callback returns `()` or `laravel::Result<()>`.
     ///
     /// ```
@@ -260,7 +260,7 @@ pub struct TaskInfo {
 
 /// Completion information supplied to after, success and failure hooks.
 ///
-/// Hook handlers take `Event<TaskResult>`, followed by optional `Inject<T>` services.
+/// Hook handlers take `Event<TaskResult>`, followed by optional `Inject<T>` services and `Section<T>` config sections.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct TaskResult {
