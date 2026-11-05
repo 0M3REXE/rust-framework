@@ -378,6 +378,7 @@ pub async fn callback(app: Section<SlackApp>, user: Authenticated<User>, request
         ])
         .await?
         .json()?;
+
     laravel::abort_unless(installed.ok, 400)?;
 
     let mut team = Team::find_or_fail(user.team_id).await?;
