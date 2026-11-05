@@ -1041,6 +1041,34 @@ async fn downloaded_url_attachments_count_toward_the_25_mib_total() {
 }
 
 #[tokio::test]
+async fn url_attachment_errors_never_show_the_urls_credentials_or_query() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let _http = client::fake().with("cdn.acme.test/*", client::response().body(vec![0_u8; 26 * 1024 * 1024]));
+        let message = |url: &str| {
+            Message::new()
+                .to("taylor@laravel.com")
+                .text("Hi")
+                .attach(Attachment::from_url(url))
+        };
+
+        let insecure = mail::render(message("https://user:hunter2@cdn.acme.test/a.pdf")).unwrap_err();
+        let oversized = mail::render(message("https://cdn.acme.test/big.bin?X-Amz-Signature=s3cr3t"))
+            .unwrap()
+            .to_mime()
+            .await
+            .unwrap_err();
+
+        assert!(insecure.to_string().contains("`a.pdf`"), "{insecure}");
+        assert!(!insecure.to_string().contains("hunter2"), "{insecure}");
+        assert!(oversized.to_string().contains("`big.bin`"), "{oversized}");
+        assert!(!oversized.to_string().contains("s3cr3t"), "{oversized}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn oversized_in_memory_attachments_fail_the_caller_of_queue_and_send_background() {
     let root = views();
     let app = configure(&root).create();
