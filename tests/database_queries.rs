@@ -887,6 +887,31 @@ async fn postgres_replaces_connections_to_a_read_only_or_unavailable_server() ->
     Ok(())
 }
 
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_queries_waiting_for_a_connection_survive_another_querys_lost_connection() -> laravel::Result<()> {
+    use sqlx::Postgres;
+    let manager = DatabaseManager::new(&Database::default(), "/tmp");
+    let mut config = ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    config.max_connections = 1;
+    let connection = manager.connect(config)?.typed::<Postgres>()?;
+
+    let lost = connection
+        .query("DO $$ BEGIN PERFORM pg_sleep(0.3); RAISE EXCEPTION 'no primary available for branch'; END $$")
+        .statement();
+    let waiting = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        connection.query("SELECT 1").scalar::<i32>().await
+    };
+    let (lost, waiting) = tokio::join!(lost, waiting);
+
+    assert!(db::is_lost_connection(&lost.unwrap_err()));
+    assert_eq!(waiting?, Some(1), "the waiting query runs on a fresh connection");
+    connection.close().await;
+    Ok(())
+}
+
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]

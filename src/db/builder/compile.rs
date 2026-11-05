@@ -965,9 +965,10 @@ impl Compiler<'_> {
                 self.sql.push_str(if relevance { "ts_rank(" } else { "(" });
                 for (index, column) in search.columns.iter().enumerate() {
                     self.separator(index, " || ");
-                    let _ = write!(self.sql, "to_tsvector('{language}', ");
+                    // A NULL column would make the whole vector NULL...
+                    let _ = write!(self.sql, "to_tsvector('{language}', coalesce(");
                     self.expr(column)?;
-                    self.sql.push(')');
+                    self.sql.push_str(", ''))");
                 }
                 let operator = if relevance { ", " } else { ") @@ " };
                 let _ = write!(self.sql, "{operator}{query}('{language}', ");

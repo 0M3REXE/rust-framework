@@ -839,9 +839,8 @@ pub(super) struct Joined<DB: Backend> {
 
 impl<DB: Backend> Joined<DB> {
     pub(super) fn from_frame(frame: Arc<Frame>) -> Option<Self> {
-        let handle = frame
-            .handle::<Handle<DB>>()
-            .expect("a connection's transactions use the connection's backend");
+        // A definition replaced with another backend's can't join the transaction it had open...
+        let handle = frame.handle::<Handle<DB>>()?;
         let pinned = Pinned {
             shared: handle.shared.upgrade()?,
             failed: Arc::clone(&handle.failed),

@@ -4,7 +4,7 @@ use std::io::Write;
 
 use comfy_table::Cell;
 
-use super::database::drop_all_tables;
+use super::database::drop_all;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use super::missing_database::MissingDatabase;
 use super::{Migrations, Migrator};
@@ -132,7 +132,7 @@ impl Fresh {
                 return Ok(1);
             }
             console.step("Dropping all tables...");
-            drop_all_tables(&migrator.connection).await?;
+            drop_all(&migrator.connection).await?;
             migrate(&migrator, console).await.map(|()| 0)
         })
         .await

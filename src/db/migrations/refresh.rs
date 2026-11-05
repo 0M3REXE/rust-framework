@@ -18,7 +18,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, PoisonError};
 
-use super::database::drop_all_tables;
+use super::database::drop_all;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use super::missing_database::MissingDatabase;
 use super::{Migrations, Migrator};
@@ -153,7 +153,7 @@ async fn rebuild(
     if let Err(error) = connection.query("SELECT 1").statement().await {
         create_missing_database(manager, connection, error).await?;
     }
-    drop_all_tables(connection).await?;
+    drop_all(connection).await?;
     migrate(connection, migrations).await?;
     connection
         .query("CREATE TABLE refreshed_database (fingerprint VARCHAR(16) NOT NULL)")

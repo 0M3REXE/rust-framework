@@ -30,19 +30,16 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut assignments = Vec::new();
     for field in fields.named {
         let ident = field.ident.as_ref().expect("named fields have names");
-        let Column { name: column, decode } = Column::of(&field)?;
+        let Column { name: column, json } = Column::of(&field)?;
         let ty = &field.ty;
-        let (decoded, unwrap) = match decode {
-            Decode::Value => (quote!(#ty), quote!()),
-            Decode::Json => (quote!(::laravel::db::Json<#ty>), quote!(.0)),
-            Decode::NullableJson => {
-                let inner = option_inner(ty)
-                    .ok_or_else(|| syn::Error::new_spanned(ty, "`json(nullable)` requires an `Option<T>` field"))?;
-                (
-                    quote!(::core::option::Option<::laravel::db::Json<#inner>>),
-                    quote!(.map(|value| value.0)),
-                )
-            }
+        // An `Option` field reads SQL NULL and JSON null alike as `None`...
+        let (decoded, unwrap) = match (json, option_inner(ty)) {
+            (false, _) => (quote!(#ty), quote!()),
+            (true, Some(inner)) => (
+                quote!(::core::option::Option<::laravel::db::Json<::core::option::Option<#inner>>>),
+                quote!(.and_then(|value| value.0)),
+            ),
+            (true, None) => (quote!(::laravel::db::Json<#ty>), quote!(.0)),
         };
         let span = ty.span();
         generics
@@ -64,21 +61,14 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
 
 struct Column {
     name: LitStr,
-    decode: Decode,
-}
-
-/// How a column's value becomes the field's.
-enum Decode {
-    Value,
-    Json,
-    NullableJson,
+    json: bool,
 }
 
 impl Column {
     fn of(field: &Field) -> syn::Result<Self> {
         let ident = field.ident.as_ref().expect("FromRow fields are named");
         let mut rename: Option<LitStr> = None;
-        let mut decode = None;
+        let mut json = false;
         for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("db")) {
             attr.parse_nested_meta(|meta| {
                 if meta.path.is_ident("rename") {
@@ -87,22 +77,10 @@ impl Column {
                     }
                     rename = Some(meta.value()?.parse()?);
                 } else if meta.path.is_ident("json") {
-                    if decode.is_some() {
+                    if json {
                         return Err(meta.error("duplicate `FromRow` `json`"));
                     }
-                    decode = Some(if meta.input.peek(syn::token::Paren) {
-                        let mut nullable = false;
-                        meta.parse_nested_meta(|option| {
-                            if !option.path.is_ident("nullable") || nullable {
-                                return Err(option.error("expected a single `nullable` option"));
-                            }
-                            nullable = true;
-                            Ok(())
-                        })?;
-                        Decode::NullableJson
-                    } else {
-                        Decode::Json
-                    });
+                    json = true;
                 } else {
                     return Err(meta.error("`FromRow` supports `#[db(rename = \"column\")]` and `#[db(json)]`"));
                 }
@@ -112,7 +90,7 @@ impl Column {
 
         Ok(Self {
             name: rename.unwrap_or_else(|| LitStr::new(&ident.unraw().to_string(), ident.span())),
-            decode: decode.unwrap_or(Decode::Value),
+            json,
         })
     }
 }
@@ -147,22 +125,7 @@ mod tests {
                 "duplicate `FromRow` `json`",
             ),
             ("struct Record { #[db(json = true)] value: String }", "expected `,`"),
-            (
-                "struct Record { #[db(json(unknown))] value: String }",
-                "a single `nullable` option",
-            ),
-            (
-                "struct Record { #[db(json(nullable))] value: String }",
-                "requires an `Option<T>` field",
-            ),
-            (
-                "struct Record { #[db(json(nullable, nullable))] value: Option<String> }",
-                "a single `nullable` option",
-            ),
-            (
-                "struct Record { #[db(json())] value: Option<String> }",
-                "expected nested attribute",
-            ),
+            ("struct Record { #[db(json(nullable))] value: Option<String> }", "expected `,`"),
         ] {
             let error = expand(syn::parse_str(input).unwrap()).unwrap_err().to_string();
             assert!(error.contains(message), "{input}: {error}");

@@ -782,12 +782,12 @@ async fn disconnect_refreshes_both_pools_without_invalidating_active_transaction
         connection.use_write_connection_when_reading(true);
         manager.purge("primary");
         let fresh = db::default_connection_for::<Sqlite>()?;
-        assert!(!fresh.has_modified_records());
-        assert_eq!(value(&fresh).await?, 7);
+        assert!(fresh.has_modified_records());
+        assert_eq!(value(&fresh).await?, 61);
         assert_eq!(value(&connection).await?, 61);
         manager.remove_connection("primary");
         assert!(db::default_connection_for::<Sqlite>().is_err());
-        assert_eq!(value(&fresh).await?, 7);
+        assert_eq!(value(&fresh).await?, 61);
         let on_demand = manager.connect(memory())?.typed::<Sqlite>()?;
         assert_eq!(on_demand.pool().await?.size(), 0);
         assert_eq!(

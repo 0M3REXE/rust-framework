@@ -20,10 +20,8 @@ use super::value::Value;
 ///
 /// Deriving this trait maps named fields by column name, and `#[db(rename = "column")]`
 /// overrides a field's name. Extra columns are ignored. Missing columns still fail for `Option` fields.
-/// `#[db(json)]` deserializes a non-NULL JSON column into a field implementing
-/// `serde::de::DeserializeOwned`. Optional JSON fields accept JSON null, not SQL NULL.
-/// Use `#[db(json(nullable))]` on an explicit `Option<T>` field to decode SQL NULL
-/// as `None` and non-NULL JSON as `T`.
+/// `#[db(json)]` deserializes a JSON column into a field implementing
+/// `serde::de::DeserializeOwned`. On an `Option<T>` field, SQL NULL and JSON null both read as `None`.
 ///
 /// ```
 /// use laravel::db;
@@ -34,7 +32,7 @@ use super::value::Value;
 ///     email: String,
 ///     #[db(json)]
 ///     roles: Vec<String>,
-///     #[db(json(nullable))]
+///     #[db(json)]
 ///     preferences: Option<serde_json::Value>,
 /// }
 /// ```
