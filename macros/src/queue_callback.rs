@@ -101,6 +101,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
     };
     let name = function.sig.ident.clone();
     let output = quote!(#output);
+    function.sig.ident = format_ident!("__laravel_call", span = name.span());
 
     let methods: Vec<_> = if error { vec!["catch"] } else { vec!["then", "finally"] }
         .into_iter()
@@ -108,15 +109,16 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
             let method = format_ident!("{method}");
             quote! {
                 async fn #method(self, #(#runtime),*) #output {
-                    #function
                     let Self(#(#fields),*) = self;
-                    #name(#(#arguments),*).await
+                    Self::__laravel_call(#(#arguments),*).await
                 }
             }
         })
         .collect();
     let implementation = syn::parse2(quote! {
         impl #name {
+            #[doc(hidden)]
+            #function
             #(#methods)*
         }
     })?;
