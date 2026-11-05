@@ -528,7 +528,7 @@ impl Ddl {
                 let vectors: Vec<String> = index
                     .columns
                     .iter()
-                    .map(|column| format!("to_tsvector('{language}', {})", self.quote(column)))
+                    .map(|column| format!("to_tsvector('{language}', coalesce({}, ''))", self.quote(column)))
                     .collect();
                 format!(
                     "create index {concurrently}{quoted} on {table} using gin (({}))",

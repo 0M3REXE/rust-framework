@@ -712,7 +712,7 @@ fn full_text_searches_follow_each_dialect() {
 
     assert_sql(
         &search(postgres(), db::search(["title", "posts.body"], "web developer")),
-        r#"select * from "posts" where (to_tsvector('english', "title") || to_tsvector('english', "posts"."body")) @@ plainto_tsquery('english', $1)"#,
+        r#"select * from "posts" where (to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("posts"."body", ''))) @@ plainto_tsquery('english', $1)"#,
         &[text("web developer")],
     );
     assert_sql(
@@ -720,12 +720,12 @@ fn full_text_searches_follow_each_dialect() {
             postgres(),
             db::search(["body"], "rust -java").websearch().language("simple"),
         ),
-        r#"select * from "posts" where (to_tsvector('simple', "body")) @@ websearch_to_tsquery('simple', $1)"#,
+        r#"select * from "posts" where (to_tsvector('simple', coalesce("body", ''))) @@ websearch_to_tsquery('simple', $1)"#,
         &[text("rust -java")],
     );
     assert_sql(
         &search(postgres(), db::search(["body"], "query builder").phrase()),
-        r#"select * from "posts" where (to_tsvector('english', "body")) @@ phraseto_tsquery('english', $1)"#,
+        r#"select * from "posts" where (to_tsvector('english', coalesce("body", ''))) @@ phraseto_tsquery('english', $1)"#,
         &[text("query builder")],
     );
     assert_sql(
@@ -760,9 +760,9 @@ fn full_text_searches_follow_each_dialect() {
     assert_sql(
         &ranked(postgres()),
         concat!(
-            r#"select "title", ts_rank(to_tsvector('english', "title") || to_tsvector('english', "body"), plainto_tsquery('english', $1)) as "score" "#,
-            r#"from "posts" where (to_tsvector('english', "title") || to_tsvector('english', "body")) @@ plainto_tsquery('english', $2) "#,
-            r#"order by ts_rank(to_tsvector('english', "title") || to_tsvector('english', "body"), plainto_tsquery('english', $3)) desc"#,
+            r#"select "title", ts_rank(to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("body", '')), plainto_tsquery('english', $1)) as "score" "#,
+            r#"from "posts" where (to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("body", ''))) @@ plainto_tsquery('english', $2) "#,
+            r#"order by ts_rank(to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("body", '')), plainto_tsquery('english', $3)) desc"#,
         ),
         &[text("rust"), text("rust"), text("rust")],
     );
@@ -1948,11 +1948,9 @@ async fn full_text_search() -> laravel::Result<()> {
     let connection = db::default_connection()?;
     connection.query("DROP TABLE IF EXISTS qb_articles").statement().await?;
     let create = match connection.driver() {
-        Driver::Postgres => {
-            "CREATE TABLE qb_articles (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)"
-        }
+        Driver::Postgres => "CREATE TABLE qb_articles (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT)",
         Driver::MySql | Driver::MariaDb => {
-            "CREATE TABLE qb_articles (id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, body TEXT NOT NULL, FULLTEXT (title, body)) ENGINE = InnoDB"
+            "CREATE TABLE qb_articles (id BIGINT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, body TEXT, FULLTEXT (title, body)) ENGINE = InnoDB"
         }
         Driver::Sqlite => return Ok(()),
     };
@@ -1964,6 +1962,7 @@ async fn full_text_search() -> laravel::Result<()> {
             values! { title: "Java databases", body: "Connection pools in Java and Rust" },
             values! { title: "Gardening", body: "Growing tomatoes in summer" },
             values! { title: "Rust tips", body: "Rust ownership, Rust lifetimes, and Rust traits" },
+            values! { title: "Weekly digest", body: None::<String> },
         ])
         .await?;
     let titles = async |search: db::Search| articles().filter(search).pluck::<String>("title").await;
@@ -1973,6 +1972,10 @@ async fn full_text_search() -> laravel::Result<()> {
         ["Rust databases", "Java databases"]
     );
     assert_eq!(titles(db::search(["title", "body"], "tomatoes")).await?, ["Gardening"]);
+    assert_eq!(
+        titles(db::search(["title", "body"], "digest")).await?,
+        ["Weekly digest"]
+    );
     let rust_without_java = match connection.driver() {
         Driver::Postgres => db::search(["title", "body"], "rust -java").websearch(),
         _ => db::search(["title", "body"], "+rust -java").boolean(),
