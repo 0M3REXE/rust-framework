@@ -173,12 +173,12 @@ pub use laravel_rust_macros::test;
 /// }
 ///
 /// async fn update(Valid(input): Valid<EditProfile>) -> &'static str {
-///     if input.bio.is_cleared() { "Removed the bio" } else { "Saved" }
+///     if input.bio.is_null() { "Removed the bio" } else { "Saved" }
 /// }
 ///
 /// let input: EditProfile = serde_json::from_str(r#"{"bio": null}"#).unwrap();
 /// assert!(input.name.is_missing());
-/// assert!(input.bio.is_cleared());
+/// assert!(input.bio.is_null());
 /// ```
 pub use laravel_rust_macros::form;
 

@@ -72,7 +72,7 @@ impl<T> Sometimes<T> {
 
 impl<T> Sometimes<Option<T>> {
     /// Whether the request sent `null`, which clears the column that the field fills.
-    pub const fn is_cleared(&self) -> bool {
+    pub const fn is_null(&self) -> bool {
         matches!(self, Self::Present(None))
     }
 }
