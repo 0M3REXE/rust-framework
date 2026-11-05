@@ -9,8 +9,16 @@ use laravel::http::Request;
 use laravel::redis::{Commands, RedisManager, client};
 use laravel::testing::MakesHttpRequests;
 use serde_json::json;
+use tokio::sync::Notify;
 
 use crate::redis::{key, server};
+
+/// Holds `/slow` requests after they've read the session, until the test releases them.
+#[derive(Default)]
+struct Gate {
+    started: Notify,
+    release: Notify,
+}
 
 fn application(prefix: &str) -> Application {
     let (url, prefix) = (server(), prefix.to_owned());
@@ -29,6 +37,9 @@ fn application(prefix: &str) -> Application {
             config.session.driver = Driver::Redis;
             config.session.connection = Some("sessions".into());
         })
+        .with_services(|app| {
+            app.instance(Gate::default());
+        })
         .with_routing(|routing, _| {
             routing.web(|route| {
                 route.post("/remember", |request: Request| async move {
@@ -41,6 +52,12 @@ fn application(prefix: &str) -> Application {
                         "id": request.session()?.id(),
                         "name": request.session()?.get::<String>("name"),
                     })))
+                });
+                route.get("/slow", |request: Request| async move {
+                    let gate = laravel::resolve::<Gate>().await?;
+                    gate.started.notify_one();
+                    gate.release.notified().await;
+                    Ok::<_, laravel::Error>(request.session()?.id())
                 });
                 route.post("/login", |request: Request| async move {
                     let session = request.session()?;
@@ -96,11 +113,17 @@ async fn sessions_are_kept_on_the_session_connection_for_their_lifetime() -> lar
         .await
         .assert_json(json!({ "id": login_id, "name": "Taylor" }));
 
-    let new_id = app.post("/logout").with_cookies_from(&login).await.text();
+    let gate = app.resolve::<Gate>().await;
+    let (_, new_id) = tokio::join!(app.get("/slow").with_cookies_from(&login), async {
+        gate.started.notified().await;
+        let new_id = app.post("/logout").with_cookies_from(&login).await.text();
+        gate.release.notify_one();
+        new_id
+    });
     assert_ne!(new_id, login_id);
     assert!(
         !sessions.exists(format!("{prefix}{login_id}").as_str()).await?,
-        "invalidating destroys the session"
+        "a request in flight during logout doesn't store the invalidated session again"
     );
     app.get("/show")
         .with_cookies_from(&first)

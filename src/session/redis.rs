@@ -5,6 +5,7 @@ use super::middleware::Backend;
 use super::{Identity, SessionStore, Write};
 use crate::container::Registrar;
 use crate::error::Result;
+use crate::redis::client::{ExistenceCheck, SetExpiry, SetOptions};
 use crate::redis::{Commands, Connection, RedisManager, milliseconds};
 
 struct RedisStore {
@@ -54,12 +55,16 @@ impl SessionStore for RedisStore {
         payload: String,
         lifetime: Duration,
         _identity: &Identity,
-        _write: Write,
+        write: Write,
     ) -> Result<()> {
-        Ok(self
-            .connection()?
-            .pset_ex(self.key(id), payload, milliseconds(lifetime))
-            .await?)
+        let mut options = SetOptions::default().with_expiration(SetExpiry::PX(milliseconds(lifetime)));
+        // Only rewrite a session that's still stored, so a request in flight during a logout can't store it again...
+        if write == Write::Existing {
+            options = options.conditional_set(ExistenceCheck::XX);
+        }
+        self.connection()?.set_options(self.key(id), payload, options).await?;
+
+        Ok(())
     }
 
     async fn destroy(&self, id: &str) -> Result<()> {

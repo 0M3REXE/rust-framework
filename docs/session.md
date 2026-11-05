@@ -238,7 +238,7 @@ impl SessionStore for MemcachedStore {
 Laravel Rust serializes and encrypts the session for you, so your store saves each payload and returns it unchanged:
 
 - `read` returns the payload stored under the ID, or `None` when there's none, or it's older than `lifetime`.
-- `write` stores the payload. `identity` holds the user's ID, IP address, and user agent, for stores that keep them.
+- `write` stores the payload. When `write` is `Write::Existing`, store it only if the session is still stored, so a session that a logout destroyed while the request ran stays destroyed. `identity` holds the user's ID, IP address, and user agent, for stores that keep them.
 - `destroy` deletes a session, such as after its ID is regenerated.
 - `collect_garbage` is optional. Implement it to delete expired sessions when your storage doesn't expire them itself.
 
