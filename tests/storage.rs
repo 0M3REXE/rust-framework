@@ -125,7 +125,7 @@ async fn failed_and_cancelled_writes_leave_old_file_and_clean_temporary_files(_a
     let staged = std::fs::read_dir(root.path().join("primary"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .find(|name| name.starts_with(".omega-storage-"))
+        .find(|name| name.starts_with(".laravel-storage-"))
         .unwrap();
     assert!(disk.get(&staged).await.is_err());
     task.abort();

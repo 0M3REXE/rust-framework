@@ -1,3 +1,4 @@
+use super::disk::TEMPORARY_PREFIX;
 use super::{ByteStream, EntryStream, Metadata, ReadFile, error};
 use crate::Result;
 use crate::config::filesystems::LocalDisk;
@@ -124,7 +125,7 @@ impl Local {
                 .file_name()
                 .ok_or_else(|| error::invalid_path(&path.to_string_lossy(), "the path has no file name"))?
                 .to_owned();
-            let temporary = format!(".omega-storage-{}", ulid::Ulid::new());
+            let temporary = format!("{TEMPORARY_PREFIX}{}", ulid::Ulid::new());
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
             #[cfg(unix)]
@@ -283,7 +284,7 @@ impl Local {
                         if kind.is_symlink() { continue; }
                         let name = entry.file_name().into_string()
                             .map_err(|name| error::invalid_path(&name.to_string_lossy(), "the file name isn't UTF-8"))?;
-                        if name.starts_with(".omega-storage-") { continue; }
+                        if name.starts_with(TEMPORARY_PREFIX) { continue; }
                         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
                         if kind.is_dir() {
                             if recursive {
