@@ -37,7 +37,7 @@ struct Run {
 #[crate::console::command]
 impl Run {
     async fn handle(self, app: &Application, schedule: Inject<Schedule>, console: &mut Console) -> Result<u8> {
-        let mut stop = trap_stop(&self)?;
+        let mut stop = trap_stop(console)?;
         let now = crate::now().timestamp();
         let deadline = Instant::now() + remaining_minute(now);
 
@@ -481,7 +481,7 @@ impl Work {
             console.error("the `schedule:work` command requires the application's binary; use `schedule:run` to test scheduled tasks in-process");
             return Ok(1);
         }
-        let mut stop = trap_stop(&self)?;
+        let mut stop = trap_stop(console)?;
         console.info("Running scheduled tasks every minute. Press Ctrl+C to stop.");
         let mut runs = FuturesUnordered::new();
         let timer = tokio::time::sleep(until_next_minute());

@@ -170,57 +170,6 @@ inventory::collect!(__Registration);
 /// Its clap definition supplies the name, description, arguments and options.
 /// Every invocation boots the application and receives a fresh application context.
 pub trait Command: clap::Parser + Send + 'static {
-    /// Register a synchronous callback for one or more signals during this invocation.
-    ///
-    /// Import `Command` to use `self.trap`. Callbacks run on the command's task,
-    /// in its application context, whenever it yields. Keep callbacks short.
-    /// Request a stop in the callback, then await cleanup in the handler.
-    /// Registrations end when the handler returns, fails, panics or is
-    /// cancelled. No guard is needed.
-    ///
-    /// ```no_run
-    /// use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-    /// use laravel::console::{Command, Signal, clap};
-    ///
-    /// #[derive(clap::Parser)]
-    /// #[command(name = "work")]
-    /// struct Work;
-    ///
-    /// #[laravel::console::command]
-    /// impl Work {
-    ///     async fn handle(self) -> laravel::Result<()> {
-    ///         let stopping = Arc::new(AtomicBool::new(false));
-    ///         let stop = Arc::clone(&stopping);
-    ///         self.trap(Signal::Interrupt, move |_| stop.store(true, Ordering::Relaxed))?;
-    ///         while !stopping.load(Ordering::Relaxed) {
-    ///             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    ///         }
-    ///         Ok(())
-    ///     }
-    /// }
-    /// ```
-    ///
-    /// Multiple traps are additive. Each matching callback receives the signal in
-    /// registration order. A signal does not automatically stop the handler or
-    /// change its exit status. OS notifications can coalesce. Captured tests deliver
-    /// only the signals that [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal) supplies.
-    /// A prompt still cancels on Ctrl+C when a trap handles [`Signal::Interrupt`], so register
-    /// traps after your prompts.
-    ///
-    /// # Errors
-    ///
-    /// Fails for an empty signal selection, an unsupported or uncatchable signal,
-    /// an OS registration failure, or an invocation that has already finished.
-    ///
-    /// # Panics
-    ///
-    /// Panics outside a command invocation. A callback panic is handled like a
-    /// command panic, as a reported failure with exit status `1`.
-    #[track_caller]
-    fn trap(&self, signals: impl Into<Signals>, callback: impl FnMut(Signal) + Send + 'static) -> std::io::Result<()> {
-        signals::trap("Command::trap()", signals.into(), callback)
-    }
-
     /// Execute the command, returning a numeric exit status.
     ///
     /// # Errors

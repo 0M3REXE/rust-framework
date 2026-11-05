@@ -583,7 +583,7 @@ pub async fn work(console: &mut Console, imports: Inject<ImportQueue>) -> larave
 
 Here, `ImportQueue` is a service of your own. The callback runs between awaits, so keep it short: set a flag, then do the cleanup in the command. A trapped signal doesn't stop the command or set its exit status. Returning `Ok(())` is a successful stop, and returning `PromptError::Cancelled` exits with status `130`.
 
-`Signal::Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`. A [command struct](#command-structs) calls `self.trap`, with the `Command` trait imported.
+`Signal::Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
 
 To stop waiting on a single piece of work instead, `select!` on `console.shutdown()`, which completes on Ctrl+C or `SIGTERM`.
 
