@@ -29,7 +29,8 @@
 //! `TrimStrings` and `ConvertEmptyStringsToNull` have run. Rules inspect the submitted values before
 //! serde defaults fill in missing fields, so `accepted` on a `#[serde(default)]` checkbox fails when
 //! the box is unchecked. Decoding errors and rule errors are reported together, so a bad type in one
-//! field doesn't hide a rule error in another.
+//! field doesn't hide a rule error in another. Validation stops once 1,000 fields have failed, so the
+//! errors for a huge list of bad items name only the first items.
 //!
 //! The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and
 //! `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](crate::hash::Password) fields by
@@ -824,6 +825,9 @@ impl Rules {
         validation: &mut Validation,
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
+            if validation.is_full() {
+                return Ok(());
+            }
             if definition.has_item_settings() && definition.each().is_none() {
                 return Err(crate::abort_with(
                     500,
@@ -881,6 +885,9 @@ impl Rules {
                 Each::Typed(rules) => {
                     let rules = rules();
                     for (key, value) in entries {
+                        if validation.is_full() {
+                            return Ok(());
+                        }
                         let path = format!("{path}.{key}");
                         validation.remember_presentation(&path, &definition.item_presentation);
 
@@ -899,6 +906,9 @@ impl Rules {
                 }
                 Each::Values(rules) => {
                     for (key, value) in entries {
+                        if validation.is_full() {
+                            return Ok(());
+                        }
                         let path = format!("{path}.{key}");
                         validation.remember_presentation(&path, &definition.item_presentation);
 
@@ -997,6 +1007,10 @@ impl Rules {
     }
 }
 
+// Validation stops at this many failed fields...
+// Otherwise a huge list of bad items makes the errors, and the response, many times larger than the input...
+const MAX_FAILED_FIELDS: usize = 1_000;
+
 #[derive(Default)]
 pub(crate) struct Validation {
     errors: InvalidInput,
@@ -1006,6 +1020,10 @@ pub(crate) struct Validation {
 }
 
 impl Validation {
+    fn is_full(&self) -> bool {
+        self.errors.errors().len() >= MAX_FAILED_FIELDS
+    }
+
     fn remember_presentation(&mut self, path: &str, presentation: &Presentation) {
         if presentation.label.is_some() || !presentation.messages.is_empty() {
             self.presentations.insert(path.to_owned(), presentation.clone());
@@ -1031,6 +1049,9 @@ impl Validation {
         let mut errors = std::mem::take(&mut self.errors);
         if let Err(invalid) = &decoded {
             for (field, messages) in invalid.errors() {
+                if errors.errors().len() >= MAX_FAILED_FIELDS {
+                    break;
+                }
                 let field = self.submitted_path(field);
                 let has_rule_errors = errors.errors().contains_key(&field);
                 let has_stopped_parent = self
@@ -1049,7 +1070,6 @@ impl Validation {
 
         match decoded {
             Ok(input) if errors.is_empty() => Ok(input),
-            Err(invalid) if errors.is_empty() => Err(invalid),
             _ => Err(errors),
         }
     }

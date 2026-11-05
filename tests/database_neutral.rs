@@ -430,34 +430,38 @@ async fn row_mapping_contract(connection: &AnyConnection) -> laravel::Result<()>
     );
 
     #[derive(Debug, db::FromRow)]
-    struct NullableJson<T> {
-        #[db(rename = "settings", json(nullable))]
+    struct OptionalJson<T> {
+        #[db(rename = "settings", json)]
         preferences: std::option::Option<T>,
     }
     let value = serde_json::json!({"theme": "dark"});
     let mapped = db::query!(connection, "SELECT {value} AS settings")
-        .select_one_as::<NullableJson<Preference>>()
+        .select_one_as::<OptionalJson<Preference>>()
         .await?
         .unwrap();
     assert_eq!(mapped.preferences, Some(Preference { theme: "dark".into() }));
     let mapped = connection
         .query("SELECT NULL AS settings")
-        .select_one_as::<NullableJson<Preference>>()
+        .select_one_as::<OptionalJson<Preference>>()
         .await?
         .unwrap();
     assert_eq!(mapped.preferences, None);
-    for value in [serde_json::Value::Null, serde_json::json!({"theme": 17})] {
-        assert!(
-            db::query!(connection, "SELECT {value} AS settings")
-                .select_one_as::<NullableJson<Preference>>()
-                .await
-                .is_err()
-        );
-    }
+    let mapped = db::query!(connection, "SELECT {null} AS settings")
+        .select_one_as::<OptionalJson<Preference>>()
+        .await?
+        .unwrap();
+    assert_eq!(mapped.preferences, None);
+    let value = serde_json::json!({"theme": 17});
+    assert!(
+        db::query!(connection, "SELECT {value} AS settings")
+            .select_one_as::<OptionalJson<Preference>>()
+            .await
+            .is_err()
+    );
     assert!(
         connection
             .query("SELECT 1 AS other")
-            .select_one_as::<NullableJson<Preference>>()
+            .select_one_as::<OptionalJson<Preference>>()
             .await
             .is_err()
     );

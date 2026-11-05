@@ -92,7 +92,7 @@ impl Signal {
     }
 }
 
-/// One or more signals accepted by [`Command::trap`](super::Command::trap).
+/// One or more signals accepted by [`Console::trap`].
 ///
 /// Pass a signal, an array, a vector or a slice directly to `trap`.
 ///
@@ -151,10 +151,6 @@ pub(crate) struct Callbacks {
 
 impl Callbacks {
     pub(crate) fn register(&self, signals: Signals, callback: impl FnMut(Signal) + Send + 'static) -> io::Result<()> {
-        if self.sender.is_closed() {
-            return Err(finished());
-        }
-
         let mut unique = HashSet::new();
         let signals: Vec<_> = signals
             .0
@@ -406,8 +402,18 @@ mod unix {
 }
 
 impl Console {
-    /// Register a synchronous callback for one or more signals during this invocation, as
-    /// [`Command::trap`](super::Command::trap) does for command structs.
+    /// Register a synchronous callback for one or more signals during this command.
+    ///
+    /// Callbacks run on the command's task, in its application context, whenever it yields, so
+    /// keep them short: request a stop, then finish the work in the command. Multiple traps are
+    /// additive, and each matching callback receives the signal in registration order. A trapped
+    /// signal doesn't stop the command or change its exit status, and the operating system may
+    /// coalesce repeated signals. A callback that panics fails the command like a panic in the
+    /// command itself. Registrations end when the command returns, fails, panics or is cancelled.
+    ///
+    /// A prompt still cancels on Ctrl+C when a trap handles [`Signal::Interrupt`], so register
+    /// traps after your prompts. Tests deliver only the signals that
+    /// [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal) supplies.
     ///
     /// ```no_run
     /// use std::sync::Arc;
@@ -434,24 +440,23 @@ impl Console {
     ///
     /// Fails for an empty signal selection, an unsupported or uncatchable signal, or an OS
     /// registration failure.
-    ///
-    /// # Panics
-    ///
-    /// Panics outside a command invocation.
-    #[track_caller]
+    #[expect(clippy::missing_panics_doc, reason = "only command invocations hand out a console")]
     pub fn trap(
         &self,
         signals: impl Into<Signals>,
         callback: impl FnMut(Signal) + Send + 'static,
     ) -> std::io::Result<()> {
-        trap("Console::trap()", signals.into(), callback)
+        crate::context::Context::expect("Console::trap()")
+            .command_signals()
+            .expect("a console belongs to a command invocation")
+            .register(signals.into(), callback)
     }
 
     /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.
     /// Captured tests never install signal handlers, so in tests this future stays pending.
     /// Create the future before borrowing the console for progress. Use it around
     /// asynchronous work, after prompts have completed.
-    /// For graceful shutdown callbacks, use [`Command::trap`](super::Command::trap).
+    /// For graceful shutdown callbacks, use [`trap`](Self::trap).
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -478,31 +483,16 @@ impl Console {
     }
 }
 
-pub(crate) fn trap_stop(command: &impl super::Command) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
+pub(crate) fn trap_stop(console: &Console) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
     let mut signals = vec![Signal::Interrupt];
     #[cfg(unix)]
     signals.push(Signal::Terminate);
 
     let (stop, stopping) = tokio::sync::watch::channel(false);
-    command.trap(signals, move |_| {
+    console.trap(signals, move |_| {
         stop.send_replace(true);
     })?;
     Ok(stopping)
-}
-
-#[track_caller]
-pub(crate) fn trap(
-    helper: &str,
-    signals: Signals,
-    callback: impl FnMut(Signal) + Send + 'static,
-) -> std::io::Result<()> {
-    let context = crate::context::Context::expect(helper);
-
-    let Some(callbacks) = context.command_signals() else {
-        panic!("`{helper}` can only be used inside a command invocation");
-    };
-
-    callbacks.register(signals, callback)
 }
 
 #[cfg(all(test, unix))]
@@ -516,7 +506,7 @@ mod tests {
     use super::*;
     use crate::Application;
     use crate::config::Env;
-    use crate::console::{Command, Console, clap};
+    use crate::console::{Console, clap};
     use crate::container::Inject;
 
     #[derive(Default)]
@@ -536,9 +526,9 @@ mod tests {
 
     #[crate::console::command]
     impl SignalCommand {
-        async fn handle(self, events: Inject<Events>) -> crate::Result<()> {
+        async fn handle(self, events: Inject<Events>, console: &mut Console) -> crate::Result<()> {
             let observed = events.clone();
-            self.trap(
+            console.trap(
                 [Signal::Hangup, Signal::Unix(signal_hook::consts::SIGUSR1)],
                 move |signal| {
                     assert_eq!(crate::config().app.name, "Signal child");

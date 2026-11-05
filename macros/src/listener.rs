@@ -10,7 +10,7 @@ use syn::{
 
 use crate::job;
 use crate::queue::{self, Provided};
-use crate::syntax::{self};
+use crate::syntax;
 
 const OPTIONS: &str = "`after_commit`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
      `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
@@ -131,6 +131,7 @@ fn expand_function(listen: TokenStream, function: ItemFn) -> syn::Result<TokenSt
 }
 
 fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<TokenStream> {
+    let (visibility, documentation) = syntax::take_visibility_and_docs(&mut function);
     check_function(&function.sig)?;
     let event = event_type(&function.sig)?;
     let name = function.sig.ident.clone();
@@ -142,12 +143,6 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
         quote!(<Self as ::laravel::event::QueuedListener>::NAME),
         "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
     )?;
-
-    let visibility = std::mem::replace(&mut function.vis, syn::Visibility::Inherited);
-    let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
-        .into_iter()
-        .partition(|attribute| attribute.path().is_ident("doc"));
-    function.attrs = attributes;
     let ty: Type = syn::parse_quote!(#name);
     let listener = listener_impl(
         &queued,
@@ -180,20 +175,8 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
 }
 
 fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "a queued listener impl must be an inherent impl without generic parameters",
-        ));
-    }
+    let ident = syntax::inherent_impl(&implementation, "listener")?;
     let ty = &*implementation.self_ty;
-    let Type::Path(path) = ty else {
-        return Err(syn::Error::new_spanned(ty, "`listener` goes on the impl of a struct"));
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
     let handle = function(&implementation, "handle", true)?.ok_or_else(|| {
         syn::Error::new_spanned(

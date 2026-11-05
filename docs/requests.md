@@ -172,7 +172,7 @@ let name = request.input("user.name");
 let first_tag = request.input("tags.0");
 ```
 
-To read only the query string, use `query`. It returns the text as it arrived:
+To read only the query string, ignoring the body, use `query`:
 
 ```rust
 let search = request.query("search"); // Option<String>

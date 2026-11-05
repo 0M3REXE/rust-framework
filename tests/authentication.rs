@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use laravel::OrAbort;
 use laravel::auth::{
@@ -19,6 +20,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate, ValidatesRequest};
+use rstest::rstest;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -520,7 +522,7 @@ async fn failed_attempts_go_back_with_an_error_on_the_email_field() {
 
         response
             .assert_redirect_to("http://localhost/login")
-            .assert_session_has_errors(&["email"]);
+            .assert_invalid(&["email"]);
         app.get("/dashboard")
             .with_cookies_from(&response)
             .await
@@ -741,9 +743,7 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
         .await
         .assert_redirect_to("http://localhost/login");
 
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
     log_in(&app, "new-password", false)
         .await
         .assert_redirect_to("http://localhost/dashboard");
@@ -810,7 +810,7 @@ async fn the_current_password_must_match_to_change_it() {
         .with_cookies_from(&response)
         .form(json!({ "current_password": "wrong-password", "password": "new-password" }))
         .await
-        .assert_session_has_errors(&["current_password"]);
+        .assert_invalid(&["current_password"]);
     app.post("/password")
         .acting_as(&users.get("taylor@example.com"))
         .json(json!({ "current_password": "wrong-password", "password": "new-password" }))
@@ -888,10 +888,48 @@ async fn users_without_a_password_cant_log_in_with_one() {
     let app = app(&users);
     users.add("taylor@example.com", None);
 
-    log_in(&app, "", false).await.assert_session_has_errors(&["password"]);
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "", false).await.assert_invalid(&["password"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
+}
+
+#[rstest]
+#[case::empty_hash(None)]
+#[case::hash_with_fewer_rounds(Some("4"))]
+#[tokio::test]
+async fn failed_logins_take_as_long_whether_or_not_the_account_exists(#[case] stored_rounds: Option<&str>) {
+    let users = Arc::new(Users::default());
+    let app = configure(&users).with_env("BCRYPT_ROUNDS", "10").create();
+    let stored = match stored_rounds {
+        Some(rounds) => {
+            let older = Application::configure()
+                .for_testing(env!("CARGO_MANIFEST_DIR"))
+                .with_env("BCRYPT_ROUNDS", rounds)
+                .create();
+            older.scope(async || hash::make("secret-password").await).await.unwrap()
+        }
+        None => PasswordHash::from(""),
+    };
+    users.add("taylor@example.com", Some(stored));
+    let fail = async |email: &str| {
+        let started = Instant::now();
+        app.post("/login")
+            .form(json!({ "email": email, "password": "wrong-password" }))
+            .await
+            .assert_invalid(&["email"]);
+        started.elapsed()
+    };
+
+    // The fastest of several runs, so other tests' load doesn't decide the comparison...
+    let (mut missing, mut existing) = (Duration::MAX, Duration::MAX);
+    for _ in 0..3 {
+        missing = missing.min(fail("nobody@example.com").await);
+        existing = existing.min(fail("taylor@example.com").await);
+    }
+
+    assert!(
+        existing > missing / 2,
+        "the existing account failed in {existing:?}, but a missing one in {missing:?}"
+    );
 }
 
 #[tokio::test]
@@ -1085,9 +1123,7 @@ async fn reset_links_reset_the_password_once() {
     let response = reset(&app, &token, &email, "new-password").await;
     response.assert_redirect_to("http://localhost/login");
     assert_eq!(reset_error(&response), None);
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
     log_in(&app, "new-password", false)
         .await
         .assert_redirect_to("http://localhost/dashboard");

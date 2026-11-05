@@ -336,6 +336,8 @@ exceptions.report_all(|error| {
 });
 ```
 
+A reporter that panics doesn't stop the request. Laravel Rust logs the panic and still sends the error response.
+
 If your error tracker integrates with `tracing`, as Sentry does, you don't need a reporter. Laravel Rust logs every failure at the `error` level, so [adding the tracker's layer](logging.md#sentry) is enough.
 
 <a name="ignoring-errors-by-type"></a>

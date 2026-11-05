@@ -615,52 +615,59 @@ impl<'a> de::SeqAccess<'a> for Placeholders<'_, 'a, '_> {
     }
 }
 
+/// A map's entries, found one at a time as the visitor asks for them, so a reading that fails
+/// early doesn't walk the rest of a large map. Declared fields come first, then the map's others...
 struct Fields<'p, 'a, 's> {
     parent: &'p Input<'a, 's>,
-    entries: std::vec::IntoIter<(&'a str, Option<Slot<'a>>)>,
+    fields: &'static [&'static str],
+    declared: std::slice::Iter<'static, &'static str>,
+    /// The map, or `None` for a placeholder, which offers only the declared fields...
+    map: Option<&'a Map<String, Value>>,
+    others: Option<serde_json::map::Iter<'a>>,
     value: Option<(&'a str, Slot<'a>)>,
 }
 
 impl<'p, 'a, 's> Fields<'p, 'a, 's> {
     fn new(parent: &'p Input<'a, 's>, map: &'a Map<String, Value>, fields: &'static [&'static str]) -> Self {
-        let mut entries: Vec<(&'a str, Option<Slot<'a>>)> = Vec::with_capacity(map.len());
-        let mut push = |key: &'a str, slot: Option<Slot<'a>>| match (parent.state.failed(&path_of(parent, key)), slot) {
-            (Some(failed), _) if failed.skip => entries.push((key, None)),
-            (Some(failed), _) => entries.push((key, Some(Slot::Placeholder(failed.attempt)))),
-            (None, Some(slot)) => entries.push((key, Some(slot))),
-            (None, None) => {}
-        };
-
-        for &field in fields {
-            push(field, map.get(field).map(Slot::Value));
-        }
-        for (key, value) in map {
-            if !fields.contains(&key.as_str()) {
-                push(key.as_str(), Some(Slot::Value(value)));
-            }
-        }
         Self {
-            parent,
-            entries: entries.into_iter(),
-            value: None,
+            map: Some(map),
+            others: Some(map.iter()),
+            ..Self::placeholder(parent, fields)
         }
     }
 
     fn placeholder(parent: &'p Input<'a, 's>, fields: &'static [&'static str]) -> Self {
         Self {
             parent,
-            entries: fields
-                .iter()
-                .map(|&field| match parent.state.failed(&path_of(parent, field)) {
-                    Some(failed) if failed.skip => (field, None),
-                    failed => (
-                        field,
-                        Some(Slot::Placeholder(failed.map_or(0, |failed| failed.attempt))),
-                    ),
-                })
-                .collect::<Vec<_>>()
-                .into_iter(),
+            fields,
+            declared: fields.iter(),
+            map: None,
+            others: None,
             value: None,
+        }
+    }
+
+    /// The next entry, with `None` for a value left out of this reading.
+    fn next_entry(&mut self) -> Option<(&'a str, Option<Slot<'a>>)> {
+        loop {
+            let (key, slot) = match self.declared.next() {
+                Some(&field) => match self.map {
+                    Some(map) => (field, map.get(field).map(Slot::Value)),
+                    None => (field, Some(Slot::Placeholder(0))),
+                },
+                None => {
+                    let fields = self.fields;
+                    let (key, value) = self.others.as_mut()?.find(|(key, _)| !fields.contains(&key.as_str()))?;
+                    (key.as_str(), Some(Slot::Value(value)))
+                }
+            };
+
+            match (self.parent.state.failed(&path_of(self.parent, key)), slot) {
+                (Some(failed), _) if failed.skip => return Some((key, None)),
+                (Some(failed), _) => return Some((key, Some(Slot::Placeholder(failed.attempt)))),
+                (None, Some(slot)) => return Some((key, Some(slot))),
+                (None, None) => {}
+            }
         }
     }
 }
@@ -676,7 +683,7 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
 
     fn next_key_seed<K: DeserializeSeed<'a>>(&mut self, seed: K) -> Result<Option<K::Value>, Failure> {
         let (key, slot) = loop {
-            match self.entries.next() {
+            match self.next_entry() {
                 None => return Ok(None),
                 Some((key, Some(slot))) => break (key, slot),
                 Some((key, None)) => {
@@ -1090,5 +1097,35 @@ mod tests {
                 ("1.quantity", "The 1.quantity field is required."),
             ]
         );
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct OrderLine {
+        #[expect(dead_code, reason = "only decoding is under test")]
+        name: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct BigOrder {
+        #[expect(dead_code, reason = "only decoding is under test")]
+        items: Vec<OrderLine>,
+    }
+
+    #[test]
+    fn input_the_type_never_reaches_doesnt_cost_a_reading_each() {
+        let mut input = Map::new();
+        input.insert("items".to_owned(), Value::Array(vec![json!({}); MAX_READINGS]));
+        input.extend((0..100_000).map(|key| (key.to_string(), json!(0))));
+
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let invalid = deserialize_input::<BigOrder>(&input).unwrap_err();
+            let _ = done.send(invalid.errors().len());
+        });
+
+        let errors = finished
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("each reading reads only the input it reaches");
+        assert_eq!(errors, MAX_READINGS);
     }
 }

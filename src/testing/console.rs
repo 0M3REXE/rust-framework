@@ -286,7 +286,11 @@ impl TestCommandResult {
     /// Panics when the status differs, including both output streams in the message.
     #[track_caller]
     pub fn assert_exit_code(&self, expected: u8) -> &Self {
-        assert_eq!(self.exit_code, expected, "{}", self.diagnostics());
+        assert!(
+            self.exit_code == expected,
+            "expected exit code {expected}\n{}",
+            self.diagnostics()
+        );
         self
     }
 
@@ -307,9 +311,8 @@ impl TestCommandResult {
     /// Panics when the command succeeded, including both output streams in the message.
     #[track_caller]
     pub fn assert_failed(&self) -> &Self {
-        assert_ne!(
-            self.exit_code,
-            0,
+        assert!(
+            self.exit_code != 0,
             "expected the command to fail\n{}",
             self.diagnostics()
         );

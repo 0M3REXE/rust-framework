@@ -207,7 +207,7 @@ async fn async_field_errors_redirect_and_flash_original_input() {
         .await
         .assert_redirect_to("/form")
         .assert_nothing_reported()
-        .assert_session_has_errors(&["handle"])
+        .assert_invalid(&["handle"])
         .assert_session_has("_old_input.handle", "taken")
         .assert_session_missing("_old_input.password");
 }

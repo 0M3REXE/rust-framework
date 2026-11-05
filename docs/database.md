@@ -280,7 +280,7 @@ Mapping ignores extra columns. A missing column, or a NULL in a field that isn't
 let ids = db::query!("SELECT id FROM users WHERE active").select_as::<i64>().await?;
 ```
 
-`#[db(json)]` decodes a JSON column into any field that implements `Deserialize`. When the column may be NULL, use `#[db(json(nullable))]` on an `Option` field:
+`#[db(json)]` decodes a JSON column into any field that implements `Deserialize`. On an `Option` field, both SQL NULL and JSON `null` read as `None`:
 
 ```rust
 #[derive(db::FromRow)]
@@ -288,7 +288,7 @@ struct User {
     id: i64,
     #[db(json)]
     roles: Vec<String>,
-    #[db(json(nullable))]
+    #[db(json)]
     preferences: Option<serde_json::Value>,
 }
 ```

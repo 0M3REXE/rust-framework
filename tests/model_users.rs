@@ -208,13 +208,11 @@ async fn updates(app: &Application) -> Vec<Vec<&'static str>> {
 async fn users_log_in_by_email_and_the_session_finds_them_by_key() -> laravel::Result<()> {
     let (app, _) = with_taylor().await?;
 
-    log_in(&app, "wrong-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "wrong-password", false).await.assert_invalid(&["email"]);
     app.post("/login")
         .form(json!({ "email": "abigail@laravel.com", "password": "secret-password" }))
         .await
-        .assert_session_has_errors(&["email"]);
+        .assert_invalid(&["email"]);
 
     let session = log_in(&app, "secret-password", false).await;
     session.assert_redirect_to("/dashboard");
@@ -293,9 +291,7 @@ async fn a_new_password_updates_the_model_and_dispatches_updated() -> laravel::R
     assert_eq!(updates(&app).await, [["password", "updated_at"]]);
 
     app.get("/dashboard").with_cookies_from(&changed).await.assert_ok();
-    log_in(&app, "secret-password", false)
-        .await
-        .assert_session_has_errors(&["email"]);
+    log_in(&app, "secret-password", false).await.assert_invalid(&["email"]);
     log_in(&app, "new-password", false)
         .await
         .assert_redirect_to("/dashboard");
@@ -408,7 +404,7 @@ async fn the_field_marked_username_finds_users_by_its_column() -> laravel::Resul
     app.post("/login")
         .form(json!({ "email": "taylor@laravel.com", "password": "secret-password" }))
         .await
-        .assert_session_has_errors(&["email"]);
+        .assert_invalid(&["email"]);
 
     Ok(())
 }

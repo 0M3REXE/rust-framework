@@ -7,9 +7,9 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Expr, LitStr, Token, Type};
 
 use super::builtins::{Arguments, BUILTINS, Builtin, check_identifier};
+use super::optional;
 use super::settings::STRUCT_SETTINGS;
-use super::{list_item, optional};
-use crate::syntax::is_named;
+use crate::syntax::{is_named, type_argument};
 
 /// Whether rules check a field or each item of a list field.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -154,7 +154,7 @@ impl Entry {
                 if !bare(input) && !input.peek(syn::token::Paren) {
                     return Err(usage("expected `each` or `each(rule, ...)`"));
                 }
-                let item = list_item(target.ty)
+                let item = type_argument(target.ty, "Vec")
                     .ok_or_else(|| syn::Error::new_spanned(target.field, "`each` requires a `Vec` field"))?;
                 if bare(input) {
                     return Ok(Some(Self::Children(ident.span(), Children::Each)));

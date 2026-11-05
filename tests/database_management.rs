@@ -240,6 +240,41 @@ async fn replaced_purged_and_removed_definitions_close_their_pools_once_released
 }
 
 #[tokio::test]
+async fn queries_join_a_transaction_after_its_connection_is_replaced_or_purged() -> laravel::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let app = application();
+    let manager = app.resolve::<DatabaseManager>().await;
+    let (tenant, _) = wal_database(&directory, "tenant");
+    manager.add_connection("tenant", tenant.clone());
+    create_marker(&manager.connection("tenant")?.typed::<Sqlite>()?).await?;
+    let count = async || {
+        db::query!(db::connection("tenant")?, "SELECT COUNT(*) FROM marker")
+            .scalar::<i64>()
+            .await
+    };
+
+    app.scope(async || {
+        let rolled_back = db::connection("tenant")?
+            .transaction(async |tx| {
+                db::query!(tx, "INSERT INTO marker (id) VALUES (1)").insert().await?;
+                manager.add_connection("tenant", tenant.clone());
+                assert_eq!(count().await?, Some(1), "a replaced connection joins the transaction");
+                manager.purge("tenant");
+                assert_eq!(count().await?, Some(1), "a purged connection joins the transaction");
+                db::query!(db::connection("tenant")?, "INSERT INTO marker (id) VALUES (2)")
+                    .insert()
+                    .await?;
+                Err::<(), _>(laravel::abort_with(500, "roll back"))
+            })
+            .await;
+        assert!(rolled_back.is_err());
+        assert_eq!(count().await?, Some(0), "the joined insert rolls back too");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn dropped_one_off_connections_close_their_pools_unless_a_native_clone_remains() -> laravel::Result<()> {
     let directory = tempfile::tempdir()?;
     let app = application();

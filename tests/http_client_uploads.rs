@@ -182,7 +182,7 @@ async fn relative_paths_are_in_the_base_path_and_fakes_see_the_files() {
 }
 
 #[tokio::test]
-async fn unreadable_files_and_attachments_on_raw_bodies_are_invalid() {
+async fn unreadable_files_line_breaks_in_file_names_and_attachments_on_raw_bodies_are_invalid() {
     let app = application();
     app.scope(async || {
         let _http = client::fake();
@@ -197,6 +197,15 @@ async fn unreadable_files_and_attachments_on_raw_bodies_are_invalid() {
         );
         let cause = std::error::Error::source(&error).and_then(|source| source.downcast_ref::<std::io::Error>());
         assert_eq!(cause.map(std::io::Error::kind), Some(std::io::ErrorKind::NotFound));
+
+        let error = client::post("https://example.com")
+            .attach("photo", Attachment::from_data("<svg/>", "a.png\r\nContent-Type: text/html"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("the file name of the `photo` attachment")),
+            "{error}"
+        );
 
         let error = client::post("https://example.com")
             .json(json!({ "a": 1 }))

@@ -583,7 +583,7 @@ pub async fn work(console: &mut Console, imports: Inject<ImportQueue>) -> larave
 
 Here, `ImportQueue` is a service of your own. The callback runs between awaits, so keep it short: set a flag, then do the cleanup in the command. A trapped signal doesn't stop the command or set its exit status. Returning `Ok(())` is a successful stop, and returning `PromptError::Cancelled` exits with status `130`.
 
-`Signal::Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`. A [command struct](#command-structs) calls `self.trap`, with the `Command` trait imported.
+`Signal::Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
 
 To stop waiting on a single piece of work instead, `select!` on `console.shutdown()`, which completes on Ctrl+C or `SIGTERM`.
 
@@ -648,7 +648,7 @@ async fn it_creates_a_user(app: Application) {
 }
 ```
 
-Use `expects_choice` and `expects_multiselect` for menus, with the menu's values, such as `Environment::Staging`. The test fails on an unanswered expectation, a prompt you didn't expect, or an answer that fails validation. A prompt without a scripted answer uses its default.
+Use `expects_choice` and `expects_multiselect` for menus, with the menu's values, such as `Environment::Staging`. Once you script one answer, script them all. The test fails on an unanswered expectation, a prompt you didn't expect, or an answer that fails validation. Without any scripted answers, each prompt uses its default.
 
 To test a trap, send a simulated signal with `sends_signal`:
 

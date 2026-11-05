@@ -35,7 +35,7 @@ use std::str::FromStr;
 
 use tracing_subscriber::EnvFilter;
 
-use super::{Env, UnknownValue};
+use super::{Env, Section, UnknownValue};
 
 /// Logging.
 ///
@@ -61,59 +61,47 @@ use super::{Env, UnknownValue};
 ///     ];
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Section)]
 pub struct Logging {
     /// What's logged, unless a channel says otherwise: a level such as
     /// `debug`, or a filter such as `info,my_app=debug`, in
     /// [`tracing`'s syntax](tracing_subscriber::EnvFilter).
+    #[env("RUST_LOG", "LOG_LEVEL")]
     pub level: LogLevel,
     /// How lines are written, unless a channel says otherwise.
+    #[env("LOG_FORMAT")]
     pub format: LogFormat,
     /// Where lines are written. Every channel gets every line.
+    #[env(with = channels_from_env, default = vec![LogChannel::stderr()])]
     pub channels: Vec<LogChannel>,
     /// Where the `daily` channel keeps its files, in the application's
     /// [base path](super::app::App::base_path) unless absolute.
+    #[section(default = "storage/logs")]
     pub path: PathBuf,
     /// How many days of files the `daily` channel keeps, or `0` to keep every day's.
+    #[env("LOG_DAILY_DAYS", default = 14)]
     pub days: usize,
 }
 
-impl Default for Logging {
-    fn default() -> Self {
-        Self {
-            level: LogLevel::default(),
-            format: LogFormat::default(),
-            channels: vec![LogChannel::stderr()],
-            path: PathBuf::from("storage/logs"),
-            days: 14,
-        }
-    }
+/// The channels `LOG_CHANNEL` lists, each with the level its own variable gives it.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`#[env(with = ..)]` takes a function that returns an `Option`"
+)]
+fn channels_from_env(env: &Env) -> Option<Vec<LogChannel>> {
+    let channels = env
+        .get::<Channels>("LOG_CHANNEL")
+        .map_or_else(|| vec![LogChannel::stderr()], |channels| channels.0);
+
+    Some(
+        channels
+            .into_iter()
+            .map(|channel| channel.with_env_level(env))
+            .collect(),
+    )
 }
 
 impl Logging {
-    /// Read the section from the environment, over its defaults. `RUST_LOG`,
-    /// which Rust developers reach for first, wins over `LOG_LEVEL`. Each
-    /// channel may have a level of its own, such as `LOG_DAILY_LEVEL`.
-    pub fn from_env(env: &Env) -> Self {
-        let default = Self::default();
-
-        Self {
-            level: env
-                .get("RUST_LOG")
-                .or_else(|| env.get("LOG_LEVEL"))
-                .unwrap_or(default.level),
-            format: env.get("LOG_FORMAT").unwrap_or(default.format),
-            channels: env
-                .get::<Channels>("LOG_CHANNEL")
-                .map_or(default.channels, |channels| channels.0)
-                .into_iter()
-                .map(|channel| channel.with_env_level(env))
-                .collect(),
-            days: env.get("LOG_DAILY_DAYS").unwrap_or(default.days),
-            ..default
-        }
-    }
-
     pub(crate) fn duplicate_destination(&self) -> Option<Destination> {
         self.channels.iter().enumerate().find_map(|(index, channel)| {
             self.channels[..index]
@@ -150,7 +138,7 @@ impl Default for LogLevel {
     }
 }
 
-/// A single word must be a level. `tracing` would read a typo such as
+/// Each directive without a `=` must be a level. `tracing` would read a typo such as
 /// `verbose` as the name of a module, and log nothing else.
 impl FromStr for LogLevel {
     type Err = InvalidLogLevel;
@@ -159,28 +147,38 @@ impl FromStr for LogLevel {
         const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
 
         // `tracing` reads spaces around a comma as part of a module's name, which matches nothing...
-        let filter = filter.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+        let directives = filter
+            .split(',')
+            .map(str::trim)
+            .filter(|directive| !directive.is_empty())
+            .map(|directive| match directive.rsplit_once('=') {
+                Some((target, level)) => Ok(format!("{target}={}", level_name(level))),
+                None if LEVELS
+                    .iter()
+                    .any(|level| level.eq_ignore_ascii_case(level_name(directive))) =>
+                {
+                    Ok(level_name(directive).to_owned())
+                }
+                None => Err(InvalidLogLevel(format!(
+                    "`{directive}` isn't one of: {}, or a filter such as `info,my_app=debug`",
+                    LEVELS.join(", ")
+                ))),
+            });
+        let filter = directives.collect::<Result<Vec<_>, _>>()?.join(",");
 
-        let filter = match filter.to_ascii_lowercase().as_str() {
-            "notice" => "info",
-            "warning" => "warn",
-            "critical" | "alert" | "emergency" => "error",
-            _ => &filter,
-        };
+        EnvFilter::try_new(&filter).map_err(|error| InvalidLogLevel(error.to_string()))?;
 
-        let is_level = LEVELS.iter().any(|level| level.eq_ignore_ascii_case(filter));
-        let is_filter = filter.contains(['=', ',']);
+        Ok(Self(filter))
+    }
+}
 
-        if !is_level && !is_filter {
-            return Err(InvalidLogLevel(format!(
-                "`{filter}` isn't one of: {}, or a filter such as `info,my_app=debug`",
-                LEVELS.join(", ")
-            )));
-        }
-
-        EnvFilter::try_new(filter).map_err(|error| InvalidLogLevel(error.to_string()))?;
-
-        Ok(Self(filter.to_owned()))
+/// Laravel Classic's levels as their closest `tracing` level.
+fn level_name(level: &str) -> &str {
+    match level.to_ascii_lowercase().as_str() {
+        "notice" => "info",
+        "warning" => "warn",
+        "critical" | "alert" | "emergency" => "error",
+        _ => level,
     }
 }
 
@@ -377,6 +375,15 @@ mod tests {
                 "{filter:?}"
             );
         }
+    }
+
+    #[test]
+    fn levels_in_filters_are_levels_too() {
+        assert_eq!(
+            "warning,my_app=notice".parse::<LogLevel>().unwrap().as_str(),
+            "warn,my_app=info"
+        );
+        assert!("info,verbose".parse::<LogLevel>().is_err());
     }
 
     #[test]

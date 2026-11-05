@@ -20,8 +20,9 @@ const TARGET: &str = crate::foundation::logging::CACHE_TARGET;
 /// One named cache store, with typed values. [`laravel::cache::store`](super::store) returns it.
 ///
 /// The repository encodes values as JSON, so it can cache anything Serde can serialize. Reading
-/// a value back as another type is an error rather than a miss. The repository prefixes every key
-/// with the cache prefix. Repositories are cheap to clone and share their store.
+/// a value back as another type is an error rather than a miss, except in [`remember`](Self::remember)
+/// and [`flexible`](Self::flexible), which compute a new value. The repository prefixes every key with
+/// the cache prefix. Repositories are cheap to clone and share their store.
 ///
 /// The repository stores `None` like any other value, so [`remember`](Self::remember) doesn't run
 /// again for a callback that returned `None`. Lifetimes in calendar units count from
@@ -446,7 +447,8 @@ impl Repository {
     ///
     /// Concurrent misses each run the callback. When the work must happen once, use
     /// [`add`](Self::add) as a claim. When the callback fails, `remember` returns its error and
-    /// stores nothing.
+    /// stores nothing. A cached value that can't be read as a `T`, such as one cached before the
+    /// type changed, counts as a miss, so the callback replaces it.
     ///
     /// ```no_run
     /// # #[derive(serde::Serialize, serde::Deserialize)] struct User;
@@ -462,8 +464,7 @@ impl Repository {
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be read or written, when the cached value can't be read
-    /// as a `T`, or with the callback's error.
+    /// Fails when the store can't be read or written, or with the callback's error.
     pub async fn remember<T, F, Fut>(&self, key: &str, ttl: impl Into<ZonedArithmetic>, callback: F) -> Result<T>
     where
         T: Serialize + DeserializeOwned,
@@ -471,7 +472,9 @@ impl Repository {
         Fut: Future<Output = Result<T>>,
     {
         let ttl = exact_duration(ttl);
-        if let Some(value) = self.get(key).await? {
+        if let Some(value) = self.read(key).await?
+            && let Ok(value) = serde_json::from_str(&value)
+        {
             return Ok(value);
         }
 
@@ -504,11 +507,12 @@ impl Repository {
     ///
     /// The callback may run after the request has finished, so it must own what it uses. Clone
     /// or move values into it. `flexible` reports background failures rather than returning them.
+    /// A cached value that can't be read as a `T` counts as expired, as in `remember`.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be read or written, when the cached value can't be read
-    /// as a `T`, or with the callback's error when it runs before returning.
+    /// Fails when the store can't be read or written, or with the callback's error when it runs
+    /// before returning.
     pub async fn flexible<T, F, Fut>(
         &self,
         key: &str,
@@ -526,8 +530,9 @@ impl Repository {
         let mut found = self.read_many(&keys, |read| read == key).await?.into_iter();
         let (value, created) = (found.next().flatten(), found.next().flatten());
 
-        if let (Some(value), Some(created)) = (value, created) {
-            let value: T = serde_json::from_str(&value)?;
+        if let (Some(value), Some(created)) = (value, created)
+            && let Ok(value) = serde_json::from_str::<T>(&value)
+        {
             let created: i64 = serde_json::from_str(&created)?;
             if milliseconds_now() < created.saturating_add(milliseconds(fresh)) {
                 return Ok(value);

@@ -75,6 +75,13 @@ fn app() -> Application {
                     route.post("/invalid", || async {
                         Redirect::to("/").with_errors(InvalidInput::new().with("title", "The title field is required."))
                     });
+                    route.post("/invalid/login", || async {
+                        Redirect::to("/").with_errors(
+                            InvalidInput::new()
+                                .with("email", "These credentials don't match our records.")
+                                .for_form("login"),
+                        )
+                    });
                     route.get("/cookies/set", || async {
                         Response::new("set").with_cookie(("theme", "dark"))
                     });
@@ -454,6 +461,46 @@ async fn errors_rendered_as_the_redirect_are_reported() {
         .assert_reported::<std::io::Error>();
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the card was declined")]
+struct CardDeclined;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the checkout failed")]
+struct CheckoutFailed(#[source] CardDeclined);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ChargeCard;
+
+#[laravel::queue::job]
+impl ChargeCard {
+    async fn handle(self) -> laravel::Result<()> {
+        Err(CheckoutFailed(CardDeclined).into())
+    }
+}
+
+#[tokio::test]
+async fn errors_kept_as_a_source_match_every_error_assertion() {
+    use laravel::testing::RunsJobs;
+
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/checkout", || async {
+                    Err::<String, _>(laravel::Error::from(CheckoutFailed(CardDeclined)))
+                });
+            });
+        })
+        .create();
+
+    app.get("/checkout")
+        .await
+        .assert_error::<CardDeclined>()
+        .assert_reported::<CardDeclined>();
+    app.job(ChargeCard).await.assert_failed_with::<CardDeclined>();
+}
+
 #[tokio::test]
 async fn uris_without_a_leading_slash_are_paths() {
     let app = app();
@@ -599,7 +646,6 @@ async fn cookies_are_asserted_as_the_application_set_them(#[case] uri: &str, #[c
 
     assert_eq!(received_cookie(&response, "theme").as_deref() == Some("dark"), plain);
     assert_eq!(response.cookie("theme").as_deref(), Some("dark"));
-    assert!(response.cookies().contains(&("theme".to_owned(), "dark".to_owned())));
     response.assert_cookie("theme", "dark");
     let message = failure(|| {
         response.assert_cookie("theme", "light");
@@ -717,24 +763,37 @@ async fn validation_messages_are_matched_by_part() {
 
 #[tokio::test]
 async fn session_validation_failures_show_the_errors() {
-    let response = app().post("/invalid").await;
+    let app = app();
+    let response = app.post("/invalid").await;
 
-    response
-        .assert_invalid(&["title"])
-        .assert_session_has_errors(&["title"]);
+    response.assert_invalid(&["title"]);
     let invalid = failure(|| {
         response.assert_invalid(&["body"]);
-    });
-    let session = failure(|| {
-        response.assert_session_has_errors(&["body"]);
     });
     let valid = failure(|| {
         response.assert_valid(&[]);
     });
 
-    for message in [invalid, session, valid] {
+    for message in [invalid, valid] {
         assert!(message.contains("The title field is required."), "{message}");
     }
+}
+
+#[tokio::test]
+async fn named_form_errors_are_asserted_in_their_form() {
+    let response = app().post("/invalid/login").await;
+
+    response.assert_invalid_in("login", &["email"]);
+    let message = failure(|| {
+        response.assert_invalid(&["email"]);
+    });
+
+    assert!(
+        message.contains(
+            "expected validation errors, but the `login` form has some: use `assert_invalid_in(\"login\", ..)`"
+        ),
+        "{message}"
+    );
 }
 
 #[tokio::test]

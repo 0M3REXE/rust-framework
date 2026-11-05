@@ -310,7 +310,7 @@ Both date filters read the dates that your models serialize, such as `2026-10-05
 | `default(value)`, `d(value)` | A fallback for a missing value. |
 | `safe` | Marks a value as markup, to display without escaping. |
 | `escape`, `e` | Escapes a value now, as displaying it would. |
-| `js` | A value as JavaScript, safe anywhere in the page. See [Passing data to scripts](#passing-data-to-scripts). |
+| `js` | A value as JavaScript, safe in scripts and quoted attributes. See [Passing data to scripts](#passing-data-to-scripts). |
 | `tojson` | A value as JSON. |
 | `bool` | Converts to `true` or `false`. |
 | `pprint` | A readable form of any value, for debugging. |
@@ -615,7 +615,7 @@ When a form fails [validation](validation.md#validating-in-a-handler), Laravel R
 
 Name a nested field with dots, as in `error("address.city")` and `old("address.city")`. Password fields are never kept for `old`.
 
-Every view also has an `errors` variable, which maps each field to all of its messages. Use it for a summary, as in `{% if errors %}`, or to list every message with `{% for message in errors.email %}`. On a [page with several forms](validation.md#pages-with-several-forms), name the form to read its errors: `error("email", form="login")`.
+Every view also has an `errors` variable, which maps each field to all of its messages. Use it for a summary, as in `{% if errors %}`, or to list every message with `{% for message in errors.email|default([]) %}`. The `default` keeps the loop from failing for a field without errors. On a [page with several forms](validation.md#pages-with-several-forms), name the form to read its errors: `error("email", form="login")`.
 
 <a name="session-data"></a>
 ### Session data
@@ -633,7 +633,7 @@ The `session` function reads a value from the [session](session.md), such as a f
 <a name="passing-data-to-scripts"></a>
 ### Passing data to scripts
 
-To hand data to JavaScript, use the `js` filter. It's safe anywhere in the page, both in scripts and in attributes such as Alpine's `x-data`:
+To hand data to JavaScript, use the `js` filter. It's safe in scripts and in quoted attributes, such as Alpine's `x-data`. Always quote the attribute:
 
 ```html
 <div x-data="{ points: {{ points|js }} }"></div>

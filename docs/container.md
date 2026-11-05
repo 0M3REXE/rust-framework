@@ -179,7 +179,7 @@ pub struct Checkout {
 
 A field marked `#[service(default)]` starts from its type's `Default`. Use it for state the service [changes as it's used](#changing-a-services-state). Laravel Rust finds derived services the same way it finds service functions.
 
-Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct.
+Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct. A transient service's factory runs in the request that asks for it, so it may read the request's [context](context.md) and URL. A singleton is shared by every request, so its factory runs in a context of its own.
 
 <a name="registering-services-in-app"></a>
 ### Registering services in `src/app.rs`
@@ -435,7 +435,7 @@ Everything that resolves the service from then on receives the fake, so swap a s
 When the container can't build a service, the error names the problem:
 
 - **A service is missing.** "there's no `Database` service, which `Orders` needs: register it with a `#[singleton]` function, `app.singleton(..)` or `app.instance(..)`". Check that the service's module is declared in `src/lib.rs`.
-- **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A".
+- **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A". A task that a factory spawns with `laravel::task::spawn` gets this error too when it resolves the service before the factory returns, since the factory might be waiting for the task.
 - **A factory fails or panics.** The error names the service, and keeps the factory's own error and [status](errors.md#errors-with-their-own-status).
 
 For an `Inject<T>` argument, the request responds with a server error, and Laravel Rust [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that fails stops the application from booting.

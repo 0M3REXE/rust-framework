@@ -474,7 +474,7 @@ fn indexes_and_constraints_compile_for_postgres() {
         [
             r#"create unique index concurrently "users_mail_unique" on "users" ("email")"#,
             r#"alter table "users" add constraint "users_mail_unique" unique using index "users_mail_unique""#,
-            r#"create index "users_name_bio_fulltext" on "users" using gin ((to_tsvector('simple', "name") || to_tsvector('simple', "bio")))"#,
+            r#"create index "users_name_bio_fulltext" on "users" using gin ((to_tsvector('simple', coalesce("name", '')) || to_tsvector('simple', coalesce("bio", ''))))"#,
             r#"alter table "users" add primary key ("id", "team_id")"#,
             r#"alter table "users" add constraint "users_team_id_foreign" foreign key ("team_id") references "teams" ("id") on delete set null on update cascade deferrable initially deferred"#,
             r#"alter table "users" add constraint "users_name_check" check ("name" <> E'')"#,

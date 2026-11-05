@@ -280,12 +280,20 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(name: String, config: ConnectionConfig, manager: &DatabaseManager, mode: Mode) -> Arc<Self> {
+    /// A definition with the identity `id`, which a transaction's queries join by. Keep a registered
+    /// name's identity when its definition changes, so a transaction open on it keeps its queries.
+    fn new(
+        id: Option<u64>,
+        name: String,
+        config: ConnectionConfig,
+        manager: &DatabaseManager,
+        mode: Mode,
+    ) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
         let pools = Pools::new(mode, &config);
         Arc::new(Self {
-            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            id: id.unwrap_or_else(|| NEXT_ID.fetch_add(1, Ordering::Relaxed)),
             name,
             config,
             base_path: manager.base_path.clone(),
@@ -384,18 +392,19 @@ impl DatabaseManager {
         manager
     }
 
-    /// Add or replace a definition. Existing handles retain their original identity and configuration.
-    /// A replaced definition's pools close once no handle, query or transaction still uses them.
+    /// Add or replace a definition. Existing handles keep their configuration, and a transaction open
+    /// on the name keeps the queries of old and new handles. A replaced definition's pools close once
+    /// no handle, query or transaction still uses them.
     /// Call it safely in provider boot hooks, in `booted` callbacks, and during requests.
     pub fn add_connection(&self, name: impl Into<String>, config: ConnectionConfig) {
         let name = name.into();
-        let entry = Entry::new(name.clone(), config, self, self.mode(&name));
-        let old = self
-            .registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .connections
-            .insert(name, entry);
+        let mode = self.mode(&name);
+        let old = {
+            let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
+            let id = registry.connections.get(&name).map(|entry| entry.id);
+            let entry = Entry::new(id, name.clone(), config, self, mode);
+            registry.connections.insert(name, entry)
+        };
         drop(old);
     }
 
@@ -516,7 +525,7 @@ impl DatabaseManager {
     /// # Errors
     /// Fails if the definition uses an unsupported or disabled driver.
     pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
-        AnyConnection::new(Entry::new("on-demand".into(), config, self, Mode::Configured))
+        AnyConnection::new(Entry::new(None, "on-demand".into(), config, self, Mode::Configured))
     }
 
     /// How a connection named `name` connects: as configured, or as a test's.
@@ -534,14 +543,16 @@ impl DatabaseManager {
         }
     }
 
-    /// Forget the logical identity, retaining its definition for future lookups.
-    /// Existing handles and transactions remain valid, and the old identity's pools close once they are
-    /// released. Call `disconnect` first to retire them immediately. Unknown names are ignored.
+    /// Give future lookups fresh pools for the same definition. Existing handles and transactions keep
+    /// the old pools, which close once they're released. Call `disconnect` first to retire them
+    /// immediately. The connection keeps its sticky and forced-writer routing state. Unknown names are
+    /// ignored.
     pub fn purge(&self, name: &str) {
+        let mode = self.mode(name);
         let old = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
             registry.connections.get_mut(name).map(|entry| {
-                let fresh = Entry::new(entry.name.clone(), entry.config.clone(), self, self.mode(&entry.name));
+                let fresh = Entry::new(Some(entry.id), entry.name.clone(), entry.config.clone(), self, mode);
                 std::mem::replace(entry, fresh)
             })
         };

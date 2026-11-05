@@ -36,9 +36,10 @@ use crate::http::Request;
 ///         payload: String,
 ///         lifetime: Duration,
 ///         _identity: &Identity,
-///         _write: Write,
+///         write: Write,
 ///     ) -> laravel::Result<()> {
-///         // set session:{id} 0 lifetime payload: Memcached expires it, so there's no garbage to collect...
+///         // `replace` session:{id} for Write::Existing, so a destroyed session stays destroyed, or else `set` it...
+///         // Memcached expires it after the lifetime, so there's no garbage to collect...
 ///         # Ok(())
 ///     }
 ///
@@ -68,7 +69,7 @@ pub trait SessionStore: Send + Sync + 'static {
     /// session at the start of the request. Another request may have destroyed
     /// the session since then, such as by logging out. If the store can write
     /// only to a session that's still stored, it should, so the destroyed
-    /// session stays destroyed. The `database` driver does this. For
+    /// session stays destroyed, as the built-in stores do. For
     /// [`Write::New`], such as for a new or regenerated ID, the store creates
     /// the session or overwrites an expired copy.
     ///
@@ -242,9 +243,15 @@ impl SessionStore for FileStore {
         payload: String,
         _lifetime: Duration,
         _identity: &Identity,
-        _write: Write,
+        write: Write,
     ) -> Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
+
+        // Only rewrite a session that's still stored, so a request in flight during a logout can't store it again...
+        let path = self.directory.join(id);
+        if write == Write::Existing && !tokio::fs::try_exists(&path).await? {
+            return Ok(());
+        }
 
         tokio::fs::create_dir_all(&self.directory).await?;
 
@@ -254,7 +261,7 @@ impl SessionStore for FileStore {
         let temporary = self.directory.join(format!(".{id}.{}.{write}.tmp", std::process::id()));
 
         let written = match tokio::fs::write(&temporary, payload).await {
-            Ok(()) => tokio::fs::rename(&temporary, self.directory.join(id)).await,
+            Ok(()) => tokio::fs::rename(&temporary, path).await,
             Err(error) => Err(error),
         };
         if written.is_err() {
@@ -339,14 +346,19 @@ impl SessionStore for MemoryStore {
         payload: String,
         _lifetime: Duration,
         identity: &Identity,
-        _write: Write,
+        write: Write,
     ) -> Result<()> {
+        let mut sessions = self.sessions();
+        if write == Write::Existing && !sessions.contains_key(id) {
+            return Ok(());
+        }
+
         let stored = Stored {
             payload,
             written: crate::clock::system_now(),
             user_id: identity.user_id().cloned(),
         };
-        self.sessions().insert(id.to_owned(), stored);
+        sessions.insert(id.to_owned(), stored);
         Ok(())
     }
 

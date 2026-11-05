@@ -326,6 +326,12 @@ async fn timeouts_and_refused_connections_are_connection_errors() {
             .unwrap_err();
         assert!(error.is_timeout(), "{error:?}");
 
+        let error = client::get(format!("{url}/trickle"))
+            .timeout(200.milliseconds())
+            .await
+            .unwrap_err();
+        assert!(error.is_timeout(), "the timeout limits the whole body: {error:?}");
+
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
@@ -801,6 +807,15 @@ async fn invalid_requests_fail_when_sent_without_panicking() {
             "{error}"
         );
 
+        for url in [
+            "/v1/users?api_key=secret",
+            "https://user:secret@example.com:99999/users?api_key=secret#secret",
+        ] {
+            let error = client::get(url).await.unwrap_err();
+            assert!(matches!(error, Error::Invalid(_)), "{error}");
+            assert!(!error.to_string().contains("secret"), "{error}");
+        }
+
         let error = client::base_url("https://example.com").await.unwrap_err();
         assert!(
             matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("has no URL")),
@@ -829,6 +844,15 @@ fn debug_output_hides_credentials() {
     let debug = format!("{request:?}");
     assert!(!debug.contains("secret"), "{debug}");
     assert!(debug.contains("Sensitive"), "{debug}");
+
+    let request = client::get("https://example.com").headers([
+        ("Authorization", "Token header-secret"),
+        ("Proxy-Authorization", "Basic proxy-secret"),
+        ("Cookie", "session=cookie-secret"),
+    ]);
+
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("secret"), "{debug}");
 }
 
 #[tokio::test]

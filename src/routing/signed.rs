@@ -15,9 +15,8 @@ use crate::url::InvalidSignature;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// The query parameters signing adds, so routes can't use them for their own.
-pub const SIGNATURE: &str = "signature";
-pub const EXPIRES: &str = "expires";
+const SIGNATURE: &str = "signature";
+const EXPIRES: &str = "expires";
 
 /// The signed absolute URL of the route a handler handles. Changing any
 /// part of it, such as a parameter, invalidates the signature. The signature covers the scheme,

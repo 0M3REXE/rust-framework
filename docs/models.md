@@ -91,6 +91,8 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 
 `#[model]` goes on a struct with named fields. A field's type decides how its column is read and written. Besides the usual integers, floats, `bool`, and `String`, a field may be a `Json<T>`, a `#[derive(db::Enum)]` enum, a `PasswordHash`, a `Decimal`, a `Uuid` or `Ulid`, or one of the `laravel::time` types, just as with [`db::FromRow`](database.md). Wrap a field in `Option` when its column is nullable.
 
+A model that derives `Serialize` includes every column when you send it to a page or return it as JSON. Mark the columns that must stay on the server `#[serde(skip)]`, as the skeleton's `User` does for its password and remember token. A `PasswordHash` doesn't implement `Serialize`, so the model doesn't compile until you skip it.
+
 <a name="table-and-column-names"></a>
 ### Table and column names
 

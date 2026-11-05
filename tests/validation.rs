@@ -173,7 +173,6 @@ async fn browser_forms_redirect_with_errors_and_old_input_for_one_request() {
         .await;
     response
         .assert_redirect_to("/form")
-        .assert_session_has_errors(&["name", "email"])
         .assert_invalid(&["name", "email"])
         .assert_valid(&["nickname"])
         .assert_session_has("_old_input.name", "longer")
@@ -201,7 +200,7 @@ async fn invalid_input_from_a_handler_redirects_like_validation_does() {
 
     response
         .assert_redirect_to("/form")
-        .assert_session_has_errors(&["email"])
+        .assert_invalid(&["email"])
         .assert_session_has("_old_input.email", "taylor@laravel.com")
         .assert_session_missing("_old_input.password");
     app.post("/api/login")
@@ -231,7 +230,7 @@ async fn unrelated_headers_do_not_bypass_the_validation_redirect() {
         .form([("name", "longer"), ("email", "")])
         .await
         .assert_redirect_to("/form")
-        .assert_session_has_errors(&["name", "email"])
+        .assert_invalid(&["name", "email"])
         .assert_session_has("_old_input.name", "longer");
 }
 
@@ -451,7 +450,7 @@ async fn inertia_redirects_and_version_reload_preserve_errors() {
         invalid
             .assert_status(303)
             .assert_redirect_to("/form")
-            .assert_session_has_errors(&["name", "email"]);
+            .assert_invalid(&["name", "email"]);
         let reload = app
             .get("/form")
             .header("x-inertia", "true")
@@ -539,7 +538,7 @@ async fn named_forms_keep_each_form_on_a_page_to_its_own_errors() {
         .await;
     login
         .assert_redirect_to("/account")
-        .assert_session_has_errors_in("login", &["email"])
+        .assert_invalid_in("login", &["email"])
         .assert_session_has("_old_input.email", Value::Null)
         .assert_valid(&[]);
     app.get("/account")
@@ -553,7 +552,7 @@ async fn named_forms_keep_each_form_on_a_page_to_its_own_errors() {
         .form([("email", "taylor@laravel.com"), ("_form", "sign_in")])
         .await;
     sign_in
-        .assert_session_has_errors_in("sign_in", &["email", "password"])
+        .assert_invalid_in("sign_in", &["email", "password"])
         .assert_valid(&[]);
 
     let both = app.post("/both").header("referer", "/account").await;
@@ -696,13 +695,13 @@ async fn password_typed_fields_are_never_flashed_whatever_their_names() {
         .header("referer", "/form")
         .form(password_form("longer"))
         .await
-        .assert_session_has_errors(&["name"])
+        .assert_invalid(&["name"])
         .assert_session_has("_old_input", &old_input);
     app.post("/password/taken")
         .header("referer", "/form")
         .form(password_form("Ann"))
         .await
-        .assert_session_has_errors(&["name"])
+        .assert_invalid(&["name"])
         .assert_session_has(
             "_old_input",
             json!({ "name": "Ann", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } }),
