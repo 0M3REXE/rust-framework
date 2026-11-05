@@ -273,16 +273,19 @@ impl StdError for DecodeError {
 }
 
 /// The URL for messages and logs, without credentials, a query string or a fragment, which may
-/// hold secrets.
-pub(super) fn redact(url: &Url) -> String {
-    let mut url = url.clone();
-    url.set_query(None);
-    url.set_fragment(None);
-    // These fail only for URLs that can't have credentials, so the error is safe to ignore...
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
+/// hold secrets. It takes text, so URLs that don't parse are redacted too.
+pub(super) fn redact(url: impl AsRef<str>) -> String {
+    let url = url.as_ref();
+    let url = &url[..url.find(['?', '#']).unwrap_or(url.len())];
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
 
-    url.into()
+    match authority.rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => url.to_owned(),
+    }
 }
 
 pub(super) fn summarize(body: &[u8]) -> Option<String> {
@@ -307,6 +310,11 @@ mod tests {
         let url = Url::parse("https://user:secret@example.com/path?token=secret#top").unwrap();
 
         assert_eq!(redact(&url), "https://example.com/path");
+        assert_eq!(
+            redact("https://example.com/users/@taylor"),
+            "https://example.com/users/@taylor"
+        );
+        assert_eq!(redact("/users?token=secret"), "/users");
     }
 
     #[test]
