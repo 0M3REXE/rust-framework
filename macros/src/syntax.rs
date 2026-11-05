@@ -3,6 +3,7 @@
 use std::fmt::Display;
 
 use proc_macro2::Span;
+use quote::ToTokens;
 use syn::spanned::Spanned;
 use syn::{
     Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemImpl, Lit, LitStr, PathArguments,
@@ -79,12 +80,17 @@ pub(crate) fn output_span(signature: &Signature) -> Span {
 /// The name of the type an inherent impl without generic parameters is for, or an error naming
 /// the `attribute` that requires one.
 pub(crate) fn inherent_impl<'a>(implementation: &'a ItemImpl, attribute: &str) -> syn::Result<&'a Ident> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
+    let generics = &implementation.generics;
+    let offending: Option<&dyn ToTokens> = if let Some((_, path, _)) = &implementation.trait_ {
+        Some(path)
+    } else if !generics.params.is_empty() {
+        Some(generics)
+    } else {
+        generics.where_clause.as_ref().map(|clause| clause as &dyn ToTokens)
+    };
+    if let Some(offending) = offending {
         return Err(syn::Error::new_spanned(
-            implementation,
+            offending,
             format!("`{attribute}` requires an inherent impl without generic parameters"),
         ));
     }

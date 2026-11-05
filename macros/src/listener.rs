@@ -10,7 +10,7 @@ use syn::{
 
 use crate::job;
 use crate::queue::{self, Provided};
-use crate::syntax::{self};
+use crate::syntax;
 
 const OPTIONS: &str = "`after_commit`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
      `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
@@ -180,20 +180,8 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
 }
 
 fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "a queued listener impl must be an inherent impl without generic parameters",
-        ));
-    }
+    let ident = syntax::inherent_impl(&implementation, "listener")?;
     let ty = &*implementation.self_ty;
-    let Type::Path(path) = ty else {
-        return Err(syn::Error::new_spanned(ty, "`listener` goes on the impl of a struct"));
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
     let handle = function(&implementation, "handle", true)?.ok_or_else(|| {
         syn::Error::new_spanned(
