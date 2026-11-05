@@ -1769,6 +1769,10 @@ async fn joins_and_unions() -> laravel::Result<()> {
     );
     assert_eq!(names.count().await?, 3);
 
+    let top_two = db::table("qb_users").order_by(col("qb_users.votes").desc()).limit(2);
+    let votes: Vec<i64> = top_two.pluck("votes").await?;
+    assert_eq!(top_two.min::<i64>("qb_users.votes").await?, votes.last().copied());
+
     Ok(())
 }
 

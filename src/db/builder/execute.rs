@@ -992,15 +992,23 @@ impl<M> Builder<M> {
 
     /// Select one aggregate. Distinct rows, groups, unions, limits, and offsets change which rows
     /// the aggregate sees, so those queries become a derived table.
-    fn aggregate(&self, aggregate: Aggregate, expr: Expr) -> Select {
-        let selection = Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate");
+    fn aggregate(&self, aggregate: Aggregate, mut expr: Expr) -> Select {
         let query = &self.select;
-        if query.distinct
+        let derived = query.distinct
             || !query.group_by.is_empty()
             || !query.unions.is_empty()
             || query.limit.is_some()
-            || query.offset.is_some()
-        {
+            || query.offset.is_some();
+        if derived {
+            // The derived table's columns have no table, so `scores.points` is `points` there...
+            match &mut expr.0 {
+                ExprKind::Column(column) => column.qualifiers.clear(),
+                ExprKind::Json(path) => path.column.qualifiers.clear(),
+                _ => {}
+            }
+        }
+        let selection = Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate");
+        if derived {
             let mut inner = query.clone();
             // A model query returns its table's columns, so distinct rows are distinct models...
             if query.distinct
