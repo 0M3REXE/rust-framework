@@ -1057,6 +1057,30 @@ async fn panics_become_reported_command_failures() {
 }
 
 #[derive(clap::Parser)]
+#[command(name = "reject")]
+struct Reject;
+
+#[laravel::console::command]
+impl Reject {
+    async fn handle(self) -> laravel::Result<()> {
+        Err(std::io::Error::other("payload \x1b]0;pwned\x07 rejected").into())
+    }
+}
+
+#[tokio::test]
+async fn command_failures_remove_terminal_escapes_from_the_error() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Reject>();
+        })
+        .create();
+    let result = app.command("reject").await;
+    result.assert_exit_code(1);
+    assert_eq!(result.error_output(), "payload  rejected\n");
+}
+
+#[derive(clap::Parser)]
 #[command(name = "echo")]
 struct Echo {
     value: String,

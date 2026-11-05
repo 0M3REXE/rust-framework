@@ -60,7 +60,7 @@ use crate::error::Result;
 
 mod arguments;
 pub(crate) mod color;
-mod markup;
+pub(crate) mod markup;
 mod output;
 mod progress;
 mod prompt;

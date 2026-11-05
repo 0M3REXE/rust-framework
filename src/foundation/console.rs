@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::{Application, LoggingError};
 use crate::config::dotenv;
 use crate::console::Console;
+use crate::console::markup::clean;
 use crate::context::{App, Context};
 use crate::exceptions::panic;
 use futures_util::{FutureExt, future::FusedFuture};
@@ -368,7 +369,7 @@ fn chain<'a>(causes: impl Iterator<Item = &'a (dyn std::error::Error + 'static)>
         }
         message.push_str(&cause);
     }
-    message
+    clean(&message)
 }
 
 #[cfg(test)]

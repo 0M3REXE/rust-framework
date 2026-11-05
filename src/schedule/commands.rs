@@ -13,6 +13,7 @@ use tracing::Instrument;
 use super::events::{ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting};
 use super::{Schedule, Task, TaskResult};
 use crate::cache::Lock;
+use crate::console::markup::clean;
 use crate::console::theme::elapsed;
 use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
@@ -182,7 +183,7 @@ fn write_progress(message: Progress, console: &mut Console) -> Result<()> {
             }
             if let Some(error) = error {
                 line.push('\n');
-                line.push_str(&error);
+                line.push_str(&clean(&error));
             }
             console.error(line);
         }

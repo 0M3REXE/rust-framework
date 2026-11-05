@@ -4,6 +4,7 @@ use comfy_table::Cell;
 
 use super::{Application, ServiceProvider};
 use crate::config::dotenv;
+use crate::console::markup::clean;
 use crate::console::theme::Tone;
 use crate::console::{Console, Verbosity, clap};
 use crate::container::Registrar;
@@ -110,7 +111,7 @@ impl KeyGenerate {
         let contents = match with_key(&contents, &key, self.force) {
             Ok(contents) => contents,
             Err(error) => {
-                console.error(error);
+                console.error(clean(&error));
                 return Ok(1);
             }
         };

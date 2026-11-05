@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::Result;
+use crate::console::markup::clean;
 use crate::console::{Commands, Console, clap};
 use crate::container::Inject;
 use crate::queue::QueueManager;
@@ -126,7 +127,7 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
     let jobs = match dashboard::jobs(url).await {
         Ok(jobs) => jobs,
         Err(error) => {
-            console.error(error.to_string());
+            console.error(clean(&error.to_string()));
             return false;
         }
     };
@@ -144,7 +145,11 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
                 console.success(format!("Failed job `{}` retried.", job.id));
             }
             Err(error) => {
-                console.error(format!("failed job `{}` couldn't be retried: {error}", job.id));
+                console.error(format!(
+                    "failed job `{}` couldn't be retried: {}",
+                    job.id,
+                    clean(&error.to_string())
+                ));
                 retried = false;
             }
         }
@@ -165,7 +170,11 @@ pub(super) async fn retry_and_report(
             true
         }
         Err(error) => {
-            console.error(format!("failed job `{}` couldn't be retried: {error}", job.id));
+            console.error(format!(
+                "failed job `{}` couldn't be retried: {}",
+                job.id,
+                clean(&error.to_string())
+            ));
             false
         }
     }
