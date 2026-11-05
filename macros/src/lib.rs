@@ -6,7 +6,7 @@
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
-//! - `laravel::db::{query!, migrations!, FromRow, Json, Enum}`
+//! - `laravel::db::{query!, raw!, migrations!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
