@@ -4,6 +4,7 @@
 - [Validation quickstart](#validation-quickstart)
     - [Defining the input](#typed-input)
     - [Optional fields](#optional-fields)
+    - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
     - [Validation responses](#validation-responses)
 - [Displaying errors and old input](#errors-and-old-input)
@@ -92,7 +93,7 @@ Your handler runs only when the input fits its type and passes its rules. Otherw
 
 A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
 
-`#[laravel::form]` works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, [`Sometimes`](models.md#updating-only-the-fields-a-request-sends), and [`Password`](hashing.md#password-length) fields by their written type, so a field with a type alias, `#[serde(flatten)]`, or `deserialize_with` needs [rules written by hand](#writing-rules-by-hand).
+`#[laravel::form]` works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It reads `Option`, [`Sometimes`](#fields-a-request-may-leave-out), `Vec`, `String`, and [`Password`](hashing.md#password-length) fields by their written type and adds the rules each type implies, such as `nullable` for `Option`. A field that hides its type behind a type alias, `#[serde(flatten)]`, or `deserialize_with` doesn't get those rules, so [write them by hand](#writing-rules-by-hand).
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -111,7 +112,36 @@ pub struct StorePost {
 
 Ordinary rules, such as `max_length` and `date`, skip a field that's missing, blank, or `null`. Add `required` when an empty value should fail.
 
-An `Option` field can't tell a missing field from a `null` one. When that difference matters, such as in a `PATCH` request that sends only the changed fields, declare the field as `Sometimes<T>`. Validation skips every rule of a `Sometimes` field that the request leaves out, `required` included. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows a complete example.
+<a name="fields-a-request-may-leave-out"></a>
+### Fields a request may leave out
+
+An `Option` field can't tell a field the request left out from one it sent empty. An HTML form sends every field, so that's usually fine. A JSON `PATCH` request, or an Inertia form that sends only what changed, leaves out the fields the user didn't touch. There, a missing field means "keep the current value", and `null` means "clear it".
+
+Declare those fields as `Sometimes<T>`. A field the request leaves out is `Sometimes::Missing`, and validation skips all of its rules, `required` included. A field the request sends is `Sometimes::Present`, and its rules run as usual:
+
+```rust
+use laravel::validation::Sometimes;
+
+#[laravel::form]
+#[validate(authenticated)]
+pub struct EditProfile {
+    #[validate(required, max_length = 255)]
+    pub name: Sometimes<String>,
+    #[validate(max_length = 1000)]
+    pub bio: Sometimes<Option<String>>,
+}
+```
+
+| The request | `name` | `bio` |
+| --- | --- | --- |
+| Leaves out both fields | `Missing` | `Missing` |
+| Sends `name` as `"Taylor"` | `Present("Taylor")` | `Missing` |
+| Sends `bio` as `null` or blank | `Missing` | `Present(None)` |
+| Sends `name` as `null` or blank | Fails: "The name field is required." | `Missing` |
+
+So `required` on a `Sometimes` field means "not empty, if sent". A `Sometimes<String>` field that the request sends must hold text, even without `required`. To let a sent field be empty, declare it `Sometimes<Option<String>>`, as `bio` does.
+
+In the handler, match on the field or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_null()` says whether a `Sometimes<Option<T>>` field was sent empty. To save the input to a model, add `fills = User` to `#[laravel::form]`, which skips every `Missing` field. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows the handler.
 
 <a name="bail"></a>
 ### Stopping on a field's first failure
