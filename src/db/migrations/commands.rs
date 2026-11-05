@@ -5,8 +5,6 @@ use std::io::Write;
 use comfy_table::Cell;
 
 use super::database::drop_all;
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-use super::missing_database::MissingDatabase;
 use super::{Migrations, Migrator};
 use crate::Result;
 use crate::console::theme::Tone;
@@ -210,12 +208,8 @@ async fn create_missing_database(
     force: bool,
     console: &mut Console,
 ) -> Result<bool> {
-    let error = match migrator.table_exists().await {
-        Ok(_) => return Ok(true),
-        Err(error) => error,
-    };
-    let Some(missing) = MissingDatabase::from_error(&migrator.connection, &error)? else {
-        return Err(error);
+    let Some(missing) = migrator.missing_database().await? else {
+        return Ok(true);
     };
     if !force {
         if console.no_interaction {
@@ -253,20 +247,14 @@ async fn create_missing_database(_: &DatabaseManager, _: &Migrator<'_>, _: bool,
 }
 
 async fn migrate(migrator: &Migrator<'_>, console: &mut Console) -> Result<()> {
-    migrator.create_table().await?;
-    let ran = migrator.ran().await?;
-    let pending = migrator.pending(&ran);
-    if pending.is_empty() {
+    let ran = migrator
+        .migrate(|name| console.step(format!("Migrating `{name}`...")))
+        .await?;
+    if ran == 0 {
         console.info("No pending migrations found.");
-        return Ok(());
+    } else {
+        console.success(format!("{} ran.", count(ran)));
     }
-
-    let batch = ran.iter().map(|ran| ran.batch).max().unwrap_or(0) + 1;
-    for migration in &pending {
-        console.step(format!("Migrating `{}`...", migration.name));
-        migrator.run(migration, batch).await?;
-    }
-    console.success(format!("{} ran.", count(pending.len())));
     Ok(())
 }
 

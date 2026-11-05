@@ -19,13 +19,11 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, PoisonError};
 
 use super::database::drop_all;
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-use super::missing_database::MissingDatabase;
 use super::{Migrations, Migrator};
+use crate::Result;
 use crate::config::database::Source;
 use crate::db::pools::Mode;
 use crate::db::{AnyConnection, Backend, DatabaseManager, Entry};
-use crate::{Error, Result};
 
 /// Registered by [`ApplicationBuilder::refresh_database`], so the database provider refreshes the
 /// database when the application boots.
@@ -74,7 +72,8 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
 
     let connection = AnyConnection::new(Arc::clone(&entry))?;
     let Some(slot) = &refresh.slot else {
-        return migrate(&connection, migrations).await;
+        let migrator = Migrator { connection, migrations };
+        return migrator.migrate(|_| {}).await.map(drop);
     };
     let fingerprint = fingerprint(migrations);
     if claim(&connection, &fingerprint).await? {
@@ -144,17 +143,26 @@ async fn claim(connection: &AnyConnection, fingerprint: &str) -> Result<bool> {
 }
 
 /// Rebuild the slot's database from the migrations, creating it if it doesn't exist.
+#[cfg_attr(
+    not(any(feature = "database-postgres", feature = "database-mysql")),
+    expect(unused_variables, reason = "only PostgreSQL and MySQL create a missing database")
+)]
 async fn rebuild(
     manager: &DatabaseManager,
     connection: &AnyConnection,
     migrations: &Migrations,
     fingerprint: &str,
 ) -> Result<()> {
-    if let Err(error) = connection.query("SELECT 1").statement().await {
-        create_missing_database(manager, connection, error).await?;
+    let migrator = Migrator {
+        connection: connection.clone(),
+        migrations,
+    };
+    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+    if let Some(missing) = migrator.missing_database().await? {
+        missing.create(manager).await?;
     }
     drop_all(connection).await?;
-    migrate(connection, migrations).await?;
+    migrator.migrate(|_| {}).await?;
     connection
         .query("CREATE TABLE refreshed_database (fingerprint VARCHAR(16) NOT NULL)")
         .statement()
@@ -165,33 +173,6 @@ async fn rebuild(
     )
     .insert()
     .await?;
-    Ok(())
-}
-
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-async fn create_missing_database(manager: &DatabaseManager, connection: &AnyConnection, error: Error) -> Result<()> {
-    match MissingDatabase::from_error(connection, &error)? {
-        Some(missing) => missing.create(manager).await,
-        None => Err(error),
-    }
-}
-
-#[cfg(not(any(feature = "database-postgres", feature = "database-mysql")))]
-#[expect(clippy::unused_async, reason = "it matches the PostgreSQL and MySQL version")]
-async fn create_missing_database(_: &DatabaseManager, _: &AnyConnection, error: Error) -> Result<()> {
-    Err(error)
-}
-
-/// Run every migration on an empty database, in one batch.
-async fn migrate(connection: &AnyConnection, migrations: &Migrations) -> Result<()> {
-    let migrator = Migrator {
-        connection: connection.clone(),
-        migrations,
-    };
-    migrator.create_table().await?;
-    for migration in migrator.pending(&[]) {
-        migrator.run(migration, 1).await?;
-    }
     Ok(())
 }
 
