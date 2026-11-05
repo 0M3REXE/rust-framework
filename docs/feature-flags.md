@@ -523,16 +523,16 @@ impl FeatureStore for RedisFeatureStore {
 
 `add` must check and store in one atomic step, such as an insert that ignores a conflict on a unique key, so that two requests checking a feature at once agree on one value. `FeatureStore`'s Rustdoc describes each method. A store that wraps a feature flag service may also implement `defined_for`, to define flags your code doesn't. Find those flags with `user.features().find(name)`.
 
-Register the store under a name with `with_features` in `src/app.rs`, then select it with `FEATURE_STORE=redis`:
+Register the store under a name with `with_services` in `src/app.rs`, then select it with `FEATURE_STORE=redis`:
 
 ```rust
 Application::configure()
-    .with_features(|features, _| {
-        features.extend("redis", |_app| async { Ok(RedisFeatureStore) });
+    .with_services(|app| {
+        app.features().extend("redis", |_app| async { Ok(RedisFeatureStore) });
     })
 ```
 
-A package registers its store the same way, with `app.features().extend(..)` in a [service provider](providers.md)'s `register` method.
+A package registers its store the same way, in a [service provider](providers.md)'s `register` method.
 
 <a name="testing"></a>
 ## Testing

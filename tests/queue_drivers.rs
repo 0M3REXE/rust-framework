@@ -185,8 +185,8 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
         .with_services(|services| {
             services.instance(Records::default());
         })
-        .with_queue(move |queue, _| {
-            queue.extend("memory", move |_app, definition| {
+        .with_services(move |app| {
+            app.queue().extend("memory", move |_app, definition| {
                 let memory = Arc::clone(&shared);
                 async move {
                     assert_eq!(definition.name(), "memory");
@@ -266,8 +266,9 @@ async fn stopping_the_worker_cancels_a_reserve_that_is_waiting_for_a_job() {
                 .queue
                 .add_connection("polling", ConnectionConfig::custom("polling"));
         })
-        .with_queue(|queue, _| {
-            queue.extend("polling", |_app, _definition| async { Ok(PollingDriver) });
+        .with_services(|app| {
+            app.queue()
+                .extend("polling", |_app, _definition| async { Ok(PollingDriver) });
         })
         .create();
 

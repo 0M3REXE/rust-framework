@@ -40,8 +40,8 @@ fn coordinated(store: laravel::cache::MemoryStore) -> ApplicationBuilder {
                 .cache
                 .add_store("shared", laravel::config::cache::StoreConfig::custom("shared"));
         })
-        .with_cache(move |drivers, _| {
-            drivers.extend("shared", move |_, _| {
+        .with_services(move |app| {
+            app.cache().extend("shared", move |_, _| {
                 let store = store.clone();
                 async move { Ok(store) }
             });

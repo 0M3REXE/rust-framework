@@ -95,10 +95,10 @@ fn app() -> (Application, FlakyStore, FlakyStore) {
                 .add_store("backup", StoreConfig::custom("backup"))
                 .add_store("failover", StoreConfig::failover(["primary", "backup"]));
         })
-        .with_cache({
+        .with_services({
             let (primary, backup) = (primary.clone(), backup.clone());
-            move |cache, _| {
-                cache
+            move |app| {
+                app.cache()
                     .extend("primary", move |_app, _definition| {
                         let primary = primary.clone();
                         async move { Ok(primary) }

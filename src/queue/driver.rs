@@ -374,8 +374,8 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 ///     .with_config(|config, _| {
 ///         config.queue.add_connection("beanstalkd", ConnectionConfig::custom("beanstalkd"));
 ///     })
-///     .with_queue(|queue, _| {
-///         queue.extend("beanstalkd", |_app, _definition| BeanstalkdDriver::connect("127.0.0.1:11300"));
+///     .with_services(|app| {
+///         app.queue().extend("beanstalkd", |_app, _definition| BeanstalkdDriver::connect("127.0.0.1:11300"));
 ///     });
 /// ```
 ///

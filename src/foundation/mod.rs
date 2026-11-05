@@ -42,7 +42,6 @@ use crate::http::MiddlewareConfig;
 use crate::routing::assets::Assets;
 use crate::routing::{RouteTable, Routing, table};
 use crate::schedule::Schedule;
-use crate::session::Drivers;
 use crate::task::Ticks;
 use crate::view::ViewConfig;
 
@@ -423,7 +422,8 @@ impl ApplicationBuilder {
     /// does. The callback runs after every service provider has registered its own, and
     /// after the `app` crate's [`#[singleton]`](crate::container::singleton)
     /// functions and [`#[derive(Service)]`](crate::container::Service) types are
-    /// discovered, so registering a type again replaces either.
+    /// discovered, so registering a type again replaces either. Register drivers here too,
+    /// such as [cache drivers](crate::cache::Drivers) with `app.cache().extend(..)`.
     ///
     /// ```
     /// use laravel::Application;
@@ -481,85 +481,6 @@ impl ApplicationBuilder {
     /// ```
     pub fn with_auth(self, configure: impl FnOnce(&mut crate::auth::AuthConfig, &Config) + 'static) -> Self {
         self.registration(|app, config| configure(&mut app.auth, config))
-    }
-
-    /// Register session drivers after every provider's registrations.
-    /// Application registrations replace package defaults of the same name.
-    ///
-    /// ```
-    /// use laravel::{Application, session::MemoryStore};
-    /// Application::configure().with_services(|app| {
-    ///     app.singleton(|_| async { Ok(MemoryStore::default()) });
-    /// }).with_sessions(|sessions, _| {
-    ///     sessions.extend("shared", |app| async move { app.resolve::<MemoryStore>().await });
-    /// });
-    /// ```
-    pub fn with_sessions(self, configure: impl FnOnce(&mut Drivers, &Config) + 'static) -> Self {
-        self.registration(|app, config| configure(&mut app.sessions, config))
-    }
-
-    /// Register feature store drivers after every provider's registrations.
-    /// Application registrations replace package defaults of the same name.
-    /// See [`Drivers`](crate::feature::Drivers) for an example.
-    pub fn with_features(self, configure: impl FnOnce(&mut crate::feature::Drivers, &Config) + 'static) -> Self {
-        self.registration(|app, config| configure(&mut app.features, config))
-    }
-
-    /// Register cache drivers after every provider's registrations.
-    /// Application registrations replace package defaults of the same name.
-    ///
-    /// ```
-    /// use laravel::{Application, cache::MemoryStore, config::cache::StoreConfig};
-    /// Application::configure().with_config(|config, _| {
-    ///     config.cache.add_store("shared", StoreConfig::custom("shared"));
-    /// }).with_cache(|cache, _| {
-    ///     cache.extend("shared", |_app, _definition| async { Ok(MemoryStore::default()) });
-    /// });
-    /// ```
-    pub fn with_cache(self, configure: impl FnOnce(&mut crate::cache::Drivers, &Config) + 'static) -> Self {
-        self.registration(|app, config| configure(&mut app.cache, config))
-    }
-
-    /// Register mail transports after every provider's registrations.
-    /// Application registrations replace package defaults of the same name.
-    /// See [`Drivers`](crate::mail::Drivers) for an example.
-    pub fn with_mail(self, configure: impl FnOnce(&mut crate::mail::Drivers, &Config) + 'static) -> Self {
-        self.registration(|app, config| configure(&mut app.mail, config))
-    }
-
-    /// Register queue drivers after every provider's registrations.
-    /// Application registrations replace package defaults of the same name.
-    ///
-    /// ```
-    /// use laravel::{Application, config::queue::ConnectionConfig};
-    /// # use std::time::Duration;
-    /// # struct Beanstalkd;
-    /// # impl Beanstalkd { async fn connect() -> laravel::Result<Self> { Ok(Self) } }
-    /// # struct Reserved;
-    /// # impl laravel::queue::ReservedJob for Reserved {
-    /// #     fn queue(&self) -> &str { "default" }
-    /// #     fn payload(&self) -> &str { "{}" }
-    /// #     fn attempts(&self) -> u32 { 1 }
-    /// #     async fn renew(&self) -> laravel::Result<laravel::queue::Reservation> { Ok(laravel::queue::Reservation::Held) }
-    /// #     async fn delete(&self) -> laravel::Result<laravel::queue::Reservation> { Ok(laravel::queue::Reservation::Held) }
-    /// #     async fn release(&self, _: Duration) -> laravel::Result<laravel::queue::Reservation> { Ok(laravel::queue::Reservation::Held) }
-    /// # }
-    /// # impl laravel::queue::Driver for Beanstalkd {
-    /// #     type Job = Reserved;
-    /// #     async fn push(&self, _: &str, _: String, _: Duration) -> laravel::Result<()> { Ok(()) }
-    /// #     async fn reserve(&self, _: &[String]) -> laravel::Result<Option<Reserved>> { Ok(None) }
-    /// #     async fn clear(&self, _: &str) -> laravel::Result<u64> { Ok(0) }
-    /// # }
-    /// Application::configure().with_config(|config, _| {
-    ///     config.queue.add_connection("beanstalkd", ConnectionConfig::custom("beanstalkd"));
-    /// }).with_queue(|queue, _| {
-    ///     queue.extend("beanstalkd", |_app, _definition| Beanstalkd::connect());
-    /// });
-    /// ```
-    ///
-    /// See [`Drivers`](crate::queue::Drivers) for writing a driver.
-    pub fn with_queue(self, configure: impl FnOnce(&mut crate::queue::Drivers, &Config) + 'static) -> Self {
-        self.registration(|app, config| configure(&mut app.queue, config))
     }
 
     /// Validate shared services and initialize integrations when the

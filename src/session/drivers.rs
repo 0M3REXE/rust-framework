@@ -23,8 +23,7 @@ type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Backend>> + Se
 ///
 /// Application::configure().with_services(|app| {
 ///     app.singleton(|_| async { Ok(MemoryStore::default()) });
-/// }).with_sessions(|sessions, _| {
-///     sessions.extend("shared", |app| async move { app.resolve::<MemoryStore>().await });
+///     app.sessions().extend("shared", |app| async move { app.resolve::<MemoryStore>().await });
 /// });
 /// ```
 #[derive(Default)]

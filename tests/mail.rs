@@ -810,10 +810,10 @@ async fn custom_drivers_create_transports_lazily_with_each_mailers_settings() {
                 .add_mailer("secondary", MailerConfig::custom("inbox").settings(Inbox("secondary")));
             config.mail.default = "primary".into();
         })
-        .with_mail({
+        .with_services({
             let (created, sent) = (Arc::clone(&created), Arc::clone(&sent));
-            move |mail, _| {
-                mail.extend("inbox", move |_app, definition: MailerDefinition| {
+            move |app| {
+                app.mail().extend("inbox", move |_app, definition: MailerDefinition| {
                     let (created, sent) = (Arc::clone(&created), Arc::clone(&sent));
                     async move {
                         created.fetch_add(1, Ordering::SeqCst);
