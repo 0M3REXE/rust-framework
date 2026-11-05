@@ -714,7 +714,7 @@ use laravel::model::Created;
 
 use crate::models::User;
 
-#[listener(after_commit)]
+#[listener]
 async fn send_welcome_email(event: Event<Created<User>>) -> laravel::Result<()> {
     let user = &event.model;
 
@@ -724,7 +724,7 @@ async fn send_welcome_email(event: Event<Created<User>>) -> laravel::Result<()> 
 }
 ```
 
-Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. `after_commit` waits until the [transaction](database.md#transactions) around the write commits, and doesn't run after a rollback, so the email never goes out for a user who doesn't exist.
+Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. Inside a [transaction](database.md#transactions), the listener waits until the transaction around the write commits, and doesn't run after a rollback, so the email never goes out for a user who doesn't exist. A listener marked [`#[listener(in_transaction)]`](events.md#running-listeners-in-the-transaction) runs during the write instead, so its own writes roll back with it.
 
 `Updated` also has `changes`, the columns whose values changed:
 
