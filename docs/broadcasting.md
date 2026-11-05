@@ -419,9 +419,9 @@ A one-off broadcast doesn't dispatch an event, so no listener runs.
 <a name="delivery-and-transactions"></a>
 ## Queues and transactions
 
-Dispatching a broadcast event prepares its channels and payload, then queues a job that publishes them. If Reverb is down, the job retries. Inside a [database transaction](events.md#database-transactions), the event waits for the commit, so it prepares the payload from the committed data, and a rollback discards it. Browsers never hear about data that rolled back.
+Dispatching a broadcast event prepares its channels and payload, then queues a job that publishes them. If Reverb is down, the job retries. Inside a [database transaction](events.md#database-transactions), the event waits for the commit, and a rollback discards it, so browsers never hear about data that rolled back.
 
-To publish without the queue, add `immediately` to `broadcast`. Dispatch then publishes from the dispatching process and returns Reverb's error if it fails. Inside a transaction, it still waits for the commit, and the transaction returns the error as an `AfterCommitError`:
+To publish without the queue, add `immediately` to `broadcast`. Dispatch then publishes right away and returns Reverb's error if it fails. Inside a transaction, it publishes at the commit instead, and `db::transaction` returns a failure as an `AfterCommitError`:
 
 ```rust
 #[derive(Event)]

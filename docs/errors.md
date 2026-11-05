@@ -135,7 +135,7 @@ return Err(laravel::Error::new(409, BookingConflict));
 <a name="adding-context"></a>
 ### Adding context
 
-An error such as "No such file or directory" doesn't say what your application was doing. To tell yourself and your logs, call `context` on the `laravel::Error`:
+An error such as "No such file or directory" doesn't say what your application was doing. To record what it was doing, call `context` on the `laravel::Error`:
 
 ```rust
 let invoice = Invoice::find_or_fail(id)
@@ -145,7 +145,7 @@ let invoice = Invoice::find_or_fail(id)
 
 The context becomes the error's message, and the earlier message becomes its cause, so the logs read `the invoice `42` can't be loaded: no such table: invoices`. The error keeps its type and its status, so a `404` with context is still a `404`. Context added with anyhow's `Context` trait works the same way.
 
-Context is for developers. It shows in the logs, in reports, and on the [debug page](#debug-mode), but never in a response, so it may name IDs and tenants your users shouldn't see. A `404` with context still tells the user `Not Found`. To word a message for users, see [Error pages](#error-pages).
+Context is for you, not your users. Laravel Rust logs and reports it, and the [debug page](#debug-mode) shows it, but users never see it, so it may name IDs and tenants. A `404` with context still tells the user "Not Found". To write a message for users, see [Error pages](#error-pages).
 
 <a name="http-errors"></a>
 ## HTTP errors

@@ -148,7 +148,7 @@ if let Err(error) = event.dispatch().await {
 
 A listener can't stop the event from reaching later listeners, so authorize and validate before you dispatch.
 
-Inside a [database transaction](#database-transactions), `dispatch` returns as soon as it holds the event, and the listeners run after the commit. A held listener's error comes back from the transaction instead, after the data commits.
+Inside a [database transaction](#database-transactions), `dispatch` returns as soon as it holds the event, and the listeners run after the commit. A held listener's error comes back from `db::transaction` instead, after the data commits.
 
 <a name="background-dispatch"></a>
 ### Background dispatch
@@ -269,7 +269,7 @@ Each product's listener now runs once, 30 seconds after its last update. Without
 <a name="database-transactions"></a>
 ## Database transactions
 
-An event dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit. Its listeners run after the outermost transaction commits, and a rollback discards them. That way, a listener never emails a receipt for an order that rolled back, and it reads the committed rows. Jobs, mail, notifications, and broadcasts wait for the commit in the same way, so nothing leaves a transaction until it commits.
+An event dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit. Its listeners run after the outermost transaction commits, and a rollback discards them. That way, a listener never emails a receipt for an order that rolled back, and it reads the committed rows. [Jobs](queues.md#database-transactions) and [broadcasts](broadcasting.md#delivery-and-transactions) wait for the commit in the same way.
 
 Say your application also has a `Payment` model. This version of `place_order` creates an order and its payment together, and announces the order only once both are saved:
 
@@ -288,9 +288,9 @@ db::transaction(async |_| {
 .await?;
 ```
 
-Inside the transaction, `dispatch` returns `Ok` as soon as it holds the event. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail. With no transaction in progress, `dispatch` runs the listeners straight away, as before.
+Inside the transaction, `dispatch` returns `Ok` as soon as it holds the event. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail. With no transaction in progress, `dispatch` runs the listeners straight away.
 
-A transaction that `transaction_with_attempts` retries discards the listeners of its failed attempts, so each listener runs once, for the attempt that commits.
+When `transaction_with_attempts` retries a transaction, only the attempt that commits runs the listeners.
 
 <a name="running-listeners-in-the-transaction"></a>
 ### Running listeners in the transaction
@@ -301,6 +301,8 @@ Some listeners belong inside the transaction. A listener that reserves stock for
 use laravel::event::{Event, listener};
 use laravel::model::create;
 
+use crate::models::Reservation;
+
 #[listener(in_transaction)]
 pub async fn reserve_stock(event: Event<OrderPlaced>) -> laravel::Result<()> {
     create!(Reservation { order_id: event.order_id }).await?;
@@ -309,7 +311,7 @@ pub async fn reserve_stock(event: Event<OrderPlaced>) -> laravel::Result<()> {
 }
 ```
 
-`dispatch` runs this listener before it returns, so its writes commit or roll back with yours. Its error fails `dispatch`, and returning that error with `?` rolls the transaction back. The event's other listeners still wait for the commit. Keep in-transaction listeners fast, since the transaction holds its row locks while they run.
+`dispatch` runs this listener before it returns, so its writes commit or roll back with yours. Its error fails `dispatch`, and returning that error with `?` rolls the transaction back. The event's other listeners still wait for the commit. Keep in-transaction listeners fast, because the transaction holds its row locks while they run.
 
 To run every listener of an event inside the transaction, mark the event with `#[event(in_transaction)]` instead. To register an in-transaction listener yourself, call `events.listen_in_transaction(reserve_stock)` in `with_events`.
 

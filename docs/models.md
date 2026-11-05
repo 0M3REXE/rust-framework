@@ -724,7 +724,7 @@ async fn send_welcome_email(event: Event<Created<User>>) -> laravel::Result<()> 
 }
 ```
 
-Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. Inside a [transaction](database.md#transactions), the listener waits until the transaction around the write commits, and doesn't run after a rollback, so the email never goes out for a user who doesn't exist. A listener marked [`#[listener(in_transaction)]`](events.md#running-listeners-in-the-transaction) runs during the write instead, so its own writes roll back with it.
+Each event has a `model` field. `Created` holds the row as the database stored it, and `Deleted` holds the model whose row is gone. Inside a [transaction](database.md#transactions), the listener waits until the transaction around the write commits, and doesn't run after a rollback, so the email never goes out for a user who doesn't exist. A listener marked [`#[listener(in_transaction)]`](events.md#running-listeners-in-the-transaction) runs during the write instead, so its own writes roll back with the transaction.
 
 `Updated` also has `changes`, the columns whose values changed:
 
