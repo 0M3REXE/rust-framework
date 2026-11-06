@@ -410,6 +410,8 @@ pub struct __Deliver<C> {
     channel: PhantomData<fn() -> C>,
 }
 
+crate::queue::__queueable::serde_queueable!(__Deliver<C>, C: Channel);
+
 impl<C: Channel> Job for __Deliver<C> {
     const NAME: &'static str = C::NAME;
 

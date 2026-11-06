@@ -6,16 +6,16 @@ use laravel::config::{Config, Env};
 use laravel::container::Inject;
 use laravel::db;
 use laravel::event::Event;
+use laravel::queue::Queueable;
 use laravel::queue::events::{JobFailed, JobProcessed};
 use laravel::queue::{Attempt, JobId, QueueSizes, job};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use laravel::time::{Timestamp, ToSpan};
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 use crate::queue::database::{create_failed_table, create_table};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Flaky {
     id: u32,
     failures: u32,
@@ -37,7 +37,7 @@ impl Flaky {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Reject;
 
 #[job]
@@ -47,7 +47,7 @@ impl Reject {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Poll;
 
 #[job(queue = "polls")]
@@ -58,7 +58,7 @@ impl Poll {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct PollForAnHour;
 
 #[job(queue = "polls", retry_for = 1.hours())]
@@ -68,7 +68,7 @@ impl PollForAnHour {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Unsteady(u32);
 
 #[job(tries = 10, max_errors = 2)]
@@ -84,7 +84,7 @@ impl Unsteady {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Note(String);
 
 #[job]
@@ -94,7 +94,7 @@ impl Note {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Slow;
 
 #[job(timeout = 100.milliseconds())]
@@ -104,7 +104,7 @@ impl Slow {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Meet(u32);
 
 #[derive(Default)]
@@ -131,7 +131,7 @@ impl Meet {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Hold;
 
 #[derive(Default)]

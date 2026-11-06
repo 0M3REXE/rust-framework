@@ -988,6 +988,11 @@ async fn serialization_writes_loaded_relations_and_counts() -> laravel::Result<(
                     "profile": { "id": 1, "user_id": 2, "bio": "Hi" },
                 })
             );
+            assert_eq!(
+                serde_json::to_value(user.without_relations())?,
+                json!({ "id": 2, "name": "Abigail" })
+            );
+            assert_eq!(user.posts.len(), 1);
 
             let user = User::query()
                 .with_count(User::posts)
@@ -998,6 +1003,10 @@ async fn serialization_writes_loaded_relations_and_counts() -> laravel::Result<(
             assert_eq!(
                 counted,
                 json!({ "id": 1, "name": "Taylor", "posts_count": 3, "profile_count": 0 })
+            );
+            assert_eq!(
+                serde_json::to_value(user.without_relations())?,
+                json!({ "id": 1, "name": "Taylor" })
             );
 
             let post = Post::query()

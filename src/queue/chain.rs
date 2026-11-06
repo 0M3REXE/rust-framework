@@ -10,7 +10,9 @@ use serde_json::Value;
 use super::batch::{BatchId, BatchSpec};
 use super::callback::{ChainCatch, EncodedCallback, Point};
 use super::dispatch::{own_queue, send};
+use super::fake::Dispatched;
 use super::payload::Payload;
+use super::queueable::ModelRows;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
@@ -27,19 +29,26 @@ pub struct EncodedJob {
     pub(crate) data: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) debounce_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) dispatched: Dispatched,
 }
 
 impl EncodedJob {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "dispatch takes the job, and only its payload outlives it"
+    )]
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
-        let data = serde_json::to_value(job)
-            .map_err(|error| crate::abort_with(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
+        let mut rows = ModelRows::new();
+        let data = super::queueable::store("job", J::NAME, &job, &mut rows)?;
 
         Ok(Self {
             id: JobId::generate(),
             job: J::NAME.to_owned(),
             data,
             debounce_id,
+            dispatched: Dispatched::new(rows),
         })
     }
 }
@@ -76,11 +85,11 @@ impl Link {
 /// Generic helpers forward the inferred `Kind` with a bound such as `impl IntoJobs<Kind>`.
 ///
 /// ```no_run
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ShipOrder { pub id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct ShipOrder { pub id: i64 }
 /// # #[laravel::queue::job] impl ShipOrder { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct RecordShipment { pub id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct RecordShipment { pub id: i64 }
 /// # #[laravel::queue::job] impl RecordShipment { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct NotifyBuyer { pub id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct NotifyBuyer { pub id: i64 }
 /// # #[laravel::queue::job] impl NotifyBuyer { async fn handle(self) {} }
 /// use laravel::queue;
 ///
@@ -282,13 +291,13 @@ pub enum ChainDispatched {
 /// does.
 ///
 /// ```no_run
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ProcessPodcast { pub podcast_id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct ProcessPodcast { pub podcast_id: i64 }
 /// # #[laravel::queue::job] impl ProcessPodcast { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct OptimizePodcast { pub podcast_id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct OptimizePodcast { pub podcast_id: i64 }
 /// # #[laravel::queue::job] impl OptimizePodcast { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ReleasePodcast { pub podcast_id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct ReleasePodcast { pub podcast_id: i64 }
 /// # #[laravel::queue::job] impl ReleasePodcast { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct PodcastFailed { pub podcast_id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct PodcastFailed { pub podcast_id: i64 }
 /// # #[laravel::queue::callback] impl PodcastFailed { async fn catch(self, error: &laravel::Error) {} }
 /// use laravel::queue;
 ///

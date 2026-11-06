@@ -748,6 +748,8 @@ async fn verify_new_email(event: Event<Updated<User>>) -> laravel::Result<()> {
 
 `changes.new(column)` returns the new value. Iterating `changes` gives each changed column with its `column` name and its `old` and `new` values, which suits an audit log.
 
+To send the email from a worker instead, mark the listener [`#[listener(queued)]`](events.md#queued-listeners). The queue stores the model's key. The worker reads the row again before the listener runs. In a queued listener, `changes` has the names of the changed columns but not their values, so call `changes.has(column)` or `changes.columns()`. A queued listener can't take `Deleted`, because its row is gone. [Jobs](queues.md#models-in-jobs) may hold models the same way.
+
 <a name="muting-events"></a>
 ### Muting events
 

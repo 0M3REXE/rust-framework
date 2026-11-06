@@ -366,6 +366,8 @@ struct Deliver {
     email: String,
 }
 
+crate::queue::__queueable::serde_queueable!(Deliver);
+
 impl Job for Deliver {
     const NAME: &'static str = "laravel.mail.deliver.v1";
 

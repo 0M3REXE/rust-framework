@@ -63,7 +63,7 @@ impl Parse for Options {
 
 /// The methods `#[model]` adds to the struct, and the methods of its builders besides the setters.
 /// A field can't share their names.
-const GENERATED: [&str; 21] = [
+const GENERATED: [&str; 22] = [
     "query",
     "all",
     "find",
@@ -82,6 +82,7 @@ const GENERATED: [&str; 21] = [
     "fresh",
     "refresh",
     "load",
+    "without_relations",
     "delete_quietly",
     "fill",
     "quietly",
@@ -221,6 +222,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     });
 
     let relation_idents: Vec<&Ident> = relations.iter().map(Relation::ident).collect();
+    let column_idents: Vec<&Ident> = columns.iter().map(|column| &column.ident).collect();
+    let unloaded: Vec<TokenStream> = relations.iter().map(|relation| relation.unloaded(name)).collect();
     let loaded_flags: Vec<Ident> = relation_idents
         .iter()
         .map(|ident| format_ident!("__loaded_{}", ident.unraw()))
@@ -287,6 +290,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             };
 
             #lookup
+
+            fn __without_relations(&self) -> Self {
+                Self::without_relations(self)
+            }
         }
 
         #hooks
@@ -487,6 +494,15 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                     )*
                     *self = __laravel_fresh;
                     ::core::result::Result::Ok(())
+                }
+            }
+
+            /// A copy of the model with its columns, and no relationships loaded or counted.
+            #[must_use]
+            #vis fn without_relations(&self) -> Self {
+                Self {
+                    #(#column_idents: ::core::clone::Clone::clone(&self.#column_idents),)*
+                    #(#unloaded,)*
                 }
             }
 

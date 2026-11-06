@@ -792,9 +792,9 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 /// [`dispatch`](super::dispatch) does.
 ///
 /// ```no_run
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ImportCsv { pub import_id: i64, pub chunk: u32 }
+/// # #[derive(laravel::queue::Queueable)] pub struct ImportCsv { pub import_id: i64, pub chunk: u32 }
 /// # #[laravel::queue::job] impl ImportCsv { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ImportFinished { pub import_id: i64 }
+/// # #[derive(laravel::queue::Queueable)] pub struct ImportFinished { pub import_id: i64 }
 /// # #[laravel::queue::callback] impl ImportFinished {
 /// #     async fn then(self) {}
 /// #     async fn catch(self, error: &laravel::Error) {}

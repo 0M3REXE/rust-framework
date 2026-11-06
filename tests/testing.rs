@@ -10,6 +10,7 @@ use laravel::cookie::{Cookie, EncryptCookies};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client::Attachment;
 use laravel::http::{Json, MiddlewareConfig, Redirect, Request, Response};
+use laravel::queue::Queueable;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::{Timestamp, ToSpan};
 use laravel::validation::InvalidInput;
@@ -469,7 +470,7 @@ struct CardDeclined;
 #[error("the checkout failed")]
 struct CheckoutFailed(#[source] CardDeclined);
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Queueable)]
 struct ChargeCard;
 
 #[laravel::queue::job]
@@ -970,15 +971,20 @@ async fn awaited_request_failures_name_the_line_that_made_the_request() {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Lossy {
+struct Note {
     #[serde(skip_serializing)]
-    note: String,
+    text: String,
+}
+
+#[derive(Queueable)]
+struct Lossy {
+    note: Note,
 }
 
 #[laravel::queue::callback]
 impl Lossy {
     async fn then(self, _batch: &laravel::queue::Batch) -> laravel::Result<()> {
-        Err(laravel::abort_with(500, self.note))
+        Err(laravel::abort_with(500, self.note.text))
     }
 }
 
@@ -988,12 +994,16 @@ async fn test_callbacks_fail_when_a_worker_couldnt_decode_them() {
 
     let app = Application::configure().replace_env(Env::default()).create();
 
-    let error = app.callback(Lossy { note: "kept".into() }).then().await.unwrap_err();
+    let note = Note { text: "kept".into() };
+    let error = app.callback(Lossy { note }).then().await.unwrap_err();
 
-    assert!(error.to_string().contains("missing field `note`"), "{error}");
+    assert!(
+        error.to_string().contains("field `note`: missing field `text`"),
+        "{error}"
+    );
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Queueable)]
 struct FinishedCheck;
 
 #[laravel::queue::callback]

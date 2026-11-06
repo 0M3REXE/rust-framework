@@ -246,10 +246,10 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 Outside a handler, match the result instead. A [queued job](queues.md) can put itself back on the queue until the limit allows it to run. This job sends at most 14 newsletters a second:
 
 ```rust
-use laravel::queue::{Attempt, job};
+use laravel::queue::{Attempt, Queueable, job};
 use laravel::rate_limit::{self, Limit};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub struct SendNewsletter {
     pub user_id: i64,
 }

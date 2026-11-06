@@ -4,10 +4,10 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
+use laravel::queue::Queueable;
 use laravel::queue::{self, Attempt, Job, job};
 use laravel::testing::{MakesHttpRequests, RunsJobs};
 use laravel::time::ToSpan;
-use serde::{Deserialize, Serialize};
 
 #[derive(Default)]
 pub(crate) struct Records(Mutex<Vec<String>>);
@@ -30,7 +30,7 @@ impl Records {
 #[error("the podcast is corrupt")]
 struct Corrupt;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct ProcessPodcast {
     podcast_id: i64,
     outcome: Option<String>,
@@ -86,7 +86,7 @@ impl ProcessPodcast {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Ping;
 
 #[job]
@@ -96,7 +96,7 @@ impl Ping {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Renamed;
 
 #[job(name = "podcasts.renamed")]
@@ -455,7 +455,7 @@ async fn failed_test_job_assertions_say_how_the_job_ended() {
 
 #[tokio::test]
 async fn missing_services_fail_the_job_naming_it() {
-    #[derive(Serialize, Deserialize)]
+    #[derive(Queueable)]
     struct NeedsMailer;
     struct Mailer;
     #[job]

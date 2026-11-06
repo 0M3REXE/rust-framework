@@ -402,6 +402,8 @@ pub struct __Handle<A> {
     action: PhantomData<fn() -> A>,
 }
 
+crate::queue::__queueable::serde_queueable!(__Handle<A>, A: Action);
+
 impl<A: Action> Job for __Handle<A> {
     const NAME: &'static str = A::NAME;
 

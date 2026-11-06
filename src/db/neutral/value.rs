@@ -169,7 +169,7 @@ impl Value<'_> {
 /// The JSON that a [`Value::Json`] binds, or the error from serializing it. The query returns
 /// that error when it executes.
 #[derive(Clone, Debug)]
-pub struct EncodedJson(pub(super) Result<serde_json::Value, Arc<serde_json::Error>>);
+pub struct EncodedJson(pub(crate) Result<serde_json::Value, Arc<serde_json::Error>>);
 
 /// Equal when both hold the same JSON. A serialization error equals nothing.
 impl PartialEq for EncodedJson {

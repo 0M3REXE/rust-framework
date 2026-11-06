@@ -278,7 +278,7 @@ fn channel_template(template: &LitStr, fields: &Fields) -> syn::Result<TokenStre
                     ident.to_string().trim_start_matches("r#") == field_name
                 }).ok_or_else(|| syn::Error::new_spanned(template, format!("unknown channel field `{field_name}`; expected a named field without formatting specifiers")))?;
                 format.push_str("{}");
-                arguments.push(quote! { &self.#field });
+                arguments.push(quote! { (&::laravel::broadcast::__placeholder::Part(&self.#field)).part() });
             }
             '}' => {
                 return Err(syn::Error::new_spanned(
@@ -290,7 +290,11 @@ fn channel_template(template: &LitStr, fields: &Fields) -> syn::Result<TokenStre
         }
     }
     let format = LitStr::new(&format, template.span());
-    Ok(quote! { ::std::format!(#format #(, #arguments)*) })
+    Ok(quote! {{
+        #[allow(unused_imports)]
+        use ::laravel::broadcast::__placeholder::{DisplayPart as _, RoutePart as _};
+        ::std::format!(#format #(, #arguments)*)
+    }})
 }
 
 #[cfg(test)]
@@ -341,7 +345,9 @@ mod tests {
         assert_eq!(output.matches("Channel :: private").count(), 2);
         assert_eq!(output.matches("Channel :: public").count(), 1);
         assert_eq!(output.matches("Channel :: presence").count(), 1);
-        assert!(output.contains("format ! (\"orders.{}\" , & self . order_id)"));
+        assert!(output.contains(
+            "format ! (\"orders.{}\" , (& :: laravel :: broadcast :: __placeholder :: Part (& self . order_id)) . part ())"
+        ));
         assert!(output.contains("const __NAME : & 'static str = \"custom\""));
         assert!(!output.contains("fn broadcast_as"));
         assert!(output.contains("to_value (& self . order_id) ?"));
@@ -393,7 +399,17 @@ mod tests {
         syn::parse2::<syn::Expr>(channel_template(&template, &data.fields).unwrap()).unwrap();
         assert_eq!(
             output,
-            quote! { ::std::format!("{{room}}.{{{}}}.{}.{}", &self.id, &self.r#type, &self.id) }.to_string()
+            quote! {{
+                #[allow(unused_imports)]
+                use ::laravel::broadcast::__placeholder::{DisplayPart as _, RoutePart as _};
+                ::std::format!(
+                    "{{room}}.{{{}}}.{}.{}",
+                    (&::laravel::broadcast::__placeholder::Part(&self.id)).part(),
+                    (&::laravel::broadcast::__placeholder::Part(&self.r#type)).part(),
+                    (&::laravel::broadcast::__placeholder::Part(&self.id)).part()
+                )
+            }}
+            .to_string()
         );
     }
 

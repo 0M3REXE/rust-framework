@@ -10,6 +10,7 @@ use laravel::config::Env;
 use laravel::config::queue::{ConnectionConfig, FailedJobs};
 use laravel::console::Console;
 use laravel::http::client;
+use laravel::queue::Queueable;
 use laravel::queue::{Driver, Job, Reservation, ReservedJob};
 use laravel::routing::Router;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
@@ -89,7 +90,7 @@ impl ReservedJob for MemoryJob {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Queueable)]
 struct SendReceipt;
 
 #[laravel::queue::job(queue = "receipts")]
@@ -100,7 +101,7 @@ impl SendReceipt {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Queueable)]
 struct RecordCharge;
 
 #[laravel::queue::job]

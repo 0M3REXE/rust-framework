@@ -8,14 +8,14 @@ use laravel::config::queue::ConnectionConfig;
 use laravel::console::Signal;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
+use laravel::queue::Queueable;
 use laravel::queue::{Attempt, Driver, Reservation, ReservedJob, job};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use laravel::time::ToSpan;
-use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Flaky {
     id: u32,
     failures: u32,
@@ -37,7 +37,7 @@ impl Flaky {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Later;
 
 #[job(name = "drivers.later", tries = 2)]
@@ -54,7 +54,7 @@ impl Later {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 struct Large {
     data: String,
 }

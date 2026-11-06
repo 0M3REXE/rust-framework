@@ -68,13 +68,16 @@ use crate::context::Context;
 /// ```
 ///
 /// `#[listener(queued)]` makes a [`QueuedListener`]. Dispatching the event pushes a [`Queued`]
-/// job holding the event, and a queue worker runs the listener. The event must be `Serialize` and
-/// `Deserialize`. After the event, a queued listener may take `Inject<T>` services,
+/// job holding the event, and a queue worker runs the listener. The event derives
+/// [`Queueable`](derive@crate::queue::Queueable), so the queue stores its model fields as their
+/// keys. [`Created<M>`](crate::model::Created) and [`Updated<M>`](crate::model::Updated) are
+/// queueable too. [`Deleted<M>`](crate::model::Deleted) isn't, because its row is gone. After the
+/// event, a queued listener may take `Inject<T>` services,
 /// [`Section<T>`](struct@crate::config::Section) config sections and an
 /// [`&Attempt`](crate::queue::Attempt). The attribute turns the function into a unit struct of
 /// the same name, which [`Dispatcher::listen`] also accepts. It takes these options, besides
 /// `#[job(..)]`'s `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`,
-/// `debounce_for` and `max_wait`:
+/// `debounce_for`, `max_wait` and `delete_when_missing_models`:
 ///
 /// | Option | Meaning |
 /// | --- | --- |
@@ -85,7 +88,7 @@ use crate::context::Context;
 /// use laravel::event::{Event, listener};
 /// use laravel::queue::Attempt;
 ///
-/// #[derive(serde::Serialize, serde::Deserialize, laravel::event::Event)]
+/// #[derive(laravel::event::Event, laravel::queue::Queueable)]
 /// pub struct OrderPlaced { pub order_id: i64 }
 ///
 /// #[listener(queued, queue = "emails", tries = 3, backoff = 1.minutes())]
@@ -100,7 +103,7 @@ use crate::context::Context;
 ///
 /// ```no_run
 /// use laravel::event::{Event, listener};
-/// # #[derive(serde::Serialize, serde::Deserialize, laravel::event::Event)]
+/// # #[derive(laravel::event::Event, laravel::queue::Queueable)]
 /// # pub struct OrderPlaced { pub order_id: i64, pub total: i64 }
 ///
 /// pub struct RewardGiftCard;

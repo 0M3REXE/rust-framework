@@ -33,6 +33,7 @@ mod lifecycle;
 mod loaded;
 mod many_to_many;
 mod query;
+mod queued;
 mod relation;
 mod route;
 mod update;
@@ -42,6 +43,9 @@ mod write;
 use std::any::{Any, TypeId};
 use std::fmt;
 use std::hash::Hash;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::db::{Decode, FromRow, IntoExpr, Value, Values};
 use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
@@ -58,6 +62,8 @@ pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne};
 pub use self::many_to_many::{IntoKeys, ManyToMany, SyncChanges};
 #[doc(hidden)]
 pub use self::query::__query;
+#[doc(hidden)]
+pub use self::queued::__RowIsGone;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
 pub use self::relation::{__load, __method_id, AnyRelation, Definition, JoinTable};
@@ -233,6 +239,19 @@ pub use laravel_rust_macros::create;
 /// Each write of one model dispatches [`Created`], [`Updated`], or [`Deleted`] after the write. A
 /// listener's error reaches the code that wrote the model, after the write. `quietly` on a create
 /// with related models mutes the events of every row it creates.
+///
+/// A [`Queueable`](derive@crate::queue::Queueable) job, queued listener's event, or callback may
+/// hold a model, which the queue stores as its key. A queued listener may take [`Created`] and
+/// [`Updated`], but not [`Deleted`], because its row is gone:
+///
+/// ```compile_fail
+/// # use laravel::model::{Deleted, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+/// use laravel::event::{Event, listener};
+///
+/// #[listener(queued)]
+/// async fn archive(event: Event<Deleted<User>>) {}
+/// ```
 pub use laravel_rust_macros::model;
 /// Update a model with struct syntax. It returns the model's update builder, so `.quietly()`
 /// chains, and awaiting it writes the columns that changed.
@@ -277,6 +296,11 @@ pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
     fn __relation(_method: TypeId) -> Option<&'static dyn Any> {
         None
     }
+
+    /// The model's `without_relations`, for code that holds only `M: Model`.
+    #[doc(hidden)]
+    #[must_use]
+    fn __without_relations(&self) -> Self;
 }
 
 /// What a query needs to know about a [`Model`].
@@ -429,7 +453,9 @@ pub fn __stamp<T: From<Timestamp>>(now: Timestamp) -> T {
     label = "expected an integer, `Uuid`, `Ulid`, or `String` key",
     note = "implement `laravel::model::ModelKey` for your own key type"
 )]
-pub trait ModelKey: Clone + Eq + Hash + fmt::Debug + fmt::Display + Decode + IntoExpr + Send + Sync + 'static {
+pub trait ModelKey:
+    Clone + Eq + Hash + fmt::Debug + fmt::Display + Decode + IntoExpr + Serialize + DeserializeOwned + Send + Sync + 'static
+{
     /// Where `create` gets a new row's key, when the create doesn't set it.
     fn source() -> KeySource<Self>;
 }

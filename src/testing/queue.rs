@@ -14,8 +14,8 @@ use crate::{Application, Error};
 
 /// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
 ///
-/// The job goes through its payload as a worker's would, so it must survive serialization, and
-/// runs in a fresh context of the application. A failure doesn't run its `failed` hook, and a
+/// The job goes through its payload as a worker's would, so the test reads its models again from
+/// the database. It runs in a fresh context of the application. A failure doesn't run its `failed` hook, and a
 /// success doesn't dispatch the jobs it added to its chain: [`TestJobResult::chain`] lists them.
 /// A job run [`in_batch`](TestJob::in_batch) doesn't touch a batch either:
 /// [`TestJobResult::added_to_batch`] lists the jobs it added to its batch.
@@ -25,7 +25,7 @@ use crate::{Application, Error};
 /// use laravel::testing::RunsJobs;
 /// use laravel::time::ToSpan;
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// struct ProcessPodcast { podcast_id: i64 }
 ///
 /// #[job(tries = 3)]
@@ -320,8 +320,8 @@ impl TestJobResult {
 /// A [callback](macro@crate::queue::callback) waiting to be called in a test. Await
 /// [`then`](Self::then), [`catch`](Self::catch) or [`finally`](Self::finally) to call that method
 /// in a fresh context of the application, as a worker would, and get the callback's result. A
-/// panic in the callback is an error. The callback goes through
-/// serialization as it would when stored with a batch, so it must survive it.
+/// panic in the callback is an error. The callback goes through its payload as it would when
+/// stored with a batch, so the test reads its models again from the database.
 ///
 /// The method receives a `&Batch` that isn't stored. By default it looks like a batch of one job
 /// at that point: succeeded and finished for `then` and `finally`, and failed for `catch`. The
@@ -331,7 +331,7 @@ impl TestJobResult {
 /// use laravel::queue::{Batch, callback};
 /// use laravel::testing::RunsJobs;
 ///
-/// #[derive(serde::Serialize, serde::Deserialize)]
+/// #[derive(laravel::queue::Queueable)]
 /// struct ImportFinished { import_id: i64 }
 ///
 /// #[callback]

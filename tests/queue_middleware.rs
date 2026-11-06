@@ -1,6 +1,7 @@
 use laravel::Application;
 use laravel::config::Env;
 use laravel::container::Inject;
+use laravel::queue::Queueable;
 use laravel::queue::{Attempt, IntoMiddleware, Job, Middleware, MiddlewareGroup, Next, job, middleware};
 use laravel::testing::RunsJobs;
 use laravel::time::ToSpan;
@@ -71,7 +72,7 @@ impl Middleware for Decide {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub(crate) struct Guarded {
     pub(crate) decision: Decision,
     pub(crate) handle: String,
@@ -272,7 +273,7 @@ async fn a_middlewares_missing_service_fails_the_job_naming_it() {
         next.run().await
     }
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Queueable)]
     struct Limited;
 
     #[job]
@@ -298,7 +299,7 @@ async fn a_middlewares_missing_service_fails_the_job_naming_it() {
 
 #[tokio::test]
 async fn a_panic_choosing_middleware_fails_the_job() {
-    #[derive(Serialize, Deserialize)]
+    #[derive(Queueable)]
     struct Unchosen;
 
     #[job]

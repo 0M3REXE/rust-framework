@@ -28,8 +28,8 @@ pub(crate) const NAMES: [&str; 9] = [
     "max_wait",
 ];
 
-const OPTIONS: &str =
-    "`name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
+const OPTIONS: &str = "`name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for`, \
+     `max_wait` or `delete_when_missing_models`";
 
 impl Parse for Options {
     fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -37,6 +37,19 @@ impl Parse for Options {
         let mut seen = Vec::new();
         let mut max_wait = None;
         for option in Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
+            if let Meta::Path(path) = &option
+                && path.is_ident("delete_when_missing_models")
+            {
+                if seen.iter().any(|key| key == "delete_when_missing_models") {
+                    return Err(syn::Error::new_spanned(
+                        path,
+                        "`delete_when_missing_models` is given twice",
+                    ));
+                }
+                options.setters.push(quote!(.delete_when_missing_models()));
+                seen.push("delete_when_missing_models".to_owned());
+                continue;
+            }
             let Meta::NameValue(option) = option else {
                 return Err(syn::Error::new_spanned(
                     option,
@@ -405,7 +418,7 @@ mod tests {
     fn options_become_setters_and_names_default_to_the_type_path() {
         let options: Options = syn::parse_str(
             "queue = \"podcasts\", tries = 3, max_errors = 2, backoff = [1.seconds(), 5.seconds()], timeout = 2.minutes(), \
-             debounce_for = 30.seconds(), max_wait = 2.minutes()",
+             debounce_for = 30.seconds(), max_wait = 2.minutes(), delete_when_missing_models",
         )
         .unwrap();
         let expanded = expand(
@@ -422,6 +435,7 @@ mod tests {
             ". timeout (2 . minutes ())",
             ". debounce_for (30 . seconds ())",
             ". max_wait (2 . minutes ())",
+            ". delete_when_missing_models ()",
             "stringify ! (Example)",
         ] {
             assert!(expanded.contains(expected), "{expected}: {expanded}");

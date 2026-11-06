@@ -233,10 +233,18 @@ impl<M> fmt::Debug for Entries<M> {
 ///     Ok(())
 /// }
 /// ```
-pub struct Changes<M> {
-    before: M,
-    after: M,
-    changes: Vec<Change>,
+///
+/// In a queued listener, `Changes` holds only the names of the changed columns. `has`, `columns`
+/// and `is_empty` work there, and the methods that read a value panic.
+#[derive(Clone)]
+pub struct Changes<M>(Recorded<M>);
+
+#[derive(Clone)]
+enum Recorded<M> {
+    /// An update in this process, with the model before and after it.
+    Values { before: M, after: M, changes: Vec<Change> },
+    /// A queued `Updated` event's changes, which the queue stored as column names.
+    Columns(Vec<&'static str>),
 }
 
 /// One column of [`Changes`], with its values as the database stores them.
@@ -266,12 +274,20 @@ impl<M: Model> Changes<M> {
             })
             .collect();
 
-        Self { before, after, changes }
+        Self(Recorded::Values { before, after, changes })
+    }
+
+    /// The changed columns a queued `Updated` event stored.
+    pub(super) const fn columns_only(columns: Vec<&'static str>) -> Self {
+        Self(Recorded::Columns(columns))
     }
 
     /// The changes from the same model before to `after`.
     pub(crate) fn to(self, after: M) -> Self {
-        Self::between(self.before, after)
+        let Recorded::Values { before, .. } = self.0 else {
+            names_only()
+        };
+        Self::between(before, after)
     }
 
     /// Whether every column of `model` has its value from before.
@@ -289,7 +305,7 @@ impl<M: Model> Changes<M> {
     }
 
     fn differs(&self, field: &super::Field<M>, model: &M) -> bool {
-        (field.value)(&self.before) != (field.value)(model)
+        (field.value)(self.before()) != (field.value)(model)
     }
 }
 
@@ -297,65 +313,110 @@ impl<M> Changes<M> {
     /// Whether `column` changed.
     #[must_use]
     pub fn has<T>(&self, column: Column<M, T>) -> bool {
-        self.changes.iter().any(|change| change.column == column.name())
+        self.columns().any(|name| name == column.name())
+    }
+
+    /// The names of the changed columns, in field order.
+    pub fn columns(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let (changes, columns): (&[Change], &[&'static str]) = match &self.0 {
+            Recorded::Values { changes, .. } => (changes, &[]),
+            Recorded::Columns(columns) => (&[], columns),
+        };
+
+        changes
+            .iter()
+            .map(|change| change.column)
+            .chain(columns.iter().copied())
     }
 
     /// The value `column` had before the update.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a queued listener, whose `Updated` holds only the names of the changed columns.
     #[must_use]
+    #[track_caller]
     pub fn old<T>(&self, column: Column<M, T>) -> &T {
-        column.get(&self.before)
+        column.get(self.before())
     }
 
     /// The value `column` has after the update.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a queued listener, whose `Updated` holds only the names of the changed columns.
     #[must_use]
+    #[track_caller]
     #[expect(
         clippy::new_ret_no_self,
         reason = "`new` reads the new value, as `old` reads the old one"
     )]
     pub fn new<T>(&self, column: Column<M, T>) -> &T {
-        column.get(&self.after)
+        match &self.0 {
+            Recorded::Values { after, .. } => column.get(after),
+            Recorded::Columns(_) => names_only(),
+        }
     }
 
     /// Whether no column changed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty()
+        self.columns().next().is_none()
     }
 
-    /// The changed columns, in field order, such as to record them in an audit log.
+    /// The changed columns with their values, in field order, such as to record them in an audit
+    /// log.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a queued listener, whose `Updated` holds only the names of the changed columns.
+    #[track_caller]
     pub fn iter(&self) -> std::slice::Iter<'_, Change> {
-        self.changes.iter()
+        match &self.0 {
+            Recorded::Values { changes, .. } => changes.iter(),
+            Recorded::Columns(_) => names_only(),
+        }
     }
 
     pub(crate) fn values(&self) -> Values {
-        self.changes.iter().fold(Values::new(), |values, change| {
+        self.iter().fold(Values::new(), |values, change| {
             values.set(change.column, change.new.clone())
         })
     }
+
+    #[track_caller]
+    fn before(&self) -> &M {
+        match &self.0 {
+            Recorded::Values { before, .. } => before,
+            Recorded::Columns(_) => names_only(),
+        }
+    }
+}
+
+#[track_caller]
+fn names_only() -> ! {
+    panic!(
+        "a queued listener's `Updated` holds only the names of the changed columns; read old and new values in a \
+         listener that isn't queued"
+    )
 }
 
 impl<'a, M> IntoIterator for &'a Changes<M> {
     type Item = &'a Change;
     type IntoIter = std::slice::Iter<'a, Change>;
 
+    #[track_caller]
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl<M: Clone> Clone for Changes<M> {
-    fn clone(&self) -> Self {
-        Self {
-            before: self.before.clone(),
-            after: self.after.clone(),
-            changes: self.changes.clone(),
-        }
-    }
-}
-
 impl<M> fmt::Debug for Changes<M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_list().entries(&self.changes).finish()
+        match &self.0 {
+            Recorded::Values { changes, .. } => formatter.debug_list().entries(changes).finish(),
+            Recorded::Columns(columns) => formatter.debug_list().entries(columns).finish(),
+        }
     }
 }
 
@@ -381,11 +442,15 @@ pub struct Created<M> {
 
 /// The event that an update dispatches after writing changes. It dispatches none when nothing
 /// changed.
+///
+/// In a queued listener, `model` is the row as the worker reads it, and `changes` holds only the
+/// names of the changed columns.
 #[derive(Clone, Debug)]
 pub struct Updated<M> {
     /// The model with its changes.
     pub model: M,
-    /// The columns whose values changed, including `updated_at` when the update moved it.
+    /// The columns whose values changed, including `updated_at` when the update moved it. A queued
+    /// listener gets only their names.
     pub changes: Changes<M>,
 }
 

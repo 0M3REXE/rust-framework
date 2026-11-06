@@ -440,9 +440,9 @@ The email's content is fixed when you queue it, so a delayed email shows the ord
 
 ```rust
 use laravel::mail;
-use laravel::queue::job;
+use laravel::queue::{Queueable, job};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Queueable)]
 pub struct SendDeliveryUpdate {
     pub order_id: i64,
 }

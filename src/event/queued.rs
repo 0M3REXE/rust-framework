@@ -5,11 +5,11 @@ use std::future::Future;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 
 use super::{Event, Listener};
-use crate::queue::{Attempt, Job, JobOptions, MiddlewareGroup};
+use crate::queue::__queueable::ModelRows;
+use crate::queue::{Attempt, Job, JobOptions, MiddlewareGroup, Queueable};
 use crate::time::Moment;
 use crate::{Error, Result};
 
@@ -17,8 +17,10 @@ use crate::{Error, Result};
 ///
 /// [`#[listener(queued)]`](macro@super::listener) implements it, from an async function or
 /// from an impl with a `handle` function. Dispatching the event pushes a [`Queued`] job holding
-/// the event, and a worker runs [`handle`](Self::handle) with a copy decoded from the queue. The
-/// event is stored as JSON, so it must be `Serialize` and `Deserialize`.
+/// the event, and a worker runs [`handle`](Self::handle) with a copy restored from the queue. The
+/// event derives [`Queueable`](derive@crate::queue::Queueable), so the queue stores its model
+/// fields as their keys. [`Created<M>`](crate::model::Created) and [`Updated<M>`](crate::model::Updated)
+/// are queueable too.
 ///
 /// If the connection can't take the job, the dispatch returns the connection's error. On the
 /// `sync` connection, the listener runs in the dispatch, and its error fails the dispatch.
@@ -26,7 +28,7 @@ use crate::{Error, Result};
 /// transaction as [`AfterCommitError`](crate::db::AfterCommitError) instead.
 pub trait QueuedListener: Send + Sync + 'static {
     /// The event this listener handles.
-    type Event: Serialize + DeserializeOwned + Send + Sync + 'static;
+    type Event: Queueable;
 
     /// The name the queue stores the listener's job under. It defaults to the listener's path.
     const NAME: &'static str;
@@ -76,7 +78,7 @@ pub trait QueuedListener: Send + Sync + 'static {
     /// Handle the event on the worker.
     fn handle(event: Event<Self::Event>, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
-    /// Clean up once the job has failed for good, with a copy of the event decoded from the queue.
+    /// Clean up once the job has failed for good, with a copy of the event restored from the queue.
     fn failed(event: Event<Self::Event>, error: &Error, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send {
         let _ = (event, error, attempt);
         async { Ok(()) }
@@ -90,7 +92,7 @@ pub trait QueuedListener: Send + Sync + 'static {
 ///
 /// ```no_run
 /// use laravel::event::{Event, Queued, listener};
-/// # #[derive(serde::Serialize, serde::Deserialize, laravel::event::Event)]
+/// # #[derive(laravel::event::Event, laravel::queue::Queueable)]
 /// # pub struct OrderPlaced { pub order_id: i64 }
 ///
 /// #[listener(queued)]
@@ -143,15 +145,17 @@ where
     }
 }
 
-impl<L: QueuedListener> Serialize for Queued<L> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.event.serialize(serializer)
+impl<L: QueuedListener> Queueable for Queued<L> {
+    fn __store(&self, rows: &mut ModelRows) -> Result<Value> {
+        self.event.__store(rows)
     }
-}
 
-impl<'de, L: QueuedListener> Deserialize<'de> for Queued<L> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        L::Event::deserialize(deserializer).map(Self::new)
+    fn __assemble(stored: Value, rows: &ModelRows) -> Result<Self> {
+        L::Event::__assemble(stored, rows).map(Self::new)
+    }
+
+    async fn __restore(stored: Value) -> Result<Self> {
+        L::Event::__restore(stored).await.map(Self::new)
     }
 }
 
