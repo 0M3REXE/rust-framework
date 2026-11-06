@@ -938,7 +938,7 @@ pub struct StorePost {
 
 Combine conditions with `&`, `|`, and `!`, as in `filter = col("active").eq(true) & !col("banned").eq(true)`.
 
-A condition often needs the record in the route. On `POST /projects/{project}/issues`, an issue's labels must belong to that project. `route::<Project>("project")` in a condition is the key of the project that the route parameter names:
+On a route nested under a model, such as `POST /projects/{project}/issues`, a filter often needs that model. Here, an issue's labels must belong to the project in the URL. In a condition, `route::<Project>("project")` stands for the key of the project that `{project}` names:
 
 ```rust
 use laravel::db::col;
