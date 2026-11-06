@@ -206,6 +206,10 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
     };
 
     if let Some(mut user) = User::first_where(User::email.eq(email)).await? {
+        if user.email_verified_at.is_none() {
+            update!(user { password: None, email_verified_at: laravel::now() }).await?;
+        }
+
         if user.provider.is_none() {
             update!(user { provider: profile.provider, provider_id: &profile.id }).await?;
         }
@@ -234,6 +238,8 @@ The provider confirmed the new user's email address, so the handler marks it ver
 ### Linking existing accounts
 
 Someone who signed up with a password may later click **Continue with Google**. The handler above finds their account by email address, links it to their Google account, and logs them in.
+
+Before it links an account whose email address your application never verified, the handler removes the account's password. An attacker may sign up with someone else's address, then wait for its owner to log in with Google. Without this step, the attacker would still know the password to the account the owner now uses. Removing the password also logs out every session and remember cookie made with it. The provider just proved who owns the address, so the handler marks it verified. If the owner wants a password, they can set one with a [password reset](passwords.md).
 
 Only link accounts by an email address that `verified_email` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
 
