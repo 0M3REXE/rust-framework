@@ -184,7 +184,7 @@ impl Arguments {
                 "expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`"
             ),
             Self::UniqueLookup => format!(
-                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`"
+                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`"
             ),
         }
     }
@@ -412,8 +412,7 @@ mod kw {
 }
 
 /// Parse a `filter = ..` condition into a `.filter(..)` call, or, when it reads route models with
-/// `route("project")` or `route::<Project>("project")`, a call that builds the condition for each
-/// request.
+/// `route::<Project>("project")`, a call that builds the condition for each request.
 fn parse_filter(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let mut condition: Expr = input.parse()?;
     let mut routes = RouteModels::default();
@@ -426,14 +425,7 @@ fn parse_filter(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     }
     let keys = routes.models.iter().enumerate().map(|(index, (model, parameter))| {
         let key = route_key(index);
-        match model {
-            Some(model) => quote! {
-                let #key = ::laravel::validation::__private::route_key::<#model>(__laravel_request, #parameter).await?;
-            },
-            None => quote! {
-                let #key = ::laravel::validation::__private::bound_route_key(#parameter).await?;
-            },
-        }
+        quote!(let #key = ::laravel::validation::__private::route_key::<#model>(__laravel_request, #parameter).await?;)
     });
 
     Ok(quote! {
@@ -448,11 +440,10 @@ fn route_key(index: usize) -> syn::Ident {
     quote::format_ident!("__laravel_route_{index}", span = proc_macro2::Span::mixed_site())
 }
 
-/// The `route("project")` and `route::<Project>("project")` calls in a condition, each replaced by
-/// the model's key. A call without the model's type reads the model that the request found.
+/// The `route::<Project>("project")` calls in a condition, each replaced by the model's key.
 #[derive(Default)]
 struct RouteModels {
-    models: Vec<(Option<TokenStream>, TokenStream)>,
+    models: Vec<(TokenStream, TokenStream)>,
     error: Option<syn::Error>,
 }
 
@@ -470,12 +461,11 @@ impl VisitMut for RouteModels {
         if segment.ident != "route" || function.qself.is_some() {
             return syn::visit_mut::visit_expr_mut(self, expr);
         }
-        let usage = "read the model that a route parameter names as `route(\"project\")`, or as \
-                     `route::<Project>(\"project\")` when the handler doesn't take the model";
+        let usage = "name the model that the route parameter binds, as in `route::<Project>(\"project\")`, which is \
+                     the model's key";
         let model = match &segment.arguments {
-            syn::PathArguments::None => Some(None),
             syn::PathArguments::AngleBracketed(arguments) if arguments.args.len() == 1 => match &arguments.args[0] {
-                syn::GenericArgument::Type(model) => Some(Some(quote!(#model))),
+                syn::GenericArgument::Type(model) => Some(quote!(#model)),
                 _ => None,
             },
             _ => None,
@@ -499,26 +489,44 @@ impl VisitMut for RouteModels {
     }
 }
 
-/// Parse `ignore = user`, `ignore = user("column")`, `ignore = route("parameter")`, or
-/// `ignore = route("parameter", "column")` into `Unique` builder calls.
+/// Parse `ignore = user`, `ignore = user("column")`, `ignore = route("parameter")`,
+/// `ignore = route("parameter", "column")`, or `ignore = route::<Team>("parameter")` into `Unique`
+/// builder calls.
 fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
-    let expected = |span| syn::Error::new(span, "expected `user` or `route(\"parameter\")`");
+    let expected = |span| {
+        syn::Error::new(
+            span,
+            "expected `user`, `route(\"parameter\")`, or `route::<Model>(\"parameter\")`",
+        )
+    };
     input.parse::<kw::ignore>()?;
     input.parse::<Token![=]>()?;
     let source = input
         .call(syn::Ident::parse_any)
         .map_err(|error| expected(error.span()))?;
+    let model = if input.peek(Token![::]) {
+        input.parse::<Token![::]>()?;
+        input.parse::<Token![<]>()?;
+        let model: syn::Type = input.parse()?;
+        input.parse::<Token![>]>()?;
+        Some(model)
+    } else {
+        None
+    };
     let mut arguments = Vec::new();
     if input.peek(syn::token::Paren) {
         let content;
         syn::parenthesized!(content in input);
         arguments = strings(&content)?;
     }
-    let (ignore, column) = match (source.to_string().as_str(), arguments.as_slice()) {
-        ("user", []) => (quote!(.ignore_user()), None),
-        ("user", [column]) => (quote!(.ignore_user()), Some(column)),
-        ("route", [parameter, rest @ ..]) if rest.len() <= 1 && !parameter.value().is_empty() => {
+    let (ignore, column) = match (source.to_string().as_str(), &model, arguments.as_slice()) {
+        ("user", None, []) => (quote!(.ignore_user()), None),
+        ("user", None, [column]) => (quote!(.ignore_user()), Some(column)),
+        ("route", None, [parameter, rest @ ..]) if rest.len() <= 1 && !parameter.value().is_empty() => {
             (quote!(.ignore_route(#parameter)), rest.first())
+        }
+        ("route", Some(model), [parameter]) if !parameter.value().is_empty() => {
+            (quote!(.ignore_route_model::<#model>(#parameter)), None)
         }
         _ => return Err(expected(source.span())),
     };

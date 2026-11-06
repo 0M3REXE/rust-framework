@@ -64,42 +64,6 @@ pub trait RouteModel: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<Self>>> + Send {
         Self::find(key)
     }
-
-    /// The record's key and the column that holds it, for rules that read a route parameter
-    /// without naming the record's type. `#[model]` returns the model's key.
-    #[cfg(feature = "database")]
-    #[doc(hidden)]
-    fn __key(&self) -> Option<BoundKey> {
-        None
-    }
-}
-
-/// The key of a record that a route parameter named in this request, and the column that holds it.
-#[cfg(feature = "database")]
-#[doc(hidden)]
-#[derive(Clone, Debug)]
-pub struct BoundKey {
-    pub column: &'static str,
-    pub value: crate::db::Expr,
-}
-
-/// The keys of the records that this request's route parameters named, by parameter.
-#[cfg(feature = "database")]
-type BoundKeys = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, BoundKey>>>;
-
-#[cfg(feature = "database")]
-async fn bound_keys() -> BoundKeys {
-    crate::once(|| async { BoundKeys::default() }).await
-}
-
-/// The key of the record that the route parameter `name` named, when something in this request,
-/// such as a handler argument, found the record.
-#[cfg(feature = "database")]
-pub(crate) async fn bound_key(name: &str) -> Option<BoundKey> {
-    let keys = bound_keys().await;
-    let keys = keys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-
-    keys.get(name).cloned()
 }
 
 /// The record that the route's [`RouteModel::PARAMETER`] names, as a handler argument. It derefs
@@ -188,15 +152,6 @@ async fn find_at<T: RouteModel>(param: &(String, String), parents: &[(String, St
         T::__find_in_route(key, &parents).await
     })
     .await?;
-    let found = found.or_abort(404)?;
 
-    #[cfg(feature = "database")]
-    if let Some(key) = found.__key() {
-        let keys = bound_keys().await;
-        keys.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(param.0.clone(), key);
-    }
-
-    Ok(found)
+    found.or_abort(404)
 }

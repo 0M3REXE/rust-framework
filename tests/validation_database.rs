@@ -70,13 +70,6 @@ struct Team {
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
 struct LabelIssue {
-    #[validate(each(exists("labels", "id", filter = col("project_id").eq(route("project")))))]
-    label_ids: Vec<i64>,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
-struct TagIssue {
     #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
     label_ids: Vec<i64>,
 }
@@ -84,7 +77,7 @@ struct TagIssue {
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
 struct TeamSettings {
-    #[validate(required, unique("teams", "name", ignore = route("team")))]
+    #[validate(required, unique("teams", "name", ignore = route::<Team>("team")))]
     name: String,
 }
 
@@ -214,17 +207,17 @@ fn application(connection: ConnectionConfig) -> Application {
                     "/projects/{project}/labels",
                     |_: Project, Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
                 );
-                route.post("/projects/{project}/tags", |Valid(form): Valid<TagIssue>| async move {
-                    Json(form.label_ids)
-                });
                 route.post(
-                    "/projects/{project}/unbound",
+                    "/projects/{project}/tags",
                     |Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
                 );
                 route.put(
                     "/teams/{team}/settings",
                     |team: Team, Valid(form): Valid<TeamSettings>| async move { format!("{}: {}", team.id, form.name) },
                 );
+                route.put("/teams/{team}/rename", |Valid(form): Valid<TeamSettings>| async move {
+                    form.name
+                });
             });
         })
         .create()
@@ -407,17 +400,17 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .json(json!({ "label_ids": [20] }))
         .await
         .assert_ok();
-    app.post("/projects/WEB/unbound")
-        .json(json!({ "label_ids": [10] }))
-        .await
-        .assert_status(500)
-        .assert_see("nothing in this request found the model that `{project}` names");
 
     app.put("/teams/omega/settings")
         .json(json!({ "name": "Omega" }))
         .await
         .assert_ok()
         .assert_see("2: Omega");
+    app.put("/teams/omega/rename")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("Omega");
     app.put("/teams/classic/settings")
         .json(json!({ "name": "Omega" }))
         .await

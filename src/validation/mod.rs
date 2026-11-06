@@ -62,7 +62,7 @@
 //! These rules read the request:
 //!
 //! - `unique` and `exists` with `ignore = user` or `ignore = route(..)`.
-//! - `unique` and `exists` with a `filter` that reads `route("project")`.
+//! - `unique` and `exists` with a `filter` that reads `route::<Project>("project")`.
 //! - `current_password`.
 //! - The file rules.
 //!
@@ -177,7 +177,7 @@ pub mod __private {
     pub use serde;
 
     #[cfg(feature = "database")]
-    pub use super::database::{RouteCondition, bound_route_key, route_key};
+    pub use super::database::{RouteCondition, route_key};
 
     /// A `contains(..)` argument, as JSON...
     pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {

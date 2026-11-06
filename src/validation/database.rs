@@ -8,7 +8,7 @@ use super::Field;
 use super::messages::Message;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::{is_identifier_path, quote};
-use crate::db::{self, Condition, Driver, Expr, IntoCondition, col};
+use crate::db::{self, Condition, Driver, Expr, IntoCondition, IntoExpr, col};
 use crate::http::Request;
 use crate::model::Model;
 use crate::routing::RouteModel;
@@ -68,26 +68,18 @@ pub type RouteCondition = for<'r> fn(&'r Request) -> BoxFuture<'r, crate::Result
 pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<Expr> {
     let model: P = request.model(parameter).await?;
 
-    Ok(crate::model::__bound_key(&model).value)
+    Ok(P::META.key.get(&model).clone().into_expr())
 }
 
-/// The key of the model that the route parameter `parameter` names, which `route("parameter")` in a
-/// `filter = ..` condition reads. Something in the request, such as a handler argument, must have
-/// found the model.
-#[doc(hidden)]
-pub async fn bound_route_key(parameter: &str) -> crate::Result<Expr> {
-    let key = crate::routing::bound_key(parameter).await.ok_or_else(|| {
-        crate::abort_with(
-            500,
-            format!(
-                "a `filter` reads `route(\"{parameter}\")`, but nothing in this request found the model that \
-                 `{{{parameter}}}` names: take the model as a handler argument, or name its type, as in \
-                 `route::<Model>(\"{parameter}\")`"
-            ),
-        )
-    })?;
+/// The key column of the `P` that the route parameter names, and its key, for
+/// [`Unique::ignore_route_model`].
+type RouteModelKey = for<'r> fn(&'r Request, &'r str) -> BoxFuture<'r, crate::Result<(&'static str, Expr)>>;
 
-    Ok(key.value)
+fn route_model_key<'r, P: Model + RouteModel>(
+    request: &'r Request,
+    parameter: &'r str,
+) -> BoxFuture<'r, crate::Result<(&'static str, Expr)>> {
+    Box::pin(async move { Ok((P::META.key.name(), route_key::<P>(request, parameter).await?)) })
 }
 
 /// Where a [`Unique`] rule finds the ID of the row it skips.
@@ -95,11 +87,12 @@ pub async fn bound_route_key(parameter: &str) -> crate::Result<Expr> {
 enum Ignore {
     User,
     Route(String),
+    RouteModel(String, RouteModelKey),
     Id(db::Value<'static>),
 }
 
 /// The ID of the row to skip. The rule compares text from the request with the column as text, so
-/// it matches integer, UUID, and text keys. It compares a typed ID, and a bound model's key, with the
+/// it matches integer, UUID, and text keys. It compares a typed ID, and a route model's key, with the
 /// column directly.
 enum Ignored {
     Text(String),
@@ -142,19 +135,33 @@ impl Unique {
         self
     }
 
-    /// Skip the row that this route parameter names, such as `user` in `/users/{user}`.
-    ///
-    /// When something in the request, such as a handler argument, found the model that the
-    /// parameter names, the rule skips the row with that model's key, by the model's key column.
-    /// Otherwise it compares the parameter's text with `id`.
+    /// Skip the row that this route parameter names, such as `user` in `/users/{user}`, by
+    /// comparing the parameter's text with `id`, or with [`ignore_column`](Self::ignore_column).
     #[must_use]
     pub fn ignore_route(mut self, parameter: impl Into<String>) -> Self {
         self.ignore = Some(Ignore::Route(parameter.into()));
         self
     }
 
-    /// Find the skipped row by this column, such as `uuid` or `slug`, instead of the model's key
-    /// column or `id`. The rule compares the column with the ID as given.
+    /// Skip the row of the `P` that this route parameter names, by `P`'s key column. The rule finds
+    /// the model as route model binding does, once per request, so it works when the route names
+    /// the model by another column, such as a slug.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model(route_key = "slug")] #[derive(Clone)] pub struct Team { pub id: i64, pub slug: String }
+    /// use laravel::validation::Rule;
+    ///
+    /// let rule = Rule::unique::<String>("teams", "name").ignore_route_model::<Team>("team");
+    /// ```
+    #[must_use]
+    pub fn ignore_route_model<P: Model + RouteModel>(mut self, parameter: impl Into<String>) -> Self {
+        self.ignore = Some(Ignore::RouteModel(parameter.into(), route_model_key::<P>));
+        self
+    }
+
+    /// Find the skipped row by this column, such as `uuid` or `slug`, instead of `id` or the user
+    /// model's key column. The rule compares the column with the ID as given.
     #[must_use]
     pub fn ignore_column(mut self, column: impl Into<String>) -> Self {
         self.ignore_column = Some(column.into());
@@ -201,20 +208,19 @@ impl Unique {
                 .await?
                 .map(|(id, column)| id_text(&id).map(|id| (named.unwrap_or(column), Ignored::Text(id))))
                 .transpose()?,
-            Some(Ignore::Route(parameter)) => match (named, crate::routing::bound_key(parameter).await) {
-                (None, Some(key)) => Some((key.column, Ignored::Key(key.value))),
-                (named, _) => {
-                    let id = field.request("unique")?.route(parameter).ok_or_else(|| {
-                        crate::abort_with(
-                            500,
-                            format!(
-                                "the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"
-                            ),
-                        )
-                    })?;
-                    Some((named.unwrap_or("id"), Ignored::Text(id.to_owned())))
-                }
-            },
+            Some(Ignore::Route(parameter)) => {
+                let id = field.request("unique")?.route(parameter).ok_or_else(|| {
+                    crate::abort_with(
+                        500,
+                        format!("the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"),
+                    )
+                })?;
+                Some((named.unwrap_or("id"), Ignored::Text(id.to_owned())))
+            }
+            Some(Ignore::RouteModel(parameter, key)) => {
+                let (column, key) = key(field.request("unique")?, parameter).await?;
+                Some((named.unwrap_or(column), Ignored::Key(key)))
+            }
         };
 
         let filters = self.lookup.route_filters(field, "unique").await?;

@@ -154,6 +154,8 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
             name: String,
             #[validate(unique("teams", "slug", ignore = route("team", "slug")))]
             slug: String,
+            #[validate(unique("teams", "title", ignore = route::<Team>("team")))]
+            title: String,
             #[validate(unique("users", "handle", ignore = user("uuid")))]
             handle: String,
             #[validate(each(exists("app.tags", "id")))]
@@ -171,6 +173,7 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
         "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
         "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
         "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
+        "Rule :: unique :: < String > (\"teams\" , \"title\") . ignore_route_model :: < Team > (\"team\")",
         "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
         "Rule :: exists :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
         "Rule :: unique :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
@@ -183,25 +186,24 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
 fn a_database_filter_reads_the_keys_of_route_models() {
     let result = expand(syn::parse_quote!(
         struct Input {
-            #[validate(each(exists("labels", "id", filter = col("project_id").eq(route("project")) & col("team_id").eq(route::<Team>("team")))))]
+            #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
             label_ids: Vec<i64>,
         }
     ))
     .unwrap()
     .to_string();
-    assert!(result.contains("bound_route_key (\"project\") . await ?"), "{result}");
     assert!(
-        result.contains("route_key :: < Team > (__laravel_request , \"team\") . await ?"),
+        result.contains("route_key :: < Project > (__laravel_request , \"project\") . await ?"),
         "{result}"
     );
     assert!(
-        result.contains("col (\"project_id\") . eq (__laravel_route_0) & col (\"team_id\") . eq (__laravel_route_1)"),
+        result.contains("col (\"project_id\") . eq (__laravel_route_0)"),
         "{result}"
     );
 
     for filter in [
-        quote!(col("project_id").eq(route(parameter))),
-        quote!(col("project_id").eq(route::<Project>("project", "id"))),
+        quote!(col("project_id").eq(route("project"))),
+        quote!(col("project_id").eq(route::<Project>(parameter))),
     ] {
         let error = expand(syn::parse_quote!(
             struct Input {
@@ -214,8 +216,8 @@ fn a_database_filter_reads_the_keys_of_route_models() {
         assert_eq!(
             error.as_deref(),
             Some(
-                "read the model that a route parameter names as `route(\"project\")`, or as \
-                 `route::<Project>(\"project\")` when the handler doesn't take the model"
+                "name the model that the route parameter binds, as in `route::<Project>(\"project\")`, which is the \
+                 model's key"
             ),
             "{filter}"
         );
@@ -325,7 +327,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique)]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(exists("users", ignore = user))]),
@@ -341,7 +343,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", ignore = request))]),
-            "expected `user` or `route(\"parameter\")`",
+            "expected `user`, `route(\"parameter\")`, or `route::<Model>(\"parameter\")`",
         ),
         (
             quote!(#[validate(unique("users", ignore = user("")))]),
@@ -349,7 +351,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", 5))]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(foo)]),

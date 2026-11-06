@@ -13,16 +13,6 @@ pub fn __find_by_route_key<M: Model>(key: impl IntoExpr) -> impl Future<Output =
     __route_key_query::<M>(key).first()
 }
 
-/// The model's key and key column, which route model binding records for rules that read the
-/// route without naming the model's type.
-#[doc(hidden)]
-pub fn __bound_key<M: Model>(model: &M) -> crate::routing::__BoundKey {
-    crate::routing::__BoundKey {
-        column: M::META.key.name(),
-        value: M::META.key.get(model).clone().into_expr(),
-    }
-}
-
 /// A query of the `M` whose route key is `key`.
 #[doc(hidden)]
 pub fn __route_key_query<M: Model>(key: impl IntoExpr) -> Builder<M> {
