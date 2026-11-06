@@ -203,7 +203,8 @@ notification::to(&user)
 By default, every notifiable receives every channel the notification has. To let users choose, add a `channels` method that adds the channels each one receives. Say your users table has an `sms_alerts` column that users set in their settings:
 
 ```rust
-use laravel::notification::{self, Mail, Selected, Sms};
+use laravel::notification;
+use laravel::notification::{Mail, Selected, Sms};
 
 #[notification]
 impl InvoicePaid {
@@ -233,7 +234,8 @@ To send through a package channel, mark a method in your `#[notification]` impl 
 
 ```rust
 use discord_notifications::{Discord, DiscordMessage};
-use laravel::notification::{self, Receives};
+use laravel::notification;
+use laravel::notification::Receives;
 
 #[notification]
 impl InvoicePaid {
@@ -340,7 +342,7 @@ let team = create!(Team { slack_channel_id: "C0123ABCDEF" }).await?;
 // Pay the invoice...
 
 notifications.assert_sent_to_where::<InvoicePaid>(&team, |sent| {
-    sent.message::<Slack>().is_some_and(|message| message.text().contains("#42"))
+    sent.message::<Slack>().is_some_and(|message| message.text().contains(&format!("Invoice #{}", invoice.id)))
 });
 ```
 
