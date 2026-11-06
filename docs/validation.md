@@ -965,7 +965,9 @@ pub async fn store(project: Project, Valid(input): Valid<StoreIssue>) -> laravel
 }
 ```
 
-If `Project` uses `route_key = "key"`, as in `/projects/WEB/issues`, the rule still compares `project_id` with the project's `id`. A label from another project fails with "The selected label_ids.0 is invalid." When the handler also takes `project: Project`, the rule and the argument share one query.
+Say `Project` has `route_key = "key"`, so the URL names the project by its key, as in `/projects/WEB/issues`. The rule finds the `WEB` project, then checks that each label's `project_id` is that project's `id`. A label from another project fails with "The selected label_ids.0 is invalid."
+
+The rule finds the project the same way a `project: Project` handler argument does, so the handler may take the project too without a second lookup.
 
 When a condition needs a value from the handler, or a route parameter that isn't a model, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
 
