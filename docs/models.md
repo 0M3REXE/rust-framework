@@ -316,12 +316,14 @@ A field takes a value of its column's type, or one of these:
 | Column | Also takes |
 | --- | --- |
 | Every column | A reference, which it clones |
-| `Option<T>` | A `T`, or a reference to one, such as a `&String` for an `Option<String>` column |
-| `String` and `Option<String>` | A `&str` |
-| `Vec<u8>` and `Option<Vec<u8>>` | A `&[u8]` |
-| `Timestamp` and `Option<Timestamp>` | A `Zoned`, such as `laravel::now()` |
-| `PasswordHash` and `Option<PasswordHash>` | A `String`, `&str`, or `&String` password, which it hashes with [`hash::make`](hashing.md) |
+| `Option<T>` | A `T`, a reference to one, or an `Option` of a reference, such as `Some(&published_at)` |
+| `String` and `Option<String>` | A `&str` or a `Cow<str>`, and for `Option<String>`, an `Option<&str>`, such as `profile.nickname.as_deref()` |
+| `Vec<u8>` and `Option<Vec<u8>>` | A `&[u8]`, and for `Option<Vec<u8>>`, an `Option<&[u8]>` |
+| `Timestamp` and `Option<Timestamp>` | A `Zoned`, such as `laravel::now()`, or a `&Zoned`, and for `Option<Timestamp>`, an `Option<Zoned>`, such as `verified.then(laravel::now)` |
+| `PasswordHash` and `Option<PasswordHash>` | A form's [`Password`](hashing.md#password-length) or `&Password`, or a `String`, `&str`, or `&String` password, which it hashes with [`hash::make`](hashing.md) |
 | `RememberToken` and `Option<RememberToken>` | A `String`, `&str`, or `&String` |
+
+A `None` field clears an `Option` column. Because an `Option` column takes more than one kind of `Option`, a builder's setter needs the type, as in `update.published_at(None::<Timestamp>)`.
 
 <a name="fill-structs"></a>
 ### Fill structs
@@ -570,7 +572,7 @@ let hide = post.votes < -10;
 let mut update = post.update().fill(input);
 
 if hide {
-    update = update.published_at(None);
+    update = update.published_at(None::<Timestamp>);
 }
 
 update.await?;

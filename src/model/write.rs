@@ -1,6 +1,8 @@
 //! Writing models: the values that creates and updates set, `delete`, and the functions that find
 //! or create a row.
 
+use std::borrow::Cow;
+use std::marker::PhantomData;
 use std::panic::Location;
 
 use super::create::{CreateBuilder, IntoCreate};
@@ -11,7 +13,7 @@ use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
 use crate::auth::RememberToken;
 use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
-use crate::hash::PasswordHash;
+use crate::hash::{Password, PasswordHash};
 use crate::numeric::Decimal;
 use crate::time::{Timestamp, Zoned};
 use crate::validation::Sometimes;
@@ -30,15 +32,23 @@ pub trait Fill<M: Model>: Send {
     fn __fill(self, values: &mut Assignments<M>);
 }
 
-/// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T` or a
-/// reference to one, for a `T` or an `Option<T>` column, a `&str` for a `String` column, a `&[u8]`
-/// for a `Vec<u8>` column, a `Zoned`, such as `laravel::now()`, for a `Timestamp` column, a `String` or
-/// `&str` for a [`PasswordHash`] or `Option<PasswordHash>` column, which stores its hash, or a
-/// `String` or `&str` for a [`RememberToken`] column.
+/// A value for a column of type `T`, which a create's setters and [`Fill`] fields take. A column
+/// takes a `T` or a reference to one, or:
+///
+/// - a `&str` or a `Cow<str>` for a `String` column, and a `&[u8]` for a `Vec<u8>` column;
+/// - a `Zoned`, such as `laravel::now()`, or a `&Zoned` for a `Timestamp` column;
+/// - a `String`, `&str`, `&String`, [`Password`], or `&Password` for a [`PasswordHash`] column,
+///   which stores its hash;
+/// - a `String`, `&str`, or `&String` for a [`RememberToken`] column.
+///
+/// An `Option<T>` column takes each of these, or an `Option` of a reference to a `T`, a `&str`, a
+/// `&[u8]`, or a `Zoned`, such as `profile.nickname.as_deref()` or `verified.then(laravel::now)`.
+/// So a bare `None` needs its type, as in `None::<Timestamp>`, except in `create!` and `update!`,
+/// which give it the column's type.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`, `Option<PasswordHash>`, or `RememberToken`"
+    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, or a `String` for `RememberToken`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
@@ -72,7 +82,26 @@ impl<T: Clone + Send + Sync + 'static> FillValue<Option<T>> for &T {
     }
 }
 
-/// A borrowed form, such as `&str`, fills a column of its owned type or an `Option` of it.
+impl<T: Clone + Send + Sync + 'static> FillValue<Option<T>> for Option<&T> {
+    fn fill(self) -> impl Future<Output = Result<Option<T>>> + Send + 'static {
+        FillValue::<Option<T>>::fill(self.cloned())
+    }
+}
+
+/// A literal `None` in `create!` or `update!`, which clears an `Option` column. A bare `None` can't
+/// infer its type, since an `Option` column also takes an `Option` of a reference or a `&str`.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Null<T>(pub PhantomData<fn() -> T>);
+
+impl<T: Send + 'static> FillValue<Option<T>> for Null<T> {
+    async fn fill(self) -> Result<Option<T>> {
+        Ok(None)
+    }
+}
+
+/// A borrowed form, such as `&str`, fills a column of its owned type or an `Option` of it, and an
+/// `Option` of the borrowed form fills the `Option`.
 macro_rules! borrowed_values {
     ($($borrowed:ty => $owned:ty),*) => { $(
         impl FillValue<$owned> for &$borrowed {
@@ -86,29 +115,54 @@ macro_rules! borrowed_values {
                 FillValue::<Option<$owned>>::fill(self.to_owned())
             }
         }
+
+        impl FillValue<Option<$owned>> for Option<&$borrowed> {
+            fn fill(self) -> impl Future<Output = Result<Option<$owned>>> + Send + 'static {
+                FillValue::<Option<$owned>>::fill(self.map(ToOwned::to_owned))
+            }
+        }
     )* };
 }
 
 borrowed_values!(str => String, [u8] => Vec<u8>);
 
-/// A `String`, `&str`, or `&String` fills a [`PasswordHash`] column, or an `Option` of one, with its
-/// hash, or a [`RememberToken`] column.
-macro_rules! text_values {
-    ($($text:ty),*) => { $(
-        impl FillValue<PasswordHash> for $text {
+impl FillValue<String> for Cow<'_, str> {
+    fn fill(self) -> impl Future<Output = Result<String>> + Send + 'static {
+        FillValue::<String>::fill(self.into_owned())
+    }
+}
+
+impl FillValue<Option<String>> for Cow<'_, str> {
+    fn fill(self) -> impl Future<Output = Result<Option<String>>> + Send + 'static {
+        FillValue::<Option<String>>::fill(self.into_owned())
+    }
+}
+
+/// A password, as text or a form's [`Password`], fills a [`PasswordHash`] column, or an `Option` of
+/// one, with its hash.
+macro_rules! password_values {
+    ($($password:ty),*) => { $(
+        impl FillValue<PasswordHash> for $password {
             fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
-                crate::hash::make(String::from(self))
+                crate::hash::make(AsRef::<str>::as_ref(&self).to_owned())
             }
         }
 
-        impl FillValue<Option<PasswordHash>> for $text {
+        impl FillValue<Option<PasswordHash>> for $password {
             fn fill(self) -> impl Future<Output = Result<Option<PasswordHash>>> + Send + 'static {
-                let hash = crate::hash::make(String::from(self));
+                let hash = FillValue::<PasswordHash>::fill(self);
 
                 async move { hash.await.map(Some) }
             }
         }
+    )* };
+}
 
+password_values!(String, &str, &String, Password, &Password);
+
+/// A `String`, `&str`, or `&String` fills a [`RememberToken`] column, or an `Option` of one.
+macro_rules! token_values {
+    ($($text:ty),*) => { $(
         impl FillValue<RememberToken> for $text {
             fn fill(self) -> impl Future<Output = Result<RememberToken>> + Send + 'static {
                 FillValue::<RememberToken>::fill(RememberToken::from(String::from(self)))
@@ -123,7 +177,7 @@ macro_rules! text_values {
     )* };
 }
 
-text_values!(String, &str, &String);
+token_values!(String, &str, &String);
 
 impl FillValue<Timestamp> for Zoned {
     fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
@@ -137,11 +191,29 @@ impl FillValue<Option<Timestamp>> for Zoned {
     }
 }
 
+impl FillValue<Timestamp> for &Zoned {
+    fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
+        FillValue::<Timestamp>::fill(self.timestamp())
+    }
+}
+
+impl FillValue<Option<Timestamp>> for &Zoned {
+    fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
+        FillValue::<Option<Timestamp>>::fill(self.timestamp())
+    }
+}
+
+impl FillValue<Option<Timestamp>> for Option<Zoned> {
+    fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
+        FillValue::<Option<Timestamp>>::fill(self.map(|zoned| zoned.timestamp()))
+    }
+}
+
 /// A value for a column of type `T`, which an update's setters take: anything [`FillValue`] takes.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`, `Option<PasswordHash>`, or `RememberToken`"
+    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, or a `String` for `RememberToken`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]

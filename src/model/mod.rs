@@ -70,7 +70,7 @@ pub use self::users::Users;
 #[doc(hidden)]
 pub use self::write::{
     __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
-    Increment,
+    Increment, Null,
 };
 pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
