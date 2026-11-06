@@ -19,7 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Besides the usual email and password login, many users would rather sign in with an account they already have. The `laravel::auth::social` module lets them log in with Google, GitHub, or Microsoft. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have) as usual.
+Someone trying your application for the first time may not want to pick yet another password. A **Continue with Google** button lets them sign up with the account they already have, and come back later with one click. The `laravel::auth::social` module adds that button for Google, GitHub, and Microsoft. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have), as you would after any other login.
 
 Social login needs the [session](session.md), so its routes go in the `web` group.
 
@@ -67,8 +67,7 @@ The **Supported account types** you pick must match `MICROSOFT_TENANT`:
 | `consumers` | Anyone with a personal Microsoft account |
 | A tenant ID | Only people in that one organization |
 
-> [!NOTE]
-> To log in people with work or school accounts by their email address, add the `xms_edov` optional claim to the ID token under **Token configuration**. Without it, Laravel Rust can't tell whether a work account's email address belongs to that person, so it reports the email as unverified. [Linking existing accounts](#linking-existing-accounts) explains why that matters.
+Under **Token configuration**, add the `xms_edov` optional claim to the ID token. Without it, Laravel Rust can't tell whether a work or school account's email address belongs to that person, so it reports the address as unverified, and your application can't [link the account](#linking-existing-accounts) to an existing user. Personal Microsoft accounts don't need the claim.
 
 <a name="preparing-your-users-table"></a>
 ## Preparing your users table
@@ -95,7 +94,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 Then add the fields to your `User` model, and make its password an `Option`. A `Provider` field stores `google`, `github`, or `microsoft`:
 
 ```rust
+// src/models/user.rs
 use laravel::auth::social::Provider;
+use laravel::auth::{Authenticatable, RememberToken};
+use laravel::hash::PasswordHash;
+use laravel::model::model;
+use laravel::time::Timestamp;
 
 #[model]
 #[derive(Clone, Debug, Serialize, Authenticatable)]
@@ -115,7 +119,7 @@ pub struct User {
 }
 ```
 
-A user without a password can't log in with a password, so your login form keeps working as before.
+Your login form keeps working for users who have a password. A user without one can't log in through the form, so their only way in is the provider they signed up with.
 
 <a name="authentication"></a>
 ## Authentication
@@ -229,7 +233,7 @@ Someone who signed up with a password may later click **Continue with Google**. 
 
 Only link accounts by an email address that `verified_email` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
 
-`profile.email` holds the address even when it isn't verified, with a `verified` flag, for when you need it for something else, such as a contact address.
+When you need the address for something else, such as a contact address, read `profile.email`. It holds the address even when the provider didn't verify it, and its `verified` field says whether the provider did.
 
 <a name="when-the-user-cancels"></a>
 ### When the user cancels
@@ -244,7 +248,7 @@ let profile = match social::user(provider).await {
 };
 ```
 
-`social::user` also fails with `Error::InvalidState` when the callback doesn't answer a redirect from this session, such as when someone opens an old callback URL again, and with `Error::Provider`, a `502`, when the provider fails.
+Two other errors are worth knowing about. `Error::InvalidState`, a `403`, means the callback doesn't answer a redirect from this session, such as when someone opens an old callback URL again. `Error::Provider`, a `502`, means the provider failed or sent a response that Laravel Rust doesn't trust. Laravel Rust reports it, so you'll find the reason in your logs.
 
 <a name="access-scopes-and-optional-parameters"></a>
 ### Access scopes and optional parameters
@@ -284,7 +288,7 @@ social::provider(Provider::Google).with([("prompt", "select_account")]).redirect
 
 The token's `access` field is the token itself. `refresh` and `expires_at` are set when the provider sends them, and `scopes` lists the scopes the user granted. If you call the provider's API later, encrypt the tokens with [`crypt::encrypt_string`](encryption.md) before you store them.
 
-For anything else the provider sends, read `raw`. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API:
+For anything else the provider sends, read `raw` in your callback. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 
 ```rust
 let company = profile.raw["company"].as_str();
@@ -295,7 +299,7 @@ let company = profile.raw["company"].as_str();
 
 To let only your own organization's Microsoft accounts log in, set `MICROSOFT_TENANT` to your tenant ID. Microsoft then refuses everyone else.
 
-Google needs a check in your callback. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
+Google needs a check in your callback, after `social::user` returns the profile. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
 
 ```rust
 laravel::abort_if(provider == Provider::Google && profile.raw["hd"] != "example.com", 403)?;
@@ -345,7 +349,7 @@ let _social = social::fake().with(
 );
 ```
 
-To test a user who arrives with an unverified email address, use `unverified_email` instead of `verified_email`. To test a user who cancels, use `denied`:
+To test a user who arrives with an unverified email address, use `unverified_email` instead of `verified_email`. To test a user who cancels, use `denied`. This test expects the callback from [When the user cancels](#when-the-user-cancels), which sends them back to the login page:
 
 ```rust
 let _social = social::fake().denied(Provider::Microsoft);
