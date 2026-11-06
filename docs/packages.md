@@ -4,6 +4,9 @@
 - [Creating a package](#creating-a-package)
 - [Service providers](#service-providers)
 - [Installing a package](#installing-a-package)
+    - [Adding the crate](#adding-the-crate)
+    - [Enabling package features](#enabling-package-features)
+    - [Registering the provider](#registering-the-provider)
 - [Configuration](#configuration)
 - [Services](#services)
 - [Commands](#commands)
@@ -71,9 +74,52 @@ Each method is optional. Most of what a package adds goes in `register`, through
 <a name="installing-a-package"></a>
 ## Installing a package
 
-To install a package, add it to your application's dependencies, then register its provider in `src/app.rs`:
+Installing a package takes two steps: add the crate to your application, then register its service provider.
+
+<a name="adding-the-crate"></a>
+### Adding the crate
+
+From your application's directory, add the package with `cargo add`:
+
+```shell
+cargo add laravel-rust-package
+```
+
+Cargo adds the package's latest version to the `[dependencies]` section of your `Cargo.toml`:
+
+```toml
+[dependencies]
+laravel-rust-package = "0.1.0"
+```
+
+> [!NOTE]
+> During early access, Laravel Rust packages are published to the Pilot registry instead of crates.io. Add `--registry pilot` to the `cargo add` command.
+
+<a name="enabling-package-features"></a>
+### Enabling package features
+
+Some packages put optional parts behind Cargo features, so applications that don't use them don't compile them. For example, a billing package might keep its invoice PDFs behind a `pdf` feature. The package's README lists its features. Turn on the ones you need with `--features`:
+
+```shell
+cargo add acme-billing --features pdf
+```
+
+To change the features later, edit the dependency in `Cargo.toml`:
+
+```toml
+acme-billing = { version = "0.3.0", features = ["pdf"] }
+```
+
+You don't need to turn on Laravel Rust features for a package. The package turns on the framework features it uses, and Cargo combines them with your application's.
+
+<a name="registering-the-provider"></a>
+### Registering the provider
+
+Register the package's provider in `src/app.rs` with `with_providers`:
 
 ```rust
+use laravel::Application;
+
 Application::configure()
     .with_providers(|providers| {
         providers.add(laravel_rust_package::InspireServiceProvider);
