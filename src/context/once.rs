@@ -9,10 +9,13 @@ use futures_util::future::{BoxFuture, Shared, WeakShared};
 
 use super::Context;
 
-/// Compute a value once per [context](Context).
-/// Later calls from the same place get a clone of the first call's result.
-/// A request is one context, and so is each
-/// [`Application::scope`](crate::Application::scope).
+/// Computes a value once per [context](Context) and returns a clone of it.
+///
+/// Later calls from the same place in the same context get a clone of the
+/// first call's result, including an `Err`. A request is one context, and so
+/// is each command, job, and [`Application::scope`](crate::Application::scope).
+/// To memoize a whole function, use the [`#[laravel::once]`](macro@crate::once)
+/// attribute.
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct Plan;
@@ -28,25 +31,25 @@ use super::Context;
 /// concurrently, share one computation. A call that stops waiting, such as
 /// one that times out, leaves the computation running for the others. Once
 /// every call has stopped waiting, the computation is dropped, and the next
-/// call starts it again.
-/// Return an `Arc` to avoid cloning large values.
+/// call starts it again. Return an `Arc` to avoid cloning large values.
 ///
-/// The computation must be `Send` and own what it uses, since whichever
+/// The computation must be `Send` and own what it uses, because whichever
 /// call is waiting for it drives it.
 ///
 /// The closure can't capture variables, because captured variables
-/// wouldn't be part of what identifies the result. The closure reads the
-/// context through helpers like [`resolve`](crate::resolve). Pass anything
-/// else as the key of [`once_for`]. A closure that captures variables fails
-/// to build.
+/// wouldn't be part of what identifies the result, and a closure that
+/// captures one doesn't compile. The closure reads the context through
+/// helpers like [`resolve`](crate::resolve). Pass anything else as the key
+/// of [`once_for`].
 ///
 /// A value can't depend on itself. Computing it again from inside its own
 /// closure waits forever.
 ///
 /// # Panics
 ///
-/// Panics outside of the application, such as in a task spawned without its
-/// [`Context`], where there's nothing to remember the value for.
+/// Panics outside the application, such as in a task spawned without its
+/// [`Context`]. If the computation panics, every call waiting for it panics
+/// with the same message, and the next call computes the value again.
 #[track_caller]
 pub fn once<F, Fut, T>(compute: F) -> impl Future<Output = T>
 where
@@ -63,8 +66,11 @@ where
     }
 }
 
-/// Compute a value once per [context](Context) and key. Later calls from the same
-/// place with an equal key get a clone of the first call's result.
+/// Computes a value once per [context](Context) and key, and returns a clone
+/// of it.
+///
+/// Later calls from the same place with an equal key get a clone of the
+/// first call's result. `compute` receives the key.
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct User;
@@ -91,7 +97,8 @@ where
 ///
 /// # Panics
 ///
-/// Panics outside of the application, as [`once`] does.
+/// Panics outside the application, or when the computation panics, as
+/// [`once`] does.
 #[track_caller]
 pub fn once_for<K, F, Fut, T>(key: K, compute: F) -> impl Future<Output = T>
 where
