@@ -35,7 +35,6 @@ Most helpers need only the application, so they work in any context: in a reques
 
 | Helper | Works in |
 | --- | --- |
-| `laravel::cookie`'s functions | Requests only |
 | `laravel::session::csrf_token`, `laravel::session::csrf_field` | Routes in the `web` group, which start the session |
 | `laravel::url::route`, `laravel::url::to` | Any context. URLs start with the request's host, or `APP_URL` outside a request |
 | `Redirect::back` | Any context. Outside a request, it goes to the home page |
