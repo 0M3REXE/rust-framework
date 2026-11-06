@@ -16,8 +16,8 @@ pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
-    Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Search,
-    Selection, SequenceColumn, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
+    Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order,
+    Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
 pub(crate) use self::expr::{ColumnName, ExprKind, Requalify, SourceKind, row_number};
@@ -389,7 +389,8 @@ impl<M> Builder<M> {
 
     /// Order by the position of each row's `column` value in `values`, with the rows whose value
     /// isn't listed last. Values bind as parameters, and a model column takes only values of its
-    /// type, as [`SequenceColumn`] describes. An empty list adds no ordering.
+    /// type, as [`InOrderOfColumn`] describes. A `None` value matches NULL. An empty list adds no
+    /// ordering. `cursor_paginate` and union queries can't order by the list.
     ///
     /// ```
     /// use laravel::db;
@@ -398,13 +399,13 @@ impl<M> Builder<M> {
     /// ```
     pub fn in_order_of<V: IntoExpr>(
         mut self,
-        column: impl SequenceColumn<V>,
+        column: impl InOrderOfColumn<V>,
         values: impl IntoIterator<Item = V>,
     ) -> Self {
-        let values: Vec<Expr> = values.into_iter().map(IntoExpr::into_expr).collect();
-        if !values.is_empty() {
-            let position = Expr(ExprKind::Sequence(Box::new(column.__into_column()), values));
-            self.select.order_by.push(position.asc());
+        let column = column.__into_column();
+        let matches: Vec<Condition> = values.into_iter().map(|value| column.clone().eq(value)).collect();
+        if !matches.is_empty() {
+            self.select.order_by.push(Expr(ExprKind::Sequence(matches)).asc());
         }
         self
     }

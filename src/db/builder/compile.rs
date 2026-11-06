@@ -637,16 +637,14 @@ impl Compiler<'_> {
                 Driver::Postgres | Driver::Sqlite => "random()",
                 Driver::MySql | Driver::MariaDb => "rand()",
             }),
-            ExprKind::Sequence(expr, values) => {
+            ExprKind::Sequence(matches) => {
                 self.sql.push_str("case");
-                for (index, value) in values.iter().enumerate() {
+                for (index, condition) in matches.iter().enumerate() {
                     self.sql.push_str(" when ");
-                    self.expr(expr)?;
-                    self.sql.push_str(" = ");
-                    self.expr(value)?;
+                    self.condition(condition, Group::Top)?;
                     let _ = write!(self.sql, " then {index}");
                 }
-                let _ = write!(self.sql, " else {} end", values.len());
+                let _ = write!(self.sql, " else {} end", matches.len());
             }
             ExprKind::RowNumber(partition, order) => {
                 self.sql.push_str("row_number() over (partition by ");

@@ -455,10 +455,7 @@ impl Requalify<'_> {
                 partition.iter_mut().for_each(|expr| self.expr(expr));
                 order.iter_mut().for_each(|order| self.expr(&mut order.expr));
             }
-            ExprKind::Sequence(expr, values) => {
-                self.expr(expr);
-                values.iter_mut().for_each(|value| self.expr(value));
-            }
+            ExprKind::Sequence(matches) => matches.iter_mut().for_each(|condition| self.condition(condition)),
             ExprKind::Value(_)
             | ExprKind::Excluded(_)
             | ExprKind::Null
@@ -552,8 +549,9 @@ pub(crate) enum ExprKind {
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
-    /// `case when expr = values[0] then 0 when .. else values.len() end`, a value's position in a list.
-    Sequence(Box<Expr>, Vec<Expr>),
+    /// `case when matches[0] then 0 when .. else matches.len() end`, the position of the first
+    /// condition a row meets.
+    Sequence(Vec<Condition>),
     /// `row_number() over (partition by .. order by ..)`.
     RowNumber(Vec<Expr>, Vec<Order>),
     Raw(Raw),
@@ -1333,14 +1331,14 @@ impl IntoColumn for Raw {
     label = "expected a column name, an expression, or a model column",
     note = "pass a name such as `\"status\"`, an expression such as `col(..)`, or a model column"
 )]
-pub trait SequenceColumn<V> {
+pub trait InOrderOfColumn<V> {
     #[doc(hidden)]
     fn __into_column(self) -> Expr;
 }
 
-macro_rules! untyped_sequence_columns {
+macro_rules! untyped_in_order_of_columns {
     ($($column:ty),*) => { $(
-        impl<V> SequenceColumn<V> for $column {
+        impl<V> InOrderOfColumn<V> for $column {
             fn __into_column(self) -> Expr {
                 self.into_column()
             }
@@ -1348,7 +1346,7 @@ macro_rules! untyped_sequence_columns {
     )* };
 }
 
-untyped_sequence_columns!(&str, String, &String, Expr, Raw);
+untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 
 /// The right side of [`Expr::is_in`]: a collection of values, or a query.
 #[diagnostic::on_unimplemented(

@@ -169,13 +169,10 @@ fn in_order_of_orders_by_each_values_position_for_sqlite() {
         &[],
     );
     assert_sql(
-        &sqlite()
-            .table("issues")
-            .union(sqlite().table("archived_issues").filter(col("votes").gt(1)))
-            .in_order_of(col("issues.status"), ["open"]),
-        "select * from (select * from `issues`) union select * from (select * from `archived_issues` where `votes` > ?) \
-         order by case when `issues`.`status` = ? then 0 else 1 end asc",
-        &[value(1), text("open")],
+        &sqlite().table("issues").in_order_of("assignee_id", [None, Some(7)]),
+        "select * from `issues` order by case when `assignee_id` is null then 0 when `assignee_id` = ? then 1 else 2 end \
+         asc",
+        &[value(7)],
     );
 }
 
