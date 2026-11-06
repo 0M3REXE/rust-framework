@@ -64,7 +64,7 @@ fn redis(env: &Env) -> Redis {
 }
 ```
 
-Each connection waits up to 1 second to connect and 5 seconds for each command's response. The defaults are fine for most applications, and `connect_timeout` and `response_timeout` on a `ConnectionConfig` change them.
+Each connection waits up to 1 second to connect and 5 seconds for each command's response. The defaults are fine for most applications, and the `connect_timeout` and `response_timeout` fields on a `ConnectionConfig` change them.
 
 <a name="clusters"></a>
 ### Clusters
