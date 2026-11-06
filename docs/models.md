@@ -7,6 +7,7 @@
     - [Timestamps](#timestamps)
 - [Retrieving models](#retrieving-models)
     - [Filtering with typed columns](#filtering-with-typed-columns)
+    - [Ordering results](#ordering-results)
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
 - [Creating models](#creating-models)
@@ -190,7 +191,7 @@ A model query always selects every column, because the model needs them all, so 
 <a name="filtering-with-typed-columns"></a>
 ### Filtering with typed columns
 
-`#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `in_order_of`, `group_by`, and `pluck`, and its methods build conditions:
+`#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `group_by`, and `pluck`, and its methods build conditions:
 
 | Method | Columns | SQL |
 | --- | --- | --- |
@@ -202,7 +203,7 @@ A model query always selects every column, because the model needs them all, so 
 | `starts_with`, `ends_with`, `contains` | `String` and `Option<String>` columns | `like`, where `%` and `_` in the text match only themselves |
 | `asc()`, `desc()` | Every column | An ordering |
 
-A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. `in_order_of` takes a list of the same values, so `Post::title` takes strings and `Post::votes` takes integers. Combine conditions with `&`, `|`, and `!`:
+A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. Combine conditions with `&`, `|`, and `!`:
 
 ```rust
 let posts = Post::query()
@@ -224,6 +225,59 @@ let posts = Post::query()
     .get()
     .await?;
 ```
+
+<a name="ordering-results"></a>
+### Ordering results
+
+A list page usually shows its rows in a set order, such as the most popular posts first. Pass a typed column to `order_by`, with `desc()` for descending order. Each later `order_by` sorts the rows that the earlier ones leave tied:
+
+```rust
+let posts = Post::query()
+    .order_by(Post::votes.desc())
+    .order_by(Post::title)
+    .get()
+    .await?;
+```
+
+Some orders don't follow a column's values. A support team works through urgent tickets first, then high ones, but `"urgent"` doesn't sort before `"high"`. Here's a ticket whose priority is stored as text:
+
+```rust
+// src/models/ticket.rs
+use laravel::db;
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, db::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Ticket {
+    pub id: i64,
+    pub priority: Priority,
+    pub created_at: Timestamp,
+}
+```
+
+`in_order_of` sorts the rows by where each row's value appears in a list you give. Rows whose value isn't in the list come last:
+
+```rust
+use crate::models::{Priority, Ticket};
+
+let tickets = Ticket::query()
+    .in_order_of(Ticket::priority, [Priority::Urgent, Priority::High])
+    .order_by(Ticket::created_at)
+    .get()
+    .await?;
+```
+
+Urgent tickets come first, then high ones, then low and medium tickets together, each group oldest first. The list takes values of the column's type, as comparisons do, so `[Priority::Urgent]` works and `["urgent"]` doesn't compile. On an `Option` column, `None` in the list places the rows whose value is NULL.
 
 <a name="scopes"></a>
 ### Scopes
