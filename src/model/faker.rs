@@ -63,6 +63,7 @@ impl UniqueValues {
 
 impl Faker {
     /// The application's generator.
+    #[track_caller]
     pub(crate) fn current() -> Self {
         Self {
             unique: Arc::clone(&Context::expect("a model factory").factories().unique),
@@ -204,7 +205,9 @@ impl Faker {
 
     /// A generator whose values don't repeat within the application, for columns with a unique
     /// index. After a few values that repeat, it adds a number, as in `ayla.hirthe.2@example.net`,
-    /// so it doesn't run out. It knows only the values it gave out, not the rows in the table.
+    /// so it doesn't run out. [`Unique::number`] and [`Unique::alphanumeric`] can't add a number,
+    /// so they panic once they've given out nearly every value. It knows only the values it gave
+    /// out, not the rows in the table.
     pub fn unique(&mut self) -> Unique<'_> {
         Unique(self)
     }
@@ -229,6 +232,9 @@ pub struct Unique<'a>(&'a mut Faker);
 
 /// How many repeated values `unique()` draws again before it adds a number.
 const DRAWS: usize = 10;
+
+/// How many repeated strings `unique().alphanumeric(..)` draws again before it gives up.
+const ALPHANUMERIC_DRAWS: usize = 1_000;
 
 impl Unique<'_> {
     /// A person's full name.
@@ -284,8 +290,19 @@ impl Unique<'_> {
     }
 
     /// A random string of `length` letters and digits.
+    ///
+    /// # Panics
+    /// Panics when 1,000 draws in a row repeat strings that it gave out, such as once it gave out
+    /// most of the 62 strings of length 1.
     pub fn alphanumeric(&mut self, length: usize) -> String {
-        self.text("alphanumeric", |fake| fake.alphanumeric(length), |text, _| text)
+        // A number would change the length, so draw again instead...
+        for _ in 0..ALPHANUMERIC_DRAWS {
+            let text = self.0.alphanumeric(length);
+            if self.0.unique.claim("alphanumeric", &text) {
+                return text;
+            }
+        }
+        panic!("`unique().alphanumeric({length})` gave out nearly every string of {length} characters")
     }
 
     /// An integer in `range`.
@@ -379,3 +396,31 @@ macro_rules! fake_integers {
 }
 
 fake_integers!(i8, i16, i32, i64, u8, u16, u32, u64);
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn unique_alphanumeric_strings_run_out_with_a_panic() {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut fake = Faker { unique: Arc::default() };
+            let mut texts: Vec<String> = (0..20).map(|_| fake.unique().alphanumeric(1)).collect();
+            texts.sort_unstable();
+            texts.dedup();
+            let ran_out = std::panic::catch_unwind(move || {
+                for _ in 0..62 {
+                    fake.unique().alphanumeric(1);
+                }
+            });
+            sender.send((texts.len(), ran_out.is_err())).unwrap();
+        });
+
+        let outcome = receiver.recv_timeout(Duration::from_secs(10));
+        assert_eq!(outcome, Ok((20, true)), "62 more strings of 1 character run out");
+    }
+}

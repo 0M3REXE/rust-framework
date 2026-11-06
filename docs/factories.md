@@ -135,7 +135,18 @@ impl PostFactory {
 }
 ```
 
-States apply in the order you call them, after the definition, and a later value for a column replaces an earlier one. A test that needs a one-off change may call `state` inline:
+States apply in the order you call them, after the definition, and a later value for a column replaces an earlier one. The closure runs once for each row, so a state that takes a value passes it to the setter by reference:
+
+```rust
+impl PostFactory {
+    pub fn titled(self, title: impl Into<String>) -> Self {
+        let title = title.into();
+        self.state(move |post, _| post.title(&title))
+    }
+}
+```
+
+A test that needs a one-off change may call `state` inline:
 
 ```rust
 let post = Post::factory().state(|post, _| post.title("Draft")).create().await?;
@@ -279,7 +290,7 @@ let user = User::factory().create().await?;
 let comments = Comment::factory().count(3).recycle(&user).create().await?;
 ```
 
-Every comment and every post belong to `user`. `recycle` also takes a list, such as `&users`, and picks one of its models at random for each parent.
+Every comment and every post belong to `user`. `recycle` also reaches the factory that you pass to `for_`, so `Comment::factory().for_(Comment::post, Post::factory()).recycle(&user)` creates one post for `user`. It also takes a list, such as `&users`, and picks one of its models at random for each parent.
 
 <a name="after-creating-callbacks"></a>
 ## After creating callbacks
@@ -288,8 +299,6 @@ Some rows need work that isn't a column or a related model of this factory, such
 
 ```rust
 // database/factories/user.rs
-use laravel::model::create;
-
 use crate::models::Role;
 
 impl UserFactory {
@@ -318,7 +327,7 @@ let posts = Post::factory().count(50).recycle(&users).create().await?;
 Comment::factory().count(10_000).recycle(&users).recycle(&posts).insert().await?;
 ```
 
-`insert` sets timestamps, and runs no hooks and no events. It can't create related models, so recycle or set the parents that the definition would create. Otherwise it fails before it writes.
+`insert` sets timestamps, and runs no hooks, no events, and no `after_creating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `for_`, or set the foreign key in a state. Otherwise it fails before it writes.
 
 <a name="fake-data"></a>
 ## Fake data
@@ -346,7 +355,7 @@ For a column with a unique index, such as `email`, call `unique()` first. Its va
 create!(User { name: fake.name(), email: fake.unique().email(), password: "password" })
 ```
 
-When a value repeats a few times in a row, `unique()` adds a number to it, as in `ayla.hirthe.2@example.net`, so it never fails. It knows only the values it made, not the rows already in the table.
+When a value repeats a few times in a row, `unique()` adds a number to it, as in `ayla.hirthe.2@example.net`, so it doesn't run out. `unique().number(..)` and `unique().alphanumeric(..)` can't add a number, so they panic once they've given out nearly every value they can make. `unique()` knows only the values it made, not the rows already in the table.
 
 <a name="passwords"></a>
 ### Passwords

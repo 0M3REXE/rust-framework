@@ -370,6 +370,17 @@ async fn recycle_gives_every_factory_the_same_parent() -> laravel::Result<()> {
                     .iter()
                     .all(|comment| comment.user_id == taylor.id && comment.post.user_id == taylor.id)
             );
+            let shared = Comment::factory()
+                .count(2)
+                .for_(Comment::post, Post::factory())
+                .recycle(&taylor)
+                .create()
+                .await?;
+            assert_eq!(shared[0].post_id, shared[1].post_id);
+            assert_eq!(
+                shared[0].post.user_id, taylor.id,
+                "the post that `for_` creates recycles too"
+            );
             assert_eq!(count("users").await?, 1);
 
             Ok(())
@@ -426,8 +437,16 @@ async fn insert_writes_rows_in_bulk_without_reading_them_back() -> laravel::Resu
                 .insert()
                 .await?;
             User::factory().count(3).insert().await?;
+            Post::factory().count(2).for_(Post::user, &users[0]).insert().await?;
+            let author = users[1].id;
+            Post::factory()
+                .count(2)
+                .state(move |post, _| post.user_id(author))
+                .insert()
+                .await?;
 
             assert_eq!(count("comments").await?, 500);
+            assert_eq!(count("posts").await?, 6);
             assert_eq!(count("users").await?, 5);
             let stamped = db::table("users")
                 .filter(!db::col("created_at").is_null())
@@ -435,8 +454,23 @@ async fn insert_writes_rows_in_bulk_without_reading_them_back() -> laravel::Resu
                 .await?;
             assert_eq!(stamped, 5);
 
+            let error = User::factory()
+                .count(1)
+                .after_creating(|_| async { Ok(()) })
+                .insert()
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("can't run the `after_creating` callbacks"),
+                "{error}"
+            );
             let error = Comment::factory().count(1).insert().await.unwrap_err();
-            assert!(error.to_string().contains("can't create the related models"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("give the factory parents that exist with `for_` or `recycle`"),
+                "{error}"
+            );
 
             Ok(())
         })

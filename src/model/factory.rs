@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::future::BoxFuture;
 use tokio::sync::OnceCell;
 
-use super::create::{CreateBuilder, CreateMany, IntoParent, Parent};
+use super::create::{CreateBuilder, CreateMany, IntoParent, MakeFactory, Parent};
 use super::faker::{Faker, UniqueValues};
 use super::many_to_many::runs;
 use super::query::__query;
@@ -150,17 +150,17 @@ impl<M: Model> Factory<M> {
     ///
     /// # Panics
     /// Panics outside the application, which holds the factory's fake data.
+    #[track_caller]
     pub fn create(self) -> M::Create {
         self.build(&Scope::default(), 0).into()
     }
 
     #[doc(hidden)]
     pub fn __parent(self) -> Parent<M> {
-        let scope = Building::current().unwrap_or_default();
-        if let Some(model) = scope.recycled.pick::<M>() {
+        if let Some(model) = Scope::current().recycled.pick::<M>() {
             return Parent::Model(model);
         }
-        Parent::Factory(Arc::new(move || self.build(&scope, 0).run()))
+        Parent::Factory(Arc::new(move |scope| self.build(scope, 0).run()))
     }
 
     fn step(
@@ -172,6 +172,7 @@ impl<M: Model> Factory<M> {
     }
 
     /// The create of the row at `index` among the rows of one create.
+    #[track_caller]
     fn build(&self, scope: &Scope, index: usize) -> CreateBuilder<M> {
         let scope = scope.recycling(&self.recycled);
         let _building = Building::enter(&scope);
@@ -283,17 +284,19 @@ impl<M: Model> Many<M> {
     ///
     /// # Panics
     /// Panics outside the application, which holds the factory's fake data.
+    #[track_caller]
     pub fn create(self) -> CreateMany<M> {
         CreateMany::new(self.builds())
     }
 
     /// Insert the rows with as few statements as the driver's limit on parameters allows, without
-    /// reading them back. It sets timestamps and generated keys, and runs no hooks and no events,
-    /// like `upsert`. Give it parents that exist, with `for_` or `recycle`.
+    /// reading them back. It sets timestamps and generated keys, and runs no hooks, no events, and
+    /// no [`after_creating`](Self::after_creating) callbacks, like `upsert`. Give it parents that
+    /// exist, with `for_` or `recycle`.
     ///
     /// # Errors
-    /// Fails when a row would create related models, when a row lacks a required column, or on
-    /// query errors.
+    /// Fails when a row would create related models, when the factory has `after_creating`
+    /// callbacks, when a row lacks a required column, or on query errors.
     ///
     /// # Panics
     /// Panics outside the application, which holds the factory's fake data.
@@ -304,7 +307,7 @@ impl<M: Model> Many<M> {
         async move {
             let mut rows = Vec::with_capacity(creates.len());
             for create in creates {
-                rows.push(create.into_row("insert").await?);
+                rows.push(create.into_row().await?);
             }
             for run in runs(rows) {
                 let per_insert = (PARAMETERS / run[0].len().max(1)).max(1);
@@ -316,9 +319,15 @@ impl<M: Model> Many<M> {
         }
     }
 
+    #[track_caller]
     fn builds(&self) -> Vec<CreateBuilder<M>> {
         let scope = Scope::default();
-        (0..self.count).map(|index| self.factory.build(&scope, index)).collect()
+        let mut builds = Vec::with_capacity(self.count);
+        // A loop rather than `map`, so a missing application names the caller...
+        for index in 0..self.count {
+            builds.push(self.factory.build(&scope, index));
+        }
+        builds
     }
 
     fn map(self, change: impl FnOnce(Factory<M>) -> Factory<M>) -> Self {
@@ -367,6 +376,11 @@ impl fmt::Debug for Scope {
 }
 
 impl Scope {
+    /// The scope of the factory whose definition or states are running, if any.
+    pub(super) fn current() -> Self {
+        Building::current().unwrap_or_default()
+    }
+
     fn recycling(&self, recycled: &Recycled) -> Self {
         Self {
             recycled: self.recycled.merge(recycled),
@@ -390,8 +404,8 @@ impl Scope {
 /// The parent that `for_` gives each row.
 enum Shared<N: Model> {
     Model(N),
-    /// A factory, which creates one parent for the rows of each create.
-    Factory(Arc<dyn Fn() -> BoxFuture<'static, Result<N>> + Send + Sync>),
+    /// A factory, which creates one parent for the rows of each create, with that create's scope.
+    Factory(MakeFactory<N>),
     /// A create, which creates one parent the first time.
     Once(Arc<OnceCell<N>>, Arc<Mutex<Option<BoxFuture<'static, Result<N>>>>>),
 }
@@ -413,7 +427,8 @@ impl<N: Model> Shared<N> {
             Self::Model(model) => return Parent::Model(model.clone()),
             Self::Factory(make) => {
                 let make = Arc::clone(make);
-                (scope.shared(id), Box::new(move || make()))
+                let scope = scope.clone();
+                (scope.shared(id), Box::new(move || make(&scope)))
             }
             Self::Once(cell, create) => {
                 let create = Arc::clone(create);
@@ -513,8 +528,8 @@ pub(super) fn hash(password: String) -> BoxFuture<'static, Result<PasswordHash>>
 
 /// Models of `N` for [`Factory::recycle`]: a model, a reference to one, or a `Vec` or slice of them.
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` isn't a `{N}` or a list of them",
-    label = "expected a `{N}`, a reference to one, or a `Vec` or slice of them"
+    message = "`{Self}` isn't a model or a list of models",
+    label = "expected a model, a reference to one, or a `Vec` or slice of them"
 )]
 pub trait IntoModels<N: Model> {
     #[doc(hidden)]

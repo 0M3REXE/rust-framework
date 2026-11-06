@@ -4,6 +4,7 @@ use std::any::{Any, TypeId};
 use std::panic::Location;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::factory::Scope;
 use super::lifecycle::{Created, Draft, Entries, fire};
 use super::loaded::Slot;
 use super::query::{__query, key_is, on};
@@ -106,7 +107,12 @@ impl<M: Model> CreateBuilder<M> {
     {
         let held = Arc::new(Mutex::new(None));
         let parent = match parent.__parent() {
-            Parent::Factory(make) => Parent::Later(make()),
+            // The factory builds its create once the row needs the parent, so a later value for
+            // the column leaves it unbuilt...
+            Parent::Factory(make) => {
+                let scope = Scope::current();
+                Parent::Later(Box::pin(async move { make(&scope).await }))
+            }
             parent => parent,
         };
         match parent {
@@ -116,14 +122,14 @@ impl<M: Model> CreateBuilder<M> {
             }
             Parent::Factory(_) => unreachable!("a factory's parent became a create above"),
             Parent::Later(parent) => {
-                self.values.creates_rows = true;
                 let held = Arc::clone(&held);
-                self.values.push(foreign, async move {
+                let key = async move {
                     let parent = parent.await?;
                     let key = F::__from_key(owner.get(&parent).clone());
                     *lock(&held) = Some(parent);
                     Ok(key)
-                });
+                };
+                self.values.push(foreign, key, true);
             }
         }
         // A later value for the column replaces this parent, so hold it only when the row has its key...
@@ -245,19 +251,21 @@ impl<M: Model> CreateBuilder<M> {
 
     /// Whether the create writes more than its row, so it runs in a transaction.
     fn writes_related(&self) -> bool {
-        self.values.creates_rows || !self.after.is_empty() || !self.created.is_empty()
+        self.values.creates_rows(|column| self.creates.has(column))
+            || !self.after.is_empty()
+            || !self.created.is_empty()
     }
 
     /// The values to insert, without the hooks, for a write that inserts no model, such as `upsert`.
     pub(super) async fn into_draft(self, writer: &str) -> Result<Draft<M>> {
-        self.reject_related(writer)?;
+        self.reject_related(writer, PASS_PARENTS)?;
         draft(self.attributes, self.values, self.creates).await
     }
 
     /// The update that sets these values on `model`, for a write that finds the row, such as
     /// `update_or_create`.
     pub(super) fn into_update<'a>(self, model: &'a mut M, writer: &str) -> Result<UpdateBuilder<'a, M>> {
-        self.reject_related(writer)?;
+        self.reject_related(writer, PASS_PARENTS)?;
         let update = UpdateBuilder::at(model, self.values, self.location);
         Ok(if self.quietly { update.quietly() } else { update })
     }
@@ -283,25 +291,35 @@ impl<M: Model> CreateBuilder<M> {
         Ok((self, Some(update)))
     }
 
-    fn reject_related(&self, writer: &str) -> Result<()> {
+    /// Fail when the create writes related rows, which `writer` can't, and say how to `fix` it.
+    fn reject_related(&self, writer: &str, fix: &str) -> Result<()> {
         if !self.writes_related() {
             return Ok(());
         }
         let message = format!(
-            "`{writer}` can't create the related models of a `{}`; create a parent first and pass it by reference, \
-             such as `user: &user`, or pass its foreign key, and create children on their own",
+            "`{writer}` can't create the related models of a `{}`; {fix}",
             M::META.name
         );
         Err(crate::abort_with(500, message).at(self.location))
     }
 
-    /// The values to insert as a row, without the hooks, for a write that inserts rows without
-    /// reading them back, such as a factory's `insert`.
-    pub(super) async fn into_row(self, writer: &str) -> Result<Values> {
-        let location = self.location;
+    /// The values to insert as a row, without the hooks, for a factory's `insert`, which inserts
+    /// rows without reading them back.
+    pub(super) async fn into_row(self) -> Result<Values> {
+        if !self.created.is_empty() {
+            let message = format!(
+                "`insert` can't run the `after_creating` callbacks of a `{}`; create the rows with `create`",
+                M::META.name
+            );
+            return Err(crate::abort_with(500, message).at(self.location));
+        }
+        self.reject_related(
+            "insert",
+            "give the factory parents that exist with `for_` or `recycle`, and create children with `create`",
+        )?;
         let left_out = self.values.left_out.clone();
-        let draft = self.into_draft(writer).await?;
-        row(&draft, &left_out, location)
+        let draft = draft(self.attributes, self.values, self.creates).await?;
+        row(&draft, &left_out, self.location)
     }
 
     /// Insert the row, then run what comes after, without a transaction of its own.
@@ -425,8 +443,11 @@ pub enum Parent<N: Model> {
     Model(N),
     Later(BoxFuture<'static, Result<N>>),
     /// A factory's create, which can run more than once.
-    Factory(Arc<dyn Fn() -> BoxFuture<'static, Result<N>> + Send + Sync>),
+    Factory(MakeFactory<N>),
 }
+
+/// The create of a factory's model, with the scope of the factory that it runs for.
+pub(super) type MakeFactory<N> = Arc<dyn Fn(&Scope) -> BoxFuture<'static, Result<N>> + Send + Sync>;
 
 impl<N: Model> Parent<N> {
     /// The parent that `create` makes, when the row that belongs to it is created.
@@ -462,6 +483,10 @@ impl<N: Model> IntoParent<N> for &N {
         Parent::Model(self.clone())
     }
 }
+
+/// How to fix a write that can't create related models.
+const PASS_PARENTS: &str = "create a parent first and pass it by reference, such as `user: &user`, or pass its \
+                            foreign key, and create children on their own";
 
 /// Several creates of a model `M` in one transaction, which returns the models in order. Inside a
 /// transaction, they run in a savepoint. Build one with `create!([..])` or `create_many`.

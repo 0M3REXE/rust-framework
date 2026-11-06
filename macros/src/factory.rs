@@ -100,6 +100,7 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
             }
 
             /// The create of one row. Await it to create the row, or call a setter first.
+            #[track_caller]
             #vis fn create(self) -> #create {
                 self.0.create()
             }
