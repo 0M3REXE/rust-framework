@@ -3,7 +3,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
-use syn::{Attribute, Fields, ItemStruct, Path, Token};
+use syn::{Attribute, Expr, Fields, ItemStruct, Meta, MetaNameValue, Path, Token};
 
 use crate::syntax::sometimes_inner;
 
@@ -17,23 +17,19 @@ impl Parse for Form {
         if input.is_empty() {
             return Ok(Self { fills: None });
         }
-        let usage = |span| {
-            syn::Error::new(
-                span,
+        match input.parse::<Meta>()? {
+            Meta::NameValue(MetaNameValue {
+                path,
+                value: Expr::Path(model),
+                ..
+            }) if path.is_ident("fills") && input.is_empty() => Ok(Self {
+                fills: Some(model.path),
+            }),
+            option => Err(syn::Error::new_spanned(
+                option,
                 "`form` takes `fills = Model`, such as `#[laravel::form(fills = User)]`",
-            )
-        };
-        let name: syn::Ident = input.parse().map_err(|error| usage(error.span()))?;
-        if name != "fills" {
-            return Err(usage(name.span()));
+            )),
         }
-        input.parse::<Token![=]>().map_err(|error| usage(error.span()))?;
-        let fills = input.parse()?;
-        if !input.is_empty() {
-            return Err(usage(input.span()));
-        }
-
-        Ok(Self { fills: Some(fills) })
     }
 }
 
@@ -44,7 +40,7 @@ pub(crate) fn expand(form: Form, mut item: ItemStruct) -> syn::Result<TokenStrea
             "`form` requires a struct with named fields",
         ));
     };
-    // Other deserializers decode a missing field as `Missing` only with a serde default...
+    // Request extractors decode a missing field as `Missing`, but `serde_json` and others need a serde default...
     if !serde_default(&item.attrs) {
         for field in fields.named.iter_mut() {
             if sometimes_inner(&field.ty).is_some() && !serde_default(&field.attrs) {
@@ -52,15 +48,14 @@ pub(crate) fn expand(form: Form, mut item: ItemStruct) -> syn::Result<TokenStrea
             }
         }
     }
-    let (fill, fills) = match &form.fills {
-        Some(model) => (quote!(, ::laravel::model::Fill), Some(quote!(#[fills(#model)]))),
-        None => (TokenStream::new(), None),
-    };
+    let fill = form
+        .fills
+        .map(|model| quote!(#[derive(::laravel::model::Fill)] #[fills(#model)]));
 
     Ok(quote! {
-        #[derive(::laravel::validation::__private::serde::Deserialize, ::laravel::validation::Validate #fill)]
+        #[derive(::laravel::validation::__private::serde::Deserialize, ::laravel::validation::Validate)]
         #[serde(crate = "::laravel::validation::__private::serde")]
-        #fills
+        #fill
         #item
     })
 }
@@ -91,10 +86,9 @@ mod tests {
         .unwrap();
 
         assert!(
-            expanded.contains(":: laravel :: validation :: Validate , :: laravel :: model :: Fill"),
+            expanded.contains("# [derive (:: laravel :: model :: Fill)] # [fills (User)]"),
             "{expanded}"
         );
-        assert!(expanded.contains("# [fills (User)]"), "{expanded}");
         assert!(expanded.contains("# [validate (authenticated)]"), "{expanded}");
         assert_eq!(expanded.matches("# [serde (default)]").count(), 1, "{expanded}");
         assert!(expanded.contains("# [serde (default)] pub bio"), "{expanded}");

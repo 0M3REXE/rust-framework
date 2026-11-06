@@ -45,4 +45,4 @@ impl From<&str> for RememberToken {
 }
 
 #[cfg(feature = "database")]
-mod database;
+crate::db::text_newtype!(RememberToken);

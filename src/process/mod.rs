@@ -166,7 +166,7 @@ impl Process {
         }
     }
 
-    /// A command line run by the system's shell: `sh -c` on Unix, `cmd /C` on Windows.
+    /// A command line run by the system's shell: `sh -c` on Unix, `cmd /S /C` on Windows.
     ///
     /// Use it for pipes, redirects and globs. Never interpolate untrusted input
     /// into the script. Pass the input to [`Process::new`] as an argument instead.
@@ -177,7 +177,7 @@ impl Process {
     /// ```
     pub fn shell(script: impl Into<String>) -> Self {
         let script = script.into();
-        let (program, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+        let (program, flag) = SHELL;
 
         let mut process = Self::new([program, flag, &script]);
         process.invocation.command = script;
@@ -596,28 +596,26 @@ fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
     command.spawn().map_err(|error| failed_to_start(invocation, error))
 }
 
+/// The system's shell and the flag that runs a script with it.
+const SHELL: (&str, &str) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+
 /// A command that runs `script` with the system's shell: `sh -c` on Unix, `cmd /S /C` on Windows.
 pub(crate) fn shell(script: &str) -> tokio::process::Command {
+    let (program, flag) = SHELL;
+    let mut command = tokio::process::Command::new(program);
     #[cfg(windows)]
-    {
-        let mut command = tokio::process::Command::new("cmd");
-        command.raw_arg(cmd_arguments(script));
-        command
-    }
+    command.raw_arg(cmd_arguments(flag, script));
     #[cfg(not(windows))]
-    {
-        let mut command = tokio::process::Command::new("sh");
-        command.arg("-c").arg(script);
-        command
-    }
+    command.arg(flag).arg(script);
+    command
 }
 
 /// `cmd`'s arguments for `script`. `cmd` splits its own command line, so the script goes verbatim,
 /// and `/S` strips just the quotes around it. Quoting it as a program argument would escape its
 /// quotes as `\"`, which `cmd` runs as written.
 #[cfg(any(windows, test))]
-fn cmd_arguments(script: &str) -> String {
-    format!("/S /C \"{script}\"")
+fn cmd_arguments(flag: &str, script: &str) -> String {
+    format!("/S {flag} \"{script}\"")
 }
 
 fn failed_to_start(invocation: &Invocation, error: std::io::Error) -> crate::Error {
@@ -652,7 +650,7 @@ mod tests {
     #[test]
     fn cmd_receives_the_script_verbatim() {
         assert_eq!(
-            cmd_arguments(r#"echo "two words" | findstr "two" > C:\out\"#),
+            cmd_arguments("/C", r#"echo "two words" | findstr "two" > C:\out\"#),
             r#"/S /C "echo "two words" | findstr "two" > C:\out\""#
         );
     }

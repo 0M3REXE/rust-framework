@@ -37,7 +37,7 @@ pub trait Fill<M: Model>: Send {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`"
+    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
@@ -129,7 +129,7 @@ impl FillValue<Option<Timestamp>> for Zoned {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`"
+    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]

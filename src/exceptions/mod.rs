@@ -366,7 +366,7 @@ impl ExceptionHandler {
     }
 
     pub(crate) fn respond(&self, error: Error, request: &Request) -> Response {
-        let (status, _) = self.status_of(&error);
+        let (status, cause) = self.status_of(&error);
         record_status(status);
         let reported = self.report_with(&error, status, false);
 
@@ -381,7 +381,7 @@ impl ExceptionHandler {
                 Some(PendingError(failed)) => self.render_failed_renderer(&failed, request),
                 None => rendered,
             },
-            None => self.render(&error, request),
+            None => self.render(&error, status, cause, request),
         };
 
         if let Some(headers) = error.headers() {
@@ -405,11 +405,11 @@ impl ExceptionHandler {
     }
 
     pub(super) fn render_failed_renderer(&self, failed: &Error, request: &Request) -> Response {
-        let (status, _) = self.status_of(failed);
+        let (status, cause) = self.status_of(failed);
         record_status(status);
         self.report_with(failed, status, false);
 
-        self.render(failed, request)
+        self.render(failed, status, cause, request)
     }
 
     pub(crate) fn render_panic(&self, panic: Error, request: &Request) -> Response {
@@ -471,8 +471,13 @@ impl ExceptionHandler {
         self.report_with(error, self.status_of(error).0, true);
     }
 
-    fn render(&self, error: &Error, request: &Request) -> Response {
-        let (status, cause) = self.status_of(error);
+    fn render(
+        &self,
+        error: &Error,
+        status: StatusCode,
+        cause: Option<&(dyn StdError + 'static)>,
+        request: &Request,
+    ) -> Response {
         let is_failure = status.is_server_error();
         // Context is for developers, so a client error shows the message of the error that set its status...
         let message = match (is_failure, cause) {

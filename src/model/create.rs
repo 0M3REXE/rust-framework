@@ -7,7 +7,7 @@ use super::query::{__query, key_is, on};
 use super::relation::RelationQuery;
 use super::update::UpdateBuilder;
 use super::write::{Assignments, FillValue};
-use super::{Column, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
+use super::{Column, Field, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
 use crate::Result;
 use crate::db::{Builder, IntoExpr, Values};
 use futures_util::future::BoxFuture;
@@ -444,26 +444,7 @@ async fn insert<M: Model>(
     let key = M::META.key.name();
     let missing = missing_columns::<M>(&values);
     if !missing.is_empty() {
-        let mut message = format!("can't create a `{}` without {}", M::META.name, listed(&missing));
-        let left_out_required: Vec<String> = left_out
-            .iter()
-            .filter(|column| {
-                values.get(column).is_none()
-                    && M::META
-                        .columns
-                        .iter()
-                        .any(|field| field.name == **column && field.required)
-            })
-            .map(|column| format!("`{column}`"))
-            .collect();
-        if !left_out_required.is_empty() {
-            message = format!(
-                "{message}; the request left out the `Sometimes` field for {}, so declare a field that a create \
-                 needs without `Sometimes`",
-                listed(&left_out_required)
-            );
-        }
-        return Err(crate::abort_with(500, message).at(location));
+        return Err(crate::abort_with(500, missing_message(&missing, left_out)).at(location));
     }
     if values.get(key).is_none()
         && let KeySource::Generated(generated) = M::Key::source()
@@ -497,9 +478,8 @@ async fn insert<M: Model>(
     Ok(model)
 }
 
-/// The required columns that `values` leaves out, and the key when the values must give it, each
-/// as `column`, or as `relation` (or `column`) for a column that a `#[belongs_to]` relation sets.
-fn missing_columns<M: Model>(values: &Values) -> Vec<String> {
+/// The required columns that `values` leaves out, and the key when the values must give it.
+fn missing_columns<M: Model>(values: &Values) -> Vec<&'static Field<M>> {
     let key = M::META.key.name();
     let key_required = matches!(M::Key::source(), KeySource::Input);
     M::META
@@ -507,11 +487,36 @@ fn missing_columns<M: Model>(values: &Values) -> Vec<String> {
         .iter()
         .filter(|field| field.required || (key_required && field.name == key))
         .filter(|field| values.get(field.name).is_none())
+        .collect()
+}
+
+/// The error for a create without the `missing` columns. It names each as `column`, or as
+/// `relation` (or `column`) for a column that a `#[belongs_to]` relation sets, and names the
+/// required ones whose [`Sometimes`](crate::validation::Sometimes) field the request left out,
+/// one of `left_out`.
+fn missing_message<M: Model>(missing: &[&Field<M>], left_out: &[&str]) -> String {
+    let columns: Vec<String> = missing
+        .iter()
         .map(|field| match field.relations {
             [] => format!("`{}`", field.name),
             relations => format!("`{}` (or `{}`)", relations.join("` or `"), field.name),
         })
-        .collect()
+        .collect();
+    let message = format!("can't create a `{}` without {}", M::META.name, listed(&columns));
+    let left_out: Vec<String> = left_out
+        .iter()
+        .filter(|column| missing.iter().any(|field| field.required && field.name == **column))
+        .map(|column| format!("`{column}`"))
+        .collect();
+    if left_out.is_empty() {
+        return message;
+    }
+
+    format!(
+        "{message}; the request left out the `Sometimes` field for {}, so declare a field that a create needs \
+         without `Sometimes`",
+        listed(&left_out)
+    )
 }
 
 /// `items` as `a`, `a and b`, or `a, b, and c`.

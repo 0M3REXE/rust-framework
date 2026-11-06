@@ -1,8 +1,9 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Field, Ident, LitStr, Meta, Type, parse_quote};
+use syn::{Field, Ident, LitStr, Meta, Token, Type, parse_quote};
 
 use crate::model::{Column, snake_case};
 use crate::syntax;
@@ -246,13 +247,17 @@ impl Relation {
         let definition = self.definition(model, columns, key)?;
         let field = ident.unraw().to_string();
         let static_name = format_ident!("__LARAVEL_{model}_{field}");
+        let lint = static_name.to_string().chars().any(char::is_lowercase).then(|| {
+            quote!(#[expect(
+                non_upper_case_globals,
+                reason = "named as the model and field are written, which snake-casing could make alike"
+            )])
+        });
         let relation = quote!(::laravel::model::AnyRelation<#model, #related>);
 
         let definition = quote! {
             #[doc(hidden)]
-            // Named as the model and field are written, which snake-casing could make alike, such as
-            // `User::post_tags` and `UserPost::tags`.
-            #[allow(non_upper_case_globals)]
+            #lint
             static #static_name: &'static dyn #relation = &#definition;
         };
         let method = if self.kind == Kind::BelongsToMany {
@@ -566,24 +571,17 @@ fn options(kind: Kind, attr: &syn::Attribute) -> syn::Result<Vec<(String, LitStr
 /// Fail for `#[serde(rename)]`, which serde ignores on the flattened field that holds a relation.
 fn reject_rename(field: &Field, name: &str) -> syn::Result<()> {
     for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
-        attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("rename") {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    format!(
-                        "a relation serializes as the entries `{name}` and `{name}_count` of the model's map, so \
-                         `#[serde(rename)]` can't rename it: rename the field, or the model's keys with \
-                         `#[serde(rename_all = \"..\")]`"
-                    ),
-                ));
-            }
-            if meta.input.peek(syn::Token![=]) {
-                meta.value()?.parse::<syn::Expr>()?;
-            } else if !meta.input.is_empty() && !meta.input.peek(syn::Token![,]) {
-                meta.input.parse::<proc_macro2::Group>()?;
-            }
-            Ok(())
-        })?;
+        let metas = attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)?;
+        if metas.iter().any(|meta| meta.path().is_ident("rename")) {
+            return Err(syn::Error::new_spanned(
+                attr,
+                format!(
+                    "a relation serializes as the entries `{name}` and `{name}_count` of the model's map, so \
+                     `#[serde(rename)]` can't rename it: rename the field, or the model's keys with \
+                     `#[serde(rename_all = \"..\")]`"
+                ),
+            ));
+        }
     }
     Ok(())
 }

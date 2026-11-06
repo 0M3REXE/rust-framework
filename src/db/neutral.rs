@@ -62,6 +62,7 @@ pub use row::__decode_enum;
 pub use row::{AnyRow, ColumnIndex, Decode, FromRow};
 pub use transaction::AnyTransaction;
 pub use value::Nullable;
+pub(crate) use value::text_newtype;
 pub use value::{EncodedJson, Value};
 
 /// The database dialect selected by a logical connection.

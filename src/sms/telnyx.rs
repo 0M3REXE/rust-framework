@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::{SentSms, Sms};
 use crate::config::sms::Telnyx;
 use crate::http::client::{self, Client};
+use crate::queue::delivery::Refused;
 use crate::{Error, Result};
 
 static CLIENT: LazyLock<Client> = LazyLock::new(Client::for_provider);
@@ -67,7 +68,7 @@ pub(super) async fn send(settings: &Telnyx, sms: &Sms) -> Result<SentSms> {
 }
 
 /// Telnyx's error, with the response as its source so a queued message can tell a rejection
-/// from an outage...
+/// from an outage. A conflict other than a request still in progress is [`Refused`]...
 fn rejection(response: client::Response) -> Error {
     let status = response.status();
     let message = response
@@ -83,9 +84,22 @@ fn rejection(response: client::Response) -> Error {
         })
         .unwrap_or_else(|| response.text().into_owned());
     let reason = format!("Telnyx rejected the SMS with HTTP {}: {message}", status.as_u16());
+    if status.as_u16() == 409 && !in_progress(&response) {
+        return Error::new(500, Refused(reason));
+    }
 
     Error::new(
         500,
         anyhow::Error::new(client::Error::Status(Box::new(response))).context(reason),
     )
+}
+
+/// Whether a 409 from Telnyx says a request with the same idempotency key is still running,
+/// which a retry can wait out, rather than a messaging profile that can't send...
+fn in_progress(response: &client::Response) -> bool {
+    response.json::<Value>().is_ok_and(|body| {
+        body["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|error| error["code"] == "10036"))
+    })
 }

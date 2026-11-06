@@ -1259,8 +1259,8 @@ impl Request {
     ///
     /// Fails with [`InvalidInput`](crate::validation::InvalidInput), a `422 Unprocessable
     /// Content`, naming each field that doesn't match the type: a missing
-    /// `email` is "The email field is required." The error names at most 1,000 fields, and in
-    /// input of more than about a thousand values, only the first missing fields.
+    /// `email` is "The email field is required." The error names at most 1,000 fields. In input
+    /// of more than about a thousand values, it names only the first missing fields.
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T> {
         super::typed::deserialize_input(&self.input)
             .map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
