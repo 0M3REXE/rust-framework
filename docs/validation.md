@@ -376,7 +376,7 @@ To read a route parameter in `rules`, use [`route_as`](requests.md#request-path-
 async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
     let team: i64 = request.route_as("team")?;
 
-    Ok(rules.field("name", [Rule::unique_column::<String>(Team::name).ignore(team)]))
+    Ok(rules.field("name", [Rule::unique::<String>(Team::name).ignore(team)]))
 }
 ```
 
@@ -475,7 +475,7 @@ pub struct RenameTeam {
 
 pub async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<Redirect> {
     let form: RenameTeam = request
-        .validate_with(|rules| rules.field("name", [Rule::unique_column::<String>(Team::name).ignore(team)]))
+        .validate_with(|rules| rules.field("name", [Rule::unique::<String>(Team::name).ignore(team)]))
         .await?;
 
     // Rename the team...
@@ -486,10 +486,10 @@ pub async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Res
 
 The closure receives the type's rules and returns them. `field` adds to the field's rules, so `required` and `max_length` run first. `validate_with` runs `authorize` and responds to failures as `validate` does.
 
-`Rule::unique_column` returns a builder, so its rule has a different type from the others. To list it with other rules, use a tuple instead of an array:
+`Rule::unique` returns a builder, so its rule has a different type from the others. To list it with other rules, use a tuple instead of an array:
 
 ```rust
-rules.field("name", (Rule::max_length(100), Rule::unique_column::<String>(Team::name).ignore(team)))
+rules.field("name", (Rule::max_length(100), Rule::unique::<String>(Team::name).ignore(team)))
 ```
 
 <a name="adding-errors-after-validation"></a>
@@ -573,7 +573,7 @@ Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the s
 - `decimal(2, 4)` is `Rule::decimal_between(2, 4)`.
 - Bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`.
 - `Rule::regex`, `Rule::not_regex`, and `Rule::date_format` return a `Result`, because a pattern can be invalid. The attributes check patterns at compile time.
-- `unique(Post::title)` is `Rule::unique_column::<String>(Post::title)`, and `exists(Category::id)` is `Rule::exists_column::<i64>(Category::id)`. Each names the field's type. With a table name, `exists("categories", "id")` is `Rule::exists::<i64>("categories", "id")`.
+- `unique(Post::title)` is `Rule::unique::<String>(Post::title)`, and `exists(Category::id)` is `Rule::exists::<i64>(Category::id)`. Each names the field's type. With a table name, `exists("categories", "id")` is `Rule::exists_in::<i64>("categories", "id")`.
 
 Unless a rule says otherwise, it skips a field that's missing, blank, or `null`. A field's type comes before its rules, so a `String` field already rejects a number, and a `u32` field already rejects `-1`.
 
@@ -905,7 +905,7 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 
 The rule finds the team the same way a `team: Team` handler argument does, so it works for a team route that uses a slug. With a table name, the rule can't tell which model `{team}` names, so name it: `unique("teams", "name", ignore = route::<Team>("team"))`.
 
-Both read the record from the request, never from the submitted input, so a user can't choose the row to skip. `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique_column(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
+Both read the record from the request, never from the submitted input, so a user can't choose the row to skip. `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
 #### Filtering rows
@@ -971,7 +971,7 @@ pub struct StoreInvitation {
 pub async fn store(Params(team): Params<i64>, request: Request) -> laravel::Result<Redirect> {
     let invitation: StoreInvitation = request
         .validate_with(|rules| {
-            rules.field("email", [Rule::unique_column::<String>(Member::email).filter(Member::team_id.eq(team))])
+            rules.field("email", [Rule::unique::<String>(Member::email).filter(Member::team_id.eq(team))])
         })
         .await?;
 

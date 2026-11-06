@@ -158,7 +158,7 @@ async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<
         .validate_with(|rules| {
             rules.field(
                 "email",
-                [Rule::unique::<String>("users", "email").filter(col("team_id").eq(team))],
+                [Rule::unique_in::<String>("users", "email").filter(col("team_id").eq(team))],
             )
         })
         .await?;
@@ -168,7 +168,7 @@ async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
-        .validate_with(|rules| rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+        .validate_with(|rules| rules.field("name", [Rule::unique_in::<String>("teams", "name").ignore(team)]))
         .await?;
 
     Ok(form.name)
@@ -420,7 +420,7 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
         "name",
         (
             Rule::required(),
-            Rule::unique::<String>("teams", "name").ignore(None::<i64>),
+            Rule::unique_in::<String>("teams", "name").ignore(None::<i64>),
         ),
     );
     assert!(
@@ -467,11 +467,11 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
 
     for (rule, expected) in [
         (
-            Rule::unique::<String>("users", "email").ignore_user(),
+            Rule::unique_in::<String>("users", "email").ignore_user(),
             "the `unique` rule needs the request: validate with `Valid` or `request.validate()`",
         ),
         (
-            Rule::unique::<String>("users; DROP TABLE users", "email"),
+            Rule::unique_in::<String>("users; DROP TABLE users", "email"),
             "`users; DROP TABLE users` isn't a table or column name for a database validation rule",
         ),
     ] {
@@ -483,7 +483,7 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
         assert_eq!(error.to_string(), expected);
     }
 
-    let (rule, built) = (Rule::exists::<String>("missing_table", "email"), line!());
+    let (rule, built) = (Rule::exists_in::<String>("missing_table", "email"), line!());
     for (rules, line) in [
         (Rules::new().field("email", [rule]), built),
         (<MissingTable as Validate>::declared_rules(), MISSING_TABLE_RULE),

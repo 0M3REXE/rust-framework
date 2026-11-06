@@ -13,8 +13,8 @@ use crate::http::Request;
 use crate::model::Model;
 use crate::routing::RouteModel;
 
-/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips and the rows it filters to.
-/// It converts into a [`Rule`](super::Rule).
+/// A [`Rule::unique`](super::Rule::unique) or [`Rule::unique_in`](super::Rule::unique_in) rule, with the row it
+/// skips and the rows it filters to. It converts into a [`Rule`](super::Rule).
 ///
 /// ```
 /// use laravel::db::col;
@@ -22,7 +22,7 @@ use crate::routing::RouteModel;
 ///
 /// let rules = Rules::new().field(
 ///     "email",
-///     [Rule::unique::<String>("users", "email").ignore_user().filter(col("deleted_at").is_null())],
+///     [Rule::unique_in::<String>("users", "email").ignore_user().filter(col("deleted_at").is_null())],
 /// );
 /// ```
 #[derive(Clone, Debug)]
@@ -33,14 +33,14 @@ pub struct Unique {
     ignore_column: Option<String>,
 }
 
-/// A [`Rule::exists`](super::Rule::exists) rule, with the rows it filters to. It converts into a
-/// [`Rule`](super::Rule).
+/// A [`Rule::exists`](super::Rule::exists) or [`Rule::exists_in`](super::Rule::exists_in) rule, with the rows it
+/// filters to. It converts into a [`Rule`](super::Rule).
 ///
 /// ```
 /// use laravel::db::col;
 /// use laravel::validation::{Rule, Rules};
 ///
-/// let rules = Rules::new().field("category_id", [Rule::exists::<i64>("categories", "id").filter(col("active"))]);
+/// let rules = Rules::new().field("category_id", [Rule::exists_in::<i64>("categories", "id").filter(col("active"))]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Exists(Lookup);
@@ -60,8 +60,8 @@ struct Lookup {
     declared: &'static Location<'static>,
 }
 
-/// A model column that [`Rule::unique_column`](super::Rule::unique_column) and
-/// [`Rule::exists_column`](super::Rule::exists_column) look up values of type `T` in, such as
+/// A model column that [`Rule::unique`](super::Rule::unique) and
+/// [`Rule::exists`](super::Rule::exists) look up values of type `T` in, such as
 /// `User::email`. A field's type must compare with the column's type, as the column's `eq` does.
 #[diagnostic::on_unimplemented(
     message = "a `{T}` field can't be looked up in `{Self}`",
@@ -148,7 +148,7 @@ impl Unique {
     /// use laravel::validation::Rule;
     ///
     /// # let team_id = 7_i64;
-    /// let rule = Rule::unique::<String>("teams", "name").ignore(team_id);
+    /// let rule = Rule::unique_in::<String>("teams", "name").ignore(team_id);
     /// ```
     #[must_use]
     pub fn ignore(mut self, id: impl Into<db::Value<'static>>) -> Self {
@@ -176,7 +176,7 @@ impl Unique {
     /// # #[model(route_key = "slug")] #[derive(Clone)] pub struct Team { pub id: i64, pub slug: String }
     /// use laravel::validation::Rule;
     ///
-    /// let rule = Rule::unique::<String>("teams", "name").ignore_route::<Team>("team");
+    /// let rule = Rule::unique_in::<String>("teams", "name").ignore_route::<Team>("team");
     /// ```
     #[must_use]
     pub fn ignore_route<P: Model + RouteModel>(mut self, parameter: impl Into<String>) -> Self {
@@ -213,7 +213,7 @@ impl Unique {
     /// use laravel::validation::Rule;
     ///
     /// # let team_id = 7_i64;
-    /// let rule = Rule::unique::<String>("members", "email").filter(col("team_id").eq(team_id));
+    /// let rule = Rule::unique_in::<String>("members", "email").filter(col("team_id").eq(team_id));
     /// ```
     #[must_use]
     pub fn filter(mut self, condition: impl IntoCondition) -> Self {
@@ -275,7 +275,7 @@ impl Exists {
     /// use laravel::db::col;
     /// use laravel::validation::Rule;
     ///
-    /// let rule = Rule::exists::<i64>("categories", "id").filter(col("archived_at").is_null());
+    /// let rule = Rule::exists_in::<i64>("categories", "id").filter(col("archived_at").is_null());
     /// ```
     #[must_use]
     pub fn filter(mut self, condition: impl IntoCondition) -> Self {

@@ -165,12 +165,12 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
     .unwrap()
     .to_string();
     for expected in [
-        "Rule :: unique :: < String > (\"users\" , \"email_address\") . ignore_user ()",
-        "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route :: < Team > (\"team\")",
-        "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
-        "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
-        "Rule :: exists :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
-        "Rule :: unique :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
+        "Rule :: unique_in :: < String > (\"users\" , \"email_address\") . ignore_user ()",
+        "Rule :: unique_in :: < String > (\"teams\" , \"name\") . ignore_route :: < Team > (\"team\")",
+        "Rule :: exists_in :: < i64 > (\"app.tags\" , \"id\")",
+        "Rule :: unique_in :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
+        "Rule :: exists_in :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
+        "Rule :: unique_in :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
     ] {
         assert!(result.contains(expected), "{expected} in {result}");
     }
@@ -189,8 +189,8 @@ fn database_rules_take_a_typed_column() {
     .unwrap()
     .to_string();
     for expected in [
-        "Rule :: unique_column :: < String > (Team :: name) . __ignore_route_of (Team :: name , \"team\")",
-        "Rule :: exists_column :: < i64 > (Label :: id)",
+        "Rule :: unique :: < String > (Team :: name) . __ignore_route_of (Team :: name , \"team\")",
+        "Rule :: exists :: < i64 > (Label :: id)",
         "Label :: project_id . eq (__laravel_route_0)",
     ] {
         assert!(result.contains(expected), "{expected}\n{result}");

@@ -1205,7 +1205,7 @@ impl Request {
     ///
     /// let team: UpdateTeam = request
     ///     .validate_with(|rules| {
-    ///         rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team_id)])
+    ///         rules.field("name", [Rule::unique_in::<String>("teams", "name").ignore(team_id)])
     ///     })
     ///     .await?;
     /// # Ok(())

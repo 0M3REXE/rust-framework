@@ -628,7 +628,7 @@ impl Rules {
 
     /// Append rules for a field, preserving their order. Pass an array or `Vec` of [`Rule`]s, or a
     /// tuple to mix them with rule objects such as `Unique`, as in
-    /// `(Rule::required(), Rule::unique::<String>("users", "email"))`.
+    /// `(Rule::required(), Rule::unique_in::<String>("users", "email"))`.
     #[must_use]
     pub fn field<M>(mut self, name: impl Into<String>, rules: impl IntoRules<M>) -> Self {
         self.0.entry(name.into()).or_default().rules.extend(rules.into_rules());

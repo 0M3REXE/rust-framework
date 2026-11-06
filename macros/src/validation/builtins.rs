@@ -348,16 +348,16 @@ impl Arguments {
                         };
                         match self {
                             Self::UniqueLookup => {
-                                quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column))
+                                quote_spanned!(at=> ::laravel::validation::Rule::unique_in::<#ty>(#table, #column))
                             }
-                            _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
+                            _ => quote_spanned!(at=> ::laravel::validation::Rule::exists_in::<#ty>(#table, #column)),
                         }
                     }
                     (None, Some(column)) => match self {
                         Self::UniqueLookup => {
-                            quote_spanned!(at=> ::laravel::validation::Rule::unique_column::<#ty>(#column))
+                            quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#column))
                         }
-                        _ => quote_spanned!(at=> ::laravel::validation::Rule::exists_column::<#ty>(#column)),
+                        _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#column)),
                     },
                     (None, None) => unreachable!("the rule names a table or a column"),
                 };
