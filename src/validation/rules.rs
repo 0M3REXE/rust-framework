@@ -1148,58 +1148,144 @@ impl Rule {
         }))
     }
 
-    /// Require a value that no row of `table` has in `column`, such as an email address that no
-    /// other user has. Either name may include a schema, as in `"app.users"`.
+    /// Require a value that no row of the model's table has in `column`, such as an email address
+    /// that no other user has. The rule queries the model's connection.
     ///
-    /// `T` is the field's Rust type. The rule decodes the submitted value as `T` and binds it, so
-    /// form text like `"42"` matches an integer column. If the value doesn't decode, the rule
-    /// passes, and the field reports its type error. A value the database can't store, such as a `u64`
-    /// above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails without a
-    /// query. Text comparisons follow the column's collation.
+    /// The rule decodes the submitted value as the column's type and binds it, so form text like
+    /// `"42"` matches an integer column. In a derive attribute, the rule decodes the value as the
+    /// field's type instead, and a field whose type doesn't compare with the column's type doesn't
+    /// compile. If the value doesn't decode, the
+    /// rule passes, and the field reports its type error. A value the database can't store, such as
+    /// a `u64` above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails
+    /// without a query. Text comparisons follow the column's collation.
     ///
-    /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
-    /// Rust name. A serde rename changes only the input name. The attribute's `ignore = user` and
-    /// `ignore = route::<Team>("team")` call [`ignore_user`](super::Unique::ignore_user) and
-    /// [`ignore_route`](super::Unique::ignore_route), and `ignore = user("uuid")` also calls
-    /// [`ignore_column`](super::Unique::ignore_column).
+    /// In a derive attribute, `unique(User::email, ignore = user)` calls
+    /// [`ignore_user`](super::Unique::ignore_user), and `unique(Team::name, ignore = route("team"))`
+    /// calls [`ignore_route`](super::Unique::ignore_route) for the column's model. `ignore = user("uuid")`
+    /// also calls [`ignore_column`](super::Unique::ignore_column).
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
     /// skip and filter the rows it checks. To list it with other rules, pass the rules as a tuple.
     ///
-    /// ```
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
     /// use laravel::validation::{Rule, Rules};
+    ///
     /// let rules = Rules::new().field(
     ///     "email",
-    ///     (Rule::required(), Rule::email(), Rule::unique::<String>("users", "email").ignore_user()),
+    ///     (Rule::required(), Rule::email(), Rule::unique(User::email).ignore_user()),
     /// );
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn unique<T>(table: impl Into<String>, column: impl Into<String>) -> super::Unique
+    pub fn unique<M, C>(column: crate::model::Column<M, C>) -> super::Unique
+    where
+        M: crate::model::Model,
+        C: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Unique::new::<C>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::unique`] for a field of type `T`, which `#[validate(unique(Model::column))]` writes, so
+    /// a field of another type than the column doesn't compile.
+    #[doc(hidden)]
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn __unique_field<T, M, C>(column: crate::model::Column<M, C>) -> super::Unique
+    where
+        M: crate::model::Model,
+        T: crate::model::ComparableTo<C> + serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Unique::new::<T>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::unique`] for a table without a model. Either name may include a schema, as in
+    /// `"app.users"`. The rule queries the default connection. `T` is the field's Rust type, which the
+    /// rule decodes the submitted value as. It isn't checked against the column's type.
+    ///
+    /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
+    /// Rust name. A serde rename changes only the input name. With a table name, `ignore` names the
+    /// route's model, as in `ignore = route::<Team>("team")`.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("email", [Rule::unique_in::<String>("users", "email").ignore_user()]);
+    /// ```
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn unique_in<T>(table: impl Into<String>, column: impl Into<String>) -> super::Unique
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        super::Unique::new::<T>(table.into(), column.into())
+        super::Unique::new::<T>(table.into(), column.into(), None)
     }
 
-    /// Require a value that a row of `table` has in `column`, such as the ID of a category that
-    /// exists. Either name may include a schema, as in `"app.categories"`. `T` is the field's Rust
-    /// type, as for [`Rule::unique`].
+    /// Require a value that a row of the model's table has in `column`, such as the ID of a
+    /// category that exists. The rule queries the model's connection and decodes the value as the
+    /// column's type, as for [`Rule::unique`].
     ///
     /// The constructor returns the [`Exists`](super::Exists) builder, so you can filter the rows it
     /// accepts. To list it with other rules, pass the rules as a tuple.
     ///
-    /// ```
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
     /// use laravel::validation::{Rule, Rules};
-    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists::<i64>("categories", "id")));
+    ///
+    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists(Category::id)));
+    /// ```
+    ///
+    /// In a derive attribute, a field of another type than the column doesn't compile:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
+    /// #[derive(serde::Deserialize, laravel::validation::Validate)]
+    /// struct StorePost {
+    ///     #[validate(exists(Category::id))]
+    ///     category_id: String,
+    /// }
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn exists<T>(table: impl Into<String>, column: impl Into<String>) -> super::Exists
+    pub fn exists<M, C>(column: crate::model::Column<M, C>) -> super::Exists
+    where
+        M: crate::model::Model,
+        C: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Exists::new::<C>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::exists`] for a field of type `T`, which `#[validate(exists(Model::column))]` writes, so
+    /// a field of another type than the column doesn't compile.
+    #[doc(hidden)]
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn __exists_field<T, M, C>(column: crate::model::Column<M, C>) -> super::Exists
+    where
+        M: crate::model::Model,
+        T: crate::model::ComparableTo<C> + serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Exists::new::<T>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::exists`] for a table without a model. Either name may include a schema, as in
+    /// `"app.categories"`. The rule queries the default connection, as for [`Rule::unique_in`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("category_id", [Rule::exists_in::<i64>("categories", "id")]);
+    /// ```
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn exists_in<T>(table: impl Into<String>, column: impl Into<String>) -> super::Exists
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        super::Exists::new::<T>(table.into(), column.into())
+        super::Exists::new::<T>(table.into(), column.into(), None)
     }
 
     /// The type check the derive gives a `String` field without a `string` rule. It leaves null to

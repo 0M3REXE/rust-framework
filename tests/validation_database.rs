@@ -64,7 +64,15 @@ struct Project {
 #[derive(Clone, Debug)]
 struct Team {
     id: i64,
+    name: Option<String>,
     slug: String,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+struct Label {
+    id: i64,
+    project_id: i64,
 }
 
 #[derive(Deserialize, Validate)]
@@ -76,8 +84,15 @@ struct LabelIssue {
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
+struct TagIssue {
+    #[validate(each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
 struct TeamSettings {
-    #[validate(required, unique("teams", "name", ignore = route::<Team>("team")))]
+    #[validate(required, unique(Team::name, ignore = route("team")))]
     name: String,
 }
 
@@ -143,7 +158,7 @@ async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<
         .validate_with(|rules| {
             rules.field(
                 "email",
-                [Rule::unique::<String>("users", "email").filter(col("team_id").eq(team))],
+                [Rule::unique_in::<String>("users", "email").filter(col("team_id").eq(team))],
             )
         })
         .await?;
@@ -153,7 +168,7 @@ async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
-        .validate_with(|rules| rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+        .validate_with(|rules| rules.field("name", [Rule::unique_in::<String>("teams", "name").ignore(team)]))
         .await?;
 
     Ok(form.name)
@@ -183,10 +198,9 @@ fn application(connection: ConnectionConfig) -> Application {
                     "/projects/{project}/labels",
                     |_: Project, Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
                 );
-                route.post(
-                    "/projects/{project}/tags",
-                    |Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
-                );
+                route.post("/projects/{project}/tags", |Valid(form): Valid<TagIssue>| async move {
+                    Json(form.label_ids)
+                });
                 route.put(
                     "/teams/{team}/settings",
                     |team: Team, Valid(form): Valid<TeamSettings>| async move { format!("{}: {}", team.id, form.name) },
@@ -406,7 +420,7 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
         "name",
         (
             Rule::required(),
-            Rule::unique::<String>("teams", "name").ignore(None::<i64>),
+            Rule::unique_in::<String>("teams", "name").ignore(None::<i64>),
         ),
     );
     assert!(
@@ -453,11 +467,11 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
 
     for (rule, expected) in [
         (
-            Rule::unique::<String>("users", "email").ignore_user(),
+            Rule::unique_in::<String>("users", "email").ignore_user(),
             "the `unique` rule needs the request: validate with `Valid` or `request.validate()`",
         ),
         (
-            Rule::unique::<String>("users; DROP TABLE users", "email"),
+            Rule::unique_in::<String>("users; DROP TABLE users", "email"),
             "`users; DROP TABLE users` isn't a table or column name for a database validation rule",
         ),
     ] {
@@ -469,7 +483,7 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
         assert_eq!(error.to_string(), expected);
     }
 
-    let (rule, built) = (Rule::exists::<String>("missing_table", "email"), line!());
+    let (rule, built) = (Rule::exists_in::<String>("missing_table", "email"), line!());
     for (rules, line) in [
         (Rules::new().field("email", [rule]), built),
         (<MissingTable as Validate>::declared_rules(), MISSING_TABLE_RULE),
@@ -491,4 +505,60 @@ const MISSING_TABLE_RULE: u32 = line!() + 4;
 struct MissingTable {
     #[validate(exists("missing_table", "email"))]
     email: String,
+}
+
+#[model(connection = "directory")]
+#[derive(Clone, Debug)]
+struct Region {
+    id: i64,
+}
+
+#[derive(Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Office {
+    #[validate(required, exists(Region::id))]
+    region_id: i64,
+}
+
+#[tokio::test]
+async fn typed_database_rules_look_on_the_models_connection() -> laravel::Result<()> {
+    let sqlite = || {
+        let mut connection = ConnectionConfig::new("sqlite::memory:");
+        connection.max_connections = 1;
+        connection.idle_timeout = None;
+        connection.max_lifetime = None;
+        connection
+    };
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.add_connection("primary", sqlite());
+            config.database.add_connection("directory", sqlite());
+        })
+        .create();
+    let rules = <Office as Validate>::declared_rules();
+    let known = serde_json::from_value(json!({ "region_id": 1 }))?;
+    let unknown = serde_json::from_value(json!({ "region_id": 2 }))?;
+
+    app.scope(async || {
+        let directory = db::connection("directory")?;
+        directory
+            .query(AssertSqlSafe("CREATE TABLE regions (id BIGINT PRIMARY KEY)"))
+            .statement()
+            .await?;
+        directory
+            .query(AssertSqlSafe("INSERT INTO regions (id) VALUES (1)"))
+            .statement()
+            .await
+    })
+    .await?;
+
+    assert!(app.scope(async || rules.validate(&known).await).await.is_ok());
+    assert!(matches!(
+        app.scope(async || rules.validate(&unknown).await).await,
+        Err(ValidationError::Invalid(_))
+    ));
+
+    Ok(())
 }

@@ -13,8 +13,8 @@ use crate::http::Request;
 use crate::model::Model;
 use crate::routing::RouteModel;
 
-/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips and the rows it filters to.
-/// It converts into a [`Rule`](super::Rule).
+/// A [`Rule::unique`](super::Rule::unique) or [`Rule::unique_in`](super::Rule::unique_in) rule, with the row it
+/// skips and the rows it filters to. It converts into a [`Rule`](super::Rule).
 ///
 /// ```
 /// use laravel::db::col;
@@ -22,7 +22,7 @@ use crate::routing::RouteModel;
 ///
 /// let rules = Rules::new().field(
 ///     "email",
-///     [Rule::unique::<String>("users", "email").ignore_user().filter(col("deleted_at").is_null())],
+///     [Rule::unique_in::<String>("users", "email").ignore_user().filter(col("deleted_at").is_null())],
 /// );
 /// ```
 #[derive(Clone, Debug)]
@@ -33,14 +33,14 @@ pub struct Unique {
     ignore_column: Option<String>,
 }
 
-/// A [`Rule::exists`](super::Rule::exists) rule, with the rows it filters to. It converts into a
-/// [`Rule`](super::Rule).
+/// A [`Rule::exists`](super::Rule::exists) or [`Rule::exists_in`](super::Rule::exists_in) rule, with the rows it
+/// filters to. It converts into a [`Rule`](super::Rule).
 ///
 /// ```
 /// use laravel::db::col;
 /// use laravel::validation::{Rule, Rules};
 ///
-/// let rules = Rules::new().field("category_id", [Rule::exists::<i64>("categories", "id").filter(col("active"))]);
+/// let rules = Rules::new().field("category_id", [Rule::exists_in::<i64>("categories", "id").filter(col("active"))]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Exists(Lookup);
@@ -49,6 +49,8 @@ pub struct Exists(Lookup);
 struct Lookup {
     table: String,
     column: String,
+    /// The connection to look on, or `None` for the default connection.
+    connection: Option<&'static str>,
     /// The conditions a row must also meet, each added by a `filter` call.
     filters: Vec<Condition>,
     /// The conditions that read route parameters, built for each request.
@@ -63,12 +65,13 @@ struct Lookup {
 pub type RouteCondition = for<'r> fn(&'r Request) -> BoxFuture<'r, crate::Result<Option<Condition>>>;
 
 /// The key of the `P` that the route parameter `parameter` names, which `route::<P>("parameter")` in
-/// a `filter = ..` condition reads. The request finds each record once, as route model binding does.
+/// a `filter = ..` condition reads. It keeps the key's type, so a typed column compares only with
+/// a key of its own type. The request finds each record once, as route model binding does.
 #[doc(hidden)]
-pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<Expr> {
+pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<<P as Model>::Key> {
     let model: P = request.model(parameter).await?;
 
-    Ok(P::META.key.get(&model).clone().into_expr())
+    Ok(P::META.key.get(&model).clone())
 }
 
 /// The key column of the `P` that the route parameter names, and its key, for
@@ -79,7 +82,12 @@ fn route_model_key<'r, P: Model + RouteModel>(
     request: &'r Request,
     parameter: &'r str,
 ) -> BoxFuture<'r, crate::Result<(&'static str, Expr)>> {
-    Box::pin(async move { Ok((P::META.key.name(), route_key::<P>(request, parameter).await?)) })
+    Box::pin(async move {
+        Ok((
+            P::META.key.name(),
+            route_key::<P>(request, parameter).await?.into_expr(),
+        ))
+    })
 }
 
 /// Where a [`Unique`] rule finds the ID of the row it skips.
@@ -101,9 +109,13 @@ enum Ignored {
 
 impl Unique {
     #[track_caller]
-    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
+    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(
+        table: String,
+        column: String,
+        connection: Option<&'static str>,
+    ) -> Self {
         Self {
-            lookup: Lookup::new::<T>(table, column),
+            lookup: Lookup::new::<T>(table, column, connection),
             ignore: None,
             ignore_column: None,
         }
@@ -116,7 +128,7 @@ impl Unique {
     /// use laravel::validation::Rule;
     ///
     /// # let team_id = 7_i64;
-    /// let rule = Rule::unique::<String>("teams", "name").ignore(team_id);
+    /// let rule = Rule::unique_in::<String>("teams", "name").ignore(team_id);
     /// ```
     #[must_use]
     pub fn ignore(mut self, id: impl Into<db::Value<'static>>) -> Self {
@@ -144,12 +156,24 @@ impl Unique {
     /// # #[model(route_key = "slug")] #[derive(Clone)] pub struct Team { pub id: i64, pub slug: String }
     /// use laravel::validation::Rule;
     ///
-    /// let rule = Rule::unique::<String>("teams", "name").ignore_route::<Team>("team");
+    /// let rule = Rule::unique_in::<String>("teams", "name").ignore_route::<Team>("team");
     /// ```
     #[must_use]
     pub fn ignore_route<P: Model + RouteModel>(mut self, parameter: impl Into<String>) -> Self {
         self.ignore = Some(Ignore::Route(parameter.into(), route_model_key::<P>));
         self
+    }
+
+    /// [`ignore_route`](Self::ignore_route) for the model that `column` belongs to, which
+    /// `unique(Team::name, ignore = route("team"))` writes.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __ignore_route_of<P: Model + RouteModel, C>(
+        self,
+        _column: crate::model::Column<P, C>,
+        parameter: impl Into<String>,
+    ) -> Self {
+        self.ignore_route::<P>(parameter)
     }
 
     /// Find the skipped row by this column, such as `uuid` or `slug`, instead of `id` or the user
@@ -169,7 +193,7 @@ impl Unique {
     /// use laravel::validation::Rule;
     ///
     /// # let team_id = 7_i64;
-    /// let rule = Rule::unique::<String>("members", "email").filter(col("team_id").eq(team_id));
+    /// let rule = Rule::unique_in::<String>("members", "email").filter(col("team_id").eq(team_id));
     /// ```
     #[must_use]
     pub fn filter(mut self, condition: impl IntoCondition) -> Self {
@@ -215,8 +239,12 @@ impl Unique {
 
 impl Exists {
     #[track_caller]
-    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
-        Self(Lookup::new::<T>(table, column))
+    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(
+        table: String,
+        column: String,
+        connection: Option<&'static str>,
+    ) -> Self {
+        Self(Lookup::new::<T>(table, column, connection))
     }
 
     /// Accept only the rows that meet `condition`, such as categories that aren't archived. Each
@@ -227,7 +255,7 @@ impl Exists {
     /// use laravel::db::col;
     /// use laravel::validation::Rule;
     ///
-    /// let rule = Rule::exists::<i64>("categories", "id").filter(col("archived_at").is_null());
+    /// let rule = Rule::exists_in::<i64>("categories", "id").filter(col("archived_at").is_null());
     /// ```
     #[must_use]
     pub fn filter(mut self, condition: impl IntoCondition) -> Self {
@@ -260,10 +288,15 @@ impl Exists {
 
 impl Lookup {
     #[track_caller]
-    fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
+    fn new<T: DeserializeOwned + Into<db::Value<'static>>>(
+        table: String,
+        column: String,
+        connection: Option<&'static str>,
+    ) -> Self {
         Self {
             table,
             column,
+            connection,
             filters: Vec::new(),
             route_filters: Vec::new(),
             bind: |value| crate::http::typed::deserialize::<T>(value, &[]).ok().map(Into::into),
@@ -304,7 +337,10 @@ impl Lookup {
             }
         }
 
-        let connection = db::default_connection()?;
+        let connection = match self.connection {
+            Some(name) => db::connection(name)?,
+            None => db::default_connection()?,
+        };
         let driver = connection.driver();
         if !holds(driver, &value) {
             return Ok(false);

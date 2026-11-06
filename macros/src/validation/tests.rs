@@ -165,15 +165,46 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
     .unwrap()
     .to_string();
     for expected in [
-        "Rule :: unique :: < String > (\"users\" , \"email_address\") . ignore_user ()",
-        "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route :: < Team > (\"team\")",
-        "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
-        "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
-        "Rule :: exists :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
-        "Rule :: unique :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
+        "Rule :: unique_in :: < String > (\"users\" , \"email_address\") . ignore_user ()",
+        "Rule :: unique_in :: < String > (\"teams\" , \"name\") . ignore_route :: < Team > (\"team\")",
+        "Rule :: exists_in :: < i64 > (\"app.tags\" , \"id\")",
+        "Rule :: unique_in :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
+        "Rule :: exists_in :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
+        "Rule :: unique_in :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
     ] {
         assert!(result.contains(expected), "{expected} in {result}");
     }
+}
+
+#[test]
+fn database_rules_take_a_typed_column() {
+    let result = expand(syn::parse_quote!(
+        struct Input {
+            #[validate(unique(Team::name, ignore = route("team")))]
+            name: String,
+            #[validate(each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))))]
+            label_ids: Vec<i64>,
+        }
+    ))
+    .unwrap()
+    .to_string();
+    for expected in [
+        "Rule :: __unique_field :: < String , _ , _ > (Team :: name) . __ignore_route_of (Team :: name , \"team\")",
+        "Rule :: __exists_field :: < i64 , _ , _ > (Label :: id)",
+        "Label :: project_id . eq (__laravel_route_0)",
+    ] {
+        assert!(result.contains(expected), "{expected}\n{result}");
+    }
+
+    let error = expand(syn::parse_quote!(
+        struct Input {
+            #[validate(unique(Team::name, "name"))]
+            name: String,
+        }
+    ))
+    .err()
+    .map(|error| error.to_string());
+    assert!(error.is_some_and(|error| error.starts_with("expected `unique(Model::column)`")));
 }
 
 #[test]
@@ -321,15 +352,15 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique)]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(Model::column)`, `unique(\"table\")`, or `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(exists("users", ignore = user))]),
-            "expected `exists(\"table\")` or `exists(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`",
+            "expected `exists(Model::column)`, `exists(\"table\")`, or `exists(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(exists("users", filter = col("a"), filter = col("b")))]),
-            "expected `exists(\"table\")` or `exists(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`",
+            "expected `exists(Model::column)`, `exists(\"table\")`, or `exists(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(unique("users; DROP TABLE users"))]),
@@ -349,7 +380,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", 5))]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(Model::column)`, `unique(\"table\")`, or `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(foo)]),

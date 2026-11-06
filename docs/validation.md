@@ -75,7 +75,7 @@ use crate::models::Post;
 #[laravel::form]
 #[validate(anyone)]
 pub struct StorePost {
-    #[validate(required, max_length = 255, unique("posts"))]
+    #[validate(required, max_length = 255, unique(Post::title))]
     title: String,
     #[validate(required)]
     body: String,
@@ -150,7 +150,7 @@ In the handler, match on the field or use its helpers. `present()` returns the s
 Sometimes you want to stop checking a field after its first failure. Add `bail` to its rules. Here, if `title` is too long, the `unique` rule doesn't query the database:
 
 ```rust
-#[validate(bail, required, max_length = 255, unique("posts"))]
+#[validate(bail, required, max_length = 255, unique(Post::title))]
 title: String,
 ```
 
@@ -376,11 +376,11 @@ To read a route parameter in `rules`, use [`route_as`](requests.md#request-path-
 async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
     let team: i64 = request.route_as("team")?;
 
-    Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+    Ok(rules.field("name", [Rule::unique(Team::name).ignore(team)]))
 }
 ```
 
-For this common case, the attribute `unique("teams", ignore = route::<Team>("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
+For this common case, the attribute `unique(Team::name, ignore = route("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
 
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
@@ -464,6 +464,8 @@ Sometimes a rule needs a value that only the handler has, such as the ID of a re
 use laravel::prelude::*;
 use laravel::validation::Rule;
 
+use crate::models::Team;
+
 #[laravel::form]
 #[validate(anyone)]
 pub struct RenameTeam {
@@ -473,7 +475,7 @@ pub struct RenameTeam {
 
 pub async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<Redirect> {
     let form: RenameTeam = request
-        .validate_with(|rules| rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+        .validate_with(|rules| rules.field("name", [Rule::unique(Team::name).ignore(team)]))
         .await?;
 
     // Rename the team...
@@ -487,7 +489,7 @@ The closure receives the type's rules and returns them. `field` adds to the fiel
 `Rule::unique` returns a builder, so its rule has a different type from the others. To list it with other rules, use a tuple instead of an array:
 
 ```rust
-rules.field("name", (Rule::max_length(100), Rule::unique::<String>("teams", "name").ignore(team)))
+rules.field("name", (Rule::max_length(100), Rule::unique(Team::name).ignore(team)))
 ```
 
 <a name="adding-errors-after-validation"></a>
@@ -571,7 +573,7 @@ Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the s
 - `decimal(2, 4)` is `Rule::decimal_between(2, 4)`.
 - Bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`.
 - `Rule::regex`, `Rule::not_regex`, and `Rule::date_format` return a `Result`, because a pattern can be invalid. The attributes check patterns at compile time.
-- `Rule::unique::<T>` and `Rule::exists::<T>` name the field's type, as in `Rule::exists::<i64>("categories", "id")`.
+- With a table name, `exists("categories", "id")` is `Rule::exists_in::<i64>("categories", "id")`, which names the field's type. `exists(Category::id)` is `Rule::exists(Category::id)`, which takes the type from the column.
 
 Unless a rule says otherwise, it skips a field that's missing, blank, or `null`. A field's type comes before its rules, so a `String` field already rejects a number, and a `u32` field already rejects `-1`.
 
@@ -840,21 +842,25 @@ pub struct Register {
 <a name="database-records"></a>
 ### Database records
 
-`unique` checks that no row of a table already has the submitted value, such as an email address that's taken. `exists` checks that a row does, such as a category the user picked:
+`unique` checks that no row of a table already has the submitted value, such as an email address that's taken. `exists` checks that a row does, such as a category the user picked. Pass the model's column:
 
 ```rust
+use crate::models::{Category, Post, Tag};
+
 #[laravel::form]
 pub struct StorePost {
-    #[validate(required, max_length = 255, unique("posts"))]
+    #[validate(required, max_length = 255, unique(Post::slug))]
     slug: String,
-    #[validate(required, exists("categories", "id"))]
+    #[validate(required, exists(Category::id))]
     category_id: i64,
-    #[validate(bail, max_items = 20, each(exists("tags", "id")))]
+    #[validate(bail, max_items = 20, each(exists(Tag::id)))]
     tag_ids: Vec<i64>,
 }
 ```
 
-The first argument names the table, and the second names the column. Without a column, the rule uses the field's Rust name, so `slug` above checks `posts.slug`. You may qualify a table with a schema, as in `"app.posts"`. The rules query your default [database connection](database.md), so they need a database driver feature, such as `database-postgres`.
+The rules query the model's table on the model's [database connection](database.md), so they need a database driver feature, such as `database-postgres`. The field's type must match the column's type, so a `String` field with `exists(Category::id)` doesn't compile.
+
+For a table without a model, pass the table's name and then the column's name, as in `exists("categories", "id")`. Without a column name, the rule uses the field's Rust name, so `unique("posts")` on `slug` checks `posts.slug`. You may qualify the table with a schema, as in `"app.posts"`. A table name always queries the default connection.
 
 Each rule checks one value. To check each ID in a list, use `each(exists(..))`. That runs one query per item, so limit the list with `max_items` and add `bail`, which stops a list that's too long before any queries run.
 
@@ -868,12 +874,12 @@ When users update their profile, their current email address is already in the `
 ```rust
 #[laravel::form]
 pub struct UpdateProfile {
-    #[validate(required, email, unique("users", ignore = user))]
+    #[validate(required, email, unique(User::email, ignore = user))]
     email: String,
 }
 ```
 
-A page that edits another record has the same problem. On `PUT /teams/{team}`, the team's own row already holds its current name. Add `ignore = route::<Team>("team")` to skip the team that the URL names:
+A page that edits another record has the same problem. On `PUT /teams/{team}`, the team's own row already holds its current name. Add `ignore = route("team")` to skip the team that the URL names:
 
 ```rust
 use laravel::model::update;
@@ -885,7 +891,7 @@ use crate::models::Team;
 #[laravel::form(fills = Team)]
 #[validate(authenticated)]
 pub struct UpdateTeam {
-    #[validate(required, unique("teams", "name", ignore = route::<Team>("team")))]
+    #[validate(required, unique(Team::name, ignore = route("team")))]
     name: String,
 }
 
@@ -897,7 +903,9 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 }
 ```
 
-Both read the record from the request, never from the submitted input, so a user can't choose the row to skip. `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
+The rule finds the team the same way a `team: Team` handler argument does, so it works for a team route that uses a slug. With a table name, the rule can't tell which model `{team}` names, so name it: `unique("teams", "name", ignore = route::<Team>("team"))`.
+
+`ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
 #### Filtering rows
@@ -905,25 +913,24 @@ Both read the record from the request, never from the submitted input, so a user
 `filter` limits a `unique` or `exists` rule to the rows that meet a [query builder condition](queries.md#conditions). This rule accepts only categories that aren't archived:
 
 ```rust
-use laravel::db::col;
+use crate::models::Category;
 
 #[laravel::form]
 pub struct StorePost {
-    #[validate(required, exists("categories", "id", filter = col("archived_at").is_null()))]
+    #[validate(required, exists(Category::id, filter = Category::archived_at.is_null()))]
     category_id: i64,
 }
 ```
 
-Combine conditions with `&`, `|`, and `!`, as in `filter = col("active").eq(true) & !col("banned").eq(true)`.
+Combine conditions with `&`, `|`, and `!`, as in `filter = Category::active.eq(true) & !Category::hidden.eq(true)`. With a table name, write the condition with `col`, as in `exists("categories", "id", filter = col("archived_at").is_null())`.
 
 On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. To compare a column with that project's key, write `route::<Project>("project")` in the condition. The rule finds the project that `{project}` names and compares the column with its key:
 
 ```rust
-use laravel::db::col;
 use laravel::prelude::*;
 use laravel::validation::Valid;
 
-use crate::models::Project;
+use crate::models::{Label, Project};
 
 #[laravel::form]
 #[validate(authenticated)]
@@ -931,7 +938,7 @@ pub struct StoreIssue {
     #[validate(required, max_length = 255)]
     title: String,
     #[serde(default)]
-    #[validate(max_items = 10, each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+    #[validate(max_items = 10, each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))))]
     label_ids: Vec<i64>,
 }
 
@@ -948,9 +955,10 @@ A label from another project fails with "The selected label_ids.0 is invalid."
 When a condition needs a value from the handler, or a route parameter that isn't a model, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
 
 ```rust
-use laravel::db::col;
 use laravel::prelude::*;
 use laravel::validation::Rule;
+
+use crate::models::Member;
 
 #[laravel::form]
 #[validate(anyone)]
@@ -963,7 +971,7 @@ pub struct StoreInvitation {
 pub async fn store(Params(team): Params<i64>, request: Request) -> laravel::Result<Redirect> {
     let invitation: StoreInvitation = request
         .validate_with(|rules| {
-            rules.field("email", [Rule::unique::<String>("members", "email").filter(col("team_id").eq(team))])
+            rules.field("email", [Rule::unique(Member::email).filter(Member::team_id.eq(team))])
         })
         .await?;
 
@@ -1116,6 +1124,8 @@ A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[v
 A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
 
 ```rust
+use crate::models::Product;
+
 #[laravel::form]
 pub struct StoreOrder {
     #[validate(required, max_items = 50)]
@@ -1126,7 +1136,7 @@ pub struct StoreOrder {
 
 #[laravel::form]
 pub struct OrderItem {
-    #[validate(required, exists("products", "id"))]
+    #[validate(required, exists(Product::id))]
     product_id: i64,
     #[validate(required, min_value = 1)]
     quantity: u32,

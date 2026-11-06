@@ -575,7 +575,7 @@ pub struct Rules(IndexMap<String, Definition>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a list of validation rules",
     label = "expected an array, `Vec`, or tuple of rules",
-    note = "write the rules as `[Rule::required(), Rule::email()]`, or as a tuple to mix rule types: `(Rule::required(), Rule::unique::<String>(..))`"
+    note = "write the rules as `[Rule::required(), Rule::email()]`, or as a tuple to mix rule types: `(Rule::required(), Rule::unique(..))`"
 )]
 pub trait IntoRules<M> {
     /// The rules, in order.
@@ -628,7 +628,7 @@ impl Rules {
 
     /// Append rules for a field, preserving their order. Pass an array or `Vec` of [`Rule`]s, or a
     /// tuple to mix them with rule objects such as `Unique`, as in
-    /// `(Rule::required(), Rule::unique::<String>("users", "email"))`.
+    /// `(Rule::required(), Rule::unique_in::<String>("users", "email"))`.
     #[must_use]
     pub fn field<M>(mut self, name: impl Into<String>, rules: impl IntoRules<M>) -> Self {
         self.0.entry(name.into()).or_default().rules.extend(rules.into_rules());

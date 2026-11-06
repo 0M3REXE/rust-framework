@@ -417,6 +417,8 @@ Two field attributes change how a field fills:
 To keep using `input` after the create, fill from a reference with `..&input`. The create fills the columns with clones of the fields, so you can still read any field afterward, such as a `#[fill(skip)]` field that you handle yourself:
 
 ```rust
+use crate::models::Tag;
+
 #[laravel::form(fills = Post)]
 #[validate(authenticated)]
 pub struct NewPost {
@@ -424,7 +426,7 @@ pub struct NewPost {
     pub title: String,
     #[fill(skip)]
     #[serde(default)]
-    #[validate(max_items = 10, each(exists("tags", "id")))]
+    #[validate(max_items = 10, each(exists(Tag::id)))]
     pub tag_ids: Vec<i64>,
 }
 
