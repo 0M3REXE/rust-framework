@@ -114,7 +114,6 @@ impl CloudDriver {
                 Opened::Due(reserved) => {
                     return Ok(Some(AgentJob {
                         agent: Arc::clone(agent),
-                        sqs: Arc::clone(sqs),
                         message_id: message.id,
                         receipt: message.receipt,
                         queue: queue.to_owned(),
@@ -163,7 +162,6 @@ impl CloudJob {
             Source::Sqs(job) => job.delete().await,
             Source::Agent(job) => {
                 job.agent.processed(job).await?;
-                job.sqs.forget(&job.reserved).await;
                 Ok(Reservation::Held)
             }
         }
@@ -268,7 +266,6 @@ impl ReservedJob for CloudJob {
 
 pub(crate) struct AgentJob {
     agent: Arc<Agent>,
-    sqs: Arc<Sqs>,
     message_id: String,
     receipt: Option<String>,
     queue: String,
@@ -477,8 +474,8 @@ impl Events {
         if socket.is_none() {
             match tokio::time::timeout(Self::TIMEOUT, self.connect()).await {
                 Ok(Ok(connected)) => *socket = Some(connected),
-                Ok(Err(error)) => return self.dropped(&error),
-                Err(_) => return self.dropped(&"connecting timed out"),
+                Ok(Err(error)) => return self.dropped(&event, &error),
+                Err(_) => return self.dropped(&event, &"connecting timed out"),
             }
         }
         let Some(stream) = socket.as_mut() else {
@@ -488,11 +485,11 @@ impl Events {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 *socket = None;
-                self.dropped(&error);
+                self.dropped(&event, &error);
             }
             Err(_) => {
                 *socket = None;
-                self.dropped(&"writing timed out");
+                self.dropped(&event, &"writing timed out");
             }
         }
     }
@@ -509,11 +506,29 @@ impl Events {
         Err(std::io::Error::other(format!("`{path}` is a Unix socket")))
     }
 
-    fn dropped(&self, error: &dyn std::fmt::Display) {
-        tracing::debug!(
+    /// Log a dropped event. A failed job's event is an error, since Laravel Cloud's dashboard
+    /// then never shows the failure.
+    fn dropped(&self, event: &Value, error: &dyn std::fmt::Display) {
+        if event["_cloud_event"] != "failed_job" {
+            tracing::debug!(
+                target: "laravel::queue",
+                socket = %self.address,
+                %error,
+                "A Laravel Cloud queue event couldn't be sent"
+            );
+            return;
+        }
+
+        let job = event
+            .get("job_name")
+            .or_else(|| event.get("id"))
+            .and_then(Value::as_str);
+        tracing::error!(
             target: "laravel::queue",
             socket = %self.address,
             %error,
+            job,
+            queue = event["queue"].as_str(),
             "A Laravel Cloud queue event couldn't be sent"
         );
     }
@@ -561,5 +576,53 @@ mod tests {
         assert_eq!(time.len(), "2026-10-21 13:31:20.123456".len(), "{time}");
         assert_eq!(&time[10..11], " ");
         assert_eq!(&time[19..20], ".");
+    }
+
+    #[tokio::test]
+    async fn a_failed_job_event_that_cant_be_sent_is_an_error_naming_the_job() {
+        #[derive(Clone, Default)]
+        struct Lines(Arc<std::sync::Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Lines {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let lines = Lines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let events = Events::new("unix:///nonexistent/cloud-events.sock");
+
+        events
+            .emit(json!({ "_cloud_event": "queue", "type": "processed", "queue": "emails" }))
+            .await;
+        events
+            .emit(json!({ "_cloud_event": "failed_job", "queue": "emails", "job_name": "App\\Jobs\\SendInvoice" }))
+            .await;
+
+        let bytes = lines.0.lock().unwrap();
+        let logged: Vec<Value> = String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let levels: Vec<_> = logged.iter().map(|line| line["level"].as_str().unwrap()).collect();
+        assert_eq!(levels, ["DEBUG", "ERROR"], "{logged:?}");
+        assert_eq!(
+            logged[1]["fields"]["message"],
+            "A Laravel Cloud queue event couldn't be sent"
+        );
+        assert_eq!(logged[1]["fields"]["job"], "App\\Jobs\\SendInvoice");
+        assert_eq!(logged[1]["fields"]["queue"], "emails");
     }
 }

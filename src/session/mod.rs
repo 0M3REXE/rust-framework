@@ -493,11 +493,14 @@ pub fn csrf_token() -> Result<String> {
 /// Panics outside of the application.
 #[track_caller]
 pub fn csrf_field() -> Result<crate::view::Html> {
-    let token = csrf_token()?;
-    Ok(crate::view::Html::raw(format!(
+    Ok(token_field(&csrf_token()?))
+}
+
+pub(crate) fn token_field(token: &str) -> crate::view::Html {
+    crate::view::Html::raw(format!(
         r#"<input type="hidden" name="_token" value="{}" autocomplete="off">"#,
-        crate::html::escape(&token)
-    )))
+        crate::html::escape(token)
+    ))
 }
 
 #[cfg(test)]

@@ -222,7 +222,7 @@ pub fn notification_channel(args: TokenStream, input: TokenStream) -> TokenStrea
 
 #[proc_macro]
 pub fn slack_markdown(input: TokenStream) -> TokenStream {
-    expand(input, |markdown| Ok(slack::expand_markdown(markdown)))
+    expand(input, slack::expand_markdown)
 }
 
 #[proc_macro_attribute]

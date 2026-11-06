@@ -46,7 +46,7 @@ An HTML form sends the token in a hidden `_token` field. In a [view](templates.m
 <a name="javascript-and-inertia"></a>
 ### JavaScript and Inertia
 
-JavaScript requests usually need no extra work. Laravel Rust puts the token in an `XSRF-TOKEN` cookie on each response, and HTTP clients such as Axios and the [Inertia](inertia.md) client send it back in an `X-XSRF-TOKEN` header automatically.
+JavaScript requests usually need no extra work. The CSRF middleware puts the token in an `XSRF-TOKEN` cookie on each response from a `web` route, and HTTP clients such as Axios and the [Inertia](inertia.md) client send it back in an `X-XSRF-TOKEN` header automatically.
 
 You may also send the token yourself in an `X-CSRF-TOKEN` header, such as from a `<meta>` tag that your page renders with `csrf_token()`. Logging in changes the token, so read it each time you send a request, not once when the page loads.
 
@@ -78,7 +78,7 @@ route
 <a name="stricter-protection"></a>
 ## Stricter protection
 
-If you serve your application only over HTTPS and support only modern browsers, you may rely on `Sec-Fetch-Site` alone. The middleware then rejects every request that the browser doesn't mark as `same-origin` with a `403`:
+If you serve your application only over HTTPS and support only modern browsers, you may rely on `Sec-Fetch-Site` alone. The middleware then stops using tokens, including the `XSRF-TOKEN` cookie, and rejects every request that the browser doesn't mark as `same-origin` with a `403`:
 
 ```rust
 use laravel::http::middleware::PreventRequestForgery;

@@ -405,3 +405,30 @@ async fn unused_signals_fail_tests_even_when_the_command_succeeds() {
         .await
         .assert_successful();
 }
+
+#[test]
+fn an_untrapped_scripted_signal_ahead_of_a_trapped_one_fails_instead_of_hanging() {
+    let (finished, done) = std::sync::mpsc::channel::<()>();
+    let test = std::thread::spawn(move || {
+        let _finished = finished;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            application("Untrapped")
+                .command("work --wait-for-signals=1")
+                .sends_signal(Signal::Terminate)
+                .sends_signal(Signal::Interrupt)
+                .await
+        })
+    });
+
+    assert_ne!(
+        done.recv_timeout(Duration::from_secs(5)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        "the command hung"
+    );
+    let panic = test.join().unwrap_err();
+    let message = panic.downcast_ref::<String>().unwrap();
+    assert!(
+        message.contains("the command doesn't trap the scripted signal Terminate, which is sent before Interrupt"),
+        "{message}"
+    );
+}

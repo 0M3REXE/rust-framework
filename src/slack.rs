@@ -39,8 +39,6 @@ pub use self::channel::Route;
 pub use self::interaction::{__Handle, __Registration};
 pub use self::interaction::{Action, Interaction, interactions};
 pub use self::message::Message;
-#[doc(hidden)]
-pub use self::text::__Fragment;
 pub use self::text::{IntoMarkdown, Markdown, date, link, mention};
 
 /// Format Slack markdown like [`format!`], escaping each argument unless it's [`Markdown`].
@@ -55,7 +53,8 @@ pub use self::text::{IntoMarkdown, Markdown, date, link, mention};
 /// ```
 ///
 /// The format string is markdown you write, so it isn't escaped. Arguments, including those
-/// named inside the braces, are escaped.
+/// named inside the braces, are escaped after their format spec applies, so `{name:>8}` pads
+/// `<b>` to eight characters and then escapes it.
 pub use laravel_rust_macros::slack_markdown as markdown;
 
 /// Make a serializable struct a Slack [`Action`], from the impl holding its async `handle`

@@ -352,6 +352,40 @@ async fn text_bodies_render_their_views_without_escaping_html() {
 }
 
 #[tokio::test]
+async fn mail_views_rendered_during_a_web_request_never_read_its_session() {
+    let root = TempDir::with_files(
+        "mail-session",
+        &[
+            ("resources/views/mail/token.html", "<p>{{ csrf_token() }}</p>"),
+            ("resources/views/mail/old.html", "<p>{{ old(\"email\", \"none\") }}</p>"),
+        ],
+    );
+    let app = configure(&root)
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/send", |request: laravel::http::Request| async move {
+                    let session = request.session()?;
+                    session.flash("_old_input", serde_json::json!({ "email": "taylor@laravel.com" }));
+                    let token = mail::render(Message::new().html(view("mail.token", ())))
+                        .map_or_else(|error| error.to_string(), |email| email.html().unwrap().to_owned());
+                    let old = mail::render(Message::new().html(view("mail.old", ())))?;
+                    Ok::<_, laravel::Error>(format!("{}\n{token}\n{}", session.token(), old.html().unwrap()))
+                });
+            });
+        })
+        .create();
+
+    let body = app.get("/send").await.assert_ok().text();
+    let [session_token, token, old] = body.splitn(3, '\n').collect::<Vec<_>>()[..] else {
+        panic!("{body}");
+    };
+
+    assert!(!token.contains(session_token), "{token}");
+    assert!(token.contains("`csrf_token()` needs a session"), "{token}");
+    assert_eq!(old, "<p>none</p>");
+}
+
+#[tokio::test]
 async fn views_render_the_html_body_and_generate_the_text_body() {
     let root = views();
     let app = configure(&root).with_env("APP_URL", "https://acme.test").create();

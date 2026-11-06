@@ -985,6 +985,13 @@ mod tests {
                 "struct User { id: i64, #[belongs_to_many(related_column = \"user_id\")] friends: BelongsToMany<User> }",
                 "`friends` gives both of its join table's columns the name `user_id`",
             ),
+            (
+                "",
+                "struct User { id: i64, #[has_many] #[serde(default, rename(serialize = \"articles\"))] posts: HasMany<Post> }",
+                "a relation serializes as the entries `posts` and `posts_count` of the model's map, so \
+                 `#[serde(rename)]` can't rename it: rename the field, or the model's keys with \
+                 `#[serde(rename_all = \"..\")]`",
+            ),
         ] {
             let error = syn::parse_str::<Options>(options)
                 .and_then(|options| expand(options, syn::parse_str(input).unwrap()))

@@ -45,11 +45,27 @@ impl Markdown {
 pub trait IntoMarkdown {
     /// The value as Slack markdown.
     fn into_markdown(self) -> Markdown;
+
+    /// The value as Slack markdown, formatted by a `markdown!` placeholder's spec, such as
+    /// `{total:.2}`, before it's escaped...
+    #[doc(hidden)]
+    fn __format(self, format: impl FnOnce(&dyn fmt::Display) -> String) -> Markdown
+    where
+        Self: Sized,
+    {
+        let _ = format;
+
+        self.into_markdown()
+    }
 }
 
 impl IntoMarkdown for Markdown {
     fn into_markdown(self) -> Markdown {
         self
+    }
+
+    fn __format(self, format: impl FnOnce(&dyn fmt::Display) -> String) -> Markdown {
+        Markdown(format(&self.0))
     }
 }
 
@@ -57,11 +73,19 @@ impl IntoMarkdown for &Markdown {
     fn into_markdown(self) -> Markdown {
         self.clone()
     }
+
+    fn __format(self, format: impl FnOnce(&dyn fmt::Display) -> String) -> Markdown {
+        Markdown(format(&self.0))
+    }
 }
 
 impl<T: fmt::Display> IntoMarkdown for T {
     fn into_markdown(self) -> Markdown {
-        Markdown(escape(&self.to_string()))
+        self.__format(|value| value.to_string())
+    }
+
+    fn __format(self, format: impl FnOnce(&dyn fmt::Display) -> String) -> Markdown {
+        Markdown(escape(&format(&self)))
     }
 }
 
@@ -108,28 +132,6 @@ pub fn date(timestamp: impl Into<Timestamp>) -> Markdown {
 /// Keep a value from closing the `<..>` it sits in or starting a label...
 fn link_part(value: &str) -> String {
     value.replace('|', "%7C").replace('<', "%3C").replace('>', "%3E")
-}
-
-/// A `markdown!` argument, which formats as markdown...
-#[doc(hidden)]
-pub struct __Fragment<'a, T: ?Sized>(pub &'a T);
-
-impl<'a, T: ?Sized> fmt::Debug for __Fragment<'a, T>
-where
-    &'a T: IntoMarkdown,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
-    }
-}
-
-impl<'a, T: ?Sized> fmt::Display for __Fragment<'a, T>
-where
-    &'a T: IntoMarkdown,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.into_markdown().as_str())
-    }
 }
 
 /// Text for a part of a message, in plain text or markdown.
@@ -179,6 +181,16 @@ mod tests {
             "<https://x.test/a%7Cb%3Ec|&lt;b&gt;>"
         );
         assert_eq!(mention("U1>").as_str(), "<@U1%3E>");
+    }
+
+    #[test]
+    fn markdown_applies_format_specs_before_escaping() {
+        let (total, name) = (12.5, "<b>");
+
+        assert_eq!(
+            crate::slack::markdown!("{total:.2} [{name:>8}] [{:>9}]", Markdown::raw("<!here>")).as_str(),
+            "12.50 [     &lt;b&gt;] [  <!here>]"
+        );
     }
 
     #[test]

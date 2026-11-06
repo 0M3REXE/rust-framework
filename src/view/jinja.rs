@@ -5,13 +5,13 @@ mod routes;
 use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
-use minijinja::value::{Kwargs, Rest, ValueKind, merge_maps};
+use minijinja::value::{Kwargs, Object, Rest, ValueKind, merge_maps};
 use minijinja::{AutoEscape, Environment, ErrorKind, Output, State, UndefinedBehavior, Value};
 
 use super::{Engine, Format, Html, Template, TemplateError, ViewFinder};
-use crate::context::Context;
 use crate::error::Result;
 use crate::html::escape;
+use crate::session::Session;
 
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
@@ -176,27 +176,21 @@ impl MiniJinja {
         environment.add_function("vendor_asset", |namespace: &str, path: &str| {
             crate::url::vendor_asset(namespace, path)
         });
-        environment.add_function("csrf_token", || {
-            crate::session::csrf_token().map_err(|error| helper_error(&error))
+        environment.add_function("csrf_token", |state: &State| {
+            needed_session(state, "csrf_token").map(|session| session.token())
         });
-        environment.add_function("csrf_field", || {
-            crate::session::csrf_field()
-                .map(|field| Value::from_safe_string(field.into_string()))
-                .map_err(|error| helper_error(&error))
+        environment.add_function("csrf_field", |state: &State| {
+            needed_session(state, "csrf_field")
+                .map(|session| Value::from_safe_string(crate::session::token_field(&session.token()).into_string()))
         });
-        environment.add_function("session", |name: &str| -> Result<Value, minijinja::Error> {
-            let session = Context::current()
-                .and_then(|context| context.session())
-                .ok_or_else(|| {
-                    minijinja::Error::new(
-                        ErrorKind::InvalidOperation,
-                        "`session()` needs a session: use it in routes of the `web` group, which start one",
-                    )
-                })?;
-            Ok(session
-                .get::<serde_json::Value>(name)
-                .map_or_else(|| Value::from(()), |value| json_value(&value)))
-        });
+        environment.add_function(
+            "session",
+            |state: &State, name: &str| -> Result<Value, minijinja::Error> {
+                Ok(needed_session(state, "session")?
+                    .get::<serde_json::Value>(name)
+                    .map_or_else(|| Value::from(()), |value| json_value(&value)))
+            },
+        );
 
         environment.add_function("feature", |name: &str| {
             crate::feature::shared(name)
@@ -204,14 +198,11 @@ impl MiniJinja {
                 .map_err(|message| minijinja::Error::new(ErrorKind::InvalidOperation, message))
         });
         environment.add_function("error", error);
-        environment.add_function("old", |name: &str, default: Option<Value>| {
-            Context::current()
-                .and_then(|context| context.session())
-                .and_then(|session| session.old(name))
-                .map_or_else(
-                    || default.unwrap_or_else(|| Value::from(())),
-                    |value| json_value(&value),
-                )
+        environment.add_function("old", |state: &State, name: &str, default: Option<Value>| {
+            session(state).and_then(|session| session.old(name)).map_or_else(
+                || default.unwrap_or_else(|| Value::from(())),
+                |value| json_value(&value),
+            )
         });
 
         for configure in template.minijinja {
@@ -238,7 +229,11 @@ impl Engine for MiniJinja {
             .iter()
             .map(|(name, markup)| (name.as_str(), Value::from_safe_string(markup.as_str().to_owned())))
             .collect();
+        let session = template
+            .session()
+            .map(|session| Value::from_iter([(SESSION, Value::from_object(TemplateSession(session.clone())))]));
         let context = merge_maps([
+            session.unwrap_or_default(),
             prepared.shared.clone(),
             json_map(layers.request),
             json_map(layers.view),
@@ -266,6 +261,32 @@ impl fmt::Debug for MiniJinja {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MiniJinja").finish_non_exhaustive()
     }
+}
+
+/// The context key of the session the template was rendered with, which no template variable can name.
+const SESSION: &str = "laravel::session";
+
+#[derive(Debug)]
+struct TemplateSession(Session);
+
+impl Object for TemplateSession {}
+
+/// The session the template was rendered with, never the current request's: an email
+/// rendered during a request has none.
+fn session(state: &State<'_, '_>) -> Option<Session> {
+    state
+        .lookup(SESSION)?
+        .downcast_object_ref::<TemplateSession>()
+        .map(|session| session.0.clone())
+}
+
+fn needed_session(state: &State<'_, '_>, helper: &str) -> Result<Session, minijinja::Error> {
+    session(state).ok_or_else(|| {
+        minijinja::Error::new(
+            ErrorKind::InvalidOperation,
+            format!("`{helper}()` needs a session: use it in routes of the `web` group, which start one"),
+        )
+    })
 }
 
 fn json_map(map: &serde_json::Map<String, serde_json::Value>) -> Value {
