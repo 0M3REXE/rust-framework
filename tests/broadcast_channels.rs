@@ -101,9 +101,9 @@ async fn plain_private_decisions_support_named_functions_and_extractors() {
         ("single.20", 403),
         ("named.20", 403),
         ("multiple.20", 403),
-        ("single.invalid", 404),
-        ("named.invalid", 404),
-        ("multiple.invalid", 404),
+        ("single.invalid", 403),
+        ("named.invalid", 403),
+        ("multiple.invalid", 403),
     ] {
         app.post("/broadcasting/auth")
             .json(json!({"socket_id": "3.97", "channel_name": format!("private-{channel}"), "proof": "trusted"}))
@@ -152,8 +152,8 @@ async fn plain_presence_decisions_sign_members_and_deny_without_falling_through(
         ("denied.19", 403),
         ("single.20", 403),
         ("named.20", 403),
-        ("single.invalid", 404),
-        ("named.invalid", 404),
+        ("single.invalid", 403),
+        ("named.invalid", 403),
     ] {
         app.post("/broadcasting/auth")
             .json(json!({"socket_id": "3.97", "channel_name": format!("presence-{channel}")}))
@@ -483,4 +483,142 @@ async fn callbacks_read_the_channel_parameters_from_the_request() {
         .json(json!({"socket_id": "3.97", "channel_name": "private-orders.7"}))
         .await
         .assert_ok();
+}
+
+#[cfg(feature = "database-sqlite")]
+mod models {
+    use laravel::broadcast::{self, Channels};
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db;
+    use laravel::event::Event;
+    use laravel::model::{BelongsTo, create, model};
+    use laravel::testing::MakesHttpRequests;
+    use serde::Serialize;
+    use serde_json::json;
+
+    use super::{configure, signature};
+
+    #[model(route_key = "slug")]
+    #[derive(Clone, Debug, Serialize)]
+    pub struct Team {
+        pub id: i64,
+        pub slug: String,
+    }
+
+    #[model]
+    #[derive(Clone, Debug, Serialize)]
+    pub struct Order {
+        pub id: i64,
+        pub team_id: i64,
+        pub total: i64,
+        #[belongs_to]
+        pub team: BelongsTo<Team>,
+    }
+
+    #[derive(Event)]
+    #[event(broadcast(private = "teams.{team}.orders.{order}"))]
+    struct OrderShipped {
+        team: Team,
+        order: Order,
+    }
+
+    fn application() -> laravel::Application {
+        let mut channels = Channels::default();
+        channels.private("teams.{team}", |team: Team| async move { Ok(team.slug != "closed") });
+        channels.private("teams.{team}.orders.{order}", |team: Team, order: Order| async move {
+            Ok(order.team_id == team.id && order.total < 100)
+        });
+
+        configure()
+            .with_config(|config, _| {
+                let mut connection = ConnectionConfig::new("sqlite::memory:");
+                connection.max_connections = 1;
+                config.database.default = "app".into();
+                config.database.add_connection("app", connection);
+            })
+            .with_routing(move |routing, _| {
+                routing.routes(move |routes| {
+                    routes.post("/broadcasting/auth", channels);
+                });
+            })
+            .create()
+    }
+
+    #[tokio::test]
+    async fn channel_callbacks_bind_models_by_route_key_and_refuse_missing_ones() -> laravel::Result<()> {
+        let app = application();
+        let (laravel, order) = app
+            .scope(async || {
+                db::default_connection()?
+                    .schema()
+                    .create("teams", |table| {
+                        table.id();
+                        table.string("slug");
+                    })
+                    .await?;
+                db::default_connection()?
+                    .schema()
+                    .create("orders", |table| {
+                        table.id();
+                        table.big_integer("team_id");
+                        table.big_integer("total");
+                    })
+                    .await?;
+                let laravel = create!(Team { id: 7, slug: "laravel" }).await?;
+                create!(Team { id: 8, slug: "closed" }).await?;
+                let order = create!(Order {
+                    id: 42,
+                    team: &laravel,
+                    total: 10
+                })
+                .await?;
+                create!(Order {
+                    id: 43,
+                    team_id: 8,
+                    total: 10
+                })
+                .await?;
+                create!(Order {
+                    id: 44,
+                    team: &laravel,
+                    total: 500
+                })
+                .await?;
+                Ok::<_, laravel::Error>((laravel, order))
+            })
+            .await?;
+
+        let broadcasts = app.scope(async || broadcast::fake()).await;
+        app.scope(async || OrderShipped { team: laravel, order }.dispatch().await)
+            .await?;
+        broadcasts
+            .assert_broadcasted_where::<OrderShipped>(|event| event.channels == ["private-teams.laravel.orders.42"]);
+
+        for channel in ["private-teams.laravel", "private-teams.laravel.orders.42"] {
+            app.post("/broadcasting/auth")
+                .json(json!({"socket_id": "3.97", "channel_name": channel}))
+                .await
+                .assert_ok()
+                .assert_exact_json(json!({"auth": signature("key", "secret", &format!("3.97:{channel}"))}));
+        }
+        for channel in [
+            // The callback refuses...
+            "private-teams.closed",
+            "private-teams.laravel.orders.44",
+            // No team has the slug, or no order has the key...
+            "private-teams.7",
+            "private-teams.laravel.orders.99",
+            // The key doesn't parse...
+            "private-teams.laravel.orders.forty-two",
+            // The order belongs to another team...
+            "private-teams.laravel.orders.43",
+        ] {
+            app.post("/broadcasting/auth")
+                .json(json!({"socket_id": "3.97", "channel_name": channel}))
+                .await
+                .assert_forbidden();
+        }
+
+        Ok(())
+    }
 }

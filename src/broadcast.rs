@@ -59,6 +59,53 @@ pub use fake::{BroadcastFake, Broadcasted, fake};
 #[doc(hidden)]
 pub use serde_json as __serde_json;
 
+/// How `#[event(broadcast(..))]` fills a channel placeholder: a model by its route key, so a
+/// channel callback binds it back, and any other field by its `Display`. Chosen by autoref
+/// specialization.
+///
+/// An `Option` has no `Display`, so it can't fill a placeholder, rather than filling it with an
+/// empty segment:
+///
+/// ```compile_fail
+/// use laravel::event::Event;
+///
+/// #[derive(Event)]
+/// #[event(broadcast(private = "users.{user_id}"))]
+/// struct Invited {
+///     user_id: Option<i64>,
+/// }
+/// ```
+#[doc(hidden)]
+pub mod __placeholder {
+    use std::fmt::Display;
+
+    use crate::routing::RouteModel;
+    use crate::url::RouteParam;
+
+    #[derive(Debug)]
+    pub struct Part<'a, T: ?Sized>(pub &'a T);
+
+    pub trait RoutePart {
+        fn part(&self) -> String;
+    }
+
+    impl<T: RouteModel + RouteParam> RoutePart for &Part<'_, T> {
+        fn part(&self) -> String {
+            self.0.to_route_param()
+        }
+    }
+
+    pub trait DisplayPart {
+        fn part(&self) -> String;
+    }
+
+    impl<T: Display + ?Sized> DisplayPart for Part<'_, T> {
+        fn part(&self) -> String {
+            self.0.to_string()
+        }
+    }
+}
+
 /// A destination for a broadcast. Constructors take the logical name, without a
 /// `private-` or `presence-` prefix.
 #[derive(Debug, Clone, PartialEq, Eq)]

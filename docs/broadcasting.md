@@ -86,18 +86,18 @@ This publishes an `OrderShipped` event to the `private-orders.42` channel, with 
 <a name="channels"></a>
 ### Channels
 
-Use `public`, `private`, or `presence` to choose each channel's type, and repeat them to publish to several channels. Each `{field}` placeholder shows a field of the event, and may name a private field:
+Use `public`, `private`, or `presence` to choose each channel's type, and repeat them to publish to several channels. Each `{field}` placeholder shows a field of the event, and may name a private field. A [model](models.md) field shows its route key, so a [channel callback](#authorizing-subscriptions) can take the model back:
 
 ```rust
 #[derive(Event)]
 #[event(broadcast(
     name = "order.shipped",
-    private = "orders.{order_id}",
+    private = "orders.{order}",
     private = "users.{user_id}",
     public = "shipping",
 ))]
 pub struct OrderShipped {
-    pub order_id: i64,
+    pub order: Order,
     pub user_id: i64,
 }
 ```
@@ -161,7 +161,7 @@ impl Broadcast for OrderUpdated {
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
 
-Before a browser may subscribe to a private or presence channel, your application must say yes. The skeleton registers channels in `src/routes/channels.rs`, and serves Echo's authorization requests at `POST /broadcasting/auth`. Each channel takes a pattern and a callback, which may take the same arguments as a [handler](handlers.md), such as `Auth` and `Params`.
+Before a browser may subscribe to a private or presence channel, your application must say yes. The skeleton registers channels in `src/routes/channels.rs`, and serves Echo's authorization requests at `POST /broadcasting/auth`. Each channel takes a pattern and a callback, which may take the same arguments as a [handler](handlers.md), such as `Auth`, `Params`, and models.
 
 Say your application has an `Order` [model](models.md), and each user belongs to a team through a `team_id` column. These routes let a user subscribe to their own orders, and to their team's presence channel:
 
@@ -174,12 +174,10 @@ pub fn routes(channel: &mut Channels) {
     channel.presence("teams.{team}", team);
 }
 
-async fn order(Params(order): Params<i64>, auth: Auth<User>) -> laravel::Result<bool> {
+async fn order(order: Order, auth: Auth<User>) -> laravel::Result<bool> {
     let Some(user) = auth.user().await? else {
         return Ok(false);
     };
-
-    let order = Order::find_or_fail(order).await?;
 
     Ok(order.user_id == user.id)
 }
@@ -200,6 +198,8 @@ async fn team(Params(team): Params<i64>, auth: Auth<User>) -> laravel::Result<Op
 A private channel's callback returns `true` to let the user subscribe. A presence channel's callback returns the `Member` that the channel's other subscribers see, or `None` to refuse. Return only the member information every subscriber may see.
 
 Patterns leave out the `private-` or `presence-` prefix, and each `{parameter}` matches one dot-separated part of the channel name. A browser can't subscribe to a private or presence channel that you didn't register.
+
+A callback takes a model as a handler does, by the [route parameter](models.md#route-model-binding) named after it, so `order: Order` reads `{order}`. In `teams.{team}.orders.{order}`, the order binds only when it belongs to the team. When no row matches, or the parameter doesn't parse, the endpoint refuses the subscription with a 403 before the callback runs.
 
 > [!WARNING]
 > Registering a channel doesn't log anyone in. A callback that returns `true` without checking the user lets guests subscribe too.

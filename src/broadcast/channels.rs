@@ -74,8 +74,10 @@ struct Route {
 ///
 /// Patterns leave out the `private-` or `presence-` prefix. Matching is case-sensitive and covers
 /// the whole name. A `{parameter}` matches one nonempty dot-separated segment, and `Params` reads
-/// the channel's captures, not the endpoint's. Unregistered, unsupported, and encrypted channels
-/// are denied with a `403`.
+/// the channel's captures, not the endpoint's. A handler that takes a model binds it by the
+/// capture named after it, as a route handler does. Unregistered, unsupported, and encrypted
+/// channels are denied with a `403`, and so are channels whose model has no row or whose capture
+/// doesn't parse.
 ///
 /// The endpoint accepts `socket_id` and `channel_name` as form fields or JSON, and returns a
 /// `400` for a malformed channel name or socket ID before any handler runs. The server builds and
@@ -360,6 +362,17 @@ where
     }
 }
 
+/// An extractor's rejection, where a channel name whose model is missing or whose parameter
+/// doesn't parse denies the subscription instead of being a 404.
+fn rejected(rejection: impl IntoResponse) -> Response {
+    let response = rejection.into_response();
+    if response.status() == http::StatusCode::NOT_FOUND {
+        return crate::abort(403).into_response();
+    }
+
+    response
+}
+
 macro_rules! channel_handler {
     ($($part:ident : $value:ident,)* ; $last:ident : $last_value:ident) => {
         impl<F, Fut, D, M, $($part,)* $last> ChannelHandler<(M, $($part,)* $last), D> for F
@@ -374,9 +387,9 @@ macro_rules! channel_handler {
             fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>> {
                 Box::pin(async move {
                     let (mut parts, body) = request.into_parts();
-                    $(let $value = $part::from_request_parts(&mut parts, &()).await.map_err(IntoResponse::into_response)?;)*
+                    $(let $value = $part::from_request_parts(&mut parts, &()).await.map_err(rejected)?;)*
                     let request = axum::extract::Request::from_parts(parts, body);
-                    let $last_value = $last::from_request(request, &()).await.map_err(IntoResponse::into_response)?;
+                    let $last_value = $last::from_request(request, &()).await.map_err(rejected)?;
                     self($($value,)* $last_value).await.into_decision().map_err(IntoResponse::into_response)
                 })
             }
@@ -394,9 +407,7 @@ where
 {
     fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>> {
         Box::pin(async move {
-            let argument = A::from_request(request, &())
-                .await
-                .map_err(IntoResponse::into_response)?;
+            let argument = A::from_request(request, &()).await.map_err(rejected)?;
             self(argument)
                 .await
                 .into_decision()
