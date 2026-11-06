@@ -51,7 +51,7 @@ For work that takes more than a few seconds, [dispatch a queued job](queues.md#d
 <a name="scheduling-commands-and-programs"></a>
 ### Scheduling commands and programs
 
-`command` runs one of your [console commands](console.md#writing-commands) in a new process of your application. Write the command line as you'd type it. The scheduler splits it into words the way a shell does, but runs no shell, so `$HOME` and `*` stay as written:
+`command` runs one of your [console commands](console.md#writing-commands) in a new process of your application. Write the command line as you would type it. The scheduler splits it into words the way a shell does, but runs no shell, so `$HOME` and `*` stay as written:
 
 ```rust
 schedule.command("emails:send Taylor --force").daily_at("08:00");

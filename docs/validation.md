@@ -873,7 +873,9 @@ pub struct UpdateProfile {
 }
 ```
 
-On a page that edits another record, such as `PUT /teams/{team}`, `ignore = route("team")` skips the row that the route parameter names. Both read the ID from the request, never from the submitted input, so a user can't choose the row to skip.
+When the session guard finds users with [`model::Users`](authentication.md#registering-a-guard), the rule finds the user's row by the model's key column, such as `account_id`. With another user provider, it compares the user's ID with `id`.
+
+On a page that edits another record, such as `PUT /teams/7`, `ignore = route("team")` skips the row whose `id` is the text of the `{team}` parameter. Both forms read the ID from the request, never from the submitted input, so a user can't choose the row to skip.
 
 When the route names a model, write `ignore = route::<Team>("team")`. The rule finds the team as route model binding does and skips its row by its key, even when the route names the team by its slug:
 
@@ -899,7 +901,23 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 }
 ```
 
-`ignore = user` skips the user's row by the user model's key too, when the session guard finds users with [`model::Users`](authentication.md#registering-a-guard). If the session guard doesn't use `model::Users`, `ignore = user` compares the ID with `id`, and a plain `ignore = route("team")` always compares the parameter's text with `id`. To compare the ID with another column, name the column, as in `ignore = user("uuid")` or `ignore = route("team", "slug")`.
+To compare the ID with a column other than the key, name the column after the parameter or after `user`:
+
+```rust
+#[laravel::form]
+pub struct RenameTeam {
+    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
+    name: String,
+}
+
+#[laravel::form]
+pub struct UpdateHandle {
+    #[validate(required, unique("users", "handle", ignore = user("uuid")))]
+    handle: String,
+}
+```
+
+On `PUT /teams/omega`, the first rule skips the team whose `slug` is `omega`. The second skips the row whose `uuid` column holds the logged-in user's ID.
 
 `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 

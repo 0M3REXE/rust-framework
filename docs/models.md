@@ -414,7 +414,7 @@ Two field attributes change how a field fills:
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
 
-To read a skipped field after the create, fill from a reference with `..&input`. It fills the columns with copies of the fields and leaves `input` usable:
+To keep using `input` after the create, fill from a reference with `..&input`. The create fills the columns with clones of the fields, so you can still read any field afterward, such as a `#[fill(skip)]` field that you handle yourself:
 
 ```rust
 #[laravel::form(fills = Post)]
@@ -437,7 +437,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
 }
 ```
 
-`update!(post { ..&input })` and the builders' `fill(&input)` work the same way. Each filled field's type must implement `Clone`, as `String`, `Option`, `Sometimes`, and `Password` do.
+`update!(post { ..&input })`, `Post::create().fill(&input)`, and `post.update().fill(&input)` also take a reference, clone the filled fields, and leave `input` usable. Filling from a reference needs each filled field's type to implement `Clone`. The standard library's types and Laravel Rust's field types, such as `Sometimes` and `Password`, already do, so derive `Clone` only on your own types, such as an enum.
 
 A `Sometimes` field fills its column only when the request sends the field, for an API or a form that sends only what changed. [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends) shows how.
 
