@@ -355,9 +355,9 @@ impl Arguments {
                     }
                     (None, Some(column)) => match self {
                         Self::UniqueLookup => {
-                            quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#column))
+                            quote_spanned!(at=> ::laravel::validation::Rule::__unique_field::<#ty, _, _>(#column))
                         }
-                        _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#column)),
+                        _ => quote_spanned!(at=> ::laravel::validation::Rule::__exists_field::<#ty, _, _>(#column)),
                     },
                     (None, None) => unreachable!("the rule names a table or a column"),
                 };

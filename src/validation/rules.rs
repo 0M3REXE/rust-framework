@@ -1151,9 +1151,10 @@ impl Rule {
     /// Require a value that no row of the model's table has in `column`, such as an email address
     /// that no other user has. The rule queries the model's connection.
     ///
-    /// `T` is the field's Rust type, and it must compare with the column's type, so an `i64` field
-    /// doesn't compile against a `String` column. The rule decodes the submitted value as `T` and
-    /// binds it, so form text like `"42"` matches an integer column. If the value doesn't decode, the
+    /// The rule decodes the submitted value as the column's type and binds it, so form text like
+    /// `"42"` matches an integer column. In a derive attribute, the rule decodes the value as the
+    /// field's type instead, and a field whose type doesn't compare with the column's type doesn't
+    /// compile. If the value doesn't decode, the
     /// rule passes, and the field reports its type error. A value the database can't store, such as
     /// a `u64` above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails
     /// without a query. Text comparisons follow the column's collation.
@@ -1173,22 +1174,35 @@ impl Rule {
     ///
     /// let rules = Rules::new().field(
     ///     "email",
-    ///     (Rule::required(), Rule::email(), Rule::unique::<String>(User::email).ignore_user()),
+    ///     (Rule::required(), Rule::email(), Rule::unique(User::email).ignore_user()),
     /// );
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn unique<T>(column: impl super::LookupColumn<T>) -> super::Unique
+    pub fn unique<M, C>(column: crate::model::Column<M, C>) -> super::Unique
     where
-        T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+        M: crate::model::Model,
+        C: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        let (table, column, connection) = column.__lookup();
-        super::Unique::new::<T>(table.to_owned(), column.to_owned(), connection)
+        super::Unique::new::<C>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::unique`] for a field of type `T`, which `#[validate(unique(Model::column))]` writes, so
+    /// a field of another type than the column doesn't compile.
+    #[doc(hidden)]
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn __unique_field<T, M, C>(column: crate::model::Column<M, C>) -> super::Unique
+    where
+        M: crate::model::Model,
+        T: crate::model::ComparableTo<C> + serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Unique::new::<T>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
     }
 
     /// [`Rule::unique`] for a table without a model. Either name may include a schema, as in
-    /// `"app.users"`. The rule queries the default connection, and `T` isn't checked against the
-    /// column's type.
+    /// `"app.users"`. The rule queries the default connection. `T` is the field's Rust type, which the
+    /// rule decodes the submitted value as. It isn't checked against the column's type.
     ///
     /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
     /// Rust name. A serde rename changes only the input name. With a table name, `ignore` names the
@@ -1209,8 +1223,8 @@ impl Rule {
     }
 
     /// Require a value that a row of the model's table has in `column`, such as the ID of a
-    /// category that exists. The rule queries the model's connection. `T` is the field's Rust type,
-    /// as for [`Rule::unique`].
+    /// category that exists. The rule queries the model's connection and decodes the value as the
+    /// column's type, as for [`Rule::unique`].
     ///
     /// The constructor returns the [`Exists`](super::Exists) builder, so you can filter the rows it
     /// accepts. To list it with other rules, pass the rules as a tuple.
@@ -1220,26 +1234,41 @@ impl Rule {
     /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
     /// use laravel::validation::{Rule, Rules};
     ///
-    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists::<i64>(Category::id)));
+    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists(Category::id)));
     /// ```
     ///
-    /// A field of another type doesn't compile:
+    /// In a derive attribute, a field of another type than the column doesn't compile:
     ///
     /// ```compile_fail
     /// # use laravel::model::model;
     /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
-    /// use laravel::validation::Rule;
-    ///
-    /// let rule = Rule::exists::<String>(Category::id);
+    /// #[derive(serde::Deserialize, laravel::validation::Validate)]
+    /// struct StorePost {
+    ///     #[validate(exists(Category::id))]
+    ///     category_id: String,
+    /// }
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn exists<T>(column: impl super::LookupColumn<T>) -> super::Exists
+    pub fn exists<M, C>(column: crate::model::Column<M, C>) -> super::Exists
     where
-        T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+        M: crate::model::Model,
+        C: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        let (table, column, connection) = column.__lookup();
-        super::Exists::new::<T>(table.to_owned(), column.to_owned(), connection)
+        super::Exists::new::<C>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::exists`] for a field of type `T`, which `#[validate(exists(Model::column))]` writes, so
+    /// a field of another type than the column doesn't compile.
+    #[doc(hidden)]
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn __exists_field<T, M, C>(column: crate::model::Column<M, C>) -> super::Exists
+    where
+        M: crate::model::Model,
+        T: crate::model::ComparableTo<C> + serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Exists::new::<T>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
     }
 
     /// [`Rule::exists`] for a table without a model. Either name may include a schema, as in

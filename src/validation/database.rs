@@ -60,26 +60,6 @@ struct Lookup {
     declared: &'static Location<'static>,
 }
 
-/// A model column that [`Rule::unique`](super::Rule::unique) and
-/// [`Rule::exists`](super::Rule::exists) look up values of type `T` in, such as
-/// `User::email`. A field's type must compare with the column's type, as the column's `eq` does.
-#[diagnostic::on_unimplemented(
-    message = "a `{T}` field can't be looked up in `{Self}`",
-    label = "expected a model column whose type a `{T}` compares with",
-    note = "look up a field in a column of the same type, such as an `i64` field in `Category::id`"
-)]
-pub trait LookupColumn<T> {
-    /// The table, the column, and the connection, or `None` for the default connection.
-    #[doc(hidden)]
-    fn __lookup(self) -> (&'static str, &'static str, Option<&'static str>);
-}
-
-impl<M: Model, C, T: crate::model::ComparableTo<C>> LookupColumn<T> for crate::model::Column<M, C> {
-    fn __lookup(self) -> (&'static str, &'static str, Option<&'static str>) {
-        (M::META.table, self.name(), M::META.connection)
-    }
-}
-
 /// A `filter = ..` condition that reads the request's route models, as `#[validate]` writes it.
 #[doc(hidden)]
 pub type RouteCondition = for<'r> fn(&'r Request) -> BoxFuture<'r, crate::Result<Option<Condition>>>;

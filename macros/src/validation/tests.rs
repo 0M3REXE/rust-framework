@@ -189,8 +189,8 @@ fn database_rules_take_a_typed_column() {
     .unwrap()
     .to_string();
     for expected in [
-        "Rule :: unique :: < String > (Team :: name) . __ignore_route_of (Team :: name , \"team\")",
-        "Rule :: exists :: < i64 > (Label :: id)",
+        "Rule :: __unique_field :: < String , _ , _ > (Team :: name) . __ignore_route_of (Team :: name , \"team\")",
+        "Rule :: __exists_field :: < i64 , _ , _ > (Label :: id)",
         "Label :: project_id . eq (__laravel_route_0)",
     ] {
         assert!(result.contains(expected), "{expected}\n{result}");

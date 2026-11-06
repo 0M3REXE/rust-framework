@@ -97,7 +97,7 @@ mod database;
 mod passwords;
 mod sometimes;
 #[cfg(feature = "database")]
-pub use database::{Exists, LookupColumn, Unique};
+pub use database::{Exists, Unique};
 pub use sometimes::Sometimes;
 mod dates;
 mod files;
@@ -575,7 +575,7 @@ pub struct Rules(IndexMap<String, Definition>);
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a list of validation rules",
     label = "expected an array, `Vec`, or tuple of rules",
-    note = "write the rules as `[Rule::required(), Rule::email()]`, or as a tuple to mix rule types: `(Rule::required(), Rule::unique::<String>(..))`"
+    note = "write the rules as `[Rule::required(), Rule::email()]`, or as a tuple to mix rule types: `(Rule::required(), Rule::unique(..))`"
 )]
 pub trait IntoRules<M> {
     /// The rules, in order.
