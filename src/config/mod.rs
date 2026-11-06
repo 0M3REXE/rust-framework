@@ -50,6 +50,7 @@ pub mod server;
 pub mod session;
 pub mod slack;
 pub mod sms;
+pub mod social;
 mod unknown_value;
 
 pub use self::driver_settings::DriverSettings;
@@ -213,6 +214,8 @@ pub struct Config {
     pub slack: slack::Slack,
     /// Named SMS senders and the default `from` number.
     pub sms: sms::Sms,
+    /// The OAuth clients for social login.
+    pub social: social::Social,
     /// The application's own sections, by type.
     sections: Sections,
     /// The environment problems of each derived section, until the section is replaced.
@@ -247,6 +250,7 @@ impl Config {
             server: server::Server::from_env(env),
             slack: slack::Slack::from_env(env),
             sms: sms::Sms::from_env(env),
+            social: social::Social::from_env(env),
             sections: Sections::default(),
             section_problems: IndexMap::new(),
         }

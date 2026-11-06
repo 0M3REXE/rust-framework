@@ -124,6 +124,7 @@ mod session_stores;
 mod signed;
 mod slack;
 mod sms;
+mod social;
 mod sse;
 mod storage;
 mod storage_http;

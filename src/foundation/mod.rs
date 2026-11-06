@@ -964,6 +964,7 @@ fn assemble(
     let mail = crate::mail::MailManager::new(&shared.config.mail, &mail, &shared.services.container());
     shared.services.insert(Arc::new(mail));
     shared.services.insert(Arc::new(crate::sms::Fakes::default()));
+    shared.services.insert(Arc::new(crate::auth::social::Fakes::default()));
     shared.services.insert(Arc::new(crate::notification::Fakes::default()));
     if !queue_bound {
         let manager = crate::queue::QueueManager::new(&shared.config.queue, queue, shared.services.container());

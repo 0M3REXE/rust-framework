@@ -48,6 +48,7 @@ mod pages;
 mod passwords;
 mod policy;
 mod remember_token;
+pub mod social;
 mod verification;
 
 use std::any::{Any, type_name};
