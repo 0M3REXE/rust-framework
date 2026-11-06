@@ -117,13 +117,14 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     /// The model the relation returns.
     type Related: Model;
 
-    /// Load this relation and, into each related model, `relation`.
+    /// Load this relation and, into each related model, `relations`: one relation, or a tuple of
+    /// them, such as `Post::comments.with((Comment::author, Comment::likes))`.
     ///
     /// # Panics
-    /// Panics when `self` isn't a relation method that `#[model]` generated.
+    /// Panics when `self`, or one of `relations`, isn't a relation method that `#[model]` generated.
     #[track_caller]
-    fn with(self, relation: impl IntoEager<Self::Related>) -> Eager<M, Self::Related> {
-        Eager::new(self.__relation(), __query::<Self::Related>()).with(relation)
+    fn with(self, relations: impl IntoEager<Self::Related>) -> Eager<M, Self::Related> {
+        Eager::new(self.__relation(), __query::<Self::Related>()).with(relations)
     }
 
     /// Load this relation with the related query's clauses, such as filters, an ordering, and a
@@ -151,16 +152,16 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     #[doc(hidden)]
     #[track_caller]
     fn __relation(self) -> &'static dyn AnyRelation<M, Self::Related> {
-        M::__relation(TypeId::of::<Self>())
-            .and_then(|relation| relation.downcast_ref::<&'static dyn AnyRelation<M, Self::Related>>())
-            .copied()
-            .unwrap_or_else(|| {
-                panic!(
-                    "`{}` isn't a relation of `{}`; pass a method that `#[model]` generates for a relation field",
-                    type_name::<Self>(),
-                    M::META.name,
-                )
-            })
+        let relation = M::__relation(TypeId::of::<Self>())
+            .and_then(|relation| relation.downcast_ref::<&'static dyn AnyRelation<M, Self::Related>>());
+        let Some(relation) = relation else {
+            panic!(
+                "`{}` isn't a relation of `{}`; pass a method that `#[model]` generates for a relation field",
+                type_name::<Self>(),
+                M::META.name,
+            );
+        };
+        *relation
     }
 }
 
@@ -217,9 +218,13 @@ impl<M: Model, N: Model> Eager<M, N> {
         }
     }
 
-    /// Also load `relation` into each related model.
-    pub fn with(mut self, relation: impl IntoEager<N>) -> Self {
-        self.query = self.query.with(relation);
+    /// Also load `relations` into each related model: one relation, or a tuple of them.
+    ///
+    /// # Panics
+    /// Panics when one of `relations` isn't a relation method that `#[model]` generated.
+    #[track_caller]
+    pub fn with(mut self, relations: impl IntoEager<N>) -> Self {
+        self.query = self.query.with(relations);
         self
     }
 
