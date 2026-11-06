@@ -92,7 +92,7 @@ pub(crate) fn expand_update(input: TokenStream) -> syn::Result<TokenStream> {
     for (index, Field { ident, value }) in literal.fields.iter().enumerate() {
         let local = Ident::new(&format!("__laravel_{index}"), Span::mixed_site());
         let value = match value {
-            Value::Expr(value) => quote!(#value),
+            Value::Expr(value) => column_value(value),
             Value::Shorthand => quote!(#ident),
             Value::Add(amount) => quote!(::laravel::model::Increment(#amount)),
             Value::Subtract(amount) => quote!(::laravel::model::Decrement(#amount)),
@@ -117,7 +117,10 @@ fn create(literal: &Literal, checked: bool) -> TokenStream {
         Some(Rest::Elsewhere) | None => None,
     };
     let setters = literal.fields.iter().map(|Field { ident, value }| match value {
-        Value::Expr(value) => quote!(.#ident(#value)),
+        Value::Expr(value) => {
+            let value = column_value(value);
+            quote!(.#ident(#value))
+        }
         Value::Shorthand => quote!(.#ident(#ident)),
         Value::Create(related) => {
             let related = create(related, false);
@@ -144,6 +147,17 @@ fn create(literal: &Literal, checked: bool) -> TokenStream {
     };
 
     quote!({ #check #start #fill #(#setters)* })
+}
+
+/// A field's value, with a literal `None` typed by the column it clears, since an `Option` column
+/// takes more than one kind of `Option`.
+fn column_value(value: &Expr) -> TokenStream {
+    match value {
+        Expr::Path(path) if path.qself.is_none() && path.path.is_ident("None") => {
+            quote_spanned!(path.span()=> ::laravel::model::Null(::core::marker::PhantomData))
+        }
+        value => quote!(#value),
+    }
 }
 
 /// Whether `path` starts with `Self`, which a constant inside a function body can't name.

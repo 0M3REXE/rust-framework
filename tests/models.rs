@@ -1,9 +1,10 @@
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use laravel::auth::{Access, Authenticatable, RememberToken, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Value};
-use laravel::hash::PasswordHash;
+use laravel::hash::{Password, PasswordHash};
 use laravel::model::{BelongsTo, Draft, Fill, Hooks, ModelNotFound, create, model, update};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
@@ -508,6 +509,263 @@ async fn borrowed_strings_fill_and_update_optional_columns() -> laravel::Result<
         let nickname = "otwell".to_string();
         update!(user { nickname: &nickname }).await?;
         assert_eq!(User::find_or_fail(user.id).await?.nickname.as_deref(), Some("otwell"));
+
+        let profile = User::find_or_fail(user.id).await?;
+        let renamed = create!(User {
+            name: Cow::Borrowed("Abigail"),
+            email: "abigail@laravel.com",
+            password: "secret",
+            nickname: profile.nickname.as_deref(),
+        })
+        .await?;
+        assert_eq!(renamed.name, "Abigail");
+        assert_eq!(renamed.nickname.as_deref(), Some("otwell"));
+
+        update!(user {
+            nickname: Some(name.as_str())
+        })
+        .await?;
+        assert_eq!(User::find_or_fail(user.id).await?.nickname.as_deref(), Some("Taylor"));
+        update!(user { nickname: Some(&email) }).await?;
+        assert_eq!(
+            User::find_or_fail(user.id).await?.nickname.as_deref(),
+            Some("taylor@laravel.com")
+        );
+        let handle: Cow<'_, str> = Cow::Owned("tay".to_string());
+        update!(user {
+            name: Cow::Owned("Taylor Otwell".to_string()),
+            nickname: handle
+        })
+        .await?;
+        let stored = User::find_or_fail(user.id).await?;
+        assert_eq!(
+            (stored.name.as_str(), stored.nickname.as_deref()),
+            ("Taylor Otwell", Some("tay"))
+        );
+        update!(user { nickname: None::<&str> }).await?;
+        assert_eq!(User::find_or_fail(user.id).await?.nickname, None);
+
+        Ok(())
+    })
+    .await
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub id: i64,
+    pub password: Option<PasswordHash>,
+}
+
+/// A form's password field, as the hashing guide declares it.
+#[derive(Fill)]
+#[fills(Member)]
+pub struct ChangePassword {
+    pub password: Password,
+}
+
+#[derive(Fill)]
+#[fills(User)]
+pub struct SignUp {
+    pub name: String,
+    pub email: String,
+    pub password: Password,
+}
+
+#[tokio::test]
+async fn passwords_fill_optional_password_columns_with_their_hash() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        db::default_connection()?
+            .schema()
+            .create("members", |table| {
+                table.id();
+                table.string("password").nullable();
+            })
+            .await?;
+        let logged = Arc::new(Mutex::new(Vec::new()));
+        db::listen({
+            let logged = Arc::clone(&logged);
+            move |query| logged.lock().unwrap().push(format!("{query:?}"))
+        });
+
+        let mut member = create!(Member { password: "secret" }).await?;
+        assert!(laravel::hash::check("secret", member.password.as_ref().unwrap()).await);
+
+        let password = "new-secret".to_string();
+        update!(member { password: &password }).await?;
+        let stored = Member::find_or_fail(member.id).await?.password.unwrap();
+        assert!(laravel::hash::check("new-secret", &stored).await);
+
+        // A form's `Password`, owned or borrowed...
+        let form = ChangePassword {
+            password: Password::from("plain-from-form"),
+        };
+        let mut member = create!(Member {
+            password: form.password
+        })
+        .await?;
+        assert!(laravel::hash::check("plain-from-form", member.password.as_ref().unwrap()).await);
+        let password = Password::from("plain-borrowed-form");
+        update!(member { password: &password }).await?;
+        let stored = Member::find_or_fail(member.id).await?.password.unwrap();
+        assert!(laravel::hash::check("plain-borrowed-form", &stored).await);
+        assert!(!laravel::hash::check("plain-from-form", &stored).await);
+        let input = ChangePassword {
+            password: Password::from("plain-filled-form"),
+        };
+        update!(member { ..input }).await?;
+        let stored = Member::find_or_fail(member.id).await?.password.unwrap();
+        assert!(laravel::hash::check("plain-filled-form", &stored).await);
+
+        // ...and for a password column that isn't optional.
+        let form = SignUp {
+            name: "Taylor".into(),
+            email: "taylor@laravel.com".into(),
+            password: Password::from("plain-sign-up"),
+        };
+        let mut user = create!(User { ..form }).await?;
+        assert!(laravel::hash::check("plain-sign-up", &user.password).await);
+        let password = Password::from("plain-owned");
+        update!(user { password }).await?;
+        assert!(laravel::hash::check("plain-owned", &User::find_or_fail(user.id).await?.password).await);
+        let password = Password::from("plain-borrowed");
+        update!(user { password: &password }).await?;
+        assert!(laravel::hash::check("plain-borrowed", &User::find_or_fail(user.id).await?.password).await);
+        let form = SignUp {
+            name: "Abigail".into(),
+            email: "abigail@laravel.com".into(),
+            password: Password::from("plain-created"),
+        };
+        let abigail = create!(User {
+            name: form.name,
+            email: form.email,
+            password: form.password
+        })
+        .await?;
+        assert!(laravel::hash::check("plain-created", &abigail.password).await);
+
+        let logged = logged.lock().unwrap();
+        for plain in [
+            "plain-from-form",
+            "plain-borrowed-form",
+            "plain-filled-form",
+            "plain-sign-up",
+            "plain-owned",
+            "plain-borrowed",
+            "plain-created",
+        ] {
+            assert!(!logged.iter().any(|query| query.contains(plain)), "{plain}: {logged:?}");
+        }
+
+        Ok(())
+    })
+    .await
+}
+
+#[model]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub id: i64,
+    pub token: Option<Vec<u8>>,
+    pub score: Option<i64>,
+    pub seen_at: Timestamp,
+    pub verified_at: Option<Timestamp>,
+}
+
+#[tokio::test]
+async fn zoned_times_and_optional_references_fill_their_columns() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        db::default_connection()?
+            .schema()
+            .create("devices", |table| {
+                table.id();
+                table.binary("token").nullable();
+                table.big_integer("score").nullable();
+                table.timestamp("seen_at");
+                table.timestamp("verified_at").nullable();
+            })
+            .await?;
+
+        let now = laravel::now();
+        let verified = true;
+        let score = Some(7);
+        let token = b"abc".to_vec();
+        let mut device = create!(Device {
+            token: Some(token.as_slice()),
+            score: score.as_ref(),
+            seen_at: &now,
+            verified_at: verified.then(laravel::now),
+        })
+        .await?;
+        let expected = Device {
+            id: device.id,
+            token: Some(b"abc".to_vec()),
+            score: Some(7),
+            seen_at: at("2026-11-03T09:00:00Z"),
+            verified_at: Some(at("2026-11-03T09:00:00Z")),
+        };
+        assert_eq!(device, expected);
+        assert_eq!(Device::find_or_fail(device.id).await?, expected);
+
+        let later = at("2026-11-04T10:30:00Z");
+        let zoned = later.in_tz("America/Chicago").unwrap();
+        update!(device {
+            token: None::<&[u8]>,
+            score: None::<&i64>,
+            verified_at: Some(&later),
+        })
+        .await?;
+        assert_eq!(
+            Device::find_or_fail(device.id).await?,
+            Device {
+                token: None,
+                score: None,
+                verified_at: Some(later),
+                ..expected.clone()
+            }
+        );
+        update!(device {
+            seen_at: &zoned,
+            verified_at: false.then(laravel::now),
+        })
+        .await?;
+        assert_eq!(
+            Device::find_or_fail(device.id).await?,
+            Device {
+                token: None,
+                score: None,
+                seen_at: later,
+                verified_at: None,
+                ..expected.clone()
+            }
+        );
+        update!(device { verified_at: &zoned }).await?;
+        assert_eq!(Device::find_or_fail(device.id).await?.verified_at, Some(later));
+
+        // A literal `None` still clears a column that takes more than one kind of `Option`...
+        update!(device {
+            verified_at: None,
+            token: None
+        })
+        .await?;
+        let blank = create!(Device {
+            token: None,
+            score: None,
+            seen_at: laravel::now(),
+            verified_at: None,
+        })
+        .await?;
+        assert_eq!(
+            (device.verified_at, blank.token, blank.score, blank.verified_at),
+            (None, None, None, None)
+        );
+        assert_eq!(Device::find_or_fail(device.id).await?.verified_at, None);
 
         Ok(())
     })
