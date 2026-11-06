@@ -28,6 +28,7 @@ mod command;
 mod debug_handler;
 mod embed;
 mod event;
+mod factory;
 mod feature;
 mod fill;
 mod form;
@@ -118,6 +119,11 @@ pub fn from_row(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
     attribute(args, input, model::expand)
+}
+
+#[proc_macro_attribute]
+pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(args, input, factory::expand)
 }
 
 #[proc_macro_derive(Fill, attributes(fill, fills))]

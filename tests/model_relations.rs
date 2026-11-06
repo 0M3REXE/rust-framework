@@ -712,6 +712,71 @@ async fn a_nested_create_makes_parents_first_and_children_after() -> laravel::Re
 }
 
 #[tokio::test]
+async fn a_replaced_parent_isnt_created() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let taylor = User::find_or_fail(1).await?;
+
+            let post = Post::create()
+                .title("Hi")
+                .user(User::create().name("Ghost"))
+                .user(&taylor)
+                .await?;
+            let comment = post.comments().create().body("First").await?;
+
+            assert_eq!(post.user_id, taylor.id);
+            assert_eq!(comment.post_id, post.id);
+            assert_eq!(User::query().filter(User::name.eq("Ghost")).count().await?, 0);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_created_model_holds_the_parents_and_children_it_wrote() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let taylor = User::find_or_fail(1).await?;
+
+            let post = create!(Post {
+                title: "Hi",
+                user: &taylor
+            })
+            .await?;
+            let nested = create!(Post {
+                title: "Hey",
+                user: User { name: "Dries" }
+            })
+            .await?;
+            let jess = create!(User {
+                name: "Jess",
+                profile: Profile { bio: "Hi" },
+                posts: [
+                    Post {
+                        title: "One",
+                        tags: [Tag { name: "rust" }]
+                    },
+                    Post { title: "Two" }
+                ],
+            })
+            .await?;
+
+            assert_eq!(post.user.name, "Taylor");
+            assert_eq!(nested.user.name, "Dries");
+            assert_eq!(jess.profile.as_ref().map(|profile| profile.bio.as_str()), Some("Hi"));
+            assert_eq!(titles(&jess.posts), ["One", "Two"]);
+            assert_eq!(jess.posts[0].tags.len(), 1);
+            assert!(!jess.posts[1].tags.is_loaded());
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn a_nested_create_rolls_back_every_row_when_a_child_fails() -> laravel::Result<()> {
     app()
         .scope(async || {
@@ -853,7 +918,8 @@ async fn join_table_writes_attach_detach_sync_and_toggle() -> laravel::Result<()
                 changes,
                 SyncChanges {
                     attached: vec![2, 3],
-                    detached: vec![1]
+                    detached: vec![1],
+                    updated: vec![],
                 }
             );
             assert_eq!(tags().await?, [2, 3]);
@@ -865,7 +931,8 @@ async fn join_table_writes_attach_detach_sync_and_toggle() -> laravel::Result<()
                 toggled,
                 SyncChanges {
                     attached: vec![1],
-                    detached: vec![3]
+                    detached: vec![3],
+                    updated: vec![],
                 }
             );
             assert_eq!(tags().await?, [1, 2]);
@@ -885,6 +952,51 @@ async fn join_table_writes_attach_detach_sync_and_toggle() -> laravel::Result<()
                 .pluck(Tag::id)
                 .await?;
             assert_eq!(others, [1, 2], "another post's join rows stay");
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn join_table_writes_take_pairs_of_related_models_and_join_row_values() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let post = Post::find_or_fail(3).await?;
+            let pinned = async || -> laravel::Result<Vec<(i64, bool)>> {
+                let rows: Vec<(i64, bool)> = db::table("post_tag")
+                    .filter(db::col("post_id").eq(3))
+                    .order_by("tag_id")
+                    .select(["tag_id", "pinned"])
+                    .get()
+                    .await?;
+                Ok(rows)
+            };
+
+            post.tags()
+                .attach([(1, db::values! { pinned: true }), (2, db::values! { pinned: false })])
+                .await?;
+            post.tags().attach(3).await?;
+            assert_eq!(pinned().await?, [(1, true), (2, false), (3, false)]);
+
+            let changes = post.tags().sync(([1, 2], db::values! { pinned: true })).await?;
+            assert_eq!(
+                changes,
+                SyncChanges {
+                    attached: vec![],
+                    detached: vec![3],
+                    updated: vec![1, 2],
+                }
+            );
+            assert_eq!(pinned().await?, [(1, true), (2, true)]);
+
+            let toggled = post
+                .tags()
+                .toggle([(2, db::values! { pinned: false }), (3, db::values! { pinned: true })])
+                .await?;
+            assert_eq!((toggled.attached, toggled.detached), (vec![3], vec![2]));
+            assert_eq!(pinned().await?, [(1, true), (3, true)]);
 
             Ok(())
         })

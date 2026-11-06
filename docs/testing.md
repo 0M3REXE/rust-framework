@@ -482,6 +482,8 @@ async fn cancelling_an_import_fails_it(app: Application) {
 | `assert_database_missing(table, columns)` | That no row has all the given column values |
 | `assert_database_count(table, count)` | That the table has exactly `count` rows |
 | `assert_database_empty(table)` | That the table has no rows |
+| `assert_model_exists(&model)` | That the model's table has a row with the model's key |
+| `assert_model_missing(&model)` | That the model's table has no row with the model's key |
 
 `null` matches SQL NULL, and numbers and booleans match however the database stores them. Write dates and times in the database's own text format: PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that came closest, in that format.
 

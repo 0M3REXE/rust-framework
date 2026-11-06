@@ -61,9 +61,10 @@ impl Parse for Options {
     }
 }
 
-/// The methods `#[model]` adds to the struct, and the methods of its builders besides the setters.
+/// The methods `#[model]` adds to the struct, the methods of its builders besides the setters, and
+/// the `factory` that `#[factory]` adds.
 /// A field can't share their names.
-const GENERATED: [&str; 22] = [
+const GENERATED: [&str; 23] = [
     "query",
     "all",
     "find",
@@ -86,6 +87,7 @@ const GENERATED: [&str; 22] = [
     "delete_quietly",
     "fill",
     "quietly",
+    "factory",
 ];
 
 /// A field that's a column of the model's table.
@@ -299,25 +301,25 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         #hooks
 
         impl ::laravel::model::IntoKeys<#name> for #name {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for &#name {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for #key_ty {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(self);
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for &#key_ty {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(self));
             }
         }
@@ -704,8 +706,8 @@ fn builders(
         }
 
         impl #model::IntoParent<#name> for #create {
-            fn __parent<K: ::core::clone::Clone>(self, _owner: #model::Column<#name, K>) -> #model::Parent<#name, K> {
-                #model::Parent::Create(self.0)
+            fn __parent(self) -> #model::Parent<#name> {
+                #model::Parent::__create(self.0)
             }
         }
 

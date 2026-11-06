@@ -1,10 +1,13 @@
 //! Creating models: the builder that `#[model]` wraps, batches, and the insert.
 
+use std::any::{Any, TypeId};
 use std::panic::Location;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::lifecycle::{Created, Draft, Entries, fire};
+use super::loaded::Slot;
 use super::query::{__query, key_is, on};
-use super::relation::RelationQuery;
+use super::relation::{Relation, RelationQuery};
 use super::update::UpdateBuilder;
 use super::write::{Assignments, FillValue};
 use super::{Column, Field, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
@@ -26,11 +29,24 @@ pub struct CreateBuilder<M: Model> {
     creates: Entries<M>,
     /// What runs with the new model after the insert, such as creating related models.
     after: Vec<After<M>>,
+    /// What puts the related models that the create wrote into the new model's relation fields.
+    holds: Vec<Hold<M>>,
+    /// The related models that the create writes through each relation, by the relation method's
+    /// type, as an `Arc<Mutex<Vec<N>>>`.
+    collected: Vec<(TypeId, Box<dyn Any + Send>)>,
+    /// What runs with the new model once it holds its related models.
+    created: Vec<After<M>>,
     quietly: bool,
     location: &'static Location<'static>,
 }
 
 type After<M> = Box<dyn FnOnce(&M) -> BoxFuture<'static, Result<()>> + Send>;
+
+type Hold<M> = Box<dyn FnOnce(&mut M) -> Result<()> + Send>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl<M: Model> CreateBuilder<M> {
     #[track_caller]
@@ -48,6 +64,9 @@ impl<M: Model> CreateBuilder<M> {
             values: Assignments::default(),
             creates: Entries::default(),
             after: Vec::new(),
+            holds: Vec::new(),
+            collected: Vec::new(),
+            created: Vec::new(),
             quietly: false,
             location,
         }
@@ -69,50 +88,121 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
-    /// Insert the key of `parent` into `foreign`, the column of a `#[belongs_to]` relation. A
-    /// parent that's a create is created first.
-    pub fn belongs_to<N, K, F>(mut self, foreign: Column<M, F>, owner: Column<N, K>, parent: impl IntoParent<N>) -> Self
+    /// Insert the key of `parent` into `foreign`, the column of a `#[belongs_to]` relation, and
+    /// hold the parent in the relation's field, `field`. A parent that's a create is created first.
+    pub fn belongs_to<N, K, F, S>(
+        mut self,
+        foreign: Column<M, F>,
+        owner: Column<N, K>,
+        parent: impl IntoParent<N>,
+        field: fn(&mut M) -> &mut S,
+        relation: &'static str,
+    ) -> Self
     where
         N: Model,
-        K: Clone + Send + Sync + 'static,
+        K: Clone + PartialEq + Send + Sync + 'static,
         F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
+        S: Slot<N>,
     {
-        match parent.__parent(owner) {
-            Parent::Key(key) => self.values.__set(foreign, F::__from_key(key)),
-            Parent::Create(parent) => {
+        let held = Arc::new(Mutex::new(None));
+        let parent = match parent.__parent() {
+            Parent::Factory(make) => Parent::Later(make()),
+            parent => parent,
+        };
+        match parent {
+            Parent::Model(parent) => {
+                self.values.__set(foreign, F::__from_key(owner.get(&parent).clone()));
+                *lock(&held) = Some(parent);
+            }
+            Parent::Factory(_) => unreachable!("a factory's parent became a create above"),
+            Parent::Later(parent) => {
                 self.values.creates_rows = true;
+                let held = Arc::clone(&held);
                 self.values.push(foreign, async move {
-                    let parent = parent.run().await?;
-                    Ok(F::__from_key(owner.get(&parent).clone()))
+                    let parent = parent.await?;
+                    let key = F::__from_key(owner.get(&parent).clone());
+                    *lock(&held) = Some(parent);
+                    Ok(key)
                 });
             }
         }
+        // A later value for the column replaces this parent, so hold it only when the row has its key...
+        self.holds.push(Box::new(move |model| match lock(&held).take() {
+            Some(parent) if foreign.get(model).key() == Some(owner.get(&parent)) => {
+                field(model).fill(vec![parent], relation)
+            }
+            _ => Ok(()),
+        }));
         self
     }
 
-    /// Create each of `children` through `relation` after the insert, such as the posts of a new user.
-    pub fn children<N, Q>(
-        self,
-        relation: impl Fn(&M) -> Q + Send + 'static,
-        children: impl IntoIterator<Item: Into<CreateBuilder<N>>>,
+    /// Create each of `children` through `relation` after the insert, such as the posts of a new
+    /// user, and hold them in the relation's field.
+    pub fn children<N, Q, R>(self, relation: R, children: impl IntoIterator<Item: Into<CreateBuilder<N>>>) -> Self
+    where
+        N: Model,
+        Q: RelationQuery<Related = N>,
+        R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
+    {
+        let children = children.into_iter().map(Into::into).collect();
+        self.children_through(relation, children, |query, child, _| query.__through(child))
+    }
+
+    /// Create each of `children` after the insert, through `through`, which takes the query of
+    /// `relation`, the child, and its position, and hold them in the relation's field.
+    pub(super) fn children_through<N, Q, R>(
+        mut self,
+        relation: R,
+        children: Vec<CreateBuilder<N>>,
+        through: impl Fn(Q, CreateBuilder<N>, usize) -> CreateBuilder<N> + Send + 'static,
     ) -> Self
     where
         N: Model,
         Q: RelationQuery<Related = N>,
+        R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
     {
-        let children: Vec<CreateBuilder<N>> = children.into_iter().map(Into::into).collect();
+        let collected = self.collected(relation);
         self.after(move |parent| {
             let children: Vec<CreateBuilder<N>> = children
                 .into_iter()
-                .map(|child| relation(parent).__through(child))
+                .enumerate()
+                .map(|(index, child)| through(relation(parent), child, index))
                 .collect();
             Box::pin(async move {
                 for child in children {
-                    child.run().await?;
+                    let child = child.run().await?;
+                    lock(&collected).push(child);
                 }
                 Ok(())
             })
         })
+    }
+
+    /// The list of the models that the create writes through `relation`, which the new model's
+    /// relation field holds once they're written.
+    pub(super) fn collected<N, Q, R>(&mut self, relation: R) -> Arc<Mutex<Vec<N>>>
+    where
+        N: Model,
+        Q: RelationQuery<Related = N>,
+        R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
+    {
+        let id = TypeId::of::<R>();
+        if let Some(list) = self
+            .collected
+            .iter()
+            .find(|(relation, _)| *relation == id)
+            .and_then(|(_, list)| list.downcast_ref::<Arc<Mutex<Vec<N>>>>())
+        {
+            return Arc::clone(list);
+        }
+        let list = Arc::new(Mutex::new(Vec::new()));
+        self.collected.push((id, Box::new(Arc::clone(&list))));
+        let definition = relation.__relation();
+        let held = Arc::clone(&list);
+        self.holds.push(Box::new(move |model| {
+            definition.put(model, std::mem::take(&mut *lock(&held)))
+        }));
+        list
     }
 
     /// Create without dispatching model events, as [`without_events`](super::without_events) does.
@@ -140,13 +230,22 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
+    /// Run `created` with the new model once it holds the related models that the create wrote.
+    pub(super) fn created(
+        mut self,
+        created: impl FnOnce(&M) -> BoxFuture<'static, Result<()>> + Send + 'static,
+    ) -> Self {
+        self.created.push(Box::new(created));
+        self
+    }
+
     pub(super) const fn location(&self) -> &'static Location<'static> {
         self.location
     }
 
     /// Whether the create writes more than its row, so it runs in a transaction.
     fn writes_related(&self) -> bool {
-        self.values.creates_rows || !self.after.is_empty()
+        self.values.creates_rows || !self.after.is_empty() || !self.created.is_empty()
     }
 
     /// The values to insert, without the hooks, for a write that inserts no model, such as `upsert`.
@@ -196,13 +295,25 @@ impl<M: Model> CreateBuilder<M> {
         Err(crate::abort_with(500, message).at(self.location))
     }
 
+    /// The values to insert as a row, without the hooks, for a write that inserts rows without
+    /// reading them back, such as a factory's `insert`.
+    pub(super) async fn into_row(self, writer: &str) -> Result<Values> {
+        let location = self.location;
+        let left_out = self.values.left_out.clone();
+        let draft = self.into_draft(writer).await?;
+        row(&draft, &left_out, location)
+    }
+
     /// Insert the row, then run what comes after, without a transaction of its own.
-    fn run(self) -> BoxFuture<'static, Result<M>> {
+    pub(super) fn run(self) -> BoxFuture<'static, Result<M>> {
         let Self {
             attributes,
             mut values,
             creates,
             after,
+            holds,
+            collected: _,
+            created: callbacks,
             quietly,
             location,
         } = self;
@@ -210,9 +321,15 @@ impl<M: Model> CreateBuilder<M> {
             let left_out = std::mem::take(&mut values.left_out);
             let mut draft = draft(attributes, values, creates).await?;
             M::creating(&mut draft).await?;
-            let model = insert(draft, &left_out, location).await?;
+            let mut model = insert(draft, &left_out, location).await?;
             for after in after {
                 after(&model).await?;
+            }
+            for hold in holds {
+                hold(&mut model).map_err(|error| error.at(location))?;
+            }
+            for callback in callbacks {
+                callback(&model).await?;
             }
 
             Ok(model)
@@ -226,7 +343,10 @@ impl<M: Model> CreateBuilder<M> {
 }
 
 /// The columns to insert: `attributes`, replaced by `values`, replaced by `creates`.
-async fn draft<M: Model>(attributes: Entries<M>, values: Assignments<M>, creates: Entries<M>) -> Result<Draft<M>> {
+async fn draft<M: Model>(attributes: Entries<M>, mut values: Assignments<M>, creates: Entries<M>) -> Result<Draft<M>> {
+    // The relation's values replace these, so they don't resolve, such as a parent that a
+    // factory would create...
+    values.forget(|column| creates.has(column));
     let mut draft = Draft::default();
     draft.merge(attributes);
     for value in values.resolve().await? {
@@ -262,6 +382,8 @@ impl<M: Model> std::fmt::Debug for CreateBuilder<M> {
             .field("values", &self.values)
             .field("creates", &self.creates)
             .field("after", &self.after.len())
+            .field("holds", &self.holds.len())
+            .field("created", &self.created.len())
             .field("quietly", &self.quietly)
             .finish()
     }
@@ -286,34 +408,58 @@ impl<M: Model, F: Fill<M>> IntoCreate<M> for F {
 }
 
 /// What a `#[belongs_to]` setter of a create builder takes: the related model, by value or by
-/// reference, or a create builder of one, which is created first.
+/// reference, a create builder of one, which is created first, or a factory of one.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a `{N}`",
-    label = "expected a `{N}`, a reference to one, or a create builder of one",
-    note = "pass the related model, such as `&user`, or a builder such as `{N}::create()`"
+    label = "expected a `{N}`, a reference to one, a create builder of one, or a factory of one",
+    note = "pass the related model, such as `&user`, a builder such as `{N}::create()`, or `{N}::factory()`"
 )]
 pub trait IntoParent<N: Model>: Send {
     #[doc(hidden)]
-    fn __parent<K: Clone>(self, owner: Column<N, K>) -> Parent<N, K>;
+    fn __parent(self) -> Parent<N>;
 }
 
-/// The parent of a `#[belongs_to]` relation: its key, or the create that makes it.
+/// The parent of a `#[belongs_to]` relation: a model, or the future that creates it.
 #[doc(hidden)]
-#[derive(Debug)]
-pub enum Parent<N: Model, K> {
-    Key(K),
-    Create(CreateBuilder<N>),
+pub enum Parent<N: Model> {
+    Model(N),
+    Later(BoxFuture<'static, Result<N>>),
+    /// A factory's create, which can run more than once.
+    Factory(Arc<dyn Fn() -> BoxFuture<'static, Result<N>> + Send + Sync>),
+}
+
+impl<N: Model> Parent<N> {
+    /// The parent that `create` makes, when the row that belongs to it is created.
+    pub fn __create(create: CreateBuilder<N>) -> Self {
+        Self::Later(create.run())
+    }
+}
+
+impl<N: Model> std::fmt::Debug for Parent<N> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Model(_) => formatter.write_str("Parent::Model"),
+            Self::Later(_) => formatter.write_str("Parent::Later"),
+            Self::Factory(_) => formatter.write_str("Parent::Factory"),
+        }
+    }
+}
+
+impl<N: Model> IntoParent<N> for Parent<N> {
+    fn __parent(self) -> Parent<N> {
+        self
+    }
 }
 
 impl<N: Model> IntoParent<N> for N {
-    fn __parent<K: Clone>(self, owner: Column<N, K>) -> Parent<N, K> {
-        Parent::Key(owner.get(&self).clone())
+    fn __parent(self) -> Parent<N> {
+        Parent::Model(self)
     }
 }
 
 impl<N: Model> IntoParent<N> for &N {
-    fn __parent<K: Clone>(self, owner: Column<N, K>) -> Parent<N, K> {
-        Parent::Key(owner.get(self).clone())
+    fn __parent(self) -> Parent<N> {
+        Parent::Model(self.clone())
     }
 }
 
@@ -337,6 +483,13 @@ pub struct CreateMany<M: Model> {
 }
 
 impl<M: Model> CreateMany<M> {
+    pub(super) const fn new(creates: Vec<CreateBuilder<M>>) -> Self {
+        Self {
+            creates,
+            quietly: false,
+        }
+    }
+
     /// Create without dispatching model events. Hooks still run.
     pub fn quietly(mut self) -> Self {
         self.quietly = true;
@@ -439,19 +592,8 @@ async fn insert<M: Model>(
     left_out: &[&'static str],
     location: &'static Location<'static>,
 ) -> Result<M> {
-    let mut values = draft.values();
-    Timestamps::of::<M>().inserting(std::slice::from_mut(&mut values));
+    let values = row(&draft, left_out, location)?;
     let key = M::META.key.name();
-    let missing = missing_columns::<M>(&values);
-    if !missing.is_empty() {
-        return Err(crate::abort_with(500, missing_message(&missing, left_out)).at(location));
-    }
-    if values.get(key).is_none()
-        && let KeySource::Generated(generated) = M::Key::source()
-    {
-        values = values.set(key, generated);
-    }
-
     let query = __query::<M>().called_at(location);
     let model = if on::<M>().connection()?.driver().returns_inserted_rows() {
         query.insert_returning::<M>(&values).await?
@@ -476,6 +618,24 @@ async fn insert<M: Model>(
     fire(Created { model: model.clone() }).await?;
 
     Ok(model)
+}
+
+/// The row that inserts `draft`, with the timestamps and a generated key.
+fn row<M: Model>(draft: &Draft<M>, left_out: &[&'static str], location: &'static Location<'static>) -> Result<Values> {
+    let mut values = draft.values();
+    Timestamps::of::<M>().inserting(std::slice::from_mut(&mut values));
+    let key = M::META.key.name();
+    let missing = missing_columns::<M>(&values);
+    if !missing.is_empty() {
+        return Err(crate::abort_with(500, missing_message(&missing, left_out)).at(location));
+    }
+    if values.get(key).is_none()
+        && let KeySource::Generated(generated) = M::Key::source()
+    {
+        values = values.set(key, generated);
+    }
+
+    Ok(values)
 }
 
 /// The required columns that `values` leaves out, and the key when the values must give it.

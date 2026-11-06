@@ -58,7 +58,7 @@ inertia = ["dep:inertia-laravel-rust"]
 ## The built-in view engine: MiniJinja, for `.html` views in Jinja's syntax.
 minijinja = ["dep:minijinja"]
 ## Named, lazy database connections: `laravel::db`. Enable it through a driver feature below.
-database = ["dep:sqlx", "dep:sqlx-core", "dep:chrono"]
+database = ["dep:sqlx", "dep:sqlx-core", "dep:chrono", "dep:fake"]
 ## SQLite database connections.
 database-sqlite = ["database", "sqlx/sqlite"]
 ## PostgreSQL database connections.
@@ -101,6 +101,7 @@ cronexpr = "1.7"
 deunicode = "1"
 dotenvy = "0.15"
 email_address = { version = "0.2.9", default-features = false }
+fake = { version = "5.1", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hex = "0.4"

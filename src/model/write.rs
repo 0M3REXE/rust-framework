@@ -144,7 +144,7 @@ macro_rules! password_values {
     ($($password:ty),*) => { $(
         impl FillValue<PasswordHash> for $password {
             fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
-                crate::hash::make(AsRef::<str>::as_ref(&self).to_owned())
+                super::factory::hash(AsRef::<str>::as_ref(&self).to_owned())
             }
         }
 
@@ -267,11 +267,16 @@ macro_rules! arithmetic_values {
 
 arithmetic_values!(i16, i32, i64, u16, u32, u64, f32, f64, Decimal);
 
+/// A column's value, before it resolves.
+type Pending<M> = BoxFuture<'static, Result<Box<dyn Assign<M>>>>;
+
 /// The column values that a create or an update sets, in the order the code set them. A later
 /// value for a column replaces an earlier one.
 #[doc(hidden)]
 pub struct Assignments<M> {
-    pending: Vec<BoxFuture<'static, Result<Box<dyn Assign<M>>>>>,
+    /// Each column's value, which resolves when the write runs. A value that a later one replaces
+    /// is dropped unresolved, so it creates no parent and hashes no password.
+    pending: Vec<(&'static str, Pending<M>)>,
     /// Whether a value creates a row before it's known, such as a `#[belongs_to]` parent.
     pub(super) creates_rows: bool,
     /// The columns of the [`Sometimes`] fields that the request left out, which a create names when
@@ -344,16 +349,25 @@ impl<M: Model> Assignments<M> {
     where
         T: IntoExpr + Clone + Send + Sync + 'static,
     {
-        self.pending.push(Box::pin(async move {
-            let value = value.await?;
-            Ok(Box::new(Assigned { column, value }) as Box<dyn Assign<M>>)
-        }));
+        self.forget(|name| name == column.name());
+        self.pending.push((
+            column.name(),
+            Box::pin(async move {
+                let value = value.await?;
+                Ok(Box::new(Assigned { column, value }) as Box<dyn Assign<M>>)
+            }),
+        ));
+    }
+
+    /// Drop the values of the columns that `replaced` names, unresolved.
+    pub(super) fn forget(&mut self, replaced: impl Fn(&str) -> bool) {
+        self.pending.retain(|(name, _)| !replaced(name));
     }
 
     /// Resolve each value, in order.
     pub(super) async fn resolve(self) -> Result<Vec<Box<dyn Assign<M>>>> {
         let mut resolved = Vec::with_capacity(self.pending.len());
-        for value in self.pending {
+        for (_, value) in self.pending {
             resolved.push(value.await?);
         }
 
@@ -365,7 +379,7 @@ impl<M: Model> Assignments<M> {
         Self {
             pending: values
                 .into_iter()
-                .map(|value| Box::pin(async { Ok(value) }) as _)
+                .map(|value| (value.column(), Box::pin(async { Ok(value) }) as _))
                 .collect(),
             creates_rows: false,
             left_out: Vec::new(),

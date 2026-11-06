@@ -304,17 +304,23 @@ impl Relation {
                     "Set `{}` to the key of the `{field}` model, or of the one that a create of it makes first.",
                     foreign.unraw()
                 );
+                let name = self.name(model);
                 let setter = quote! {
                     #[doc = #doc]
                     #vis fn #ident(self, #ident: impl ::laravel::model::IntoParent<#related>) -> Self {
-                        Self(self.0.belongs_to(#model::#foreign, #owner, #ident))
+                        Self(self.0.belongs_to(
+                            #model::#foreign,
+                            #owner,
+                            #ident,
+                            |__laravel_model| &mut __laravel_model.#ident,
+                            #name,
+                        ))
                     }
                 };
                 let doc = format!(
                     "Set `{}` to the key of the `{field}` model, and hold the model in `{field}`.",
                     foreign.unraw()
                 );
-                let name = self.name(model);
                 let update = quote! {
                     #[doc = #doc]
                     #vis fn #ident(self, #ident: impl ::core::borrow::Borrow<#related>) -> Self {
@@ -395,7 +401,25 @@ impl Relation {
                 let foreign_name = &foreign.name;
                 let parent_key = key_of(foreign);
                 let owner = self.owner()?;
-                quote!(#definition::belongs_to(#name, #foreign_name, #parent_key, #owner, #field))
+                let foreign = &foreign.ident;
+                quote! {
+                    #definition::belongs_to(
+                        #name,
+                        #foreign_name,
+                        #parent_key,
+                        #owner,
+                        #field,
+                        |__laravel_create, __laravel_parent| {
+                            __laravel_create.belongs_to(
+                                #model::#foreign,
+                                #owner,
+                                __laravel_parent,
+                                |__laravel_model| &mut __laravel_model.#ident,
+                                #name,
+                            )
+                        },
+                    )
+                }
             }
             Kind::HasOne | Kind::HasMany => {
                 let local = match self.option("local_key") {
