@@ -484,6 +484,37 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
 }
 
 #[tokio::test]
+async fn borrowed_strings_fill_and_update_optional_columns() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let (name, email, password) = (
+            "Taylor".to_string(),
+            "taylor@laravel.com".to_string(),
+            "secret".to_string(),
+        );
+        let nickname = "taylor".to_string();
+        let mut user = create!(User {
+            name: &name,
+            email: &email,
+            password: &password,
+            nickname: &nickname,
+        })
+        .await?;
+        assert_eq!(user.nickname.as_deref(), Some("taylor"));
+        assert!(laravel::hash::check("secret", &user.password).await);
+
+        let nickname = "otwell".to_string();
+        update!(user { nickname: &nickname }).await?;
+        assert_eq!(User::find_or_fail(user.id).await?.nickname.as_deref(), Some("otwell"));
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn listed_fields_replace_the_values_of_the_input() -> laravel::Result<()> {
     let app = app();
 

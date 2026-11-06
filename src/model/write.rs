@@ -30,14 +30,15 @@ pub trait Fill<M: Model>: Send {
     fn __fill(self, values: &mut Assignments<M>);
 }
 
-/// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T`, a
-/// reference to one, a `T` for an `Option<T>` column, a `&str` for a `String` column, a `Zoned`,
-/// such as `laravel::now()`, for a `Timestamp` column, a `String` or `&str` for a [`PasswordHash`]
-/// column, which stores its hash, or a `String` or `&str` for a [`RememberToken`] column.
+/// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T` or a
+/// reference to one, for a `T` or an `Option<T>` column, a `&str` for a `String` column, a `&[u8]`
+/// for a `Vec<u8>` column, a `Zoned`, such as `laravel::now()`, for a `Timestamp` column, a `String` or
+/// `&str` for a [`PasswordHash`] column, which stores its hash, or a `String` or `&str` for a
+/// [`RememberToken`] column.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
+    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
@@ -65,53 +66,56 @@ impl<T: Send + 'static> FillValue<Option<T>> for T {
     }
 }
 
-impl FillValue<String> for &str {
-    fn fill(self) -> impl Future<Output = Result<String>> + Send + 'static {
-        FillValue::<String>::fill(self.to_owned())
+impl<T: Clone + Send + Sync + 'static> FillValue<Option<T>> for &T {
+    fn fill(self) -> impl Future<Output = Result<Option<T>>> + Send + 'static {
+        FillValue::<Option<T>>::fill(self.clone())
     }
 }
 
-impl FillValue<Option<String>> for &str {
-    fn fill(self) -> impl Future<Output = Result<Option<String>>> + Send + 'static {
-        FillValue::<Option<String>>::fill(self.to_owned())
-    }
+/// A borrowed form, such as `&str`, fills a column of its owned type or an `Option` of it.
+macro_rules! borrowed_values {
+    ($($borrowed:ty => $owned:ty),*) => { $(
+        impl FillValue<$owned> for &$borrowed {
+            fn fill(self) -> impl Future<Output = Result<$owned>> + Send + 'static {
+                FillValue::<$owned>::fill(self.to_owned())
+            }
+        }
+
+        impl FillValue<Option<$owned>> for &$borrowed {
+            fn fill(self) -> impl Future<Output = Result<Option<$owned>>> + Send + 'static {
+                FillValue::<Option<$owned>>::fill(self.to_owned())
+            }
+        }
+    )* };
 }
 
-impl FillValue<PasswordHash> for String {
-    fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
-        crate::hash::make(self)
-    }
+borrowed_values!(str => String, [u8] => Vec<u8>);
+
+/// A `String`, `&str`, or `&String` fills a [`PasswordHash`] column with its hash, or a
+/// [`RememberToken`] column.
+macro_rules! text_values {
+    ($($text:ty),*) => { $(
+        impl FillValue<PasswordHash> for $text {
+            fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
+                crate::hash::make(String::from(self))
+            }
+        }
+
+        impl FillValue<RememberToken> for $text {
+            fn fill(self) -> impl Future<Output = Result<RememberToken>> + Send + 'static {
+                FillValue::<RememberToken>::fill(RememberToken::from(String::from(self)))
+            }
+        }
+
+        impl FillValue<Option<RememberToken>> for $text {
+            fn fill(self) -> impl Future<Output = Result<Option<RememberToken>>> + Send + 'static {
+                FillValue::<Option<RememberToken>>::fill(RememberToken::from(String::from(self)))
+            }
+        }
+    )* };
 }
 
-impl FillValue<PasswordHash> for &str {
-    fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
-        crate::hash::make(self.to_owned())
-    }
-}
-
-impl FillValue<RememberToken> for String {
-    fn fill(self) -> impl Future<Output = Result<RememberToken>> + Send + 'static {
-        FillValue::<RememberToken>::fill(RememberToken::from(self))
-    }
-}
-
-impl FillValue<RememberToken> for &str {
-    fn fill(self) -> impl Future<Output = Result<RememberToken>> + Send + 'static {
-        FillValue::<RememberToken>::fill(RememberToken::from(self))
-    }
-}
-
-impl FillValue<Option<RememberToken>> for String {
-    fn fill(self) -> impl Future<Output = Result<Option<RememberToken>>> + Send + 'static {
-        FillValue::<Option<RememberToken>>::fill(RememberToken::from(self))
-    }
-}
-
-impl FillValue<Option<RememberToken>> for &str {
-    fn fill(self) -> impl Future<Output = Result<Option<RememberToken>>> + Send + 'static {
-        FillValue::<Option<RememberToken>>::fill(RememberToken::from(self))
-    }
-}
+text_values!(String, &str, &String);
 
 impl FillValue<Timestamp> for Zoned {
     fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
@@ -129,7 +133,7 @@ impl FillValue<Option<Timestamp>> for Zoned {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type, a reference to it, `T` for `Option<T>`, `&str` for `String`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
+    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]
