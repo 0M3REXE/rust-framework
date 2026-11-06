@@ -296,6 +296,11 @@ pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
     fn __relation(_method: TypeId) -> Option<&'static dyn Any> {
         None
     }
+
+    /// The model's `without_relations`, for code that holds only `M: Model`.
+    #[doc(hidden)]
+    #[must_use]
+    fn __without_relations(&self) -> Self;
 }
 
 /// What a query needs to know about a [`Model`].

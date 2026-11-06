@@ -43,7 +43,7 @@ pub(crate) struct Payload {
     #[cfg(feature = "opentelemetry")]
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub(crate) trace: std::collections::HashMap<String, String>,
-    /// The job as it was dispatched, which a queue fake's assertions read.
+    /// The job's models as they were dispatched, which a queue fake's assertions read.
     #[serde(skip)]
     pub(crate) dispatched: Dispatched,
 }

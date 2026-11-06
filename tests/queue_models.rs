@@ -7,7 +7,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::db;
 use laravel::event::{Event, listener};
-use laravel::model::{Created, Updated, create, model, update};
+use laravel::model::{Created, HasMany, Updated, create, model, update};
 use laravel::queue::{self, Batch, Queueable, callback, job};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use serde_json::{Value, json};
@@ -22,6 +22,8 @@ pub struct User {
     pub id: i64,
     pub name: String,
     pub email: String,
+    #[has_many]
+    pub posts: HasMany<Post>,
 }
 
 #[model]
@@ -529,7 +531,8 @@ async fn queue_fakes_assert_against_the_models_as_dispatched() {
     let (taylor, abigail, posts) = seed(&app).await;
     app.scope(async || {
         let fake = queue::fake();
-        let user = taylor.clone();
+        let mut user = taylor.clone();
+        user.load(User::posts).await?;
         SendDigest {
             user,
             editor: None,
@@ -555,7 +558,9 @@ async fn queue_fakes_assert_against_the_models_as_dispatched() {
         .await?;
         statement_in_scope("DELETE FROM users").await?;
 
-        fake.assert_pushed_where::<SendDigest>(|job| job.user.email == "taylor@laravel.com" && job.posts.len() == 2);
+        fake.assert_pushed_where::<SendDigest>(|job| {
+            job.user.email == "taylor@laravel.com" && job.user.posts.try_loaded().is_none() && job.posts.len() == 2
+        });
         let chained = fake.pushed::<Forget>().remove(0);
         assert_eq!(chained.posts[0].title, "Second");
         assert_eq!(chained.chain().get::<Rename>(0).unwrap().user.name, "Abigail");

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::fake::Dispatched;
+use super::queueable::Restorer;
 use super::{Batch, Queueable};
 use crate::context::Context;
 use crate::exceptions::panic;
@@ -54,13 +55,18 @@ pub(crate) struct EncodedCallback {
 }
 
 impl EncodedCallback {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "a chain or batch takes the callback, and only its payload outlives it"
+    )]
     pub(crate) fn new<C: Callback>(callback: C) -> Result<Self> {
-        let data = super::queueable::store("callback", C::NAME, &callback)?;
+        let mut rows = Restorer::new();
+        let data = super::queueable::store("callback", C::NAME, &callback, &mut rows)?;
 
         Ok(Self {
             callback: C::NAME.to_owned(),
             data,
-            dispatched: Dispatched::new(callback),
+            dispatched: Dispatched::new(rows),
         })
     }
 

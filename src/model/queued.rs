@@ -78,12 +78,22 @@ fn parse<T: serde::de::DeserializeOwned>(stored: Option<serde_json::Value>, name
     serde_json::from_value(stored).map_err(|error| __undecodable(format!("field `{name}`: {error}")))
 }
 
+/// Record `models` without their relationships, as a queue fake reads them back.
+fn record<'a, M: Model>(rows: &mut Restorer, models: impl IntoIterator<Item = &'a M>) {
+    let rows = rows.group::<Rows<M>>();
+    for model in models {
+        rows.found
+            .insert(M::META.key.get(model).clone(), model.__without_relations());
+    }
+}
+
 fn require<M: Model>(restorer: &mut Restorer, keys: impl IntoIterator<Item = M::Key>) {
     restorer.group::<Rows<M>>().required.extend(keys);
 }
 
 impl<M: Model> ModelField<M> for Field<M> {
-    fn store(&self, model: &M, name: &str) -> Result<serde_json::Value> {
+    fn store(&self, model: &M, name: &str, rows: &mut Restorer) -> Result<serde_json::Value> {
+        record(rows, [model]);
         key(model, name)
     }
 
@@ -96,7 +106,8 @@ impl<M: Model> ModelField<M> for Field<M> {
 }
 
 impl<M: Model> ModelField<Option<M>> for Field<Option<M>> {
-    fn store(&self, model: &Option<M>, name: &str) -> Result<serde_json::Value> {
+    fn store(&self, model: &Option<M>, name: &str, rows: &mut Restorer) -> Result<serde_json::Value> {
+        record(rows, model);
         model
             .as_ref()
             .map_or(Ok(serde_json::Value::Null), |model| key(model, name))
@@ -118,7 +129,8 @@ impl<M: Model> ModelField<Option<M>> for Field<Option<M>> {
 }
 
 impl<M: Model> ModelField<Vec<M>> for Field<Vec<M>> {
-    fn store(&self, models: &Vec<M>, name: &str) -> Result<serde_json::Value> {
+    fn store(&self, models: &Vec<M>, name: &str, rows: &mut Restorer) -> Result<serde_json::Value> {
+        record(rows, models);
         models
             .iter()
             .map(|model| key(model, name))
@@ -156,12 +168,13 @@ impl<M: Model> DefaultKind<Vec<M>> for ModelKind {
 
 /// Stored as `{"model": 42}`, and restored by reading the row again.
 impl<M: Model> Queueable for Created<M> {
-    fn __store(&self) -> Result<serde_json::Value> {
+    fn __store(&self, rows: &mut Restorer) -> Result<serde_json::Value> {
+        record(rows, [&self.model]);
         Ok(json!({ "model": key(&self.model, "model")? }))
     }
 
-    fn __check(stored: serde_json::Value) -> Result<()> {
-        queueable::__check(stored, created::<M>)
+    fn __assemble(stored: serde_json::Value, rows: &Restorer) -> Result<Self> {
+        queueable::__assemble(stored, created::<M>, rows)
     }
 
     async fn __restore(stored: serde_json::Value) -> Result<Self> {
@@ -178,14 +191,15 @@ fn created<M: Model>(stored: serde_json::Value, restorer: &mut Restorer) -> Resu
 /// Stored as `{"model": 42, "changes": ["email", "updated_at"]}`, with the names of the changed
 /// columns but not their values. The worker reads the row again.
 impl<M: Model> Queueable for Updated<M> {
-    fn __store(&self) -> Result<serde_json::Value> {
+    fn __store(&self, rows: &mut Restorer) -> Result<serde_json::Value> {
+        record(rows, [&self.model]);
         let columns: Vec<_> = self.changes.columns().collect();
 
         Ok(json!({ "model": key(&self.model, "model")?, "changes": columns }))
     }
 
-    fn __check(stored: serde_json::Value) -> Result<()> {
-        queueable::__check(stored, updated::<M>)
+    fn __assemble(stored: serde_json::Value, rows: &Restorer) -> Result<Self> {
+        queueable::__assemble(stored, updated::<M>, rows)
     }
 
     async fn __restore(stored: serde_json::Value) -> Result<Self> {
@@ -227,11 +241,11 @@ fn columns<M: Model>(stored: Vec<String>) -> Result<Vec<&'static str>> {
 pub trait __RowIsGone {}
 
 impl<M: Model + __RowIsGone> Queueable for Deleted<M> {
-    fn __store(&self) -> Result<serde_json::Value> {
+    fn __store(&self, _: &mut Restorer) -> Result<serde_json::Value> {
         unreachable!("no model implements `__RowIsGone`")
     }
 
-    fn __check(_: serde_json::Value) -> Result<()> {
+    fn __assemble(_: serde_json::Value, _: &Restorer) -> Result<Self> {
         unreachable!("no model implements `__RowIsGone`")
     }
 

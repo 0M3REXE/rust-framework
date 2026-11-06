@@ -12,6 +12,7 @@ use super::callback::{ChainCatch, EncodedCallback, Point};
 use super::dispatch::{own_queue, send};
 use super::fake::Dispatched;
 use super::payload::Payload;
+use super::queueable::Restorer;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
@@ -33,16 +34,21 @@ pub struct EncodedJob {
 }
 
 impl EncodedJob {
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "dispatch takes the job, and only its payload outlives it"
+    )]
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
-        let data = super::queueable::store("job", J::NAME, &job)?;
+        let mut rows = Restorer::new();
+        let data = super::queueable::store("job", J::NAME, &job, &mut rows)?;
 
         Ok(Self {
             id: JobId::generate(),
             job: J::NAME.to_owned(),
             data,
             debounce_id,
-            dispatched: Dispatched::new(job),
+            dispatched: Dispatched::new(rows),
         })
     }
 }

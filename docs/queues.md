@@ -1269,7 +1269,7 @@ async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
 
 The predicate receives the job, along with its `id()`, `connection()`, `queue()`, and `delay()`. `delay()` compares equal to a span, as in `job.delay() == 10.minutes()`. The fake also has `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
 
-The fake records jobs dispatched inside a transaction once it commits. It stores each job and checks that the job reads back, as the queue would, so a job that the queue can't read back fails the test. The predicate sees the job as you dispatched it, so a model field such as `job.user` needs no database.
+The fake records jobs dispatched inside a transaction once it commits. It stores each job and checks that the job reads back, as the queue would, so a job that the queue can't read back fails the test. The predicate sees the job as a worker would, so a model field such as `job.user` holds the user you dispatched, without its relationships, and needs no database.
 
 To fake only some jobs, select them with `only`, or fake every job except some with `except`. The others are dispatched as usual:
 

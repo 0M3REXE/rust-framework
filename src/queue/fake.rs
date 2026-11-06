@@ -1,4 +1,4 @@
-use std::any::{Any, type_name};
+use std::any::type_name;
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
@@ -11,6 +11,7 @@ use super::batch::{BatchId, BatchSpec};
 use super::callback::{Callback, EncodedCallback};
 use super::chain::Link;
 use super::payload::Payload;
+use super::queueable::Restorer;
 use super::{Job, JobId, QueueManager, Queueable};
 use crate::context::Context;
 use crate::testing::{FakeGuard, FakeStack};
@@ -24,8 +25,8 @@ use crate::time::ExactDuration;
 /// same fake, and separate applications never share one.
 ///
 /// The fake still encodes each recorded job and checks that its payload decodes, so a job that
-/// the queue can't read back fails its test. Assertions read the job as you dispatched it, so its
-/// model fields need no database query.
+/// the queue can't read back fails its test. Assertions read the job as a worker would, with its
+/// models as you dispatched them but without their relationships, and with no database query.
 ///
 /// # Panics
 ///
@@ -92,7 +93,7 @@ impl QueueFake {
         self
     }
 
-    /// The recorded jobs of this type, in dispatch order, each as you dispatched it.
+    /// The recorded jobs of this type, in dispatch order, each as a worker would read it.
     ///
     /// # Panics
     ///
@@ -363,7 +364,7 @@ impl fmt::Debug for QueueFake {
     }
 }
 
-/// A job a [`QueueFake`] recorded, as you dispatched it. Dereferences to the job, but its own
+/// A job a [`QueueFake`] recorded, as a worker would read it. Dereferences to the job, but its own
 /// methods, such as `connection`, `queue`, `delay` and `chain`, take precedence over job methods
 /// with the same name, so call those through [`job`](Self::job). Job fields are unaffected.
 #[derive(Debug)]
@@ -458,7 +459,7 @@ impl JobList {
         self.0.iter().map(Link::name).collect()
     }
 
-    /// The job at `index` as you dispatched it, or `None` when there's no job there or it's
+    /// The job at `index` as a worker would read it, or `None` when there's no job there or it's
     /// another type.
     ///
     /// # Panics
@@ -510,7 +511,7 @@ impl CallbackList {
         self.0.iter().map(|callback| callback.callback.as_str()).collect()
     }
 
-    /// The callback at `index` as you dispatched it, or `None` when there's no callback there
+    /// The callback at `index` as a worker would read it, or `None` when there's no callback there
     /// or it's another type.
     ///
     /// # Panics
@@ -639,14 +640,15 @@ impl<J> Deref for Pushed<J> {
     }
 }
 
-/// A job or callback as it was dispatched, kept beside its encoded data so a queue fake's
-/// assertions can read its models without a database. Payloads read from a queue have none.
+/// The models of a job or callback as it was dispatched, without their relationships, kept
+/// beside its encoded data so a queue fake's assertions can read them without a database.
+/// Payloads read from a queue have none.
 #[derive(Clone, Default)]
-pub(crate) struct Dispatched(Option<Arc<dyn Any + Send + Sync>>);
+pub(crate) struct Dispatched(Option<Arc<Restorer>>);
 
 impl Dispatched {
-    pub(crate) fn new<T: Any + Send + Sync>(value: T) -> Self {
-        Self(Some(Arc::new(value)))
+    pub(crate) fn new(rows: Restorer) -> Self {
+        Self(Some(Arc::new(rows)))
     }
 }
 
@@ -663,20 +665,21 @@ impl fmt::Debug for Dispatched {
     }
 }
 
-/// The value as it was dispatched, once its payload is checked to decode.
+/// The value decoded from its payload, with its models as they were dispatched, without their
+/// relationships, as a worker would read them.
 fn dispatched<Q: Queueable>(dispatched: &Dispatched, data: Value, kind: &str) -> Arc<Q> {
-    if let Err(error) = Q::__check(data) {
-        panic!(
+    let rows = dispatched
+        .0
+        .as_deref()
+        .unwrap_or_else(|| panic!("the {kind} `{}` wasn't recorded by a queue fake", type_name::<Q>()));
+
+    match Q::__assemble(data, rows) {
+        Ok(value) => Arc::new(value),
+        Err(error) => panic!(
             "the {kind} `{}` couldn't be decoded from its payload: {error}",
             type_name::<Q>()
-        );
+        ),
     }
-
-    dispatched
-        .0
-        .clone()
-        .and_then(|value| value.downcast().ok())
-        .unwrap_or_else(|| panic!("the {kind} `{}` wasn't recorded by a queue fake", type_name::<Q>()))
 }
 
 pub(super) type Fakes = FakeStack<Recording>;

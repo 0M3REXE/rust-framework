@@ -26,14 +26,16 @@ use crate::Result;
     note = "add `#[derive(laravel::queue::Queueable)]` to `{Self}`"
 )]
 pub trait Queueable: Send + Sync + Sized + 'static {
-    /// Encode the value for its payload, with each model as its key.
+    /// Encode the value for its payload, with each model as its key. Each model goes into `rows`
+    /// too, without its relationships, for [`__assemble`](Self::__assemble).
     #[doc(hidden)]
-    fn __store(&self) -> Result<Value>;
+    fn __store(&self, rows: &mut Restorer) -> Result<Value>;
 
-    /// Check that the value decodes from its payload, without reading its models, as a queue
-    /// fake does.
+    /// Decode the value from its payload, as a queue fake does: each model comes from the `rows`
+    /// that `__store` filled, not from the database, so it's the dispatched model without its
+    /// relationships, as a worker would read it.
     #[doc(hidden)]
-    fn __check(stored: Value) -> Result<()>;
+    fn __assemble(stored: Value, rows: &Restorer) -> Result<Self>;
 
     /// Decode the value from its payload, reading each model's row from the database.
     #[doc(hidden)]
@@ -45,13 +47,13 @@ pub trait Queueable: Send + Sync + Sized + 'static {
 #[doc(hidden)]
 pub type Collect<T> = fn(Value, &mut Restorer) -> Result<Pending<T>>;
 
-/// A derived `__check`: decode the fields without reading models.
+/// A derived `__assemble`: decode the fields, and take each model from `rows`.
 ///
 /// # Errors
 /// Fails when a field doesn't decode.
 #[doc(hidden)]
-pub fn __check<T>(stored: Value, collect: Collect<T>) -> Result<()> {
-    collect(stored, &mut Restorer::new()).map(drop)
+pub fn __assemble<T>(stored: Value, collect: Collect<T>, rows: &Restorer) -> Result<T> {
+    Ok(collect(stored, &mut Restorer::new())?.finish(rows))
 }
 
 /// A derived `__restore`: decode the fields, read every model in one query per type, then
@@ -76,12 +78,15 @@ macro_rules! serde_queueable {
         where
             Self: ::serde::Serialize + ::serde::de::DeserializeOwned + Send + Sync,
         {
-            fn __store(&self) -> $crate::Result<::serde_json::Value> {
+            fn __store(&self, _: &mut $crate::queue::__queueable::Restorer) -> $crate::Result<::serde_json::Value> {
                 Ok(::serde_json::to_value(self)?)
             }
 
-            fn __check(stored: ::serde_json::Value) -> $crate::Result<()> {
-                ::serde_json::from_value::<Self>(stored).map(drop).map_err($crate::queue::__queueable::__undecodable)
+            fn __assemble(
+                stored: ::serde_json::Value,
+                _: &$crate::queue::__queueable::Restorer,
+            ) -> $crate::Result<Self> {
+                ::serde_json::from_value(stored).map_err($crate::queue::__queueable::__undecodable)
             }
 
             async fn __restore(stored: ::serde_json::Value) -> $crate::Result<Self> {
@@ -338,7 +343,7 @@ impl<T> Pending<T> {
 pub trait ModelField<T> {
     /// # Errors
     /// Fails when a key can't be encoded.
-    fn store(&self, value: &T, name: &str) -> Result<Value>;
+    fn store(&self, value: &T, name: &str, rows: &mut Restorer) -> Result<Value>;
 
     /// # Errors
     /// Fails when the stored keys can't be decoded.
@@ -355,7 +360,7 @@ pub trait ModelField<T> {
 pub trait SerdeField<T> {
     /// # Errors
     /// Fails when the value can't be encoded.
-    fn store(&self, value: &T, name: &str) -> Result<Value>;
+    fn store(&self, value: &T, name: &str, rows: &mut Restorer) -> Result<Value>;
 
     /// # Errors
     /// Fails when the stored value can't be decoded.
@@ -418,7 +423,7 @@ pub fn __default_with<T, K: DefaultWith<T>>(_: K, default: fn() -> T) -> Pending
 }
 
 impl<T: Serialize + DeserializeOwned> SerdeField<T> for &Field<T> {
-    fn store(&self, value: &T, name: &str) -> Result<Value> {
+    fn store(&self, value: &T, name: &str, _: &mut Restorer) -> Result<Value> {
         serde_json::to_value(value).map_err(|error| __undecodable(format!("field `{name}`: {error}")))
     }
 
@@ -495,7 +500,7 @@ impl Restorer {
 }
 
 /// The keys of one model type that a restore needs, and the rows it read.
-pub(crate) trait Group: Any + Send {
+pub(crate) trait Group: Any + Send + Sync {
     fn load(&mut self) -> BoxFuture<'_, Result<()>>;
 }
 
@@ -515,10 +520,11 @@ pub(crate) fn restore_error(kind: &str, name: &str, error: crate::Error) -> crat
     }
 }
 
-/// Encode `value` for a payload, naming the job, listener or callback when it fails.
-pub(crate) fn store<Q: Queueable>(kind: &str, name: &str, value: &Q) -> Result<Value> {
+/// Encode `value` for a payload, naming the job, listener or callback when it fails, and record
+/// its models in `rows`.
+pub(crate) fn store<Q: Queueable>(kind: &str, name: &str, value: &Q, rows: &mut Restorer) -> Result<Value> {
     value
-        .__store()
+        .__store(rows)
         .map_err(|error| match error.downcast_ref::<Undecodable>() {
             Some(Undecodable(message)) => {
                 crate::abort_with(500, format!("the {kind} `{name}` couldn't be encoded: {message}"))

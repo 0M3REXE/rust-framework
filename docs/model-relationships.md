@@ -545,4 +545,11 @@ let user = User::query()
 serde_json::to_string(&user)?;
 ```
 
+To serialize a model without the relationships it has loaded, call `without_relations`. It returns a copy with the same columns, and no relationships loaded or counted:
+
+```rust
+// {"id":1,"name":"Taylor"}
+serde_json::to_string(&user.without_relations())?;
+```
+
 A `#[serde(rename_all = "camelCase")]` on the model renames both keys as it renames the columns, so a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.

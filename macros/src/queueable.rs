@@ -126,7 +126,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                     }
                 };
                 stores.push(quote! {
-                    __laravel_fields.insert(::std::string::String::from(#key), #field.store(&self.#ident, #key)?);
+                    __laravel_fields.insert(::std::string::String::from(#key), #field.store(&self.#ident, #key, __laravel_rows)?);
                 });
                 collects.push(quote! {
                     let #pending = match __laravel_fields.take_any(&[#(#names),*]) {
@@ -175,7 +175,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             (
                 quote! {
                     ::core::result::Result::Ok(#queueable::Value::Array(::std::vec![
-                        #((&#queueable::Field::<#types>::new()).store(&self.#indices, #keys)?),*
+                        #((&#queueable::Field::<#types>::new()).store(&self.#indices, #keys, __laravel_rows)?),*
                     ]))
                 },
                 quote! {
@@ -206,12 +206,16 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             }
 
             impl ::laravel::queue::Queueable for #name {
-                fn __store(&self) -> ::laravel::Result<#queueable::Value> {
+                fn __store(&self, __laravel_rows: &mut #queueable::Restorer) -> ::laravel::Result<#queueable::Value> {
+                    let _ = &__laravel_rows;
                     #store
                 }
 
-                fn __check(__laravel_stored: #queueable::Value) -> ::laravel::Result<()> {
-                    #queueable::__check(__laravel_stored, __laravel_collect)
+                fn __assemble(
+                    __laravel_stored: #queueable::Value,
+                    __laravel_rows: &#queueable::Restorer,
+                ) -> ::laravel::Result<Self> {
+                    #queueable::__assemble(__laravel_stored, __laravel_collect, __laravel_rows)
                 }
 
                 async fn __restore(__laravel_stored: #queueable::Value) -> ::laravel::Result<Self> {
