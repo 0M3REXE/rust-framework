@@ -97,7 +97,7 @@ mod database;
 mod passwords;
 mod sometimes;
 #[cfg(feature = "database")]
-pub use database::{Exists, Unique};
+pub use database::{Exists, LookupColumn, Unique};
 pub use sometimes::Sometimes;
 mod dates;
 mod files;

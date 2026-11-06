@@ -181,10 +181,10 @@ impl Arguments {
             Self::Bounds => format!("expected `{name}(1, 10)`"),
             Self::Places => format!("expected `{name}(2)` or `{name}(2, 4)`"),
             Self::Lookup => format!(
-                "expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`"
+                "expected `{name}(Model::column)`, `{name}(\"table\")`, or `{name}(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`"
             ),
             Self::UniqueLookup => format!(
-                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`"
+                "expected `{name}(Model::column)`, `{name}(\"table\")`, or `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`"
             ),
         }
     }
@@ -299,18 +299,29 @@ impl Arguments {
                 quote!(#rule::#ident([#(::laravel::validation::__private::value(#values)),*]))
             }
             (Self::Lookup | Self::UniqueLookup, Shape::Listed(content)) => {
-                let table: LitStr = content.parse().map_err(|_| usage(span))?;
-                check_identifier(&table)?;
+                let (table, typed) = if content.peek(LitStr) {
+                    let table: LitStr = content.parse()?;
+                    check_identifier(&table)?;
+                    (Some(table), None)
+                } else {
+                    let column: syn::ExprPath = content.parse().map_err(|_| usage(span))?;
+                    (None, Some(column))
+                };
                 let mut column = None;
                 let mut ignore = None;
                 let mut filter = None;
                 while content.parse::<Option<Token![,]>>()?.is_some() && !content.is_empty() {
-                    if column.is_none() && ignore.is_none() && filter.is_none() && content.peek(LitStr) {
+                    if table.is_some()
+                        && column.is_none()
+                        && ignore.is_none()
+                        && filter.is_none()
+                        && content.peek(LitStr)
+                    {
                         let name: LitStr = content.parse()?;
                         check_identifier(&name)?;
                         column = Some(quote!(#name));
                     } else if matches!(self, Self::UniqueLookup) && ignore.is_none() && content.peek(kw::ignore) {
-                        ignore = Some(parse_ignore(&content)?);
+                        ignore = Some(parse_ignore(&content, typed.as_ref())?);
                     } else if filter.is_none() && content.peek(kw::filter) {
                         content.parse::<kw::filter>()?;
                         content.parse::<Token![=]>()?;
@@ -322,22 +333,33 @@ impl Arguments {
                 if !content.is_empty() {
                     return Err(usage(span));
                 }
-                let column = match column {
-                    Some(column) => column,
-                    None => {
-                        let column = target.column()?;
-                        quote!(#column)
-                    }
-                };
                 let ty = target.ty;
                 // The constructors record their caller, so spanning them with the rule's name points
                 // database errors at the field's attribute rather than the derive.
                 let at = ident.span();
-                let lookup = match self {
-                    Self::UniqueLookup => {
-                        quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column))
+                let lookup = match (table, typed) {
+                    (Some(table), _) => {
+                        let column = match column {
+                            Some(column) => column,
+                            None => {
+                                let column = target.column()?;
+                                quote!(#column)
+                            }
+                        };
+                        match self {
+                            Self::UniqueLookup => {
+                                quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column))
+                            }
+                            _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
+                        }
                     }
-                    _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
+                    (None, Some(column)) => match self {
+                        Self::UniqueLookup => {
+                            quote_spanned!(at=> ::laravel::validation::Rule::unique_column::<#ty>(#column))
+                        }
+                        _ => quote_spanned!(at=> ::laravel::validation::Rule::exists_column::<#ty>(#column)),
+                    },
+                    (None, None) => unreachable!("the rule names a table or a column"),
                 };
                 quote!(#rule::from(#lookup #ignore #filter))
             }
@@ -491,7 +513,7 @@ impl VisitMut for RouteModels {
 
 /// Parse `ignore = user`, `ignore = user("column")`, or `ignore = route::<Team>("parameter")` into
 /// `Unique` builder calls.
-fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
+fn parse_ignore(input: ParseStream<'_>, typed: Option<&syn::ExprPath>) -> syn::Result<TokenStream> {
     let expected = |span| syn::Error::new(span, "expected `user` or `route::<Model>(\"parameter\")`");
     input.parse::<kw::ignore>()?;
     input.parse::<Token![=]>()?;
@@ -516,6 +538,10 @@ fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let (ignore, column) = match (source.to_string().as_str(), &model, arguments.as_slice()) {
         ("user", None, []) => (quote!(.ignore_user()), None),
         ("user", None, [column]) => (quote!(.ignore_user()), Some(column)),
+        ("route", None, [parameter]) if typed.is_some() && !parameter.value().is_empty() => {
+            let typed = typed.expect("checked above");
+            (quote!(.__ignore_route_of(#typed, #parameter)), None)
+        }
         ("route", None, _) => {
             return Err(syn::Error::new(
                 source.span(),

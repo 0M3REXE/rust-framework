@@ -64,7 +64,15 @@ struct Project {
 #[derive(Clone, Debug)]
 struct Team {
     id: i64,
+    name: Option<String>,
     slug: String,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+struct Label {
+    id: i64,
+    project_id: i64,
 }
 
 #[derive(Deserialize, Validate)]
@@ -76,8 +84,15 @@ struct LabelIssue {
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
+struct TagIssue {
+    #[validate(each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
 struct TeamSettings {
-    #[validate(required, unique("teams", "name", ignore = route::<Team>("team")))]
+    #[validate(required, unique(Team::name, ignore = route("team")))]
     name: String,
 }
 
@@ -183,10 +198,9 @@ fn application(connection: ConnectionConfig) -> Application {
                     "/projects/{project}/labels",
                     |_: Project, Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
                 );
-                route.post(
-                    "/projects/{project}/tags",
-                    |Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
-                );
+                route.post("/projects/{project}/tags", |Valid(form): Valid<TagIssue>| async move {
+                    Json(form.label_ids)
+                });
                 route.put(
                     "/teams/{team}/settings",
                     |team: Team, Valid(form): Valid<TeamSettings>| async move { format!("{}: {}", team.id, form.name) },
@@ -491,4 +505,60 @@ const MISSING_TABLE_RULE: u32 = line!() + 4;
 struct MissingTable {
     #[validate(exists("missing_table", "email"))]
     email: String,
+}
+
+#[model(connection = "directory")]
+#[derive(Clone, Debug)]
+struct Region {
+    id: i64,
+}
+
+#[derive(Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Office {
+    #[validate(required, exists(Region::id))]
+    region_id: i64,
+}
+
+#[tokio::test]
+async fn typed_database_rules_look_on_the_models_connection() -> laravel::Result<()> {
+    let sqlite = || {
+        let mut connection = ConnectionConfig::new("sqlite::memory:");
+        connection.max_connections = 1;
+        connection.idle_timeout = None;
+        connection.max_lifetime = None;
+        connection
+    };
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.add_connection("primary", sqlite());
+            config.database.add_connection("directory", sqlite());
+        })
+        .create();
+    let rules = <Office as Validate>::declared_rules();
+    let known = serde_json::from_value(json!({ "region_id": 1 }))?;
+    let unknown = serde_json::from_value(json!({ "region_id": 2 }))?;
+
+    app.scope(async || {
+        let directory = db::connection("directory")?;
+        directory
+            .query(AssertSqlSafe("CREATE TABLE regions (id BIGINT PRIMARY KEY)"))
+            .statement()
+            .await?;
+        directory
+            .query(AssertSqlSafe("INSERT INTO regions (id) VALUES (1)"))
+            .statement()
+            .await
+    })
+    .await?;
+
+    assert!(app.scope(async || rules.validate(&known).await).await.is_ok());
+    assert!(matches!(
+        app.scope(async || rules.validate(&unknown).await).await,
+        Err(ValidationError::Invalid(_))
+    ));
+
+    Ok(())
 }

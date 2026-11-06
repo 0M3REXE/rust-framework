@@ -1179,7 +1179,29 @@ impl Rule {
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        super::Unique::new::<T>(table.into(), column.into())
+        super::Unique::new::<T>(table.into(), column.into(), None)
+    }
+
+    /// Require a value that no row of the model's table has in `column`, such as
+    /// `Rule::unique_column::<String>(User::email)`. The rule looks on the model's connection. `T`
+    /// is the field's Rust type, as for [`Rule::unique`], and must compare with the column's type,
+    /// so an `i64` field doesn't compile against a `String` column.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("email", [Rule::unique_column::<String>(User::email).ignore_user()]);
+    /// ```
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn unique_column<T>(column: impl super::LookupColumn<T>) -> super::Unique
+    where
+        T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        let (table, column, connection) = column.__lookup();
+        super::Unique::new::<T>(table.to_owned(), column.to_owned(), connection)
     }
 
     /// Require a value that a row of `table` has in `column`, such as the ID of a category that
@@ -1199,7 +1221,39 @@ impl Rule {
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        super::Exists::new::<T>(table.into(), column.into())
+        super::Exists::new::<T>(table.into(), column.into(), None)
+    }
+
+    /// Require a value that a row of the model's table has in `column`, such as
+    /// `Rule::exists_column::<i64>(Category::id)`. The rule looks on the model's connection. `T` is
+    /// the field's Rust type, and must compare with the column's type, as for
+    /// [`Rule::unique_column`].
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("category_id", [Rule::exists_column::<i64>(Category::id)]);
+    /// ```
+    ///
+    /// A field of another type doesn't compile:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
+    /// use laravel::validation::Rule;
+    ///
+    /// let rule = Rule::exists_column::<String>(Category::id);
+    /// ```
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn exists_column<T>(column: impl super::LookupColumn<T>) -> super::Exists
+    where
+        T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        let (table, column, connection) = column.__lookup();
+        super::Exists::new::<T>(table.to_owned(), column.to_owned(), connection)
     }
 
     /// The type check the derive gives a `String` field without a `string` rule. It leaves null to

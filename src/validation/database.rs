@@ -49,6 +49,8 @@ pub struct Exists(Lookup);
 struct Lookup {
     table: String,
     column: String,
+    /// The connection to look on, or `None` for the default connection.
+    connection: Option<&'static str>,
     /// The conditions a row must also meet, each added by a `filter` call.
     filters: Vec<Condition>,
     /// The conditions that read route parameters, built for each request.
@@ -58,17 +60,38 @@ struct Lookup {
     declared: &'static Location<'static>,
 }
 
+/// A model column that [`Rule::unique_column`](super::Rule::unique_column) and
+/// [`Rule::exists_column`](super::Rule::exists_column) look up values of type `T` in, such as
+/// `User::email`. A field's type must compare with the column's type, as the column's `eq` does.
+#[diagnostic::on_unimplemented(
+    message = "a `{T}` field can't be looked up in `{Self}`",
+    label = "expected a model column whose type a `{T}` compares with",
+    note = "look up a field in a column of the same type, such as an `i64` field in `Category::id`"
+)]
+pub trait LookupColumn<T> {
+    /// The table, the column, and the connection, or `None` for the default connection.
+    #[doc(hidden)]
+    fn __lookup(self) -> (&'static str, &'static str, Option<&'static str>);
+}
+
+impl<M: Model, C, T: crate::model::ComparableTo<C>> LookupColumn<T> for crate::model::Column<M, C> {
+    fn __lookup(self) -> (&'static str, &'static str, Option<&'static str>) {
+        (M::META.table, self.name(), M::META.connection)
+    }
+}
+
 /// A `filter = ..` condition that reads the request's route models, as `#[validate]` writes it.
 #[doc(hidden)]
 pub type RouteCondition = for<'r> fn(&'r Request) -> BoxFuture<'r, crate::Result<Option<Condition>>>;
 
 /// The key of the `P` that the route parameter `parameter` names, which `route::<P>("parameter")` in
-/// a `filter = ..` condition reads. The request finds each record once, as route model binding does.
+/// a `filter = ..` condition reads. It keeps the key's type, so a typed column compares only with
+/// a key of its own type. The request finds each record once, as route model binding does.
 #[doc(hidden)]
-pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<Expr> {
+pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<<P as Model>::Key> {
     let model: P = request.model(parameter).await?;
 
-    Ok(P::META.key.get(&model).clone().into_expr())
+    Ok(P::META.key.get(&model).clone())
 }
 
 /// The key column of the `P` that the route parameter names, and its key, for
@@ -79,7 +102,12 @@ fn route_model_key<'r, P: Model + RouteModel>(
     request: &'r Request,
     parameter: &'r str,
 ) -> BoxFuture<'r, crate::Result<(&'static str, Expr)>> {
-    Box::pin(async move { Ok((P::META.key.name(), route_key::<P>(request, parameter).await?)) })
+    Box::pin(async move {
+        Ok((
+            P::META.key.name(),
+            route_key::<P>(request, parameter).await?.into_expr(),
+        ))
+    })
 }
 
 /// Where a [`Unique`] rule finds the ID of the row it skips.
@@ -101,9 +129,13 @@ enum Ignored {
 
 impl Unique {
     #[track_caller]
-    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
+    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(
+        table: String,
+        column: String,
+        connection: Option<&'static str>,
+    ) -> Self {
         Self {
-            lookup: Lookup::new::<T>(table, column),
+            lookup: Lookup::new::<T>(table, column, connection),
             ignore: None,
             ignore_column: None,
         }
@@ -150,6 +182,18 @@ impl Unique {
     pub fn ignore_route<P: Model + RouteModel>(mut self, parameter: impl Into<String>) -> Self {
         self.ignore = Some(Ignore::Route(parameter.into(), route_model_key::<P>));
         self
+    }
+
+    /// [`ignore_route`](Self::ignore_route) for the model that `column` belongs to, which
+    /// `unique(Team::name, ignore = route("team"))` writes.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __ignore_route_of<P: Model + RouteModel, C>(
+        self,
+        _column: crate::model::Column<P, C>,
+        parameter: impl Into<String>,
+    ) -> Self {
+        self.ignore_route::<P>(parameter)
     }
 
     /// Find the skipped row by this column, such as `uuid` or `slug`, instead of `id` or the user
@@ -215,8 +259,12 @@ impl Unique {
 
 impl Exists {
     #[track_caller]
-    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
-        Self(Lookup::new::<T>(table, column))
+    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(
+        table: String,
+        column: String,
+        connection: Option<&'static str>,
+    ) -> Self {
+        Self(Lookup::new::<T>(table, column, connection))
     }
 
     /// Accept only the rows that meet `condition`, such as categories that aren't archived. Each
@@ -260,10 +308,15 @@ impl Exists {
 
 impl Lookup {
     #[track_caller]
-    fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
+    fn new<T: DeserializeOwned + Into<db::Value<'static>>>(
+        table: String,
+        column: String,
+        connection: Option<&'static str>,
+    ) -> Self {
         Self {
             table,
             column,
+            connection,
             filters: Vec::new(),
             route_filters: Vec::new(),
             bind: |value| crate::http::typed::deserialize::<T>(value, &[]).ok().map(Into::into),
@@ -304,7 +357,10 @@ impl Lookup {
             }
         }
 
-        let connection = db::default_connection()?;
+        let connection = match self.connection {
+            Some(name) => db::connection(name)?,
+            None => db::default_connection()?,
+        };
         let driver = connection.driver();
         if !holds(driver, &value) {
             return Ok(false);
