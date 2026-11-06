@@ -122,7 +122,7 @@ To give a status to an error type from another crate, map the type in `src/app.r
 ```rust
 Application::configure()
     .with_exceptions(|exceptions, _| {
-        exceptions.status::<sqlx::Error>(503);
+        exceptions.status::<laravel::db::sqlx::Error>(503);
     })
 ```
 
@@ -143,7 +143,7 @@ let invoice = Invoice::find_or_fail(id)
     .map_err(|error| error.context(format!("the invoice `{id}` can't be loaded")))?;
 ```
 
-The context becomes the error's message, and the earlier message becomes its cause, so the logs read `the invoice `42` can't be loaded: no such table: invoices`. The error keeps its type and its status, so a `404` with context is still a `404`. Context added with anyhow's `Context` trait works the same way.
+The context becomes the error's message, and the earlier message becomes its cause, so the logs read ``the invoice `42` can't be loaded: no such table: invoices``. The error keeps its type and its status, so a `404` with context is still a `404`. Context added with anyhow's `Context` trait works the same way.
 
 Context is for you, not your users. Laravel Rust logs and reports it, and the [debug page](#debug-mode) shows it, but users never see it, so it may name IDs and tenants. A `404` with context still tells the user "Not Found". To write a message for users, see [Error pages](#error-pages).
 
@@ -301,6 +301,8 @@ To give your error pages your application's look, add a [view](views.md) named f
 An [Inertia](inertia.md) application may render errors as a page component instead. Return the component's name from your `HandleInertiaRequests` middleware's `error_page` method. The component receives the `status` and `message` props, along with your shared props. The application skeleton includes an `Error` page that you may customize:
 
 ```rust
+use laravel::inertia;
+
 impl inertia::Middleware for HandleInertiaRequests {
     fn error_page(&self) -> Option<&str> {
         Some("Error")
