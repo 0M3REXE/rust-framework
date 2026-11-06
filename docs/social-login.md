@@ -41,7 +41,11 @@ MICROSOFT_CLIENT_SECRET=
 
 When you create the application, the console also asks for a callback URL. That's where the provider sends the user after they approve your application. Laravel Rust expects `/auth/{provider}/callback` on your application's URL, such as `https://example.com/auth/google/callback`. For local development, register `http://localhost:8000/auth/google/callback` too.
 
-To use another callback URL, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI`, or `MICROSOFT_REDIRECT_URI`. A path, such as `/login/google/done`, is resolved against your application's URL.
+To use another callback URL, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI`, or `MICROSOFT_REDIRECT_URI` to the URL you registered with the provider:
+
+```ini
+GOOGLE_REDIRECT_URI=https://example.com/login/google/done
+```
 
 <a name="google"></a>
 ### Google

@@ -340,6 +340,19 @@ async fn unconfigured_providers_are_not_found() {
 }
 
 #[tokio::test]
+async fn redirect_uris_replace_the_default_callback_url() {
+    let app = configure()
+        .with_env("GITHUB_REDIRECT_URI", "https://auth.example.com/github/done")
+        .create();
+    app.scope(async || {
+        let (_, query) = start(&app, Provider::GitHub).await;
+
+        assert_eq!(query["redirect_uri"], "https://auth.example.com/github/done");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn fakes_skip_the_provider() {
     let app = configure()
         .with_config(|config, _| config.social.google = None)
