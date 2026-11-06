@@ -24,7 +24,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most web applications let users log in. Laravel Rust handles the hard parts for you: checking passwords, keeping users logged in with the [session](session.md) and a "remember me" cookie, [resetting forgotten passwords](passwords.md), and [verifying email addresses](verification.md). Your application provides the pages and forms.
+Most web applications let users log in. Laravel Rust handles the hard parts for you: checking passwords, keeping users logged in with the [session](session.md) and a "remember me" cookie, [resetting forgotten passwords](passwords.md), and [verifying email addresses](verification.md). Your application provides the pages and forms. To let users log in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
 
 Authentication needs a session, so it works on routes in the `web` group. To authenticate API clients that send a token instead, see [Authenticating requests without a session](#request-guards).
 

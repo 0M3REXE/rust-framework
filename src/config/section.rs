@@ -146,6 +146,7 @@ builtin! {
     server: super::server::Server,
     slack: super::slack::Slack,
     sms: super::sms::Sms,
+    social: super::social::Social,
 }
 
 /// Set a derived section from the environment, keeping the problems that reading it records with
@@ -241,6 +242,7 @@ mod tests {
             server,
             slack,
             sms,
+            social,
             sections: _,
             section_problems: _,
         } = Config::default();
@@ -267,6 +269,7 @@ mod tests {
         server.__assign(&mut config);
         slack.__assign(&mut config);
         sms.__assign(&mut config);
+        social.__assign(&mut config);
     }
 
     #[derive(Clone)]

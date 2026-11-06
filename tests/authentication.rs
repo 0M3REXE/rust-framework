@@ -801,6 +801,24 @@ async fn a_password_changed_elsewhere_logs_the_session_out() {
 }
 
 #[tokio::test]
+async fn removing_a_password_logs_out_its_sessions_and_remember_cookies() {
+    let (app, users) = with_taylor().await;
+    let response = log_in(&app, "secret-password", true).await;
+
+    let taylor = users.get("taylor@example.com");
+    users.update(taylor.id, |user| user.password = None);
+
+    app.get("/dashboard")
+        .with_cookies_from(&response)
+        .await
+        .assert_redirect_to("http://localhost/login");
+    app.get("/dashboard")
+        .cookie("remember_web", response.cookie("remember_web").unwrap())
+        .await
+        .assert_redirect_to("http://localhost/login");
+}
+
+#[tokio::test]
 async fn guests_that_a_request_guard_or_a_password_change_rejects_are_sent_to_log_in() {
     let (app, _) = with_taylor().await;
 
