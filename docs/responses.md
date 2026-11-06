@@ -205,7 +205,11 @@ pub async fn dashboard() -> Redirect {
 To redirect to one of your application's routes, name the route by [its handler](routing.md#routes-are-identified-by-their-handlers). `Redirect::route` takes parameters the same way as [`url::route`](urls.md):
 
 ```rust
+use laravel::model::create;
 use laravel::prelude::*;
+use laravel::validation::Valid;
+
+use crate::models::Post;
 
 pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
     let post = create!(Post { ..input }).await?;
