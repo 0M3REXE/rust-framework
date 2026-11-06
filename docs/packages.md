@@ -92,9 +92,6 @@ Cargo adds the package's latest version to the `[dependencies]` section of your 
 laravel-rust-package = "0.1.0"
 ```
 
-> [!NOTE]
-> During early access, Laravel Rust packages are published to the Pilot registry instead of crates.io. Add `--registry pilot` to the `cargo add` command.
-
 <a name="enabling-package-features"></a>
 ### Enabling package features
 
