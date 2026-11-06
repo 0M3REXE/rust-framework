@@ -506,6 +506,7 @@ pub async fn update(post: Post, Valid(input): Valid<PostTags>) -> laravel::Resul
 Each method takes a model or a key, by value or by reference, or an array, `Vec`, or slice of them. To pass an iterator, collect it into a `Vec` first:
 
 ```rust
+use laravel::db;
 use laravel::model::create;
 
 use crate::models::Tag;
