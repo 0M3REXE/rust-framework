@@ -63,7 +63,7 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
-    /// Insert the values of `input`.
+    /// Insert the values of `input`. Pass `&input` to keep `input`, which clones the filled fields.
     pub fn fill(mut self, input: impl Fill<M>) -> Self {
         input.__fill(&mut self.values);
         self

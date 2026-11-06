@@ -47,9 +47,9 @@ use self::routing::RoutingState;
 
 pub use self::backend::Backend;
 pub use self::builder::{
-    Builder, Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows, IntoSelections,
-    IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql, Values, Vector, all,
-    any, col, excluded, exists, expr, random, search, sub, table, vector,
+    Builder, Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows,
+    IntoSelections, IntoUpdates, MultipleRecordsFound, Order, Raw, RecordNotFound, Search, Selection, Source, Sql,
+    Values, Vector, all, any, col, excluded, exists, expr, random, search, sub, table, vector,
 };
 pub(crate) use self::builder::{ColumnName, ExprKind, On, Requalify, SourceKind, row_number};
 pub use self::callbacks::{AfterCommitError, after_commit};

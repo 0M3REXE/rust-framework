@@ -517,6 +517,63 @@ async fn with_count_and_load() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn a_tuple_of_relations_loads_each_with_one_query_per_level() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let mut post = Post::find_or_fail(1).await?;
+            let ((), sql) = statements(async || post.load((Post::user, Post::comments, Post::tags)).await).await?;
+            assert_eq!(sql.len(), 3);
+            assert_eq!(post.user.name, "Taylor");
+            assert_eq!(post.comments.len(), 3);
+            assert_eq!(post.tags.len(), 2);
+
+            let mut users = User::query().order_by(User::id).get().await?;
+            users.load((User::posts.with(Post::comments), User::profile)).await?;
+            let comments: Vec<Vec<usize>> = users
+                .iter()
+                .map(|user| user.posts.iter().map(|post| post.comments.len()).collect())
+                .collect();
+            assert_eq!(comments, [vec![3, 1, 0], vec![0], vec![]]);
+            assert_eq!(
+                users[1].profile.as_ref().map(|profile| profile.bio.as_str()),
+                Some("Hi")
+            );
+
+            let page = Post::query()
+                .with((Post::user, Post::tags.query(|tags| tags.order_by(Tag::name))))
+                .order_by(Post::id)
+                .paginate(2)
+                .await?;
+            let loaded: Vec<(&str, Vec<&str>)> = page
+                .items()
+                .iter()
+                .map(|post| {
+                    (
+                        post.user.name.as_str(),
+                        post.tags.iter().map(|tag| tag.name.as_str()).collect(),
+                    )
+                })
+                .collect();
+            assert_eq!(loaded, [("Taylor", vec!["php", "rust"]), ("Taylor", vec!["php"])]);
+
+            let posts = Post::query()
+                .with_count((Post::comments, Post::tags))
+                .order_by(Post::id)
+                .get()
+                .await?;
+            let counts: Vec<(u64, u64)> = posts
+                .iter()
+                .map(|post| (post.comments.count(), post.tags.count()))
+                .collect();
+            assert_eq!(counts, [(3, 2), (1, 1), (0, 0), (0, 0)]);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn chunked_reads_load_relations_into_each_page() -> laravel::Result<()> {
     app()
         .scope(async || {

@@ -12,7 +12,7 @@ use crate::routing::url::route_to;
 
 /// Lets only users that the session guard logged in through.
 ///
-/// It sends a guest to the handler marked [`#[auth::page(login)]`](macro@super::page). For a `GET`
+/// It sends a guest to the handler marked [`#[laravel::auth::page(login)]`](macro@super::page). For a `GET`
 /// request, the session remembers the page for [`Redirect::intended`]. A request that expects
 /// JSON, or an application without a login page, gets a `401` instead.
 ///
@@ -144,7 +144,7 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
 }
 
 /// Sends users that the session guard logged in to the handler marked
-/// [`#[auth::page(home)]`](macro@super::page), or else to `/`. Use it for pages only guests need,
+/// [`#[laravel::auth::page(home)]`](macro@super::page), or else to `/`. Use it for pages only guests need,
 /// such as the login page.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RedirectIfAuthenticated;
@@ -170,7 +170,7 @@ impl Middleware for RedirectIfAuthenticated {
 /// derive [`MustVerifyEmail`](trait@super::MustVerifyEmail) always get through.
 ///
 /// It sends a user who hasn't verified their email to the handler marked
-/// [`#[auth::page(verification_notice)]`](macro@super::page). For a `GET` request, the session
+/// [`#[laravel::auth::page(verification_notice)]`](macro@super::page). For a `GET` request, the session
 /// remembers the page for [`Redirect::intended`]. A request that expects JSON, or an application
 /// without a notice page, gets a `403` instead. A guest gets what [`Authenticate`] gives them.
 ///

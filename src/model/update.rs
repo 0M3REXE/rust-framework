@@ -66,7 +66,7 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
         self
     }
 
-    /// Set the values of `input`.
+    /// Set the values of `input`. Pass `&input` to keep `input`, which clones the filled fields.
     pub fn fill(mut self, input: impl Fill<M>) -> Self {
         input.__fill(&mut self.values);
         self

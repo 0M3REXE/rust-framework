@@ -16,8 +16,8 @@ pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
-    Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Search,
-    Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
+    Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order,
+    Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
 pub(crate) use self::expr::{ColumnName, ExprKind, Requalify, SourceKind, row_number};
@@ -384,6 +384,29 @@ impl<M> Builder<M> {
     /// `col("created_at").desc()`. Calls add to the ordering.
     pub fn order_by(mut self, order: impl Into<Order>) -> Self {
         self.select.order_by.push(order.into());
+        self
+    }
+
+    /// Order by the position of each row's `column` value in `values`, with the rows whose value
+    /// isn't listed last. Values bind as parameters, and a model column takes only values of its
+    /// type, as [`InOrderOfColumn`] describes. A `None` value matches NULL. An empty list adds no
+    /// ordering. `cursor_paginate` and union queries can't order by the list.
+    ///
+    /// ```
+    /// use laravel::db;
+    ///
+    /// let orders = db::table("orders").in_order_of("status", ["shipped", "delivered", "cancelled"]);
+    /// ```
+    pub fn in_order_of<V: IntoExpr>(
+        mut self,
+        column: impl InOrderOfColumn<V>,
+        values: impl IntoIterator<Item = V>,
+    ) -> Self {
+        let column = column.__into_column();
+        let matches: Vec<Condition> = values.into_iter().map(|value| column.clone().eq(value)).collect();
+        if !matches.is_empty() {
+            self.select.order_by.push(Expr(ExprKind::Sequence(matches)).asc());
+        }
         self
     }
 

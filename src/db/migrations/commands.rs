@@ -3,6 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 
 use comfy_table::Cell;
+use regex::Regex;
 
 use super::database::drop_all;
 use super::{Migrations, Migrator};
@@ -23,6 +24,12 @@ pub(crate) fn register(commands: &mut Commands) {
 struct Make {
     /// What the migration does, such as `create_posts_table`.
     name: String,
+    /// The table to create.
+    #[arg(long, value_name = "TABLE", conflicts_with = "table")]
+    create: Option<String>,
+    /// The table to change.
+    #[arg(long, value_name = "TABLE")]
+    table: Option<String>,
 }
 
 #[crate::console::command]
@@ -39,6 +46,11 @@ impl Make {
             ));
         }
 
+        let stub = match (self.table, self.create) {
+            (None, Some(table)) => Stub::Create(table),
+            (Some(table), _) => Stub::Alter(table),
+            (None, None) => Stub::guess(&name),
+        };
         let path = format!(
             "database/migrations/{}_{name}.rs",
             crate::now().strftime("%Y_%m_%d_%H%M%S")
@@ -50,7 +62,7 @@ impl Make {
                 .write(true)
                 .create_new(true)
                 .open(&file)?
-                .write_all(MIGRATION.as_bytes())
+                .write_all(stub.contents().as_bytes())
         };
         write().map_err(|error| anyhow::Error::new(error).context(format!("failed to write `{path}`")))?;
         console.success(format!("Migration created at `{path}`."));
@@ -58,12 +70,59 @@ impl Make {
     }
 }
 
-const MIGRATION: &str = "use laravel::db::AnyTransaction;
-
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    Ok(())
+/// The migration `make:migration` writes, from the table it creates or changes.
+enum Stub {
+    Create(String),
+    Alter(String),
+    Blank,
 }
-";
+
+impl Stub {
+    /// Guess the table from a snake-case name such as `create_posts_table` or `add_slug_to_posts_table`.
+    fn guess(name: &str) -> Self {
+        let table = |patterns: [&str; 2], group: usize| {
+            patterns.into_iter().find_map(|pattern| {
+                let captures = Regex::new(pattern).expect("the pattern is valid").captures(name)?;
+                Some(captures[group].to_owned())
+            })
+        };
+
+        if let Some(table) = table([r"^create_(\w+)_table$", r"^create_(\w+)$"], 1) {
+            Self::Create(table)
+        } else if let Some(table) = table([r".+_(to|from|in)_(\w+)_table$", r".+_(to|from|in)_(\w+)$"], 2) {
+            Self::Alter(table)
+        } else {
+            Self::Blank
+        }
+    }
+
+    fn contents(&self) -> String {
+        let (parameter, body) = match self {
+            Self::Create(table) => (
+                "tx",
+                format!(
+                    "    tx.schema()
+        .create({table:?}, |table| {{
+            table.id();
+            table.timestamps();
+        }})
+        .await"
+                ),
+            ),
+            Self::Alter(table) => ("tx", format!("    tx.schema().alter({table:?}, |_table| {{}}).await")),
+            Self::Blank => ("_tx", "    Ok(())".to_owned()),
+        };
+
+        format!(
+            "use laravel::db::AnyTransaction;
+
+pub async fn migrate({parameter}: &mut AnyTransaction<'_>) -> laravel::Result<()> {{
+{body}
+}}
+"
+        )
+    }
+}
 
 /// Run the pending migrations.
 #[derive(clap::Parser)]

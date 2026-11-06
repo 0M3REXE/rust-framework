@@ -7,6 +7,7 @@
     - [Timestamps](#timestamps)
 - [Retrieving models](#retrieving-models)
     - [Filtering with typed columns](#filtering-with-typed-columns)
+    - [Ordering results](#ordering-results)
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
 - [Creating models](#creating-models)
@@ -225,6 +226,59 @@ let posts = Post::query()
     .await?;
 ```
 
+<a name="ordering-results"></a>
+### Ordering results
+
+A list page usually shows its rows in a set order, such as the most popular posts first. Pass a typed column to `order_by`, with `desc()` for descending order. Each later `order_by` sorts the rows that the earlier ones leave tied:
+
+```rust
+let posts = Post::query()
+    .order_by(Post::votes.desc())
+    .order_by(Post::title)
+    .get()
+    .await?;
+```
+
+Some orders don't follow a column's values. A support team works through urgent tickets first, then high ones, but `"urgent"` doesn't sort before `"high"`. Here's a ticket whose priority is stored as text:
+
+```rust
+// src/models/ticket.rs
+use laravel::db;
+use laravel::model::model;
+use laravel::time::Timestamp;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, db::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Ticket {
+    pub id: i64,
+    pub priority: Priority,
+    pub created_at: Timestamp,
+}
+```
+
+`in_order_of` sorts the rows by where each row's value appears in a list you give. Rows whose value isn't in the list come last:
+
+```rust
+use crate::models::{Priority, Ticket};
+
+let tickets = Ticket::query()
+    .in_order_of(Ticket::priority, [Priority::Urgent, Priority::High])
+    .order_by(Ticket::created_at)
+    .get()
+    .await?;
+```
+
+Urgent tickets come first, then high ones, then low and medium tickets together, each group oldest first. The list takes values of the column's type, as comparisons do, so `[Priority::Urgent]` works and `["urgent"]` doesn't compile. On an `Option` column, `None` in the list places the rows whose value is NULL.
+
 <a name="scopes"></a>
 ### Scopes
 
@@ -359,6 +413,31 @@ Two field attributes change how a field fills:
 
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
+
+To keep using `input` after the create, fill from a reference with `..&input`. The create fills the columns with clones of the fields, so you can still read any field afterward, such as a `#[fill(skip)]` field that you handle yourself:
+
+```rust
+#[laravel::form(fills = Post)]
+#[validate(authenticated)]
+pub struct NewPost {
+    #[validate(required, max_length = 255)]
+    pub title: String,
+    #[fill(skip)]
+    #[serde(default)]
+    #[validate(max_items = 10, each(exists("tags", "id")))]
+    pub tag_ids: Vec<i64>,
+}
+
+pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
+    let post = create!(Post { user: &user, ..&input }).await?;
+
+    post.tags().attach(&input.tag_ids).await?;
+
+    Ok(Redirect::route(posts::show, &post))
+}
+```
+
+`update!(post { ..&input })`, `Post::create().fill(&input)`, and `post.update().fill(&input)` also take a reference, clone the filled fields, and leave `input` usable. Filling from a reference needs each filled field's type to implement `Clone`. The standard library's types and Laravel Rust's field types, such as `Sometimes` and `Password`, already do, so derive `Clone` only on your own types, such as an enum.
 
 A `Sometimes` field fills its column only when the request sends the field, for an API or a form that sends only what changed. [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends) shows how.
 

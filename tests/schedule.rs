@@ -1822,13 +1822,72 @@ fn invalid_times_and_process_options_fail_at_startup() {
         );
     }
     let error = configure()
+        .with_schedule(|schedule, _| {
+            schedule.command("greet 'Taylor");
+        })
+        .try_create()
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the application's schedule is invalid: scheduled task `greet 'Taylor`: the command line has an unmatched quote or escape"
+    );
+}
+
+#[test]
+fn command_lines_name_a_registered_command() {
+    for (command, error) in [
+        (
+            "issues:close-stale --days=90",
+            "scheduled task `issues:close-stale --days=90`: application command `issues:close-stale` isn't registered",
+        ),
+        ("   ", "scheduled task ``: the command line is empty"),
+    ] {
+        let error_message = configure()
+            .with_schedule(move |schedule, _| {
+                schedule.command(command).daily();
+            })
+            .try_create()
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error_message, format!("the application's schedule is invalid: {error}"));
+    }
+}
+
+#[tokio::test]
+async fn command_lines_split_into_the_command_and_its_arguments() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_owned();
+    let app = configure()
+        .with_config(move |config, _| {
+            config.app.base_path = path;
+        })
         .with_commands(|commands, _| {
             commands.add::<Greet>();
         })
         .with_schedule(|schedule, _| {
-            schedule.command("greet Taylor");
+            schedule
+                .command("greet 'Taylor Otwell' --no-interaction")
+                .sequential()
+                .send_output_to("greetings.txt");
+            schedule
+                .command("greet --")
+                .args(["-Jess"])
+                .append_output_to("greetings.txt");
         })
-        .try_create()
-        .unwrap_err();
-    assert!(error.to_string().contains("pass its arguments separately with `args`"));
+        .create();
+
+    app.command("schedule:run").await.assert_successful();
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("greetings.txt")).unwrap(),
+        "Hello, Taylor Otwell!\nHello, -Jess!\n"
+    );
+
+    let listing = app.command("schedule:list --json").await;
+    listing.assert_successful();
+    let tasks: serde_json::Value = serde_json::from_str(listing.output()).unwrap();
+    assert_eq!(tasks[0]["command"], "app greet 'Taylor Otwell' '--no-interaction'");
+    assert_eq!(tasks[1]["command"], "app greet '--' '-Jess'");
+    app.command("schedule:list")
+        .await
+        .assert_output_contains("greet 'Taylor Otwell' --no-interaction");
 }

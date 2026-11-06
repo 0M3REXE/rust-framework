@@ -192,8 +192,15 @@ impl Task {
         self
     }
 
-    /// Append exact process arguments, without quoting, expansion or shell parsing.
-    /// Callbacks and shell commands don't accept arguments.
+    /// Append exact process arguments, without quoting, expansion or shell parsing, such as
+    /// values the application computes. Callbacks and shell commands don't accept arguments.
+    ///
+    /// ```
+    /// laravel::Application::configure().with_schedule(|schedule, config| {
+    ///     let team = format!("--team={}", config.app.name);
+    ///     schedule.command("reports:send").args([team]).weekly();
+    /// });
+    /// ```
     pub fn args<I, S>(&mut self, arguments: I) -> &mut Self
     where
         I: IntoIterator<Item = S>,
@@ -363,14 +370,9 @@ impl Task {
         }
         if let Action::Command(name) = &self.action {
             let definition = commands.definition();
-            let command = definition.find_subcommand(name).ok_or_else(|| {
-                let hint = if name.contains(char::is_whitespace) {
-                    "; pass its arguments separately with `args`"
-                } else {
-                    ""
-                };
-                format!("application command `{name}` isn't registered{hint}")
-            })?;
+            let command = definition
+                .find_subcommand(name)
+                .ok_or_else(|| format!("application command `{name}` isn't registered"))?;
             if matches!(
                 command.get_name(),
                 "schedule:run" | "schedule:work" | "schedule:list" | "schedule:clear-cache"

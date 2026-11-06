@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use super::Model;
-use crate::db::{Condition, Decode, Direction, Expr, IntoColumn, IntoExpr, Order, Selection, col};
+use crate::db::{Condition, Decode, Direction, Expr, InOrderOfColumn, IntoColumn, IntoExpr, Order, Selection, col};
 
 /// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
 /// per field.
@@ -238,6 +238,12 @@ impl<M: Model, T> IntoExpr for Column<M, T> {
 
 impl<M: Model, T> IntoColumn for Column<M, T> {
     fn into_column(self) -> Expr {
+        self.expr()
+    }
+}
+
+impl<M: Model, T, V: ComparableTo<T>> InOrderOfColumn<V> for Column<M, T> {
+    fn __into_column(self) -> Expr {
         self.expr()
     }
 }

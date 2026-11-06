@@ -277,7 +277,7 @@ impl Application {
         &self.router
     }
 
-    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from serving
+    /// The problems with the `#[laravel::auth::page(..)]` handlers, which stop the application from serving
     /// requests. Console commands run without checking them, so `migrate` works before the pages
     /// exist.
     pub(crate) fn check_auth_pages(&self) -> Result<(), StartupError> {
@@ -856,10 +856,6 @@ fn register(
     crate::hash::valid_rounds(config.hashing.rounds).map_err(StartupError::Hashing)?;
 
     registrar.commands.validate().map_err(StartupError::Commands)?;
-    registrar
-        .schedule
-        .validate(&registrar.commands)
-        .map_err(StartupError::Schedule)?;
     let schedule = std::mem::take(&mut registrar.schedule);
     registrar.instance(schedule);
     registrar.ticks.validate().map_err(StartupError::Ticks)?;
@@ -971,7 +967,12 @@ fn assemble(
         shared.services.insert(Arc::new(manager));
     }
     crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
-    Schedule::check_dependencies(&shared).map_err(StartupError::Schedule)?;
+    shared
+        .services
+        .built::<Schedule>()
+        .expect("the application registers its schedule")
+        .check(&shared)
+        .map_err(StartupError::Schedule)?;
     let router = middleware.global.apply_to_router(router);
     let kernel = Kernel {
         app: Arc::clone(&shared),
@@ -1049,7 +1050,7 @@ pub enum StartupError {
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
-    /// Two handlers are marked as the same `#[auth::page(..)]`. Serving requests also fails when no
+    /// Two handlers are marked as the same `#[laravel::auth::page(..)]`. Serving requests also fails when no
     /// route uses a marked handler, a page's route lacks a parameter its links fill, or the
     /// verification pages and `MustVerifyEmail` don't come together.
     #[error("the application's authentication pages are invalid:\n  - {}", .0.join("\n  - "))]

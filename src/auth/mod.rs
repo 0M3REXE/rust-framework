@@ -32,7 +32,8 @@
 //! ```
 //!
 //! Mark the handlers of the login page, the password reset page, and the home page of logged-in
-//! users with [`#[auth::page(..)]`](macro@page), so authentication knows where to send users.
+//! users with [`#[laravel::auth::page(..)]`](macro@page), so authentication knows where to send
+//! users.
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
 //! [`Authenticate`] middleware. [`Passwords`] sends password reset links and resets passwords.
@@ -160,21 +161,19 @@ pub use laravel_rust_macros::policy;
 
 /// Mark a handler as a page that authentication sends users to.
 ///
-/// - `#[auth::page(login)]`: the login page, where [`Authenticate`] sends guests. Without it,
-///   guests get a `401`.
-/// - `#[auth::page(reset_password)]`: the page that [`Passwords::send_reset_link`] links to. Its
-///   route needs a `{token}` parameter, and the link puts the email in the query string.
-/// - `#[auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users, usually
-///   their dashboard. Without it, they go to `/`.
-/// - `#[auth::page(verification_notice)]`: where [`EnsureEmailIsVerified`] sends users who haven't
-///   verified their email. Without it, they get a `403`.
-/// - `#[auth::page(verify_email)]`: the handler that [`EmailVerification::send_link`] links to,
-///   which verifies the email. Its route needs `{id}` and `{hash}` parameters.
+/// - `#[laravel::auth::page(login)]`: the login page, where [`Authenticate`] sends guests.
+///   Without it, guests get a `401`.
+/// - `#[laravel::auth::page(reset_password)]`: the page that [`Passwords::send_reset_link`] links
+///   to. Its route needs a `{token}` parameter, and the link puts the email in the query string.
+/// - `#[laravel::auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users,
+///   usually their dashboard. Without it, they go to `/`.
+/// - `#[laravel::auth::page(verification_notice)]`: where [`EnsureEmailIsVerified`] sends users
+///   who haven't verified their email. Without it, they get a `403`.
+/// - `#[laravel::auth::page(verify_email)]`: the handler that [`EmailVerification::send_link`]
+///   links to, which verifies the email. Its route needs `{id}` and `{hash}` parameters.
 ///
 /// ```
-/// use laravel::auth;
-///
-/// #[auth::page(login)]
+/// #[laravel::auth::page(login)]
 /// async fn show_login() -> &'static str {
 ///     "Log in"
 /// }
@@ -471,6 +470,13 @@ pub trait UserProvider: Send + Sync + 'static {
         )))
     }
 
+    /// The column that holds the users' IDs, for rules that skip the logged-in user's row.
+    /// [`model::Users`](crate::model::Users) returns the model's key column.
+    #[doc(hidden)]
+    fn __id_column() -> &'static str {
+        "id"
+    }
+
     /// The provider for a request, which the container resolves unless the provider builds itself,
     /// as [`model::Users`](crate::model::Users) does.
     #[doc(hidden)]
@@ -571,14 +577,15 @@ impl AuthConfig {
 
         self.guard = Some(Arc::new(guard::Definition::<P::User>::new(
             provider::<P>,
+            P::__id_column(),
             verification::verified_of::<P::User>(),
         )));
         self
     }
 
-    /// Add the handlers that [`#[auth::page(..)]`](macro@page) marks in another crate, such as a
-    /// package. Laravel Rust adds the application's `app` crate itself. Adding a crate again does
-    /// nothing.
+    /// Add the handlers that [`#[laravel::auth::page(..)]`](macro@page) marks in another crate,
+    /// such as a package. Laravel Rust adds the application's `app` crate itself. Adding a crate
+    /// again does nothing.
     ///
     /// ```no_run
     /// laravel::Application::configure().with_auth(|auth, _| {
@@ -676,6 +683,13 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// Whether the user type derives [`MustVerifyEmail`].
     fn verifies_emails(&self) -> bool;
 
+    /// The column that holds the users' IDs.
+    #[cfg_attr(
+        not(feature = "database"),
+        expect(dead_code, reason = "only the `unique` rule reads it")
+    )]
+    fn id_column(&self) -> &'static str;
+
     /// The ID of the request's user, as JSON, or `None` for a guest.
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>>;
 
@@ -691,16 +705,25 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>>;
 }
 
-/// The ID of the request's user, as JSON, for code that doesn't know the user type, such as the
-/// `unique` validation rule. The user is the one a request guard authenticated, or else the session
-/// guard's.
+/// The ID of the request's user, as JSON, and the column that holds it, for code that doesn't know
+/// the user type, such as the `unique` validation rule. The user is the one a request guard
+/// authenticated, or else the session guard's. A request guard's user of the session guard's type
+/// has its ID in the same column, and other users' are in `id`.
 #[cfg(feature = "database")]
-pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Value>> {
+pub(crate) async fn user_id(request: &Request) -> Result<Option<(serde_json::Value, &'static str)>> {
     if let Some(user) = request.extension::<ErasedRequestUser>() {
-        return Ok(Some(user.id.clone()));
+        let registry = services(&request.parts().extensions)?.resolve::<Registry>().await?;
+        let column = match &registry.guard {
+            Some(guard) if guard.user_type() == user.user_type => guard.id_column(),
+            _ => "id",
+        };
+
+        return Ok(Some((user.id.clone(), column)));
     }
 
-    middleware::session_guard(request).await?.user_id(request).await
+    let guard = middleware::session_guard(request).await?;
+
+    Ok(guard.user_id(request).await?.map(|id| (id, guard.id_column())))
 }
 
 /// The request's user's type and ID, as JSON, for code that counts each user, or `None` for a guest.

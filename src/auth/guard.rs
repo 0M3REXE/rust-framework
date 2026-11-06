@@ -32,12 +32,25 @@ const COOKIE: &str = "remember_web";
 /// when the type derives `MustVerifyEmail`.
 pub(crate) struct Definition<U: Authenticatable> {
     pub(super) provider: ResolveProvider<U>,
+    #[cfg_attr(
+        not(feature = "database"),
+        expect(dead_code, reason = "only the `unique` rule reads it")
+    )]
+    id_column: &'static str,
     verified: Option<fn(&dyn std::any::Any) -> bool>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(provider: ResolveProvider<U>, verified: Option<fn(&dyn std::any::Any) -> bool>) -> Self {
-        Self { provider, verified }
+    pub(crate) fn new(
+        provider: ResolveProvider<U>,
+        id_column: &'static str,
+        verified: Option<fn(&dyn std::any::Any) -> bool>,
+    ) -> Self {
+        Self {
+            provider,
+            id_column,
+            verified,
+        }
     }
 }
 
@@ -52,6 +65,10 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn verifies_emails(&self) -> bool {
         self.verified.is_some()
+    }
+
+    fn id_column(&self) -> &'static str {
+        self.id_column
     }
 
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {

@@ -59,10 +59,16 @@
 //!
 //! # Rules that read the request
 //!
-//! `unique` and `exists` with `ignore = user` or `ignore = route(..)`, `current_password`, and the
-//! file rules read the request. [`Rules::validate`] has no request, so these rules fail there with a
-//! `500`. `ignore = user` and `current_password` read the session guard's user, so on a route with
-//! neither a session nor a request guard they fail with a `500` that names the fix.
+//! These rules read the request:
+//!
+//! - `unique` with `ignore = user` or `ignore = route::<Team>("team")`.
+//! - `unique` and `exists` with a `filter` that reads `route::<Project>("project")`.
+//! - `current_password`.
+//! - The file rules.
+//!
+//! [`Rules::validate`] has no request, so these rules fail there with a `500`. `ignore = user` and
+//! `current_password` read the session guard's user, so on a route with neither a session nor a
+//! request guard they fail with a `500` that names the fix.
 
 use std::future::Future;
 
@@ -170,6 +176,9 @@ pub mod __private {
     /// The serde crate that `#[laravel::form]` derives `Deserialize` from.
     pub use serde;
 
+    #[cfg(feature = "database")]
+    pub use super::database::{RouteCondition, route_key};
+
     /// A `contains(..)` argument, as JSON...
     pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {
         value.into()
@@ -238,6 +247,17 @@ pub trait Validate {
     fn form() -> &'static str {
         "default"
     }
+
+    /// Whether a request that submits the input leaves out each top-level field that fails its rules
+    /// or doesn't decode, instead of failing. `false` unless the derive says
+    /// `#[validate(lenient)]`, which requires every field to be an `Option` or a [`Sometimes`], or to
+    /// have `#[serde(default)]`. A field that's left out decodes as `None`, `Missing`, or its default.
+    /// Rules that read another field, such as `required_without`, see the value the request sent,
+    /// even when that field is left out. Authorization still runs and fails as usual.
+    #[must_use]
+    fn lenient() -> bool {
+        false
+    }
 }
 
 impl<T: Validate> Validate for Box<T> {
@@ -247,6 +267,10 @@ impl<T: Validate> Validate for Box<T> {
 
     fn form() -> &'static str {
         T::form()
+    }
+
+    fn lenient() -> bool {
+        T::lenient()
     }
 }
 
@@ -1080,6 +1104,40 @@ impl Validation {
         match decoded {
             Ok(input) if errors.is_empty() => Ok(input),
             _ => Err(errors),
+        }
+    }
+
+    /// The input decoded without each top-level field that failed its rules or doesn't decode. It
+    /// fails when the input still doesn't decode with every failed field left out, and when so many
+    /// fields failed that validation stopped before checking the rest.
+    pub(crate) fn without_failed_fields<T>(
+        &self,
+        input: &Map<String, Value>,
+        decode: impl Fn(&Map<String, Value>) -> Result<T, InvalidInput>,
+    ) -> Result<T, InvalidInput> {
+        if self.errors.is_full() {
+            return Err(self.errors.clone());
+        }
+        let fields = |invalid: &InvalidInput| -> Vec<String> {
+            let paths = invalid.errors().keys().map(|path| self.submitted_path(path));
+            paths
+                .map(|path| path.split('.').next().unwrap_or_default().to_owned())
+                .collect()
+        };
+        let mut input = input.clone();
+        let mut failed = fields(&self.errors);
+        loop {
+            for field in &failed {
+                input.remove(field);
+            }
+            let invalid = match decode(&input) {
+                Ok(decoded) => return Ok(decoded),
+                Err(invalid) => invalid,
+            };
+            failed = fields(&invalid);
+            if !failed.iter().any(|field| input.contains_key(field)) {
+                return Err(invalid);
+            }
         }
     }
 

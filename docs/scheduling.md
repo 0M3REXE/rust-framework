@@ -51,14 +51,26 @@ For work that takes more than a few seconds, [dispatch a queued job](queues.md#d
 <a name="scheduling-commands-and-programs"></a>
 ### Scheduling commands and programs
 
-`command` runs one of your [console commands](console.md#writing-commands) in a new process of your application, and `exec` runs another program. Pass their arguments with `args`:
+`command` runs one of your [console commands](console.md#writing-commands) in a new process of your application. Write the command line as you would type it. The scheduler splits it into words the way a shell does, but runs no shell, so `$HOME` and `*` stay as written:
 
 ```rust
-schedule.command("emails:send").args(["Taylor", "--force"]).daily_at("08:00");
-schedule.exec("node").args(["scripts/report.js"]).hourly();
+schedule.command("emails:send Taylor --force").daily_at("08:00");
 ```
 
-The scheduler passes `args` exactly as given, without a shell, so spaces, quotes, and `$` need no escaping. To run a shell command line, with pipes or redirects, use `shell`:
+When your code computes an argument, such as a value from configuration, pass it with `args` instead. The scheduler adds `args` after the command line's own arguments, exactly as given, so spaces, quotes, and `$` need no escaping. `exec` runs another program and takes its arguments the same way:
+
+```rust
+use laravel::config::Config;
+use laravel::schedule::{self, Schedule};
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule, config: &Config) {
+    schedule.command("backup:run --disk").args([&config.filesystems.default]).daily();
+    schedule.exec("node").args(["scripts/report.js"]).hourly();
+}
+```
+
+To run a shell command line, with pipes or redirects, use `shell`:
 
 ```rust
 schedule.shell("node scripts/report.js | gzip > storage/report.gz").daily();

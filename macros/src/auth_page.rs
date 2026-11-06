@@ -17,7 +17,7 @@ pub(crate) fn expand(page: Ident, function: ItemFn) -> syn::Result<TokenStream> 
     };
     syntax::require_async(
         &function.sig,
-        "`auth::page` goes on a handler: a safe async function without generic parameters",
+        "`laravel::auth::page` goes on a handler: a safe async function without generic parameters",
     )?;
     let name = &function.sig.ident;
     let location = quote_spanned!(page.span()=> ::core::concat!(::core::file!(), ":", ::core::line!()));

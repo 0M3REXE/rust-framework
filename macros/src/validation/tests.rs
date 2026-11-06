@@ -150,10 +150,8 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
         struct Input {
             #[validate(unique("users", ignore = user))]
             email_address: Option<String>,
-            #[validate(unique("teams", "name", ignore = route("team")))]
+            #[validate(unique("teams", "name", ignore = route::<Team>("team")))]
             name: String,
-            #[validate(unique("teams", "slug", ignore = route("team", "slug")))]
-            slug: String,
             #[validate(unique("users", "handle", ignore = user("uuid")))]
             handle: String,
             #[validate(each(exists("app.tags", "id")))]
@@ -168,14 +166,55 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
     .to_string();
     for expected in [
         "Rule :: unique :: < String > (\"users\" , \"email_address\") . ignore_user ()",
-        "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
+        "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route :: < Team > (\"team\")",
         "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
-        "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
         "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
         "Rule :: exists :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
         "Rule :: unique :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
     ] {
         assert!(result.contains(expected), "{expected} in {result}");
+    }
+}
+
+#[test]
+fn a_database_filter_reads_the_keys_of_route_models() {
+    let result = expand(syn::parse_quote!(
+        struct Input {
+            #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+            label_ids: Vec<i64>,
+        }
+    ))
+    .unwrap()
+    .to_string();
+    assert!(
+        result.contains("route_key :: < Project > (__laravel_request , \"project\") . await ?"),
+        "{result}"
+    );
+    assert!(
+        result.contains("col (\"project_id\") . eq (__laravel_route_0)"),
+        "{result}"
+    );
+
+    for filter in [
+        quote!(col("project_id").eq(route("project"))),
+        quote!(col("project_id").eq(route::<Project>(parameter))),
+    ] {
+        let error = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(exists("labels", "id", filter = #filter))]
+                label_id: i64,
+            }
+        ))
+        .err()
+        .map(|error| error.to_string());
+        assert_eq!(
+            error.as_deref(),
+            Some(
+                "name the model that the route parameter binds, as in `route::<Project>(\"project\")`, which is the \
+                 model's key"
+            ),
+            "{filter}"
+        );
     }
 }
 
@@ -282,7 +321,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique)]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(exists("users", ignore = user))]),
@@ -298,7 +337,11 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", ignore = request))]),
-            "expected `user` or `route(\"parameter\")`",
+            "expected `user` or `route::<Model>(\"parameter\")`",
+        ),
+        (
+            quote!(#[validate(unique("teams", ignore = route("team")))]),
+            "name the model that the route parameter binds, as in `route::<Team>(\"team\")`",
         ),
         (
             quote!(#[validate(unique("users", ignore = user("")))]),
@@ -306,7 +349,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", 5))]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(foo)]),
@@ -401,8 +444,9 @@ fn struct_level_misuse_names_the_struct_settings() {
         ),
         (
             quote!(#[validate(trusted)]),
-            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `anyone`, `authenticated`, or `authorize(...)`",
+            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `anyone`, `authenticated`, `authorize(...)`, or `lenient`",
         ),
+        (quote!(#[validate(lenient, lenient)]), "the input is already lenient"),
         (quote!(#[validate(required)]), "validation rules belong on input fields"),
         (quote!(#[validate(nested)]), "validation rules belong on input fields"),
         (quote!(#[validate(Slug)]), "validation rules belong on input fields"),
@@ -414,6 +458,55 @@ fn struct_level_misuse_names_the_struct_settings() {
             "{attribute}"
         );
     }
+}
+
+#[test]
+fn a_lenient_input_needs_every_field_to_be_able_to_be_left_out() {
+    let expanded = expand(
+        syn::parse2(quote!(
+            #[validate(anyone, lenient)]
+            struct Filters {
+                status: Option<Status>,
+                assignee: Sometimes<Option<i64>>,
+                #[serde(default)]
+                labels: Vec<i64>,
+                #[serde(skip)]
+                page_size: u32,
+            }
+        ))
+        .unwrap(),
+    )
+    .unwrap()
+    .to_string();
+    assert!(expanded.contains("fn lenient () -> bool { true }"), "{expanded}");
+
+    let defaulted = quote!(
+        #[validate(lenient)]
+        #[serde(default)]
+        struct Filters {
+            labels: Vec<i64>,
+        }
+    );
+    assert!(expand(syn::parse2(defaulted).unwrap()).is_ok());
+
+    let error = expand(
+        syn::parse2(quote!(
+            #[validate(lenient)]
+            struct Filters {
+                labels: Vec<i64>,
+            }
+        ))
+        .unwrap(),
+    )
+    .err()
+    .map(|error| error.to_string());
+    assert_eq!(
+        error.as_deref(),
+        Some(
+            "a lenient input leaves out a field that fails, so `labels` must be an `Option` or a `Sometimes`, or \
+             have `#[serde(default)]`"
+        )
+    );
 }
 
 #[test]

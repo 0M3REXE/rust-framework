@@ -455,6 +455,7 @@ impl Requalify<'_> {
                 partition.iter_mut().for_each(|expr| self.expr(expr));
                 order.iter_mut().for_each(|order| self.expr(&mut order.expr));
             }
+            ExprKind::Sequence(matches) => matches.iter_mut().for_each(|condition| self.condition(condition)),
             ExprKind::Value(_)
             | ExprKind::Excluded(_)
             | ExprKind::Null
@@ -548,6 +549,9 @@ pub(crate) enum ExprKind {
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
+    /// `case when matches[0] then 0 when .. else matches.len() end`, the position of the first
+    /// condition a row meets.
+    Sequence(Vec<Condition>),
     /// `row_number() over (partition by .. order by ..)`.
     RowNumber(Vec<Expr>, Vec<Order>),
     Raw(Raw),
@@ -1304,6 +1308,45 @@ impl IntoColumn for Raw {
         self.into()
     }
 }
+
+/// The column that [`Builder::in_order_of`] orders by, for values of type `V`. A column name or an
+/// expression takes values of any type, and a model column takes values of its own type, as its
+/// comparisons do.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Issue { pub id: i64, pub status: String }
+/// let issues = Issue::query().in_order_of(Issue::status, ["open", "closed"]);
+/// ```
+///
+/// A value of another type doesn't compile:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Issue { pub id: i64, pub status: String }
+/// let issues = Issue::query().in_order_of(Issue::id, ["open", "closed"]);
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't name a column",
+    label = "expected a column name, an expression, or a model column",
+    note = "pass a name such as `\"status\"`, an expression such as `col(..)`, or a model column"
+)]
+pub trait InOrderOfColumn<V> {
+    #[doc(hidden)]
+    fn __into_column(self) -> Expr;
+}
+
+macro_rules! untyped_in_order_of_columns {
+    ($($column:ty),*) => { $(
+        impl<V> InOrderOfColumn<V> for $column {
+            fn __into_column(self) -> Expr {
+                self.into_column()
+            }
+        }
+    )* };
+}
+
+untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 
 /// The right side of [`Expr::is_in`]: a collection of values, or a query.
 #[diagnostic::on_unimplemented(

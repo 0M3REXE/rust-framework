@@ -3,6 +3,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col, sqlx::AssertSqlSafe};
 use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
+use laravel::model::model;
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
 use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
@@ -52,6 +53,34 @@ impl UserProvider for Users {
     }
 }
 
+#[model(route_key = "code")]
+#[derive(Clone, Debug)]
+struct Project {
+    id: i64,
+    code: String,
+}
+
+#[model(route_key = "slug")]
+#[derive(Clone, Debug)]
+struct Team {
+    id: i64,
+    slug: String,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct LabelIssue {
+    #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct TeamSettings {
+    #[validate(required, unique("teams", "name", ignore = route::<Team>("team")))]
+    name: String,
+}
+
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
 struct Registration {
@@ -74,20 +103,6 @@ struct Registration {
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
-struct EditUser {
-    #[validate(required, unique("users", "email", ignore = route("user")))]
-    email: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
-struct EditTeam {
-    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
-    name: String,
 }
 
 #[derive(Deserialize, Validate)]
@@ -117,14 +132,6 @@ async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {
 
 async fn update_profile(Valid(profile): Valid<Profile>) -> String {
     profile.email
-}
-
-async fn update_user(Params(user): Params<i64>, Valid(form): Valid<EditUser>) -> String {
-    format!("{user}: {}", form.email)
-}
-
-async fn update_team(Valid(form): Valid<EditTeam>) -> String {
-    form.name
 }
 
 async fn join_team(Valid(form): Valid<JoinTeam>) -> String {
@@ -169,11 +176,24 @@ fn application(connection: ConnectionConfig) -> Application {
             routing.web(|route| {
                 route.post("/register", register);
                 route.put("/profile", update_profile);
-                route.put("/users/{user}", update_user);
-                route.put("/teams/{team}", update_team);
                 route.put("/teams/{team}/name", rename_team);
                 route.post("/teams/join", join_team);
                 route.post("/teams/{team}/invitations", invite);
+                route.post(
+                    "/projects/{project}/labels",
+                    |_: Project, Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
+                );
+                route.post(
+                    "/projects/{project}/tags",
+                    |Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
+                );
+                route.put(
+                    "/teams/{team}/settings",
+                    |team: Team, Valid(form): Valid<TeamSettings>| async move { format!("{}: {}", team.id, form.name) },
+                );
+                route.put("/teams/{team}/rename", |Valid(form): Valid<TeamSettings>| async move {
+                    form.name
+                });
             });
         })
         .create()
@@ -186,6 +206,12 @@ async fn seed(app: &Application) -> laravel::Result<()> {
             "DROP TABLE IF EXISTS users",
             "DROP TABLE IF EXISTS teams",
             "DROP TABLE IF EXISTS tags",
+            "DROP TABLE IF EXISTS projects",
+            "DROP TABLE IF EXISTS labels",
+            "CREATE TABLE projects (id BIGINT PRIMARY KEY, code VARCHAR(16) NOT NULL)",
+            "CREATE TABLE labels (id BIGINT PRIMARY KEY, project_id BIGINT NOT NULL)",
+            "INSERT INTO projects (id, code) VALUES (1, 'WEB'), (2, 'API')",
+            "INSERT INTO labels (id, project_id) VALUES (10, 1), (11, 1), (20, 2)",
             "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL, team_id BIGINT)",
             "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255), archived_at VARCHAR(32))",
             "CREATE TABLE tags (id BIGINT PRIMARY KEY)",
@@ -274,33 +300,6 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .assert_status(422)
         .assert_invalid(&["email"]);
 
-    app.put("/users/1")
-        .json(json!({ "email": "taylor@example.com" }))
-        .await
-        .assert_ok()
-        .assert_see("1: taylor@example.com");
-    app.put("/users/2")
-        .json(json!({ "email": "taylor@example.com" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["email"]);
-
-    app.put("/teams/omega")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_ok();
-    app.put("/teams/classic")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["name"]);
-    let renamed = app.put("/teams/omega%00").json(json!({ "name": "Omega" })).await;
-    if nul_matches {
-        renamed.assert_ok();
-    } else {
-        renamed.assert_status(422).assert_invalid(&["name"]);
-    }
-
     app.post("/teams/join")
         .json(json!({ "team_id": 2 }))
         .await
@@ -322,6 +321,50 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid_messages(&[("email", "The email has already been taken.")]);
+
+    app.post("/projects/WEB/labels")
+        .json(json!({ "label_ids": [10, 11] }))
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([10, 11]));
+    app.post("/projects/WEB/labels")
+        .json(json!({ "label_ids": [10, 20] }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("label_ids.1", "The selected label_ids.1 is invalid.")]);
+    app.post("/projects/API/labels")
+        .json(json!({ "label_ids": [20] }))
+        .await
+        .assert_ok();
+    app.post("/projects/DOCS/labels")
+        .json(json!({ "label_ids": [10] }))
+        .await
+        .assert_not_found();
+    app.post("/projects/WEB/tags")
+        .json(json!({ "label_ids": [10, 20] }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("label_ids.1", "The selected label_ids.1 is invalid.")]);
+    app.post("/projects/API/tags")
+        .json(json!({ "label_ids": [20] }))
+        .await
+        .assert_ok();
+
+    app.put("/teams/omega/settings")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("2: Omega");
+    app.put("/teams/omega/rename")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("Omega");
+    app.put("/teams/classic/settings")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("name", "The name has already been taken.")]);
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))

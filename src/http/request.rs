@@ -1235,15 +1235,21 @@ impl Request {
                 .validate_input(input, Some(self))
                 .await
                 .map_err(ValidationError::Failed)?;
-            let decoded = self.files.decode(input, |input| {
-                super::typed::deserialize_input_with::<T>(input, &|path, message| {
-                    validation.decoding_message(path, message)
+            let decode = |input: &Map<String, Value>| {
+                self.files.decode(input, |input| {
+                    super::typed::deserialize_input_with::<T>(input, &|path, message| {
+                        validation.decoding_message(path, message)
+                    })
                 })
-            });
+            };
+            let decoded = if T::lenient() {
+                validation.without_failed_fields(input, decode)
+            } else {
+                let decoded = decode(input);
+                validation.finish(decoded)
+            };
 
-            validation
-                .finish(decoded)
-                .map_err(|errors| ValidationError::Invalid(errors.for_form(T::form())))
+            decoded.map_err(|errors| ValidationError::Invalid(errors.for_form(T::form())))
         }
     }
 

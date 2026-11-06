@@ -1158,7 +1158,10 @@ impl Rule {
     /// query. Text comparisons follow the column's collation.
     ///
     /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
-    /// Rust name. A serde rename changes only the input name.
+    /// Rust name. A serde rename changes only the input name. The attribute's `ignore = user` and
+    /// `ignore = route::<Team>("team")` call [`ignore_user`](super::Unique::ignore_user) and
+    /// [`ignore_route`](super::Unique::ignore_route), and `ignore = user("uuid")` also calls
+    /// [`ignore_column`](super::Unique::ignore_column).
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
     /// skip and filter the rows it checks. To list it with other rules, pass the rules as a tuple.

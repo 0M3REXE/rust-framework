@@ -74,6 +74,8 @@ pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query
 pub use self::update::UpdateBuilder;
 pub use self::users::Users;
 #[doc(hidden)]
+pub use self::write::FillRef;
+#[doc(hidden)]
 pub use self::write::{
     __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
     Increment, Null,
@@ -87,6 +89,10 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
 /// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash. A
 /// [`Sometimes`](crate::validation::Sometimes) field fills its column only when the request sent the field.
+///
+/// A reference to the struct fills the same columns with clones of the fields, so the struct stays
+/// usable, as in `..&input`. It implements `Fill` when the struct is `Sync` and every filled field is
+/// `Clone`.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -144,6 +150,7 @@ pub use laravel_rust_macros::Fill;
 /// | `body` | `.body(body)` |
 /// | `user: &user` | `.user(&user)`, which sets `user_id` |
 /// | `..input` | `.fill(input)`, before the other fields, so they replace its values |
+/// | `..&input` | `.fill(&input)`, which clones the filled fields and leaves `input` usable |
 /// | `title, ..`, with a bare `..` last | `.title(title)`, without the compile-time check for required columns |
 /// | `posts: [Post { .. }, ..]` | `.posts([..])`, which creates the posts after the user |
 /// | `user: User { .. }` | `.user(..)`, which creates the user before the post |
@@ -271,8 +278,9 @@ pub use laravel_rust_macros::model;
 /// ```
 ///
 /// `title: "New title"` is `.title("New title")`, and `..input` is `.fill(input)`, before the
-/// other fields. `views += 1` and `views -= 1` add and subtract in the database, as
-/// `views = views + 1`, like `increment` and `decrement`.
+/// other fields. `..&input` is `.fill(&input)`, which leaves `input` usable. `views += 1` and
+/// `views -= 1` add and subtract in the database, as `views = views + 1`, like `increment` and
+/// `decrement`.
 ///
 /// After the update, the model holds the new values. If the write fails, it keeps them, and
 /// `refresh` reloads its row.

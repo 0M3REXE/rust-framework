@@ -131,7 +131,7 @@ To keep the whole query string, such as a search and a sort order, call `with_qu
 let users = User::query().order_by(User::name).paginate(15).await?.with_query_string();
 ```
 
-To keep only the parameters you read, pass them to `appends`. It takes key-value pairs or a struct, such as the filters you read from the request, and leaves out `None` values:
+To keep only the parameters you read, pass them to `appends`. It takes key-value pairs or a struct, such as the filters you read from the request, and leaves out `None` values. Mark the filters [`lenient`](validation.md#lenient-input), so a bad value from an old bookmark, such as `?sort=bogus`, drops that filter instead of redirecting away from the list:
 
 ```rust
 use laravel::inertia::{self, Response, props};
@@ -140,9 +140,11 @@ use laravel::validation::Valid;
 
 #[laravel::form]
 #[derive(Serialize)]
-#[validate(anyone)]
+#[validate(anyone, lenient)]
 pub struct Filters {
+    #[validate(max_length = 100)]
     search: Option<String>,
+    #[validate(one_of("name", "newest"))]
     sort: Option<String>,
 }
 

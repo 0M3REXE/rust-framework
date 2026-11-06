@@ -7,6 +7,7 @@
     - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
     - [Validation responses](#validation-responses)
+    - [Filters that ignore bad values](#lenient-input)
 - [Displaying errors and old input](#errors-and-old-input)
     - [Pages with several forms](#pages-with-several-forms)
 - [Authorization and rules from the request](#request-hooks)
@@ -177,6 +178,45 @@ The JSON response has a `message` with the first error and a count of the rest, 
 }
 ```
 
+<a name="lenient-input"></a>
+### Filters that ignore bad values
+
+A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark. There's no previous page with the form, so they never see the error.
+
+Add `lenient` to the struct's `#[validate(..)]` attribute. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
+
+```rust
+use laravel::inertia::{self, Response, props};
+use laravel::validation::Valid;
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    High,
+}
+
+#[laravel::form]
+#[derive(Serialize)]
+#[validate(anyone, lenient)]
+pub struct IssueFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+    #[validate(max_length = 100)]
+    q: Option<String>,
+    #[serde(default)]
+    labels: Vec<i64>,
+}
+
+pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Response> {
+    // Query the issues that match the filters...
+
+    inertia::render("Issues/Index", props! { filters })
+}
+```
+
+`/issues?priority=bogus&assignee=7` reaches the handler with `priority` as `None` and `assignee` as `Some(7)`. Every field of a lenient input must be an `Option` or a `Sometimes`, or have `#[serde(default)]`, so it has a value when it's left out. A `Sometimes` field that fails is `Missing`. Authorization still runs, so `authenticated` and `authorize(..)` reject a request as usual.
+
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
 
@@ -340,7 +380,7 @@ async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
 }
 ```
 
-For this common case, the attribute `unique("teams", ignore = route("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
+For this common case, the attribute `unique("teams", ignore = route::<Team>("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
 
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
@@ -823,7 +863,7 @@ The comparison follows the column's collation. A MySQL column with a case-insens
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
 
-When users update their profile, their own email address doesn't count as taken. `ignore = user` skips the logged-in user's row:
+When users update their profile, their current email address is already in the `users` table, so a plain `unique` rule reports it as taken. Add `ignore = user` to skip the logged-in user's row:
 
 ```rust
 #[laravel::form]
@@ -833,19 +873,31 @@ pub struct UpdateProfile {
 }
 ```
 
-On a page that edits another record, such as `PUT /teams/{team}`, `ignore = route("team")` skips the row that the route parameter names. Both read the ID from the request, never from the submitted input, so a user can't choose the row to skip.
-
-The rule finds the skipped row by its `id` column. To use another column, name it, as in `ignore = user("uuid")` or `ignore = route("team", "slug")`:
+A page that edits another record has the same problem. On `PUT /teams/{team}`, the team's own row already holds its current name. Add `ignore = route::<Team>("team")` to skip the team that the URL names:
 
 ```rust
-#[laravel::form]
+use laravel::model::update;
+use laravel::prelude::*;
+use laravel::validation::Valid;
+
+use crate::models::Team;
+
+#[laravel::form(fills = Team)]
+#[validate(authenticated)]
 pub struct UpdateTeam {
-    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
+    #[validate(required, unique("teams", "name", ignore = route::<Team>("team")))]
     name: String,
+}
+
+// PUT /teams/{team}
+pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel::Result<Redirect> {
+    update!(team { ..input }).await?;
+
+    Ok(Redirect::back())
 }
 ```
 
-`ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
+Both read the record from the request, never from the submitted input, so a user can't choose the row to skip. `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
 #### Filtering rows
@@ -864,7 +916,36 @@ pub struct StorePost {
 
 Combine conditions with `&`, `|`, and `!`, as in `filter = col("active").eq(true) & !col("banned").eq(true)`.
 
-When a condition needs a value from the handler, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
+On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. To compare a column with that project's key, write `route::<Project>("project")` in the condition. The rule finds the project that `{project}` names and compares the column with its key:
+
+```rust
+use laravel::db::col;
+use laravel::prelude::*;
+use laravel::validation::Valid;
+
+use crate::models::Project;
+
+#[laravel::form]
+#[validate(authenticated)]
+pub struct StoreIssue {
+    #[validate(required, max_length = 255)]
+    title: String,
+    #[serde(default)]
+    #[validate(max_items = 10, each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+
+// POST /projects/{project}/issues
+pub async fn store(project: Project, Valid(input): Valid<StoreIssue>) -> laravel::Result<Redirect> {
+    // Create the issue...
+
+    Ok(Redirect::back())
+}
+```
+
+A label from another project fails with "The selected label_ids.0 is invalid."
+
+When a condition needs a value from the handler, or a route parameter that isn't a model, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
 
 ```rust
 use laravel::db::col;

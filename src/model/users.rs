@@ -87,6 +87,10 @@ where
         __query::<M>().find(id.clone()).await
     }
 
+    fn __id_column() -> &'static str {
+        M::META.key.name()
+    }
+
     async fn find_for_login(&self, login: &str) -> Result<Option<M>> {
         let field = const {
             match M::USERNAME {
