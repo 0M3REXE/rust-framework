@@ -320,7 +320,7 @@ A field takes a value of its column's type, or one of these:
 | `String` and `Option<String>` | A `&str` |
 | `Vec<u8>` and `Option<Vec<u8>>` | A `&[u8]` |
 | `Timestamp` and `Option<Timestamp>` | A `Zoned`, such as `laravel::now()` |
-| `PasswordHash` | A `String`, `&str`, or `&String` password, which it hashes with [`hash::make`](hashing.md) |
+| `PasswordHash` and `Option<PasswordHash>` | A `String`, `&str`, or `&String` password, which it hashes with [`hash::make`](hashing.md) |
 | `RememberToken` and `Option<RememberToken>` | A `String`, `&str`, or `&String` |
 
 <a name="fill-structs"></a>

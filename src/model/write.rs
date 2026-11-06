@@ -33,12 +33,12 @@ pub trait Fill<M: Model>: Send {
 /// A value for a column of type `T`, which a create's setters and [`Fill`] fields take: a `T` or a
 /// reference to one, for a `T` or an `Option<T>` column, a `&str` for a `String` column, a `&[u8]`
 /// for a `Vec<u8>` column, a `Zoned`, such as `laravel::now()`, for a `Timestamp` column, a `String` or
-/// `&str` for a [`PasswordHash`] column, which stores its hash, or a `String` or `&str` for a
-/// [`RememberToken`] column.
+/// `&str` for a [`PasswordHash`] or `Option<PasswordHash>` column, which stores its hash, or a
+/// `String` or `&str` for a [`RememberToken`] column.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
+    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`, `Option<PasswordHash>`, or `RememberToken`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
@@ -91,13 +91,21 @@ macro_rules! borrowed_values {
 
 borrowed_values!(str => String, [u8] => Vec<u8>);
 
-/// A `String`, `&str`, or `&String` fills a [`PasswordHash`] column with its hash, or a
-/// [`RememberToken`] column.
+/// A `String`, `&str`, or `&String` fills a [`PasswordHash`] column, or an `Option` of one, with its
+/// hash, or a [`RememberToken`] column.
 macro_rules! text_values {
     ($($text:ty),*) => { $(
         impl FillValue<PasswordHash> for $text {
             fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
                 crate::hash::make(String::from(self))
+            }
+        }
+
+        impl FillValue<Option<PasswordHash>> for $text {
+            fn fill(self) -> impl Future<Output = Result<Option<PasswordHash>>> + Send + 'static {
+                let hash = crate::hash::make(String::from(self));
+
+                async move { hash.await.map(Some) }
             }
         }
 
@@ -133,7 +141,7 @@ impl FillValue<Option<Timestamp>> for Zoned {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash` or `RememberToken`"
+    note = "a column takes its own type or a reference to it, `T` or `&T` for `Option<T>`, `&str` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` for `Timestamp`, or a `String` for `PasswordHash`, `Option<PasswordHash>`, or `RememberToken`"
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]

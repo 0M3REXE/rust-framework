@@ -514,6 +514,41 @@ async fn borrowed_strings_fill_and_update_optional_columns() -> laravel::Result<
     .await
 }
 
+#[model]
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub id: i64,
+    pub password: Option<PasswordHash>,
+}
+
+#[tokio::test]
+async fn passwords_fill_optional_password_columns_with_their_hash() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        db::default_connection()?
+            .schema()
+            .create("members", |table| {
+                table.id();
+                table.string("password").nullable();
+            })
+            .await?;
+
+        let mut member = create!(Member { password: "secret" }).await?;
+
+        assert!(laravel::hash::check("secret", member.password.as_ref().unwrap()).await);
+
+        let password = "new-secret".to_string();
+        update!(member { password: &password }).await?;
+
+        let stored = Member::find_or_fail(member.id).await?.password.unwrap();
+        assert!(laravel::hash::check("new-secret", &stored).await);
+
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn listed_fields_replace_the_values_of_the_input() -> laravel::Result<()> {
     let app = app();
