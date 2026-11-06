@@ -478,7 +478,7 @@ In a form that uploads files, put `_method` before your file inputs. [Inertia](i
 <a name="accessing-the-current-route"></a>
 ## Accessing the current route
 
-[Middleware](middleware.md) don't have extractors, so they read a domain or path parameter with `request.route("user")`. It returns `None` when the parameter is absent. To parse a parameter as `Params` does, use `request.route_as::<u64>("user")?`.
+To read a domain or path parameter from the request itself, such as in [middleware](middleware.md), call `request.route("user")`. It returns `None` when the parameter is absent. To parse a parameter as `Params` does, use `request.route_as::<u64>("user")?`.
 
 `current_route` returns the route that matched the request, and `route_is` tells you whether a handler handles it:
 
