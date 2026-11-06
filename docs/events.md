@@ -171,8 +171,10 @@ When a listener does slow work, such as sending an email or calling another serv
 
 ```rust
 use laravel::event::{Event, listener};
-use laravel::queue::Queueable;
 use laravel::mail;
+use laravel::queue::Queueable;
+
+use crate::mail::OrderReceipt;
 
 #[derive(Event, Queueable)]
 pub struct OrderPlaced {
@@ -253,6 +255,8 @@ impl RewardGiftCard {
 When an event fires many times in a row, you may want to handle only the latest one. Say your application dispatches a `ProductUpdated` event each time someone saves a product, and its `Search` service reindexes a product. Give the listener `debounce_for`, and a `debounce_id` that returns the event's key:
 
 ```rust
+use laravel::event::{Event, listener};
+
 pub struct ReindexProduct;
 
 #[listener(queued, debounce_for = 30.seconds())]

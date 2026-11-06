@@ -1045,11 +1045,11 @@ The `queue:work` command starts a worker, which runs jobs as they become availab
 cargo run -- queue:work
 ```
 
-The worker keeps running until you stop it. After each run of a job, it prints the job's name, how the run ended, and how long it took:
+The worker keeps running until you stop it. After each run of a job, it prints the job's name without the leading `app::`, how the run ended, and how long it took:
 
 ```text
-◆ app::jobs::ProcessPodcast  412.4ms
-▲ app::jobs::SendInvoice retrying  18.2ms
+◆ jobs::ProcessPodcast  412.4ms
+▲ jobs::SendInvoice retrying  18.2ms
   the payment service timed out
 ```
 
@@ -1283,7 +1283,7 @@ The fake stays active while its handle is alive.
 <a name="testing-a-job"></a>
 ### Testing a job
 
-To test a job's `handle`, run one attempt with `app.job(..)`, and assert how it ended:
+To test a job's `handle`, run one attempt with `app.job(..)`, and assert how it ended. In this test, `AudioProcessor::busy()` stands for a constructor of your own that builds a processor that's always busy:
 
 ```rust
 use laravel::testing::prelude::*;
