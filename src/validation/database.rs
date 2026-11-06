@@ -72,7 +72,7 @@ pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str
 }
 
 /// The key column of the `P` that the route parameter names, and its key, for
-/// [`Unique::ignore_route_model`].
+/// [`Unique::ignore_route`].
 type RouteModelKey = for<'r> fn(&'r Request, &'r str) -> BoxFuture<'r, crate::Result<(&'static str, Expr)>>;
 
 fn route_model_key<'r, P: Model + RouteModel>(
@@ -86,8 +86,7 @@ fn route_model_key<'r, P: Model + RouteModel>(
 #[derive(Clone, Debug)]
 enum Ignore {
     User,
-    Route(String),
-    RouteModel(String, RouteModelKey),
+    Route(String, RouteModelKey),
     Id(db::Value<'static>),
 }
 
@@ -135,15 +134,8 @@ impl Unique {
         self
     }
 
-    /// Skip the row that this route parameter names, such as `user` in `/users/{user}`, by
-    /// comparing the parameter's text with `id`, or with [`ignore_column`](Self::ignore_column).
-    #[must_use]
-    pub fn ignore_route(mut self, parameter: impl Into<String>) -> Self {
-        self.ignore = Some(Ignore::Route(parameter.into()));
-        self
-    }
-
-    /// Skip the row of the `P` that this route parameter names, by `P`'s key column. The rule finds
+    /// Skip the row of the `P` that this route parameter names, such as `team` in
+    /// `/teams/{team}`, by `P`'s key column. The rule finds
     /// the model as route model binding does, once per request, so it works when the route names
     /// the model by another column, such as a slug.
     ///
@@ -152,11 +144,11 @@ impl Unique {
     /// # #[model(route_key = "slug")] #[derive(Clone)] pub struct Team { pub id: i64, pub slug: String }
     /// use laravel::validation::Rule;
     ///
-    /// let rule = Rule::unique::<String>("teams", "name").ignore_route_model::<Team>("team");
+    /// let rule = Rule::unique::<String>("teams", "name").ignore_route::<Team>("team");
     /// ```
     #[must_use]
-    pub fn ignore_route_model<P: Model + RouteModel>(mut self, parameter: impl Into<String>) -> Self {
-        self.ignore = Some(Ignore::RouteModel(parameter.into(), route_model_key::<P>));
+    pub fn ignore_route<P: Model + RouteModel>(mut self, parameter: impl Into<String>) -> Self {
+        self.ignore = Some(Ignore::Route(parameter.into(), route_model_key::<P>));
         self
     }
 
@@ -208,16 +200,7 @@ impl Unique {
                 .await?
                 .map(|(id, column)| id_text(&id).map(|id| (named.unwrap_or(column), Ignored::Text(id))))
                 .transpose()?,
-            Some(Ignore::Route(parameter)) => {
-                let id = field.request("unique")?.route(parameter).ok_or_else(|| {
-                    crate::abort_with(
-                        500,
-                        format!("the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"),
-                    )
-                })?;
-                Some((named.unwrap_or("id"), Ignored::Text(id.to_owned())))
-            }
-            Some(Ignore::RouteModel(parameter, key)) => {
+            Some(Ignore::Route(parameter, key)) => {
                 let (column, key) = key(field.request("unique")?, parameter).await?;
                 Some((named.unwrap_or(column), Ignored::Key(key)))
             }

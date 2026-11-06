@@ -184,7 +184,7 @@ impl Arguments {
                 "expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`, and optionally `filter = col(\"active\").eq(true)`"
             ),
             Self::UniqueLookup => format!(
-                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`"
+                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`"
             ),
         }
     }
@@ -489,16 +489,10 @@ impl VisitMut for RouteModels {
     }
 }
 
-/// Parse `ignore = user`, `ignore = user("column")`, `ignore = route("parameter")`,
-/// `ignore = route("parameter", "column")`, or `ignore = route::<Team>("parameter")` into `Unique`
-/// builder calls.
+/// Parse `ignore = user`, `ignore = user("column")`, or `ignore = route::<Team>("parameter")` into
+/// `Unique` builder calls.
 fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
-    let expected = |span| {
-        syn::Error::new(
-            span,
-            "expected `user`, `route(\"parameter\")`, or `route::<Model>(\"parameter\")`",
-        )
-    };
+    let expected = |span| syn::Error::new(span, "expected `user` or `route::<Model>(\"parameter\")`");
     input.parse::<kw::ignore>()?;
     input.parse::<Token![=]>()?;
     let source = input
@@ -522,11 +516,14 @@ fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let (ignore, column) = match (source.to_string().as_str(), &model, arguments.as_slice()) {
         ("user", None, []) => (quote!(.ignore_user()), None),
         ("user", None, [column]) => (quote!(.ignore_user()), Some(column)),
-        ("route", None, [parameter, rest @ ..]) if rest.len() <= 1 && !parameter.value().is_empty() => {
-            (quote!(.ignore_route(#parameter)), rest.first())
+        ("route", None, _) => {
+            return Err(syn::Error::new(
+                source.span(),
+                "name the model that the route parameter binds, as in `route::<Team>(\"team\")`",
+            ));
         }
         ("route", Some(model), [parameter]) if !parameter.value().is_empty() => {
-            (quote!(.ignore_route_model::<#model>(#parameter)), None)
+            (quote!(.ignore_route::<#model>(#parameter)), None)
         }
         _ => return Err(expected(source.span())),
     };

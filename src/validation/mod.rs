@@ -61,7 +61,7 @@
 //!
 //! These rules read the request:
 //!
-//! - `unique` and `exists` with `ignore = user` or `ignore = route(..)`.
+//! - `unique` with `ignore = user` or `ignore = route::<Team>("team")`.
 //! - `unique` and `exists` with a `filter` that reads `route::<Project>("project")`.
 //! - `current_password`.
 //! - The file rules.

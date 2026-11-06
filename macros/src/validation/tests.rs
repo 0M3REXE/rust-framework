@@ -150,12 +150,8 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
         struct Input {
             #[validate(unique("users", ignore = user))]
             email_address: Option<String>,
-            #[validate(unique("teams", "name", ignore = route("team")))]
+            #[validate(unique("teams", "name", ignore = route::<Team>("team")))]
             name: String,
-            #[validate(unique("teams", "slug", ignore = route("team", "slug")))]
-            slug: String,
-            #[validate(unique("teams", "title", ignore = route::<Team>("team")))]
-            title: String,
             #[validate(unique("users", "handle", ignore = user("uuid")))]
             handle: String,
             #[validate(each(exists("app.tags", "id")))]
@@ -170,10 +166,8 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
     .to_string();
     for expected in [
         "Rule :: unique :: < String > (\"users\" , \"email_address\") . ignore_user ()",
-        "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
+        "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route :: < Team > (\"team\")",
         "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
-        "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
-        "Rule :: unique :: < String > (\"teams\" , \"title\") . ignore_route_model :: < Team > (\"team\")",
         "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
         "Rule :: exists :: < i64 > (\"teams\" , \"id\") . filter (col (\"archived_at\") . is_null ())",
         "Rule :: unique :: < String > (\"members\" , \"email\") . ignore_user () . filter (col (\"active\"))",
@@ -327,7 +321,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique)]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(exists("users", ignore = user))]),
@@ -343,7 +337,11 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", ignore = request))]),
-            "expected `user`, `route(\"parameter\")`, or `route::<Model>(\"parameter\")`",
+            "expected `user` or `route::<Model>(\"parameter\")`",
+        ),
+        (
+            quote!(#[validate(unique("teams", ignore = route("team")))]),
+            "name the model that the route parameter binds, as in `route::<Team>(\"team\")`",
         ),
         (
             quote!(#[validate(unique("users", ignore = user("")))]),
@@ -351,7 +349,7 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
         ),
         (
             quote!(#[validate(unique("users", 5))]),
-            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route(\"parameter\", \"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
+            "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, `ignore = route::<Model>(\"parameter\")`, or `filter = col(\"active\").eq(true)`",
         ),
         (
             quote!(#[validate(foo)]),

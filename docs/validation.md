@@ -380,7 +380,7 @@ async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
 }
 ```
 
-For this common case, the attribute `unique("teams", ignore = route("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
+For this common case, the attribute `unique("teams", ignore = route::<Team>("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
 
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
@@ -873,11 +873,7 @@ pub struct UpdateProfile {
 }
 ```
 
-When the session guard finds users with [`model::Users`](authentication.md#registering-a-guard), the rule finds the user's row by the model's key column, such as `account_id`. With another user provider, it compares the user's ID with `id`.
-
-On a page that edits another record, such as `PUT /teams/7`, `ignore = route("team")` skips the row whose `id` is the text of the `{team}` parameter. Both forms read the ID from the request, never from the submitted input, so a user can't choose the row to skip.
-
-When the route names a model, write `ignore = route::<Team>("team")`. The rule finds the team as route model binding does and skips its row by its key, even when the route names the team by its slug:
+On a page that edits a record, such as `PUT /teams/{team}`, the team's current name doesn't count as taken either. `ignore = route::<Team>("team")` skips the team that the URL names:
 
 ```rust
 use laravel::model::update;
@@ -901,25 +897,7 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 }
 ```
 
-To compare the ID with a column other than the key, name the column after the parameter or after `user`:
-
-```rust
-#[laravel::form]
-pub struct RenameTeam {
-    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
-    name: String,
-}
-
-#[laravel::form]
-pub struct UpdateHandle {
-    #[validate(required, unique("users", "handle", ignore = user("uuid")))]
-    handle: String,
-}
-```
-
-On `PUT /teams/omega`, the first rule skips the team whose `slug` is `omega`. The second skips the row whose `uuid` column holds the logged-in user's ID.
-
-`ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
+Both read the record from the request, never from the submitted input, so a user can't choose the row to skip. `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
 #### Filtering rows
@@ -938,7 +916,7 @@ pub struct StorePost {
 
 Combine conditions with `&`, `|`, and `!`, as in `filter = col("active").eq(true) & !col("banned").eq(true)`.
 
-On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. In a condition, `route::<Project>("project")` stands for the key of the project that `{project}` names:
+On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. `route::<Project>("project")` is that project's key:
 
 ```rust
 use laravel::db::col;
@@ -965,7 +943,7 @@ pub async fn store(project: Project, Valid(input): Valid<StoreIssue>) -> laravel
 }
 ```
 
-Say `Project` has `route_key = "key"`, so the URL names the project by its key, as in `/projects/WEB/issues`. The rule finds the `WEB` project, then checks that each label's `project_id` is that project's `id`. A label from another project fails with "The selected label_ids.0 is invalid."
+A label from another project fails with "The selected label_ids.0 is invalid."
 
 When a condition needs a value from the handler, or a route parameter that isn't a model, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
 

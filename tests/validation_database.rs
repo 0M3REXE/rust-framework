@@ -107,20 +107,6 @@ struct Profile {
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
-struct EditUser {
-    #[validate(required, unique("users", "email", ignore = route("user")))]
-    email: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
-struct EditTeam {
-    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
-    name: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
 struct JoinTeam {
     #[validate(required, exists("teams", "id", filter = col("archived_at").is_null()))]
     team_id: i64,
@@ -146,14 +132,6 @@ async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {
 
 async fn update_profile(Valid(profile): Valid<Profile>) -> String {
     profile.email
-}
-
-async fn update_user(Params(user): Params<i64>, Valid(form): Valid<EditUser>) -> String {
-    format!("{user}: {}", form.email)
-}
-
-async fn update_team(Valid(form): Valid<EditTeam>) -> String {
-    form.name
 }
 
 async fn join_team(Valid(form): Valid<JoinTeam>) -> String {
@@ -198,8 +176,6 @@ fn application(connection: ConnectionConfig) -> Application {
             routing.web(|route| {
                 route.post("/register", register);
                 route.put("/profile", update_profile);
-                route.put("/users/{user}", update_user);
-                route.put("/teams/{team}", update_team);
                 route.put("/teams/{team}/name", rename_team);
                 route.post("/teams/join", join_team);
                 route.post("/teams/{team}/invitations", invite);
@@ -323,33 +299,6 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid(&["email"]);
-
-    app.put("/users/1")
-        .json(json!({ "email": "taylor@example.com" }))
-        .await
-        .assert_ok()
-        .assert_see("1: taylor@example.com");
-    app.put("/users/2")
-        .json(json!({ "email": "taylor@example.com" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["email"]);
-
-    app.put("/teams/omega")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_ok();
-    app.put("/teams/classic")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["name"]);
-    let renamed = app.put("/teams/omega%00").json(json!({ "name": "Omega" })).await;
-    if nul_matches {
-        renamed.assert_ok();
-    } else {
-        renamed.assert_status(422).assert_invalid(&["name"]);
-    }
 
     app.post("/teams/join")
         .json(json!({ "team_id": 2 }))
