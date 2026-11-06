@@ -780,4 +780,57 @@ pub(crate) mod database {
             ["processed 1 for \"\" on sync/podcasts as attempt 1", "ping"]
         );
     }
+
+    #[derive(Serialize, Deserialize)]
+    struct CountPodcasts;
+
+    #[job]
+    impl CountPodcasts {
+        async fn handle(self, records: Inject<Records>) -> laravel::Result<()> {
+            let count = db::default_connection()?
+                .query("SELECT COUNT(*) FROM podcasts")
+                .scalar::<i64>()
+                .await?
+                .unwrap_or_default();
+            records.push(format!("{count} podcasts"));
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "database-sqlite")]
+    #[tokio::test]
+    async fn dispatch_sync_in_a_transaction_sees_its_rows() {
+        // A file and a second pooled connection, so a job outside the transaction reads the
+        // committed table instead of waiting for the transaction's connection...
+        let directory = crate::support::TempDir::new("dispatch-sync-transaction");
+        let url = format!("sqlite://{}?mode=rwc", directory.join("podcasts.sqlite").display());
+        let app = configure("sync")
+            .with_config(move |config, _| {
+                let mut connection = ConnectionConfig::new(url);
+                connection.max_connections = 2;
+                config.database.default = "primary".into();
+                config.database.connections.insert("primary".into(), connection);
+            })
+            .create();
+        app.scope(async || {
+            let connection = db::default_connection()?;
+            connection
+                .query("CREATE TABLE podcasts (id INTEGER PRIMARY KEY)")
+                .statement()
+                .await?;
+            connection
+                .transaction(async |transaction| {
+                    transaction
+                        .query("INSERT INTO podcasts (id) VALUES (1)")
+                        .statement()
+                        .await?;
+                    CountPodcasts.dispatch_sync().await
+                })
+                .await
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(records(&app).await, ["1 podcasts"]);
+    }
 }
