@@ -190,7 +190,7 @@ A model query always selects every column, because the model needs them all, so 
 <a name="filtering-with-typed-columns"></a>
 ### Filtering with typed columns
 
-`#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `group_by`, and `pluck`, and its methods build conditions:
+`#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `in_order_of`, `group_by`, and `pluck`, and its methods build conditions:
 
 | Method | Columns | SQL |
 | --- | --- | --- |
@@ -202,7 +202,7 @@ A model query always selects every column, because the model needs them all, so 
 | `starts_with`, `ends_with`, `contains` | `String` and `Option<String>` columns | `like`, where `%` and `_` in the text match only themselves |
 | `asc()`, `desc()` | Every column | An ordering |
 
-A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. Combine conditions with `&`, `|`, and `!`:
+A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. `in_order_of` checks its values the same way. Combine conditions with `&`, `|`, and `!`:
 
 ```rust
 let posts = Post::query()

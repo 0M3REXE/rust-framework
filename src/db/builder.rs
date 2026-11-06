@@ -17,7 +17,7 @@ pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sq
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
     Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Search,
-    Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
+    Selection, SequenceColumn, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
 };
 
 pub(crate) use self::expr::{ColumnName, ExprKind, Requalify, SourceKind, row_number};
@@ -384,6 +384,28 @@ impl<M> Builder<M> {
     /// `col("created_at").desc()`. Calls add to the ordering.
     pub fn order_by(mut self, order: impl Into<Order>) -> Self {
         self.select.order_by.push(order.into());
+        self
+    }
+
+    /// Order by the position of each row's `column` value in `values`, with the rows whose value
+    /// isn't listed last. Values bind as parameters, and a model column takes only values of its
+    /// type, as [`SequenceColumn`] describes. An empty list adds no ordering.
+    ///
+    /// ```
+    /// use laravel::db;
+    ///
+    /// let orders = db::table("orders").in_order_of("status", ["shipped", "delivered", "cancelled"]);
+    /// ```
+    pub fn in_order_of<V: IntoExpr>(
+        mut self,
+        column: impl SequenceColumn<V>,
+        values: impl IntoIterator<Item = V>,
+    ) -> Self {
+        let values: Vec<Expr> = values.into_iter().map(IntoExpr::into_expr).collect();
+        if !values.is_empty() {
+            let position = Expr(ExprKind::Sequence(Box::new(column.__into_column()), values));
+            self.select.order_by.push(position.asc());
+        }
         self
     }
 

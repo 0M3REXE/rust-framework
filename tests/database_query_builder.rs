@@ -143,6 +143,61 @@ fn filters_order_and_limit_compile_per_driver() {
 }
 
 #[test]
+fn in_order_of_orders_by_each_values_position_for_sqlite() {
+    assert_sql(
+        &sqlite()
+            .table("issues")
+            .filter(col("votes").gt(1))
+            .in_order_of("status", ["open", "closed"])
+            .order_by("id"),
+        "select * from `issues` where `votes` > ? order by case when `status` = ? then 0 when `status` = ? then 1 \
+         else 2 end asc, `id` asc",
+        &[value(1), text("open"), text("closed")],
+    );
+    assert_sql(
+        &sqlite().table("issues").in_order_of("status", Vec::<&str>::new()),
+        "select * from `issues`",
+        &[],
+    );
+    assert_sql(
+        &sqlite()
+            .table("issues")
+            .in_order_of("status", ["open"])
+            .unordered()
+            .order_by(db::random()),
+        "select * from `issues` order by random() asc",
+        &[],
+    );
+    assert_sql(
+        &sqlite()
+            .table("issues")
+            .union(sqlite().table("archived_issues").filter(col("votes").gt(1)))
+            .in_order_of(col("issues.status"), ["open"]),
+        "select * from (select * from `issues`) union select * from (select * from `archived_issues` where `votes` > ?) \
+         order by case when `issues`.`status` = ? then 0 else 1 end asc",
+        &[value(1), text("open")],
+    );
+}
+
+#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
+#[test]
+fn in_order_of_orders_by_each_values_position_per_driver() {
+    let build = |connection: AnyConnection| connection.table("issues").in_order_of("status", ["open", "closed"]);
+    let bindings = [text("open"), text("closed")];
+
+    assert_sql(
+        &build(postgres()),
+        r#"select * from "issues" order by case when "status" = $1 then 0 when "status" = $2 then 1 else 2 end asc"#,
+        &bindings,
+    );
+    assert_sql(
+        &build(mysql()),
+        "select * from `issues` order by case when `status` = ? then 0 when `status` = ? then 1 else 2 end asc",
+        &bindings,
+    );
+}
+
+#[test]
 fn conditions_group_with_sql_precedence() {
     let a = || col("a").eq(1);
     let b = || col("b").eq(2);
