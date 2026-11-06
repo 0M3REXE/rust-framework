@@ -385,7 +385,13 @@ The browser whose request caused an event usually doesn't need to hear about it,
 ```rust
 use laravel::broadcast;
 
-broadcast::event(OrderShipped { order_id: 42, user_id: 7 }).to_others().await?;
+broadcast::event(OrderShipped {
+    order_id: 42,
+    tracking_number: "TRACK-123".into(),
+    internal_note: "Packed by warehouse B".into(),
+})
+.to_others()
+.await?;
 ```
 
 `to_others` reads the socket ID that Echo and Inertia send in the request's `X-Socket-ID` header, and leaves out only that browser tab, not the user's other tabs. Outside a request, name the socket yourself with `except_socket("123.456")`.
