@@ -199,7 +199,7 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
 
     if let Some(mut user) = User::first_where(User::email.eq(email)).await? {
         if user.provider.is_none() {
-            update!(user { provider: profile.provider, provider_id: profile.id.as_str() }).await?;
+            update!(user { provider: profile.provider, provider_id: &profile.id }).await?;
         }
 
         return Ok(Some(user));
@@ -210,7 +210,7 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
         email,
         email_verified_at: laravel::now(),
         provider: profile.provider,
-        provider_id: profile.id.as_str(),
+        provider_id: &profile.id,
     })
     .await?;
 
