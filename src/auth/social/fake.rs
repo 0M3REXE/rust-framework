@@ -98,7 +98,8 @@ pub struct FakeUser(User);
 impl User {
     /// A test user with this ID, for [`SocialFake::with`]. Its access token is `fake-token`, and
     /// it has no name or email until [`FakeUser::name`], [`FakeUser::verified_email`], or
-    /// [`FakeUser::unverified_email`] adds them.
+    /// [`FakeUser::unverified_email`] adds them. Its `raw` profile is `null` until
+    /// [`FakeUser::raw`] sets it.
     pub fn fake(id: impl Into<String>) -> FakeUser {
         FakeUser(Self {
             provider: Provider::Google,
@@ -122,6 +123,13 @@ impl FakeUser {
     /// Give the test user a name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.0.name = Some(name.into());
+        self
+    }
+
+    /// Give the test user the provider's raw profile, such as a Google ID token's claims, for
+    /// code that reads [`User::raw`].
+    pub fn raw(mut self, raw: serde_json::Value) -> Self {
+        self.0.raw = raw;
         self
     }
 

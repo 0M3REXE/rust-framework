@@ -263,7 +263,7 @@ pub async fn connect_github() -> laravel::Result<Redirect> {
 Some providers accept other parameters on the redirect. For example, `prompt=select_account` makes Google and Microsoft show their account chooser, even when the user is logged in to only one account:
 
 ```rust
-social::provider(Provider::Google).parameter("prompt", "select_account").redirect()
+social::provider(Provider::Google).with([("prompt", "select_account")]).redirect()
 ```
 
 <a name="retrieving-user-details"></a>
@@ -332,6 +332,17 @@ async fn people_can_sign_up_with_google(app: Application) {
     app.assert_database_has("users", json!({ "email": "taylor@laravel.com", "provider_id": "google-123" }))
         .await;
 }
+```
+
+A fake user's `raw` is `null`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), sees nothing there. Give the fake user what the provider would send with `raw`:
+
+```rust
+let _social = social::fake().with(
+    Provider::Google,
+    social::User::fake("google-123")
+        .verified_email("taylor@example.com")
+        .raw(json!({ "hd": "example.com" })),
+);
 ```
 
 To test a user who arrives with an unverified email address, use `unverified_email` instead of `verified_email`. To test a user who cancels, use `denied`:

@@ -197,7 +197,7 @@ pub fn redirect(provider: Provider) -> crate::Result<Redirect> {
 /// # fn example() -> laravel::Result<()> {
 /// social::provider(Provider::GitHub)
 ///     .scopes(["repo"])
-///     .parameter("allow_signup", "false")
+///     .with([("allow_signup", "false")])
 ///     .redirect()?;
 /// # Ok(()) }
 /// ```
@@ -225,21 +225,24 @@ impl PendingRedirect {
         self
     }
 
-    /// Add a parameter to the authorization URL, such as `prompt` or `login_hint`.
+    /// Add parameters to the authorization URL, such as `prompt` or `login_hint`.
     ///
     /// # Panics
     ///
-    /// Panics when social login sets the parameter itself: `client_id`, `redirect_uri`,
+    /// Panics when social login sets a parameter itself: `client_id`, `redirect_uri`,
     /// `response_type`, `scope`, `state`, `code_challenge`, or `code_challenge_method`.
     #[track_caller]
-    pub fn parameter(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        let name = name.into();
-        assert!(
-            !RESERVED.contains(&name.as_str()),
-            "social login sets the `{name}` parameter itself"
-        );
+    pub fn with<K: Into<String>, V: Into<String>>(mut self, parameters: impl IntoIterator<Item = (K, V)>) -> Self {
+        for (name, value) in parameters {
+            let name = name.into();
+            assert!(
+                !RESERVED.contains(&name.as_str()),
+                "social login sets the `{name}` parameter itself"
+            );
 
-        self.parameters.push((name, value.into()));
+            self.parameters.push((name, value.into()));
+        }
+
         self
     }
 

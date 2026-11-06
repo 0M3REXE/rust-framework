@@ -38,6 +38,7 @@ async fn callback(Params(provider): Params<Provider>) -> laravel::Result<Respons
         "token": user.token.access,
         "expires_at": user.token.expires_at.map(|expires_at| expires_at.to_string()),
         "scopes": user.token.scopes,
+        "raw": user.raw,
     }))
     .into_response())
 }
@@ -95,6 +96,7 @@ async fn google_logins_exchange_the_code_with_pkce_and_read_the_id_token() {
             "email": "taylor@laravel.com",
             "email_verified": true,
             "picture": "https://lh3.googleusercontent.com/a/taylor",
+            "hd": "laravel.com",
         });
         let http = client::fake()
             .with(
@@ -104,7 +106,7 @@ async fn google_logins_exchange_the_code_with_pkce_and_read_the_id_token() {
                     "expires_in": 3599,
                     "scope": "openid https://www.googleapis.com/auth/userinfo.email",
                     "token_type": "Bearer",
-                    "id_token": id_token(claims),
+                    "id_token": id_token(claims.clone()),
                 }),
             )
             .prevent_stray_requests();
@@ -139,6 +141,7 @@ async fn google_logins_exchange_the_code_with_pkce_and_read_the_id_token() {
                 "token": "ya29.token",
                 "expires_at": "2027-01-15T08:59:59Z",
                 "scopes": ["openid", "https://www.googleapis.com/auth/userinfo.email"],
+                "raw": claims,
             }));
 
         let sent = http.sent();
@@ -304,6 +307,13 @@ async fn github_logins_read_the_profile_and_the_primary_email() {
             "token": "gho_token",
             "expires_at": null,
             "scopes": ["read:user", "user:email"],
+            "raw": {
+                "id": 463230,
+                "login": "taylorotwell",
+                "name": "Taylor Otwell",
+                "email": null,
+                "avatar_url": "https://avatars.githubusercontent.com/u/463230",
+            },
         }));
         http.assert_sent(|request| {
             request.url() == "https://api.github.com/user"
@@ -338,7 +348,10 @@ async fn fakes_skip_the_provider() {
         let social = social::fake()
             .with(
                 Provider::GitHub,
-                User::fake("463230").name("Taylor").verified_email("taylor@laravel.com"),
+                User::fake("463230")
+                    .name("Taylor")
+                    .verified_email("taylor@laravel.com")
+                    .raw(json!({ "company": "Laravel" })),
             )
             .denied(Provider::Google);
 
@@ -356,6 +369,7 @@ async fn fakes_skip_the_provider() {
             "token": "fake-token",
             "expires_at": null,
             "scopes": [],
+            "raw": { "company": "Laravel" },
         }));
         app.get("/auth/google/callback")
             .await
