@@ -23,6 +23,8 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     };
 
     let mut sets = Vec::new();
+    let mut copies = Vec::new();
+    let mut filled_types = Vec::new();
     for field in &fields.named {
         let ident = field.ident.as_ref().expect("named fields have names");
         let Some(column) = column(field)? else {
@@ -36,13 +38,28 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         sets.push(quote_spanned! {field.ty.span()=>
             __laravel_values.#set(#model::#column, self.#ident);
         });
+        copies.push(quote! {
+            __laravel_values.#set(#model::#column, ::core::clone::Clone::clone(&self.#ident));
+        });
+        filled_types.push(&field.ty);
     }
     let name = &input.ident;
 
+    // The higher-ranked bounds hold off the check until a fill by reference, so a struct with a field
+    // that isn't `Clone` still fills by value...
     Ok(quote! {
         impl ::laravel::model::Fill<#model> for #name {
             fn __fill(self, __laravel_values: &mut ::laravel::model::Assignments<#model>) {
                 #(#sets)*
+            }
+        }
+
+        impl ::laravel::model::FillRef<#model> for #name
+        where
+            #(for<'__laravel> #filled_types: ::core::clone::Clone,)*
+        {
+            fn __fill_ref(&self, __laravel_values: &mut ::laravel::model::Assignments<#model>) {
+                #(#copies)*
             }
         }
     })
@@ -106,6 +123,7 @@ mod tests {
         assert!(expanded.contains("Fill < User > for Register"), "{expanded}");
         assert!(expanded.contains("User :: nickname"), "{expanded}");
         assert!(!expanded.contains("note"), "{expanded}");
+        assert!(expanded.contains("FillRef < User > for Register"), "{expanded}");
     }
 
     #[test]

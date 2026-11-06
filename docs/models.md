@@ -360,6 +360,31 @@ Two field attributes change how a field fills:
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
 
+To read a skipped field after the create, fill from a reference with `..&input`. It fills the columns with copies of the fields and leaves `input` usable:
+
+```rust
+#[laravel::form(fills = Post)]
+#[validate(authenticated)]
+pub struct NewPost {
+    #[validate(required, max_length = 255)]
+    pub title: String,
+    #[fill(skip)]
+    #[serde(default)]
+    #[validate(max_items = 10, each(exists("tags", "id")))]
+    pub tag_ids: Vec<i64>,
+}
+
+pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
+    let post = create!(Post { user: &user, ..&input }).await?;
+
+    post.tags().attach(&input.tag_ids).await?;
+
+    Ok(Redirect::route(posts::show, &post))
+}
+```
+
+`update!(post { ..&input })` and the builders' `fill(&input)` work the same way. Each filled field's type must implement `Clone`, as `String`, `Option`, `Sometimes`, and `Password` do.
+
 A `Sometimes` field fills its column only when the request sends the field, for an API or a form that sends only what changed. [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends) shows how.
 
 A `Password` or `String` field that fills a `PasswordHash` column stores the password's hash, never the plain text.

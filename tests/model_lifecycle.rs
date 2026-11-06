@@ -10,6 +10,7 @@ use laravel::model::{
 use laravel::str::Str;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::Sometimes;
 
 #[model(hooks)]
 #[derive(Clone, Debug)]
@@ -65,6 +66,16 @@ pub struct SignUp {
     pub kind: String,
     #[fill(skip)]
     pub newsletter: bool,
+}
+
+#[derive(Fill)]
+#[fills(User)]
+pub struct Invite {
+    pub name: String,
+    pub email: Sometimes<String>,
+    pub kind: String,
+    #[fill(skip)]
+    pub team_ids: Vec<i64>,
 }
 
 #[model(hooks)]
@@ -740,6 +751,48 @@ async fn quietly_mutes_events_but_runs_hooks() -> laravel::Result<()> {
         );
         create!(User { ..new_user("Abigail") }).await?;
         assert_eq!(recorded.take(), ["created Abigail"]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_fill_struct_fills_from_a_reference_and_stays_usable() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let invite = Invite {
+            name: "Taylor".into(),
+            email: Sometimes::Present("taylor@laravel.com".into()),
+            kind: "admin".into(),
+            team_ids: vec![1, 2],
+        };
+        let mut user = create!(User { votes: 5, ..&invite }).await?;
+        assert_eq!(invite.team_ids, [1, 2]);
+
+        let edit = Invite {
+            name: "Abigail".into(),
+            email: Sometimes::Missing,
+            kind: "member".into(),
+            team_ids: vec![3],
+        };
+        update!(user { ..&edit }).await?;
+        assert_eq!(edit.team_ids, [3]);
+
+        let row = User::query().filter(User::id.eq(user.id)).first().await?.unwrap();
+        assert_eq!(
+            (row.name.as_str(), row.email.as_str(), row.kind.as_str(), row.votes),
+            ("Abigail", "taylor@laravel.com", "member", 5),
+            "the update skips the missing email"
+        );
+
+        let built = User::create().fill(&invite).email("james@laravel.com").await?;
+        assert_eq!(
+            (built.name.as_str(), built.email.as_str()),
+            ("Taylor", "james@laravel.com")
+        );
 
         Ok(())
     })

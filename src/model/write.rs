@@ -32,6 +32,26 @@ pub trait Fill<M: Model>: Send {
     fn __fill(self, values: &mut Assignments<M>);
 }
 
+/// Column values for a model `M` from a reference to a struct, which fills them with clones of its
+/// fields and leaves the struct usable. `#[derive(Fill)]` implements it when every filled field is
+/// `Clone`, and a reference to such a struct implements [`Fill`].
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a reference to `{Self}` can't fill a `{M}`",
+    label = "expected a struct that derives `Fill` and whose filled fields are `Clone`",
+    note = "filling from a reference clones each filled field, so each field's type must implement `Clone`"
+)]
+pub trait FillRef<M: Model> {
+    /// Set a clone of each field's value on its column.
+    fn __fill_ref(&self, values: &mut Assignments<M>);
+}
+
+impl<M: Model, T: FillRef<M> + Sync> Fill<M> for &T {
+    fn __fill(self, values: &mut Assignments<M>) {
+        self.__fill_ref(values);
+    }
+}
+
 /// A value for a column of type `T`, which a create's setters and [`Fill`] fields take. A column
 /// takes a `T` or a reference to one, or:
 ///
