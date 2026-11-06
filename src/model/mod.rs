@@ -278,8 +278,9 @@ pub use laravel_rust_macros::model;
 /// ```
 ///
 /// `title: "New title"` is `.title("New title")`, and `..input` is `.fill(input)`, before the
-/// other fields. `..&input` is `.fill(&input)`, which leaves `input` usable. `views += 1` and `views -= 1` add and subtract in the database, as
-/// `views = views + 1`, like `increment` and `decrement`.
+/// other fields. `..&input` is `.fill(&input)`, which leaves `input` usable. `views += 1` and
+/// `views -= 1` add and subtract in the database, as `views = views + 1`, like `increment` and
+/// `decrement`.
 ///
 /// After the update, the model holds the new values. If the write fails, it keeps them, and
 /// `refresh` reloads its row.
