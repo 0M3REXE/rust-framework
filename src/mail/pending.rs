@@ -53,7 +53,8 @@ impl PendingMail {
         self
     }
 
-    /// Send through this named mailer, rather than the default one.
+    /// Send through this named mailer, rather than the default one. An undefined name fails the
+    /// send.
     pub fn mailer(mut self, name: impl Into<String>) -> Self {
         self.mailer = Some(name.into());
         self
@@ -70,8 +71,18 @@ impl PendingMail {
     /// # Ok(()) }
     /// ```
     ///
-    /// Awaiting builds and renders the mailable, then calls the transport. The send doesn't wait
-    /// for a database transaction to commit. Dropping it unawaited sends nothing.
+    /// Awaiting builds and renders the mailable, then calls the transport, and returns the
+    /// provider's [`SentMessage`]. The send doesn't wait for a database transaction to commit.
+    /// Dropping it unawaited sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when the mailable can't be built or rendered, the email has no recipients,
+    /// the mailer isn't defined, or the transport fails.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     #[track_caller]
     pub fn send<M: Mailable>(self, mailable: M) -> PendingSend<M> {
         PendingSend {
@@ -100,7 +111,18 @@ impl PendingMail {
     /// Awaiting renders the email and dispatches a delivery job holding it, encrypted with the
     /// application key. A worker decrypts it with the current key or a previous key. Like other
     /// jobs, the delivery job waits for the current database transaction to commit. It allows
-    /// three attempts, ten seconds and then a minute apart.
+    /// three attempts, ten seconds and then a minute apart. When the provider rejects the email
+    /// for good, such as with a 422 response, the job fails without another attempt.
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when the mailable can't be built or rendered, the email has no recipients,
+    /// the mailer or queue connection isn't defined, the application has no key, or the job can't
+    /// be dispatched.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     #[track_caller]
     pub fn queue<M: Mailable>(self, mailable: M) -> PendingQueue<M> {
         PendingQueue {
@@ -121,7 +143,7 @@ impl PendingMail {
     /// # Ok(()) }
     /// ```
     ///
-    /// The mailable is built and rendered before this returns. The transport then runs in the
+    /// This builds and renders the mailable before it returns. The transport then runs in the
     /// background with the caller's context and tracing span, and the application's exception
     /// handler reports its errors. Inside a database transaction, sending waits for the commit,
     /// and a rollback discards it. Shutdown waits for background sends up to its deadline. A
@@ -129,8 +151,9 @@ impl PendingMail {
     ///
     /// # Errors
     ///
-    /// Fails when the mailable can't be built or rendered, the mailer isn't defined, there's no
-    /// Tokio runtime, or the application is shutting down.
+    /// Fails when the mailable can't be built or rendered, the email has no recipients, the mailer
+    /// isn't defined, there's no Tokio runtime, or the application is shutting down. Errors from
+    /// the transport go to the exception handler instead.
     ///
     /// # Panics
     ///
@@ -248,7 +271,7 @@ impl<M> PendingQueue<M> {
         self
     }
 
-    /// Wait before sending: a span or duration, or a timestamp to wait until.
+    /// Wait before sending, for a span such as `10.minutes()` or until a timestamp.
     pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.placement.delay = Some(delay.into());
         self

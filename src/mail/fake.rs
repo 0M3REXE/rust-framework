@@ -26,8 +26,9 @@ use crate::time::ExactDuration;
 /// The fake records the rendered [`Email`], so views render and fields are checked as they are
 /// for real email. `send` and `send_background` count as sent, and `queue` counts as queued. Queued
 /// email is recorded when the current database transaction commits, and background email when it
-/// would start sending. Dropping the handle restores the enclosing fake. Every request and scope
-/// in the application shares the fake. Other applications don't.
+/// would start sending. A faked `send` returns a [`SentMessage`](super::SentMessage) without a
+/// provider ID. Dropping the handle restores the enclosing fake. Every request and scope in the
+/// application shares the fake. Other applications don't.
 ///
 /// # Panics
 ///

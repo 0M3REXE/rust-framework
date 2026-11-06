@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::{Address, Attachment};
 use crate::{Error, Result};
 
-/// A rendered and checked email: what transports send and what [`fake`](super::fake) records.
+/// A rendered and checked email, which transports send and [`fake`](super::fake) records.
 ///
 /// Laravel Rust makes an `Email` from a [`Message`](super::Message) when the email is sent or
 /// queued. Its addresses are valid, and its subject, names, and headers have no line breaks, so a
@@ -117,13 +117,13 @@ impl Email {
         &self.subject
     }
 
-    /// The rendered HTML body.
+    /// The rendered HTML body, if the message has one.
     #[must_use]
     pub fn html(&self) -> Option<&str> {
         self.html.as_deref()
     }
 
-    /// The plain text body.
+    /// The plain text body, if the message has one or generates one from its view.
     #[must_use]
     pub fn text(&self) -> Option<&str> {
         self.text.as_deref()
@@ -147,8 +147,8 @@ impl Email {
         &self.tags
     }
 
-    /// The option of type `T` the message added with [`Message::with`](super::Message::with),
-    /// for the transport that reads it.
+    /// The option of type `T` that the message added with [`Message::with`](super::Message::with),
+    /// or `None` when it added none.
     ///
     /// # Errors
     ///
@@ -180,8 +180,8 @@ impl Email {
         contains(&self.cc, email)
     }
 
-    /// Whether this address is among the blind carbon copy recipients, ignoring case. A domain such as
-    /// `bücher.de` matches in either form, as `xn--bcher-kva.de` too.
+    /// Whether this address is among the blind carbon copy recipients, ignoring case. A domain
+    /// such as `bücher.de` matches in either form, as `xn--bcher-kva.de` too.
     #[must_use]
     pub fn has_bcc(&self, email: &str) -> bool {
         contains(&self.bcc, email)
@@ -325,13 +325,15 @@ pub struct SentMessage {
 }
 
 impl SentMessage {
-    /// A sent email with the provider's message ID.
+    /// Report a sent email with the provider's message ID. Use `SentMessage::default()` when the
+    /// provider returns none.
     pub fn new(id: impl Into<String>) -> Self {
         Self { id: Some(id.into()) }
     }
 
-    /// The provider's message ID, such as Resend's email ID or SES's `MessageId`, when the
-    /// provider returned one.
+    /// The provider's message ID, such as Resend's email ID or SES's `MessageId`. It's `None` when
+    /// the provider returned none, for the `log` mailer, and for a send that [`fake`](super::fake)
+    /// recorded.
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()

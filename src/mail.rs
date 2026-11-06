@@ -1,6 +1,7 @@
 //! Send email through Resend, Amazon SES, or a transport of your own.
 //!
-//! A [`Mailable`] builds a [`Message`]. `mail::to` names the recipients, and `send`, `queue`, or
+//! Most applications email their users, with an order confirmation or a password reset link. A
+//! [`Mailable`] builds a [`Message`]. `mail::to` names the recipients, and `send`, `queue`, or
 //! `send_background` sends it:
 //!
 //! ```no_run
@@ -26,7 +27,8 @@
 //!
 //! Each send renders the message into an [`Email`] before it returns, so a view that fails to
 //! render or an invalid address fails the send. Named mailers choose the transport. The
-//! `MAIL_MAILER` variable selects the default.
+//! `MAIL_MAILER` variable selects the default. The [mail guide] covers configuration, mail views,
+//! and testing with [`fake`].
 //!
 //! # Tracing
 //!
@@ -40,6 +42,8 @@
 //! Spans carry IDs and counts, not addresses, subjects, or bodies. A failover mailer adds a
 //! `mail.send` span for each mailer it tries. Each successful send also writes a `debug` line under
 //! the `laravel::mail` target, with the mailer, the email's ID, and the provider's message ID.
+//!
+//! [mail guide]: https://github.com/laravel/rust-framework/blob/main/docs/mail.md
 
 mod address;
 mod attachment;
@@ -124,8 +128,9 @@ pub use laravel_rust_macros::Mailable;
 
 use self::transport::{ErasedTransport, FailoverTransport, LazyTransport, LogTransport, Mailer};
 
-/// Start an email to these recipients. Add more with `cc` and `bcc`, then `send`, `queue`, or
-/// `send_background` a [`Mailable`].
+/// Start an email to these recipients. Add more with `cc` and `bcc`, then
+/// [`send`](PendingMail::send), [`queue`](PendingMail::queue), or
+/// [`send_background`](PendingMail::send_background) a [`Mailable`].
 ///
 /// ```no_run
 /// use laravel::mail::{self, Message};
@@ -141,7 +146,8 @@ pub fn to(recipients: impl Recipients) -> PendingMail {
     PendingMail::new().to(recipients)
 }
 
-/// Start an email that a named mailer sends, rather than the default mailer.
+/// Start an email that a named mailer sends, rather than the default mailer. An undefined name
+/// fails the send.
 ///
 /// ```no_run
 /// use laravel::mail::{self, Message};
