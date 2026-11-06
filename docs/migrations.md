@@ -32,14 +32,23 @@ Use the `make:migration` command to generate a migration. It creates a file in `
 cargo run -- make:migration create_posts_table
 ```
 
+`make:migration` uses the migration's name to guess the table and whether the migration creates it. A name such as `create_posts_table` or `create_posts` starts the migration with a new `posts` table:
+
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
 use laravel::db::AnyTransaction;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    Ok(())
+    tx.schema()
+        .create("posts", |table| {
+            table.id();
+            table.timestamps();
+        })
+        .await
 }
 ```
+
+A name that ends with `_to_`, `_from_`, or `_in_` and a table, such as `add_slug_to_posts_table`, starts the migration with an empty `alter("posts", ..)` for you to fill in. When the name doesn't say which table, the migration starts empty. You may name the table yourself with `--create=posts` for a new table or `--table=posts` for an existing one.
 
 `make:migration` converts the name to snake case, and never replaces an existing file. Laravel Rust records the migration by its file name without `.rs`.
 

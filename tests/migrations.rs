@@ -85,19 +85,24 @@ fn status_line(output: &str, name: &str) -> String {
 }
 
 #[tokio::test]
-async fn make_migration_creates_an_empty_timestamped_migration_without_replacing_one() -> laravel::Result<()> {
+async fn make_migration_creates_a_timestamped_migration_without_replacing_one() -> laravel::Result<()> {
     let root = TempDir::new("make-migration");
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .create();
     app.travel_to("2026-10-27T14:30:05Z".parse::<Timestamp>()?);
     let path = "database/migrations/2026_10_27_143005_create_posts_table.rs";
-    let migration = "use laravel::db::AnyTransaction;
+    let migration = r#"use laravel::db::AnyTransaction;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    Ok(())
+    tx.schema()
+        .create("posts", |table| {
+            table.id();
+            table.timestamps();
+        })
+        .await
 }
-";
+"#;
 
     app.command("make:migration create_posts_table")
         .await
@@ -116,6 +121,76 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .await
         .assert_failed()
         .assert_error_output_contains("migration name `../posts` can only have letters, digits and underscores");
+    Ok(())
+}
+
+#[tokio::test]
+async fn make_migration_guesses_the_table_from_the_name_unless_an_option_names_it() -> laravel::Result<()> {
+    const CREATE_POSTS: &str = r#"use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("posts", |table| {
+            table.id();
+            table.timestamps();
+        })
+        .await
+}
+"#;
+    const ALTER_POSTS: &str = r#"use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema().alter("posts", |_table| {}).await
+}
+"#;
+    const BLANK: &str = "use laravel::db::AnyTransaction;
+
+pub async fn migrate(_tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    Ok(())
+}
+";
+    let root = TempDir::new("make-migration-stubs");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .create();
+    app.travel_to("2026-10-27T14:30:05Z".parse::<Timestamp>()?);
+
+    for (command, name, migration) in [
+        ("make:migration create_posts", "create_posts", CREATE_POSTS),
+        (
+            "make:migration add_slug_to_posts_table",
+            "add_slug_to_posts_table",
+            ALTER_POSTS,
+        ),
+        ("make:migration MoveTagsFromPosts", "move_tags_from_posts", ALTER_POSTS),
+        (
+            "make:migration index_slugs_in_posts",
+            "index_slugs_in_posts",
+            ALTER_POSTS,
+        ),
+        ("make:migration backfill_slugs", "backfill_slugs", BLANK),
+        ("make:migration seed_posts --create=posts", "seed_posts", CREATE_POSTS),
+        (
+            "make:migration backfill_titles --table=posts",
+            "backfill_titles",
+            ALTER_POSTS,
+        ),
+        (
+            "make:migration create_articles_table --table=posts",
+            "create_articles_table",
+            ALTER_POSTS,
+        ),
+        (
+            "make:migration import_posts --table=posts --create=articles",
+            "import_posts",
+            CREATE_POSTS,
+        ),
+    ] {
+        app.command(command).await.assert_successful();
+
+        let path = root.join(format!("database/migrations/2026_10_27_143005_{name}.rs"));
+        assert_eq!(std::fs::read_to_string(path)?, migration, "{command}");
+    }
     Ok(())
 }
 
