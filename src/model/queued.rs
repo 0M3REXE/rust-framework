@@ -9,7 +9,7 @@ use serde_json::json;
 use super::{__query, Changes, Created, Deleted, Model, Updated};
 use crate::Result;
 use crate::queue::__queueable::{
-    self as queueable, __undecodable, DefaultKind, Field, Fields, Group, ModelField, ModelKind, Pending, Restorer,
+    self as queueable, __undecodable, DefaultKind, Field, Fields, Group, ModelField, ModelKind, ModelRows, Pending,
 };
 use crate::queue::{MissingModels, Queueable};
 
@@ -37,7 +37,7 @@ impl<M: Model> Rows<M> {
         self.found
             .get(key)
             .cloned()
-            .expect("`Restorer::load` read every key's row")
+            .expect("the rows hold every key a model field decoded")
     }
 }
 
@@ -79,7 +79,7 @@ fn parse<T: serde::de::DeserializeOwned>(stored: Option<serde_json::Value>, name
 }
 
 /// Record `models` without their relationships, as a queue fake reads them back.
-fn record<'a, M: Model>(rows: &mut Restorer, models: impl IntoIterator<Item = &'a M>) {
+fn record<'a, M: Model>(rows: &mut ModelRows, models: impl IntoIterator<Item = &'a M>) {
     let rows = rows.group::<Rows<M>>();
     for model in models {
         rows.found
@@ -87,26 +87,26 @@ fn record<'a, M: Model>(rows: &mut Restorer, models: impl IntoIterator<Item = &'
     }
 }
 
-fn require<M: Model>(restorer: &mut Restorer, keys: impl IntoIterator<Item = M::Key>) {
-    restorer.group::<Rows<M>>().required.extend(keys);
+fn require<M: Model>(rows: &mut ModelRows, keys: impl IntoIterator<Item = M::Key>) {
+    rows.group::<Rows<M>>().required.extend(keys);
 }
 
 impl<M: Model> ModelField<M> for Field<M> {
-    fn store(&self, model: &M, name: &str, rows: &mut Restorer) -> Result<serde_json::Value> {
+    fn store(&self, model: &M, name: &str, rows: &mut ModelRows) -> Result<serde_json::Value> {
         record(rows, [model]);
         key(model, name)
     }
 
-    fn collect(&self, stored: Option<serde_json::Value>, name: &str, restorer: &mut Restorer) -> Result<Pending<M>> {
+    fn collect(&self, stored: Option<serde_json::Value>, name: &str, rows: &mut ModelRows) -> Result<Pending<M>> {
         let key: M::Key = parse(stored, name)?;
-        require::<M>(restorer, [key.clone()]);
+        require::<M>(rows, [key.clone()]);
 
-        Ok(Pending::models(move |restorer| restorer.loaded::<Rows<M>>().get(&key)))
+        Ok(Pending::models(move |rows| rows.loaded::<Rows<M>>().get(&key)))
     }
 }
 
 impl<M: Model> ModelField<Option<M>> for Field<Option<M>> {
-    fn store(&self, model: &Option<M>, name: &str, rows: &mut Restorer) -> Result<serde_json::Value> {
+    fn store(&self, model: &Option<M>, name: &str, rows: &mut ModelRows) -> Result<serde_json::Value> {
         record(rows, model);
         model
             .as_ref()
@@ -117,19 +117,19 @@ impl<M: Model> ModelField<Option<M>> for Field<Option<M>> {
         &self,
         stored: Option<serde_json::Value>,
         name: &str,
-        restorer: &mut Restorer,
+        rows: &mut ModelRows,
     ) -> Result<Pending<Option<M>>> {
         let key: Option<M::Key> = parse(Some(stored.unwrap_or_default()), name)?;
-        require::<M>(restorer, key.clone());
+        require::<M>(rows, key.clone());
 
-        Ok(Pending::models(move |restorer| {
-            key.map(|key| restorer.loaded::<Rows<M>>().get(&key))
+        Ok(Pending::models(move |rows| {
+            key.map(|key| rows.loaded::<Rows<M>>().get(&key))
         }))
     }
 }
 
 impl<M: Model> ModelField<Vec<M>> for Field<Vec<M>> {
-    fn store(&self, models: &Vec<M>, name: &str, rows: &mut Restorer) -> Result<serde_json::Value> {
+    fn store(&self, models: &Vec<M>, name: &str, rows: &mut ModelRows) -> Result<serde_json::Value> {
         record(rows, models);
         models
             .iter()
@@ -138,17 +138,12 @@ impl<M: Model> ModelField<Vec<M>> for Field<Vec<M>> {
             .map(serde_json::Value::Array)
     }
 
-    fn collect(
-        &self,
-        stored: Option<serde_json::Value>,
-        name: &str,
-        restorer: &mut Restorer,
-    ) -> Result<Pending<Vec<M>>> {
+    fn collect(&self, stored: Option<serde_json::Value>, name: &str, rows: &mut ModelRows) -> Result<Pending<Vec<M>>> {
         let keys: Vec<M::Key> = parse(stored, name)?;
-        restorer.group::<Rows<M>>().optional.extend(keys.clone());
+        rows.group::<Rows<M>>().optional.extend(keys.clone());
 
-        Ok(Pending::models(move |restorer| {
-            let rows = restorer.loaded::<Rows<M>>();
+        Ok(Pending::models(move |rows| {
+            let rows = rows.loaded::<Rows<M>>();
             keys.iter().filter_map(|key| rows.found.get(key).cloned()).collect()
         }))
     }
@@ -168,12 +163,12 @@ impl<M: Model> DefaultKind<Vec<M>> for ModelKind {
 
 /// Stored as `{"model": 42}`, and restored by reading the row again.
 impl<M: Model> Queueable for Created<M> {
-    fn __store(&self, rows: &mut Restorer) -> Result<serde_json::Value> {
+    fn __store(&self, rows: &mut ModelRows) -> Result<serde_json::Value> {
         record(rows, [&self.model]);
         Ok(json!({ "model": key(&self.model, "model")? }))
     }
 
-    fn __assemble(stored: serde_json::Value, rows: &Restorer) -> Result<Self> {
+    fn __assemble(stored: serde_json::Value, rows: &ModelRows) -> Result<Self> {
         queueable::__assemble(stored, created::<M>, rows)
     }
 
@@ -182,8 +177,8 @@ impl<M: Model> Queueable for Created<M> {
     }
 }
 
-fn created<M: Model>(stored: serde_json::Value, restorer: &mut Restorer) -> Result<Pending<Created<M>>> {
-    let model = Field::<M>::new().collect(Fields::object(stored)?.take("model"), "model", restorer)?;
+fn created<M: Model>(stored: serde_json::Value, rows: &mut ModelRows) -> Result<Pending<Created<M>>> {
+    let model = Field::<M>::new().collect(Fields::object(stored)?.take("model"), "model", rows)?;
 
     Ok(model.map(|model| Created { model }))
 }
@@ -191,14 +186,14 @@ fn created<M: Model>(stored: serde_json::Value, restorer: &mut Restorer) -> Resu
 /// Stored as `{"model": 42, "changes": ["email", "updated_at"]}`, with the names of the changed
 /// columns but not their values. The worker reads the row again.
 impl<M: Model> Queueable for Updated<M> {
-    fn __store(&self, rows: &mut Restorer) -> Result<serde_json::Value> {
+    fn __store(&self, rows: &mut ModelRows) -> Result<serde_json::Value> {
         record(rows, [&self.model]);
         let columns: Vec<_> = self.changes.columns().collect();
 
         Ok(json!({ "model": key(&self.model, "model")?, "changes": columns }))
     }
 
-    fn __assemble(stored: serde_json::Value, rows: &Restorer) -> Result<Self> {
+    fn __assemble(stored: serde_json::Value, rows: &ModelRows) -> Result<Self> {
         queueable::__assemble(stored, updated::<M>, rows)
     }
 
@@ -207,10 +202,10 @@ impl<M: Model> Queueable for Updated<M> {
     }
 }
 
-fn updated<M: Model>(stored: serde_json::Value, restorer: &mut Restorer) -> Result<Pending<Updated<M>>> {
+fn updated<M: Model>(stored: serde_json::Value, rows: &mut ModelRows) -> Result<Pending<Updated<M>>> {
     let mut fields = Fields::object(stored)?;
     let changes = Changes::columns_only(columns::<M>(parse(fields.take("changes"), "changes")?)?);
-    let model = Field::<M>::new().collect(fields.take("model"), "model", restorer)?;
+    let model = Field::<M>::new().collect(fields.take("model"), "model", rows)?;
 
     Ok(model.map(|model| Updated { model, changes }))
 }
@@ -241,11 +236,11 @@ fn columns<M: Model>(stored: Vec<String>) -> Result<Vec<&'static str>> {
 pub trait __RowIsGone {}
 
 impl<M: Model + __RowIsGone> Queueable for Deleted<M> {
-    fn __store(&self, _: &mut Restorer) -> Result<serde_json::Value> {
+    fn __store(&self, _: &mut ModelRows) -> Result<serde_json::Value> {
         unreachable!("no model implements `__RowIsGone`")
     }
 
-    fn __assemble(_: serde_json::Value, _: &Restorer) -> Result<Self> {
+    fn __assemble(_: serde_json::Value, _: &ModelRows) -> Result<Self> {
         unreachable!("no model implements `__RowIsGone`")
     }
 

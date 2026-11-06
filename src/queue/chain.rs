@@ -12,7 +12,7 @@ use super::callback::{ChainCatch, EncodedCallback, Point};
 use super::dispatch::{own_queue, send};
 use super::fake::Dispatched;
 use super::payload::Payload;
-use super::queueable::Restorer;
+use super::queueable::ModelRows;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
@@ -40,7 +40,7 @@ impl EncodedJob {
     )]
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
-        let mut rows = Restorer::new();
+        let mut rows = ModelRows::new();
         let data = super::queueable::store("job", J::NAME, &job, &mut rows)?;
 
         Ok(Self {

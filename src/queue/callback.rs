@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::fake::Dispatched;
-use super::queueable::Restorer;
+use super::queueable::ModelRows;
 use super::{Batch, Queueable};
 use crate::context::Context;
 use crate::exceptions::panic;
@@ -60,7 +60,7 @@ impl EncodedCallback {
         reason = "a chain or batch takes the callback, and only its payload outlives it"
     )]
     pub(crate) fn new<C: Callback>(callback: C) -> Result<Self> {
-        let mut rows = Restorer::new();
+        let mut rows = ModelRows::new();
         let data = super::queueable::store("callback", C::NAME, &callback, &mut rows)?;
 
         Ok(Self {

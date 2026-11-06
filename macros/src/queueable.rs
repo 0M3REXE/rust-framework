@@ -114,7 +114,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 let pending = format_ident!("__laravel_field_{}", ident.to_string().trim_start_matches("r#"));
                 let field = quote!((&#queueable::Field::<#ty>::new()));
                 let missing = match attributes.default {
-                    None => quote!(#field.collect(::core::option::Option::None, #key, __laravel_restorer)?),
+                    None => quote!(#field.collect(::core::option::Option::None, #key, __laravel_rows)?),
                     Some(Missing::Trait) => {
                         let default = quote_spanned!(ty.span()=> ::laravel::queue::__queueable::__default::<#ty, _>);
                         quote!(#default(#field.kind()))
@@ -131,12 +131,12 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 collects.push(quote! {
                     let #pending = match __laravel_fields.take_any(&[#(#names),*]) {
                         ::core::option::Option::Some(__laravel_value) => {
-                            #field.collect(::core::option::Option::Some(__laravel_value), #key, __laravel_restorer)?
+                            #field.collect(::core::option::Option::Some(__laravel_value), #key, __laravel_rows)?
                         }
                         ::core::option::Option::None => #missing,
                     };
                 });
-                assigns.push(quote!(#ident: #pending.finish(__laravel_restorer)));
+                assigns.push(quote!(#ident: #pending.finish(__laravel_rows)));
             }
             (
                 quote! {
@@ -147,7 +147,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 quote! {
                     let mut __laravel_fields = #queueable::Fields::object(__laravel_stored)?;
                     #(#collects)*
-                    ::core::result::Result::Ok(#queueable::Pending::models(move |__laravel_restorer| #name {
+                    ::core::result::Result::Ok(#queueable::Pending::models(move |__laravel_rows| #name {
                         #(#assigns),*
                     }))
                 },
@@ -182,10 +182,10 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                     let mut __laravel_fields = #queueable::Fields::array(__laravel_stored, #len)?;
                     #(
                         let #pending = (&#queueable::Field::<#types>::new())
-                            .collect(__laravel_fields.take(#keys), #keys, __laravel_restorer)?;
+                            .collect(__laravel_fields.take(#keys), #keys, __laravel_rows)?;
                     )*
-                    ::core::result::Result::Ok(#queueable::Pending::models(move |__laravel_restorer| #name(
-                        #(#pending.finish(__laravel_restorer)),*
+                    ::core::result::Result::Ok(#queueable::Pending::models(move |__laravel_rows| #name(
+                        #(#pending.finish(__laravel_rows)),*
                     )))
                 },
             )
@@ -199,21 +199,21 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
 
             fn __laravel_collect(
                 __laravel_stored: #queueable::Value,
-                __laravel_restorer: &mut #queueable::Restorer,
+                __laravel_rows: &mut #queueable::ModelRows,
             ) -> ::laravel::Result<#queueable::Pending<#name>> {
-                let _ = (&__laravel_stored, &__laravel_restorer);
+                let _ = (&__laravel_stored, &__laravel_rows);
                 #collect
             }
 
             impl ::laravel::queue::Queueable for #name {
-                fn __store(&self, __laravel_rows: &mut #queueable::Restorer) -> ::laravel::Result<#queueable::Value> {
+                fn __store(&self, __laravel_rows: &mut #queueable::ModelRows) -> ::laravel::Result<#queueable::Value> {
                     let _ = &__laravel_rows;
                     #store
                 }
 
                 fn __assemble(
                     __laravel_stored: #queueable::Value,
-                    __laravel_rows: &#queueable::Restorer,
+                    __laravel_rows: &#queueable::ModelRows,
                 ) -> ::laravel::Result<Self> {
                     #queueable::__assemble(__laravel_stored, __laravel_collect, __laravel_rows)
                 }

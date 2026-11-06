@@ -29,13 +29,13 @@ pub trait Queueable: Send + Sync + Sized + 'static {
     /// Encode the value for its payload, with each model as its key. Each model goes into `rows`
     /// too, without its relationships, for [`__assemble`](Self::__assemble).
     #[doc(hidden)]
-    fn __store(&self, rows: &mut Restorer) -> Result<Value>;
+    fn __store(&self, rows: &mut ModelRows) -> Result<Value>;
 
     /// Decode the value from its payload, as a queue fake does: each model comes from the `rows`
     /// that `__store` filled, not from the database, so it's the dispatched model without its
     /// relationships, as a worker would read it.
     #[doc(hidden)]
-    fn __assemble(stored: Value, rows: &Restorer) -> Result<Self>;
+    fn __assemble(stored: Value, rows: &ModelRows) -> Result<Self>;
 
     /// Decode the value from its payload, reading each model's row from the database.
     #[doc(hidden)]
@@ -43,17 +43,17 @@ pub trait Queueable: Send + Sync + Sized + 'static {
 }
 
 /// How a derived `Queueable` decodes its fields: each takes its stored value, and model fields
-/// add their keys to the restorer.
+/// add their keys to `rows`.
 #[doc(hidden)]
-pub type Collect<T> = fn(Value, &mut Restorer) -> Result<Pending<T>>;
+pub type Collect<T> = fn(Value, &mut ModelRows) -> Result<Pending<T>>;
 
 /// A derived `__assemble`: decode the fields, and take each model from `rows`.
 ///
 /// # Errors
 /// Fails when a field doesn't decode.
 #[doc(hidden)]
-pub fn __assemble<T>(stored: Value, collect: Collect<T>, rows: &Restorer) -> Result<T> {
-    Ok(collect(stored, &mut Restorer::new())?.finish(rows))
+pub fn __assemble<T>(stored: Value, collect: Collect<T>, rows: &ModelRows) -> Result<T> {
+    Ok(collect(stored, &mut ModelRows::new())?.finish(rows))
 }
 
 /// A derived `__restore`: decode the fields, read every model in one query per type, then
@@ -64,11 +64,11 @@ pub fn __assemble<T>(stored: Value, collect: Collect<T>, rows: &Restorer) -> Res
 /// fails.
 #[doc(hidden)]
 pub async fn __restore<T>(stored: Value, collect: Collect<T>) -> Result<T> {
-    let mut restorer = Restorer::new();
-    let pending = collect(stored, &mut restorer)?;
-    restorer.load().await?;
+    let mut rows = ModelRows::new();
+    let pending = collect(stored, &mut rows)?;
+    rows.load().await?;
 
-    Ok(pending.finish(&restorer))
+    Ok(pending.finish(&rows))
 }
 
 /// Implement [`Queueable`] for a framework job stored as JSON, with no model fields.
@@ -78,13 +78,13 @@ macro_rules! serde_queueable {
         where
             Self: ::serde::Serialize + ::serde::de::DeserializeOwned + Send + Sync,
         {
-            fn __store(&self, _: &mut $crate::queue::__queueable::Restorer) -> $crate::Result<::serde_json::Value> {
+            fn __store(&self, _: &mut $crate::queue::__queueable::ModelRows) -> $crate::Result<::serde_json::Value> {
                 Ok(::serde_json::to_value(self)?)
             }
 
             fn __assemble(
                 stored: ::serde_json::Value,
-                _: &$crate::queue::__queueable::Restorer,
+                _: &$crate::queue::__queueable::ModelRows,
             ) -> $crate::Result<Self> {
                 ::serde_json::from_value(stored).map_err($crate::queue::__queueable::__undecodable)
             }
@@ -291,7 +291,7 @@ impl<T> Default for Field<T> {
     }
 }
 
-/// A field decoded from its payload, which may wait for [`Restorer::load`] to read its models.
+/// A field decoded from its payload, which may wait for [`ModelRows::load`] to read its models.
 #[doc(hidden)]
 pub struct Pending<T>(PendingValue<T>);
 
@@ -303,7 +303,7 @@ impl<T> fmt::Debug for Pending<T> {
 
 enum PendingValue<T> {
     Ready(T),
-    Models(Box<dyn FnOnce(&Restorer) -> T + Send>),
+    Models(Box<dyn FnOnce(&ModelRows) -> T + Send>),
 }
 
 impl<T> Pending<T> {
@@ -319,20 +319,21 @@ impl<T> Pending<T> {
     {
         match self.0 {
             PendingValue::Ready(value) => Pending::ready(map(value)),
-            PendingValue::Models(finish) => Pending::models(move |restorer| map(finish(restorer))),
+            PendingValue::Models(finish) => Pending::models(move |rows| map(finish(rows))),
         }
     }
 
     /// A value to finish once its models are read.
-    pub fn models(finish: impl FnOnce(&Restorer) -> T + Send + 'static) -> Self {
+    pub fn models(finish: impl FnOnce(&ModelRows) -> T + Send + 'static) -> Self {
         Self(PendingValue::Models(Box::new(finish)))
     }
 
-    /// The field's value. Call it after [`Restorer::load`].
-    pub fn finish(self, restorer: &Restorer) -> T {
+    /// The field's value, once `rows` hold its models: after [`ModelRows::load`], or with the rows a
+    /// dispatch recorded.
+    pub fn finish(self, rows: &ModelRows) -> T {
         match self.0 {
             PendingValue::Ready(value) => value,
-            PendingValue::Models(finish) => finish(restorer),
+            PendingValue::Models(finish) => finish(rows),
         }
     }
 }
@@ -343,11 +344,11 @@ impl<T> Pending<T> {
 pub trait ModelField<T> {
     /// # Errors
     /// Fails when a key can't be encoded.
-    fn store(&self, value: &T, name: &str, rows: &mut Restorer) -> Result<Value>;
+    fn store(&self, value: &T, name: &str, rows: &mut ModelRows) -> Result<Value>;
 
     /// # Errors
     /// Fails when the stored keys can't be decoded.
-    fn collect(&self, stored: Option<Value>, name: &str, restorer: &mut Restorer) -> Result<Pending<T>>;
+    fn collect(&self, stored: Option<Value>, name: &str, rows: &mut ModelRows) -> Result<Pending<T>>;
 
     /// What a missing field's default may be.
     fn kind(&self) -> ModelKind {
@@ -360,11 +361,11 @@ pub trait ModelField<T> {
 pub trait SerdeField<T> {
     /// # Errors
     /// Fails when the value can't be encoded.
-    fn store(&self, value: &T, name: &str, rows: &mut Restorer) -> Result<Value>;
+    fn store(&self, value: &T, name: &str, rows: &mut ModelRows) -> Result<Value>;
 
     /// # Errors
     /// Fails when the stored value can't be decoded.
-    fn collect(&self, stored: Option<Value>, name: &str, restorer: &mut Restorer) -> Result<Pending<T>>;
+    fn collect(&self, stored: Option<Value>, name: &str, rows: &mut ModelRows) -> Result<Pending<T>>;
 
     /// What a missing field's default may be.
     fn kind(&self) -> SerdeKind {
@@ -423,11 +424,11 @@ pub fn __default_with<T, K: DefaultWith<T>>(_: K, default: fn() -> T) -> Pending
 }
 
 impl<T: Serialize + DeserializeOwned> SerdeField<T> for &Field<T> {
-    fn store(&self, value: &T, name: &str, _: &mut Restorer) -> Result<Value> {
+    fn store(&self, value: &T, name: &str, _: &mut ModelRows) -> Result<Value> {
         serde_json::to_value(value).map_err(|error| __undecodable(format!("field `{name}`: {error}")))
     }
 
-    fn collect(&self, stored: Option<Value>, name: &str, _: &mut Restorer) -> Result<Pending<T>> {
+    fn collect(&self, stored: Option<Value>, name: &str, _: &mut ModelRows) -> Result<Pending<T>> {
         let value = match stored {
             Some(stored) => {
                 serde_json::from_value(stored).map_err(|error| __undecodable(format!("field `{name}`: {error}")))
@@ -439,22 +440,24 @@ impl<T: Serialize + DeserializeOwned> SerdeField<T> for &Field<T> {
     }
 }
 
-/// The models a restore needs, grouped by type, so it reads each type's rows in one query.
+/// The rows of the models a stored value holds, grouped by model type. A worker fills them from
+/// the keys its fields decode, with one query per type. A dispatch fills them from the models it
+/// stores, for a queue fake to read back.
 #[doc(hidden)]
 #[derive(Default)]
-pub struct Restorer {
+pub struct ModelRows {
     groups: Vec<Box<dyn Group>>,
     #[cfg_attr(not(feature = "database"), expect(dead_code, reason = "only models restore rows"))]
     index: HashMap<TypeId, usize>,
 }
 
-impl fmt::Debug for Restorer {
+impl fmt::Debug for ModelRows {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Restorer").field("groups", &self.groups.len()).finish()
+        f.debug_struct("ModelRows").field("groups", &self.groups.len()).finish()
     }
 }
 
-impl Restorer {
+impl ModelRows {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -522,7 +525,7 @@ pub(crate) fn restore_error(kind: &str, name: &str, error: crate::Error) -> crat
 
 /// Encode `value` for a payload, naming the job, listener or callback when it fails, and record
 /// its models in `rows`.
-pub(crate) fn store<Q: Queueable>(kind: &str, name: &str, value: &Q, rows: &mut Restorer) -> Result<Value> {
+pub(crate) fn store<Q: Queueable>(kind: &str, name: &str, value: &Q, rows: &mut ModelRows) -> Result<Value> {
     value
         .__store(rows)
         .map_err(|error| match error.downcast_ref::<Undecodable>() {

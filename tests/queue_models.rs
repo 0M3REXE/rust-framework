@@ -493,7 +493,7 @@ async fn model_events_queue_their_keys_and_updated_keeps_only_the_changed_column
 #[derive(Queueable)]
 struct Export {
     fields: Vec<String>,
-    restorer: String,
+    stored: String,
     rows: User,
 }
 
@@ -510,14 +510,14 @@ async fn fields_may_share_names_with_the_derives_own_variables() {
         let fake = queue::fake();
         Export {
             fields: vec!["email".into()],
-            restorer: "csv".into(),
+            stored: "csv".into(),
             rows: taylor,
         }
         .dispatch()
         .await?;
 
         fake.assert_pushed_where::<Export>(|job| {
-            job.fields == ["email"] && job.restorer == "csv" && job.rows.name == "Taylor"
+            job.fields == ["email"] && job.stored == "csv" && job.rows.name == "Taylor"
         });
         Ok::<_, laravel::Error>(())
     })

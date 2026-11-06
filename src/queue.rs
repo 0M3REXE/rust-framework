@@ -136,7 +136,7 @@ pub mod __queueable {
     pub(crate) use super::queueable::serde_queueable;
     pub use super::queueable::{
         __assemble, __default, __default_with, __restore, __undecodable, Collect, DefaultKind, DefaultWith, Field,
-        Fields, Map, ModelField, ModelKind, Pending, Restorer, SerdeField, SerdeKind, Value,
+        Fields, Map, ModelField, ModelKind, ModelRows, Pending, SerdeField, SerdeKind, Value,
     };
 }
 

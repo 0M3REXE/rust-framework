@@ -11,7 +11,7 @@ use super::batch::{BatchId, BatchSpec};
 use super::callback::{Callback, EncodedCallback};
 use super::chain::Link;
 use super::payload::Payload;
-use super::queueable::Restorer;
+use super::queueable::ModelRows;
 use super::{Job, JobId, QueueManager, Queueable};
 use crate::context::Context;
 use crate::testing::{FakeGuard, FakeStack};
@@ -644,10 +644,10 @@ impl<J> Deref for Pushed<J> {
 /// beside its encoded data so a queue fake's assertions can read them without a database.
 /// Payloads read from a queue have none.
 #[derive(Clone, Default)]
-pub(crate) struct Dispatched(Option<Arc<Restorer>>);
+pub(crate) struct Dispatched(Option<Arc<ModelRows>>);
 
 impl Dispatched {
-    pub(crate) fn new(rows: Restorer) -> Self {
+    pub(crate) fn new(rows: ModelRows) -> Self {
         Self(Some(Arc::new(rows)))
     }
 }
