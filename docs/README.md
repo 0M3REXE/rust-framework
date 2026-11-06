@@ -98,6 +98,7 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Encryption](encryption.md)
 - [Hashing](hashing.md)
 - [Resetting passwords](passwords.md)
+- [Social login](social-login.md)
 
 ## Communication
 

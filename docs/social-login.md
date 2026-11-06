@@ -1,0 +1,343 @@
+# Social login
+
+- [Introduction](#introduction)
+- [Configuration](#configuration)
+    - [Google](#google)
+    - [GitHub](#github)
+    - [Microsoft](#microsoft)
+- [Preparing your users table](#preparing-your-users-table)
+- [Authentication](#authentication)
+    - [Routing](#routing)
+    - [Logging the user in](#logging-the-user-in)
+    - [Linking existing accounts](#linking-existing-accounts)
+    - [When the user cancels](#when-the-user-cancels)
+    - [Access scopes and optional parameters](#access-scopes-and-optional-parameters)
+- [Retrieving user details](#retrieving-user-details)
+    - [Restricting logins to your organization](#restricting-logins-to-your-organization)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+Besides the usual email and password login, many users would rather sign in with an account they already have. The `laravel::auth::social` module lets them log in with Google, GitHub, or Microsoft. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have) as usual.
+
+Social login needs the [session](session.md), so its routes go in the `web` group.
+
+<a name="configuration"></a>
+## Configuration
+
+Before your users can log in with a provider, create an OAuth application in that provider's developer console. The console gives you a client ID and a client secret, which you add to your `.env` file. Add only the providers your application offers:
+
+```ini
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+
+MICROSOFT_CLIENT_ID=
+MICROSOFT_CLIENT_SECRET=
+```
+
+When you create the application, the console also asks for a callback URL. That's where the provider sends the user after they approve your application. Laravel Rust expects `/auth/{provider}/callback` on your application's URL, such as `https://example.com/auth/google/callback`. For local development, register `http://localhost:8000/auth/google/callback` too.
+
+To use another callback URL, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI`, or `MICROSOFT_REDIRECT_URI`. A path, such as `/login/google/done`, is resolved against your application's URL.
+
+<a name="google"></a>
+### Google
+
+In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an **OAuth client ID** of type **Web application**, and add your callback URL under **Authorized redirect URIs**.
+
+<a name="github"></a>
+### GitHub
+
+In your GitHub settings, open **Developer settings**, then **OAuth Apps**, and create a new application. Its **Authorization callback URL** is your callback URL.
+
+<a name="microsoft"></a>
+### Microsoft
+
+In the Microsoft Entra admin center, open **App registrations** and register a new application. Add your callback URL as a **Web** redirect URI, then create a client secret under **Certificates & secrets**.
+
+The **Supported account types** you pick must match `MICROSOFT_TENANT`:
+
+| `MICROSOFT_TENANT` | Who can log in |
+| --- | --- |
+| `common` | Anyone with a work, school, or personal Microsoft account. The default |
+| `organizations` | Anyone with a work or school account |
+| `consumers` | Anyone with a personal Microsoft account |
+| A tenant ID | Only people in that one organization |
+
+> [!NOTE]
+> To log in people with work or school accounts by their email address, add the `xms_edov` optional claim to the ID token under **Token configuration**. Without it, Laravel Rust can't tell whether a work account's email address belongs to that person, so it reports the email as unverified. [Linking existing accounts](#linking-existing-accounts) explains why that matters.
+
+<a name="preparing-your-users-table"></a>
+## Preparing your users table
+
+Your users table needs to remember which provider account belongs to which user. Add a `provider` and a `provider_id` column. Users who sign up through a provider have no password, so make the `password` column nullable too. This migration changes the skeleton's `users` table:
+
+```rust
+// database/migrations/2026_11_06_120000_add_social_login_to_users_table.rs
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .alter("users", |table| {
+            table.string("password").nullable().change();
+            table.string("provider").nullable();
+            table.string("provider_id").nullable();
+
+            table.unique(["provider", "provider_id"]);
+        })
+        .await
+}
+```
+
+Then add the fields to your `User` model, and make its password an `Option`. A `Provider` field stores `google`, `github`, or `microsoft`:
+
+```rust
+use laravel::auth::social::Provider;
+
+#[model]
+#[derive(Clone, Debug, Serialize, Authenticatable)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub email_verified_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub password: Option<PasswordHash>,
+    #[serde(skip)]
+    pub remember_token: Option<RememberToken>,
+    pub provider: Option<Provider>,
+    pub provider_id: Option<String>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+```
+
+A user without a password can't log in with a password, so your login form keeps working as before.
+
+<a name="authentication"></a>
+## Authentication
+
+<a name="routing"></a>
+### Routing
+
+To log users in with a provider, you need two routes: one that sends the user to the provider, and one that receives them when they come back. A `{provider}` parameter lets one pair of routes serve every provider. Put them with your other guest-only pages, in `src/routes/web.rs`:
+
+```rust
+use laravel::auth::RedirectIfAuthenticated;
+use laravel::prelude::*;
+
+use crate::http::handlers::social;
+
+pub fn routes(route: &mut Router) {
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/auth/{provider}/redirect", social::redirect);
+        route.get("/auth/{provider}/callback", social::callback);
+    });
+}
+```
+
+The first handler only needs to call `social::redirect`:
+
+```rust
+// src/http/handlers/social.rs
+use laravel::auth::social::{self, Provider};
+use laravel::prelude::*;
+
+pub async fn redirect(Params(provider): Params<Provider>) -> laravel::Result<Redirect> {
+    social::redirect(provider)
+}
+```
+
+`Params<Provider>` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. So does a provider whose client ID and secret you haven't set.
+
+Link to the redirect route from your login page:
+
+```html
+<a href="/auth/google/redirect">Continue with Google</a>
+<a href="/auth/microsoft/redirect">Continue with Microsoft</a>
+```
+
+<a name="logging-the-user-in"></a>
+### Logging the user in
+
+When the user approves your application, the provider sends them back to your callback route. `social::user` checks that the request answers the redirect this user's session started, then asks the provider who the user is. This handler logs the user in, and creates their account the first time they visit:
+
+```rust
+use laravel::auth::Auth;
+use laravel::auth::social::{self, Provider};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+
+use crate::http::handlers::{dashboard, login};
+use crate::models::User;
+
+pub async fn callback(Params(provider): Params<Provider>, auth: Auth<User>) -> laravel::Result<Redirect> {
+    let profile = social::user(provider).await?;
+
+    let Some(user) = find_or_create_user(&profile).await? else {
+        return Ok(Redirect::route(login::show, ()).with("status", "We couldn't confirm your email address."));
+    };
+
+    auth.login(&user).remember(true).await?;
+
+    Ok(Redirect::intended(dashboard::show, ()))
+}
+
+async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<User>> {
+    let linked = User::first_where(User::provider.eq(profile.provider) & User::provider_id.eq(&profile.id)).await?;
+
+    if linked.is_some() {
+        return Ok(linked);
+    }
+
+    let Some(email) = profile.verified_email() else {
+        return Ok(None);
+    };
+
+    if let Some(mut user) = User::first_where(User::email.eq(email)).await? {
+        if user.provider.is_none() {
+            update!(user { provider: profile.provider, provider_id: profile.id.as_str() }).await?;
+        }
+
+        return Ok(Some(user));
+    }
+
+    let user = create!(User {
+        name: profile.name.as_deref().unwrap_or(email),
+        email,
+        email_verified_at: laravel::now(),
+        provider: profile.provider,
+        provider_id: profile.id.as_str(),
+    })
+    .await?;
+
+    Ok(Some(user))
+}
+```
+
+A returning user is found by their provider ID, which never changes, even when they change their email address at the provider. Always look users up by `profile.id`, and never by email alone.
+
+The provider confirmed the new user's email address, so the handler marks it verified. Users who sign up this way don't get a [verification email](verification.md).
+
+<a name="linking-existing-accounts"></a>
+### Linking existing accounts
+
+Someone who signed up with a password may later click **Continue with Google**. The handler above finds their account by email address, links it to their Google account, and logs them in.
+
+Only link accounts by an email address that `verified_email` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
+
+`profile.email` holds the address even when it isn't verified, with a `verified` flag, for when you need it for something else, such as a contact address.
+
+<a name="when-the-user-cancels"></a>
+### When the user cancels
+
+When the user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`. Returned with `?`, it responds with a `403`. Most applications send the user back to the login page instead:
+
+```rust
+let profile = match social::user(provider).await {
+    Ok(profile) => profile,
+    Err(social::Error::Denied) => return Ok(Redirect::route(login::show, ())),
+    Err(error) => return Err(error.into()),
+};
+```
+
+`social::user` also fails with `Error::InvalidState` when the callback doesn't answer a redirect from this session, such as when someone opens an old callback URL again, and with `Error::Provider`, a `502`, when the provider fails.
+
+<a name="access-scopes-and-optional-parameters"></a>
+### Access scopes and optional parameters
+
+Each provider asks for the user's profile and email address by default. To ask for more, such as access to the user's repositories, start with `social::provider` and add scopes before redirecting. The scopes add to the defaults:
+
+```rust
+use laravel::auth::social::{self, Provider};
+use laravel::prelude::*;
+
+pub async fn connect_github() -> laravel::Result<Redirect> {
+    social::provider(Provider::GitHub).scopes(["repo"]).redirect()
+}
+```
+
+Some providers accept other parameters on the redirect. For example, `prompt=select_account` makes Google and Microsoft show their account chooser, even when the user is logged in to only one account:
+
+```rust
+social::provider(Provider::Google).parameter("prompt", "select_account").redirect()
+```
+
+<a name="retrieving-user-details"></a>
+## Retrieving user details
+
+`social::user` returns a `social::User`. These are its fields:
+
+| Field | Type | What it holds |
+| --- | --- | --- |
+| `provider` | `Provider` | The provider the user logged in with |
+| `id` | `String` | The user's ID at the provider. It never changes |
+| `name` | `Option<String>` | The user's full name |
+| `nickname` | `Option<String>` | The user's GitHub username. Google and Microsoft don't have one |
+| `email` | `Option<Email>` | The email address, as `email.address`, and whether the provider verified it, as `email.verified` |
+| `avatar` | `Option<String>` | The URL of the user's picture, from Google and GitHub |
+| `token` | `Token` | The access token, for calling the provider's API on the user's behalf |
+| `raw` | `serde_json::Value` | Everything the provider said about the user |
+
+The token's `access` field is the token itself. `refresh` and `expires_at` are set when the provider sends them, and `scopes` lists the scopes the user granted. If you call the provider's API later, encrypt the tokens with [`crypt::encrypt_string`](encryption.md) before you store them.
+
+For anything else the provider sends, read `raw`. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API:
+
+```rust
+let company = profile.raw["company"].as_str();
+```
+
+<a name="restricting-logins-to-your-organization"></a>
+### Restricting logins to your organization
+
+To let only your own organization's Microsoft accounts log in, set `MICROSOFT_TENANT` to your tenant ID. Microsoft then refuses everyone else.
+
+Google needs a check in your callback. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
+
+```rust
+laravel::abort_if(provider == Provider::Google && profile.raw["hd"] != "example.com", 403)?;
+```
+
+<a name="testing"></a>
+## Testing
+
+Your tests shouldn't log in to Google. `social::fake()` stands in for every provider while you hold the handle it returns. `social::redirect` then sends the user to a fake URL, and `social::user` returns the user you give it, without asking the provider or checking the session.
+
+Build that user with `social::User::fake`, which takes the provider's ID for the user:
+
+```rust
+use laravel::auth::social::{self, Provider};
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn people_can_sign_up_with_google(app: Application) {
+    let social = social::fake().with(
+        Provider::Google,
+        social::User::fake("google-123").name("Taylor Otwell").verified_email("taylor@laravel.com"),
+    );
+
+    app.get("/auth/google/redirect").await.assert_redirect();
+
+    social.assert_redirected(Provider::Google);
+
+    let response = app.get("/auth/google/callback").await;
+
+    response.assert_redirect_to("/dashboard");
+
+    app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
+
+    app.assert_database_has("users", json!({ "email": "taylor@laravel.com", "provider_id": "google-123" }))
+        .await;
+}
+```
+
+To test a user who arrives with an unverified email address, use `unverified_email` instead of `verified_email`. To test a user who cancels, use `denied`:
+
+```rust
+let _social = social::fake().denied(Provider::Microsoft);
+
+app.get("/auth/microsoft/callback").await.assert_redirect_to("/login");
+```
