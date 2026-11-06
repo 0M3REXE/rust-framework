@@ -59,8 +59,13 @@
 //!
 //! # Rules that read the request
 //!
-//! `unique` and `exists` with `ignore = user`, `ignore = route(..)`, or a `filter` that reads
-//! `route("project")`, `current_password`, and the file rules read the request.
+//! These rules read the request:
+//!
+//! - `unique` and `exists` with `ignore = user` or `ignore = route(..)`.
+//! - `unique` and `exists` with a `filter` that reads `route("project")`.
+//! - `current_password`.
+//! - The file rules.
+//!
 //! [`Rules::validate`] has no request, so these rules fail there with a `500`. `ignore = user` and
 //! `current_password` read the session guard's user, so on a route with neither a session nor a
 //! request guard they fail with a `500` that names the fix.

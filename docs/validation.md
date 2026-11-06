@@ -181,9 +181,9 @@ The JSON response has a `message` with the first error and a count of the rest, 
 <a name="lenient-input"></a>
 ### Filters that ignore bad values
 
-A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help there: a user who opened a bookmark has no previous page with the form, so they never see the error.
+A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark. There's no previous page with the form, so they never see the error.
 
-Add `lenient` to the struct's settings. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
+Add `lenient` to the struct's `#[validate(..)]` attribute. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
 
 ```rust
 use laravel::inertia::{self, Response, props};
@@ -875,7 +875,7 @@ pub struct UpdateProfile {
 
 On a page that edits another record, such as `PUT /teams/{team}`, `ignore = route("team")` skips the row that the route parameter names. Both read the ID from the request, never from the submitted input, so a user can't choose the row to skip.
 
-Take the record as a handler argument, and the rule skips its row by the model's key, even when the route names the team by a slug:
+When the handler takes the team as an argument, the rule skips the team's row by its key, even when the route names the team by its slug:
 
 ```rust
 use laravel::model::update;
@@ -899,7 +899,7 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 }
 ```
 
-`ignore = user` skips the user's row by the user model's key too, when the session guard finds users with [`model::Users`](authentication.md#registering-a-guard). Without a model, the rule compares the ID with the `id` column. To compare it with another column, name the column, as in `ignore = user("uuid")` or `ignore = route("team", "slug")`.
+`ignore = user` skips the user's row by the user model's key too, when the session guard finds users with [`model::Users`](authentication.md#registering-a-guard). If the session guard doesn't use `model::Users`, `ignore = user` compares the ID with `id`. If the handler doesn't take the team, `ignore = route("team")` compares the parameter's text with `id`, which never matches a slug, so take the team as an argument on slug routes. To compare the ID with another column, name the column, as in `ignore = user("uuid")` or `ignore = route("team", "slug")`.
 
 `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
@@ -947,9 +947,9 @@ pub async fn store(project: Project, Valid(input): Valid<StoreIssue>) -> laravel
 }
 ```
 
-So on `/projects/WEB/issues`, where the project's [route key](models.md#route-model-binding) is `key`, the rule compares `project_id` with the project's `id`, and a label from another project fails with "The selected label_ids.0 is invalid.". The rule reads the project that the handler's argument found, so it runs no query of its own.
+If `Project` uses `route_key = "key"`, as in `/projects/WEB/issues`, the rule still compares `project_id` with the project's `id`. A label from another project fails with "The selected label_ids.0 is invalid."
 
-When the handler doesn't take the project, name the model, as in `route::<Project>("project")`, and the rule finds the project itself. A plain `route("project")` with no project to read responds with a `500` that says so.
+When the handler doesn't take the project, name the model, as in `route::<Project>("project")`, and the rule finds the project itself. If nothing in the request found the project, a plain `route("project")` fails with a `500` whose message names both fixes.
 
 When a condition needs a value from the handler, or a route parameter that isn't a model, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
 

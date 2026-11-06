@@ -202,7 +202,7 @@ A model query always selects every column, because the model needs them all, so 
 | `starts_with`, `ends_with`, `contains` | `String` and `Option<String>` columns | `like`, where `%` and `_` in the text match only themselves |
 | `asc()`, `desc()` | Every column | An ordering |
 
-A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. `in_order_of` checks its values the same way. Combine conditions with `&`, `|`, and `!`:
+A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. `in_order_of` takes a list of the same values, so `Post::title` takes strings and `Post::votes` takes integers. Combine conditions with `&`, `|`, and `!`:
 
 ```rust
 let posts = Post::query()

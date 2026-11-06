@@ -48,7 +48,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-A name that ends with `_to_`, `_from_`, or `_in_` and a table, such as `add_slug_to_posts_table`, starts the migration with an empty `alter("posts", ..)` for you to fill in. When the name doesn't say which table, the migration starts empty. You may name the table yourself with `--create=posts` for a new table or `--table=posts` for an existing one.
+A name that ends in `_to_<table>`, `_from_<table>`, or `_in_<table>`, with or without `_table` after it, such as `add_slug_to_posts_table`, starts the migration with an empty `alter("posts", ..)` for you to fill in. When the name doesn't say which table, the migration starts empty. You may name the table yourself with `--create=posts` for a new table or `--table=posts` for an existing one.
 
 `make:migration` converts the name to snake case, and never replaces an existing file. Laravel Rust records the migration by its file name without `.rs`.
 
