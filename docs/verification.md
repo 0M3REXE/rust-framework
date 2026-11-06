@@ -83,11 +83,11 @@ pub async fn sign_up(auth: Auth<User>, verification: EmailVerification<User>, Va
 The notice page asks the user to open the link, and its form asks for a new one. Both send a user who has already verified their email on to the page they wanted:
 
 ```rust
-use laravel::auth::{self, Authenticated, EmailVerification, MustVerifyEmail};
+use laravel::auth::{Authenticated, EmailVerification, MustVerifyEmail};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-#[auth::page(verification_notice)]
+#[laravel::auth::page(verification_notice)]
 pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
     if user.has_verified_email() {
         return Ok(Redirect::intended(dashboard::show, ()).into_response());
@@ -112,13 +112,13 @@ The notice returns a `Response` because its two branches return different kinds 
 <a name="verifying-the-email"></a>
 ## Verifying the email
 
-The link opens the handler that you [mark](authentication.md#marking-pages) with `#[auth::page(verify_email)]`. Call `verify` there:
+The link opens the handler that you [mark](authentication.md#marking-pages) with `#[laravel::auth::page(verify_email)]`. Call `verify` there:
 
 ```rust
-use laravel::auth::{self, EmailVerification};
+use laravel::auth::EmailVerification;
 use laravel::prelude::*;
 
-#[auth::page(verify_email)]
+#[laravel::auth::page(verify_email)]
 pub async fn verify(verification: EmailVerification<User>) -> laravel::Result<Redirect> {
     verification.verify().await?;
 
@@ -149,7 +149,7 @@ route.middleware(Authenticate).middleware(EnsureEmailIsVerified).group(|route| {
 });
 ```
 
-It sends a user who hasn't verified their email to the page marked `#[auth::page(verification_notice)]`, and `Redirect::intended` in your `verify` handler sends them back. A request that expects JSON gets a `403` instead.
+It sends a user who hasn't verified their email to the page marked `#[laravel::auth::page(verification_notice)]`, and `Redirect::intended` in your `verify` handler sends them back. A request that expects JSON gets a `403` instead.
 
 To check a user yourself, call `user.has_verified_email()`.
 

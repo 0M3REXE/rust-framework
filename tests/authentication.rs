@@ -1323,7 +1323,7 @@ async fn reset_emails_need_a_reset_page() {
         .form(json!({ "email": "nobody@example.com" }))
         .await
         .assert_server_error()
-        .assert_see("mark the reset page's handler `#[auth::page(reset_password)]`");
+        .assert_see("mark the reset page's handler `#[laravel::auth::page(reset_password)]`");
     mail.assert_nothing_sent();
 }
 
@@ -1680,8 +1680,8 @@ async fn verification_pages_and_the_derive_need_each_other_to_serve_requests() {
         .create();
     let members = serving_problems(members).await;
     assert!(
-        members.contains("::verify_email` is marked `#[auth::page(verify_email)]`")
-            && members.contains("::verification_notice` is marked `#[auth::page(verification_notice)]`")
+        members.contains("::verify_email` is marked `#[laravel::auth::page(verify_email)]`")
+            && members.contains("::verification_notice` is marked `#[laravel::auth::page(verification_notice)]`")
             && members.contains("derive `MustVerifyEmail` for the user type"),
         "{members}"
     );

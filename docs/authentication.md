@@ -106,13 +106,12 @@ An application has one session guard, for one user type. For roles, such as admi
 <a name="marking-pages"></a>
 ### Marking pages
 
-Authentication sends users to some of your pages, such as the login page. Mark the handler of each page with `#[auth::page(..)]`:
+Authentication sends users to some of your pages, such as the login page. Mark the handler of each page with `#[laravel::auth::page(..)]`:
 
 ```rust
-use laravel::auth;
 use laravel::inertia::{self, props};
 
-#[auth::page(login)]
+#[laravel::auth::page(login)]
 pub async fn show_login() -> laravel::Result<inertia::Response> {
     inertia::render("auth/Login", props! {})
 }
@@ -122,11 +121,11 @@ The attribute doesn't change the handler, so route it and link to it as usual. M
 
 | Attribute | Page | Who sends users there |
 | --- | --- | --- |
-| `#[auth::page(login)]` | The login page | [`Authenticate`](#redirecting-guests), for guests |
-| `#[auth::page(home)]` | The logged-in user's home, such as a dashboard | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
-| `#[auth::page(reset_password)]` | The form that sets a new password | The link in [password reset emails](passwords.md#sending-reset-links) |
-| `#[auth::page(verification_notice)]` | The page that asks the user to verify their email | [`EnsureEmailIsVerified`](verification.md#requiring-a-verified-email), for users who haven't |
-| `#[auth::page(verify_email)]` | The handler that verifies the email | The link in [verification emails](verification.md#sending-verification-links) |
+| `#[laravel::auth::page(login)]` | The login page | [`Authenticate`](#redirecting-guests), for guests |
+| `#[laravel::auth::page(home)]` | The logged-in user's home, such as a dashboard | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
+| `#[laravel::auth::page(reset_password)]` | The form that sets a new password | The link in [password reset emails](passwords.md#sending-reset-links) |
+| `#[laravel::auth::page(verification_notice)]` | The page that asks the user to verify their email | [`EnsureEmailIsVerified`](verification.md#requiring-a-verified-email), for users who haven't |
+| `#[laravel::auth::page(verify_email)]` | The handler that verifies the email | The link in [verification emails](verification.md#sending-verification-links) |
 
 If a marked handler has no route, or its route lacks a parameter that its links need, the application refuses to serve requests, with an error that names the attribute. Console commands such as `migrate` still run.
 

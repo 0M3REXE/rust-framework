@@ -32,7 +32,8 @@
 //! ```
 //!
 //! Mark the handlers of the login page, the password reset page, and the home page of logged-in
-//! users with [`#[auth::page(..)]`](macro@page), so authentication knows where to send users.
+//! users with [`#[laravel::auth::page(..)]`](macro@page), so authentication knows where to send
+//! users.
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
 //! [`Authenticate`] middleware. [`Passwords`] sends password reset links and resets passwords.
@@ -160,21 +161,19 @@ pub use laravel_rust_macros::policy;
 
 /// Mark a handler as a page that authentication sends users to.
 ///
-/// - `#[auth::page(login)]`: the login page, where [`Authenticate`] sends guests. Without it,
-///   guests get a `401`.
-/// - `#[auth::page(reset_password)]`: the page that [`Passwords::send_reset_link`] links to. Its
-///   route needs a `{token}` parameter, and the link puts the email in the query string.
-/// - `#[auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users, usually
-///   their dashboard. Without it, they go to `/`.
-/// - `#[auth::page(verification_notice)]`: where [`EnsureEmailIsVerified`] sends users who haven't
-///   verified their email. Without it, they get a `403`.
-/// - `#[auth::page(verify_email)]`: the handler that [`EmailVerification::send_link`] links to,
-///   which verifies the email. Its route needs `{id}` and `{hash}` parameters.
+/// - `#[laravel::auth::page(login)]`: the login page, where [`Authenticate`] sends guests.
+///   Without it, guests get a `401`.
+/// - `#[laravel::auth::page(reset_password)]`: the page that [`Passwords::send_reset_link`] links
+///   to. Its route needs a `{token}` parameter, and the link puts the email in the query string.
+/// - `#[laravel::auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users,
+///   usually their dashboard. Without it, they go to `/`.
+/// - `#[laravel::auth::page(verification_notice)]`: where [`EnsureEmailIsVerified`] sends users
+///   who haven't verified their email. Without it, they get a `403`.
+/// - `#[laravel::auth::page(verify_email)]`: the handler that [`EmailVerification::send_link`]
+///   links to, which verifies the email. Its route needs `{id}` and `{hash}` parameters.
 ///
 /// ```
-/// use laravel::auth;
-///
-/// #[auth::page(login)]
+/// #[laravel::auth::page(login)]
 /// async fn show_login() -> &'static str {
 ///     "Log in"
 /// }
@@ -576,9 +575,9 @@ impl AuthConfig {
         self
     }
 
-    /// Add the handlers that [`#[auth::page(..)]`](macro@page) marks in another crate, such as a
-    /// package. Laravel Rust adds the application's `app` crate itself. Adding a crate again does
-    /// nothing.
+    /// Add the handlers that [`#[laravel::auth::page(..)]`](macro@page) marks in another crate,
+    /// such as a package. Laravel Rust adds the application's `app` crate itself. Adding a crate
+    /// again does nothing.
     ///
     /// ```no_run
     /// laravel::Application::configure().with_auth(|auth, _| {

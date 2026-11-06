@@ -61,10 +61,10 @@ The email goes to `mail::to(&user)`, so your `User` needs `From<&User> for Addre
 <a name="resetting-the-password"></a>
 ## Resetting the password
 
-The link opens the handler that you [mark](authentication.md#marking-pages) with `#[auth::page(reset_password)]`, with the token in its `{token}` parameter and the email in its query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. The page shows a form with the email, a new password, and the token in a hidden field. Its submission goes to `reset`:
+The link opens the handler that you [mark](authentication.md#marking-pages) with `#[laravel::auth::page(reset_password)]`, with the token in its `{token}` parameter and the email in its query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. The page shows a form with the email, a new password, and the token in a hidden field. Its submission goes to `reset`:
 
 ```rust
-use laravel::auth::{self, Passwords};
+use laravel::auth::Passwords;
 use laravel::hash::Password;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
@@ -81,7 +81,7 @@ pub struct ResetPassword {
     password: Password,
 }
 
-#[auth::page(reset_password)]
+#[laravel::auth::page(reset_password)]
 pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<inertia::Response> {
     let email = request.query("email").unwrap_or_default();
 
@@ -126,11 +126,11 @@ pub async fn reset_password(
 To tell the user that a link has expired before they type a new password, check it with `validate` on the reset page. It returns the user whose token it is, or `None`, without using the token up:
 
 ```rust
-use laravel::auth::{self, Passwords};
+use laravel::auth::Passwords;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-#[auth::page(reset_password)]
+#[laravel::auth::page(reset_password)]
 pub async fn show_reset_password(
     passwords: Passwords<User>,
     Params(token): Params<String>,
