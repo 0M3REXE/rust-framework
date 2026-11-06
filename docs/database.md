@@ -319,7 +319,7 @@ struct User {
     name: String,
 }
 
-let id = 42;
+let (id, name) = (42, "Taylor Otwell");
 
 let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name")
     .update_returning_as::<User>()
@@ -692,6 +692,8 @@ Laravel Rust routes each query by the method that runs it. `select`, `select_one
 Replicas can lag a moment behind the writer. With `sticky` on, once a request or console command writes to the connection, its later reads use the writer, so it reads its own writes. To read from the writer for a single query, such as a `SELECT ... FOR UPDATE`, call `use_write_connection`:
 
 ```rust
+use laravel::db;
+
 let id = 42_i64;
 
 let account = db::query!("SELECT * FROM accounts WHERE id = {id} FOR UPDATE")
