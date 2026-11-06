@@ -141,7 +141,7 @@ The email's view is named after the struct in kebab case, so `OrderShipped` rend
 | --- | --- | --- |
 | `subject` | The subject. A `{field}` placeholder shows a field of the struct, as in `subject = "Order #{order_id} has shipped"` | The struct's name as words, such as `Order Shipped` |
 | `view` | The view, such as `view = "mail.shipped"` | `mail.` and the struct's name in kebab case |
-| `text` | A view for the text body, instead of text generated from `view` | Text generated from the view |
+| `text` | A view for the text body, instead of text generated from `view`. With `text` and no `view`, the email has only a text body | Text generated from the view |
 
 Values such as URLs belong in a constructor. Laravel Rust builds the email in the code that sends it, so the constructor has the current request's configuration and context:
 
