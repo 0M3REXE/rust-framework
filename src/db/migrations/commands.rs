@@ -25,7 +25,7 @@ struct Make {
     /// What the migration does, such as `create_posts_table`.
     name: String,
     /// The table to create.
-    #[arg(long, value_name = "TABLE")]
+    #[arg(long, value_name = "TABLE", conflicts_with = "table")]
     create: Option<String>,
     /// The table to change.
     #[arg(long, value_name = "TABLE")]
@@ -47,8 +47,8 @@ impl Make {
         }
 
         let stub = match (self.table, self.create) {
-            (Some(table), Some(_)) | (None, Some(table)) => Stub::Create(table),
-            (Some(table), None) => Stub::Alter(table),
+            (None, Some(table)) => Stub::Create(table),
+            (Some(table), _) => Stub::Alter(table),
             (None, None) => Stub::guess(&name),
         };
         let path = format!(

@@ -180,17 +180,16 @@ pub async fn migrate(_tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             "create_articles_table",
             ALTER_POSTS,
         ),
-        (
-            "make:migration import_posts --table=posts --create=articles",
-            "import_posts",
-            CREATE_POSTS,
-        ),
     ] {
         app.command(command).await.assert_successful();
 
         let path = root.join(format!("database/migrations/2026_10_27_143005_{name}.rs"));
         assert_eq!(std::fs::read_to_string(path)?, migration, "{command}");
     }
+    app.command("make:migration import_posts --table=posts --create=articles")
+        .await
+        .assert_exit_code(2)
+        .assert_error_output_contains("argument `--table` can't be used with `--create`");
     Ok(())
 }
 
