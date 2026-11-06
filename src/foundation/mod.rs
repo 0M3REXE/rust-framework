@@ -286,6 +286,18 @@ impl Application {
             problems => Err(StartupError::Auth(problems.to_vec())),
         }
     }
+
+    /// The first problem with the scheduled tasks, which stops the `schedule:*` commands and the
+    /// creation of a `testing` application. Other commands run without checking it, so a typo in
+    /// one task doesn't stop `migrate`.
+    pub(crate) fn check_schedule(&self) -> Result<(), StartupError> {
+        self.shared
+            .services
+            .built::<Schedule>()
+            .expect("the application registers its schedule")
+            .check(&self.shared)
+            .map_err(StartupError::Schedule)
+    }
 }
 
 /// The `.env` file's variables, which [`Application::run`] exports to the process.
@@ -758,8 +770,10 @@ impl ApplicationBuilder {
     /// Fails when environment variables are invalid for their settings,
     /// such as `APP_DEBUG=maybe`, or when routes are invalid, such as two
     /// routes for the same method and URI. Each error lists every problem of
-    /// its kind. Building also checks console commands, scheduled tasks, log
-    /// channels, the session driver, and cache stores. See [`StartupError`].
+    /// its kind. Building also checks console commands, log channels, the
+    /// session driver, and cache stores. It checks scheduled tasks only in the
+    /// `testing` environment, and the `schedule:*` commands check them before
+    /// they run. See [`StartupError`].
     pub fn try_create(self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
         crate::tls::install_crypto_provider();
@@ -780,7 +794,11 @@ impl ApplicationBuilder {
         let (config, dotenv) = read_config(env, config_files, &providers)?;
         let registered = register(registrations, &providers, &config)?;
 
-        assemble(registered, providers, application_providers, booted, config, dotenv)
+        let application = assemble(registered, providers, application_providers, booted, config, dotenv)?;
+        if application.config().app.env == crate::config::app::Environment::Testing {
+            application.check_schedule()?;
+        }
+        Ok(application)
     }
 }
 
@@ -856,10 +874,6 @@ fn register(
     crate::hash::valid_rounds(config.hashing.rounds).map_err(StartupError::Hashing)?;
 
     registrar.commands.validate().map_err(StartupError::Commands)?;
-    registrar
-        .schedule
-        .validate(&registrar.commands)
-        .map_err(StartupError::Schedule)?;
     let schedule = std::mem::take(&mut registrar.schedule);
     registrar.instance(schedule);
     registrar.ticks.validate().map_err(StartupError::Ticks)?;
@@ -971,7 +985,6 @@ fn assemble(
         shared.services.insert(Arc::new(manager));
     }
     crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
-    Schedule::check_dependencies(&shared).map_err(StartupError::Schedule)?;
     let router = middleware.global.apply_to_router(router);
     let kernel = Kernel {
         app: Arc::clone(&shared),
@@ -1007,7 +1020,9 @@ pub enum StartupError {
     #[error("the application's console commands are invalid: {0}")]
     Commands(String),
     /// A scheduled task contains invalid frequencies, options or an unknown command,
-    /// or one of its callbacks injects a service that isn't registered.
+    /// or one of its callbacks injects a service that isn't registered. Only a
+    /// `testing` application fails to build with it. The `schedule:*` commands
+    /// report it when they run.
     #[error("the application's schedule is invalid: {0}")]
     Schedule(String),
     /// A tick's name, interval or jitter is invalid, two ticks have the same name,

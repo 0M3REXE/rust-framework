@@ -24,6 +24,11 @@ fn configure() -> ApplicationBuilder {
         })
 }
 
+/// A test application, which checks its schedule when it's created.
+fn testing() -> ApplicationBuilder {
+    configure().with_env("APP_ENV", "testing")
+}
+
 fn at(app: &Application, time: &str) {
     app.travel_to(time.parse::<Timestamp>().unwrap());
 }
@@ -443,7 +448,7 @@ async fn one_server_filters_do_not_claim_a_minute_and_cache_failures_fail_closed
 #[test]
 fn one_server_callbacks_require_nonempty_explicit_names() {
     for name in [None, Some("")] {
-        let error = configure()
+        let error = testing()
             .with_schedule(move |schedule, _| {
                 let task = schedule.call(|| async {}).on_one_runner();
                 if let Some(name) = name {
@@ -484,7 +489,7 @@ fn callbacks_that_inject_an_unregistered_service_fail_startup() {
         },
     ];
     for define in schedules {
-        let error = configure()
+        let error = testing()
             .with_schedule(move |schedule, _| define(schedule))
             .try_create()
             .unwrap_err();
@@ -497,7 +502,7 @@ fn callbacks_that_inject_an_unregistered_service_fail_startup() {
         );
     }
 
-    configure()
+    testing()
         .with_schedule(|schedule, _| {
             schedule.call(|_: Inject<Reports>| async {}).name("nightly");
         })
@@ -1770,7 +1775,7 @@ async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppress
 #[case::zero_step("*/0 * * * *")]
 #[case::timezone("0 0 * * * America/Chicago")]
 fn invalid_cron_definitions_fail_startup_with_the_task_name(#[case] expression: &'static str) {
-    let error = configure()
+    let error = testing()
         .with_schedule(move |schedule, _| {
             schedule.call(|| async {}).name("invalid").cron(expression);
         })
@@ -1813,7 +1818,7 @@ fn invalid_times_and_process_options_fail_at_startup() {
     ];
     for schedule in schedules {
         assert!(
-            configure()
+            testing()
                 .with_schedule(move |tasks, _| {
                     schedule(tasks);
                 })
@@ -1821,14 +1826,76 @@ fn invalid_times_and_process_options_fail_at_startup() {
                 .is_err()
         );
     }
-    let error = configure()
+    let error = testing()
+        .with_schedule(|schedule, _| {
+            schedule.command("greet 'Taylor");
+        })
+        .try_create()
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "the application's schedule is invalid: scheduled task `greet 'Taylor`: the command line has an unmatched quote or escape"
+    );
+}
+
+#[tokio::test]
+async fn only_the_schedule_commands_check_the_schedule_outside_tests() {
+    let app = configure()
         .with_commands(|commands, _| {
             commands.add::<Greet>();
         })
         .with_schedule(|schedule, _| {
-            schedule.command("greet Taylor");
+            schedule.command("greet Taylor").daily();
+            schedule.command("issues:close-stale --days=90").daily();
         })
-        .try_create()
-        .unwrap_err();
-    assert!(error.to_string().contains("pass its arguments separately with `args`"));
+        .create();
+
+    app.command("greet Jess")
+        .await
+        .assert_successful()
+        .assert_output_contains("Hello, Jess!");
+    for command in ["schedule:run", "schedule:list", "schedule:work", "schedule:clear-cache"] {
+        app.command(command).await.assert_exit_code(1).assert_error_output_contains(
+            "the application's schedule is invalid: scheduled task `issues:close-stale --days=90`: application command `issues:close-stale` isn't registered",
+        );
+    }
+}
+
+#[tokio::test]
+async fn command_lines_split_into_the_command_and_its_arguments() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_owned();
+    let app = testing()
+        .with_config(move |config, _| {
+            config.app.base_path = path;
+        })
+        .with_commands(|commands, _| {
+            commands.add::<Greet>();
+        })
+        .with_schedule(|schedule, _| {
+            schedule
+                .command("greet 'Taylor Otwell' --no-interaction")
+                .sequential()
+                .send_output_to("greetings.txt");
+            schedule
+                .command("greet --")
+                .args(["-Jess"])
+                .append_output_to("greetings.txt");
+        })
+        .create();
+
+    app.command("schedule:run").await.assert_successful();
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("greetings.txt")).unwrap(),
+        "Hello, Taylor Otwell!\nHello, -Jess!\n"
+    );
+
+    let listing = app.command("schedule:list --json").await;
+    listing.assert_successful();
+    let tasks: serde_json::Value = serde_json::from_str(listing.output()).unwrap();
+    assert_eq!(tasks[0]["command"], "app greet 'Taylor Otwell' '--no-interaction'");
+    assert_eq!(tasks[1]["command"], "app greet '--' '-Jess'");
+    app.command("schedule:list")
+        .await
+        .assert_output_contains("greet 'Taylor Otwell' --no-interaction");
 }

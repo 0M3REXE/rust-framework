@@ -38,6 +38,7 @@ struct Run {
 #[crate::console::command]
 impl Run {
     async fn handle(self, app: &Application, schedule: Inject<Schedule>, console: &mut Console) -> Result<u8> {
+        app.check_schedule()?;
         let mut stop = trap_stop(console)?;
         let now = crate::now().timestamp();
         let deadline = Instant::now() + remaining_minute(now);
@@ -317,7 +318,8 @@ struct List {
 
 #[crate::console::command]
 impl List {
-    async fn handle(self, schedule: Inject<Schedule>, console: &mut Console) -> Result<()> {
+    async fn handle(self, app: &Application, schedule: Inject<Schedule>, console: &mut Console) -> Result<()> {
+        app.check_schedule()?;
         let now = crate::now().timestamp();
         let mut locked = Vec::with_capacity(schedule.tasks.len());
         for task in &schedule.tasks {
@@ -452,7 +454,8 @@ struct ClearCache;
 
 #[crate::console::command]
 impl ClearCache {
-    async fn handle(self, schedule: Inject<Schedule>, console: &mut Console) -> Result<()> {
+    async fn handle(self, app: &Application, schedule: Inject<Schedule>, console: &mut Console) -> Result<()> {
+        app.check_schedule()?;
         let mut cleared = false;
         for task in &schedule.tasks {
             if let Some(lock) = task.overlap_lock(schedule.cache_store.as_deref())?
@@ -478,6 +481,7 @@ struct Work;
 #[crate::console::command]
 impl Work {
     async fn handle(self, app: &Application, console: &mut Console) -> Result<u8> {
+        app.check_schedule()?;
         if console.is_captured() {
             console.error("the `schedule:work` command requires the application's binary; use `schedule:run` to test scheduled tasks in-process");
             return Ok(1);

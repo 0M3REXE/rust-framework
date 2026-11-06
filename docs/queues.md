@@ -1030,7 +1030,7 @@ use laravel::schedule::{self, Schedule};
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.command("queue:prune-batches").args(["--hours=48"]).daily();
+    schedule.command("queue:prune-batches --hours=48").daily();
 }
 ```
 

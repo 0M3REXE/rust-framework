@@ -54,7 +54,6 @@ use serde::Serialize;
 
 use crate::Result;
 use crate::config::Config;
-use crate::console::Commands;
 use crate::container::{self, Callback, CallbackResult};
 use crate::context::App;
 use crate::event::Event;
@@ -170,16 +169,32 @@ impl Schedule {
     }
 
     /// Schedule a registered application command in a fresh application process.
-    /// Supply its arguments separately with [`Task::args`].
+    ///
+    /// The command line splits into words as a POSIX shell would split them, without
+    /// environment expansion or command substitution. The first word names the command and
+    /// the rest are its arguments, ahead of any [`Task::args`]. The task's description is
+    /// the command line as written.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
-    ///     schedule.command("emails:send").args(["Taylor", "--force"]).daily();
+    ///     schedule.command("emails:send Taylor --force").daily();
     /// });
     /// ```
-    pub fn command(&mut self, name: impl Into<String>) -> &mut Task {
-        let name = name.into();
-        self.push(name.clone(), Action::Command(name))
+    ///
+    /// An unmatched quote or escape makes the schedule invalid.
+    pub fn command(&mut self, command: impl Into<String>) -> &mut Task {
+        let command = command.into();
+        let words = shlex::split(&command);
+        let unmatched = words.is_none();
+        let mut arguments = words.unwrap_or_default().into_iter();
+        let name = arguments.next().unwrap_or_default();
+
+        let task = self.push(command, Action::Command(name));
+        task.args(arguments);
+        if unmatched {
+            task.invalid = Some("the command line has an unmatched quote or escape".to_owned());
+        }
+        task
     }
 
     /// Schedule an external program without shell expansion or interpolation.
@@ -212,25 +227,14 @@ impl Schedule {
         self.tasks.last_mut().expect("the task was just registered")
     }
 
-    pub(crate) fn check_dependencies(app: &App) -> Result<(), String> {
-        let schedule = app
-            .services
-            .built::<Self>()
-            .expect("the application registers its schedule");
-
-        for task in &schedule.tasks {
+    pub(crate) fn check(&self, app: &App) -> Result<(), String> {
+        for task in &self.tasks {
+            task.validate(&app.commands)
+                .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
             app.services.require(
                 &task.dependencies,
                 &format!("the scheduled task `{}`", task.description),
             )?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate(&self, commands: &Commands) -> Result<(), String> {
-        for task in &self.tasks {
-            task.validate(commands)
-                .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
         }
         Ok(())
     }
