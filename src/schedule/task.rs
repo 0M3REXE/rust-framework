@@ -24,9 +24,8 @@ use crate::{Application, Result};
 
 /// One scheduled callback, application command, or external process.
 ///
-/// Configure through [`Schedule`](super::Schedule). Invalid definitions stop the `schedule:*`
-/// commands and the creation of a `testing` application. Tasks run concurrently unless marked
-/// [`sequential`](Self::sequential).
+/// Configure through [`Schedule`](super::Schedule). Invalid definitions fail
+/// application creation. Tasks run concurrently unless marked [`sequential`](Self::sequential).
 /// The scheduler waits for all admitted tasks and their hooks before exiting.
 pub struct Task {
     pub(super) description: String,

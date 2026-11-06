@@ -172,8 +172,9 @@ impl Schedule {
     ///
     /// The command line splits into words as a POSIX shell would split them, without
     /// environment expansion or command substitution. The first word names the command and
-    /// the rest are its arguments, ahead of any [`Task::args`]. The task's description is
-    /// the command line as written.
+    /// the rest are its arguments, ahead of any [`Task::args`]. A word that starts with `#`
+    /// starts a comment, so quote it, as in `"slack:post '#deploys'"`. The task's description
+    /// is the command line as written, without surrounding whitespace.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -181,19 +182,21 @@ impl Schedule {
     /// });
     /// ```
     ///
-    /// An unmatched quote or escape makes the schedule invalid.
+    /// An empty command line, or one with an unmatched quote or escape, makes the schedule invalid.
     pub fn command(&mut self, command: impl Into<String>) -> &mut Task {
-        let command = command.into();
+        let command = command.into().trim().to_owned();
         let words = shlex::split(&command);
-        let unmatched = words.is_none();
+        let invalid = match &words {
+            None => Some("the command line has an unmatched quote or escape"),
+            Some(words) if words.is_empty() => Some("the command line is empty"),
+            Some(_) => None,
+        };
         let mut arguments = words.unwrap_or_default().into_iter();
         let name = arguments.next().unwrap_or_default();
 
         let task = self.push(command, Action::Command(name));
         task.args(arguments);
-        if unmatched {
-            task.invalid = Some("the command line has an unmatched quote or escape".to_owned());
-        }
+        task.invalid = invalid.map(str::to_owned);
         task
     }
 
