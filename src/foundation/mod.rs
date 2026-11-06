@@ -277,7 +277,7 @@ impl Application {
         &self.router
     }
 
-    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from serving
+    /// The problems with the `#[laravel::auth::page(..)]` handlers, which stop the application from serving
     /// requests. Console commands run without checking them, so `migrate` works before the pages
     /// exist.
     pub(crate) fn check_auth_pages(&self) -> Result<(), StartupError> {
@@ -1064,7 +1064,7 @@ pub enum StartupError {
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
-    /// Two handlers are marked as the same `#[auth::page(..)]`. Serving requests also fails when no
+    /// Two handlers are marked as the same `#[laravel::auth::page(..)]`. Serving requests also fails when no
     /// route uses a marked handler, a page's route lacks a parameter its links fill, or the
     /// verification pages and `MustVerifyEmail` don't come together.
     #[error("the application's authentication pages are invalid:\n  - {}", .0.join("\n  - "))]

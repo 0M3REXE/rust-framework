@@ -117,7 +117,7 @@ pub(crate) struct App {
     pub(crate) broadcast_fakes: Arc<crate::broadcast::Fakes>,
     pub(crate) feature_fakes: Arc<crate::feature::Fakes>,
     pub(crate) lottery_draws: crate::lottery::Draws,
-    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from
+    /// The problems with the `#[laravel::auth::page(..)]` handlers, which stop the application from
     /// serving requests but not from running console commands.
     pub(crate) auth_problems: Vec<String>,
 }

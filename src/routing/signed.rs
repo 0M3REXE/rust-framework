@@ -88,7 +88,7 @@ where
 }
 
 /// A [temporary signed URL](temporary_signed_route) for the handler with this ID, for framework
-/// code that finds the handler at runtime, such as a page marked `#[auth::page(..)]`.
+/// code that finds the handler at runtime, such as a page marked `#[laravel::auth::page(..)]`.
 #[track_caller]
 pub(crate) fn temporary_signed_route_to(
     handler: HandlerId,

@@ -1320,10 +1320,14 @@ async fn reset_emails_need_a_reset_page() {
     let mail = app.scope(async || mail::fake()).await;
 
     app.post("/forgot-password")
+        .header("accept", "application/json")
         .form(json!({ "email": "nobody@example.com" }))
         .await
         .assert_server_error()
-        .assert_see("mark the reset page's handler `#[laravel::auth::page(reset_password)]`");
+        .assert_json_path(
+            "message",
+            "reset links need a page to open: mark the reset page's handler `#[laravel::auth::page(reset_password)]`",
+        );
     mail.assert_nothing_sent();
 }
 

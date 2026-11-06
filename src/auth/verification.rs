@@ -151,7 +151,7 @@ pub(crate) fn verify_of<U: 'static>() -> Option<fn(&mut dyn Any)> {
 /// # }
 /// # mod dashboard { pub async fn show() {} }
 /// # use app::*;
-/// use laravel::auth::{self, Authenticated, EmailVerification};
+/// use laravel::auth::{Authenticated, EmailVerification};
 /// use laravel::prelude::*;
 ///
 /// async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
@@ -160,7 +160,7 @@ pub(crate) fn verify_of<U: 'static>() -> Option<fn(&mut dyn Any)> {
 ///     Ok(Redirect::back().with("status", "We've sent you a new verification link."))
 /// }
 ///
-/// #[auth::page(verify_email)]
+/// #[laravel::auth::page(verify_email)]
 /// async fn verify(verification: EmailVerification<User>) -> laravel::Result<Redirect> {
 ///     verification.verify().await?;
 ///
@@ -222,20 +222,20 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     }
 
     /// The link that verifies the user's email address, for an email of your own. It opens the
-    /// handler marked [`#[auth::page(verify_email)]`](macro@super::page), with the user's ID and a
+    /// handler marked [`#[laravel::auth::page(verify_email)]`](macro@super::page), with the user's ID and a
     /// hash of their email address as the route's `{id}` and `{hash}` parameters, and works for 60
     /// minutes.
     ///
     /// # Errors
     ///
-    /// Fails when no handler is marked `#[auth::page(verify_email)]`, when there's no `APP_KEY` to
+    /// Fails when no handler is marked `#[laravel::auth::page(verify_email)]`, when there's no `APP_KEY` to
     /// sign the link with, or when the user's ID can't be serialized.
     pub fn url(&self, user: &U) -> Result<String> {
         let page = self.pages.verify_email.ok_or_else(|| {
             crate::abort_with(
                 500,
                 "verification links need a page to open: mark the handler that verifies emails \
-                 `#[auth::page(verify_email)]`",
+                 `#[laravel::auth::page(verify_email)]`",
             )
         })?;
 
