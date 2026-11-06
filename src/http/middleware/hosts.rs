@@ -12,9 +12,9 @@ use crate::http::{Request, Response};
 /// from the host a request was made to. Without this check, a request with
 /// a forged `Host` header could make those links point at another site.
 ///
-/// By default, it trusts the host in `APP_URL` and its subdomains.
-/// It doesn't check anything in the `local` and `testing`
-/// environments, so the application can be reached however is convenient.
+/// By default, it trusts the host in `APP_URL` and its subdomains. It checks nothing in the
+/// `local` and `testing` environments. It's global middleware; set the trusted hosts with
+/// [`MiddlewareConfig::trust_hosts`](crate::http::MiddlewareConfig::trust_hosts).
 ///
 /// ```
 /// use laravel::http::MiddlewareConfig;
@@ -43,8 +43,9 @@ impl TrustHosts {
         Self::default()
     }
 
-    /// Trust these hosts only: names such as `example.com`, or
-    /// `*.example.com` for every subdomain of it. `*` trusts any host.
+    /// Trust these hosts only: names such as `example.com`, or `*.example.com` for every subdomain
+    /// but not `example.com` itself. `*` trusts any host. Names compare case-insensitively.
+
     pub fn only<I, S>(hosts: I) -> Self
     where
         I: IntoIterator<Item = S>,

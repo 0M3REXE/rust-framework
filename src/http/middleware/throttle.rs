@@ -11,9 +11,9 @@ use crate::rate_limit::{Bucket, Limit, Quota};
 
 /// Limits how many requests each client may make, such as 60 a minute.
 ///
-/// It counts each logged-in user's requests by their type and ID, and each guest's by IP address. A request
-/// over the limit doesn't reach the handler. It gets a `429 Too Many Requests` with a
-/// `Retry-After` header instead.
+/// It counts each logged-in user's requests by their user type and ID, and each guest's by IP
+/// address. A request over the limit doesn't reach the handler. It gets a `429 Too Many Requests`
+/// with a `Retry-After` header instead. Counts live in the default cache store.
 ///
 /// ```
 /// # use laravel::routing::Router;
@@ -27,9 +27,9 @@ use crate::rate_limit::{Bucket, Limit, Quota};
 /// # }
 /// ```
 ///
-/// Routes with equal throttles share each client's count, unless a [`bucket`](Self::bucket) gives them
-/// separate counts. A throttle in global middleware runs
-/// before the session starts, so it counts every client by IP address.
+/// Routes with equal throttles share each client's count, unless a [`bucket`](Self::bucket) gives
+/// them separate counts. A throttle in global middleware runs before the session starts, so it
+/// counts every client by IP address.
 ///
 /// Each response has `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers. When several
 /// throttles count a request, the headers report the one with the fewest requests left.
@@ -87,7 +87,9 @@ impl Throttle {
         self
     }
 
-    /// Count every client's requests together, as one limit shared by every route with this throttle.
+    /// Count every client's requests together, as one limit shared by every route with an equal
+    /// throttle.
+
     #[must_use]
     pub fn global(mut self) -> Self {
         self.key = Key::Global;
