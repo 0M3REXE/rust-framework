@@ -781,7 +781,7 @@ pub(crate) mod database {
         );
     }
 
-    #[derive(Serialize, Deserialize)]
+    #[derive(Queueable)]
     struct CountPodcasts;
 
     #[job]
