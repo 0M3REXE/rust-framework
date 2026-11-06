@@ -563,7 +563,7 @@ impl Validate for StorePost {
 
 A hand-written `Validate` doesn't infer rules from field types, so add `Rule::string()` and `.nullable(..)` yourself. To validate a request with the type, implement `ValidatesRequest` too. Each attribute in [Available rules](#rules) has a `Rule` constructor of the same name.
 
-To check a JSON object that didn't come from a request, call `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
+To check a JSON object that didn't come from a request, pass its `serde_json::Map` to `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
 
 <a name="rules"></a>
 ## Available rules
@@ -821,7 +821,7 @@ Rust's regex syntax doesn't support look-around or backreferences. When you buil
 
 An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel Rust skips the field's later rules. Rules that apply only when another field has a value, such as `required_if`, are in [Conditional rules](#conditional-rules).
 
-Use `accepted` for a checkbox that the user must tick, such as accepting your terms of service. A browser doesn't submit an unchecked checkbox at all, so give an optional checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The remember field is required.":
+Use `accepted` for a checkbox that the user must tick, such as accepting your terms of service. A browser doesn't submit an unchecked checkbox at all, so give an optional checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The newsletter field is required.":
 
 ```rust
 use laravel::hash::Password;
@@ -922,7 +922,7 @@ pub struct StorePost {
 }
 ```
 
-Combine conditions with `&`, `|`, and `!`, as in `filter = Category::active.eq(true) & !Category::hidden.eq(true)`. With a table name, write the condition with `col`, as in `exists("categories", "id", filter = col("archived_at").is_null())`.
+Combine conditions with `&`, `|`, and `!`, as in `filter = Category::active.eq(true) & !Category::hidden.eq(true)`. With a table name, write the condition with `laravel::db::col`, as in `exists("categories", "id", filter = col("archived_at").is_null())`.
 
 On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. To compare a column with that project's key, write `route::<Project>("project")` in the condition. The rule finds the project that `{project}` names and compares the column with its key:
 
@@ -1204,7 +1204,7 @@ pub struct StoreUser {
 }
 ```
 
-A missing email now reads "Please enter your email address.", and an invalid one reads "The email address field must be a valid email address." Labels change only the message, not the field's key in `errors`. Rules that name another field, such as `gte("minimum")`, use that field's label too.
+A missing email now reads "Please enter your email address.", and an invalid one reads "The email address field must be a valid email address." Labels change only the message, not the field's key in `errors`. Rules that name another field, such as `after("starts_on")`, use that field's label too.
 
 For a list, put the list's settings on the field and the items' settings inside `each(...)`:
 
