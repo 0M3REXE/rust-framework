@@ -863,7 +863,7 @@ The comparison follows the column's collation. A MySQL column with a case-insens
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
 
-When users update their profile, their own email address doesn't count as taken. `ignore = user` skips the logged-in user's row:
+When users update their profile, their current email address is already in the `users` table, so a plain `unique` rule reports it as taken. Add `ignore = user` to skip the logged-in user's row:
 
 ```rust
 #[laravel::form]
@@ -873,7 +873,7 @@ pub struct UpdateProfile {
 }
 ```
 
-On a page that edits a record, such as `PUT /teams/{team}`, the team's current name doesn't count as taken either. `ignore = route::<Team>("team")` skips the team that the URL names:
+A page that edits another record has the same problem. On `PUT /teams/{team}`, the team's own row already holds its current name. Add `ignore = route::<Team>("team")` to skip the team that the URL names:
 
 ```rust
 use laravel::model::update;
