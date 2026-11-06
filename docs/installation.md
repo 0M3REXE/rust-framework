@@ -82,7 +82,7 @@ DB_CONNECTION=sqlite
 DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc
 ```
 
-The `?mode=rwc` creates the SQLite file the first time your application connects. The skeleton's migrations use PostgreSQL's SQL, so check them before you run them on another database. The [database guide](database.md#configuration) covers connections in detail.
+The `?mode=rwc` creates the SQLite file the first time your application connects. The skeleton's migrations use the [schema builder](schema.md), so they run on each of these databases. The [database guide](database.md#configuration) covers connections in detail.
 
 <a name="running-in-production"></a>
 ## Running in production
