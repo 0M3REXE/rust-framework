@@ -252,7 +252,8 @@ pub trait Validate {
     /// or doesn't decode, instead of failing. `false` unless the derive says
     /// `#[validate(lenient)]`, which requires every field to be an `Option` or a [`Sometimes`], or to
     /// have `#[serde(default)]`. A field that's left out decodes as `None`, `Missing`, or its default.
-    /// Authorization still runs and fails as usual.
+    /// Rules that read another field, such as `required_without`, see the value the request sent,
+    /// even when that field is left out. Authorization still runs and fails as usual.
     #[must_use]
     fn lenient() -> bool {
         false
@@ -1107,12 +1108,16 @@ impl Validation {
     }
 
     /// The input decoded without each top-level field that failed its rules or doesn't decode. It
-    /// fails only when the input still doesn't decode with every failed field left out.
+    /// fails when the input still doesn't decode with every failed field left out, and when so many
+    /// fields failed that validation stopped before checking the rest.
     pub(crate) fn without_failed_fields<T>(
         &self,
         input: &Map<String, Value>,
         decode: impl Fn(&Map<String, Value>) -> Result<T, InvalidInput>,
     ) -> Result<T, InvalidInput> {
+        if self.errors.is_full() {
+            return Err(self.errors.clone());
+        }
         let fields = |invalid: &InvalidInput| -> Vec<String> {
             let paths = invalid.errors().keys().map(|path| self.submitted_path(path));
             paths

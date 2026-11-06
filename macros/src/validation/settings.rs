@@ -17,8 +17,8 @@ pub(super) struct Settings {
     pub(super) form: Option<TokenStream>,
     /// Who may submit the input, so the derive implements `ValidatesRequest`.
     pub(super) authorize: Option<Authorize>,
-    /// The `lenient() -> bool` override, from `lenient`.
-    pub(super) lenient: Option<TokenStream>,
+    /// Whether the input leaves out each field that fails, from `lenient`.
+    pub(super) lenient: bool,
 }
 
 /// Who may submit the input.
@@ -102,7 +102,7 @@ impl Authorize {
 pub(super) fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
     let mut form = None;
     let mut authorize = None;
-    let mut lenient = None;
+    let mut lenient = false;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
         let rules_error = || syn::Error::new_spanned(attr, "validation rules belong on input fields");
         let syn::Meta::List(list) = &attr.meta else {
@@ -128,14 +128,10 @@ pub(super) fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
                 return Ok(());
             }
             if meta.path.is_ident("lenient") {
-                if lenient.is_some() {
+                if lenient {
                     return Err(meta.error("the input is already lenient"));
                 }
-                lenient = Some(quote! {
-                    fn lenient() -> bool {
-                        true
-                    }
-                });
+                lenient = true;
                 return Ok(());
             }
             if !meta.path.is_ident("form") {

@@ -73,12 +73,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             continue;
         }
         let ident = field.ident.as_ref().expect("named field");
-        if lenient.is_some()
-            && !nullable
-            && sometimes_field.is_none()
-            && !defaults_fields
-            && !serde_default(&field.attrs)
-        {
+        if lenient && !nullable && sometimes_field.is_none() && !defaults_fields && !serde_default(&field.attrs) {
             return Err(syn::Error::new_spanned(
                 &field.ty,
                 format!(
@@ -167,6 +162,13 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let authorize = authorize.map(|authorize| authorize.implementation(&input));
+    let lenient_override = lenient.then(|| {
+        quote!(
+            fn lenient() -> bool {
+                true
+            }
+        )
+    });
     Ok(quote! {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
             fn declared_rules() -> ::laravel::validation::Rules {
@@ -179,7 +181,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 
             #form
 
-            #lenient
+            #lenient_override
         }
 
         #authorize

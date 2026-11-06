@@ -868,6 +868,16 @@ struct StrictFilters {
     assignee: Option<i64>,
 }
 
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone, lenient)]
+struct TaggedFilters {
+    #[serde(default)]
+    #[validate(each(max_length = 1))]
+    tags: Vec<String>,
+    #[validate(max_length = 3)]
+    q: Option<String>,
+}
+
 #[derive(Deserialize, Validate)]
 #[validate(lenient)]
 struct ForbiddenFilters {
@@ -894,6 +904,9 @@ fn filters_app() -> Application {
                     Json(json!({ "filters": filters, "status": filters.status.present() }))
                 });
                 route.get("/strict", |Valid(filters): Valid<StrictFilters>| async move {
+                    Json(filters)
+                });
+                route.get("/tagged", |Valid(filters): Valid<TaggedFilters>| async move {
                     Json(filters)
                 });
                 route.get("/forbidden", |Valid(_): Valid<ForbiddenFilters>| async { "shown" });
@@ -937,6 +950,21 @@ async fn a_strict_input_still_redirects_and_a_lenient_one_still_authorizes() {
         .assert_redirect_to("/projects")
         .assert_invalid(&["priority"]);
     app.get("/forbidden?priority=bogus").await.assert_status(403);
+}
+
+#[tokio::test]
+async fn a_lenient_input_fails_when_too_many_fields_fail_to_check_the_rest() {
+    let app = filters_app();
+    let tags = "tags[]=xx&".repeat(1_000);
+
+    app.get(&format!("/tagged?{tags}q=far+too+long"))
+        .header("referer", "/projects")
+        .await
+        .assert_redirect_to("/projects");
+    app.get("/tagged?tags[]=xx&tags[]=a&q=far+too+long")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "tags": [], "q": null }));
 }
 
 /// The rules' errors for the input as JSON, or `{}` when it passes.
