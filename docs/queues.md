@@ -402,7 +402,7 @@ To run a job now, in the current process, call `dispatch_sync`:
 ProcessPodcast { podcast_id: podcast.id }.dispatch_sync().await?;
 ```
 
-The job runs as a worker would run it, and its error is returned to you. Unlike `dispatch`, it doesn't wait for a database transaction to commit.
+The job runs as a worker would run it, and its error is returned to you. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job runs inside the transaction, so it sees the transaction's rows.
 
 <a name="dispatching-jobs-in-bulk"></a>
 ### Dispatching jobs in bulk

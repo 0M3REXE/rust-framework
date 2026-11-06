@@ -212,8 +212,14 @@ impl Context {
         self.building.as_ref().filter(|scope| scope.active())
     }
 
+    /// A new context for the same application, in this context's database transaction, so a job
+    /// run now with `dispatch_sync` sees its caller's rows.
     pub(crate) fn fresh(&self) -> Self {
-        Self::new(Arc::clone(&self.state.app), None)
+        Self {
+            #[cfg(feature = "database")]
+            transaction: self.transaction.clone(),
+            ..Self::new(Arc::clone(&self.state.app), None)
+        }
     }
 
     pub(crate) fn without_factory(mut self) -> Self {
