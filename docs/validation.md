@@ -905,7 +905,7 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 
 The rule finds the team the same way a `team: Team` handler argument does, so it works for a team route that uses a slug. With a table name, the rule can't tell which model `{team}` names, so name it: `unique("teams", "name", ignore = route::<Team>("team"))`.
 
-Both read the record from the request, never from the submitted input, so a user can't choose the row to skip. `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
+`ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
 #### Filtering rows
@@ -1124,6 +1124,8 @@ A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[v
 A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
 
 ```rust
+use crate::models::Product;
+
 #[laravel::form]
 pub struct StoreOrder {
     #[validate(required, max_items = 50)]
@@ -1134,7 +1136,7 @@ pub struct StoreOrder {
 
 #[laravel::form]
 pub struct OrderItem {
-    #[validate(required, exists("products", "id"))]
+    #[validate(required, exists(Product::id))]
     product_id: i64,
     #[validate(required, min_value = 1)]
     quantity: u32,
