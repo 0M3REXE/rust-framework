@@ -17,7 +17,7 @@ pluralizer = "0.6"
 proc-macro2 = "1"
 quote = "1"
 regex = "1"
-syn = { version = "2", default-features = false, features = ["derive", "full", "parsing", "proc-macro", "printing"] }
+syn = { version = "2", default-features = false, features = ["derive", "full", "parsing", "proc-macro", "printing", "visit-mut"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

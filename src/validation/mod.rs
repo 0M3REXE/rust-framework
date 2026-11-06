@@ -59,10 +59,11 @@
 //!
 //! # Rules that read the request
 //!
-//! `unique` and `exists` with `ignore = user` or `ignore = route(..)`, `current_password`, and the
-//! file rules read the request. [`Rules::validate`] has no request, so these rules fail there with a
-//! `500`. `ignore = user` and `current_password` read the session guard's user, so on a route with
-//! neither a session nor a request guard they fail with a `500` that names the fix.
+//! `unique` and `exists` with `ignore = user`, `ignore = route(..)`, or a `filter` that reads
+//! `route::<Project>("project")`, `current_password`, and the file rules read the request.
+//! [`Rules::validate`] has no request, so these rules fail there with a `500`. `ignore = user` and
+//! `current_password` read the session guard's user, so on a route with neither a session nor a
+//! request guard they fail with a `500` that names the fix.
 
 use std::future::Future;
 
@@ -169,6 +170,9 @@ pub mod __private {
 
     /// The serde crate that `#[laravel::form]` derives `Deserialize` from.
     pub use serde;
+
+    #[cfg(feature = "database")]
+    pub use super::database::{RouteCondition, route_key};
 
     /// A `contains(..)` argument, as JSON...
     pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {

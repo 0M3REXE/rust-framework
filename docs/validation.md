@@ -904,7 +904,27 @@ pub struct StorePost {
 
 Combine conditions with `&`, `|`, and `!`, as in `filter = col("active").eq(true) & !col("banned").eq(true)`.
 
-When a condition needs a value from the handler, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
+A condition often needs the record in the route. On `POST /projects/{project}/issues`, an issue's labels must belong to that project. Write `route::<Project>("project")` for the key of the project that the `project` parameter names:
+
+```rust
+use laravel::db::col;
+
+use crate::models::Project;
+
+#[laravel::form]
+#[validate(authenticated)]
+pub struct StoreIssue {
+    #[validate(required, max_length = 255)]
+    title: String,
+    #[serde(default)]
+    #[validate(max_items = 10, each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+```
+
+The rule finds the project the way [route model binding](models.md#route-model-binding) does, by its route key, and once per request. So on `/projects/WEB/issues`, with a `key` column as the route key, it compares `project_id` with the project's `id`. A label from another project fails with "The selected label_ids.0 is invalid.", and a project that doesn't exist is a `404`.
+
+When a condition needs a value from the handler, or a route parameter that isn't a model, add the rule with `validate_with`. Here, an invitation's email must be unique within the team in the route, not across all teams:
 
 ```rust
 use laravel::db::col;

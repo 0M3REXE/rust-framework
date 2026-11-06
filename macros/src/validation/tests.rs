@@ -180,6 +180,48 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
 }
 
 #[test]
+fn a_database_filter_reads_the_keys_of_route_models() {
+    let result = expand(syn::parse_quote!(
+        struct Input {
+            #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+            label_ids: Vec<i64>,
+        }
+    ))
+    .unwrap()
+    .to_string();
+    assert!(
+        result.contains("route_key :: < Project > (__laravel_request , \"project\") . await ?"),
+        "{result}"
+    );
+    assert!(
+        result.contains("col (\"project_id\") . eq (__laravel_route_0)"),
+        "{result}"
+    );
+
+    for filter in [
+        quote!(col("project_id").eq(route("project"))),
+        quote!(col("project_id").eq(route::<Project>(parameter))),
+    ] {
+        let error = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(exists("labels", "id", filter = #filter))]
+                label_id: i64,
+            }
+        ))
+        .err()
+        .map(|error| error.to_string());
+        assert_eq!(
+            error.as_deref(),
+            Some(
+                "name the model that the route parameter binds, as in `route::<Project>(\"project\")`, which is the \
+                 model's key"
+            ),
+            "{filter}"
+        );
+    }
+}
+
+#[test]
 fn database_rules_need_a_column_name_the_database_accepts() {
     let error = expand(syn::parse_quote!(
         struct Input {

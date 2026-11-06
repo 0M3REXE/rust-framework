@@ -1,5 +1,6 @@
 use std::panic::Location;
 
+use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -7,7 +8,10 @@ use super::Field;
 use super::messages::Message;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::{is_identifier_path, quote};
-use crate::db::{self, Condition, Driver, Expr, IntoCondition, col};
+use crate::db::{self, Condition, Driver, Expr, IntoCondition, IntoExpr, col};
+use crate::http::Request;
+use crate::model::Model;
+use crate::routing::RouteModel;
 
 /// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips and the rows it filters to.
 /// It converts into a [`Rule`](super::Rule).
@@ -46,9 +50,24 @@ struct Lookup {
     column: String,
     /// The conditions a row must also meet, each added by a `filter` call.
     filters: Vec<Condition>,
+    /// The conditions that read route parameters, built for each request.
+    route_filters: Vec<RouteCondition>,
     bind: fn(&Value) -> Option<db::Value<'static>>,
     /// Where the application declared the rule, which its errors point to.
     declared: &'static Location<'static>,
+}
+
+/// A `filter = ..` condition that reads the request's route models, as `#[validate]` writes it.
+#[doc(hidden)]
+pub type RouteCondition = for<'r> fn(&'r Request) -> BoxFuture<'r, crate::Result<Option<Condition>>>;
+
+/// The key of the `P` that the route parameter `parameter` names, which `route::<P>("parameter")` in
+/// a `filter = ..` condition reads. The request finds each record once, as route model binding does.
+#[doc(hidden)]
+pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<Expr> {
+    let model: P = request.model(parameter).await?;
+
+    Ok(P::META.key.get(&model).clone().into_expr())
 }
 
 /// Where a [`Unique`] rule finds the ID of the row it skips.
@@ -129,6 +148,13 @@ impl Unique {
         self
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __filter_route(mut self, condition: RouteCondition) -> Self {
+        self.lookup.route_filters.push(condition);
+        self
+    }
+
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
         self.taken(field).await.map_err(|error| error.at(self.lookup.declared))
     }
@@ -155,9 +181,14 @@ impl Unique {
             }
         };
 
+        let filters = self.lookup.route_filters(field, "unique").await?;
         let taken = self
             .lookup
-            .find(value, ignored.map(|ignored| (self.ignore_column.as_str(), ignored)))
+            .find(
+                value,
+                filters,
+                ignored.map(|ignored| (self.ignore_column.as_str(), ignored)),
+            )
             .await?;
 
         Ok(taken.then(|| Message::rule("unique")))
@@ -186,6 +217,13 @@ impl Exists {
         self
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __filter_route(mut self, condition: RouteCondition) -> Self {
+        self.0.route_filters.push(condition);
+        self
+    }
+
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
         self.missing(field).await.map_err(|error| error.at(self.0.declared))
     }
@@ -195,7 +233,8 @@ impl Exists {
             return Ok(None);
         };
 
-        let found = self.0.find(value, None).await?;
+        let filters = self.0.route_filters(field, "exists").await?;
+        let found = self.0.find(value, filters, None).await?;
 
         Ok((!found).then(|| Message::rule("exists")))
     }
@@ -208,6 +247,7 @@ impl Lookup {
             table,
             column,
             filters: Vec::new(),
+            route_filters: Vec::new(),
             bind: |value| crate::http::typed::deserialize::<T>(value, &[]).ok().map(Into::into),
             declared: Location::caller(),
         }
@@ -217,10 +257,25 @@ impl Lookup {
         field.value.and_then(self.bind)
     }
 
-    /// Whether a row that meets the filters has the value, other than the one whose `column` holds
-    /// the ignored ID. The comparison is null-safe, so a null ID skips no row and rows with a null
-    /// key still count.
-    async fn find(&self, value: db::Value<'static>, ignored: Option<(&str, Ignored)>) -> crate::Result<bool> {
+    /// The conditions of the filters that read route parameters, for this request.
+    async fn route_filters(&self, field: &Field<'_>, rule: &str) -> crate::Result<Vec<Condition>> {
+        let mut conditions = Vec::new();
+        for filter in &self.route_filters {
+            conditions.extend(filter(field.request(rule)?).await?);
+        }
+
+        Ok(conditions)
+    }
+
+    /// Whether a row that meets the filters, and `route_filters`, has the value, other than the one
+    /// whose `column` holds the ignored ID. The comparison is null-safe, so a null ID skips no row and
+    /// rows with a null key still count.
+    async fn find(
+        &self,
+        value: db::Value<'static>,
+        route_filters: Vec<Condition>,
+        ignored: Option<(&str, Ignored)>,
+    ) -> crate::Result<bool> {
         let ignore_column = ignored.as_ref().map(|(column, _)| *column);
         for identifier in [self.table.as_str(), &self.column].into_iter().chain(ignore_column) {
             if !is_identifier_path(identifier) {
@@ -252,6 +307,7 @@ impl Lookup {
         self.filters
             .iter()
             .cloned()
+            .chain(route_filters)
             .fold(query, db::Builder::filter)
             .exists()
             .await

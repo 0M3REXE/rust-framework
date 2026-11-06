@@ -3,6 +3,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col, sqlx::AssertSqlSafe};
 use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
+use laravel::model::model;
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
 use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
@@ -50,6 +51,20 @@ impl UserProvider for Users {
     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
         Ok(())
     }
+}
+
+#[model(route_key = "key")]
+#[derive(Clone, Debug)]
+struct Project {
+    id: i64,
+    key: String,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct LabelIssue {
+    #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
 }
 
 #[derive(Deserialize, Validate)]
@@ -174,6 +189,10 @@ fn application(connection: ConnectionConfig) -> Application {
                 route.put("/teams/{team}/name", rename_team);
                 route.post("/teams/join", join_team);
                 route.post("/teams/{team}/invitations", invite);
+                route.post(
+                    "/projects/{project}/labels",
+                    |Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
+                );
             });
         })
         .create()
@@ -186,6 +205,12 @@ async fn seed(app: &Application) -> laravel::Result<()> {
             "DROP TABLE IF EXISTS users",
             "DROP TABLE IF EXISTS teams",
             "DROP TABLE IF EXISTS tags",
+            "DROP TABLE IF EXISTS projects",
+            "DROP TABLE IF EXISTS labels",
+            "CREATE TABLE projects (id BIGINT PRIMARY KEY, key VARCHAR(16) NOT NULL)",
+            "CREATE TABLE labels (id BIGINT PRIMARY KEY, project_id BIGINT NOT NULL)",
+            "INSERT INTO projects (id, key) VALUES (1, 'WEB'), (2, 'API')",
+            "INSERT INTO labels (id, project_id) VALUES (10, 1), (11, 1), (20, 2)",
             "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL, team_id BIGINT)",
             "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255), archived_at VARCHAR(32))",
             "CREATE TABLE tags (id BIGINT PRIMARY KEY)",
@@ -322,6 +347,25 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid_messages(&[("email", "The email has already been taken.")]);
+
+    app.post("/projects/WEB/labels")
+        .json(json!({ "label_ids": [10, 11] }))
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([10, 11]));
+    app.post("/projects/WEB/labels")
+        .json(json!({ "label_ids": [10, 20] }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("label_ids.1", "The selected label_ids.1 is invalid.")]);
+    app.post("/projects/API/labels")
+        .json(json!({ "label_ids": [20] }))
+        .await
+        .assert_ok();
+    app.post("/projects/DOCS/labels")
+        .json(json!({ "label_ids": [10] }))
+        .await
+        .assert_not_found();
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))
