@@ -53,18 +53,39 @@ impl UserProvider for Users {
     }
 }
 
-#[model(route_key = "key")]
+#[model(route_key = "code")]
 #[derive(Clone, Debug)]
 struct Project {
     id: i64,
-    key: String,
+    code: String,
+}
+
+#[model(route_key = "slug")]
+#[derive(Clone, Debug)]
+struct Team {
+    id: i64,
+    slug: String,
 }
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
 struct LabelIssue {
+    #[validate(each(exists("labels", "id", filter = col("project_id").eq(route("project")))))]
+    label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct TagIssue {
     #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
     label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct TeamSettings {
+    #[validate(required, unique("teams", "name", ignore = route("team")))]
+    name: String,
 }
 
 #[derive(Deserialize, Validate)]
@@ -191,7 +212,18 @@ fn application(connection: ConnectionConfig) -> Application {
                 route.post("/teams/{team}/invitations", invite);
                 route.post(
                     "/projects/{project}/labels",
+                    |_: Project, Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
+                );
+                route.post("/projects/{project}/tags", |Valid(form): Valid<TagIssue>| async move {
+                    Json(form.label_ids)
+                });
+                route.post(
+                    "/projects/{project}/unbound",
                     |Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
+                );
+                route.put(
+                    "/teams/{team}/settings",
+                    |team: Team, Valid(form): Valid<TeamSettings>| async move { format!("{}: {}", team.id, form.name) },
                 );
             });
         })
@@ -207,9 +239,9 @@ async fn seed(app: &Application) -> laravel::Result<()> {
             "DROP TABLE IF EXISTS tags",
             "DROP TABLE IF EXISTS projects",
             "DROP TABLE IF EXISTS labels",
-            "CREATE TABLE projects (id BIGINT PRIMARY KEY, key VARCHAR(16) NOT NULL)",
+            "CREATE TABLE projects (id BIGINT PRIMARY KEY, code VARCHAR(16) NOT NULL)",
             "CREATE TABLE labels (id BIGINT PRIMARY KEY, project_id BIGINT NOT NULL)",
-            "INSERT INTO projects (id, key) VALUES (1, 'WEB'), (2, 'API')",
+            "INSERT INTO projects (id, code) VALUES (1, 'WEB'), (2, 'API')",
             "INSERT INTO labels (id, project_id) VALUES (10, 1), (11, 1), (20, 2)",
             "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL, team_id BIGINT)",
             "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255), archived_at VARCHAR(32))",
@@ -366,6 +398,31 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .json(json!({ "label_ids": [10] }))
         .await
         .assert_not_found();
+    app.post("/projects/WEB/tags")
+        .json(json!({ "label_ids": [10, 20] }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("label_ids.1", "The selected label_ids.1 is invalid.")]);
+    app.post("/projects/API/tags")
+        .json(json!({ "label_ids": [20] }))
+        .await
+        .assert_ok();
+    app.post("/projects/WEB/unbound")
+        .json(json!({ "label_ids": [10] }))
+        .await
+        .assert_status(500)
+        .assert_see("nothing in this request found the model that `{project}` names");
+
+    app.put("/teams/omega/settings")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("2: Omega");
+    app.put("/teams/classic/settings")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("name", "The name has already been taken.")]);
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))

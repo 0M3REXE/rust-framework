@@ -8,7 +8,7 @@ use super::Field;
 use super::messages::Message;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::{is_identifier_path, quote};
-use crate::db::{self, Condition, Driver, Expr, IntoCondition, IntoExpr, col};
+use crate::db::{self, Condition, Driver, Expr, IntoCondition, col};
 use crate::http::Request;
 use crate::model::Model;
 use crate::routing::RouteModel;
@@ -29,7 +29,8 @@ use crate::routing::RouteModel;
 pub struct Unique {
     lookup: Lookup,
     ignore: Option<Ignore>,
-    ignore_column: String,
+    /// The column that holds the skipped row's ID, when the rule names one.
+    ignore_column: Option<String>,
 }
 
 /// A [`Rule::exists`](super::Rule::exists) rule, with the rows it filters to. It converts into a
@@ -67,7 +68,26 @@ pub type RouteCondition = for<'r> fn(&'r Request) -> BoxFuture<'r, crate::Result
 pub async fn route_key<P: Model + RouteModel>(request: &Request, parameter: &str) -> crate::Result<Expr> {
     let model: P = request.model(parameter).await?;
 
-    Ok(P::META.key.get(&model).clone().into_expr())
+    Ok(crate::model::__bound_key(&model).value)
+}
+
+/// The key of the model that the route parameter `parameter` names, which `route("parameter")` in a
+/// `filter = ..` condition reads. Something in the request, such as a handler argument, must have
+/// found the model.
+#[doc(hidden)]
+pub async fn bound_route_key(parameter: &str) -> crate::Result<Expr> {
+    let key = crate::routing::bound_key(parameter).await.ok_or_else(|| {
+        crate::abort_with(
+            500,
+            format!(
+                "a `filter` reads `route(\"{parameter}\")`, but nothing in this request found the model that \
+                 `{{{parameter}}}` names: take the model as a handler argument, or name its type, as in \
+                 `route::<Model>(\"{parameter}\")`"
+            ),
+        )
+    })?;
+
+    Ok(key.value)
 }
 
 /// Where a [`Unique`] rule finds the ID of the row it skips.
@@ -79,10 +99,12 @@ enum Ignore {
 }
 
 /// The ID of the row to skip. The rule compares text from the request with the column as text, so
-/// it matches integer, UUID, and text keys. It compares a typed ID with the column directly.
+/// it matches integer, UUID, and text keys. It compares a typed ID, and a bound model's key, with the
+/// column directly.
 enum Ignored {
     Text(String),
     Value(db::Value<'static>),
+    Key(Expr),
 }
 
 impl Unique {
@@ -91,7 +113,7 @@ impl Unique {
         Self {
             lookup: Lookup::new::<T>(table, column),
             ignore: None,
-            ignore_column: "id".to_owned(),
+            ignore_column: None,
         }
     }
 
@@ -111,6 +133,9 @@ impl Unique {
     }
 
     /// Skip the logged-in user's row, so a user can keep their own email address. Guests skip no row.
+    ///
+    /// The rule finds the row by the user model's key column when the session guard finds users
+    /// with [`model::Users`](crate::model::Users), and by `id` otherwise.
     #[must_use]
     pub fn ignore_user(mut self) -> Self {
         self.ignore = Some(Ignore::User);
@@ -118,16 +143,21 @@ impl Unique {
     }
 
     /// Skip the row that this route parameter names, such as `user` in `/users/{user}`.
+    ///
+    /// When something in the request, such as a handler argument, found the model that the
+    /// parameter names, the rule skips the row with that model's key, by the model's key column.
+    /// Otherwise it compares the parameter's text with `id`.
     #[must_use]
     pub fn ignore_route(mut self, parameter: impl Into<String>) -> Self {
         self.ignore = Some(Ignore::Route(parameter.into()));
         self
     }
 
-    /// Find the skipped row by this column instead of `id`, such as `uuid` or `slug`.
+    /// Find the skipped row by this column, such as `uuid` or `slug`, instead of the model's key
+    /// column or `id`. The rule compares the column with the ID as given.
     #[must_use]
     pub fn ignore_column(mut self, column: impl Into<String>) -> Self {
-        self.ignore_column = column.into();
+        self.ignore_column = Some(column.into());
         self
     }
 
@@ -163,33 +193,32 @@ impl Unique {
         let Some(value) = self.lookup.value(field) else {
             return Ok(None);
         };
+        let named = self.ignore_column.as_deref();
         let ignored = match &self.ignore {
             None => None,
-            Some(Ignore::Id(id)) => Some(Ignored::Value(id.clone())),
+            Some(Ignore::Id(id)) => Some((named.unwrap_or("id"), Ignored::Value(id.clone()))),
             Some(Ignore::User) => crate::auth::user_id(field.request("unique")?)
                 .await?
-                .map(|id| id_text(&id).map(Ignored::Text))
+                .map(|(id, column)| id_text(&id).map(|id| (named.unwrap_or(column), Ignored::Text(id))))
                 .transpose()?,
-            Some(Ignore::Route(parameter)) => {
-                let id = field.request("unique")?.route(parameter).ok_or_else(|| {
-                    crate::abort_with(
-                        500,
-                        format!("the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"),
-                    )
-                })?;
-                Some(Ignored::Text(id.to_owned()))
-            }
+            Some(Ignore::Route(parameter)) => match (named, crate::routing::bound_key(parameter).await) {
+                (None, Some(key)) => Some((key.column, Ignored::Key(key.value))),
+                (named, _) => {
+                    let id = field.request("unique")?.route(parameter).ok_or_else(|| {
+                        crate::abort_with(
+                            500,
+                            format!(
+                                "the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"
+                            ),
+                        )
+                    })?;
+                    Some((named.unwrap_or("id"), Ignored::Text(id.to_owned())))
+                }
+            },
         };
 
         let filters = self.lookup.route_filters(field, "unique").await?;
-        let taken = self
-            .lookup
-            .find(
-                value,
-                filters,
-                ignored.map(|ignored| (self.ignore_column.as_str(), ignored)),
-            )
-            .await?;
+        let taken = self.lookup.find(value, filters, ignored).await?;
 
         Ok(taken.then(|| Message::rule("unique")))
     }
@@ -291,13 +320,14 @@ impl Lookup {
         if !holds(driver, &value) {
             return Ok(false);
         }
-        let skipped = ignored
-            .map(|(column, ignored)| match ignored {
-                Ignored::Text(id) => (text(driver, column), db::Value::Text(Some(id.into()))),
-                Ignored::Value(id) => (col(column), id),
-            })
-            .filter(|(_, id)| holds(driver, id))
-            .map(|(key, id)| key.is_distinct_from(id));
+        let skipped = ignored.and_then(|(column, ignored)| match ignored {
+            Ignored::Text(id) => {
+                let id = db::Value::Text(Some(id.into()));
+                holds(driver, &id).then(|| text(driver, column).is_distinct_from(id))
+            }
+            Ignored::Value(id) => holds(driver, &id).then(|| col(column).is_distinct_from(id)),
+            Ignored::Key(key) => Some(col(column).is_distinct_from(key)),
+        });
 
         let query = connection
             .table(self.table.as_str())

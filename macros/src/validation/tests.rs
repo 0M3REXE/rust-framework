@@ -183,24 +183,25 @@ fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
 fn a_database_filter_reads_the_keys_of_route_models() {
     let result = expand(syn::parse_quote!(
         struct Input {
-            #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+            #[validate(each(exists("labels", "id", filter = col("project_id").eq(route("project")) & col("team_id").eq(route::<Team>("team")))))]
             label_ids: Vec<i64>,
         }
     ))
     .unwrap()
     .to_string();
+    assert!(result.contains("bound_route_key (\"project\") . await ?"), "{result}");
     assert!(
-        result.contains("route_key :: < Project > (__laravel_request , \"project\") . await ?"),
+        result.contains("route_key :: < Team > (__laravel_request , \"team\") . await ?"),
         "{result}"
     );
     assert!(
-        result.contains("col (\"project_id\") . eq (__laravel_route_0)"),
+        result.contains("col (\"project_id\") . eq (__laravel_route_0) & col (\"team_id\") . eq (__laravel_route_1)"),
         "{result}"
     );
 
     for filter in [
-        quote!(col("project_id").eq(route("project"))),
-        quote!(col("project_id").eq(route::<Project>(parameter))),
+        quote!(col("project_id").eq(route(parameter))),
+        quote!(col("project_id").eq(route::<Project>("project", "id"))),
     ] {
         let error = expand(syn::parse_quote!(
             struct Input {
@@ -213,8 +214,8 @@ fn a_database_filter_reads_the_keys_of_route_models() {
         assert_eq!(
             error.as_deref(),
             Some(
-                "name the model that the route parameter binds, as in `route::<Project>(\"project\")`, which is the \
-                 model's key"
+                "read the model that a route parameter names as `route(\"project\")`, or as \
+                 `route::<Project>(\"project\")` when the handler doesn't take the model"
             ),
             "{filter}"
         );

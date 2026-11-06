@@ -20,6 +20,11 @@ pub(crate) mod url;
 pub use self::files::Routing;
 pub(crate) use self::handler::HandlerId;
 pub use self::handler::{__debug, Handler, RouteHandler};
+#[cfg(feature = "database")]
+#[doc(hidden)]
+pub use self::model::BoundKey as __BoundKey;
+#[cfg(feature = "database")]
+pub(crate) use self::model::bound_key;
 pub(crate) use self::model::find as find_model;
 #[cfg(feature = "database")]
 pub(crate) use self::model::find_parent as find_parent_model;

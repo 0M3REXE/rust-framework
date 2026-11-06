@@ -60,7 +60,7 @@
 //! # Rules that read the request
 //!
 //! `unique` and `exists` with `ignore = user`, `ignore = route(..)`, or a `filter` that reads
-//! `route::<Project>("project")`, `current_password`, and the file rules read the request.
+//! `route("project")`, `current_password`, and the file rules read the request.
 //! [`Rules::validate`] has no request, so these rules fail there with a `500`. `ignore = user` and
 //! `current_password` read the session guard's user, so on a route with neither a session nor a
 //! request guard they fail with a `500` that names the fix.
@@ -172,7 +172,7 @@ pub mod __private {
     pub use serde;
 
     #[cfg(feature = "database")]
-    pub use super::database::{RouteCondition, route_key};
+    pub use super::database::{RouteCondition, bound_route_key, route_key};
 
     /// A `contains(..)` argument, as JSON...
     pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {

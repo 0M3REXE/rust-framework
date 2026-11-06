@@ -530,6 +530,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__find_by_route_key(__laravel_key)
             }
 
+            fn __key(&self) -> ::core::option::Option<::laravel::routing::__BoundKey> {
+                ::core::option::Option::Some(::laravel::model::__bound_key(self))
+            }
+
             #find_in_route
         }
 

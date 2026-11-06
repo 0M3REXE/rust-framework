@@ -412,7 +412,8 @@ mod kw {
 }
 
 /// Parse a `filter = ..` condition into a `.filter(..)` call, or, when it reads route models with
-/// `route::<Project>("project")`, a call that builds the condition for each request.
+/// `route("project")` or `route::<Project>("project")`, a call that builds the condition for each
+/// request.
 fn parse_filter(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let mut condition: Expr = input.parse()?;
     let mut routes = RouteModels::default();
@@ -425,7 +426,14 @@ fn parse_filter(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     }
     let keys = routes.models.iter().enumerate().map(|(index, (model, parameter))| {
         let key = route_key(index);
-        quote!(let #key = ::laravel::validation::__private::route_key::<#model>(__laravel_request, #parameter).await?;)
+        match model {
+            Some(model) => quote! {
+                let #key = ::laravel::validation::__private::route_key::<#model>(__laravel_request, #parameter).await?;
+            },
+            None => quote! {
+                let #key = ::laravel::validation::__private::bound_route_key(#parameter).await?;
+            },
+        }
     });
 
     Ok(quote! {
@@ -440,10 +448,11 @@ fn route_key(index: usize) -> syn::Ident {
     quote::format_ident!("__laravel_route_{index}", span = proc_macro2::Span::mixed_site())
 }
 
-/// The `route::<Project>("project")` calls in a condition, each replaced by the model's key.
+/// The `route("project")` and `route::<Project>("project")` calls in a condition, each replaced by
+/// the model's key. A call without the model's type reads the model that the request found.
 #[derive(Default)]
 struct RouteModels {
-    models: Vec<(TokenStream, TokenStream)>,
+    models: Vec<(Option<TokenStream>, TokenStream)>,
     error: Option<syn::Error>,
 }
 
@@ -461,11 +470,12 @@ impl VisitMut for RouteModels {
         if segment.ident != "route" || function.qself.is_some() {
             return syn::visit_mut::visit_expr_mut(self, expr);
         }
-        let usage = "name the model that the route parameter binds, as in `route::<Project>(\"project\")`, which is \
-                     the model's key";
+        let usage = "read the model that a route parameter names as `route(\"project\")`, or as \
+                     `route::<Project>(\"project\")` when the handler doesn't take the model";
         let model = match &segment.arguments {
+            syn::PathArguments::None => Some(None),
             syn::PathArguments::AngleBracketed(arguments) if arguments.args.len() == 1 => match &arguments.args[0] {
-                syn::GenericArgument::Type(model) => Some(quote!(#model)),
+                syn::GenericArgument::Type(model) => Some(Some(quote!(#model))),
                 _ => None,
             },
             _ => None,
