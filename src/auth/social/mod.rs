@@ -151,12 +151,10 @@ impl fmt::Debug for Token {
 /// Why a social login failed. With `?`, each variant responds with its own status.
 #[derive(Debug, thiserror::Error, crate::exceptions::Status)]
 pub enum Error {
-    /// The provider's client ID or secret isn't set. A `404`.
-    #[error(
-        "Set {prefix}_CLIENT_ID and {prefix}_CLIENT_SECRET to log in with {label}.",
-        prefix = .0.env_prefix(),
-        label = .0.label()
-    )]
+    /// The provider's client ID or secret isn't set. A `404` that says only "Not Found", so
+    /// visitors don't learn how the application is configured. A warning in the log names the
+    /// variables to set.
+    #[error("Not Found")]
     #[status(404)]
     NotConfigured(Provider),
     /// The user cancelled the login at the provider. A `403`.
@@ -265,7 +263,7 @@ impl PendingRedirect {
         }
 
         let social = &context.config().social;
-        let credentials = social.credentials(provider).ok_or(Error::NotConfigured(provider))?;
+        let credentials = social.credentials(provider).ok_or_else(|| not_configured(provider))?;
         let session = context.session().ok_or_else(|| {
             crate::abort_with(
                 500,
@@ -329,7 +327,7 @@ pub async fn user(provider: Provider) -> Result<User, Error> {
     let credentials = config
         .social
         .credentials(provider)
-        .ok_or(Error::NotConfigured(provider))?;
+        .ok_or_else(|| not_configured(provider))?;
     let (login, code) = callback(&context, provider)?;
 
     let response = exchange(provider, &config.social, credentials, &login, &code).await?;
@@ -463,6 +461,16 @@ struct PendingLogin {
     state: String,
     verifier: String,
     callback_url: String,
+}
+
+fn not_configured(provider: Provider) -> Error {
+    let prefix = provider.env_prefix();
+    tracing::warn!(
+        "set {prefix}_CLIENT_ID and {prefix}_CLIENT_SECRET to log in with {}",
+        provider.label()
+    );
+
+    Error::NotConfigured(provider)
 }
 
 fn session_key(provider: Provider) -> String {

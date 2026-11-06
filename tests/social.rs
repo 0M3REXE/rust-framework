@@ -333,9 +333,9 @@ async fn unconfigured_providers_are_not_found() {
     app.get("/auth/github/redirect")
         .await
         .assert_not_found()
-        .assert_error_where(|error: &social::Error| {
-            error.to_string() == "Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET to log in with GitHub."
-        });
+        .assert_error_where(|error: &social::Error| matches!(error, social::Error::NotConfigured(Provider::GitHub)))
+        .assert_see("Not Found")
+        .assert_dont_see("GITHUB_CLIENT_ID");
     app.get("/auth/gitlab/redirect").await.assert_not_found();
 }
 

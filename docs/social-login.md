@@ -159,7 +159,7 @@ pub async fn redirect(Params(provider): Params<Provider>) -> laravel::Result<Red
 }
 ```
 
-`Params<Provider>` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. So does a provider whose client ID and secret you haven't set.
+`Params<Provider>` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. So does a provider whose client ID and secret you haven't set, and your log then names the variables to set.
 
 Link to the redirect route from your login page:
 
