@@ -414,10 +414,12 @@ fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product
         })
 }
 
-/// The application's services. Factories receive it to resolve the services they depend on,
-/// and providers' [`boot`](crate::foundation::ServiceProvider::boot) methods and the
-/// application's [`booted`](crate::foundation::ApplicationBuilder::booted) callbacks receive it
-/// to validate services and initialize integrations through their public APIs.
+/// A handle to the application's services, for resolving them.
+///
+/// Factories receive a `Container` to resolve the services they depend on. Providers'
+/// [`boot`](crate::foundation::ServiceProvider::boot) methods and the application's
+/// [`booted`](crate::foundation::ApplicationBuilder::booted) callbacks receive one to validate
+/// services or build them at boot.
 ///
 /// ```
 /// use laravel::container::Container;
@@ -429,8 +431,8 @@ fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product
 /// }
 /// ```
 ///
-/// Shared services can't be reconfigured by assigning their fields. Configure them in their
-/// factories instead:
+/// [`resolve`](Container::resolve) returns a shared handle, so you can't assign a service's
+/// fields. Configure the service in its factory instead:
 ///
 /// ```compile_fail
 /// use laravel::container::Container;
@@ -441,9 +443,9 @@ fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product
 /// }
 /// ```
 ///
-/// A service may keep the container its factory received. It holds the services weakly, so it
-/// doesn't keep the application alive, and resolving through it after the application is gone
-/// fails.
+/// A service may keep the container its factory received. The container holds the services
+/// weakly, so it doesn't keep the application alive, and resolving through it after the
+/// application is dropped fails.
 #[derive(Clone)]
 pub struct Container {
     config: Arc<Config>,
@@ -454,19 +456,22 @@ pub struct Container {
 }
 
 impl Container {
-    /// The application's configuration, after every config file has run.
+    /// Returns the application's final configuration, after every config file has run.
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
     }
 
-    /// Resolve a service using its binding's lifetime. The handle keeps the
-    /// same instance alive when stored in another service, and `T` needn't be `Clone`.
+    /// Resolves a service, building it if it's a transient service or a singleton that isn't
+    /// built yet.
+    ///
+    /// Returns a shared handle, ready to keep in another service's `Arc<T>` field. `T` needn't
+    /// be `Clone`.
     ///
     /// # Errors
     ///
-    /// Fails when no provider registered the service, when building it
-    /// fails, or when it depends on itself.
+    /// Fails when no service is registered as `T`, when its factory fails or panics, when the
+    /// service depends on itself, or when the application has been dropped.
     pub async fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         let services = self
             .services

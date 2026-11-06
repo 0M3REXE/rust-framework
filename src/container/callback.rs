@@ -7,12 +7,11 @@ use futures_util::future::BoxFuture;
 use super::__Injectable;
 use crate::Result;
 
-/// An async function or closure whose arguments are services the container
-/// injects when it's called.
+/// An async function or closure whose arguments the container resolves when it's called.
 ///
 /// `Callback` is implemented for functions and reusable closures that take up to sixteen
-/// `Inject<T>` services and `Section<T>` config sections. Scheduled tasks, their hooks, and
-/// [ticks](crate::task::Ticks) take callbacks.
+/// arguments, each an `Inject<T>` service or a `Section<T>` config section. Scheduled tasks,
+/// their hooks, and [ticks](crate::task::Ticks) take callbacks.
 ///
 /// ```
 /// use laravel::container::Inject;
@@ -30,7 +29,16 @@ pub trait Callback<Args>: Send + Sync + 'static {
     /// The callback's return value.
     type Output;
 
-    /// Resolve services and invoke the callback in the current application context.
+    /// Resolves the callback's arguments in the current context, then calls it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when one of the callback's services can't be resolved, as [`resolve`](crate::resolve)
+    /// fails, or when one of its config sections isn't set.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside the application when the callback takes arguments.
     fn call(&self) -> impl Future<Output = Result<Self::Output>> + Send;
 
     /// The services the callback injects, to check that they're registered before it runs.
@@ -40,7 +48,7 @@ pub trait Callback<Args>: Send + Sync + 'static {
         Self: Sized;
 }
 
-/// Return values accepted by callbacks that run for their effect: `()` or `laravel::Result<()>`.
+/// The return type of a callback that runs for its effect: `()` or `laravel::Result<()>`.
 pub trait CallbackResult: sealed::Result {
     /// Normalize a callback's result.
     #[doc(hidden)]
