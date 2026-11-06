@@ -4,7 +4,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Type};
 
-use crate::syntax::{option_inner, sometimes_inner, type_argument};
+use crate::syntax::{option_inner, serde_default, sometimes_inner, type_argument};
 use entries::{Children, Entry, ParsedRules, Scope, Target};
 use names::{names, rename};
 use settings::{Settings, settings};
@@ -17,7 +17,12 @@ mod settings;
 mod tests;
 
 pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
-    let Settings { form, authorize } = settings(&input.attrs)?;
+    let Settings {
+        form,
+        authorize,
+        lenient,
+    } = settings(&input.attrs)?;
+    let defaults_fields = serde_default(&input.attrs);
     let container = names(&input.attrs)?;
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -68,6 +73,20 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             continue;
         }
         let ident = field.ident.as_ref().expect("named field");
+        if lenient.is_some()
+            && !nullable
+            && sometimes_field.is_none()
+            && !defaults_fields
+            && !serde_default(&field.attrs)
+        {
+            return Err(syn::Error::new_spanned(
+                &field.ty,
+                format!(
+                    "a lenient input leaves out a field that fails, so `{ident}` must be an `Option` or a `Sometimes`, \
+                     or have `#[serde(default)]`"
+                ),
+            ));
+        }
         if parsed.builtins.contains("current_password") {
             validated_only.push(ident);
         }
@@ -159,6 +178,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             }
 
             #form
+
+            #lenient
         }
 
         #authorize

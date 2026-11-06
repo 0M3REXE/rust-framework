@@ -841,6 +841,104 @@ async fn a_generic_field_applies_its_types_rules_only_when_the_struct_requires_v
     );
 }
 
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Priority {
+    Low,
+    High,
+}
+
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone, lenient)]
+struct LenientFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+    #[validate(max_length = 10)]
+    q: Option<String>,
+    #[serde(skip_serializing)]
+    status: Sometimes<String>,
+    #[serde(default)]
+    labels: Vec<i64>,
+}
+
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone)]
+struct StrictFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(lenient)]
+struct ForbiddenFilters {
+    #[expect(dead_code, reason = "only validated")]
+    priority: Option<Priority>,
+}
+
+impl ValidatesRequest for ForbiddenFilters {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(false)
+    }
+}
+
+fn filters_app() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+            config.session.driver = Driver::Memory;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/lenient", |Valid(filters): Valid<LenientFilters>| async move {
+                    Json(json!({ "filters": filters, "status": filters.status.present() }))
+                });
+                route.get("/strict", |Valid(filters): Valid<StrictFilters>| async move {
+                    Json(filters)
+                });
+                route.get("/forbidden", |Valid(_): Valid<ForbiddenFilters>| async { "shown" });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn a_lenient_input_leaves_out_the_fields_that_fail() {
+    let app = filters_app();
+
+    app.get("/lenient?priority=bogus&assignee=abc&q=a+long+search&status=&labels[]=1&labels[]=x")
+        .header("referer", "/projects")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({
+            "filters": { "priority": null, "assignee": null, "q": null, "labels": [] },
+            "status": null,
+        }));
+    app.get("/lenient?priority=high&assignee=7&q=crash&status=open&labels[]=3")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({
+            "filters": { "priority": "high", "assignee": 7, "q": "crash", "labels": [3] },
+            "status": "open",
+        }));
+    app.get("/lenient?priority=bogus&assignee=7")
+        .await
+        .assert_ok()
+        .assert_json_path("filters.assignee", 7);
+}
+
+#[tokio::test]
+async fn a_strict_input_still_redirects_and_a_lenient_one_still_authorizes() {
+    let app = filters_app();
+
+    app.get("/strict?priority=bogus&assignee=7")
+        .header("referer", "/projects")
+        .await
+        .assert_redirect_to("/projects")
+        .assert_invalid(&["priority"]);
+    app.get("/forbidden?priority=bogus").await.assert_status(403);
+}
+
 /// The rules' errors for the input as JSON, or `{}` when it passes.
 pub(crate) async fn errors(rules: impl Borrow<Rules>, input: impl Borrow<Value>) -> Value {
     match rules.borrow().validate(input.borrow().as_object().unwrap()).await {

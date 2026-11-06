@@ -401,8 +401,9 @@ fn struct_level_misuse_names_the_struct_settings() {
         ),
         (
             quote!(#[validate(trusted)]),
-            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `anyone`, `authenticated`, or `authorize(...)`",
+            "unknown struct setting `trusted`; the struct takes `form = \"...\"`, `anyone`, `authenticated`, `authorize(...)`, or `lenient`",
         ),
+        (quote!(#[validate(lenient, lenient)]), "the input is already lenient"),
         (quote!(#[validate(required)]), "validation rules belong on input fields"),
         (quote!(#[validate(nested)]), "validation rules belong on input fields"),
         (quote!(#[validate(Slug)]), "validation rules belong on input fields"),
@@ -414,6 +415,55 @@ fn struct_level_misuse_names_the_struct_settings() {
             "{attribute}"
         );
     }
+}
+
+#[test]
+fn a_lenient_input_needs_every_field_to_be_able_to_be_left_out() {
+    let expanded = expand(
+        syn::parse2(quote!(
+            #[validate(anyone, lenient)]
+            struct Filters {
+                status: Option<Status>,
+                assignee: Sometimes<Option<i64>>,
+                #[serde(default)]
+                labels: Vec<i64>,
+                #[serde(skip)]
+                page_size: u32,
+            }
+        ))
+        .unwrap(),
+    )
+    .unwrap()
+    .to_string();
+    assert!(expanded.contains("fn lenient () -> bool { true }"), "{expanded}");
+
+    let defaulted = quote!(
+        #[validate(lenient)]
+        #[serde(default)]
+        struct Filters {
+            labels: Vec<i64>,
+        }
+    );
+    assert!(expand(syn::parse2(defaulted).unwrap()).is_ok());
+
+    let error = expand(
+        syn::parse2(quote!(
+            #[validate(lenient)]
+            struct Filters {
+                labels: Vec<i64>,
+            }
+        ))
+        .unwrap(),
+    )
+    .err()
+    .map(|error| error.to_string());
+    assert_eq!(
+        error.as_deref(),
+        Some(
+            "a lenient input leaves out a field that fails, so `labels` must be an `Option` or a `Sometimes`, or \
+             have `#[serde(default)]`"
+        )
+    );
 }
 
 #[test]

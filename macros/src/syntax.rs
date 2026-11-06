@@ -42,6 +42,14 @@ pub(crate) fn take_visibility_and_docs(function: &mut ItemFn) -> (Visibility, Ve
     (visibility, documentation)
 }
 
+/// Whether the attributes include serde's `default`, as `#[serde(default)]` or `#[serde(default = "..")]`.
+pub(crate) fn serde_default(attrs: &[Attribute]) -> bool {
+    attrs.iter().filter(|attr| attr.path().is_ident("serde")).any(|attr| {
+        attr.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .is_ok_and(|metas| metas.iter().any(|meta| meta.path().is_ident("default")))
+    })
+}
+
 /// The `T` in `Option<T>`.
 pub(crate) fn option_inner(ty: &Type) -> Option<&Type> {
     type_argument(ty, "Option")

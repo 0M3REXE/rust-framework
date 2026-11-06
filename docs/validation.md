@@ -7,6 +7,7 @@
     - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
     - [Validation responses](#validation-responses)
+    - [Filters that ignore bad values](#lenient-input)
 - [Displaying errors and old input](#errors-and-old-input)
     - [Pages with several forms](#pages-with-several-forms)
 - [Authorization and rules from the request](#request-hooks)
@@ -176,6 +177,45 @@ The JSON response has a `message` with the first error and a count of the rest, 
     }
 }
 ```
+
+<a name="lenient-input"></a>
+### Filters that ignore bad values
+
+A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help there: a user who opened a bookmark has no previous page with the form, so they never see the error.
+
+Add `lenient` to the struct's settings. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
+
+```rust
+use laravel::inertia::{self, Response, props};
+use laravel::validation::Valid;
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    High,
+}
+
+#[laravel::form]
+#[derive(Serialize)]
+#[validate(anyone, lenient)]
+pub struct IssueFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+    #[validate(max_length = 100)]
+    q: Option<String>,
+    #[serde(default)]
+    labels: Vec<i64>,
+}
+
+pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Response> {
+    // Query the issues that match the filters...
+
+    inertia::render("Issues/Index", props! { filters })
+}
+```
+
+`/issues?priority=bogus&assignee=7` reaches the handler with `priority` as `None` and `assignee` as `Some(7)`. Every field of a lenient input must be an `Option` or a `Sometimes`, or have `#[serde(default)]`, so it has a value when it's left out. A `Sometimes` field that fails is `Missing`. Authorization still runs, so `authenticated` and `authorize(..)` reject a request as usual.
 
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
