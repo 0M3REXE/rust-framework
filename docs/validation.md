@@ -916,7 +916,7 @@ pub struct StorePost {
 
 Combine conditions with `&`, `|`, and `!`, as in `filter = col("active").eq(true) & !col("banned").eq(true)`.
 
-On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. `route::<Project>("project")` is that project's key:
+On a route that uses [route model binding](models.md#route-model-binding), such as `POST /projects/{project}/issues`, a filter often needs the bound model. Here, an issue's labels must belong to the project in the URL. To compare a column with that project's key, write `route::<Project>("project")` in the condition. The rule finds the project that `{project}` names and compares the column with its key:
 
 ```rust
 use laravel::db::col;
