@@ -181,7 +181,7 @@ To log in a user without checking a password, such as one who just signed up, pa
 
 ```rust
 use laravel::auth::Auth;
-use laravel::hash::{self, Password};
+use laravel::hash::Password;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::Valid;
@@ -198,9 +198,7 @@ pub struct SignUp {
 }
 
 pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
-    let password = hash::make(&form.password).await?;
-
-    let user = create!(User { name: &form.name, email: &form.email, password }).await?;
+    let user = create!(User { name: &form.name, email: &form.email, password: &form.password }).await?;
 
     auth.login(&user).await?;
 
@@ -208,7 +206,7 @@ pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::R
 }
 ```
 
-`login` also takes `.remember(true)`.
+`create!` hashes the password for you, so the plain text never reaches your database. `login` also takes `.remember(true)`.
 
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
@@ -558,18 +556,15 @@ async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> 
 
 `acting_as` works on routes that a [request guard](#request-guards) protects too, without running the guard.
 
-To test logging in itself, create a user with a hashed password, and post to your login route:
+To test logging in itself, create a user with a password, which `create!` hashes, and post to your login route:
 
 ```rust
-use laravel::hash;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn users_can_log_in(app: Application) -> laravel::Result<()> {
-    let password = hash::make("password").await?;
-
-    create!(User { name: "Taylor", email: "taylor@laravel.com", password }).await?;
+    create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
 
     let response = app
         .post("/login")

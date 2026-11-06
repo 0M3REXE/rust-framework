@@ -348,7 +348,6 @@ Your commands may ask the person running them for input. `ask` asks a question, 
 
 ```rust
 use laravel::console::{Console, command};
-use laravel::hash;
 use laravel::model::create;
 
 /// Create a user.
@@ -362,9 +361,7 @@ pub async fn create_user(console: &mut Console) -> laravel::Result<()> {
         return Ok(());
     }
 
-    let password = hash::make(&password).await?;
-
-    create!(User { name: &name, email: &email, password }).await?;
+    create!(User { name: &name, email: &email, password: &password }).await?;
 
     console.success("User created.");
 

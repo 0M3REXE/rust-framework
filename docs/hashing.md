@@ -13,7 +13,7 @@
 
 The `laravel::hash` module hashes your users' passwords with bcrypt. Bcrypt is a great choice for passwords because you can tune how long a hash takes, and raise it as hardware gets faster. Slow is good when hashing passwords: the longer each guess takes, the longer an attacker needs to crack a stolen hash.
 
-Most applications rarely call the module directly. [Authentication](authentication.md) checks passwords when users log in and hashes them when users change them. You'll call `hash::make` when you create users, such as in a sign-up form.
+Most applications rarely call the module directly. [Authentication](authentication.md) checks passwords when users log in and hashes them when users change them, and [`create!` and `update!`](models.md#creating-models) hash a password that fills a `PasswordHash` column. You'll call `hash::make` when you need a hash outside a model write.
 
 <a name="configuration"></a>
 ## Configuration
@@ -59,6 +59,8 @@ pub async fn sign_up(Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
     Ok(Redirect::to("/login"))
 }
 ```
+
+A model write hashes for you, so the handler may skip `make` and pass `password: &form.password` to `create!` instead. Call `make` yourself when you need the hash first, such as to store it somewhere other than a model.
 
 <a name="password-length"></a>
 #### Password fields

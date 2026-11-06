@@ -63,15 +63,12 @@ Take `EmailVerification<User>` as a handler argument, and pass the user to `send
 
 ```rust
 use laravel::auth::{Auth, EmailVerification};
-use laravel::hash;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::Valid;
 
 pub async fn sign_up(auth: Auth<User>, verification: EmailVerification<User>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
-    let password = hash::make(&form.password).await?;
-
-    let user = create!(User { name: &form.name, email: &form.email, password }).await?;
+    let user = create!(User { name: &form.name, email: &form.email, password: &form.password }).await?;
 
     auth.login(&user).await?;
 

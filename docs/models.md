@@ -362,7 +362,7 @@ Two field attributes change how a field fills:
 
 A `Sometimes` field fills its column only when the request sends the field, for an API or a form that sends only what changed. [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends) shows how.
 
-A `String` field that fills a `PasswordHash` column stores the password's hash, never the plain text.
+A `Password` or `String` field that fills a `PasswordHash` column stores the password's hash, never the plain text.
 
 <a name="required-columns"></a>
 ### Required columns
