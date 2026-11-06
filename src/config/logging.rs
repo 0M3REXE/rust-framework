@@ -72,7 +72,7 @@ pub struct Logging {
     #[env("LOG_FORMAT")]
     pub format: LogFormat,
     /// Where lines are written. Every channel gets every line.
-    #[env(with = channels_from_env, default = vec![LogChannel::stderr()])]
+    #[env(with = channels_from_env, default = default_channels())]
     pub channels: Vec<LogChannel>,
     /// Where the `daily` channel keeps its files, in the application's
     /// [base path](super::app::App::base_path) unless absolute.
@@ -91,7 +91,7 @@ pub struct Logging {
 fn channels_from_env(env: &Env) -> Option<Vec<LogChannel>> {
     let channels = env
         .get::<Channels>("LOG_CHANNEL")
-        .map_or_else(|| vec![LogChannel::stderr()], |channels| channels.0);
+        .map_or_else(default_channels, |channels| channels.0);
 
     Some(
         channels
@@ -99,6 +99,10 @@ fn channels_from_env(env: &Env) -> Option<Vec<LogChannel>> {
             .map(|channel| channel.with_env_level(env))
             .collect(),
     )
+}
+
+fn default_channels() -> Vec<LogChannel> {
+    vec![LogChannel::stderr()]
 }
 
 impl Logging {
@@ -153,16 +157,17 @@ impl FromStr for LogLevel {
             .filter(|directive| !directive.is_empty())
             .map(|directive| match directive.rsplit_once('=') {
                 Some((target, level)) => Ok(format!("{target}={}", level_name(level))),
-                None if LEVELS
-                    .iter()
-                    .any(|level| level.eq_ignore_ascii_case(level_name(directive))) =>
-                {
-                    Ok(level_name(directive).to_owned())
+                None => {
+                    let level = level_name(directive);
+                    if LEVELS.iter().any(|known| known.eq_ignore_ascii_case(level)) {
+                        Ok(level.to_owned())
+                    } else {
+                        Err(InvalidLogLevel(format!(
+                            "`{directive}` isn't one of: {}, or a filter such as `info,my_app=debug`",
+                            LEVELS.join(", ")
+                        )))
+                    }
                 }
-                None => Err(InvalidLogLevel(format!(
-                    "`{directive}` isn't one of: {}, or a filter such as `info,my_app=debug`",
-                    LEVELS.join(", ")
-                ))),
             });
         let filter = directives.collect::<Result<Vec<_>, _>>()?.join(",");
 
@@ -172,7 +177,7 @@ impl FromStr for LogLevel {
     }
 }
 
-/// Laravel Classic's levels as their closest `tracing` level.
+/// Syslog level names, such as `notice` and `critical`, as their closest `tracing` level.
 fn level_name(level: &str) -> &str {
     match level.to_ascii_lowercase().as_str() {
         "notice" => "info",

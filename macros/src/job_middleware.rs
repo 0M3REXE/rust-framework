@@ -36,7 +36,8 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     if let Some(borrowed) = parameters.iter().find(|ty| is_borrowed(ty)) {
         return Err(syn::Error::new_spanned(
             borrowed,
-            "job middleware parameters are stored in the middleware, so they're owned: use `String` instead of `&str`",
+            "job middleware parameters are stored in the middleware, so they're owned: take an owned type, such as \
+             `String` instead of `&str`",
         ));
     }
 
@@ -135,7 +136,7 @@ mod tests {
             ),
             (
                 "async fn check(next: Next, key: &str) -> Result<()> {}",
-                "use `String` instead of `&str`",
+                "take an owned type, such as `String` instead of `&str`",
             ),
         ] {
             let error = expand(syn::parse_str(input).unwrap()).unwrap_err();

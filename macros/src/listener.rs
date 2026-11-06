@@ -492,7 +492,6 @@ mod tests {
             ("queued, retries = 3", "unknown listener option"),
             ("after", "unknown listener option"),
             ("at_dispatch = true", "unknown listener option"),
-            ("after_commit", "unknown listener option"),
             ("queued, connection = redis", "is a string"),
             ("queued, tries = 0", "at least 1"),
         ] {

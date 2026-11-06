@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, Visitor};
 use serde_json::{Map, Value};
 
-use crate::validation::{InvalidInput, MAX_FAILED_FIELDS, Sometimes, messages::Message};
+use crate::validation::{InvalidInput, Sometimes, messages::Message};
 
 const MAX_READINGS: usize = 256;
 
@@ -116,7 +116,7 @@ fn read<T: DeserializeOwned>(
             entry => {
                 let message = entry.map_or(message, |entry| entry.message.clone());
                 let reported = (0..=path.len()).any(|len| errors.errors().contains_key(&key(&path[..len])));
-                if !reported && errors.errors().len() < MAX_FAILED_FIELDS {
+                if !reported && !errors.is_full() {
                     errors.add(key(&path), format(&path, &message));
                 }
                 return Err(errors);
@@ -144,7 +144,7 @@ struct State<'f> {
 
 impl State<'_> {
     fn record(&self, path: &[String], message: &Message) {
-        if self.errors.borrow().errors().len() >= MAX_FAILED_FIELDS {
+        if self.errors.borrow().is_full() {
             return;
         }
         let message = (self.format)(path, message);
@@ -624,18 +624,25 @@ struct Fields<'p, 'a, 's> {
     parent: &'p Input<'a, 's>,
     fields: &'static [&'static str],
     declared: std::slice::Iter<'static, &'static str>,
-    /// The map, or `None` for a placeholder, which offers only the declared fields...
-    map: Option<&'a Map<String, Value>>,
-    others: Option<serde_json::map::Iter<'a>>,
+    source: Source<'a>,
     value: Option<(&'a str, Slot<'a>)>,
+}
+
+/// What a [`Fields`] reads: a map, with its entries still to read, or a placeholder, which offers
+/// only the declared fields...
+enum Source<'a> {
+    Map(&'a Map<String, Value>, serde_json::map::Iter<'a>),
+    Placeholder,
 }
 
 impl<'p, 'a, 's> Fields<'p, 'a, 's> {
     fn new(parent: &'p Input<'a, 's>, map: &'a Map<String, Value>, fields: &'static [&'static str]) -> Self {
         Self {
-            map: Some(map),
-            others: Some(map.iter()),
-            ..Self::placeholder(parent, fields)
+            parent,
+            fields,
+            declared: fields.iter(),
+            source: Source::Map(map, map.iter()),
+            value: None,
         }
     }
 
@@ -644,8 +651,7 @@ impl<'p, 'a, 's> Fields<'p, 'a, 's> {
             parent,
             fields,
             declared: fields.iter(),
-            map: None,
-            others: None,
+            source: Source::Placeholder,
             value: None,
         }
     }
@@ -653,16 +659,15 @@ impl<'p, 'a, 's> Fields<'p, 'a, 's> {
     /// The next entry, with `None` for a value left out of this reading.
     fn next_entry(&mut self) -> Option<(&'a str, Option<Slot<'a>>)> {
         loop {
-            let (key, slot) = match self.declared.next() {
-                Some(&field) => match self.map {
-                    Some(map) => (field, map.get(field).map(Slot::Value)),
-                    None => (field, Some(Slot::Placeholder(0))),
-                },
-                None => {
+            let (key, slot) = match (self.declared.next(), &mut self.source) {
+                (Some(&field), Source::Map(map, _)) => (field, map.get(field).map(Slot::Value)),
+                (Some(&field), Source::Placeholder) => (field, Some(Slot::Placeholder(0))),
+                (None, Source::Map(_, others)) => {
                     let fields = self.fields;
-                    let (key, value) = self.others.as_mut()?.find(|(key, _)| !fields.contains(&key.as_str()))?;
+                    let (key, value) = others.find(|(key, _)| !fields.contains(&key.as_str()))?;
                     (key.as_str(), Some(Slot::Value(value)))
                 }
+                (None, Source::Placeholder) => return None,
             };
 
             match (self.parent.state.failed(&path_of(self.parent, key)), slot) {
@@ -713,8 +718,8 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
         let (key, slot) = self.value.take().expect("a key before its value");
         let child = self.parent.child(key, slot);
 
-        // Serde reported this field missing on an earlier reading, and a `Sometimes` field the input leaves out is `Missing`...
-        if self.map.is_some_and(|map| !map.contains_key(key)) && is_sometimes::<V::Value>() {
+        // Serde reported this field missing on an earlier reading, and a left-out `Sometimes` field is `Missing`...
+        if matches!(self.source, Source::Map(map, _) if !map.contains_key(key)) && is_sometimes::<V::Value>() {
             return seed.deserialize(LeftOut).map_err(|failure| failure.at(&child.path));
         }
 

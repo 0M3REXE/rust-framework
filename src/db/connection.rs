@@ -21,6 +21,13 @@ pub struct Connection<DB: Backend> {
     backend: std::marker::PhantomData<DB>,
 }
 
+/// The pools a connection comes from: the reader, routed by the request's state, or the writer.
+#[derive(Clone, Copy)]
+enum Side<'a> {
+    Reader(Option<&'a RoutingState>),
+    Writer,
+}
+
 impl<DB: Backend> Connection<DB> {
     pub(super) fn new(entry: Arc<Entry>) -> Result<Self> {
         if !DB::accepts(&entry.config.source) {
@@ -152,31 +159,31 @@ impl<DB: Backend> Connection<DB> {
                 ),
             ));
         }
-        self.acquire_from(None, false).await
+        self.acquire_from(Side::Writer).await
     }
 
-    /// Acquire from the reader when `read`, or the writer. A lost connection replaces the pools and
-    /// closes the old ones, which fails every wait on them, so a closed wait moves to the new pools...
-    async fn acquire_from(&self, state: Option<&RoutingState>, read: bool) -> Result<PoolConnection<DB>> {
+    /// Acquire from `side`'s pools. A lost connection replaces the pools and closes the old ones,
+    /// which fails every wait on them, so a closed wait moves to the new pools...
+    async fn acquire_from(&self, side: Side<'_>) -> Result<PoolConnection<DB>> {
         let pools = self.entry.pools();
-        let acquired = self.acquire_in(&pools, state, read).await;
+        let acquired = self.acquire_in(&pools, side).await;
         let current = self.entry.pools();
         match acquired {
             Err(error)
                 if !Arc::ptr_eq(&pools, &current)
                     && matches!(error.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::PoolClosed)) =>
             {
-                self.acquire_in(&current, state, read).await
+                self.acquire_in(&current, side).await
             }
             acquired => acquired,
         }
     }
 
-    async fn acquire_in(&self, pools: &Pools, state: Option<&RoutingState>, read: bool) -> Result<PoolConnection<DB>> {
+    async fn acquire_in(&self, pools: &Pools, side: Side<'_>) -> Result<PoolConnection<DB>> {
         let config = &self.entry.config;
-        let (group, endpoint, state) = match (&pools.reader, &pools.outside_transaction) {
-            (Some(reader), _) if read => (reader, config.read.as_ref(), state),
-            (_, Some(outside)) if self.outside_transaction => (outside, config.write.as_ref(), None),
+        let (group, endpoint, state) = match (side, &pools.reader, &pools.outside_transaction) {
+            (Side::Reader(state), Some(reader), _) => (reader, config.read.as_ref(), state),
+            (_, _, Some(outside)) if self.outside_transaction => (outside, config.write.as_ref(), None),
             _ => (&pools.writer, config.write.as_ref(), None),
         };
         group.acquire::<DB>(&self.entry, endpoint, state).await
@@ -232,7 +239,7 @@ impl<DB: Backend> Connection<DB> {
         force_write: bool,
     ) -> Result<PoolConnection<DB>> {
         if self.entry.pools().reader.is_some() && !self.uses_writer(state, force_write) {
-            return self.acquire_from(state, true).await;
+            return self.acquire_from(Side::Reader(state)).await;
         }
         self.acquire().await
     }

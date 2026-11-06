@@ -11,6 +11,10 @@ use crate::error::Error;
 use crate::exceptions::Status;
 use crate::http::{Redirect, Request};
 
+// Validation and typed decoding stop at this many failed fields...
+// Otherwise a huge list of bad items makes the errors, and the response, many times larger than the input...
+const MAX_FAILED_FIELDS: usize = 1_000;
+
 /// Input validation failures, with messages by field, such as `user.email`.
 /// For HTTP requests, the JSON response has a `422 Unprocessable Content`
 /// status and the following shape:
@@ -87,6 +91,11 @@ impl InvalidInput {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.errors.is_empty()
+    }
+
+    /// Whether as many fields have failed as validation and typed decoding report.
+    pub(crate) fn is_full(&self) -> bool {
+        self.errors.len() >= MAX_FAILED_FIELDS
     }
 
     /// Name the form the errors belong to, for a page with several forms.

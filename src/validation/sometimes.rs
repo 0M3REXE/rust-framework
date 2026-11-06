@@ -10,7 +10,7 @@ use serde::de::{self, Deserialize, Deserializer, Visitor};
 ///
 /// A [`Fill`](crate::model::Fill) struct skips a `Missing` field, so an update keeps the column's
 /// value and a create leaves the column to its database default. Validation skips every rule of a
-/// missing field, including `required`, as Laravel Classic's `sometimes` does.
+/// missing field, including `required`.
 ///
 /// [`Valid`](super::Valid), [`Json`](crate::http::Json), and
 /// [`Request::parse`](crate::http::Request::parse) decode a field the request leaves out as
@@ -60,14 +60,6 @@ impl<T> Sometimes<T> {
     pub const fn is_missing(&self) -> bool {
         matches!(self, Self::Missing)
     }
-
-    /// The value the request sent, or `None` when it left the field out.
-    pub fn into_option(self) -> Option<T> {
-        match self {
-            Self::Missing => None,
-            Self::Present(value) => Some(value),
-        }
-    }
 }
 
 impl<T> Sometimes<Option<T>> {
@@ -77,8 +69,8 @@ impl<T> Sometimes<Option<T>> {
     }
 }
 
-// A newtype struct, so the framework's decoder can offer a field the input leaves out, which
-// decodes as `Missing`. Other deserializers visit the value, which decodes as `Present`...
+// A newtype struct, so the framework's decoder can offer a left-out field, which decodes as `Missing`...
+// Other deserializers visit the value, which decodes as `Present`...
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Sometimes<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct SometimesVisitor<T>(PhantomData<T>);

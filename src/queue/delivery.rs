@@ -43,15 +43,9 @@ pub(crate) fn options() -> JobOptions {
 /// End a delivery attempt. An error that [`refused`] picks out fails the job for good, and any
 /// other error retries it.
 pub(crate) fn settle<T>(attempt: &Attempt, delivered: Result<T>) -> Result<()> {
-    settle_with(attempt, delivered, |_| false)
-}
-
-/// [`settle`], also failing the job for good on the errors that `refused` picks out, such as a
-/// provider's conflict that retrying can't change.
-pub(crate) fn settle_with<T>(attempt: &Attempt, delivered: Result<T>, refused: fn(&Error) -> bool) -> Result<()> {
     match delivered {
         Ok(_) => Ok(()),
-        Err(error) if self::refused(&error) || refused(&error) => {
+        Err(error) if refused(&error) => {
             attempt.fail(error);
             Ok(())
         }

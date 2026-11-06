@@ -2,9 +2,10 @@
 //!
 //! A job's attempts are its message's receive count, which SQS keeps only approximately. A
 //! release hides the message for its delay, at most until 12 hours after it was received, so the
-//! job keeps its place and its count. Each message wraps its payload in an envelope, which carries the job's message group,
-//! and the time a dispatch delay ends when SQS can't delay the message that long: SQS delays a
-//! message at most 15 minutes, so a longer delay is sent in hops of up to 15 minutes.
+//! job keeps its place and its count. Each message wraps its payload in an envelope, which
+//! carries the job's message group, and the time a dispatch delay ends when SQS can't delay the
+//! message that long: SQS delays a message at most 15 minutes, so a longer delay is sent in hops
+//! of up to 15 minutes.
 //!
 //! A FIFO queue, whose name ends in `.fifo`, runs each message group's jobs one at a time, in
 //! order. It can't delay a new message, and a delayed job would hold up its whole group, so
@@ -305,15 +306,21 @@ impl Sqs {
             return Ok(Opened::Early { envelope, wait });
         }
 
-        let mut reserved = Reserved::new(envelope, received.max(1));
-        if let Some(key) = &reserved.cached {
-            reserved.payload = self.cache()?.get::<String>(key).await?.unwrap_or_else(|| {
+        let payload = if envelope.cached {
+            let key = envelope.payload;
+            self.cache()?.get::<String>(&key).await?.unwrap_or_else(|| {
                 tracing::warn!(target: "laravel::queue", key, "A queued job's payload is missing from the cache");
                 String::new()
-            });
-        }
+            })
+        } else {
+            envelope.payload
+        };
 
-        Ok(Opened::Due(reserved))
+        Ok(Opened::Due(Reserved {
+            payload,
+            attempts: received.max(1),
+            received: Instant::now(),
+        }))
     }
 
     async fn receive(self: &Arc<Self>, queue: &str) -> Result<Option<SqsJob>> {
@@ -514,26 +521,8 @@ pub(crate) enum Opened {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reserved {
     pub(crate) payload: String,
-    pub(crate) cached: Option<String>,
     pub(crate) attempts: u32,
     pub(crate) received: Instant,
-}
-
-impl Reserved {
-    pub(crate) fn new(envelope: Envelope, attempts: u32) -> Self {
-        let (payload, cached) = if envelope.cached {
-            (String::new(), Some(envelope.payload))
-        } else {
-            (envelope.payload, None)
-        };
-
-        Self {
-            payload,
-            cached,
-            attempts,
-            received: Instant::now(),
-        }
-    }
 }
 
 pub(crate) struct SqsJob {
@@ -655,19 +644,6 @@ fn seconds(delay: Duration) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cached_payloads_are_read_by_their_key() {
-        let envelope = Envelope {
-            cached: true,
-            group: Some("user-7".into()),
-            ..Envelope::new("laravel:sqs-payloads:a1".into())
-        };
-
-        let reserved = Reserved::new(envelope, 2);
-        assert_eq!(reserved.cached.as_deref(), Some("laravel:sqs-payloads:a1"));
-        assert_eq!((reserved.payload.as_str(), reserved.attempts), ("", 2));
-    }
 
     #[test]
     fn releases_wait_at_most_until_twelve_hours_after_the_receipt() {

@@ -450,3 +450,74 @@ impl From<&Self> for Value<'_> {
         value.clone()
     }
 }
+
+/// Bind and decode a newtype over a `String` as text, where the newtype's field is visible.
+macro_rules! text_newtype {
+    ($type:ty) => {
+        impl $crate::db::Nullable for $type {
+            fn null() -> $crate::db::Value<'static> {
+                $crate::db::Value::Text(None)
+            }
+        }
+
+        impl From<$type> for $crate::db::Value<'_> {
+            fn from(value: $type) -> Self {
+                Self::Text(Some(::std::borrow::Cow::Owned(value.0)))
+            }
+        }
+
+        impl<'a> From<&'a $type> for $crate::db::Value<'a> {
+            fn from(value: &'a $type) -> Self {
+                Self::Text(Some(::std::borrow::Cow::Borrowed(&value.0)))
+            }
+        }
+
+        impl<'a> From<&&'a $type> for $crate::db::Value<'a> {
+            fn from(value: &&'a $type) -> Self {
+                (*value).into()
+            }
+        }
+
+        impl $crate::db::Decode for $type {
+            fn decode(row: &$crate::db::AnyRow, index: usize) -> $crate::Result<Self> {
+                <String as $crate::db::Decode>::decode(row, index).map(Self)
+            }
+        }
+
+        impl<DB: ::sqlx::Database> ::sqlx::Type<DB> for $type
+        where
+            String: ::sqlx::Type<DB>,
+        {
+            fn type_info() -> DB::TypeInfo {
+                <String as ::sqlx::Type<DB>>::type_info()
+            }
+
+            fn compatible(ty: &DB::TypeInfo) -> bool {
+                <String as ::sqlx::Type<DB>>::compatible(ty)
+            }
+        }
+
+        impl<'q, DB: ::sqlx::Database> ::sqlx::Encode<'q, DB> for $type
+        where
+            String: ::sqlx::Encode<'q, DB>,
+        {
+            fn encode_by_ref(
+                &self,
+                buffer: &mut DB::ArgumentBuffer,
+            ) -> Result<::sqlx::encode::IsNull, ::sqlx::error::BoxDynError> {
+                <String as ::sqlx::Encode<'q, DB>>::encode_by_ref(&self.0, buffer)
+            }
+        }
+
+        impl<'r, DB: ::sqlx::Database> ::sqlx::Decode<'r, DB> for $type
+        where
+            String: ::sqlx::Decode<'r, DB>,
+        {
+            fn decode(value: DB::ValueRef<'r>) -> Result<Self, ::sqlx::error::BoxDynError> {
+                <String as ::sqlx::Decode<'r, DB>>::decode(value).map(Self)
+            }
+        }
+    };
+}
+
+pub(crate) use text_newtype;

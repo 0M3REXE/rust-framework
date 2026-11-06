@@ -44,7 +44,7 @@ impl Parse for Markdown {
 
 /// Format like `format!`, but format each argument with its placeholder's spec first, then escape
 /// it unless it's `Markdown`. Stable Rust can't hand one formatter's spec to another, so the
-/// format string is split here and each placeholder becomes its own `format!`...
+/// format string is split here and each placeholder becomes its own `format!`.
 pub(crate) fn expand_markdown(markdown: Markdown) -> syn::Result<TokenStream> {
     let Markdown {
         format,
@@ -58,10 +58,17 @@ pub(crate) fn expand_markdown(markdown: Markdown) -> syn::Result<TokenStream> {
     let mut arguments: Vec<Expr> = positional.into_iter().chain(named).collect();
     let mut used = vec![false; arguments.len()];
     let mut next = 0;
-    let mut placeholders = Vec::new();
+    let binding = |index| syn::Ident::new(&format!("__laravel_argument_{index}"), proc_macro2::Span::mixed_site());
+    let markdown = syn::Ident::new("__laravel_markdown", proc_macro2::Span::mixed_site());
+    let value = syn::Ident::new("__laravel_value", proc_macro2::Span::mixed_site());
+    let mut pushes = Vec::new();
     for piece in &pieces {
-        let Piece::Argument { argument, spec } = piece else {
-            continue;
+        let (argument, spec) = match piece {
+            Piece::Literal(text) => {
+                pushes.push(quote!(#markdown.push_str(#text);));
+                continue;
+            }
+            Piece::Argument { argument, spec } => (argument, spec),
         };
         let index = match argument {
             Argument::Name(name) => match names.iter().position(|named| named == name) {
@@ -69,7 +76,7 @@ pub(crate) fn expand_markdown(markdown: Markdown) -> syn::Result<TokenStream> {
                 None => {
                     names.push(name.clone());
                     arguments.push(syn::parse_str(name)?);
-                    used.push(true);
+                    used.push(false);
 
                     arguments.len() - 1
                 }
@@ -87,32 +94,19 @@ pub(crate) fn expand_markdown(markdown: Markdown) -> syn::Result<TokenStream> {
             }
         };
         used[index] = true;
-        placeholders.push((index, spec));
+        let (argument_binding, span) = (binding(index), arguments[index].span());
+        let spec = LitStr::new(&format!("{{:{spec}}}"), format.span());
+        pushes.push(quote_spanned! {span=>
+            #markdown.push_str(
+                ::laravel::slack::IntoMarkdown::__format(#argument_binding, |#value| ::std::format!(#spec, #value)).as_str(),
+            );
+        });
     }
     if let Some(unused) = used.iter().position(|used| !used) {
         return Err(syn::Error::new(arguments[unused].span(), "argument never used"));
     }
 
-    let bindings: Vec<_> = (0..arguments.len())
-        .map(|index| syn::Ident::new(&format!("__laravel_argument_{index}"), proc_macro2::Span::mixed_site()))
-        .collect();
-    let markdown = syn::Ident::new("__laravel_markdown", proc_macro2::Span::mixed_site());
-    let value = syn::Ident::new("__laravel_value", proc_macro2::Span::mixed_site());
-    let mut placeholders = placeholders.into_iter();
-    let pushes = pieces.iter().map(|piece| match piece {
-        Piece::Literal(text) => quote!(#markdown.push_str(#text);),
-        Piece::Argument { .. } => {
-            let (index, spec) = placeholders.next().expect("one placeholder per argument piece");
-            let (binding, span) = (&bindings[index], arguments[index].span());
-            let spec = LitStr::new(&format!("{{:{spec}}}"), format.span());
-
-            quote_spanned! {span=>
-                #markdown.push_str(
-                    ::laravel::slack::IntoMarkdown::__format(#binding, |#value| ::std::format!(#spec, #value)).as_str(),
-                );
-            }
-        }
-    });
+    let bindings = (0..arguments.len()).map(binding);
     let arguments = arguments.iter().map(|expr| quote_spanned!(expr.span()=> &(#expr)));
 
     Ok(quote! {
@@ -140,7 +134,7 @@ enum Argument {
     Name(String),
 }
 
-/// Split a format string into literal markdown, with `{{` and `}}` unescaped, and placeholders...
+/// Split a format string into literal markdown, with `{{` and `}}` unescaped, and placeholders.
 fn pieces(format: &LitStr) -> syn::Result<Vec<Piece>> {
     let error = |message: &str| syn::Error::new(format.span(), message);
     let value = format.value();

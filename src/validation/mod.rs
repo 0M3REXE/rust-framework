@@ -696,8 +696,7 @@ impl Rules {
     }
 
     /// Check a field only when the input has it, skipping every rule of a missing field, including
-    /// `required`, as Laravel Classic's `sometimes` does. The derive calls it for a
-    /// [`Sometimes`] field.
+    /// `required`. The derive calls it for a [`Sometimes`] field.
     #[must_use]
     pub fn sometimes(mut self, name: impl Into<String>) -> Self {
         self.0.entry(name.into()).or_default().sometimes = true;
@@ -840,7 +839,7 @@ impl Rules {
         validation: &mut Validation,
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
-            if validation.is_full() {
+            if validation.errors.is_full() {
                 return Ok(());
             }
             if definition.has_item_settings() && definition.each().is_none() {
@@ -903,7 +902,7 @@ impl Rules {
                 Each::Typed(rules) => {
                     let rules = rules();
                     for (key, value) in entries {
-                        if validation.is_full() {
+                        if validation.errors.is_full() {
                             return Ok(());
                         }
                         let path = format!("{path}.{key}");
@@ -924,7 +923,7 @@ impl Rules {
                 }
                 Each::Values(rules) => {
                     for (key, value) in entries {
-                        if validation.is_full() {
+                        if validation.errors.is_full() {
                             return Ok(());
                         }
                         let path = format!("{path}.{key}");
@@ -1025,10 +1024,6 @@ impl Rules {
     }
 }
 
-// Validation and typed decoding stop at this many failed fields...
-// Otherwise a huge list of bad items makes the errors, and the response, many times larger than the input...
-pub(crate) const MAX_FAILED_FIELDS: usize = 1_000;
-
 #[derive(Default)]
 pub(crate) struct Validation {
     errors: InvalidInput,
@@ -1038,10 +1033,6 @@ pub(crate) struct Validation {
 }
 
 impl Validation {
-    fn is_full(&self) -> bool {
-        self.errors.errors().len() >= MAX_FAILED_FIELDS
-    }
-
     fn remember_presentation(&mut self, path: &str, presentation: &Presentation) {
         if presentation.label.is_some() || !presentation.messages.is_empty() {
             self.presentations.insert(path.to_owned(), presentation.clone());
@@ -1067,7 +1058,7 @@ impl Validation {
         let mut errors = std::mem::take(&mut self.errors);
         if let Err(invalid) = &decoded {
             for (field, messages) in invalid.errors() {
-                if errors.errors().len() >= MAX_FAILED_FIELDS {
+                if errors.is_full() {
                     break;
                 }
                 let field = self.submitted_path(field);

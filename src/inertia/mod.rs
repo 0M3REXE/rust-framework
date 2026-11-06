@@ -477,16 +477,18 @@ fn share_head(inertia: &Inertia, context: &Context, rescue: bool) {
 }
 
 fn guard_head_prop<'a>(name: &str, kind: &str, mut keys: impl Iterator<Item = &'a str>) -> Result<(), PropError> {
-    match keys.find(|key| {
+    let replaces_head = |key: &&str| {
         key.strip_prefix(name)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-    }) {
-        Some(key) => Err(PropError::new(anyhow::anyhow!(
-            "the {kind} prop `{key}` would replace the head that Laravel Rust shares as the Inertia prop `{name}`: \
-             rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
-        ))),
-        None => Ok(()),
-    }
+    };
+    let Some(key) = keys.find(replaces_head) else {
+        return Ok(());
+    };
+
+    Err(PropError::new(anyhow::anyhow!(
+        "the {kind} prop `{key}` would replace the head that Laravel Rust shares as the Inertia prop `{name}`: \
+         rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
+    )))
 }
 
 async fn render_prop_failure<M: Middleware>(

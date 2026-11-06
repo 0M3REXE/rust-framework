@@ -302,7 +302,7 @@ impl From<&str> for Password {
 }
 
 #[cfg(feature = "database")]
-mod database;
+crate::db::text_newtype!(PasswordHash);
 
 #[cfg(test)]
 mod tests;

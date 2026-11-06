@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use super::fake::{Delivery, Fakes, QueuedSms};
 use super::{Message, PhoneNumber, SentSms, Sms};
+use crate::Result;
 use crate::context::Context;
 use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::time::Moment;
-use crate::{Error, Result};
 
 /// A text message's recipient and sender, waiting for a message to send. Start one with
 /// [`sms::to`](super::to).
@@ -251,32 +251,11 @@ impl Job for Deliver {
         let config = crate::config();
         let sender = config.sms.sender(&self.sender)?;
 
-        delivery::settle_with(attempt, super::deliver(&self.sender, sender, &sms).await, conflicted)
+        delivery::settle(attempt, super::deliver(&self.sender, sender, &sms).await)
     }
 }
 
 inventory::submit! { crate::queue::__Registration::new::<Deliver>() }
-
-/// Whether Telnyx refused the message with a conflict that retrying can't change, such as a
-/// messaging profile that can't send. Other refusals are [`delivery::refused`]'s.
-fn conflicted(error: &Error) -> bool {
-    error.chain().any(|source| {
-        source
-            .downcast_ref::<crate::http::client::Error>()
-            .and_then(crate::http::client::Error::response)
-            .is_some_and(|response| response.status().as_u16() == 409 && !in_progress(response))
-    })
-}
-
-/// Whether a 409 from Telnyx says a request with the same idempotency key is still running,
-/// which a retry can wait out, rather than a messaging profile that can't send...
-fn in_progress(response: &crate::http::client::Response) -> bool {
-    response.json::<serde_json::Value>().is_ok_and(|body| {
-        body["errors"]
-            .as_array()
-            .is_some_and(|errors| errors.iter().any(|error| error["code"] == "10036"))
-    })
-}
 
 #[cfg(test)]
 mod tests {
@@ -340,16 +319,12 @@ mod tests {
 
                     let error = super::super::to("+15555550123").send("Hi").await.unwrap_err();
 
-                    assert_eq!(
-                        delivery::refused(&error) || conflicted(&error),
-                        permanent,
-                        "HTTP {status}"
-                    );
+                    assert_eq!(delivery::refused(&error), permanent, "HTTP {status}");
                 }
 
                 let _http = client::fake().with("api.telnyx.com/*", client::failed_connection());
                 let error = super::super::to("+15555550123").send("Hi").await.unwrap_err();
-                assert!(!delivery::refused(&error) && !conflicted(&error));
+                assert!(!delivery::refused(&error));
             })
             .await;
     }
