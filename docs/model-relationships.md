@@ -87,7 +87,7 @@ use laravel::inertia::{self, props};
 use crate::models::{Comment, Post};
 
 pub async fn show(Params(id): Params<i64>) -> laravel::Result<inertia::Response> {
-    let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(id).await?;
+    let post = Post::query().with((Post::user, Post::comments)).find_or_fail(id).await?;
 
     let author = &post.user.name;
     let approved = post.comments().filter(Comment::approved.eq(true)).count().await?;
@@ -285,7 +285,7 @@ for post in &posts {
 }
 ```
 
-The query of posts runs first. Then one query loads the users of all those posts, and puts each user in its post's `user` field. To load several relationships, call `with` again: `.with(Post::user).with(Post::comments)`.
+The query of posts runs first. Then one query loads the users of all those posts, and puts each user in its post's `user` field. To load several relationships, pass them as a tuple: `.with((Post::user, Post::comments))`. Each relationship runs its own query.
 
 <a name="nested-eager-loading"></a>
 ### Nested eager loading
@@ -296,7 +296,7 @@ To load the relationships of the related models, call `with` on the relationship
 use crate::models::{Post, User};
 
 let users = User::query()
-    .with(User::posts.with(Post::comments).with(Post::tags))
+    .with(User::posts.with((Post::comments, Post::tags)))
     .get()
     .await?;
 ```
@@ -343,7 +343,7 @@ for post in &posts {
 <a name="loading-into-models-you-already-have"></a>
 ### Loading into models you already have
 
-`load` loads a relationship into a model you already have, such as one from [route model binding](models.md#route-model-binding), or into a `Vec` or slice of models. The `LoadRelations` trait adds `load` to lists, and the prelude imports it:
+`load` loads a relationship into a model you already have, such as one from [route model binding](models.md#route-model-binding), or into a `Vec` or slice of models. `load` takes what `with` takes, including a tuple. The `LoadRelations` trait adds `load` to lists, and the prelude imports it:
 
 ```rust
 use laravel::inertia::{self, props};
@@ -360,7 +360,7 @@ pub async fn show(mut user: User) -> laravel::Result<inertia::Response> {
 ```rust
 let mut users = User::all().await?;
 
-users.load(User::posts).await?;
+users.load((User::posts, User::profile)).await?;
 ```
 
 <a name="reading-loaded-relationships"></a>
@@ -369,7 +369,7 @@ users.load(User::posts).await?;
 A loaded relationship field reads like its value. A `BelongsTo<User>` reads like a `User`, and a `HasMany<Comment>` like a slice of comments:
 
 ```rust
-let post = Post::query().with(Post::user).with(Post::comments).find_or_fail(1).await?;
+let post = Post::query().with((Post::user, Post::comments)).find_or_fail(1).await?;
 
 let author = &post.user.name;
 let count = post.comments.len();

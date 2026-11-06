@@ -506,13 +506,13 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 }
             }
 
-            /// Load `relation` into this model.
+            /// Load `relations` into this model: one relation, or a tuple of them.
             #[track_caller]
-            #vis fn load<'a>(
-                &'a mut self,
-                relation: impl ::laravel::model::IntoEager<Self> + 'a,
-            ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__load(::core::slice::from_mut(self), relation)
+            #vis fn load(
+                &mut self,
+                relations: impl ::laravel::model::IntoEager<Self>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
+                ::laravel::model::__load(::core::slice::from_mut(self), relations)
             }
         }
 
