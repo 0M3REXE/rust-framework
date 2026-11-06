@@ -191,7 +191,7 @@ A model query always selects every column, because the model needs them all, so 
 <a name="filtering-with-typed-columns"></a>
 ### Filtering with typed columns
 
-`#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `group_by`, and `pluck`, and its methods build conditions:
+`#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `pluck`, and the list that `group_by` takes, as in `group_by([Post::user_id])`. Its methods build conditions:
 
 | Method | Columns | SQL |
 | --- | --- | --- |
@@ -414,7 +414,7 @@ Two field attributes change how a field fills:
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
 
-To keep using `input` after the create, fill from a reference with `..&input`. The create fills the columns with clones of the fields, so you can still read any field afterward, such as a `#[fill(skip)]` field that you handle yourself:
+To keep using `input` after the create, fill from a reference with `..&input`. The create fills the columns with clones of the fields, so you can still read any field afterward, such as a `#[fill(skip)]` field that you handle yourself. This example attaches tags through a [`#[belongs_to_many]` relationship](model-relationships.md#belongs-to-many), a `pub tags: BelongsToMany<Tag>` field on `Post`:
 
 ```rust
 use crate::models::Tag;
@@ -580,7 +580,7 @@ To update many rows without loading them, use the query builder: `Post::query().
 
 An `Option` field fills NULL when the request leaves it out. That suits an HTML form, which sends every field and turns an empty text input into `null`. A JSON `PATCH` request, or an Inertia form that sends only the changed fields, leaves the other fields out, so an `Option` field would clear their columns.
 
-Declare those fields as `Sometimes<T>`. A field the request leaves out is `Sometimes::Missing`, and `..input` skips it, so the column keeps its value. A field the request sends is `Sometimes::Present`. For a `Sometimes<Option<T>>` field, a `null` is `Present(None)`, which clears the column:
+Declare those fields as `Sometimes<T>`. A field the request leaves out is `Sometimes::Missing`, and `..input` skips it, so the column keeps its value. A field the request sends is `Sometimes::Present`. For a `Sometimes<Option<T>>` field, a `null` is `Present(None)`, which clears the column. This profile form assumes you've added a nullable `bio` column to `users` and a `pub bio: Option<String>` field to `User`:
 
 ```rust
 use laravel::auth::Authenticated;
@@ -649,6 +649,8 @@ update!(post { votes -= 1 }).await?;
 As with creates, `post.update()` returns a builder with a setter for each column, along with `fill`, `increment`, and `decrement`. In the `update` handler above, this version also hides a post that readers voted down:
 
 ```rust
+use laravel::time::Timestamp;
+
 let hide = post.votes < -10;
 let mut update = post.update().fill(input);
 
@@ -904,7 +906,7 @@ async fn users_can_delete_their_posts(app: Application) -> laravel::Result<()> {
     let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "secret" }).await?;
     let post = create!(Post { title: "Hello", user: &user }).await?;
 
-    app.delete(format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
+    app.delete(&format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
 
     app.assert_database_missing("posts", json!({ "id": post.id })).await;
 

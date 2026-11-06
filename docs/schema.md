@@ -356,7 +356,7 @@ pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
 
-Each drop method takes the index's name, or its columns as a list, which name it by convention:
+Drop an index by its name, or by its columns as a list, which name it by convention:
 
 ```rust
 tx.schema()
@@ -368,7 +368,7 @@ tx.schema()
     .await?;
 ```
 
-The drop methods are `drop_primary`, `drop_unique`, `drop_index`, `drop_full_text`, `drop_spatial_index`, and `drop_vector_index`.
+The drop methods are `drop_unique`, `drop_index`, `drop_full_text`, `drop_spatial_index`, and `drop_vector_index`. `drop_primary()` takes no arguments, because a table has only one primary key.
 
 <a name="changing-large-tables"></a>
 ### Changing large tables
