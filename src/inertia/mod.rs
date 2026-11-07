@@ -710,6 +710,10 @@ impl ::inertia::Session for crate::session::Session {
 
         serde_json::to_value(bags).ok()
     }
+
+    async fn forget(&self, key: &str) {
+        Self::forget(self, key);
+    }
 }
 
 #[cfg(test)]
