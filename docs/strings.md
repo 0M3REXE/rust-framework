@@ -14,26 +14,30 @@
 <a name="introduction"></a>
 ## Introduction
 
-Turning a post's title into a URL slug or a field name into a column name should take one call, and with Laravel Rust it does. The string helpers are methods on every `&str` and `String`, provided by the `Str` trait, which the [prelude](README.md#the-prelude) imports for you:
+While building your application, you'll often reshape a string before you store or show it. A post's title becomes the slug in its URL, a form field's name becomes a label in an error message, and a long comment becomes a one-line preview. The `Str` trait adds helpers for these as methods on every `&str` and `String`. The [prelude](README.md#the-prelude) imports the trait, so you may call them anywhere in your application:
 
 ```rust
-use laravel::str::Str;
+use laravel::prelude::*;
 
-let slug = "Laravel Rust Is Here!".slug();             // laravel-rust-is-here
-let column = "createdAt".snake();                       // created_at
-let heading = "email_notification_sent".headline();     // Email Notification Sent
-let file = "app/Http/Kernel.rs".after_last("/");        // Kernel.rs
+let slug = "My First Post".slug();                                       // my-first-post
+let label = "first_name".headline();                                     // First Name
+let table = "BlogPost".snake().plural();                                 // blog_posts
+let preview = "Thanks for the detailed write-up on queues".limit(20);    // Thanks for the detai...
 ```
 
-Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, borrow it and return a `&str`. The rest return a new `String`.
+In a file without the prelude, import the trait with `use laravel::str::Str`.
+
+Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, borrow it and return a `&str`, which can't outlive the original. The rest return a new `String`.
 
 <a name="available-methods"></a>
 ## Available methods
 
-The tables below show the methods applications use most. The `Str` trait's Rustdoc describes each one in full.
+The tables below list every method the `Str` trait adds, grouped by what you'd use it for. The trait's Rustdoc describes each one in full.
 
 <a name="case"></a>
 ### Case
+
+Case conversions move a name from one convention to another, such as a struct's name to a table name, or a column to a heading:
 
 | Method | Result |
 | --- | --- |
@@ -69,6 +73,8 @@ A slug keeps accented letters, so `"Café".slug()` is `café`. To drop the accen
 <a name="substrings"></a>
 ### Substrings
 
+These methods cut a string at a search string, a prefix, a suffix, or a number of characters:
+
 | Method | Result |
 | --- | --- |
 | `"app/Http/Kernel".after("/")` | `Http/Kernel` |
@@ -81,7 +87,7 @@ A slug keeps accented letters, so `"Café".slug()` is `café`. To drop the accen
 | `"Photograph.rs".chop_end(".rs")` | `Photograph` |
 | `"Build something amazing!".take(5)` | `Build` |
 
-When the string doesn't contain the search, these return the whole string.
+When the string doesn't contain the search, these methods return the whole string.
 
 <a name="replacing"></a>
 ### Replacing
@@ -95,10 +101,14 @@ When the string doesn't contain the search, these return the whole string.
 | `"Hello World".replace_end("World", "Laravel")` | `Hello Laravel` |
 | `"Tacos are great!".swap(&[("Tacos", "Burritos"), ("great", "fantastic")])` | `Burritos are fantastic!` |
 
-To replace only the first match, use the standard library's `replacen(search, replace, 1)`.
+`start` and `finish` add the prefix or suffix only when the string doesn't already have it, so `"/this/string".start("/")` is still `/this/string`. `replace_start` and `replace_end` change the text only when the string starts or ends with the search.
+
+To replace every match, use the standard library's `replace`. To replace only the first, use `replacen(search, replace, 1)`.
 
 <a name="shortening-and-wrapping"></a>
 ### Shortening and wrapping
+
+When you show a long post or comment in a list, you'll want a preview that fits. `limit` cuts to a number of characters and `words` cuts to a number of words:
 
 | Method | Result |
 | --- | --- |
@@ -110,7 +120,7 @@ To replace only the first match, use the standard library's `replacen(search, re
 | `"The quick brown fox".word_wrap(10)` | `The quick\nbrown fox` |
 | `"Hello   world".word_count()` | `2` |
 
-`limit` and `words` add the ending only when they cut the string. `excerpt` returns `None` when the phrase isn't there.
+`limit` and `words` add the ending only when they cut the string, and the ending doesn't count toward the limit. `excerpt` returns the phrase with up to `radius` characters on each side, or `None` when the phrase isn't there.
 
 <a name="padding-masking-and-cleaning"></a>
 ### Padding, masking, and cleaning
@@ -126,10 +136,12 @@ To replace only the first match, use the standard library's `replacen(search, re
 | `"The   Laravel   Framework".deduplicate(' ')` | `The Laravel Framework` |
 | `"(555) 123-4567".digits()` | `5551234567` |
 
+`mask` takes a range of character positions, counted from the start. To show only the last four digits of a 16-digit card number, mask `..12`. When the string is already as wide as the width you pass, the padding methods return it unchanged.
+
 <a name="matching"></a>
 ### Matching
 
-`resembles` checks a string against a pattern in which `*` matches any characters, including none. The match is case-sensitive and covers the whole string:
+`resembles` checks a string against a pattern in which `*` matches any characters, including none. The match is case-sensitive and must cover the whole string, which makes it useful for checking a path against a list of patterns:
 
 ```rust
 "posts/1/edit".resembles("posts/*");   // true
@@ -137,12 +149,12 @@ To replace only the first match, use the standard library's `replacen(search, re
 "posts".resembles("posts/*");          // false
 ```
 
-For anything more, use the [`regex`](https://docs.rs/regex) crate.
+For a plain substring, prefix, or suffix, use the standard library's `contains`, `starts_with`, and `ends_with`. For more complex patterns, use the [`regex`](https://docs.rs/regex) crate.
 
 <a name="random-strings-and-identifiers"></a>
 ## Random strings and identifiers
 
-The `laravel::str` module also has functions for random strings and unique IDs, drawn from the operating system's secure random number generator:
+When you send an invitation link or create an API token, you need a value that nobody can guess. The `laravel::str` module's functions make random strings and unique IDs from the operating system's secure random number generator:
 
 ```rust
 use laravel::str;
@@ -154,4 +166,6 @@ let ordered = str::uuid7();          // a version 7 UUID, which sorts by time
 let ulid = str::ulid();              // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
 ```
 
-`uuid7` and `ulid` start with the current time, so they sort by when you created them. That makes them good primary keys, because new rows go at the end of the index. Laravel Rust's database layer and route parameters accept both the `Uuid` and `Ulid` types, which `laravel::str` re-exports.
+`uuid7` and `ulid` start with the current time, so they sort by when you created them. Prefer them over `uuid` for primary keys, because new rows go at the end of the index instead of at random places in it.
+
+`laravel::str` re-exports the `Uuid` and `Ulid` types, and models, queries, and route parameters accept both. A model with a `Uuid` or `Ulid` key generates one for you when you create it, as [Primary keys](models.md#primary-keys) describes, so you need `uuid7` and `ulid` only for IDs outside a model's key.
