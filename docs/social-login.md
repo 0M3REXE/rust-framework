@@ -161,11 +161,13 @@ pub async fn redirect(Params(provider): Params<Provider>) -> laravel::Result<Red
 
 `Params<Provider>` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. A provider whose client ID and secret you haven't set gets a `404` too, and a warning in your log names the variables to set.
 
-Link to the redirect route from your login page. Use a plain `<a>` tag rather than Inertia's `<Link>`, because the browser has to leave your application to reach the provider, and `<Link>` would fetch the redirect in the background instead:
+Link to the redirect route from your login page. Inertia's `<Link>` works as well as a plain `<a>` tag. For a `<Link>` visit, `social::redirect` tells Inertia to leave your application with a full page load, since a background request can't follow the redirect to the provider:
 
-```html
-<a href="/auth/google/redirect">Continue with Google</a>
-<a href="/auth/microsoft/redirect">Continue with Microsoft</a>
+```tsx
+import { Link } from "@inertiajs/react";
+
+<Link href="/auth/google/redirect">Continue with Google</Link>
+<Link href="/auth/microsoft/redirect">Continue with Microsoft</Link>
 ```
 
 <a name="logging-the-user-in"></a>

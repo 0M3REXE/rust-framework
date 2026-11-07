@@ -123,8 +123,8 @@ impl Message {
         }
     }
 
-    /// Send from this number, short code, or alphanumeric sender ID, in place of `SMS_FROM`. An
-    /// empty value or one with control characters fails the send.
+    /// Send from this number, short code, or alphanumeric sender ID, in place of the sender's
+    /// `from` and `SMS_FROM`. An empty value or one with control characters fails the send.
     pub fn from(mut self, from: impl Into<String>) -> Self {
         self.from = Some(from.into());
         self
@@ -184,8 +184,9 @@ impl Sms {
         &self.id
     }
 
-    /// The number or sender ID the message comes from: the message's own, `SMS_FROM`, or
-    /// `None` for a sender that picks one itself, such as a Telnyx messaging profile.
+    /// The number or sender ID the message comes from: the message's own, the sender's,
+    /// `SMS_FROM`, or `None` for a sender that picks one itself, such as a Telnyx messaging
+    /// profile.
     #[must_use]
     pub fn from(&self) -> Option<&str> {
         self.from.as_deref()

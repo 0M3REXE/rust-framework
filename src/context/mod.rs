@@ -116,6 +116,7 @@ pub(crate) struct RequestState {
     query: String,
     referer: Option<String>,
     broadcast_socket: Option<String>,
+    inertia_visit: bool,
     session: Mutex<Option<Session>>,
     #[cfg(feature = "inertia")]
     inertia: Mutex<Option<crate::inertia::Inertia>>,
@@ -134,6 +135,7 @@ impl RequestState {
             query,
             referer,
             broadcast_socket: None,
+            inertia_visit: false,
             session: Mutex::default(),
             #[cfg(feature = "inertia")]
             inertia: Mutex::default(),
@@ -151,6 +153,12 @@ impl RequestState {
 
     pub(crate) fn with_broadcast_socket(mut self, socket: Option<String>) -> Self {
         self.broadcast_socket = socket;
+        self
+    }
+
+    /// Marks the request as an Inertia visit, one with the `X-Inertia` header.
+    pub(crate) fn inertia_visit(mut self, visit: bool) -> Self {
+        self.inertia_visit = visit;
         self
     }
 }
@@ -401,6 +409,11 @@ impl Context {
 
     pub(crate) fn broadcast_socket(&self) -> Option<&str> {
         self.state.request.as_ref()?.broadcast_socket.as_deref()
+    }
+
+    /// Whether the current request is an Inertia visit, which fetches responses in the background.
+    pub(crate) fn is_inertia_visit(&self) -> bool {
+        self.state.request.as_ref().is_some_and(|request| request.inertia_visit)
     }
 
     pub(crate) fn config(&self) -> &Arc<Config> {

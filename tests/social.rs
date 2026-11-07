@@ -166,6 +166,41 @@ async fn google_logins_exchange_the_code_with_pkce_and_read_the_id_token() {
 }
 
 #[tokio::test]
+async fn inertia_visits_leave_for_the_provider_with_a_full_page_load() {
+    let app = configure().create();
+    app.scope(async || {
+        let _http = client::fake().with(
+            "oauth2.googleapis.com/token",
+            json!({
+                "access_token": "ya29.token",
+                "id_token": id_token(json!({
+                    "iss": "https://accounts.google.com",
+                    "aud": "google-id",
+                    "sub": "110169484474386276334",
+                })),
+            }),
+        );
+
+        let started = app.get("/auth/google/redirect").header("x-inertia", "true").await;
+
+        started.assert_status(409);
+        let location = Url::parse(started.header("x-inertia-location").unwrap()).unwrap();
+        assert_eq!(location.host_str(), Some("accounts.google.com"));
+        let state = location
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .unwrap()
+            .1
+            .into_owned();
+
+        finish(&app, Provider::Google, &started, &format!("state={state}&code=4%2F0Ab"))
+            .await
+            .assert_ok();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn callbacks_with_another_state_are_forbidden_and_cancelled_logins_are_denied() {
     let app = configure().create();
     app.scope(async || {
