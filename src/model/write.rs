@@ -412,8 +412,8 @@ impl<M> std::fmt::Debug for Assignments<M> {
     }
 }
 
-/// Columns of model `M` for [`upsert`](super::model): an array of columns of one type, or a
-/// tuple, such as `(User::email, User::votes)`.
+/// Columns of model `M`, which a model's `upsert` takes for `unique_by` and `updates`: an array
+/// of columns of one type, or a tuple of up to six columns, such as `(User::email, User::votes)`.
 pub trait Columns<M> {
     /// The columns' names.
     fn names(self) -> Vec<&'static str>;

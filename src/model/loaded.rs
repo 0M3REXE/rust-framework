@@ -385,7 +385,8 @@ single! {
     /// A model this model refers to with a foreign key, such as a post's author. Declare it with
     /// `#[belongs_to]`.
     ///
-    /// It holds the related model once a query loads it with `with`, and derefs to it.
+    /// It holds the related model once `with` or `load` loads it, and derefs to it. Dereferencing
+    /// it before then panics, and [`try_loaded`](Self::try_loaded) returns `None` instead.
     /// `BelongsTo<User>` needs a foreign key that isn't an `Option`, and loading it fails when no
     /// user has the key. `BelongsTo<Option<User>>` derefs to `Option<User>`, for a foreign key
     /// that is an `Option`.
@@ -425,7 +426,8 @@ single! {
     /// A model that refers to this model with a foreign key, when there is one of them, such as a
     /// user's profile. Declare it with `#[has_one]`.
     ///
-    /// It holds the related model once a query loads it with `with`, and derefs to it.
+    /// It holds the related model once `with` or `load` loads it, and derefs to it. Dereferencing
+    /// it before then panics, and [`try_loaded`](Self::try_loaded) returns `None` instead.
     /// `HasOne<Profile>` fails to load when the parent has no profile. `HasOne<Option<Profile>>`
     /// derefs to `Option<Profile>`.
     HasOne
@@ -435,8 +437,10 @@ list! {
     /// The models that refer to this model with a foreign key, such as a user's posts. Declare it
     /// with `#[has_many]`.
     ///
-    /// It holds the related models once a query loads them with `with`, and derefs to a slice of
-    /// them. After `with_count`, [`count`](Self::count) returns their number without loading them.
+    /// It holds the related models once `with` or `load` loads them, and derefs to a slice of
+    /// them. Dereferencing it before then panics, and [`try_loaded`](Self::try_loaded) returns
+    /// `None` instead. After `with_count`, [`count`](Self::count) returns their number without
+    /// loading them.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -472,7 +476,9 @@ list! {
     /// The models that this model is linked to through a join table, such as a post's tags.
     /// Declare it with `#[belongs_to_many]`.
     ///
-    /// It holds the related models once a query loads them with `with`, and derefs to a slice of
-    /// them. After `with_count`, [`count`](Self::count) returns their number without loading them.
+    /// It holds the related models once `with` or `load` loads them, and derefs to a slice of
+    /// them. Dereferencing it before then panics, and [`try_loaded`](Self::try_loaded) returns
+    /// `None` instead. After `with_count`, [`count`](Self::count) returns their number without
+    /// loading them.
     BelongsToMany
 }

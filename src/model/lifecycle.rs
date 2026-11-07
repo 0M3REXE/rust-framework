@@ -60,7 +60,8 @@ pub trait Hooks: Sized + Send + Sync + 'static {
     /// Runs before a create inserts a row, with the columns about to be inserted. Change them
     /// with [`Draft::set`].
     ///
-    /// The key, when the database or Rust generates it, and the timestamps aren't in the draft.
+    /// The draft leaves out the timestamps, and the key when the database assigns it or
+    /// [`ModelKey`](super::ModelKey) generates it.
     ///
     /// # Errors
     /// An error stops the insert, and the caller gets it.
@@ -81,7 +82,8 @@ pub trait Hooks: Sized + Send + Sync + 'static {
     /// Runs before `delete` or `destroy` deletes the model's row.
     ///
     /// # Errors
-    /// An error stops the delete, and `delete` returns it.
+    /// An error stops the delete, and `delete` or `destroy` returns it. `destroy` keeps the rows
+    /// it deleted before the error.
     fn deleting(&self) -> impl Future<Output = Result<()>> + Send {
         async { Ok(()) }
     }
@@ -440,8 +442,8 @@ pub struct Created<M> {
     pub model: M,
 }
 
-/// The event that an update dispatches after writing changes. It dispatches none when nothing
-/// changed.
+/// The event that an update dispatches after writing changes. An update that changes nothing
+/// dispatches none.
 ///
 /// In a queued listener, `model` is the row as the worker reads it, and `changes` holds only the
 /// names of the changed columns.
