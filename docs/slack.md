@@ -1,7 +1,6 @@
 # Slack
 
 - [Introduction](#introduction)
-- [Configuration](#configuration)
 - [Setting up a Slack app](#setting-up-a-slack-app)
 - [Routing notifications](#routing-notifications)
 - [Writing messages](#writing-messages)
@@ -23,7 +22,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Slack is where many teams already watch for deploys, payments, and alerts. Laravel Rust sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages, with sections, fields, images, and buttons. A button may also run your code when someone clicks it, such as refunding an invoice.
+Many teams already watch Slack for deploys, payments, and alerts, so it's often the best place to tell them something happened. Laravel Rust sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages, with sections, fields, images, and buttons. A button may also run your code when someone clicks it, such as to refund an invoice from the message that reports the payment.
 
 Say your application has a `Team` model. This notification tells a team that their site was deployed:
 
@@ -48,24 +47,12 @@ impl Deployed {
 }
 ```
 
-You send it like any other notification, as in `notification::to(&team).send(deployed)`, once the team has a [Slack route](#routing-notifications).
-
-<a name="configuration"></a>
-## Configuration
-
-Two environment variables configure Slack:
-
-| Variable | What it is |
-| --- | --- |
-| `SLACK_BOT_TOKEN` | The bot token that posts your messages. `SLACK_BOT_USER_OAUTH_TOKEN` works too. |
-| `SLACK_SIGNING_SECRET` | The secret that checks the requests Slack sends when someone clicks a button. |
-
-An application that posts only to its customers' workspaces stores a token for each workspace instead, and may leave `SLACK_BOT_TOKEN` unset. See [Posting to your users' workspaces](#posting-to-your-users-workspaces).
+You send it like any other notification, as in `notification::to(&team).send(deployed)`, once you've [set up a Slack app](#setting-up-a-slack-app) and given the team a [Slack route](#routing-notifications).
 
 <a name="setting-up-a-slack-app"></a>
 ## Setting up a Slack app
 
-A Slack app posts your messages. To post to your own workspace, such as alerts for your team:
+Before you send Slack messages, create a Slack app. The app is the bot that posts your messages, and its token goes in `SLACK_BOT_TOKEN`. To post to your own workspace, such as alerts for your team:
 
 1. Open [Your Apps](https://api.slack.com/apps), select **Create New App**, then **From scratch**. Name the app and pick your workspace.
 2. Open **OAuth & Permissions**. Under **Bot Token Scopes**, add `chat:write`.
@@ -74,6 +61,8 @@ A Slack app posts your messages. To post to your own workspace, such as alerts f
 5. Invite the app to each channel it posts to, by typing `/invite @YourApp` in the channel.
 
 To post to any public channel without an invitation, add the `chat:write.public` scope too. Private channels always need the invitation.
+
+When your messages have buttons or menus, you'll also set `SLACK_SIGNING_SECRET`, as [Receiving interactions](#receiving-interactions) describes. An application that posts only to its customers' workspaces stores a token for each workspace instead, and may leave `SLACK_BOT_TOKEN` unset. See [Posting to your users' workspaces](#posting-to-your-users-workspaces).
 
 <a name="routing-notifications"></a>
 ## Routing notifications
@@ -91,16 +80,16 @@ impl ReceivesSlack for Team {
 }
 ```
 
-`Route::channel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they survive renames. To find a channel's ID, open the channel's details in Slack. The ID is at the bottom. A user ID, such as `U0123ABCDEF`, posts to the user's direct messages with your app, once you turn on the **Messages Tab** under **App Home**.
+When `slack_route` returns `None`, as it does here for a team that hasn't picked a channel, the notifiable doesn't receive Slack messages.
 
-`Route::webhook(url)` posts to an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead, which needs no token. Each webhook posts to the one channel chosen when the webhook was made.
+`Route::channel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they still work after someone renames the channel. You'll find a channel's ID at the bottom of its details in Slack. A user ID, such as `U0123ABCDEF`, posts to the user's direct messages with your app, once you turn on the **Messages Tab** under **App Home**.
 
-When `slack_route` returns `None`, the notifiable doesn't receive Slack messages.
+`Route::webhook(url)` posts to an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead, which needs no token. Each webhook posts to the one channel that was chosen when the webhook was made.
 
 <a name="writing-messages"></a>
 ## Writing messages
 
-A `slack::Message` starts with its text. Slack shows the text in notifications, and screen readers read it instead of the blocks, so make it say what the blocks say:
+A notification's `slack` method returns a `slack::Message`, which starts with its text. Slack shows the text in desktop and mobile notifications, and screen readers read it instead of the blocks, so make it say what the blocks say:
 
 ```rust
 use laravel::slack::Message;
@@ -111,7 +100,7 @@ let message = Message::new("Invoice #42 was paid by Taylor");
 <a name="text-and-escaping"></a>
 ### Text and escaping
 
-Slack reads `&`, `<`, and `>` as markup: `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel Rust escapes these characters in every string you give a message, so a customer who names themselves `<!channel>` can't notify your whole channel. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
+Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel Rust escapes these characters in every string you give a message, so a customer who names themselves `<!channel>` can't notify your whole channel. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
 
 To send mentions, links, and dates, build `slack::Markdown`, which Laravel Rust sends as it is:
 
@@ -141,7 +130,7 @@ Never pass text that users wrote to `Markdown::raw`.
 <a name="blocks"></a>
 ### Blocks
 
-Each method adds a block, in order:
+Each of `Message`'s block methods adds a block below the ones before it:
 
 ```rust
 use laravel::slack::{Button, Image, Message, Section};
@@ -182,12 +171,14 @@ To preview a message while you design it, print `message.builder_url()`. It link
 <a name="message-options"></a>
 ### Message options
 
-`thread(ts)` replies in the thread of the message with that timestamp, and `reply_broadcast()` shows the reply in the channel too. `unfurl_links(false)` and `unfurl_media(false)` turn off previews. `username(name)`, `icon_emoji(":rocket:")`, and `icon_url(url)` change who the message appears to come from, which needs the `chat:write.customize` scope and doesn't work with webhooks.
+A message has a few options besides its blocks. `thread(ts)` replies in the thread of the message with that timestamp, and `reply_broadcast()` shows the reply in the channel too. `unfurl_links(false)` and `unfurl_media(false)` turn off Slack's previews of links and media.
+
+To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `icon_emoji(":rocket:")`, or `icon_url(url)`. These need the `chat:write.customize` scope, and webhooks ignore them.
 
 <a name="slacks-limits"></a>
 ### Slack's limits
 
-Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel Rust checks each message as the notification builds it, so a message over a limit fails the send, and your tests, before anything is sent. The error names the block:
+Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel Rust checks each message against these limits before it sends anything, so a message over a limit fails in your tests rather than only in production. The error names the block:
 
 ```text
 the Slack message can't be sent: block 3 (section): text has 3,214 characters; Slack allows 3,000
@@ -198,12 +189,12 @@ When Slack refuses a message for another reason, the send fails with Slack's err
 <a name="buttons-and-menus"></a>
 ## Buttons and menus
 
-When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel Rust checks that Slack signed it, then runs the button's action, which may update the message or reply to the person who clicked.
+Some messages ask for a response, such as a payment alert with a **Refund** button or an incident with a menu to set its priority. When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel Rust checks that Slack signed the request, then runs the button's action, which may update the message or reply to the person who clicked.
 
 <a name="receiving-interactions"></a>
 ### Receiving interactions
 
-1. Add a route for `slack::interactions` to your `api` routes, which skip CSRF protection:
+1. Add a route for `slack::interactions` to `routes::api`, whose routes skip CSRF protection:
 
     ```rust
     use laravel::slack;
@@ -221,9 +212,10 @@ Slack waits only three seconds for an answer, so `slack::interactions` queues ea
 <a name="writing-actions"></a>
 ### Writing actions
 
-An action is a serializable struct with `#[slack::action]` on the `impl` that holds its async `handle` method. Say your users table has a nullable `slack_id` column and an `is_admin` column, and your application has an `Invoices` service. This action refunds an invoice when an admin clicks its button:
+An action is a serializable struct with `#[slack::action]` on the `impl` that holds its async `handle` method. Say your users table has a nullable `slack_id` column and an `is_admin` column, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
 
 ```rust
+use laravel::model::update;
 use laravel::slack::{self, Interaction};
 
 #[derive(Serialize, Deserialize)]
@@ -233,7 +225,7 @@ pub struct Refund {
 
 #[slack::action]
 impl Refund {
-    async fn handle(self, interaction: &Interaction, invoices: Inject<Invoices>) -> laravel::Result<()> {
+    async fn handle(self, interaction: &Interaction) -> laravel::Result<()> {
         let user = User::first_where(User::slack_id.eq(interaction.user_id())).await?;
 
         let Some(user) = user else {
@@ -244,7 +236,9 @@ impl Refund {
             return interaction.reply("Only admins can refund invoices.").await;
         }
 
-        invoices.refund(self.invoice_id).await?;
+        let mut invoice = Invoice::find_or_fail(self.invoice_id).await?;
+
+        update!(invoice { refunded_at: laravel::now() }).await?;
 
         interaction
             .update(slack::markdown!("Invoice #{} refunded by {}", self.invoice_id, slack::mention(interaction.user_id())))
@@ -253,7 +247,7 @@ impl Refund {
 }
 ```
 
-A button holds the action, and Slack sends it back with each click:
+Put the action in a button, and Slack sends it back with each click:
 
 ```rust
 use laravel::slack::Button;
@@ -263,14 +257,14 @@ Button::action("Refund", Refund { invoice_id: 42 }).danger().confirm("Refund $1,
 
 `handle` takes `self`, and optionally an `&Interaction`, `Inject<T>` services, and `Section<T>` config sections. It returns `()` or `laravel::Result<()>`.
 
-The action's fields travel inside the message, so keep them to IDs. Slack signs each request, so nobody can change the fields, but anyone who can see the message can click it. Always check in `handle` that the person who clicked may do what the action does, as above.
+The message stores the action's fields, so keep them to IDs and load the rest in `handle`. Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `handle` that the person who clicked may do what the action does, as `Refund` does above.
 
-The action runs as a [queued job](queues.md), so `#[slack::action(..)]` takes the same options as [`#[job]`](queues.md#job-options), such as `queue = "slack"` and `tries = 3`. Slack sends the action's name back with each click, and the name defaults to the type's path. Before you move or rename an action, give it its old path with `name = ".."`, or the buttons in messages already sent stop working.
+The action runs as a [queued job](queues.md), so `#[slack::action(..)]` takes the same options as [`#[job]`](queues.md#job-options), such as `queue = "slack"` and `tries = 3`. Slack sends the action's name back with each click, and the name defaults to the type's path. Before you move or rename an action, give it its old path with `name = ".."`. Otherwise the buttons in messages you've already sent stop working.
 
 <a name="menus"></a>
 ### Menus
 
-A `Select` lists options, each with an action of the same type. Picking one runs its action. Say your application has a `SetPriority` action with an `incident_id` and a `level`:
+A `Select` lists options, each with an action of the same type, and picking an option runs its action. Say your application has a `SetPriority` action, written like `Refund`, whose fields are an `incident_id` and a `level` from your own `Level` enum:
 
 ```rust
 use laravel::slack::Select;
@@ -300,7 +294,7 @@ Put menus in `actions`, or beside a section's text with `accessory`.
 | `update(message)` | Replaces the message that holds the button or menu |
 | `delete()` | Deletes the message that holds the button or menu |
 
-`reply` and `update` take a `slack::Message` or text. Slack accepts up to five replies to a click, within 30 minutes. To post later, send a notification.
+`reply` and `update` take a `slack::Message` or text. Slack accepts up to five replies to a click, within 30 minutes of it. To post after that, send a notification.
 
 <a name="posting-to-your-users-workspaces"></a>
 ## Posting to your users' workspaces
@@ -312,8 +306,10 @@ A platform that notifies its customers, such as with deployment messages in each
 
 1. In your app's settings, open **OAuth & Permissions**. Under **Redirect URLs**, add your callback URL, such as `https://example.com/slack/callback`. It must use HTTPS.
 2. Add the bot token scopes your app needs, such as `chat:write` and `incoming-webhook`. With `incoming-webhook`, the person who adds the app picks a channel on Slack's consent screen.
-3. Open **Manage Distribution** and activate public distribution. Your app can then be added to other workspaces without a listing in the Slack Marketplace.
-4. Copy the **Client ID** and **Client Secret** from **Basic Information** into a [config section](configuration.md#your-own-config-sections) of your own:
+3. Open **Manage Distribution** and activate public distribution. Other workspaces can then add your app without a listing in the Slack Marketplace.
+4. Copy the **Client ID** and **Client Secret** from **Basic Information** into `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`.
+
+Your application reads them through a [config section](configuration.md#your-own-config-sections) of your own:
 
 ```rust
 use laravel::config::Section;
@@ -331,9 +327,9 @@ pub struct SlackApp {
 <a name="adding-the-app-to-a-workspace"></a>
 ### Adding the app to a workspace
 
-Two routes add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first stores a random `state` in the session, and the second checks it, so another site can't connect its workspace to your customer's team.
+Two handlers add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first stores a random `state` in the session, and the second checks it, so another site can't connect its own workspace to your customer's team.
 
-Say each user belongs to a team through a `team_id` column, and your teams table has nullable `slack_channel_id` and `slack_bot_token` columns. The callback stores the channel the customer picked, and the bot token, encrypted:
+Say each user belongs to a team through a `team_id` column, and your teams table has nullable `slack_channel_id` and `slack_bot_token` columns. The callback stores the channel the customer picked and the bot token, encrypted:
 
 ```rust
 use laravel::auth::Authenticated;
@@ -397,7 +393,20 @@ pub async fn callback(app: Section<SlackApp>, user: Authenticated<User>, request
 
 When the customer cancels, Slack sends them back with an `error` query parameter instead of a `code`, so the callback responds with a `400`.
 
-Link to the first route with an **Add to Slack** button on your team's settings page:
+Register both handlers in `routes::web`, which provides the session, for signed-in users. Say the handlers live in `http::handlers::slack_app`:
+
+```rust
+use laravel::auth::Authenticate;
+
+pub fn routes(route: &mut Router) {
+    route.middleware(Authenticate).group(|route| {
+        route.get("/slack/connect", slack_app::connect);
+        route.get("/slack/callback", slack_app::callback);
+    });
+}
+```
+
+Then link to the first route with an **Add to Slack** button on your team's settings page:
 
 ```html
 <a href="/slack/connect">Add to Slack</a>
@@ -423,12 +432,12 @@ impl ReceivesSlack for Team {
 }
 ```
 
-To post to another channel later, such as one the team picks in your settings, store that channel's ID instead. Ask the team to invite your app to the channel with `/invite @YourApp`, unless the app has the `chat:write.public` scope and the channel is public.
+Teams often want their messages in another channel later, such as one they pick on your settings page. Store that channel's ID in `slack_channel_id` instead, and ask the team to invite your app to the channel with `/invite @YourApp`. A public channel needs no invitation when the app has the `chat:write.public` scope.
 
 <a name="testing"></a>
 ## Testing
 
-The [notification fake](notifications.md#testing) records Slack messages with the rest of a notification. `message::<Slack>()` returns the message that was built:
+You'll want to check that the right teams hear about the right events without posting to a real workspace. The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification, and `message::<Slack>()` returns the message that was built:
 
 ```rust
 use laravel::model::create;
@@ -450,4 +459,4 @@ async fn deploying_notifies_the_team(app: Application) -> laravel::Result<()> {
 }
 ```
 
-A message over Slack's limits fails the test, as it would fail a real send. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
+A message over [Slack's limits](#slacks-limits) fails the test, as it would fail a real send. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
