@@ -1215,6 +1215,68 @@ async fn definitions_and_listings_stay_in_utc_across_local_dst_transitions() {
     assert_eq!(list[1]["next_due_date"], "2026-03-09 02:30:00 +00:00");
 }
 
+#[tokio::test]
+async fn a_task_timezone_keeps_its_local_time_and_window_across_dst() {
+    let app = configure()
+        .with_schedule(|schedule, _| {
+            schedule
+                .call(|records: Inject<Records>| async move {
+                    records.push("report");
+                })
+                .name("report")
+                .daily_at("08:00")
+                .timezone("America/Chicago");
+            schedule
+                .call(|records: Inject<Records>| async move {
+                    records.push("window");
+                })
+                .name("window")
+                .between("08:00", "08:00")
+                .timezone("America/Chicago");
+        })
+        .create();
+    for (time, expected) in [
+        ("2026-01-15T13:00:00Z", None),
+        ("2026-01-15T14:00:00Z", Some(["report", "window"])),
+        ("2026-03-08T14:00:00Z", None),
+        ("2026-03-09T13:00:00Z", Some(["report", "window"])),
+        ("2026-07-01T14:00:00Z", None),
+    ] {
+        at(&app, time);
+        app.command("schedule:run").await.assert_successful();
+        let mut ran = records(&app).await;
+        ran.sort_unstable();
+        match expected {
+            Some(expected) => assert_eq!(ran, expected, "{time}"),
+            None => assert!(ran.is_empty(), "{time}: {ran:?}"),
+        }
+        app.resolve::<Records>().await.clear();
+    }
+
+    at(&app, "2026-01-15T15:00:00Z");
+    let list = app.command("schedule:list --json").await;
+    let list: serde_json::Value = serde_json::from_str(list.output()).unwrap();
+    assert_eq!(list[0]["timezone"], "America/Chicago");
+    assert_eq!(list[0]["next_due_date"], "2026-01-16 08:00:00 -06:00");
+    assert_eq!(list[0]["next_due_date_human"], "23 hours from now");
+    app.command("schedule:list")
+        .await
+        .assert_output_contains("2026-01-16 14:00:00");
+
+    let error = configure()
+        .with_schedule(|schedule, _| {
+            schedule.call(|| async {}).name("lost").timezone("Mars/Olympus_Mons");
+        })
+        .try_create()
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("scheduled task `lost`: unknown timezone `Mars/Olympus_Mons`"),
+        "{error}"
+    );
+}
+
 async fn prune() {}
 
 #[tokio::test]

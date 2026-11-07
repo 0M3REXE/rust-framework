@@ -369,7 +369,7 @@ impl List {
                     }
                     row.push(Cell::new(task.next_run(now).map_or_else(
                         || "No occurrence within four years".to_owned(),
-                        |next| next.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                        |next| next.timestamp().strftime("%Y-%m-%d %H:%M:%S").to_string(),
                     )));
                     row
                 }),
@@ -386,7 +386,7 @@ struct JsonListing<'a> {
     description: Option<&'a str>,
     next_due_date: String,
     next_due_date_human: String,
-    timezone: &'static str,
+    timezone: &'a str,
     has_mutex: bool,
     repeat_seconds: Option<u8>,
     environments: &'a [String],
@@ -410,7 +410,7 @@ impl<'a> JsonListing<'a> {
             description: task.name.as_deref(),
             next_due_date: due_date(&next),
             next_due_date_human: from_now(now, &next)?,
-            timezone: "UTC",
+            timezone: task.timezone_name(),
             has_mutex,
             repeat_seconds: task.repeat_seconds,
             environments: &task.environments,
@@ -424,7 +424,7 @@ fn due_date(time: &Zoned) -> String {
 }
 
 fn from_now(now: Timestamp, next: &Zoned) -> Result<String> {
-    let current = now.to_zoned(jiff::tz::TimeZone::UTC);
+    let current = now.to_zoned(next.time_zone().clone());
     let months = (i64::from(next.year()) - i64::from(current.year())) * 12 + i64::from(next.month())
         - i64::from(current.month())
         - i64::from((next.day(), next.time()) < (current.day(), current.time()));
