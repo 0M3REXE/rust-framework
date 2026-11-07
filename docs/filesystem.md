@@ -153,13 +153,12 @@ Reading a missing file fails with `storage::NotFound`. Returned from a handler, 
 
 ```rust
 use laravel::prelude::*;
-use laravel::storage::{self, NotFound};
+use laravel::storage::{self, Bytes, NotFound};
 
-pub async fn show(Params(name): Params<String>) -> laravel::Result<Response> {
+pub async fn show(Params(name): Params<String>) -> laravel::Result<Bytes> {
     match storage::get(&format!("reports/{name}")).await {
-        Ok(contents) => Ok(contents.into_response()),
         Err(error) if error.is::<NotFound>() => Err(laravel::abort(404)),
-        Err(error) => Err(error),
+        contents => contents,
     }
 }
 ```
