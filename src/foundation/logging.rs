@@ -59,6 +59,11 @@ impl LogLayers {
     /// logger's [guard](LogGuard) shuts the provider down, which exports
     /// the spans it holds.
     ///
+    /// [`Application::run`](crate::Application::run) installs the logger
+    /// before its Tokio runtime starts, and a batch exporter runs on its own
+    /// thread. An exporter that needs a Tokio runtime, such as OTLP over gRPC
+    /// with `tonic`, panics.
+    ///
     /// ```no_run
     /// use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
     ///
