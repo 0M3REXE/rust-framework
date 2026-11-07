@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 /// A directory's files, embedded in the binary by
 /// [`embed!`](crate::embed!): `laravel::embed!("resources/views")`.
 ///
-/// In debug mode, while the directory it was embedded from still exists,
+/// With `APP_DEBUG` on, while the directory it was embedded from still exists,
 /// files are read from that directory instead, so edits show without a rebuild.
 /// Otherwise, as in production, the embedded files are used. Files whose
 /// names start with a dot aren't embedded, and a new file needs a rebuild.

@@ -1,4 +1,4 @@
-//! The extension traits and handler types most code uses, to import at once:
+//! The traits and types most handlers and route files use, in one import:
 //!
 //! ```
 //! use laravel::prelude::*;
@@ -11,9 +11,8 @@
 //! ```
 //!
 //! Its traits add methods to existing types, such as `or_abort` on options,
-//! `snake` on strings, `is_past` on dates and `with_cookie` on responses.
-//! Those methods only work while the trait is in scope.
-//! Its types and helpers are the ones most handlers and route files use. Import everything else
+//! `snake` on strings, `is_past` on dates, and `with_cookie` on responses.
+//! Those methods work only while the trait is in scope. Import everything else
 //! from its module, such as `laravel::foundation::ServiceProvider`, so the module's
 //! name appears at the top of the file.
 //!
