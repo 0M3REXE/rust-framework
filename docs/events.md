@@ -14,7 +14,6 @@
     - [Debouncing listeners](#debouncing-listeners)
 - [Database transactions](#database-transactions)
     - [Running listeners in the transaction](#running-listeners-in-the-transaction)
-- [Broadcasting events](broadcasting.md)
 - [Testing events](#testing-events)
     - [Faking selected events](#faking-selected-events)
     - [Testing a listener](#testing-a-listener)
@@ -23,9 +22,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Events let the parts of your application react to each other without depending on each other. When a customer places an order, your order code dispatches one event, and any number of listeners react to it. One emails the receipt, another writes the audit log, and the order code doesn't need to know about either.
+One action in your application often sets off several others. When a customer places an order, they should get a receipt, the audit log should record the order, and the warehouse should hear about it. If the order code did each of those itself, it would grow with every step you add. Instead, it can dispatch one `OrderPlaced` event, and a listener for each step reacts to it. The order code doesn't know the listeners exist, so adding a step means adding a listener.
 
-An event is a plain Rust struct, and a listener is an async function marked `#[listener]`. Laravel Rust finds your listeners for you, so there's nothing to register.
+An event is a plain Rust struct, and a listener is an async function marked `#[listener]`. Laravel Rust finds your listeners when your application boots, so there's nothing to register. Your models dispatch events of their own when you create, update, or delete them, as [Model events](models.md#events) describes, and [Broadcasting](broadcasting.md) sends events to the browser.
 
 <a name="defining-events"></a>
 ## Defining events
@@ -65,14 +64,7 @@ pub async fn send_receipt(event: Event<OrderPlaced>) -> laravel::Result<()> {
 }
 ```
 
-Like a handler, a listener may take [services](container.md) as `Inject<T>` and [config sections](configuration.md#your-own-config-sections) as `Section<T>`, in any order after the event. Say your application registers an `AuditLog` service:
-
-```rust
-#[listener]
-pub async fn record_order(event: Event<OrderPlaced>, audit: Inject<AuditLog>) -> laravel::Result<()> {
-    audit.record("order.placed", event.order_id).await
-}
-```
+Like a handler, a listener may take [services](container.md) as `Inject<T>` and [config sections](configuration.md#your-own-config-sections) as `Section<T>`, in any order after the event.
 
 <a name="discovering-tagged-listeners"></a>
 ### Discovering tagged listeners
@@ -131,7 +123,7 @@ pub async fn place_order(user: &User, total: i64) -> laravel::Result<Order> {
 }
 ```
 
-The event's listeners run one after another, in the order Laravel Rust registered them, and `dispatch` returns once they've all finished. An event without listeners dispatches successfully.
+`dispatch` runs the event's listeners one after another and returns once they've all finished.
 
 <a name="failures-and-cancellation"></a>
 ### Failures
@@ -146,20 +138,18 @@ if let Err(error) = event.dispatch().await {
 }
 ```
 
-A listener can't stop the event from reaching later listeners, so authorize and validate before you dispatch.
-
-Inside a [database transaction](#database-transactions), `dispatch` returns as soon as it holds the event, and the listeners run after the commit. A held listener's error comes back from `db::transaction` instead, after the data commits.
+Inside a [database transaction](#database-transactions), the listeners run after the commit, so their errors come back from `db::transaction` instead.
 
 <a name="background-dispatch"></a>
 ### Background dispatch
 
-When a request shouldn't wait for its listeners, dispatch the event in the background instead. There's no `.await`:
+When a request shouldn't wait for its listeners, call `dispatch_background` instead. It starts the listeners in a background task of the same process and returns straight away, so there's no `.await`:
 
 ```rust
 OrderPlaced { order_id: order.id, email: user.email.clone(), total }.dispatch_background()?;
 ```
 
-The listeners run in a background task of the same process, and Laravel Rust reports their errors. Inside a [database transaction](#database-transactions), the task starts once the transaction commits, and a rollback discards the event. During graceful shutdown, the server waits for background events up to its deadline. `dispatch_background` returns an error only when it can't start the task, such as after shutdown has begun.
+Because no caller is waiting for the listeners, Laravel Rust [reports](errors.md) their errors. Inside a [database transaction](#database-transactions), the task starts once the transaction commits, and a rollback discards the event. When the server shuts down, it waits for background events until its shutdown deadline.
 
 > [!WARNING]
 > A background event isn't stored anywhere and isn't retried, so a crash or deploy can lose it. For work that must happen, use a [queued listener](#queued-listeners).
@@ -224,10 +214,14 @@ When a queued listener needs more than a `handle` function, put `#[listener(queu
 | `middleware` | `&T` | Returns the [job middleware](queues.md#job-middleware) the job runs inside |
 | `debounce_id` | `&T` | Tells [debounced](#debouncing-listeners) jobs apart |
 
-Say your application has a `GiftCards` service. This listener rewards orders of $50 or more, and logs a warning if it gives up:
+Say your application has a `GiftCard` model. This listener gives a gift card for each order of $50 or more, where `total` is in cents, and logs a warning if it gives up:
 
 ```rust
 use laravel::event::{Event, listener};
+use laravel::model::create;
+
+use crate::events::OrderPlaced;
+use crate::models::GiftCard;
 
 pub struct RewardGiftCard;
 
@@ -237,8 +231,10 @@ impl RewardGiftCard {
         event.total >= 5000
     }
 
-    async fn handle(event: Event<OrderPlaced>, gift_cards: Inject<GiftCards>) -> laravel::Result<()> {
-        gift_cards.reward(event.order_id).await
+    async fn handle(event: Event<OrderPlaced>) -> laravel::Result<()> {
+        create!(GiftCard { order_id: event.order_id, amount: 500 }).await?;
+
+        Ok(())
     }
 
     async fn failed(event: Event<OrderPlaced>, error: &laravel::Error) {
@@ -252,31 +248,40 @@ impl RewardGiftCard {
 <a name="debouncing-listeners"></a>
 ### Debouncing listeners
 
-When an event fires many times in a row, you may want to handle only the latest one. Say your application dispatches a `ProductUpdated` event each time someone saves a product, and its `Search` service reindexes a product. Give the listener `debounce_for`, and a `debounce_id` that returns the event's key:
+When an event fires many times in a row, you may want to handle only the latest one. Say you email users when their profile changes. A user who saves the profile form five times in a minute should get one email, not five. Listen for the [`Updated<User>`](models.md#events) model event, and give the listener a `debounce_for` option and a `debounce_id` that says which events replace each other:
 
 ```rust
 use laravel::event::{Event, listener};
+use laravel::mail;
+use laravel::model::Updated;
 
-pub struct ReindexProduct;
+use crate::mail::ProfileUpdated;
+use crate::models::User;
 
-#[listener(queued, debounce_for = 30.seconds())]
-impl ReindexProduct {
-    fn debounce_id(event: &ProductUpdated) -> i64 {
-        event.product_id
+pub struct SendProfileUpdatedEmail;
+
+#[listener(queued, debounce_for = 1.minutes())]
+impl SendProfileUpdatedEmail {
+    fn debounce_id(event: &Updated<User>) -> i64 {
+        event.model.id
     }
 
-    async fn handle(event: Event<ProductUpdated>, search: Inject<Search>) -> laravel::Result<()> {
-        search.index(event.product_id).await
+    async fn handle(event: Event<Updated<User>>) -> laravel::Result<()> {
+        mail::to(&event.model.email).send(ProfileUpdated { user: event.model.clone() }).await?;
+
+        Ok(())
     }
 }
 ```
 
-Each product's listener now runs once, 30 seconds after its last update. Without `debounce_id`, every event of the type shares one key, so only the latest event of all runs. [Queues](queues.md#debounced-jobs) describes debouncing in more detail.
+Each user now gets one email, a minute after their last update. Without `debounce_id`, every event of the type shares one key, so only the latest update of any user would send an email. A user who keeps saving would never get the email, so you may cap the wait with `max_wait`, as in `#[listener(queued, debounce_for = 1.minutes(), max_wait = 5.minutes())]`.
+
+The queue tracks debounced jobs in your default [cache](cache.md) store, so when you run more than one server, use a store they all share, such as `database` or `redis`. [Debounced jobs](queues.md#debounced-jobs) describes debouncing in more detail.
 
 <a name="database-transactions"></a>
 ## Database transactions
 
-An event dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit. Its listeners run after the outermost transaction commits, and a rollback discards them. That way, a listener never emails a receipt for an order that rolled back, and it reads the committed rows. [Jobs](queues.md#database-transactions) and [broadcasts](broadcasting.md#delivery-and-transactions) wait for the commit in the same way.
+An event dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit. Its listeners run after the outermost transaction commits, and a rollback discards them. That way, a listener never emails a receipt for an order that rolled back, and it reads the committed rows. With no transaction in progress, `dispatch` runs the listeners straight away. [Jobs](queues.md#database-transactions) and [broadcasts](broadcasting.md#delivery-and-transactions) wait for the commit in the same way.
 
 Say your application also has a `Payment` model. This version of `place_order` creates an order and its payment together, and announces the order only once both are saved:
 
@@ -284,20 +289,24 @@ Say your application also has a `Payment` model. This version of `place_order` c
 use laravel::db;
 use laravel::model::create;
 
-db::transaction(async |_| {
-    let order = create!(Order { user_id: user.id, total }).await?;
-    create!(Payment { order_id: order.id, amount: total }).await?;
+use crate::events::OrderPlaced;
 
-    OrderPlaced { order_id: order.id, email: user.email.clone(), total }.dispatch().await?;
+pub async fn place_order(user: &User, total: i64) -> laravel::Result<Order> {
+    let order = db::transaction(async |_| {
+        let order = create!(Order { user_id: user.id, total }).await?;
+        create!(Payment { order_id: order.id, amount: total }).await?;
 
-    Ok(())
-})
-.await?;
+        OrderPlaced { order_id: order.id, email: user.email.clone(), total }.dispatch().await?;
+
+        Ok(order)
+    })
+    .await?;
+
+    Ok(order)
+}
 ```
 
-Inside the transaction, `dispatch` returns `Ok` as soon as it holds the event. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail. With no transaction in progress, `dispatch` runs the listeners straight away.
-
-When `transaction_with_attempts` retries a transaction, only the attempt that commits runs the listeners.
+Inside the transaction, `dispatch` returns `Ok` as soon as it holds the event. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail.
 
 <a name="running-listeners-in-the-transaction"></a>
 ### Running listeners in the transaction
@@ -325,7 +334,7 @@ To run every listener of an event at dispatch, mark the event with `#[event(at_d
 <a name="testing-events"></a>
 ## Testing events
 
-To check that your code dispatches an event without running its listeners, call `event::fake()` and make assertions on the handle it returns. This test places an order through your `/orders` route, whose handler calls `place_order`:
+When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. To record events without running their listeners, call `event::fake()`, then make assertions on the handle it returns. This test places an order through your `/orders` route, whose handler calls `place_order`:
 
 ```rust
 use laravel::event;
@@ -390,7 +399,7 @@ async fn customers_get_a_receipt(app: Application) -> laravel::Result<()> {
 }
 ```
 
-`app.listener` returns the listener's error. For a queued listener, it pushes the job as a dispatch would. Tests run every job on the `sync` queue connection, even a listener's job with its own `connection`, so the job runs before `app.listener` returns.
+`app.listener` returns the listener's error. A queued listener pushes its job, as a dispatch would. Tests run jobs on the `sync` queue connection, even when the listener names its own `connection`, so the job runs before `app.listener` returns.
 
 <a name="testing-queued-listeners"></a>
 ### Testing queued listeners
