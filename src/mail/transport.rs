@@ -35,7 +35,7 @@ use crate::foundation::logging::MAIL_TARGET;
 /// An error with an HTTP client response of 4xx, other than 408, 409, and 429, fails a queued
 /// email without retrying it.
 pub trait Transport: Send + Sync + 'static {
-    /// Send the email.
+    /// Send the email, and report the provider's message ID if it returns one.
     ///
     /// # Errors
     ///

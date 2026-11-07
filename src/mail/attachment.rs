@@ -27,7 +27,8 @@ pub(super) const LIMIT: u64 = 25 * 1024 * 1024;
 /// ```
 ///
 /// Bytes and uploads are read when you create the attachment. Storage files, local paths, and
-/// URLs are read when the email is sent, so a queued email carries only their location. A queued
+/// URLs are read when the email is sent, so a queued email carries only their location. One
+/// email's attachments may hold 25 MiB together, and a send that passes the limit fails. A queued
 /// email's job holds bytes and uploads encrypted and Base64-encoded, at about 2.4 times their size,
 /// which can pass a queue's message limit, such as SQS's 1 MiB. The queue encrypts the job, not a
 /// stored file, so a storage attachment is as private as its disk.
@@ -133,7 +134,8 @@ impl Attachment {
     }
 
     /// Attach a file that's downloaded when the email is sent: by Resend itself, or by the
-    /// transport otherwise. The URL must use HTTPS and can't include credentials.
+    /// transport otherwise. The URL must use HTTPS and can't include credentials, or the send
+    /// fails.
     pub fn from_url(url: impl Into<String>) -> Self {
         Self::new(Source::Url { url: url.into() })
     }
@@ -200,7 +202,8 @@ impl Attachment {
         self
     }
 
-    /// The file name the recipient sees.
+    /// The file name the recipient sees: the one you gave, or the last segment of the path or URL,
+    /// or `attachment` when that's empty.
     #[must_use]
     pub fn file_name(&self) -> &str {
         if let Some(name) = &self.name {
@@ -219,7 +222,8 @@ impl Attachment {
         }
     }
 
-    /// The content type: the one you gave, or a guess from the file name.
+    /// The content type: the one you gave, or a guess from the file name, or
+    /// `application/octet-stream` when the name doesn't suggest one.
     #[must_use]
     pub fn mime_type(&self) -> &str {
         self.content_type.as_deref().unwrap_or_else(|| {

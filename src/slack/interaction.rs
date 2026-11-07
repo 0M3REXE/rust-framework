@@ -38,6 +38,11 @@ pub trait Action: Serialize + DeserializeOwned + Send + 'static {
     }
 
     /// Run the action for this interaction.
+    ///
+    /// # Errors
+    ///
+    /// Return any error that keeps the action from finishing. The job retries it as
+    /// [`options`](Self::options) allow.
     fn handle(self, interaction: &Interaction) -> impl Future<Output = Result<()>> + Send;
 }
 
@@ -98,8 +103,8 @@ impl Interaction {
     ///
     /// # Errors
     ///
-    /// Returns an error when the message breaks Slack's limits, or Slack refuses the reply,
-    /// such as after 30 minutes.
+    /// Fails when the message breaks Slack's limits, or Slack refuses the reply, such as after
+    /// 30 minutes.
     pub async fn reply(&self, message: impl Into<Message>) -> Result<()> {
         let mut reply = message.into().checked()?;
         reply.insert("response_type".into(), "ephemeral".into());
@@ -113,7 +118,7 @@ impl Interaction {
     ///
     /// # Errors
     ///
-    /// Returns an error when the message breaks Slack's limits, or Slack refuses the update.
+    /// Fails when the message breaks Slack's limits, or Slack refuses the update.
     pub async fn update(&self, message: impl Into<Message>) -> Result<()> {
         let mut update = message.into().checked()?;
         update.insert("replace_original".into(), true.into());
@@ -125,7 +130,7 @@ impl Interaction {
     ///
     /// # Errors
     ///
-    /// Returns an error when Slack refuses to delete it.
+    /// Fails when Slack refuses to delete it.
     pub async fn delete(&self) -> Result<()> {
         self.respond(json!({ "delete_original": true })).await
     }
@@ -194,9 +199,9 @@ impl Message {
 /// The handler checks each request's signature with `SLACK_SIGNING_SECRET` and refuses
 /// requests more than five minutes old. It dispatches the [`Action`] behind the button or menu
 /// that was used as a queued job, then answers straight away, because Slack waits only three
-/// seconds. It answers clicks without an action, such as on link buttons, without doing
-/// anything. So it does for an action that's no longer registered or whose fields no longer
-/// decode, which it logs as a warning.
+/// seconds. A click without an action, such as on a link button, gets an answer and nothing
+/// else. So does an action that's no longer registered or whose fields no longer decode, which
+/// the handler also logs as a warning.
 ///
 /// # Errors
 ///

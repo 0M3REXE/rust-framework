@@ -9,7 +9,8 @@ use crate::Result;
 /// Creating one never fails. Sending checks the number, so a send to an invalid number fails
 /// before any sender runs. The check allows spaces, dashes, dots, and parentheses, and removes
 /// them, so `+1 (555) 555-0123` becomes `+15555550123`. A number needs its leading `+` and
-/// country code, because a national number such as `555-0123` could be in any country.
+/// country code, because a national number such as `555-0123` could be in any country. After the
+/// `+` come 7 to 15 digits, and the first isn't `0`.
 ///
 /// ```
 /// use laravel::sms::PhoneNumber;
@@ -20,7 +21,7 @@ use crate::Result;
 pub struct PhoneNumber(String);
 
 impl PhoneNumber {
-    /// A phone number, checked when a message is sent to it.
+    /// Wrap a phone number, which a send checks.
     pub fn new(number: impl Into<String>) -> Self {
         Self(number.into())
     }
@@ -114,7 +115,7 @@ pub struct Message {
 }
 
 impl Message {
-    /// A message with this text.
+    /// Create a message with this text. Empty text fails the send.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -122,8 +123,8 @@ impl Message {
         }
     }
 
-    /// The number, short code, or alphanumeric sender ID the message comes from. Replaces
-    /// `SMS_FROM` for this message.
+    /// Send from this number, short code, or alphanumeric sender ID, in place of `SMS_FROM`. An
+    /// empty value or one with control characters fails the send.
     pub fn from(mut self, from: impl Into<String>) -> Self {
         self.from = Some(from.into());
         self

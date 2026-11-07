@@ -20,8 +20,12 @@ use super::text::IntoMarkdown;
 /// ```
 ///
 /// Slack shows the text in notifications and reads it to screen readers, so it should say what
-/// the blocks say. Every string is escaped unless it's [`Markdown`](super::Markdown). The
-/// message serializes to the JSON that Slack's API takes.
+/// the blocks say. Markdown text, such as the message's text and a section's, is escaped unless
+/// it's [`Markdown`](super::Markdown). Plain text, such as headers and button labels, isn't read
+/// as markup. The message serializes to the JSON that Slack's API takes.
+///
+/// A send checks the message against Slack's limits, such as 50 blocks and 3,000 characters of
+/// section text, and fails with every problem it finds before it posts anything.
 #[derive(Debug, Clone, Default)]
 pub struct Message {
     pub(super) text: String,
@@ -30,7 +34,8 @@ pub struct Message {
 }
 
 impl Message {
-    /// A message with this text, before any blocks.
+    /// Create a message with this text, before any blocks. A message with empty text fails the
+    /// send.
     pub fn new(text: impl IntoMarkdown) -> Self {
         Self {
             text: text.into_markdown().as_str().to_owned(),
@@ -45,7 +50,7 @@ impl Message {
         self
     }
 
-    /// Add a header block: large, bold, plain text.
+    /// Add a header block: large, bold, plain text, up to 150 characters.
     #[must_use]
     pub fn header(self, text: impl Into<String>) -> Self {
         self.block(Block(Kind::Header(text.into())))
