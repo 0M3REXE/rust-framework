@@ -194,7 +194,7 @@ After a failed form redirects back, the next request has the errors and the user
 
 Views also receive every error as `errors`, so `errors.title` holds the title's messages. [Forms and CSRF](templates.md#forms-and-csrf) shows a complete form. Inertia pages receive each field's first message in the `errors` prop, where Inertia's form helpers read them.
 
-In a handler, `request.old("title")` returns the submitted value as an `Option<serde_json::Value>`. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted.
+In a handler, [`request.old("title")`](requests.md#old-input) returns the submitted value as an `Option<serde_json::Value>`. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted.
 
 Old input never includes passwords or uploaded files, so the user enters those again. Laravel Rust leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
@@ -778,7 +778,7 @@ pub struct UpdateContact {
 }
 ```
 
-You may decode a checked value into a typed field. IP addresses decode into `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr`. For UUIDs and ULIDs, add the `uuid` or `ulid` crate with its `serde` feature to your dependencies, and declare a `uuid::Uuid` or `ulid::Ulid` field.
+You may decode a checked value into a typed field. IP addresses decode into `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr`. For UUIDs and ULIDs, declare a `laravel::str::Uuid` or `laravel::str::Ulid` field.
 
 <a name="regular-expressions"></a>
 #### Regular expressions

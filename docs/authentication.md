@@ -338,7 +338,7 @@ pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redir
 }
 ```
 
-After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md), turn on history encryption in your Inertia middleware, and call `clear_history` when the user logs out, as above. The back button then can't restore those pages:
+After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in your Inertia middleware, and call `clear_history` when the user logs out, as above. The back button then can't restore those pages:
 
 ```rust
 impl inertia::Middleware for HandleInertiaRequests {

@@ -493,7 +493,7 @@ HTML forms can only send `GET` and `POST` requests. To call a `PUT`, `PATCH`, or
 ```html
 <form action="/posts/1" method="POST">
     <input type="hidden" name="_method" value="DELETE">
-    <input type="hidden" name="_token" value="{{ csrf_token() }}">
+    {{ csrf_field() }}
 </form>
 ```
 

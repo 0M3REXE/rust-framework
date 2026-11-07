@@ -407,7 +407,7 @@ db::query!("UPDATE posts SET status = {status} WHERE id = {id}")
 
 This stores `pending_review`. Reading a string that matches no variant returns an error. For enums whose variants hold data, use `db::Json` instead.
 
-For UUIDs and ULIDs, add the `uuid` or `ulid` crate to your dependencies. A `uuid::Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `ulid::Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does.
+For UUIDs and ULIDs, use `laravel::str::Uuid` and `laravel::str::Ulid`. A `Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does.
 
 <a name="dates-timestamps-and-decimals"></a>
 ### Dates, timestamps, and decimals

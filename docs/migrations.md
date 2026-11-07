@@ -246,7 +246,7 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-The path is relative to the package's `Cargo.toml`, and the package needs the same `build.rs` as the skeleton.
+The path is relative to the package's `Cargo.toml`, and the package needs the same `build.rs` as the skeleton, as [Packages](packages.md#migrations) shows.
 
 <a name="testing"></a>
 ## Testing

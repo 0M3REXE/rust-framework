@@ -183,6 +183,7 @@ inertia::render("Users/Show", ShowProps { user, can_edit: true })
 The browser receives every prop, and anyone using the page can read them. Send only what the page shows, and mark a model's private fields `#[serde(skip)]`. A user's `PasswordHash` and `RememberToken` can't serialize at all, so they never reach a page.
 
 <a name="lazy-deferred-and-other-props"></a>
+<a name="partial-reloads"></a>
 ### Lazy, deferred, and other props
 
 Some props are slow to load, and only some visits need others. Inertia's client may ask for only some of a page's props, in a partial reload, such as `router.reload({ only: ['posts'] })` after the user changes a filter. Inertia's prop types control when each prop loads and how the client combines it with what the page already has.
@@ -248,7 +249,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-`share` runs on every request, before your handler. Make a prop [lazy](#lazy-deferred-and-other-props) when your handler changes its value, such as the cart in the session, or when it's expensive to compute. Inertia computes a lazy prop when the page renders, after your handler returns. A lazy prop can't borrow the request, so give it a clone of the session, which shares the request's session data:
+`share` runs on every request, before your handler. Make a prop [lazy](#lazy-deferred-and-other-props) when your handler changes its value, such as a count kept in the session, or when it's expensive to compute. Inertia computes a lazy prop when the page renders, after your handler returns. A lazy prop can't borrow the request, so give it a clone of the session, which shares the request's session data:
 
 ```rust
 async fn share(&self, request: &Request) -> laravel::Result<Props> {
