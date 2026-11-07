@@ -239,6 +239,12 @@ let posts = Post::query()
     .await?;
 ```
 
+To show the newest rows first, pass a timestamp column to `latest`. `oldest` sorts the other way:
+
+```rust
+let posts = Post::query().latest(Post::created_at).limit(10).get().await?;
+```
+
 Some orders don't follow a column's values. A support team works through urgent tickets first, then high ones, but `"urgent"` doesn't sort before `"high"`. Here's a ticket whose priority is stored as text:
 
 ```rust
