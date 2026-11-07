@@ -7,10 +7,10 @@
 //! [concurrency guide](https://github.com/laravel/rust-framework/blob/main/docs/tasks.md) walks
 //! through them.
 //!
-//! Use [`join!`] or [`try_join!`] for concurrent work within the calling task, [`spawn`] for an
-//! independently scheduled task, [`spawn_blocking`] for synchronous work, [`background`] for
-//! best-effort work that the application's shutdown waits for, and [`Ticks`] for work that
-//! repeats while the server runs.
+//! Use [`join!`] or [`try_join!`] for concurrent work within the calling task, [`select!`] to wait
+//! for whichever of several operations finishes first, [`spawn`] for an independently scheduled
+//! task, [`spawn_blocking`] for synchronous work, [`background`] for best-effort work that the
+//! application's shutdown waits for, and [`Ticks`] for work that repeats while the server runs.
 //!
 //! ```no_run
 //! use laravel::task;
@@ -34,7 +34,7 @@ use crate::exceptions::panic;
 use crate::foundation::Background;
 
 pub use self::ticks::{Tick, Ticks};
-pub use tokio::{join, try_join};
+pub use tokio::{join, select, try_join};
 
 /// Spawn an async task with the caller's context and tracing span.
 ///

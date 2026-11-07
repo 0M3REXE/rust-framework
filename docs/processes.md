@@ -222,7 +222,7 @@ while let Some(output) = chunks.next().await {
 let result = import.wait().await?;
 ```
 
-You may take the `chunks` stream only once. To react to something else while you read, such as a request to cancel, read the stream inside `tokio::select!`.
+You may take the `chunks` stream only once. To react to something else while you read, such as a request to cancel, read the stream inside [`task::select!`](tasks.md#running-operations-concurrently).
 
 <a name="waiting-for-output"></a>
 ### Waiting for output
