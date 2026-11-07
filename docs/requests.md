@@ -6,13 +6,14 @@
 - [Request path, host, and method](#request-path-host-and-method)
 - [Request headers](#request-headers)
 - [Content negotiation](#content-negotiation)
+- [Cookies](#cookies)
 - [Input](#input)
     - [Retrieving input](#retrieving-input)
-    - [Typed input values](#typed-input-values)
     - [Determining if input is present](#determining-if-input-is-present)
+    - [Typed input values](#typed-input-values)
     - [Deserializing input](#deserializing-input)
-    - [Old input](#old-input)
     - [The raw body and JSON](#the-raw-body-and-json)
+    - [Old input](#old-input)
 - [Files](#files)
     - [Retrieving uploaded files](#retrieving-uploaded-files)
     - [File names, types, and extensions](#file-names-types-and-extensions)
@@ -20,12 +21,13 @@
 - [Input in middleware](#input-in-middleware)
     - [Changing input](#changing-input)
     - [Transforming input](#transforming-input)
-- [Cookies](#cookies)
 
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust's `Request` gives you everything the client sent: its input, headers, cookies, and uploaded files. For most forms and API endpoints, you won't even need it, because a typed struct can describe the input and validate it before your handler runs.
+Every handler answers something the client sent: a sign-up form's fields, an API client's JSON, an uploaded avatar, or an `Accept` header that asks for JSON instead of HTML. Laravel Rust's `Request` holds all of it.
+
+For most forms and API endpoints, you won't need the `Request` itself. Describe the input as a struct instead, and Laravel Rust validates it before your handler runs.
 
 <a name="typed-validated-input"></a>
 ## Typed, validated input
@@ -41,6 +43,8 @@ use laravel::validation::Valid;
 pub struct NewUser {
     #[validate(required, max_length = 100)]
     name: String,
+    #[validate(required, email)]
+    email: String,
 }
 
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
@@ -50,9 +54,9 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 }
 ```
 
-Your handler runs only once the input fits its type and passes its rules. Otherwise, Laravel Rust redirects a browser form back with its errors and old input, and API clients get a `422` JSON response. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules.
+Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel Rust redirects a browser form back with its errors and old input, and API clients get a `422` JSON response. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules.
 
-For untyped input, files, or headers, take a `Request` instead.
+When you need headers, cookies, or input that no struct describes, take a `Request` instead.
 
 <a name="accessing-the-request"></a>
 ## Accessing the request
@@ -71,7 +75,19 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-A handler's `Request` has already read the body, so JSON and form input are ready to use. Like `Valid<T>`, it must be the handler's last argument. The examples on the rest of this page call methods on this `request`.
+A handler's `Request` has already read the body, so JSON and form input are ready to use. Like `Valid<T>`, it must be the handler's last argument, so put route parameters and any other arguments before it:
+
+```rust
+use laravel::prelude::*;
+
+pub async fn update(Params(id): Params<u64>, request: Request) -> laravel::Result<Redirect> {
+    // Update user `id`...
+
+    Ok(Redirect::route(users::index, ()))
+}
+```
+
+The examples on the rest of this page call methods on this `request`.
 
 <a name="request-path-host-and-method"></a>
 ## Request path, host, and method
@@ -98,32 +114,32 @@ if request.method() == Method::POST {
 }
 ```
 
-Behind a load balancer, `ip`, `host`, and `is_secure` describe the original request only once you [trust the load balancer as a proxy](middleware.md#trusting-proxies).
+Behind a load balancer, `ip`, `host`, and `is_secure` describe the client's original request only after you [trust the load balancer as a proxy](middleware.md#trusting-proxies). Until then, every request seems to come from the load balancer over plain HTTP.
 
-To link to the current page with its query string changed, such as for sorting or pagination, use `full_url_with_query` to add or replace parameters, and `full_url_without_query` to remove them:
+To link to the current page with its query string changed, such as for sorting or pagination, use `full_url_with_query` to add or replace parameters, and `full_url_without_query` to remove them. On `https://example.com/users?page=2`:
 
 ```rust
 request.full_url_with_query([("sort", "name")]); // "https://example.com/users?page=2&sort=name"
 request.full_url_without_query(["page"]);        // "https://example.com/users"
 ```
 
-To read a route parameter outside a handler's arguments, such as in middleware, see [Accessing the current route](routing.md#accessing-the-current-route).
+To read a route parameter or check which route matched, such as in middleware, see [Accessing the current route](routing.md#accessing-the-current-route).
 
 <a name="request-headers"></a>
 ## Request headers
 
-Read a single header, the bearer token, or every header at once:
+`header` returns a header's value, or `None` when the client didn't send it. For an API that authenticates with tokens, `bearer_token` reads the token from an `Authorization: Bearer` header:
 
 ```rust
 let agent = request.header("user-agent"); // Option<&str>
-let token = request.bearer_token();       // From `Authorization: Bearer ...`
-let headers = request.headers();
+let token = request.bearer_token();       // Option<&str>
+let headers = request.headers();          // Every header, as a `HeaderMap`
 ```
 
 <a name="content-negotiation"></a>
 ## Content negotiation
 
-These methods describe what kind of response the client wants:
+One URL may serve a browser that wants HTML and a script that wants JSON. These methods tell you which kind of response the client wants:
 
 ```rust
 request.expects_json(); // An `api` route, a client that asked for JSON, or an AJAX request
@@ -150,7 +166,18 @@ pub async fn show(request: Request) -> Response {
 }
 ```
 
-`accepts(&["text/csv"])` tells you whether the client accepts any of the given types.
+To check whether the client accepts a type at all, such as before you offer a CSV export, use `accepts(&["text/csv"])`.
+
+<a name="cookies"></a>
+## Cookies
+
+To read a cookie the browser sent, such as the theme a user picked, use `cookie`. On routes in the `web` group, Laravel Rust encrypts cookies, so `cookie` returns the decrypted value, and `None` for a cookie the browser changed:
+
+```rust
+let theme = request.cookie("theme"); // Option<String>
+```
+
+To set or delete cookies, attach them to the response, as [Cookies](cookies.md#sending-cookies) describes.
 
 <a name="input"></a>
 ## Input
@@ -178,17 +205,39 @@ To read only the query string, ignoring the body, use `query`:
 let search = request.query("search"); // Option<String>
 ```
 
-The default middleware trim whitespace from input and turn empty strings into `null`, for the query string and the body alike. A body over the route's [size limit](middleware.md#body-size) gets a `413 Payload Too Large` response.
+To retrieve some of the top-level fields, use `only` or `except`. Both return a new map:
+
+```rust
+let credentials = request.only(&["email", "password"]);
+let everything_else = request.except(&["password"]);
+```
+
+The default middleware trim whitespace from input, except passwords, and turn empty strings into `null`, in the query string and the body alike. You may turn either off, or exempt a field, as [Customizing the defaults](middleware.md#customizing-the-defaults) shows. A body over the route's [size limit](middleware.md#body-size) gets a `413 Payload Too Large` response before your handler runs.
+
+<a name="determining-if-input-is-present"></a>
+### Determining if input is present
+
+`has` tells you whether a field is present, even when its value is empty. `filled` also requires a value that isn't `null`, blank, or an empty list:
+
+```rust
+if request.has("name") {
+    // ...
+}
+
+if request.filled("name") {
+    // ...
+}
+```
 
 <a name="typed-input-values"></a>
 ### Typed input values
 
-Input values are JSON, so these helpers retrieve them as the type you want:
+Input values are JSON, and a form sends every value as text. These methods retrieve a value as the type you want:
 
 ```rust
-let name = request.string("name");       // Option<&str>
-let age = request.integer("age");        // Option<i64>, parsing strings from forms
-let subscribe = request.boolean("subscribe");
+let name = request.string("name");            // Option<&str>
+let age = request.integer("age");             // Option<i64>, parsing strings from forms
+let subscribe = request.boolean("subscribe"); // bool
 ```
 
 `boolean` suits checkboxes. It returns `true` for `true`, `1`, `"1"`, `"true"`, `"on"`, and `"yes"`, and `false` for everything else, including missing input.
@@ -209,18 +258,6 @@ let status: Option<Status> = request.get("status")?;
 let max_price: f64 = request.get("max_price")?.unwrap_or(100.0);
 let since: Option<Date> = request.get("since")?;
 ```
-
-To retrieve a subset of the input, use `only` or `except`:
-
-```rust
-let credentials = request.only(&["email", "password"]);
-let everything_else = request.except(&["password"]);
-```
-
-<a name="determining-if-input-is-present"></a>
-### Determining if input is present
-
-`request.has("name")` checks whether a field is present, even with an empty value. `request.filled("name")` checks that it's present and not empty.
 
 <a name="deserializing-input"></a>
 ### Deserializing input
@@ -249,18 +286,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
 `parse` reads form text as whatever type the field asks for, so `age=42` becomes a `u32`, and a checked checkbox's `on` becomes `true`. Nested fields such as `address[city]` or `items[0][sku]` deserialize into nested structs and lists.
 
-If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field. Like a failed validation, it redirects a browser form back, or gives other requests a `422`. Its messages read like "The email field is required."
-
-<a name="old-input"></a>
-### Old input
-
-When a form fails validation, Laravel Rust flashes its input to the session, so you can refill the form with what the user typed. `old` retrieves it on the next request:
-
-```rust
-let name = request.old("name"); // Option<Value>
-```
-
-`old` returns `None` when the field is absent or the request has no session. To flash input yourself, use `Redirect::back().with_input(request.all())`. [Inertia](inertia.md) forms keep their own input, so they don't need `old`.
+If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field with a message such as "The email field is required." Like a failed validation, it redirects a browser form back, and gives other requests a `422`.
 
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON
@@ -296,13 +322,24 @@ let signature = request.header("stripe-signature").or_abort(400)?;
 // Verify the signature against the payload...
 ```
 
+<a name="old-input"></a>
+### Old input
+
+When a form fails validation, Laravel Rust flashes its input to the session, so you can refill the form with what the user typed. Templates read it with `old`, as [Displaying errors and old input](validation.md#errors-and-old-input) shows. In a handler, call `old` on the request:
+
+```rust
+let name = request.old("name"); // Option<Value>
+```
+
+`old` returns `None` when the field is absent or the request has no session. To flash input yourself, such as after a check of your own fails, redirect with `Redirect::back().with_input(request.all())`. [Inertia](inertia.md) forms keep their own input, so they don't need `old`.
+
 <a name="files"></a>
 ## Files
 
 <a name="retrieving-uploaded-files"></a>
 ### Retrieving uploaded files
 
-Files arrive in a `multipart/form-data` body, and you read the form's other fields as ordinary input. Retrieve an uploaded file with `file`, which returns an `UploadedFile`:
+When a user uploads an avatar or attaches photos to a post, the files arrive in a `multipart/form-data` body, and you read the form's other fields as ordinary input. Retrieve an uploaded file with `file`, which returns an `UploadedFile`:
 
 ```rust
 use laravel::prelude::*;
@@ -328,7 +365,7 @@ for photo in request.files("photos") {
 
 To check a file's type and size before you use it, declare it as an `UploadedFile` field of a [validated struct](validation.md#files).
 
-A form with uploads may be up to 16 MB, and may upload at most 20 files. Give routes that accept large files a [`LimitUploads`](middleware.md#body-size) of their own, such as `.middleware(LimitUploads::megabytes(100))`. A form over a limit gets a `413` response.
+A form with uploads may be up to 16 MB, and may upload at most 20 files. Give routes that accept large files a [`LimitUploads`](middleware.md#body-size) of their own, such as `.middleware(LimitUploads::megabytes(100))`, and set `SERVER_MAX_FILE_UPLOADS` to allow more files. A form over a limit gets a `413` response.
 
 <a name="file-names-types-and-extensions"></a>
 ### File names, types, and extensions
@@ -347,6 +384,12 @@ Laravel Rust detects `content_type` and `extension` from the file's bytes, not f
 > [!WARNING]
 > `client_name`, `client_extension`, and `client_content_type` return what the user's browser claimed. Never trust them to decide what a file is, and never use the client name as a path.
 
+To read the file yourself, such as to import a CSV, `bytes` returns its contents, and `path` returns where the temporary file is:
+
+```rust
+let contents = avatar.bytes().await?; // Vec<u8>
+```
+
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
@@ -362,16 +405,16 @@ let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 <a name="input-in-middleware"></a>
 ## Input in middleware
 
-[Middleware](middleware.md) receive a `Request` too, but the request doesn't read its body until something asks for it. To read body input in middleware, load it first:
+[Middleware](middleware.md) receive a `Request` too, with the query string already in its input. The request doesn't read its body until something asks for it, though, so fields from a form or JSON body aren't there yet. To read body input in middleware, load it first:
 
 ```rust
 use laravel::http::{Next, Request, Response, middleware};
 
 #[middleware]
-pub async fn log_search(mut request: Request, next: Next) -> laravel::Result<Response> {
+pub async fn log_login_attempts(mut request: Request, next: Next) -> laravel::Result<Response> {
     request.load_input().await?;
 
-    tracing::info!(search = request.string("search"), "Searching");
+    tracing::info!(email = request.string("email"), "Login attempt");
 
     Ok(next.run(request).await)
 }
@@ -380,17 +423,16 @@ pub async fn log_search(mut request: Request, next: Next) -> laravel::Result<Res
 <a name="changing-input"></a>
 ### Changing input
 
-Middleware may change the input the rest of your application sees. These methods may need to read the body, so they're `async`:
+Middleware may change the input the rest of your application sees, such as to add a field that every handler behind it reads. `merge` adds input, replacing any fields with the same names, and `replace` replaces all input. Both read the body first, so they're `async`:
 
 ```rust
-request.merge(json!({ "source": "import" })).await?; // Add input, replacing the same keys
-request.replace(json!({ "only": "this" })).await?;   // Replace all input
+request.merge(json!({ "source": "api" })).await?;
 ```
 
 <a name="transforming-input"></a>
 ### Transforming input
 
-To change input whenever it's read, without forcing the body to load, use `transform_input`. The transform runs on any input read so far, and again on the body once the request reads it. The default middleware that trim strings and convert empty strings to `null` work this way:
+To change input whenever it's read, without forcing the body to load, use `transform_input`. The transform runs on the input the request has so far, and again on the body when the request reads it. `TrimStrings` and `ConvertEmptyStringsToNull` work this way. This middleware lowercases the `email` field:
 
 ```rust
 use laravel::http::{Next, Request, Response, middleware};
@@ -407,14 +449,3 @@ pub async fn lowercase_emails(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 ```
-
-<a name="cookies"></a>
-## Cookies
-
-To read a cookie the browser sent, use `cookie`. Routes in the `web` middleware group receive it already decrypted:
-
-```rust
-let theme = request.cookie("theme"); // Option<String>
-```
-
-To set or delete cookies, attach them to the response, as [Cookies](cookies.md#sending-cookies) describes.
