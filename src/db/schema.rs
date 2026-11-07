@@ -1,7 +1,10 @@
-//! Create, change, and inspect tables in Rust instead of SQL that differs between databases.
+//! Create, change, and inspect tables without writing SQL for each database.
 //!
-//! Start from a connection or a migration's transaction with `schema()`, describe the table with
-//! a [`Blueprint`], and `.await` the change:
+//! Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently. This module lets a
+//! migration describe a table once, as a [`Blueprint`], and writes the DDL for the connection's
+//! database. Start from a connection or a migration's transaction with `schema()`, describe the
+//! table, and `.await` the change. The [schema guide](https://github.com/laravel/rust-framework/blob/main/docs/schema.md)
+//! lists the column types and modifiers.
 //!
 //! ```no_run
 //! use laravel::db::AnyTransaction;
@@ -42,7 +45,8 @@ pub use self::blueprint::{
 pub use self::inspect::{Column, ForeignKey, Index, Table, TypeKind, UserType, View};
 
 impl AnyConnection {
-    /// Create, change, and inspect this connection's tables. Each change commits as it runs.
+    /// Return a [`Schema`] to create, change, and inspect this connection's tables. Each change
+    /// commits as it runs.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
@@ -62,7 +66,8 @@ impl AnyConnection {
 }
 
 impl AnyTransaction<'_> {
-    /// Create, change, and inspect tables in this transaction.
+    /// Return a [`Schema`] to create, change, and inspect tables in this transaction. On MySQL and
+    /// MariaDB, a schema change commits the transaction.
     ///
     /// ```no_run
     /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
@@ -78,7 +83,7 @@ impl AnyTransaction<'_> {
     }
 }
 
-/// The tables of a connection or transaction, from `schema()`. Each method takes the schema, so
+/// The tables of a connection or transaction, from `schema()`. Each method consumes the schema, so
 /// call `schema()` again for the next change.
 pub struct Schema<'a> {
     on: On<'a>,
@@ -158,7 +163,7 @@ impl<'a> Schema<'a> {
         self.change(Operation::Alter(blueprint.with_column_constraints()))
     }
 
-    /// Drop a table. It fails when the table doesn't exist.
+    /// Drop a table. Awaiting the change fails when the table doesn't exist.
     #[track_caller]
     pub fn drop(self, table: impl Into<String>) -> Change<'a> {
         self.change(Operation::Drop {
@@ -190,8 +195,8 @@ impl<'a> Schema<'a> {
     /// tables in any order. Queries on this connection inside the callback join the transaction.
     /// The checks come back on when the transaction ends, even when the callback fails. SQLite also
     /// checks every reference before the transaction commits, so the callback must leave none
-    /// broken. PostgreSQL can't turn checks off, so, as with Laravel Classic, it defers only foreign
-    /// keys created `deferrable` to the commit; `truncate` there removes referencing rows itself.
+    /// broken. PostgreSQL can't turn checks off, so it defers to the commit only the foreign keys
+    /// created `deferrable`. There, `truncate` removes the referencing rows itself.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
@@ -207,8 +212,11 @@ impl<'a> Schema<'a> {
     /// ```
     ///
     /// # Errors
-    /// Returns the callback's error, or a failure to begin, check, or commit the transaction.
-    /// Fails on a transaction's schema, where the checks can't change; start from the connection.
+    ///
+    /// Returns the callback's error, or an error when the transaction can't begin, its references
+    /// fail the check, or it can't commit. Also returns an error on a transaction's schema, or on a
+    /// connection with a transaction open, because the checks can't change there. Call it on the
+    /// connection's schema outside the transaction.
     pub async fn without_foreign_key_constraints<T>(
         self,
         callback: impl AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
@@ -285,7 +293,7 @@ impl fmt::Debug for Change<'_> {
 }
 
 impl Change<'_> {
-    /// The statements this change runs, in order, for review and tests.
+    /// Return the statements this change runs, in order, for review and tests.
     ///
     /// ```
     /// # #[cfg(feature = "database-sqlite")]
@@ -308,9 +316,10 @@ impl Change<'_> {
     /// ```
     ///
     /// # Errors
-    /// Fails when the change can't compile for the database, such as a vector column on SQLite.
-    /// Fails on SQLite when the change rebuilds the table, renames an index, or drops a column,
-    /// because these read the table's current definition from the database.
+    ///
+    /// Returns an error when the change can't compile for the database, such as a vector column on
+    /// SQLite. On SQLite, also returns an error when the change rebuilds the table, renames an
+    /// index, or drops a column, because those read the table's current definition when they run.
     pub fn to_sql(&self) -> Result<Vec<String>> {
         let steps = compile::plan(self.on.driver(), &self.operation).map_err(|error| error.at(self.location))?;
         steps

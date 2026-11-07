@@ -6,7 +6,10 @@ use super::Driver;
 use crate::config::database::Source;
 use crate::{Error, Result};
 
-/// The supported `SQLx` backends. Database features enable the driver implementations.
+/// A `SQLx` backend that [`Connection`](super::Connection) supports: `sqlx::Postgres`,
+/// `sqlx::MySql`, or `sqlx::Sqlite`, each behind its `database-*` Cargo feature.
+///
+/// The trait is sealed, so applications can't implement it.
 pub trait Backend:
     Database<Connection: Sync, Arguments: Clone> + sqlx::database::HasStatementCache + Sync + private::Sealed
 {

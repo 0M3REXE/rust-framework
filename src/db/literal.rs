@@ -4,7 +4,10 @@ use crate::Result;
 
 use super::{Backend, Connection, Driver};
 
-/// A primitive SQL literal. Prefer query bindings. Escape a value only where SQL cannot accept a parameter.
+/// A value to write into SQL as a literal with [`Connection::escape`].
+///
+/// Bind values instead wherever SQL accepts a parameter. Every primitive and `Option` of one
+/// converts into a `Literal`, with `None` as SQL NULL.
 #[derive(Clone, Debug)]
 pub enum Literal<'a> {
     /// SQL NULL.
@@ -67,13 +70,17 @@ numbers!(Float: f32, f64);
 numbers!(Boolean: bool);
 
 impl<DB: Backend> Connection<DB> {
-    /// Escape a primitive as driver-specific, SQLx-safe SQL without opening a connection.
-    /// MySQL text uses a UTF-8 hex expression, independent of backslash-escaping SQL modes.
-    /// PostgreSQL text explicitly escapes backslashes, independent of `standard_conforming_strings`.
-    /// The function escapes values, not identifiers. Prefer `.bind` whenever SQL accepts a parameter.
+    /// Write `value` as a SQL literal for this connection's dialect, for SQL that can't take a
+    /// parameter, such as a column default in DDL. Opens no connection.
+    ///
+    /// This escapes values, not identifiers. Bind values instead wherever SQL accepts a parameter.
+    /// MySQL text becomes a UTF-8 hex literal, and PostgreSQL text an `E'...'` string, so the result
+    /// doesn't depend on the server's escaping settings.
     ///
     /// # Errors
-    /// Rejects non-finite floats and text that contains NUL. Use binary values for arbitrary bytes.
+    ///
+    /// Returns an error for a NaN or infinite float, or text that contains a NUL character. Escape
+    /// arbitrary bytes as binary instead.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
