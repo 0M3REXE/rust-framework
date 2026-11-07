@@ -146,7 +146,7 @@ use laravel::Application;
 
 Application::configure()
     .with_providers(|providers| {
-        providers.add(laravel_rust_package::InspireServiceProvider);
+        providers.add(example_package::InspireServiceProvider);
         providers.add(billing::BillingServiceProvider);
     })
 ```

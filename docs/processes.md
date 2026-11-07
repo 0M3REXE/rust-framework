@@ -192,7 +192,7 @@ When a process writes more output than you want to keep in memory, `quietly` lea
 ```rust
 use laravel::process::Process;
 
-let mut import = Process::new(["bash", "import.sh"]).forever().start()?;
+let import = Process::new(["bash", "import.sh"]).forever().start()?;
 
 // Do other work while the import runs...
 
@@ -250,7 +250,7 @@ To stop a process gracefully, call `stop` with a grace period. On Unix, `stop` s
 use laravel::prelude::*;
 use laravel::process::Process;
 
-let mut server = Process::new(["node", "bootstrap/ssr/app.js"]).forever().start()?;
+let server = Process::new(["node", "bootstrap/ssr/app.js"]).forever().start()?;
 
 // ...
 

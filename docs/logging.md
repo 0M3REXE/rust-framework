@@ -250,7 +250,7 @@ Anything that receives `tracing` events, such as an error tracker, can receive y
 ```rust
 Application::configure()
     .with_logging(|logging, _| {
-        logging.layer(my_layer);
+        logging.layer(example_layer);
     })
 ```
 
@@ -259,18 +259,17 @@ A layer receives every message at every level, so use `with_filter` from the `tr
 <a name="sentry"></a>
 ### Sentry
 
-For example, to send errors to [Sentry](https://sentry.io), add the `sentry` crate with its `tracing` feature, and the `tracing-subscriber` crate. Then, in `src/app.rs`, add Sentry's error layer and start Sentry in a boot hook:
+For example, to send errors to [Sentry](https://sentry.io), add the `sentry` crate with its `tracing` feature, and the `tracing-subscriber` crate. Then, in `src/app.rs`, add Sentry's `tracing` layer for errors, and start Sentry in a boot hook:
 
 ```rust
 // src/app.rs
 use laravel::Application;
-use sentry::integrations::tracing::ErrorLayer;
 use tracing_subscriber::Layer;
 use tracing_subscriber::filter::LevelFilter;
 
 Application::configure()
     .with_logging(|logging, _| {
-        logging.layer(ErrorLayer::new().with_filter(LevelFilter::ERROR));
+        logging.layer(sentry::integrations::tracing::layer().with_filter(LevelFilter::ERROR));
     })
     .with_services(|app| {
         app.singleton(|_| async { Ok(sentry::init(sentry::ClientOptions::new())) });

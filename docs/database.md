@@ -298,7 +298,7 @@ To map a column into a type of your own, such as an `Email` newtype, implement `
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows
 
-`insert_returning_id` returns the ID of the row an insert created. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL, leave it off, and Laravel Rust reads the auto-increment ID:
+`insert_returning_id` returns the ID of the row an insert created. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel Rust reads the auto-increment ID:
 
 ```rust
 use laravel::db;
@@ -319,7 +319,7 @@ struct User {
     name: String,
 }
 
-let id = 42;
+let (id, name) = (42, "Taylor Otwell");
 
 let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name")
     .update_returning_as::<User>()
@@ -536,7 +536,7 @@ A few things to keep in mind:
 <a name="retrying-concurrency-failures"></a>
 ### Handling deadlocks
 
-Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, up to the number of attempts you give it, counting the first:
+Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, or when a transaction gives up waiting for a lock, up to the number of attempts you give it, counting the first:
 
 ```rust
 use laravel::db;
@@ -692,6 +692,8 @@ Laravel Rust routes each query by the method that runs it. `select`, `select_one
 Replicas can lag a moment behind the writer. With `sticky` on, once a request or console command writes to the connection, its later reads use the writer, so it reads its own writes. To read from the writer for a single query, such as a `SELECT ... FOR UPDATE`, call `use_write_connection`:
 
 ```rust
+use laravel::db;
+
 let id = 42_i64;
 
 let account = db::query!("SELECT * FROM accounts WHERE id = {id} FOR UPDATE")

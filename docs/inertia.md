@@ -215,7 +215,7 @@ A callback runs after your handler returns, so it can't borrow the handler's var
 A callback may return a `laravel::Result` and use `?`. Its error is handled like one your handler returns, so `or_abort` works inside it too. To keep a failing prop from failing the whole page, mark it `.rescue()`. The page then receives the other props, and Inertia's client learns that this one failed:
 
 ```rust
-posts => inertia::defer(async move || posts.for_user(user_id).await).rescue(),
+posts => inertia::defer(async move || Post::query().filter(Post::user_id.eq(user_id)).get().await).rescue(),
 ```
 
 <a name="shared-data"></a>
@@ -378,15 +378,17 @@ use laravel::event::Event;
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
 
+use crate::models::Order;
+
 #[derive(Event)]
 #[event(broadcast(private = "orders.{order_id}"))]
 pub struct OrderUpdated {
-    pub order_id: u64,
+    pub order_id: i64,
 }
 
-pub async fn show(orders: Inject<Orders>, Params(order_id): Params<u64>) -> laravel::Result<Response> {
+pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Response> {
     inertia::render("Orders/Show", props! {
-        order => inertia::lazy(async move || orders.find(order_id).await)
+        order => inertia::lazy(async move || Order::find(order_id).await)
             .live(inertia::on(&OrderUpdated { order_id })?),
     })
 }
@@ -402,7 +404,7 @@ A prop listens on every channel its event broadcasts on. If `OrderUpdated` broad
 ```rust
 use laravel::broadcast::Channel;
 
-recent => inertia::defer(async move || orders.recent().await)
+orders => inertia::defer(async || Order::all().await)
     .live(inertia::on_channel::<OrderUpdated>(Channel::private("orders")?)),
 ```
 
@@ -414,7 +416,7 @@ recent => inertia::defer(async move || orders.recent().await)
 By default, the client refreshes each live prop at most once per second. To change the interval for one prop, pass a length of time to `throttle`. The client collects the events it receives during the interval into one refresh:
 
 ```rust
-recent => inertia::defer(async move || orders.recent().await)
+orders => inertia::defer(async || Order::all().await)
     .live(inertia::on_channel::<OrderUpdated>(Channel::private("orders")?))
     .throttle(5.seconds()),
 ```
