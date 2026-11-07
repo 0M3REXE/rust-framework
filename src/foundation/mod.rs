@@ -1,4 +1,13 @@
-//! The application: configuring, building and running it.
+//! The application: configuring, building, and running it.
+//!
+//! Every Laravel Rust application starts in `src/app.rs` with
+//! [`Application::configure`]. The [`ApplicationBuilder`] it returns collects your providers,
+//! routes, middleware, and other settings, then [`run`](ApplicationBuilder::run) serves the
+//! application or runs a console command, and [`create`](ApplicationBuilder::create) builds it
+//! for tests. [`ServiceProvider`] lets a package register services and routes of its own.
+//!
+//! See [Request lifecycle](https://github.com/laravel/rust-framework/blob/main/docs/lifecycle.md)
+//! and [Service providers](https://github.com/laravel/rust-framework/blob/main/docs/providers.md).
 
 mod boot;
 mod commands;
@@ -45,7 +54,7 @@ use crate::schedule::Schedule;
 use crate::task::Ticks;
 use crate::view::ViewConfig;
 
-/// A Laravel Rust application.
+/// A built application: its configuration, services, routes, and providers. Clones share them.
 ///
 /// ```no_run
 /// use std::process::ExitCode;
@@ -259,16 +268,17 @@ impl Application {
         self.shared.shutdown.cut_off();
     }
 
-    /// The application's encrypter.
+    /// The application's encrypter, built from `APP_KEY`, `APP_CIPHER`, and `APP_PREVIOUS_KEYS`.
     ///
     /// # Errors
     ///
-    /// Fails when the application has no encryption key.
+    /// Fails when the application has no encryption key, or a key isn't valid for the cipher.
     pub fn encrypter(&self) -> Result<&Encrypter, KeyError> {
         self.shared.encrypter.as_ref().map_err(Clone::clone)
     }
 
-    /// The underlying Axum router, to serve the application yourself.
+    /// The underlying Axum router, to serve the application yourself. Call
+    /// [`boot`](Self::boot) before serving it.
     pub fn into_router(self) -> axum::Router {
         self.router
     }
@@ -758,8 +768,9 @@ impl ApplicationBuilder {
     /// Fails when environment variables are invalid for their settings,
     /// such as `APP_DEBUG=maybe`, or when routes are invalid, such as two
     /// routes for the same method and URI. Each error lists every problem of
-    /// its kind. Building also checks console commands, scheduled tasks, log
-    /// channels, the session driver, and cache stores. See [`StartupError`].
+    /// its kind. Building also checks console commands, scheduled tasks, ticks,
+    /// log channels, drivers, queue and mail settings, and more. Each
+    /// [`StartupError`] variant names one check.
     pub fn try_create(self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
         crate::tls::install_crypto_provider();
