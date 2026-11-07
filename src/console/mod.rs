@@ -137,6 +137,7 @@ pub use clap;
 /// Its `handle` method consumes `self` and takes the same dependencies in any order. Either form
 /// returns `()`, `u8`, `laravel::Result<()>` or `laravel::Result<u8>`. See the
 /// [module example](self). The attribute doesn't support generic functions, impls, or methods.
+/// Declare a command function at the top level of a module, not inside another function.
 ///
 /// ```compile_fail
 /// use laravel::console::clap;
