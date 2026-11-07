@@ -770,8 +770,9 @@ impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
 }
 
 impl<U: Authenticatable> PendingLogin<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends. The
-    /// encrypted `remember_web` cookie lasts 400 days, and holds the user's remember token.
+    /// Sets whether to also remember the user with a cookie, so they stay logged in after the
+    /// session ends. With `true`, the encrypted `remember_web` cookie lasts 400 days and holds the
+    /// user's remember token. `false` is the default.
     pub fn remember(mut self, remember: bool) -> Self {
         self.remember = remember;
         self
@@ -806,8 +807,9 @@ impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
 }
 
 impl<U: Authenticatable> PendingAttempt<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends. The
-    /// encrypted `remember_web` cookie lasts 400 days, and holds the user's remember token.
+    /// Sets whether to also remember the user with a cookie, so they stay logged in after the
+    /// session ends. With `true`, the encrypted `remember_web` cookie lasts 400 days and holds the
+    /// user's remember token. `false` is the default.
     pub fn remember(mut self, remember: bool) -> Self {
         self.remember = remember;
         self
