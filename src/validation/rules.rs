@@ -230,7 +230,8 @@ impl Rule {
         Self(Kind::Declined)
     }
 
-    /// Require the same submitted value in `<name>_confirmation`.
+    /// Require the same submitted value in `<name>_confirmation`, such as `password_confirmation`
+    /// for `password`. Values compare without converting types.
     #[must_use]
     pub const fn confirmed() -> Self {
         Self(Kind::Confirmed)
@@ -281,13 +282,13 @@ impl Rule {
         Self(Kind::Alpha)
     }
 
-    /// Require Unicode letters, marks, numbers, dashes, or underscores.
+    /// Require a string or number made of Unicode letters, marks, numbers, dashes, or underscores.
     #[must_use]
     pub const fn alpha_dash() -> Self {
         Self(Kind::AlphaDash)
     }
 
-    /// Require Unicode letters, marks, or numbers.
+    /// Require a string or number made of Unicode letters, marks, or numbers.
     #[must_use]
     pub const fn alpha_num() -> Self {
         Self(Kind::AlphaNum)
@@ -461,7 +462,9 @@ impl Rule {
     /// Require this field when another field matches a value.
     ///
     /// String values match exactly. Boolean and numeric expectations also
-    /// accept input that the request decoder can read as that scalar type.
+    /// accept input that the request decoder can read as that scalar type, such as `"1"` for `1`.
+    /// The rule passes when the other field is missing. The other `_if` and `_unless` rules treat a
+    /// missing field as null.
     ///
     /// ```
     /// # async fn example() -> laravel::Result<()> {
@@ -1096,17 +1099,19 @@ impl Rule {
         Self(Kind::ProhibitedIfDeclined(field.into()))
     }
 
-    /// Require the same submitted value as another field.
+    /// Require the same submitted value as another field, compared without converting types, so
+    /// `1` and `"1"` differ. A missing field counts as null.
     pub fn same(field: impl Into<String>) -> Self {
         Self(Kind::Same(field.into()))
     }
 
-    /// Require a different submitted value from another field.
+    /// Require a different submitted value from another field. Passes when the other field is
+    /// missing.
     pub fn different(field: impl Into<String>) -> Self {
         Self(Kind::Different(field.into()))
     }
 
-    /// Wrap an application or package rule for use in a [`super::Rules`] builder.
+    /// Wrap an application or package rule for use in a [`Rules`](super::Rules) builder.
     ///
     /// ```
     /// use laravel::validation::{Field, Rule, RuleError, Rules, ValidationRule};
@@ -1123,7 +1128,7 @@ impl Rule {
         }))
     }
 
-    /// Name a custom rule so [`super::Rules::message`] can override its template.
+    /// Name a custom rule so [`Rules::message`](super::Rules::message) can override its template.
     ///
     /// The rule must reject input with [`Field::reject`] to use the override.
     /// In a derive attribute, write `phone = PhoneNumberRule` to name a rule.

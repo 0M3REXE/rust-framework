@@ -48,7 +48,7 @@ pub enum Sometimes<T> {
 }
 
 impl<T> Sometimes<T> {
-    /// The value the request sent, or `None` when it left the field out.
+    /// Returns the value the request sent, or `None` when it left the field out.
     pub const fn present(&self) -> Option<&T> {
         match self {
             Self::Missing => None,
@@ -56,14 +56,14 @@ impl<T> Sometimes<T> {
         }
     }
 
-    /// Whether the request left the field out.
+    /// Returns whether the request left the field out.
     pub const fn is_missing(&self) -> bool {
         matches!(self, Self::Missing)
     }
 }
 
 impl<T> Sometimes<Option<T>> {
-    /// Whether the request sent `null`, which clears the column that the field fills.
+    /// Returns whether the request sent `null`, which clears the column that the field fills.
     pub const fn is_null(&self) -> bool {
         matches!(self, Self::Present(None))
     }
