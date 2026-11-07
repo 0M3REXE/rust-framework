@@ -141,7 +141,7 @@ impl<T: Decision> Decision for Result<T> {
 /// A policy method that [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize)
 /// check for a `U`, given the method's other arguments as `Args`.
 ///
-/// Laravel Rust implements it for every method whose first parameter is `&U` or `Option<&U>`,
+/// Laravel implements it for every method whose first parameter is `&U` or `Option<&U>`,
 /// followed by up to three more, that returns a [`Decision`] or a `Send` future of one. `Args` is
 /// `()` for no more arguments, the argument for one, and a tuple for two or three. `M` tells the
 /// implementations apart, so you never name it.

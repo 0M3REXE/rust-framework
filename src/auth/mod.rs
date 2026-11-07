@@ -7,7 +7,7 @@
 //! and the [authorization guide](https://github.com/laravel/rust-framework/blob/main/docs/authorization.md)
 //! walk through each part.
 //!
-//! Your application tells Laravel Rust how to find its users with a [`UserProvider`], and derives
+//! Your application tells Laravel how to find its users with a [`UserProvider`], and derives
 //! [`Authenticatable`] for its user type. For a [model](crate::model) user, the provider is
 //! [`model::Users`](crate::model::Users). Otherwise, implement the trait for a service, such as a
 //! `Users` repository. Register the session guard for them in `src/app.rs`:
@@ -188,7 +188,7 @@ pub use laravel_rust_macros::policy;
 /// }
 /// ```
 ///
-/// The attribute doesn't change the function, so route it as usual. Laravel Rust finds marked
+/// The attribute doesn't change the function, so route it as usual. Laravel finds marked
 /// handlers in the application's `app` library crate. [`AuthConfig::discover`] adds other crates.
 /// The application fails to start when two handlers are marked as the same page. It refuses to
 /// serve requests, including test requests, when no route uses a marked handler, when a page's
@@ -593,7 +593,7 @@ impl AuthConfig {
     }
 
     /// Add the handlers that [`#[laravel::auth::page(..)]`](macro@page) marks in another crate,
-    /// such as a package. Laravel Rust adds the application's `app` crate itself. Adding a crate
+    /// such as a package. Laravel adds the application's `app` crate itself. Adding a crate
     /// again does nothing.
     ///
     /// ```no_run

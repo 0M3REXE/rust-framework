@@ -1,8 +1,8 @@
-# Laravel Rust
+# Laravel for Rust
 
 A full-stack Rust web framework, inspired by PHP Laravel. This crate is the framework, `laravel/framework`'s counterpart; new applications start from the [`laravel-rust-skeleton`](../rust) skeleton.
 
-Laravel Rust is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, so any Axum extractor or Tower layer works, but applications program against Laravel Rust's own API: its router, requests, middleware, errors and test client.
+Laravel for Rust is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, so any Axum extractor or Tower layer works, but applications program against Laravel's own API: its router, requests, middleware, errors and test client.
 
 ```rust
 use laravel::prelude::*;
@@ -13,7 +13,7 @@ pub fn routes(route: &mut Router) {
 }
 
 async fn home() -> &'static str {
-    "Welcome to Laravel Rust"
+    "Welcome to Laravel for Rust"
 }
 
 async fn store(request: Request) -> laravel::Result<Redirect> {

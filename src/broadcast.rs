@@ -39,7 +39,7 @@
 //! connection publishes in the dispatching process. The `log` and `discard` connections follow
 //! the same queue and transaction rules, and issue no subscription grants.
 //!
-//! With `dispatch_background`, Laravel Rust reports broadcast errors rather than returning them,
+//! With `dispatch_background`, Laravel reports broadcast errors rather than returning them,
 //! and a background event isn't durable until its delivery job reaches the queue. A process
 //! failure between a database commit and queue submission can lose a broadcast. If a request
 //! times out after Reverb accepts it, a retry can deliver the event twice. Publishing to more than

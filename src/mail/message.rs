@@ -49,7 +49,7 @@ impl Mailable for Message {
     }
 }
 
-/// An email's sender, recipients, subject, bodies, and attachments, before Laravel Rust renders
+/// An email's sender, recipients, subject, bodies, and attachments, before Laravel renders
 /// and checks it.
 ///
 /// The builder methods don't fail. When the email is sent or queued, rendering renders the views

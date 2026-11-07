@@ -1,9 +1,9 @@
-//! # Laravel Rust
+//! # Laravel for Rust
 //!
 //! A full-stack web framework for Rust.
 //!
 //! Most web applications need the same things: routing, validation, sessions, a database,
-//! queues, mail, and tests that exercise them. Laravel Rust provides them in one crate,
+//! queues, mail, and tests that exercise them. Laravel provides them in one crate,
 //! configured from the environment. This application serves a home page and a form handler
 //! that redirects back to it:
 //!
@@ -13,7 +13,7 @@
 //! use laravel::prelude::*;
 //!
 //! async fn home() -> &'static str {
-//!     "Welcome to Laravel Rust"
+//!     "Welcome to Laravel for Rust"
 //! }
 //!
 //! async fn store(request: Request) -> laravel::Result<Redirect> {
@@ -40,7 +40,7 @@
 //! traits most handlers use. The [documentation](https://github.com/laravel/rust-framework/blob/main/docs/README.md)
 //! has a guide for each feature.
 //!
-//! Laravel Rust is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any
+//! Laravel is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any
 //! Axum extractor or tower layer works. The crate re-exports [`axum`] for applications that need
 //! to use Axum directly.
 //!

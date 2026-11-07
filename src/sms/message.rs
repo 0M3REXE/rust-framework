@@ -99,7 +99,7 @@ impl PartialEq<&str> for PhoneNumber {
     }
 }
 
-/// A text message's body and sender, before Laravel Rust checks it. `send` and `queue` also
+/// A text message's body and sender, before Laravel checks it. `send` and `queue` also
 /// accept a `&str` or a `String`.
 ///
 /// ```
