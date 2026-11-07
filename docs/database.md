@@ -27,13 +27,14 @@
 - [Read and write connections](#read-and-write-connections)
 - [Listening for queries](#query-diagnostics)
 - [Native SQLx access](#native-sqlx-access)
+- [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
 Almost every web application stores its data in a database. Laravel Rust supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL through the `db::query!` macro, the [query builder](queries.md), and [models](models.md). All three share the connections, transactions, and read replicas this guide describes.
 
-Laravel Rust's connections are built on [SQLx](https://github.com/launchbadge/sqlx). To create and change tables, write [migrations](migrations.md).
+Most of your application's queries will go through models and the query builder. This guide covers setting up your connections, and the raw SQL you'll write when a query is easier to say in SQL. Laravel Rust builds its connections on [SQLx](https://github.com/launchbadge/sqlx). To create and change tables, write [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
@@ -68,19 +69,19 @@ Without a driver feature, the `laravel::db` module doesn't exist, and the databa
 <a name="sqlite"></a>
 ### SQLite
 
-To use SQLite instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `Cargo.toml`, then point both variables at a SQLite database:
+SQLite keeps the whole database in one file, which suits local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `Cargo.toml`, then point both variables at the file:
 
 ```ini
 DB_CONNECTION=sqlite
 DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc
 ```
 
-The path is relative to your application's root directory. `mode=rwc` creates the database file on first use, but the directory must already exist.
+The path is relative to your application's root directory. `mode=rwc` creates the file on first use, but the directory must already exist. SQLite connections enforce foreign key constraints.
 
 <a name="defining-more-connections"></a>
 ### Defining more connections
 
-You may define as many connections as you need, each with a name and a URL. Add them in `src/config/database.rs`, before the call to `apply_database_url`:
+When your application talks to more than one database, such as a separate reporting database, give each one a named connection. Add them in `src/config/database.rs`, before the call to `apply_database_url`, so that `DATABASE_URL` still sets the default connection's URL:
 
 ```rust
 use laravel::config::database::{ConnectionConfig, Database};
@@ -104,26 +105,38 @@ fn database(env: &Env) -> Database {
 
 Each connection keeps a pool of up to 5 open connections, which is fine for most applications. `ConnectionConfig` also has fields for the pool's timeouts. Laravel Rust opens a connection the first time a query needs one, so a database that's down doesn't stop your application from booting, unless your own boot code queries it.
 
+To run a query on a named connection, see [Using multiple connections](#driver-neutral-connections).
+
 <a name="typed-options-and-session-policy"></a>
 ### Driver options
 
-For TLS, Unix sockets, or other settings that don't fit in a URL, build the connection from SQLx's options for your driver. `initialize` runs SQL each time the pool opens a new connection:
+For TLS, Unix sockets, or other settings that don't fit in a URL, build the connection in `src/config/database.rs` from SQLx's options for your driver. `initialize` runs SQL each time the pool opens a new connection:
 
 ```rust
-use laravel::config::database::ConnectionConfig;
+use laravel::config::database::{ConnectionConfig, Database};
+use laravel::config::{self, Env};
 use laravel::db::sqlx::postgres::{PgConnectOptions, PgSslMode};
 
-let postgres = ConnectionConfig::postgres(
-    PgConnectOptions::new()
-        .host("db.internal")
-        .username("app")
-        .database("app")
-        .ssl_mode(PgSslMode::Require),
-)
-.initialize("SET search_path TO app, public");
+#[config::section]
+fn database(env: &Env) -> Database {
+    let mut database = Database::from_env(env);
+
+    let postgres = ConnectionConfig::postgres(
+        PgConnectOptions::new()
+            .host("db.internal")
+            .username("app")
+            .database("app")
+            .ssl_mode(PgSslMode::Require),
+    )
+    .initialize("SET search_path TO app, public");
+
+    database.add_connection("postgres", postgres);
+
+    database
+}
 ```
 
-`ConnectionConfig::mysql`, `ConnectionConfig::mariadb`, and `ConnectionConfig::sqlite` work the same way. Laravel Rust keeps SQLx's session defaults: connections run in UTC, and SQLite connections enforce foreign keys.
+`ConnectionConfig::mysql`, `ConnectionConfig::mariadb`, and `ConnectionConfig::sqlite` work the same way. Leave out the call to `apply_database_url` here, or `DATABASE_URL` replaces these options with its URL.
 
 <a name="raw-queries"></a>
 ## Running queries
@@ -146,7 +159,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<String> {
 }
 ```
 
-The macro runs the query on your default connection. Nothing checks the SQL against your schema when you compile. The database checks it when the query runs.
+The macro runs the query on your default connection. It doesn't check the SQL against your schema when you compile, so a misspelled column is an error when the query runs, not a compile error.
 
 <a name="running-a-select-query"></a>
 ### Running a select query
@@ -172,6 +185,8 @@ Most of the time you'll want rows as structs instead, as [Mapping rows to struct
 ```rust
 let count = db::query!("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwrap_or(0);
 ```
+
+To call a stored procedure that returns several result sets, use `select_result_sets`. It returns each set's rows in order.
 
 <a name="running-insert-update-and-delete-statements"></a>
 ### Running insert, update, and delete statements
@@ -200,6 +215,8 @@ To get the new row's ID back, see [Returning inserted IDs and rows](#typed-and-b
 db::query!("DROP TABLE users").statement().await?;
 ```
 
+To run several statements separated by semicolons, such as a SQL file you load at startup, use `unprepared`. It sends the SQL as written, so it can't bind values, and a query with a capture returns an error.
+
 <a name="captured-bindings"></a>
 ### Binding values
 
@@ -222,7 +239,7 @@ An empty list returns an error without running the query, so check for one first
 <a name="bulk-row-expansion"></a>
 #### Inserting many rows
 
-`{...rows(name, email)}` expands a collection into one parenthesized row per item, binding the fields you list. It builds a single `INSERT`:
+To insert a collection in one statement, expand it with `{...users(name, email)}`. The expansion writes one parenthesized row per item, binding the fields you list:
 
 ```rust
 use laravel::db;
@@ -244,7 +261,7 @@ let inserted = db::query!("INSERT INTO users (name, email) VALUES {...users(name
 let count = inserted.rows_affected();
 ```
 
-Put the expansion directly after `VALUES`, without parentheses around it. Each field is a parameter, and databases limit how many a query may have, so insert a large collection in chunks.
+Put the expansion directly after `VALUES`, without parentheses around it. Each field is a parameter, and PostgreSQL and MySQL allow 65,535 parameters in one query, while SQLite allows 32,766. Insert a larger collection in chunks.
 
 <a name="mapping-rows-to-structs"></a>
 ### Mapping rows to structs
@@ -298,7 +315,7 @@ To map a column into a type of your own, such as an `Email` newtype, implement `
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows
 
-`insert_returning_id` returns the ID of the row an insert created. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel Rust reads the auto-increment ID:
+After an insert, you'll often need the new row's ID, such as to redirect to the page that shows it. `insert_returning_id` returns that ID. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel Rust reads the auto-increment ID:
 
 ```rust
 use laravel::db;
@@ -333,9 +350,6 @@ let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING 
 | `DELETE` | `delete_returning_as` | `delete_returning_all_as` |
 
 Without `_as`, the methods return rows that you read with `try_get`. PostgreSQL and SQLite support `RETURNING` on all three statements, and MariaDB on `INSERT` and `DELETE`. MySQL doesn't support it.
-
-> [!WARNING]
-> These methods map the rows after the write runs, so a mapping error doesn't undo the write. Run the write in a [transaction](#transactions) when a failure must roll it back.
 
 <a name="json-collections-and-identifiers"></a>
 ### JSON columns
@@ -391,7 +405,7 @@ db::query!("UPDATE posts SET status = {status} WHERE id = {id}")
     .await?;
 ```
 
-This stores `pending_review`. An unknown string fails to decode. For enums whose variants hold data, use `db::Json` instead.
+This stores `pending_review`. Reading a string that matches no variant returns an error. For enums whose variants hold data, use `db::Json` instead.
 
 For UUIDs and ULIDs, add the `uuid` or `ulid` crate to your dependencies. A `uuid::Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `ulid::Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does.
 
@@ -432,14 +446,14 @@ let total: Decimal = order.try_get("total")?;
 | `time::Timestamp` | An instant | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | Text |
 | `numeric::Decimal` | An exact decimal | `NUMERIC` | `DECIMAL` | `NUMERIC` or text |
 
-A column without a timezone holds a UTC time, so a `Timestamp` field reads the schema builder's `timestamps()` columns on every database. PostgreSQL and MySQL keep times to the microsecond.
+Laravel Rust stores times in UTC, so a `Timestamp` field reads the schema builder's `timestamps()` columns on every database, even though some of those columns have no timezone.
 
 Parse decimals from strings, never from floats, so they keep every digit. SQLite has no exact decimal type and stores a `decimal` column's fractions as floating-point numbers, which keep about 15 digits. That's enough for prices, but store larger decimals in a text column on SQLite.
 
 <a name="scalars-streaming-and-multiple-results"></a>
 ### Streaming results
 
-`select` loads every row into memory. To work through a large table one row at a time, use `each`, which calls an async closure for each row and stops at the first error:
+`select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table one row at a time, use `each`, which calls an async closure for each row and stops at the first error:
 
 ```rust
 use laravel::db;
@@ -470,8 +484,6 @@ while let Some(row) = cursor.try_next().await? {
 }
 ```
 
-To call a stored procedure that returns several result sets, use `select_result_sets`.
-
 <a name="metadata-errors-and-escaping"></a>
 ### Handling errors
 
@@ -499,7 +511,7 @@ pub async fn subscribe(request: Request) -> laravel::Result<Redirect> {
 <a name="transactions"></a>
 ## Transactions
 
-A transaction keeps related writes together, so either every one of them happens or none does. `db::transaction` runs an async closure in a transaction on the default connection. It commits when the closure returns `Ok`, and rolls back when it returns an error:
+When you move money between two accounts, both updates must happen, or neither may. A transaction keeps related writes together that way. `db::transaction` runs an async closure in a transaction on the default connection. It commits when the closure returns `Ok`, and rolls back when it returns an error:
 
 ```rust
 use laravel::db;
@@ -522,21 +534,21 @@ db::transaction(async |tx| {
 
 The closure may borrow your variables and return a value, which `db::transaction` returns after the commit. To run a transaction on another connection, call `transaction` on that connection: `db::connection("reporting")?.transaction(async |tx| { .. })`.
 
-Inside the closure, every query on the transaction's connection joins the transaction, even one that doesn't go through `tx`. So a service you call can run a plain `db::query!`, or a model query, and still see the rows you just wrote. Its writes roll back with yours too. The database session, cache, and queue stores, the `unique` and `exists` [validation rules](validation.md#database-records), and listeners you dispatch and await all join the same way.
+Inside the closure, every query on the transaction's connection joins the transaction, even one that doesn't go through `tx`. A function you call can run a plain `db::query!`, or a model query, and still see the rows you just wrote, and its writes roll back with yours. The database session, cache, and queue stores, the `unique` and `exists` [validation rules](validation.md#database-records), and listeners you dispatch and await all join the same way.
 
-Calling `db::transaction` inside another transaction's closure creates a savepoint. When the inner closure fails, only its writes roll back, and the outer transaction carries on. So a service may wrap its own writes in `db::transaction`, and it works the same whether or not you call it inside your transaction.
+Calling `db::transaction` inside another transaction's closure creates a savepoint. When the inner closure fails, only its writes roll back, and the outer transaction carries on. A function may wrap its own writes in `db::transaction`, and it works the same whether or not you call it inside your transaction.
 
-A few things to keep in mind:
+A few queries behave differently inside a transaction:
 
-- A query from a task started with `task::spawn` fails inside a transaction, because the task could outlive it. Await the work inside the transaction instead, or start it after the commit.
+- A query from a task started with `task::spawn` fails, because the task could outlive the transaction. Await the work inside the transaction instead, or start it after the commit.
 - To write something that must survive a rollback, such as an audit entry, run it on `db::default_connection()?.outside_transaction()`.
-- On MySQL and SQLite, a query inside an `each` closure fails when `each` runs in a transaction, because the cursor holds the transaction's connection. Read the rows with `select` first.
+- On MySQL and SQLite, a query inside an `each` closure fails, because the cursor holds the transaction's connection. Read the rows with `select` first.
 - MySQL commits the transaction when it runs a statement that changes a table, such as `CREATE TABLE`, so keep schema changes out of transactions.
 
 <a name="retrying-concurrency-failures"></a>
 ### Handling deadlocks
 
-Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, or when a transaction gives up waiting for a lock, up to the number of attempts you give it, counting the first:
+Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, up to the number of attempts you give it, counting the first. It also retries when a MySQL or SQLite transaction gives up waiting for a lock:
 
 ```rust
 use laravel::db;
@@ -553,12 +565,12 @@ db::transaction_with_attempts(3, async |tx| {
 .await?;
 ```
 
-Each attempt runs a fresh copy of the closure, so the closure must be `Clone`. It may borrow your variables, but not change them. Other errors, such as a constraint violation, don't retry. Keep side effects that can't run twice out of the closure, and register them as [after-commit work](#after-commit-work-from-business-logic) instead.
+Each attempt runs a fresh copy of the closure, so the closure must be `Clone`. It may borrow your variables, but not change them. Other errors, such as a constraint violation, don't retry. Keep side effects that can't run twice, such as sending an email, out of the closure, and register them as [after-commit work](#after-commit-work-from-business-logic) instead.
 
 <a name="after-commit-work-from-business-logic"></a>
 ### After-commit work
 
-Some work should happen only once the data it describes is committed, such as sending an order confirmation. `db::after_commit` registers that work from anywhere inside a transaction, without passing the transaction around:
+Some work should happen only once the data it describes is committed, such as sending an order confirmation. `db::after_commit` registers that work from anywhere inside a transaction, without passing the transaction around. This function records an order, and logs it once the order is committed:
 
 ```rust
 use laravel::db;
@@ -581,14 +593,14 @@ db::transaction(async |_| place_order(1, 4_999).await).await?;
 
 When no transaction is open, the work runs right away. When the transaction rolls back, Laravel Rust discards the work. Inside a savepoint, the work waits for the outermost transaction to commit.
 
-The work runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the work fails, `db::transaction` returns an `AfterCommitError`, but the data stays committed. The work lives in memory, so it's lost if the process stops before it runs. For work that must not be lost, [dispatch a job](queues.md) instead. A job dispatched in a transaction waits for the commit too.
+The work runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the work fails, `db::transaction` returns an `AfterCommitError`, but the data stays committed.
 
-[Events](events.md#database-transactions) dispatched in a transaction wait for the commit too. A listener marked `at_dispatch` runs inside the transaction instead.
+The work lives in memory, so it's lost if the process stops before it runs. For work that must not be lost, [dispatch a job](queues.md) instead. A job dispatched in a transaction waits for the commit, and so do [events](events.md#database-transactions), except for listeners marked `at_dispatch`.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself
 
-To begin, commit, and roll back a transaction yourself, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
+`db::transaction` commits and rolls back for you, and it's the right choice for most code. When you need to decide yourself when to commit or roll back, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 
 ```rust
 use laravel::db;
@@ -610,7 +622,7 @@ savepoint.rollback().await?;
 transaction.commit().await?;
 ```
 
-Dropping a transaction you haven't committed rolls it back. Queries that don't go through the transaction, and `db::after_commit`, join it only inside `transaction.scope(async |tx| { .. })`. Prefer `db::transaction` when you can, because it handles all of this for you.
+Dropping a transaction you haven't committed rolls it back. Queries that don't go through the transaction, and `db::after_commit`, join it only inside `transaction.scope(async |tx| { .. })`.
 
 <a name="driver-neutral-connections"></a>
 ## Using multiple connections
@@ -633,7 +645,7 @@ let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE m
 <a name="scoped-default-connections"></a>
 ### Scoped default connections
 
-`db::using_connection` changes the default connection while a future runs, for every query inside it, including the query builder's and your models'. It suits applications that keep each tenant in its own database:
+Some applications keep each tenant in its own database, so every query in a request must go to that tenant's connection. `db::using_connection` changes the default connection while a future runs, for every query inside it, including the query builder's and your models':
 
 ```rust
 use laravel::db;
@@ -668,12 +680,12 @@ use laravel::db::DatabaseManager;
 })
 ```
 
-Handlers and services may take an `Inject<DatabaseManager>` argument instead. Adding a connection opens nothing. Laravel Rust opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
+Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection opens nothing. Laravel Rust opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
 
-You may want to send `SELECT` statements to read replicas and every write to your primary database. Give a connection a `read` endpoint, and optionally a `write` endpoint, in `src/config/database.rs`:
+As your traffic grows, you may want to send `SELECT` statements to read replicas and every write to your primary database. Give a connection a `read` endpoint, and optionally a `write` endpoint, in `src/config/database.rs`:
 
 ```rust
 use laravel::config::database::{ConnectionConfig, Endpoint};
@@ -687,16 +699,16 @@ database.add_connection("postgres", postgres);
 
 `Endpoint::hosts` keeps the URL's credentials, database, and options, and changes only the host. Laravel Rust picks a host at random for each new connection. To connect with other credentials, use `Endpoint::new(url)` instead.
 
-Laravel Rust routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer.
+Laravel Rust routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer. Raw queries, the query builder, and models all follow these rules.
 
-Replicas can lag a moment behind the writer. With `sticky` on, once a request or console command writes to the connection, its later reads use the writer, so it reads its own writes. To read from the writer for a single query, such as a `SELECT ... FOR UPDATE`, call `use_write_connection`:
+Replicas can lag a moment behind the writer. With `sticky` on, once a request or console command writes to the connection, its later reads use the writer, so it reads its own writes. To read from the writer for a single query, such as one that must see a row another request just wrote, call `use_write_connection`:
 
 ```rust
 use laravel::db;
 
 let id = 42_i64;
 
-let account = db::query!("SELECT * FROM accounts WHERE id = {id} FOR UPDATE")
+let order = db::query!("SELECT * FROM orders WHERE id = {id}")
     .use_write_connection()
     .select_one()
     .await?;
@@ -746,3 +758,8 @@ let names = rows.iter().map(|row| row.try_get("name")).collect::<Result<Vec<Stri
 PostgreSQL numbers its placeholders `$1`, `$2`, and so on, while MySQL and SQLite use `?`. A connection for one driver also gives you SQLx's pool with `pool()`, for SQLx's own query functions. In a transaction that you begin on such a connection, run SQLx queries on `tx.native()` instead, so they join the transaction.
 
 Queries you run through SQLx's pool skip Laravel Rust's query listeners and sticky reads. After writing through it on a sticky connection, call `connection.set_record_modification_state(true)`.
+
+<a name="testing"></a>
+## Testing
+
+Tests that touch the database need tables to query and a clean slate each time. Call [`refresh_database`](testing.md#refreshing-the-database) in `src/testing.rs`, as the skeleton does, so each test starts from your migrations and its rows disappear when it ends. To check what a request wrote, use `assert_database_has` and the other [database assertions](testing.md#database-assertions).
