@@ -134,7 +134,7 @@ cargo run -- schedule:list
 
 `--timezone=America/Chicago` shows the times in another timezone, and rewrites each task's cron expression for that timezone's clock. `--next` sorts the tasks by their next run, and `--environment=production` lists only the tasks that run in that environment. You may pass `--environment` more than once.
 
-With `--json`, each task keeps its own expression and timezone, so a tool that runs the expression in that timezone stays correct when daylight saving time starts or ends. When you pass `--timezone` with `--json`, the rewritten expression only holds until either timezone's offset changes. An expression that can't be rewritten, such as one that uses `L` or month names, keeps its original fields.
+With `--json`, each task keeps its own expression and timezone, so a tool that runs the expression in that timezone stays correct when daylight saving time starts or ends. When you pass `--timezone` with `--json`, the rewritten expression only holds until either timezone's offset changes. An expression that can't be rewritten, such as one that uses `L` or month names, keeps its own fields and the task's timezone.
 
 <a name="frequencies-and-constraints"></a>
 ## Frequencies and constraints
@@ -207,8 +207,7 @@ schedule
 
 The task's frequency and its `between` windows both use the timezone's local time. `schedule:list` still shows the next run in UTC, and `--json` shows it in the task's timezone.
 
-> [!WARNING]
-> On the nights daylight saving time starts and ends, a task in a timezone that observes it can run at a different time, or twice. When the clock skips from 2:00 to 3:00, a task scheduled in the skipped hour runs in the hour after it instead, so a 2:30 task runs at 3:30. When the clock repeats 1:00 to 2:00, a 1:30 task runs at both 1:30s, and the second 1:00 hour also runs the tasks scheduled at 2:00, so a 2:30 task runs at the second 1:30 and again at 2:30. A `between` window reads a skipped time as the time after the gap, and a repeated time as its first occurrence. Keep such tasks in UTC, or schedule them outside those hours.
+On the nights daylight saving time starts and ends, some local times are skipped or repeated. A task scheduled at a time the clock skips runs once, right after the jump: when the clock skips from 2:00 to 3:00, tasks at 2:00, 2:30, and every minute in between all run at 3:00. A task scheduled at a time the clock repeats runs once, the first time: when the clock repeats 1:00 to 2:00, a 1:30 task runs at the first 1:30 only, and a task that runs every minute pauses during the repeated hour. `between` windows read their times the same way.
 
 <a name="preventing-overlap"></a>
 ## Preventing overlap

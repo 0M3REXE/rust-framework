@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use comfy_table::Cell;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
 use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio::time::Instant;
@@ -346,11 +346,11 @@ impl List {
                 Some(lock) => lock.is_locked().await?,
                 None => false,
             };
-            let next = task.next_due(now, &display).map_err(|error| unlisted(task, error))?;
+            let next = task.next_due(now).map_err(|error| unlisted(task, error))?;
             tasks.push((task, has_mutex, next));
         }
         if self.next {
-            tasks.sort_by_key(|(_, _, next)| next.timestamp());
+            tasks.sort_by_key(|(_, _, next)| *next);
         }
 
         if self.json {
@@ -358,20 +358,27 @@ impl List {
             for (task, has_mutex, next) in tasks {
                 // Without a display timezone, each task reads in its own...
                 let timezone = if self.timezone.is_some() {
-                    display.clone()
+                    &display
                 } else {
-                    task.timezone.clone()
+                    &task.timezone
                 };
-                let next = if self.timezone.is_some() {
-                    next
-                } else {
-                    next.timestamp().to_zoned(timezone.clone())
-                };
-                for expression in task.expressions_in(now, &timezone) {
-                    rows.push(JsonListing::new(task, expression, &timezone, now, &next, has_mutex));
+                let next = next.to_zoned(timezone.clone());
+                for (expression, label) in task.listed_expressions(now, timezone) {
+                    rows.push(JsonListing {
+                        expression,
+                        command: task.command_line().unwrap_or_else(|| task.description.clone()),
+                        description: task.name.as_deref(),
+                        next_due_date: next.strftime("%Y-%m-%d %H:%M:%S %:z").to_string(),
+                        next_due_date_human: relative::from_now(now, next.timestamp(), timezone),
+                        timezone: timezone_name(label),
+                        has_mutex,
+                        repeat_seconds: task.repeat_seconds,
+                        environments: &task.environments,
+                        on_one_server: task.on_one_runner,
+                    });
                 }
             }
-            console.line(php_json(&rows)?);
+            console.line(serde_json::to_string(&rows)?);
         } else if tasks.is_empty() {
             console.info("No scheduled tasks found.");
         } else {
@@ -390,24 +397,28 @@ impl List {
 
             let mut rows = Vec::new();
             for (task, has_mutex, next) in tasks {
-                for expression in task.expressions_in(now, &display) {
-                    let label = if has_mutex {
+                for (expression, label) in task.listed_expressions(now, &display) {
+                    let name = if has_mutex {
                         format!("{} [locked]", task.description)
                     } else {
                         task.description.clone()
                     };
-                    let mut row = vec![Cell::new(label)];
+                    let mut row = vec![Cell::new(name)];
                     if verbose {
                         row.push(Cell::new(task.command_line().unwrap_or_default()));
                     }
-                    row.push(Cell::new(expression));
+                    row.push(Cell::new(if *label == display {
+                        expression
+                    } else {
+                        format!("{expression} ({})", timezone_name(label))
+                    }));
                     if repeats {
                         row.push(Cell::new(
                             task.repeat_seconds
                                 .map_or(String::new(), |seconds| format!("{seconds}s")),
                         ));
                     }
-                    let local = next.timestamp().to_zoned(display.clone());
+                    let local = next.to_zoned(display.clone());
                     row.push(Cell::new(local.strftime("%Y-%m-%d %H:%M:%S").to_string()));
                     rows.push(row);
                 }
@@ -436,67 +447,11 @@ struct JsonListing<'a> {
     description: Option<&'a str>,
     next_due_date: String,
     next_due_date_human: String,
-    timezone: String,
+    timezone: &'a str,
     has_mutex: bool,
     repeat_seconds: Option<u8>,
     environments: &'a [String],
     on_one_server: bool,
-}
-
-impl<'a> JsonListing<'a> {
-    fn new(
-        task: &'a Task,
-        expression: String,
-        timezone: &TimeZone,
-        now: Timestamp,
-        next: &Zoned,
-        has_mutex: bool,
-    ) -> Self {
-        Self {
-            expression,
-            command: task.command_line().unwrap_or_else(|| task.description.clone()),
-            description: task.name.as_deref(),
-            next_due_date: next.strftime("%Y-%m-%d %H:%M:%S %:z").to_string(),
-            next_due_date_human: relative::from_now(now, next.timestamp(), next.time_zone()),
-            timezone: timezone_name(timezone).to_owned(),
-            has_mutex,
-            repeat_seconds: task.repeat_seconds,
-            environments: &task.environments,
-            on_one_server: task.on_one_runner,
-        }
-    }
-}
-
-/// Encode JSON with escaped slashes and non-ASCII characters, so the bytes match other
-/// schedulers' listings.
-fn php_json(value: &impl Serialize) -> Result<String> {
-    struct Escaped;
-
-    impl serde_json::ser::Formatter for Escaped {
-        fn write_string_fragment<W: ?Sized + std::io::Write>(
-            &mut self,
-            writer: &mut W,
-            fragment: &str,
-        ) -> std::io::Result<()> {
-            for character in fragment.chars() {
-                match character {
-                    '/' => writer.write_all(b"\\/")?,
-                    ' '..='~' => writer.write_all(&[character as u8])?,
-                    _ => {
-                        let mut units = [0; 2];
-                        for unit in character.encode_utf16(&mut units) {
-                            write!(writer, "\\u{unit:04x}")?;
-                        }
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
-
-    let mut bytes = Vec::new();
-    value.serialize(&mut serde_json::Serializer::with_formatter(&mut bytes, Escaped))?;
-    Ok(String::from_utf8(bytes).expect("escaped JSON is ASCII"))
 }
 
 /// Clear scheduled task overlap locks.

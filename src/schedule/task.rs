@@ -5,16 +5,15 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::civil::Time;
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned, ZonedArithmetic};
+use jiff::civil::{DateTime, Time};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::{Timestamp, ToSpan, ZonedArithmetic};
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use tokio::time::Instant;
 
 use super::conversion;
 use super::expression::{Expression, SearchError};
-use super::wall_clock::{self, WallClock};
 use super::{Action, Call, Filter, FilterResult, Hook, TaskInfo, TaskResult, callback};
 use crate::config::Config;
 use crate::console::{Commands, Console};
@@ -244,12 +243,10 @@ impl Task {
     /// Read the task's times in a timezone, such as `America/Chicago`, instead of UTC.
     ///
     /// Its frequency and its [`between`](Self::between) windows follow the zone's local time, so
-    /// a task at `08:00` runs at 8:00 in Chicago all year. In the hour after the clock skips
-    /// forward, the task also runs at the times it would have run in the skipped hour, so a task
-    /// at `02:30` runs at 3:30 when the clock skips from 2:00 to 3:00. A time the clock repeats
-    /// runs both times, and the repeated hour also runs the times of the hour after it, so a task
-    /// at `02:30` also runs at the second 1:30 when the clock repeats 1:00 to 2:00. An unknown
-    /// timezone stops the application from starting.
+    /// a task at `08:00` runs at 8:00 in Chicago all year. A local time the clock skips runs once,
+    /// at the first instant after the gap, so a task at `02:30` runs at 3:00 when the clock skips
+    /// from 2:00 to 3:00. A local time the clock repeats runs once, at its first occurrence. An
+    /// unknown timezone stops the application from starting.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -276,7 +273,8 @@ impl Task {
     /// A window may cross midnight, such as `between("22:00", "02:00")`. The window compares the
     /// minute `schedule:run` started in, so `between("08:00", "17:00")` includes the `17:00` run
     /// and its sub-minute repeats. Both times are read on that minute's local date: a time the
-    /// clock skips reads as the time after the gap, and a time it repeats as its first occurrence.
+    /// clock skips reads as the first instant after the gap, and a time it repeats as its first
+    /// occurrence.
     /// An invalid time stops the application from starting.
     ///
     /// ```
@@ -489,63 +487,75 @@ impl Task {
 
     pub(super) fn is_due(&self, timestamp: Timestamp, config: &Config) -> bool {
         (self.environments.is_empty() || self.environments.iter().any(|env| env == config.app.env.as_str()))
-            && self.expression().is_due(timestamp, &self.timezone)
+            && self.runs_at(timestamp)
+    }
+
+    /// Whether the task's next run after the previous minute is the minute containing `timestamp`.
+    fn runs_at(&self, timestamp: Timestamp) -> bool {
+        let minute = start_of_minute(timestamp);
+        self.next_run(minute - 1.minute()).is_ok_and(|run| run == minute)
     }
 
     pub(super) fn runs_in_any(&self, environments: &[String]) -> bool {
         self.environments.is_empty() || environments.iter().any(|env| self.environments.contains(env))
     }
 
-    /// When `schedule:list` says the task runs next, read in `timezone`.
+    /// The first run after the minute containing `now`.
     ///
-    /// A sub-minute task that ran this minute runs next at its following repeat, read in the
-    /// task's own timezone.
-    pub(super) fn next_due(&self, now: Timestamp, timezone: &TimeZone) -> Result<Zoned, SearchError> {
+    /// The expression matches the task's local wall clock. A local time the clock skips runs at
+    /// the first instant after the gap, and a local time it repeats runs at its first occurrence.
+    pub(super) fn next_run(&self, now: Timestamp) -> Result<Timestamp, SearchError> {
         let expression = self.expression();
-        let next = expression
-            .next_run(now, &self.timezone)?
-            .timestamp()
-            .to_zoned(timezone.clone());
-        let Some(seconds) = self.repeat_seconds else {
-            return Ok(next);
-        };
-
-        // Each step sets the local fields again, which can move a moment in a repeated hour...
-        let previous = expression.previous_run(now, &self.timezone)?;
-        let mut repeat = WallClock::new(now, self.timezone.clone());
-        let local = repeat.local();
-        let mut minute = repeat.clone();
-        minute.set_local(local.date(), local.hour().into(), local.minute().into(), 0, 0);
-        if previous.timestamp() != minute.timestamp() {
-            return Ok(next);
+        let minute = start_of_minute(now);
+        let mut local = self.timezone.to_datetime(minute);
+        loop {
+            local = expression.next_after(local)?;
+            let run = resolve(&self.timezone, local);
+            if run > minute {
+                return Ok(run);
+            }
         }
-
-        repeat.set_fields(|local| (local.second().into(), 999_999));
-        let seconds = i64::from(seconds);
-        let second = (i64::from(repeat.local().second()) / seconds + 1) * seconds;
-        repeat.set_fields(|local| (local.second().into(), 0));
-        repeat.set_fields(|local| (local.second().into(), 0));
-        repeat.set_fields(|_| (second, 0));
-        Ok(repeat.timestamp().to_zoned(self.timezone.clone()))
     }
 
-    /// The task's cron expression rewritten for a clock in `timezone`, which may take several
-    /// expressions, or the task's own expression when it can't be rewritten.
-    ///
-    /// The rewrite uses the offset between the two zones at the task's next run, so it holds
-    /// only until either zone's offset changes.
-    pub(super) fn expressions_in(&self, now: Timestamp, timezone: &TimeZone) -> Vec<String> {
-        let at = self
-            .expression()
-            .next_run(now, &self.timezone)
-            .map_or(now, |run| run.timestamp());
-        let offset = timezone.to_offset(at).seconds() - self.timezone.to_offset(at).seconds();
-        let expression = self.fields.join(" ");
-        if offset / 60 == 0 {
-            return vec![expression];
+    /// When `schedule:list` says the task runs next: its next repeat when a sub-minute task runs
+    /// this minute, or else its next run.
+    pub(super) fn next_due(&self, now: Timestamp) -> Result<Timestamp, SearchError> {
+        if let Some(seconds) = self.repeat_seconds
+            && self.runs_at(now)
+        {
+            let minute = start_of_minute(now);
+            let seconds = i64::from(seconds);
+            let elapsed = now.as_second() - minute.as_second();
+            return Ok(minute + ((elapsed / seconds + 1) * seconds).seconds());
         }
 
-        conversion::shift(&self.fields, i64::from(offset / 60)).unwrap_or_else(|| vec![expression])
+        self.next_run(now)
+    }
+
+    /// The task's cron expression for a clock in `timezone`, with the timezone it reads in.
+    ///
+    /// The rewrite uses the offset between the two zones at the task's next run, so it holds
+    /// only until either zone's offset changes. It may take several expressions. An expression
+    /// that can't be rewritten keeps its own fields and the task's timezone.
+    pub(super) fn listed_expressions<'a>(
+        &'a self,
+        now: Timestamp,
+        timezone: &'a TimeZone,
+    ) -> Vec<(String, &'a TimeZone)> {
+        let at = self.next_run(now).unwrap_or(now);
+        let offset = (timezone.to_offset(at).seconds() - self.timezone.to_offset(at).seconds()) / 60;
+        let expression = self.fields.join(" ");
+        if offset == 0 {
+            return vec![(expression, timezone)];
+        }
+
+        match conversion::shift(&self.fields, i64::from(offset)) {
+            Some(expressions) => expressions
+                .into_iter()
+                .map(|expression| (expression, timezone))
+                .collect(),
+            None => vec![(expression, &self.timezone)],
+        }
     }
 
     fn expression(&self) -> Expression {
@@ -734,21 +744,26 @@ struct Window {
 }
 
 impl Window {
-    /// Whether the window holds a minute, with both times read on that minute's local date.
-    ///
-    /// A time the clock skips reads as the time after the gap, and a time it repeats reads as its
-    /// first occurrence. A window that crosses midnight starts the day before, or ends the day
-    /// after, whichever holds the minute.
+    /// Whether the window holds a minute, with both times read on that minute's local date as
+    /// [`resolve`] reads them. A window that crosses midnight starts the day before, or ends the
+    /// day after, whichever holds the minute.
     fn admits(&self, now: Timestamp, timezone: &TimeZone) -> bool {
-        let minute = Timestamp::from_second(now.as_second().div_euclid(60) * 60).expect("a minute start is in range");
+        let minute = start_of_minute(now);
         let date = timezone.to_datetime(minute).date();
-        let at = |time: Time| wall_clock::resolve(timezone, date.to_datetime(time), None);
-        let (mut start, mut end) = (at(self.start), at(self.end));
+        let at = |days: i64, time: Time| {
+            resolve(
+                timezone,
+                date.checked_add(days.days())
+                    .expect("a date in range")
+                    .to_datetime(time),
+            )
+        };
+        let (mut start, mut end) = (at(0, self.start), at(0, self.end));
         if end < start {
             if start > minute {
-                start = days_later(start, timezone, -1);
+                start = at(-1, self.start);
             } else {
-                end = days_later(end, timezone, 1);
+                end = at(1, self.end);
             }
         }
 
@@ -756,10 +771,24 @@ impl Window {
     }
 }
 
-fn days_later(timestamp: Timestamp, timezone: &TimeZone, days: i64) -> Timestamp {
-    let mut clock = WallClock::new(timestamp, timezone.clone());
-    clock.add_days(days);
-    clock.timestamp()
+/// The instant of a local time: its first occurrence when the clock repeats it, or the first
+/// instant after the gap when the clock skips it.
+fn resolve(timezone: &TimeZone, local: DateTime) -> Timestamp {
+    let ambiguous = timezone.to_ambiguous_timestamp(local);
+    if let AmbiguousOffset::Gap { after, .. } = ambiguous.offset() {
+        let before_gap = after.to_timestamp(local).expect("scheduler times stay in range");
+        return timezone
+            .following(before_gap)
+            .next()
+            .expect("a gap ends at a transition")
+            .timestamp();
+    }
+
+    ambiguous.earlier().expect("scheduler times stay in range")
+}
+
+fn start_of_minute(timestamp: Timestamp) -> Timestamp {
+    Timestamp::from_second(timestamp.as_second().div_euclid(60) * 60).expect("a minute start is in range")
 }
 
 fn cache_store(store: Option<&str>) -> Result<crate::cache::Repository> {

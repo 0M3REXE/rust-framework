@@ -1,11 +1,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use jiff::Timestamp;
-use jiff::civil::{Date, Weekday};
-use jiff::tz::TimeZone;
-
-use super::wall_clock::{self, WallClock};
+use jiff::ToSpan;
+use jiff::civil::{Date, DateTime, Weekday};
 
 const MINUTE: usize = 0;
 const HOUR: usize = 1;
@@ -19,11 +16,10 @@ const ORDER: [usize; 5] = [MONTH, DAY, WEEKDAY, HOUR, MINUTE];
 /// How many field steps a search takes before it calls the expression impossible.
 const MAX_STEPS: usize = 1_000;
 
-/// A validated five-field cron expression, and the search that finds its runs.
+/// A validated five-field cron expression, and the search that finds the local times it matches.
 ///
-/// The search starts at a minute in the task's timezone and steps one field at a time until every
-/// field matches. Steps follow the wall clock, so a time that daylight saving time skips moves
-/// to the first time after the gap, and the hour after a change also matches the hour before it.
+/// The search runs on the wall clock alone, stepping one field at a time from a local minute until
+/// every field matches. Mapping a local time to an instant is the caller's job.
 #[derive(Clone, Debug)]
 pub(super) struct Expression {
     fields: [String; 5],
@@ -70,36 +66,19 @@ impl Expression {
         Ok(Self { fields: fields.clone() })
     }
 
-    /// The first run after the minute containing `from`.
-    pub(super) fn next_run(&self, from: Timestamp, timezone: &TimeZone) -> Result<WallClock, SearchError> {
-        self.search(from, timezone, false, false)
-    }
-
-    /// The last run at or before the minute containing `from`.
-    pub(super) fn previous_run(&self, from: Timestamp, timezone: &TimeZone) -> Result<WallClock, SearchError> {
-        self.search(from, timezone, true, true)
-    }
-
-    /// Whether the minute containing `at` is a run, so a listed run time is always due.
-    pub(super) fn is_due(&self, at: Timestamp, timezone: &TimeZone) -> bool {
-        let minute = start_of_minute(at);
-        self.search(minute, timezone, false, true)
-            .is_ok_and(|run| run.timestamp() == minute)
-    }
-
-    fn search(
-        &self,
-        from: Timestamp,
-        timezone: &TimeZone,
-        backward: bool,
-        include_current: bool,
-    ) -> Result<WallClock, SearchError> {
-        if !matches!(self.fields[DAY].as_str(), "*") && !matches!(self.fields[WEEKDAY].as_str(), "*") {
-            return self.search_either_day(from, timezone, backward, include_current);
+    /// The first local minute after the one containing `after` that the expression matches.
+    pub(super) fn next_after(&self, after: DateTime) -> Result<DateTime, SearchError> {
+        if self.fields[DAY] != "*" && self.fields[WEEKDAY] != "*" {
+            return self.next_on_either_day(after);
         }
 
-        let current = start_of_minute(from);
-        let mut run = WallClock::new(current, timezone.clone());
+        let current = after
+            .with()
+            .second(0)
+            .subsec_nanosecond(0)
+            .build()
+            .expect("a minute start is valid");
+        let mut run = current;
         let parts: Vec<(usize, &str)> = ORDER
             .iter()
             .map(|position| (*position, self.fields[*position].as_str()))
@@ -111,20 +90,20 @@ impl Expression {
                 let field = Field::at(*position);
                 let mut satisfied = false;
                 for item in part.split(',') {
-                    if field.is_satisfied_by(&run, item.trim(), backward)? {
+                    if field.is_satisfied_by(run, item.trim())? {
                         satisfied = true;
                         break;
                     }
                 }
                 if !satisfied {
-                    field.increment(&mut run, backward, Some(part))?;
+                    field.increment(&mut run, Some(part));
                     continue 'steps;
                 }
             }
 
-            if !include_current && run.timestamp() == current {
+            if run == current {
                 let minute = (self.fields[MINUTE] != "*").then_some(self.fields[MINUTE].as_str());
-                Field::Minute.increment(&mut run, backward, minute)?;
+                Field::Minute.increment(&mut run, minute);
                 continue;
             }
 
@@ -134,45 +113,23 @@ impl Expression {
         Err(SearchError::Impossible)
     }
 
-    /// Search each restricted day field on its own, and take the nearer run by its local time.
-    fn search_either_day(
-        &self,
-        from: Timestamp,
-        timezone: &TimeZone,
-        backward: bool,
-        include_current: bool,
-    ) -> Result<WallClock, SearchError> {
+    /// Search each restricted day field on its own, and take the nearer run.
+    fn next_on_either_day(&self, after: DateTime) -> Result<DateTime, SearchError> {
         let side = |day: &str, weekday: &str| {
             let mut fields = self.fields.clone();
             day.clone_into(&mut fields[DAY]);
             weekday.clone_into(&mut fields[WEEKDAY]);
-            match (Self { fields }).search(from, timezone, backward, include_current) {
+            match (Self { fields }).next_after(after) {
                 Ok(run) => Ok(Some(run)),
                 Err(error) if error.drops_side() => Ok(None),
                 Err(error) => Err(error),
             }
         };
-        let day = side(&self.fields[DAY], "*")?;
-        let weekday = side("*", &self.fields[WEEKDAY])?;
+        let day = side(&self.fields[DAY], "*")?.filter(|_| self.fields[DAY] != "?");
+        let weekday = side("*", &self.fields[WEEKDAY])?.filter(|_| self.fields[WEEKDAY] != "?");
 
-        let mut runs: Vec<WallClock> = [
-            day.filter(|_| self.fields[DAY] != "?"),
-            weekday.filter(|_| self.fields[WEEKDAY] != "?"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        runs.sort_by_key(WallClock::local);
-        if backward {
-            runs.reverse();
-        }
-
-        runs.into_iter().next().ok_or(SearchError::Impossible)
+        day.into_iter().chain(weekday).min().ok_or(SearchError::Impossible)
     }
-}
-
-fn start_of_minute(timestamp: Timestamp) -> Timestamp {
-    Timestamp::from_second(timestamp.as_second().div_euclid(60) * 60).expect("a minute start is in range")
 }
 
 #[derive(Clone, Copy)]
@@ -280,33 +237,10 @@ impl Field {
         (min..=max).contains(&php_int(&value))
     }
 
-    fn is_satisfied_by(self, date: &WallClock, value: &str, backward: bool) -> Result<bool, SearchError> {
-        let local = date.local();
+    fn is_satisfied_by(self, local: DateTime, value: &str) -> Result<bool, SearchError> {
         match self {
             Self::Minute => Ok(value == "?" || self.is_satisfied(i64::from(local.minute()), value)?),
-            Self::Hour => {
-                let hour = i64::from(local.hour());
-                if self.is_satisfied(hour, value)? {
-                    return Ok(true);
-                }
-
-                // In the hour after a change, also match the hour the clock skipped or repeated...
-                let timestamp = date.timestamp();
-                let changed_recently = wall_clock::last_transition(date.timezone(), timestamp)
-                    .is_some_and(|transition| transition.as_second() > timestamp.as_second() - 3_600);
-                if changed_recently {
-                    let offset =
-                        |seconds| wall_clock::offset_info(date.timezone(), timestamp.as_second() + seconds).offset;
-                    let change = offset(3_600) - offset(-3_600);
-                    if change >= 3_600 {
-                        return self.is_satisfied(hour - 1, value);
-                    }
-                    if !backward && change <= -3_600 {
-                        return self.is_satisfied(hour + 1, value);
-                    }
-                }
-                Ok(false)
-            }
+            Self::Hour => self.is_satisfied(i64::from(local.hour()), value),
             Self::DayOfMonth => {
                 let date = local.date();
                 if value == "?" {
@@ -434,29 +368,18 @@ impl Field {
         Ok(matches)
     }
 
-    fn increment(self, date: &mut WallClock, backward: bool, part: Option<&str>) -> Result<(), SearchError> {
+    fn increment(self, date: &mut DateTime, part: Option<&str>) {
         match self {
-            Self::Minute => increment_minutes(date, backward, part),
-            Self::Hour => increment_hours(date, backward, part),
+            Self::Minute => increment_minutes(date, part),
+            Self::Hour => increment_hours(date, part),
             Self::DayOfMonth | Self::DayOfWeek => {
-                if backward {
-                    date.add_days(-1);
-                    date.set_time(23, 59);
-                } else {
-                    date.add_days(1);
-                    date.set_time(0, 0);
-                }
-                Ok(())
+                *date = add(date.date().to_datetime(jiff::civil::Time::midnight()), 1.day())
             }
             Self::Month => {
-                if backward {
-                    date.last_day_of_previous_month();
-                    date.set_time(23, 59);
-                } else {
-                    date.first_day_of_next_month();
-                    date.set_time(0, 0);
-                }
-                Ok(())
+                *date = add(
+                    date.date().first_of_month().to_datetime(jiff::civil::Time::midnight()),
+                    1.month(),
+                )
             }
         }
     }
@@ -495,121 +418,49 @@ impl Field {
     }
 }
 
-fn increment_minutes(date: &mut WallClock, backward: bool, part: Option<&str>) -> Result<(), SearchError> {
+fn increment_minutes(date: &mut DateTime, part: Option<&str>) {
     let Some(part) = part else {
-        date.shift(if backward { -60 } else { 60 });
-        return Ok(());
+        *date = add(*date, 1.minute());
+        return;
     };
 
     let mut items: Vec<&str> = part.split(',').collect();
     insertion_sort(&mut items, compare_php_strings);
     let minutes: Vec<i64> = items.iter().flat_map(|item| Field::Minute.values(item)).collect();
-    let target = target_value(&minutes, date.minute(), backward)?;
-    let mut minute = date.minute();
-
-    if backward {
-        if minute <= target {
-            date.shift(-(minute + 1) * 60);
-            minute = date.minute();
-        }
-        date.shift(-(minute - target) * 60);
-    } else {
-        if minute >= target {
-            date.shift((60 - minute) * 60);
-            minute = date.minute();
-
-            // A change shorter than an hour can skip past the target, so stop at the hour's start...
-            if minute > target {
-                return Ok(());
-            }
-        }
-        date.shift((target - minute) * 60);
+    let target = target_value(&minutes, i64::from(date.minute()));
+    if i64::from(date.minute()) >= target {
+        *date = add(*date, (60 - i64::from(date.minute())).minutes());
     }
-
-    Ok(())
+    *date = add(*date, (target - i64::from(date.minute())).minutes());
 }
 
-fn increment_hours(date: &mut WallClock, backward: bool, part: Option<&str>) -> Result<(), SearchError> {
-    let original = date.timestamp();
+fn increment_hours(date: &mut DateTime, part: Option<&str>) {
     let Some(part) = part.filter(|part| *part != "*") else {
-        date.shift(if backward { -3_600 } else { 3_600 });
-        start_hour(date, backward, original);
-        return Ok(());
+        *date = add(*date, 1.hour()).with().minute(0).build().expect("a valid time");
+        return;
     };
 
     let hours: Vec<i64> = part.split(',').flat_map(|item| Field::Hour.values(item)).collect();
-    let target = target_value(&hours, date.hour(), backward)?;
-    let mut hour = date.hour();
-    let original_dst = date.is_dst();
-    let original_day = i64::from(date.local().day());
-    let previous_offset = date.offset();
-
-    if backward {
-        if hour <= target {
-            date.shift(-(hour + 1) * 3_600);
-            let local = date.local();
-            if i64::from(local.day()) != original_day - 1 && local.hour() != 23 {
-                date.shift(previous_offset - date.offset());
-            }
-            hour = date.hour();
-        }
-        date.shift(-(hour - target) * 3_600);
-    } else {
-        if hour >= target {
-            date.shift((24 - hour) * 3_600);
-            let local = date.local();
-            if i64::from(local.day()) != original_day + 1 && local.hour() != 0 {
-                date.shift(previous_offset - date.offset());
-            }
-            hour = date.hour();
-        }
-        date.shift((target - hour) * 3_600);
+    let target = target_value(&hours, i64::from(date.hour()));
+    if i64::from(date.hour()) >= target {
+        *date = add(*date, (24 - i64::from(date.hour())).hours());
     }
-
-    if !original_dst && date.is_dst() {
-        date.shift(-3_600);
-    }
-    start_hour(date, backward, original);
-
-    let hour = date.hour();
-    if backward && (hour == target - 1 || (hour == 23 && target == 0)) {
-        date.shift(3_600);
-
-        // A change shorter than an hour overshoots the target, so pull back to its last minute...
-        if date.hour() != target {
-            date.set_time(target, 59);
-        }
-    }
-
-    Ok(())
+    *date = add(*date, (target - i64::from(date.hour())).hours());
+    *date = date.with().minute(0).build().expect("a valid time");
 }
 
-/// Move to the hour's first minute, or its last when searching backward, without moving back
-/// past where the step started.
-fn start_hour(date: &mut WallClock, backward: bool, original: Timestamp) {
-    date.set_time(date.hour(), if backward { 59 } else { 0 });
-    if !backward && date.timestamp() <= original {
-        date.shift(3_600);
-    } else if backward && date.timestamp() >= original {
-        date.shift(-3_600);
-    }
+fn add(date: DateTime, span: jiff::Span) -> DateTime {
+    date.checked_add(span).expect("scheduler dates stay in range")
 }
 
-/// The listed value after `current`, or before it when searching backward, wrapping around.
-fn target_value(values: &[i64], current: i64, backward: bool) -> Result<i64, SearchError> {
-    let mut position = if backward { values.len().saturating_sub(1) } else { 0 };
-    for (index, pair) in values.windows(2).enumerate() {
-        if !backward && current >= pair[0] && current < pair[1] {
-            position = index + 1;
-            break;
-        }
-        if backward && current > pair[0] && current <= pair[1] {
-            position = index;
-            break;
-        }
-    }
+/// The first listed value after `current`, wrapping around to the first.
+fn target_value(values: &[i64], current: i64) -> i64 {
+    let position = values
+        .windows(2)
+        .position(|pair| current >= pair[0] && current < pair[1])
+        .map_or(0, |index| index + 1);
 
-    values.get(position).copied().ok_or(SearchError::Impossible)
+    values[position]
 }
 
 /// The weekday nearest a day of the month, as a day of the month.

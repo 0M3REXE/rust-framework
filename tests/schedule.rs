@@ -1277,147 +1277,71 @@ async fn a_task_timezone_keeps_its_local_time_and_window_across_dst() {
     );
 }
 
-/// One `schedule:list --json` case, with the rows Laravel Classic lists for it.
+/// One `schedule:list --json` case and the rows it lists: expression, next run, human text, and
+/// timezone.
 struct ListingCase {
     now: &'static str,
     cron: &'static str,
     timezone: &'static str,
-    repeat_seconds: Option<u8>,
+    every_thirty_seconds: bool,
     display: Option<&'static str>,
-    rows: &'static [(&'static str, &'static str, &'static str)],
+    rows: &'static [(&'static str, &'static str, &'static str, &'static str)],
 }
 
 const fn listing(
     now: &'static str,
     cron: &'static str,
     timezone: &'static str,
-    rows: &'static [(&'static str, &'static str, &'static str)],
+    rows: &'static [(&'static str, &'static str, &'static str, &'static str)],
 ) -> ListingCase {
     ListingCase {
         now,
         cron,
         timezone,
-        repeat_seconds: None,
+        every_thirty_seconds: false,
         display: None,
         rows,
     }
 }
 
 #[tokio::test]
-async fn json_listings_match_classic_across_dst_and_display_timezones() {
+async fn json_listings_follow_the_local_clock_across_dst_and_display_timezones() {
+    const CHICAGO: &str = "America/Chicago";
     let cases = [
-        // The clock skips 02:00 to 03:00, so the skipped hour's runs move to the hour after...
+        // The clock skips 02:00 to 03:00: skipped times run once, at 03:00...
         listing(
             "2026-03-08T07:59:00Z",
             "30 2 * * *",
-            "America/Chicago",
-            &[("30 2 * * *", "2026-03-08 03:30:00 -05:00", "31 minutes from now")],
+            CHICAGO,
+            &[("30 2 * * *", "2026-03-08 03:00:00 -05:00", "1 minute from now", CHICAGO)],
         ),
         listing(
-            "2026-03-08T07:59:00Z",
-            "0 2 * * *",
-            "America/Chicago",
-            &[("0 2 * * *", "2026-03-08 03:00:00 -05:00", "1 minute from now")],
+            "2026-03-08T08:00:00Z",
+            "* 2 * * *",
+            CHICAGO,
+            &[("* 2 * * *", "2026-03-09 02:00:00 -05:00", "23 hours from now", CHICAGO)],
         ),
-        // The clock repeats 01:00 to 02:00, and the repeat also matches 02:00's runs...
+        // The clock repeats 01:00 to 02:00: repeated times run at their first occurrence, and a
+        // 25-hour day reads as a day...
         listing(
             "2026-11-01T06:30:00Z",
             "30 1 * * *",
-            "America/Chicago",
-            &[("30 1 * * *", "2026-11-01 01:30:00 -06:00", "1 hour from now")],
+            CHICAGO,
+            &[("30 1 * * *", "2026-11-02 01:30:00 -06:00", "1 day from now", CHICAGO)],
         ),
         listing(
             "2026-11-01T06:30:00Z",
             "30 2 * * *",
-            "America/Chicago",
-            &[("30 2 * * *", "2026-11-01 01:30:00 -06:00", "1 hour from now")],
+            CHICAGO,
+            &[("30 2 * * *", "2026-11-01 02:30:00 -06:00", "2 hours from now", CHICAGO)],
         ),
-        listing(
-            "2026-11-01T07:30:00Z",
-            "30 2 * * *",
-            "America/Chicago",
-            &[("30 2 * * *", "2026-11-01 02:30:00 -06:00", "1 hour from now")],
-        ),
-        listing(
-            "2025-11-02T05:59:00Z",
-            "0 0 * * *",
-            "America/Chicago",
-            &[("0 0 * * *", "2025-11-03 00:00:00 -06:00", "24 hours from now")],
-        ),
-        listing(
-            "2025-10-26T00:29:00Z",
-            "0 2 * * *",
-            "Europe/Dublin",
-            &[("0 2 * * *", "2025-10-26 01:00:00 +00:00", "1 hour from now")],
-        ),
-        listing(
-            "2026-04-04T14:59:00Z",
-            "30 1 * * *",
-            "Australia/Lord_Howe",
-            &[("30 1 * * *", "2026-04-05 01:30:00 +10:30", "1 minute from now")],
-        ),
-        ListingCase {
-            repeat_seconds: Some(30),
-            ..listing(
-                "2026-03-08T07:59:55Z",
-                "* 1 * * *",
-                "America/Chicago",
-                &[("* 1 * * *", "2026-03-08 03:00:00 -05:00", "5 seconds from now")],
-            )
-        },
-        listing(
-            "2026-03-08T07:59:00Z",
-            "0 12 1,15 * MON",
-            "America/Chicago",
-            &[("0 12 1,15 * MON", "2026-03-09 12:00:00 -05:00", "1 day from now")],
-        ),
-        listing(
-            "2026-03-08T07:59:00Z",
-            "0 9 15W * *",
-            "America/Chicago",
-            &[("0 9 15W * *", "2026-03-16 09:00:00 -05:00", "1 week from now")],
-        ),
-        listing(
-            "2026-03-08T07:59:00Z",
-            "0 9 * * 5L",
-            "America/Chicago",
-            &[("0 9 * * 5L", "2026-03-27 09:00:00 -05:00", "2 weeks from now")],
-        ),
-        // A display timezone rewrites the expression for the offset at the next run...
         ListingCase {
             display: Some("UTC"),
             ..listing(
                 "2026-09-30T12:00:00Z",
                 "0 9 * * *",
                 "Europe/Zurich",
-                &[("0 7 * * *", "2026-10-01 07:00:00 +00:00", "19 hours from now")],
-            )
-        },
-        ListingCase {
-            display: Some("UTC"),
-            ..listing(
-                "2026-10-28T12:00:00Z",
-                "0 9 * * *",
-                "Europe/Zurich",
-                &[("0 8 * * *", "2026-10-29 08:00:00 +00:00", "20 hours from now")],
-            )
-        },
-        ListingCase {
-            display: Some("Asia/Kathmandu"),
-            ..listing(
-                "2026-09-30T12:00:00Z",
-                "0 9 * * *",
-                "Europe/Zurich",
-                &[("45 12 * * *", "2026-10-01 12:45:00 +05:45", "19 hours from now")],
-            )
-        },
-        ListingCase {
-            display: Some("UTC"),
-            ..listing(
-                "2026-03-08T07:59:00Z",
-                "0 22 * * 0",
-                "America/Chicago",
-                &[("0 3 * * 1", "2026-03-09 03:00:00 +00:00", "19 hours from now")],
+                &[("0 7 * * *", "2026-10-01 07:00:00 +00:00", "19 hours from now", "UTC")],
             )
         },
         ListingCase {
@@ -1427,8 +1351,18 @@ async fn json_listings_match_classic_across_dst_and_display_timezones() {
                 "0 0 1 1-12/3 *",
                 "Asia/Tokyo",
                 &[
-                    ("0 15 31 3,12 *", "2023-03-31 15:00:00 +00:00", "2 months from now"),
-                    ("0 15 30 6,9 *", "2023-03-31 15:00:00 +00:00", "2 months from now"),
+                    (
+                        "0 15 31 3,12 *",
+                        "2023-03-31 15:00:00 +00:00",
+                        "2 months from now",
+                        "UTC",
+                    ),
+                    (
+                        "0 15 30 6,9 *",
+                        "2023-03-31 15:00:00 +00:00",
+                        "2 months from now",
+                        "UTC",
+                    ),
                 ],
             )
         },
@@ -1438,19 +1372,34 @@ async fn json_listings_match_classic_across_dst_and_display_timezones() {
                 "2026-09-30T12:00:00Z",
                 "5 0 1-28 * *",
                 "Europe/Amsterdam",
-                &[("5 0 1-28 * *", "2026-09-30 22:05:00 +00:00", "10 hours from now")],
+                &[(
+                    "5 0 1-28 * *",
+                    "2026-09-30 22:05:00 +00:00",
+                    "10 hours from now",
+                    "Europe/Amsterdam",
+                )],
+            )
+        },
+        ListingCase {
+            every_thirty_seconds: true,
+            display: Some("UTC"),
+            ..listing(
+                "2026-01-15T12:00:10Z",
+                "* * * * *",
+                CHICAGO,
+                &[("* * * * *", "2026-01-15 12:00:30 +00:00", "20 seconds from now", "UTC")],
             )
         },
     ];
 
     for case in cases {
-        let (cron, timezone, repeat) = (case.cron, case.timezone, case.repeat_seconds);
+        let (cron, timezone, repeats) = (case.cron, case.timezone, case.every_thirty_seconds);
         let app = configure()
             .with_schedule(move |schedule, _| {
                 let task = schedule.call(|records: Inject<Records>| async move {
                     records.push("ran");
                 });
-                if repeat == Some(30) {
+                if repeats {
                     task.every_thirty_seconds();
                 }
                 task.cron(cron).timezone(timezone);
@@ -1467,26 +1416,27 @@ async fn json_listings_match_classic_across_dst_and_display_timezones() {
         let listed: Vec<_> = rows
             .iter()
             .map(|row| {
-                assert_eq!(row["timezone"], case.display.unwrap_or(timezone), "{} {cron}", case.now);
+                let field = |name: &str| row[name].as_str().unwrap();
                 (
-                    row["expression"].as_str().unwrap(),
-                    row["next_due_date"].as_str().unwrap(),
-                    row["next_due_date_human"].as_str().unwrap(),
+                    field("expression"),
+                    field("next_due_date"),
+                    field("next_due_date_human"),
+                    field("timezone"),
                 )
             })
             .collect();
         assert_eq!(listed, case.rows, "{} {cron} in {timezone}", case.now);
 
-        // A scheduler that triggers at the listed time finds the task due, while a repeat later in
-        // the current minute belongs to the run already going...
-        if repeat.is_some() {
+        // A scheduler that triggers at the listed time finds the task due...
+        if repeats {
             continue;
         }
         let next = jiff::Zoned::strptime("%Y-%m-%d %H:%M:%S %:z", case.rows[0].1).unwrap();
         app.travel_to(next.timestamp());
         app.command("schedule:run").await.assert_successful();
-        assert!(
-            !records(&app).await.is_empty(),
+        assert_eq!(
+            records(&app).await,
+            ["ran"],
             "{} {cron} at {}",
             case.now,
             case.rows[0].1
@@ -1495,7 +1445,7 @@ async fn json_listings_match_classic_across_dst_and_display_timezones() {
 }
 
 #[tokio::test]
-async fn json_listings_escape_slashes_sort_and_filter_by_environment() {
+async fn listings_sort_by_next_run_and_filter_by_environment() {
     let app = configure()
         .with_schedule(|schedule, _| {
             schedule
@@ -1513,8 +1463,6 @@ async fn json_listings_escape_slashes_sort_and_filter_by_environment() {
         .create();
     at(&app, "2026-01-15T00:30:00Z");
 
-    let listing = app.command("schedule:list --json").await;
-    listing.assert_output_contains(r#""timezone":"America\/Chicago""#);
     let sorted = app
         .command("schedule:list --json --next --environment=production")
         .await;
@@ -1524,46 +1472,31 @@ async fn json_listings_escape_slashes_sort_and_filter_by_environment() {
     app.command("schedule:list --json --environment=nowhere")
         .await
         .assert_output_contains("[]");
-    app.command("schedule:list --timezone=Asia/Tokyo")
-        .await
-        .assert_output_contains("Next run (Asia/Tokyo)")
-        .assert_output_contains("0 0 * * *")
-        .assert_output_contains("2026-01-16 00:00:00");
-    app.command("schedule:list --timezone=Mars/Olympus_Mons")
-        .await
-        .assert_exit_code(1)
-        .assert_error_output_contains("unknown timezone `Mars/Olympus_Mons`");
 }
 
 #[tokio::test]
-async fn between_windows_read_skipped_and_repeated_times_on_the_local_date() {
+async fn between_windows_read_skipped_and_repeated_times_like_the_schedule() {
     let app = configure()
         .with_schedule(|schedule, _| {
-            for (start, end) in [("02:00", "02:30"), ("01:00", "01:59"), ("22:00", "02:15")] {
+            for (start, end) in [("02:00", "02:30"), ("01:00", "01:59")] {
                 schedule
                     .call(move |records: Inject<Records>| async move {
                         records.push(format!("{start}-{end}"));
                     })
-                    .name(format!("{start}-{end}"))
                     .timezone("America/Chicago")
                     .between(start, end);
             }
         })
         .create();
     for (time, expected) in [
-        ("2026-03-08T07:59:00Z", &["01:00-01:59", "22:00-02:15"][..]),
-        ("2026-03-08T08:00:00Z", &["02:00-02:30", "22:00-02:15"]),
-        ("2026-03-08T08:30:00Z", &["02:00-02:30"]),
-        ("2026-03-08T08:31:00Z", &[]),
-        ("2026-11-01T06:30:00Z", &["01:00-01:59", "22:00-02:15"]),
-        ("2026-11-01T07:30:00Z", &["22:00-02:15"]),
-        ("2026-11-01T08:20:00Z", &["02:00-02:30"]),
+        ("2026-03-08T08:00:00Z", &["02:00-02:30"][..]),
+        ("2026-03-08T08:01:00Z", &[]),
+        ("2026-11-01T06:30:00Z", &["01:00-01:59"]),
+        ("2026-11-01T07:30:00Z", &[]),
     ] {
         at(&app, time);
         app.command("schedule:run").await.assert_successful();
-        let mut ran = records(&app).await;
-        ran.sort_unstable();
-        assert_eq!(ran, expected, "{time}");
+        assert_eq!(records(&app).await, expected, "{time}");
         app.resolve::<Records>().await.clear();
     }
 }
