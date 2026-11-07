@@ -8,8 +8,9 @@
 //! through them.
 //!
 //! Use [`join!`] or [`try_join!`] for concurrent work within the calling task, [`select!`] to wait
-//! for whichever of several operations finishes first, [`spawn`] for an independently scheduled
-//! task, [`spawn_blocking`] for synchronous work, [`background`] for best-effort work that the
+//! for whichever of several operations finishes first, [`timeout`] to give an operation a time
+//! limit, and [`sleep`] to pause. Use [`spawn`] for an independently scheduled task,
+//! [`spawn_blocking`] for synchronous work, [`background`] for best-effort work that the
 //! application's shutdown waits for, and [`Ticks`] for work that repeats while the server runs.
 //!
 //! ```no_run
@@ -24,17 +25,97 @@
 
 pub(crate) mod ticks;
 
+use std::fmt;
+use std::future::{Future, IntoFuture};
+use std::time::Duration;
+
+use jiff::ZonedArithmetic;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-use crate::Result;
 use crate::context::Context;
 use crate::exceptions::panic;
 use crate::foundation::Background;
+use crate::{Error, Result};
 
 pub use self::ticks::{Tick, Ticks};
 pub use tokio::{join, select, try_join};
+
+/// Runs `future` with a time limit, such as `3.seconds()`, and returns its output. `future` is
+/// anything you can `.await`, such as a request builder.
+///
+/// The limit starts when you call `timeout`. When the future doesn't finish in time, `timeout`
+/// drops it, which cancels the work at the `.await` it was waiting on.
+///
+/// The output is wrapped in a `Result`, so a fallible future needs two `?`. The first `?` handles
+/// the time limit, and the second handles the future's own error.
+///
+/// ```no_run
+/// use laravel::http::client;
+/// use laravel::task;
+/// use laravel::time::ToSpan;
+///
+/// # async fn example() -> laravel::Result<()> {
+/// let response = task::timeout(3.seconds(), client::get("https://rates.example.com/latest")).await??;
+/// # Ok(()) }
+/// ```
+///
+/// # Errors
+///
+/// Fails with [`TimedOut`], a `504 Gateway Timeout` error, when the future doesn't finish within
+/// the limit.
+pub fn timeout<F: IntoFuture>(limit: impl Into<ZonedArithmetic>, future: F) -> impl Future<Output = Result<F::Output>> {
+    let limit = crate::clock::exact_duration(limit);
+
+    async move {
+        tokio::time::timeout(limit, future)
+            .await
+            .map_err(|_| Error::new(504, TimedOut { limit }))
+    }
+}
+
+/// Waits for `span`, such as `500.milliseconds()`, without blocking the thread, so other requests
+/// and tasks keep running.
+///
+/// The wait starts when you call `sleep`.
+///
+/// ```no_run
+/// use laravel::task;
+/// use laravel::time::ToSpan;
+///
+/// # async fn example() {
+/// task::sleep(500.milliseconds()).await;
+/// # }
+/// ```
+pub fn sleep(span: impl Into<ZonedArithmetic>) -> impl Future<Output = ()> + Send + Sync + 'static {
+    tokio::time::sleep(crate::clock::exact_duration(span))
+}
+
+/// An operation that didn't finish within the limit [`timeout`] gave it. Match it with
+/// `error.is::<TimedOut>()`.
+///
+/// When a handler returns it, the response is `504 Gateway Timeout`.
+#[derive(Debug)]
+pub struct TimedOut {
+    limit: Duration,
+}
+
+impl TimedOut {
+    /// The limit the operation exceeded.
+    #[must_use]
+    pub fn limit(&self) -> crate::time::ExactDuration {
+        self.limit.into()
+    }
+}
+
+impl fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the operation didn't finish within {:?}", self.limit)
+    }
+}
+
+impl std::error::Error for TimedOut {}
 
 /// Spawn an async task with the caller's context and tracing span.
 ///
