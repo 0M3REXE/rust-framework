@@ -12,13 +12,14 @@ use crate::queue::{
 };
 use crate::{Application, Error};
 
-/// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
+/// Runs one attempt of a queued job, or one method of a batch callback, in the test's process,
+/// without a queue or a worker. Each method returns a pending run to await.
 ///
-/// The job goes through its payload as a worker's would, so the test reads its models again from
-/// the database. It runs in a fresh context of the application. A failure doesn't run its `failed` hook, and a
-/// success doesn't dispatch the jobs it added to its chain: [`TestJobResult::chain`] lists them.
-/// A job run [`in_batch`](TestJob::in_batch) doesn't touch a batch either:
-/// [`TestJobResult::added_to_batch`] lists the jobs it added to its batch.
+/// The job goes through its payload as a worker's would, so it reads its models again from the
+/// database, and it runs in a fresh context of the application. A failure doesn't run the job's
+/// `failed` hook. A success doesn't dispatch the jobs it added to its chain, which
+/// [`TestJobResult::chain`] lists instead. A job run [`in_batch`](TestJob::in_batch) doesn't
+/// change a stored batch either, and [`TestJobResult::added_to_batch`] lists the jobs it added.
 ///
 /// ```
 /// use laravel::queue::{Attempt, job};
@@ -49,8 +50,8 @@ pub trait RunsJobs {
     /// Run one attempt of `job`, its first unless [`TestJob::attempt`] says otherwise.
     fn job<J: Job>(&self, job: J) -> TestJob<J>;
 
-    /// Call one of `callback`'s methods, as a worker would when a batch or chain reaches its
-    /// point, against a batch that only exists for the test. See [`TestCallback`].
+    /// Prepare a call to one of `callback`'s methods, as a worker makes when a batch or chain
+    /// reaches that point, with a batch that exists only for the test. See [`TestCallback`].
     fn callback<C: Callback>(&self, callback: C) -> TestCallback<C>;
 }
 
@@ -73,7 +74,8 @@ impl RunsJobs for Application {
     }
 }
 
-/// A pending attempt of a job. Await it to run the job.
+/// One attempt of a job, from [`RunsJobs::job`]. Await it to run the job and get the
+/// [`TestJobResult`]. A job that fails or panics doesn't fail the test, so assert how it ended.
 #[derive(Debug)]
 #[must_use = "a test job does nothing unless awaited"]
 pub struct TestJob<J> {
@@ -84,14 +86,16 @@ pub struct TestJob<J> {
 }
 
 impl<J: Job> TestJob<J> {
-    /// Run as this attempt, starting at 1, as [`Attempt::number`](crate::queue::Attempt::number) reports.
+    /// Run as this attempt, as [`Attempt::number`](crate::queue::Attempt::number) reports it.
+    /// Attempts count from 1, the default, and `0` runs as 1.
     pub fn attempt(mut self, number: u32) -> Self {
         self.attempt = number.max(1);
         self
     }
 
     /// Run as one of a batch's jobs, so [`Attempt::batch_id`](crate::queue::Attempt::batch_id)
-    /// returns an ID, and the job can add jobs to its batch and cancel it. No batch is stored.
+    /// returns an ID and the job can add jobs to its batch or cancel it. No batch is stored, so
+    /// assert those changes on the [`TestJobResult`].
     pub fn in_batch(mut self) -> Self {
         self.batch = Some(BatchId::generate());
         self
@@ -151,7 +155,8 @@ impl<J: Job> IntoFuture for TestJob<J> {
     }
 }
 
-/// How one attempt of a job ended.
+/// How one attempt of a job ended, with assertions. A failing assertion's message names the job
+/// and says how it ended instead, with the error when it failed.
 #[derive(Debug)]
 pub struct TestJobResult {
     job: &'static str,
@@ -183,7 +188,7 @@ impl TestJobResult {
     ///
     /// # Panics
     ///
-    /// Panics when it didn't.
+    /// Panics when the attempt didn't cancel its batch.
     #[track_caller]
     pub fn assert_batch_cancelled(&self) -> &Self {
         assert!(
@@ -195,7 +200,8 @@ impl TestJobResult {
         self
     }
 
-    /// The error the job returned, or failed with, if it failed.
+    /// The error the job failed with, or `None` when it didn't fail. A panic fails the job with
+    /// an error too.
     #[must_use]
     pub const fn error(&self) -> Option<&Error> {
         match &self.outcome {
@@ -317,11 +323,11 @@ impl TestJobResult {
     }
 }
 
-/// A [callback](macro@crate::queue::callback) waiting to be called in a test. Await
-/// [`then`](Self::then), [`catch`](Self::catch) or [`finally`](Self::finally) to call that method
-/// in a fresh context of the application, as a worker would, and get the callback's result. A
-/// panic in the callback is an error. The callback goes through its payload as it would when
-/// stored with a batch, so the test reads its models again from the database.
+/// A [callback](macro@crate::queue::callback) to call in a test, from [`RunsJobs::callback`].
+/// Await [`then`](Self::then), [`catch`](Self::catch), or [`finally`](Self::finally) to call
+/// that method in a fresh context of the application, as a worker would, and get the
+/// callback's result. The callback goes through its payload as it would when stored with a
+/// batch, so it reads its models again from the database.
 ///
 /// The method receives a `&Batch` that isn't stored. By default it looks like a batch of one job
 /// at that point: succeeded and finished for `then` and `finally`, and failed for `catch`. The
@@ -449,21 +455,33 @@ enum Method {
 }
 
 impl<C: Then> TestCallback<C> {
-    /// Call the callback's `then`, as a batch whose jobs all succeeded does.
+    /// Call the callback's `then`, as a worker does when every job of a batch succeeded.
+    ///
+    /// # Errors
+    ///
+    /// Returns the callback's error, including a panic in the callback, or an error encoding it.
     pub fn then(self) -> impl Future<Output = crate::Result<()>> + Send {
         self.call(Method::Then)
     }
 }
 
 impl<C: Catch> TestCallback<C> {
-    /// Call the callback's `catch` with `error`, as the worker does when a job fails for good.
+    /// Call the callback's `catch` with `error`, as a worker does when a job fails for good.
+    ///
+    /// # Errors
+    ///
+    /// Returns the callback's error, including a panic in the callback, or an error encoding it.
     pub fn catch(self, error: impl Into<Error>) -> impl Future<Output = crate::Result<()>> + Send {
         self.call(Method::Catch(error.into()))
     }
 }
 
 impl<C: Finally> TestCallback<C> {
-    /// Call the callback's `finally`, as a batch whose jobs have all run does.
+    /// Call the callback's `finally`, as a worker does when every job of a batch has run.
+    ///
+    /// # Errors
+    ///
+    /// Returns the callback's error, including a panic in the callback, or an error encoding it.
     pub fn finally(self) -> impl Future<Output = crate::Result<()>> + Send {
         self.call(Method::Finally)
     }
