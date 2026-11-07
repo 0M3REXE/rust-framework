@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use laravel::Application;
+use laravel::cache::{MemoryStore, Store};
 use laravel::config::Env;
+use laravel::config::cache::StoreConfig;
 use laravel::container::Inject;
 use laravel::queue::Queueable;
 use laravel::queue::{self, Attempt, IntoMiddleware, Next, job, middleware};
@@ -67,6 +69,65 @@ async fn the_sync_connection_runs_every_dispatch_straight_away() {
         app.resolve::<Records>().await.all(),
         ["reindexed 1 at first", "reindexed 1 at second", "reindexed 1 at third"]
     );
+}
+
+/// A store whose writes give way to other tasks once they're done, as a shared store's round
+/// trips do.
+#[derive(Default)]
+struct SharedStore(MemoryStore);
+
+impl Store for SharedStore {
+    async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        self.0.get(key).await
+    }
+    async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        self.0.put(key, value, ttl).await?;
+        tokio::task::yield_now().await;
+        Ok(())
+    }
+    async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        self.0.add(key, value, ttl).await
+    }
+    async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        self.0.increment(key, by).await
+    }
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        self.0.forget(key).await
+    }
+    async fn flush(&self) -> laravel::Result<()> {
+        self.0.flush().await
+    }
+}
+
+#[tokio::test]
+async fn concurrent_dispatches_on_the_sync_connection_all_run() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "shared")]))
+        .with_config(|config, _| {
+            config.queue.default = "sync".into();
+            config.cache.add_store("shared", StoreConfig::custom("shared"));
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+            services
+                .cache()
+                .extend("shared", |_app, _definition| async { Ok(SharedStore::default()) });
+        })
+        .create();
+
+    app.scope(async || {
+        let (first, second) = tokio::join!(
+            Reindex::new(1, "first").dispatch(),
+            Reindex::new(1, "second").dispatch()
+        );
+        first.and(second)
+    })
+    .await
+    .unwrap();
+
+    let mut records = app.resolve::<Records>().await.all();
+    records.sort();
+    assert_eq!(records, ["reindexed 1 at first", "reindexed 1 at second"]);
 }
 
 #[derive(Queueable)]
