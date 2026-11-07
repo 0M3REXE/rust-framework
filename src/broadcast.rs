@@ -627,6 +627,9 @@ fn deliver(
         let context = Context::expect("broadcast dispatch");
         let config = &context.config().broadcasting;
         let name = options.connection.unwrap_or_else(|| config.default.clone());
+        let connection = config
+            .connection(&name)
+            .map_err(|error| crate::abort_with(500, error))?;
         if let Some(recording) = context.broadcast_fakes().active() {
             let record = Broadcasted {
                 name: message.name,
@@ -645,9 +648,6 @@ fn deliver(
             }
             return crate::queue::delivery::record(record).await;
         }
-        let connection = config
-            .connection(&name)
-            .map_err(|error| crate::abort_with(500, error))?;
         if now {
             return publish(connection, &message).await;
         }

@@ -609,6 +609,25 @@ async fn dropping_the_last_broadcast_fake_restores_delivery() {
     .await;
 }
 
+#[tokio::test]
+async fn the_fake_rejects_an_undefined_connection_as_publishing_does() {
+    let app = publishing().create();
+    app.scope(async || {
+        let broadcasts = broadcast::fake();
+
+        let event = broadcast::event(Updated { id: 1 }).via("pusher").await.unwrap_err();
+        let message = broadcast::public("exports")
+            .send("export.progress", json!({ "percent": 75 }))
+            .via("pusher")
+            .await
+            .unwrap_err();
+
+        assert_eq!((event.status().as_u16(), message.status().as_u16()), (500, 500));
+        broadcasts.assert_nothing_broadcasted();
+    })
+    .await;
+}
+
 async fn publish_from_request() -> laravel::Result<&'static str> {
     broadcast::event(Updated { id: 73 })
         .to_others()
