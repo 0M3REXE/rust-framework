@@ -54,20 +54,18 @@ You may send requests anywhere your application's code runs, such as handlers, c
 
 A `Response` has these methods for inspecting it:
 
-```rust
-response.status() : StatusCode;     // compares with numbers: response.status() == 404
-response.successful() : bool;       // 2xx
-response.redirect() : bool;         // 3xx
-response.failed() : bool;           // 4xx or 5xx
-response.client_error() : bool;     // 4xx
-response.server_error() : bool;     // 5xx
-response.header("x-name") : Option<&str>;
-response.headers() : &HeaderMap;
-response.url() : &str;              // after any redirects
-response.bytes() : &Bytes;
-response.text() : Cow<str>;
-response.json::<T>() : Result<T, Error>;
-```
+| Method | Returns |
+| --- | --- |
+| `status()` | The `StatusCode`, which compares with numbers, as in `response.status() == 404` |
+| `successful()` | Whether the status is 2xx |
+| `redirect()` | Whether the status is 3xx |
+| `failed()` | Whether the status is 4xx or 5xx |
+| `client_error()`, `server_error()` | Whether the status is 4xx, or 5xx |
+| `header("x-name")` | The header's value, as an `Option<&str>` |
+| `headers()` | Every header, as a `&HeaderMap` |
+| `url()` | The URL, after any redirects |
+| `bytes()`, `text()` | The body, as `&Bytes` or as text |
+| `json::<T>()` | The body decoded as JSON, as a `Result<T, Error>` |
 
 The client has already read the body, so `json` and `text` don't need an `.await`. You may decode JSON into a type of your own, or into a `serde_json::Value` when you need only a field or two:
 

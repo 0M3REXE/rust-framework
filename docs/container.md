@@ -11,7 +11,7 @@
 - [Using services](#using-services)
     - [In handlers](#in-handlers)
     - [Anywhere else](#anywhere-else)
-    - [When the application boots](#wiring-services-together)
+    - [When the application boots](#when-the-application-boots)
 - [Services are shared](#services-are-shared)
     - [Changing a service's state](#changing-a-services-state)
     - [Locks and `.await`](#locks-and-await)
@@ -273,7 +273,7 @@ pub async fn charge_monthly_fee() -> laravel::Result<()> {
 
 `laravel::resolve` works anywhere your application runs: in requests, commands, jobs, boot hooks, and [`Application::scope`](context.md#working-outside-a-request).
 
-<a name="wiring-services-together"></a>
+<a name="when-the-application-boots"></a>
 ### When the application boots
 
 Laravel builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
@@ -368,39 +368,6 @@ For an `Inject<T>` argument, the request responds with a server error, and Larav
 <a name="swapping-services-in-tests"></a>
 ## Swapping services in tests
 
-In a test, you'll often want a fake in place of a real service, such as a billing service that records charges instead of making them. `swap` registers a fake in place of the application's service and returns a handle for your assertions, as [Swapping services](testing.md#swapping-services) shows. For a [trait contract](#trait-contracts), keep your own handle to the fake and swap it in with `swap_as`:
-
-```rust
-use std::sync::{Arc, Mutex};
-
-use app::services::billing::Billing;
-use async_trait::async_trait;
-use laravel::testing::prelude::*;
-
-#[derive(Default)]
-struct FakeBilling {
-    charges: Mutex<Vec<u64>>,
-}
-
-#[async_trait]
-impl Billing for FakeBilling {
-    async fn charge(&self, cents: u64) -> laravel::Result<()> {
-        self.charges.lock().unwrap().push(cents);
-
-        Ok(())
-    }
-}
-
-#[laravel::test]
-async fn checkout_charges_the_customer(app: Application) {
-    let billing = Arc::new(FakeBilling::default());
-
-    app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
-
-    app.post("/checkout").await.assert_redirect();
-
-    assert_eq!(*billing.charges.lock().unwrap(), [2_000]);
-}
-```
+In a test, you'll often want a fake in place of a real service, such as a billing service that records charges instead of making them. `swap` registers a fake in place of the application's service and returns a handle for your assertions. For a [trait contract](#trait-contracts), keep your own handle to the fake and swap it in with `swap_as`. [Swapping services](testing.md#swapping-services) shows both.
 
 Everything that resolves the service from then on receives the fake, so swap a service before the requests that use it.

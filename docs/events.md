@@ -195,7 +195,7 @@ As in a job, the event's fields may hold [models](queues.md#models-in-jobs), whi
 ```rust
 #[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]
 pub async fn send_receipt(event: Event<OrderPlaced>) -> laravel::Result<()> {
-    // ...
+    todo!()
 }
 ```
 

@@ -257,7 +257,7 @@ let server = Process::new(["node", "bootstrap/ssr/app.js"]).forever().start()?;
 let result = server.stop(10.seconds()).await?;
 ```
 
-On Unix, `signal` sends any [`Signal`](console.md#trapping-signals) to the process:
+On Unix, `signal` sends any [`Signal`](console.md#handling-signals) to the process:
 
 ```rust
 use laravel::console::Signal;

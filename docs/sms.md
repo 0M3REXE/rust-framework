@@ -7,7 +7,6 @@
 - [Sending messages](#sending-messages)
     - [Phone numbers](#phone-numbers)
     - [Queueing messages](#queueing-messages)
-    - [Choosing a sender](#choosing-a-sender)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -50,6 +49,7 @@ Telnyx needs to know which number a message comes from, so set `SMS_FROM`, `TELN
 `send` returns once Telnyx accepts a message, but a carrier may still refuse to deliver it. US carriers, for example, block messages from numbers that aren't registered for 10DLC. You'll find those failures in the message's status in the Telnyx portal, not in an error from `send`.
 
 <a name="adding-senders"></a>
+<a name="choosing-a-sender"></a>
 ### Adding senders
 
 Your application may need a second Telnyx account or messaging profile, say to keep on-call alerts apart from customer messages. You may add a named sender for it in `src/app.rs`:
@@ -66,6 +66,14 @@ Application::configure()
 ```
 
 Every sender sends from `SMS_FROM` unless the message sets its own number. When the second profile's numbers differ, leave `SMS_FROM` unset so each profile picks from its own pool, or set the number on the message, as [Sending messages](#sending-messages) shows.
+
+To send through the `alerts` sender, name it with `sender`. It works with `send` and `queue`:
+
+```rust
+use laravel::sms;
+
+sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
+```
 
 <a name="sending-messages"></a>
 ## Sending messages
@@ -125,15 +133,6 @@ sms::to("+15555550123")
 ```
 
 The job holds the message encrypted with your application key, so you may queue sign-in codes. Like every job, it waits for the current [database transaction](queues.md#database-transactions) to commit, and a rollback discards it. A retry doesn't text the customer twice, because every attempt sends Telnyx the same idempotency key.
-
-<a name="choosing-a-sender"></a>
-### Choosing a sender
-
-To send through a sender other than the default, such as the `alerts` sender from [Adding senders](#adding-senders), name it with `sender`. It works with `send` and `queue`:
-
-```rust
-sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
-```
 
 <a name="testing"></a>
 ## Testing

@@ -161,8 +161,8 @@ use laravel::foundation::ApplicationBuilder;
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_providers(|providers| {
-            providers.add(laravel_rust_package::InspireServiceProvider);
-            providers.add(billing::BillingServiceProvider);
+            providers.add(example_package::InspireServiceProvider);
+            providers.add(crate::billing::BillingServiceProvider);
         })
 }
 ```
@@ -172,7 +172,7 @@ Providers run in the order you add them. When two providers register the same se
 <a name="your-application-doesnt-need-one"></a>
 ## Your application doesn't need one
 
-Laravel applications don't need an `AppServiceProvider`. Each provider method and `Registrar` builder has a matching callback on the application builder in `src/app.rs`:
+Providers are for packages. Your application registers its own services, routes, and boot code in `src/app.rs`, where each provider method and `Registrar` builder has a matching callback on the application builder:
 
 | Provider | In `src/app.rs` |
 | --- | --- |
@@ -195,4 +195,4 @@ Drivers for sessions, the cache, mail, queues, and feature flags have no callbac
 
 When `src/app.rs` grows large, you may move one area of your application into a provider of its own, such as a `BillingServiceProvider` in `src/billing.rs`. Call the matching `Registrar` builders in its `register` method, read `app.config()` where the callbacks took a config argument, and add the provider with `with_providers`.
 
-The [example package](../../rust-package/README.md) has a complete provider with configuration, services, routes, middleware, embedded views, and tests. [Package development](packages.md) covers building and testing a package.
+[Package development](packages.md) builds a complete provider, with configuration, services, routes, middleware, embedded views, and tests.

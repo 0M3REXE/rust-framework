@@ -23,7 +23,7 @@
 - [Showing progress](#showing-progress)
     - [Processing collections](#processing-collections)
     - [Running work with a spinner](#running-work-with-a-spinner)
-- [Handling signals](#trapping-signals)
+- [Handling signals](#handling-signals)
 - [Background work](#background-work)
 - [Testing commands](#testing-commands)
 
@@ -608,7 +608,7 @@ If the closure fails, the spinner shows the failure, and `spin` returns the erro
 
 To show several bars and spinners at once, under one heading, use `progress_group`.
 
-<a name="trapping-signals"></a>
+<a name="handling-signals"></a>
 ## Handling signals
 
 The operating system sends your command a signal when someone presses Ctrl+C, or when a process manager asks it to stop with `SIGTERM`. By default, the command stops at once. To finish the current piece of work first, `trap` the signal and stop when the work is done. This version of `posts:prune` deletes drafts a page at a time, and stops after the page it's on:
@@ -657,33 +657,32 @@ To stop waiting on a single piece of work instead, `select!` on `console.shutdow
 <a name="background-work"></a>
 ## Background work
 
-A command, or a [scheduled callback](scheduling.md), may start [background work](tasks.md#managed-background-work) with `task::background` or `event::dispatch_background`, as a handler does. When the command finishes, the application waits for that work before the process exits. This version of `posts:publish` notifies a webhook in the background:
+A command, or a [scheduled callback](scheduling.md), may start [background work](tasks.md#managed-background-work) with `task::background` or `event::dispatch_background`, as a handler does. When the command finishes, the application waits for that work before the process exits. This `posts:announce` command tells a webhook about a post in the background, so the command reports back right away:
 
 ```rust
 use laravel::console::{Console, command};
 use laravel::http::client;
-use laravel::model::update;
 use laravel::task;
+use serde_json::json;
 
 use crate::models::Post;
 
-/// Publish a draft post.
-#[command("posts:publish")]
-pub async fn publish_post(id: i64, console: &mut Console) -> laravel::Result<()> {
-    let mut post = Post::find_or_fail(id).await?;
-
-    update!(post { published_at: laravel::now() }).await?;
+/// Announce a published post to the newsletter service.
+#[command("posts:announce")]
+pub async fn announce_post(id: i64, console: &mut Console) -> laravel::Result<()> {
+    let post = Post::find_or_fail(id).await?;
+    let title = post.title.clone();
 
     task::background(async move {
-        client::post("https://example.com/webhooks/published")
-            .json(json!({ "post_id": id }))
+        client::post("https://example.com/webhooks/announcements")
+            .json(json!({ "post_id": post.id, "title": post.title }))
             .ensure_successful()
             .await?;
 
         Ok(())
     })?;
 
-    console.success(format!("Post `{id}` published."));
+    console.success(format!("Announcing `{title}`."));
 
     Ok(())
 }

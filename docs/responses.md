@@ -389,7 +389,31 @@ Laravel saves the session before it sends the body. Change the [session](session
 
 If you already have a stream of chunks, return `Streamed::new(chunks)` instead. The `laravel::stream` module has the stream utilities. Import `StreamExt` for methods such as `map` and `filter`, and call `stream::iter(..)` to make a stream from values you already have.
 
-On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads a streamed response as it arrives. `useStream` sends a `POST` request, so register the route with `route.post` in your `web` routes. The hook sends the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets.
+On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads a streamed response as it arrives. Install the package for your frontend:
+
+```shell
+npm install @laravel/stream-react
+```
+
+`useStream` sends a `POST` request, so register the route with `route.post` in your `web` routes, such as `route.post("/deploy", deploys::deploy)`. The hook sends the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets. Call `send` to start the request, and `data` grows as each chunk arrives:
+
+```tsx
+import { useStream } from "@laravel/stream-react";
+
+export default function Deploy() {
+    const { data, isFetching, isStreaming, send } = useStream("/deploy");
+
+    return (
+        <div>
+            <pre>{data}</pre>
+            {isFetching && <p>Connecting...</p>}
+            <button onClick={() => send({})} disabled={isStreaming}>
+                Deploy
+            </button>
+        </div>
+    );
+}
+```
 
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses

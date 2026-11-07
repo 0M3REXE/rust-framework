@@ -39,21 +39,17 @@ Start a query with `db::table`, add clauses, and finish with a method that runs 
 use laravel::db::{self, col};
 use laravel::prelude::*;
 
-#[derive(db::FromRow, Serialize)]
-pub struct Member {
-    id: i64,
-    name: String,
-}
+use crate::models::User;
 
-pub async fn index() -> laravel::Result<Json<Vec<Member>>> {
-    let members: Vec<Member> = db::table("users")
+pub async fn index() -> laravel::Result<Json<Vec<User>>> {
+    let users: Vec<User> = db::table("users")
         .filter(col("active").eq(true) & col("votes").gt(100))
         .order_by(col("created_at").desc())
         .limit(10)
         .get()
         .await?;
 
-    Ok(Json(members))
+    Ok(Json(users))
 }
 ```
 
@@ -63,10 +59,10 @@ A query is an ordinary Rust value. You may store it, return it from a function, 
 let active = db::table("users").filter(col("active").eq(true));
 
 let total = active.count().await?;
-let members: Vec<Member> = active.order_by("id").limit(20).get().await?;
+let users: Vec<User> = active.order_by("id").limit(20).get().await?;
 ```
 
-The examples on the rest of this page use the `Member` struct and the imports above.
+A query maps its rows with [`db::FromRow`](database.md#mapping-rows-to-structs), which every [model](models.md) implements, so a query that selects every column of `users` returns `User` values. When you select only some columns, map them into a struct of your own that derives `db::FromRow`. The examples on the rest of this page use `User` and the imports above.
 
 <a name="running-queries"></a>
 ## Running queries
@@ -86,10 +82,10 @@ The examples on the rest of this page use the `Member` struct and the imports ab
 | `pluck::<T>(column)` | One column of every row, as `Vec<T>` |
 | `exists()` | Whether any row matches |
 
-Give the row type with a type annotation or a turbofish, such as `first::<Member>()`:
+Give the row type with a type annotation or a turbofish, such as `first::<User>()`:
 
 ```rust
-let member: Option<Member> = db::table("users").find(42).await?;
+let user: Option<User> = db::table("users").find(42).await?;
 
 let email: Option<String> = db::table("users")
     .filter(col("name").eq("Taylor"))
@@ -105,10 +101,10 @@ let titles: Vec<String> = db::table("posts")
 To turn a missing row into a `404` response, use `or_abort` from the prelude:
 
 ```rust
-pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Member>> {
-    let member: Member = db::table("users").find(id).await?.or_abort(404)?;
+pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<User>> {
+    let user: User = db::table("users").find(id).await?.or_abort(404)?;
 
-    Ok(Json(member))
+    Ok(Json(user))
 }
 ```
 
@@ -155,10 +151,10 @@ use laravel::db::{self, col, values};
 use laravel::stream::TryStreamExt;
 
 let mut archived = 0;
-let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<Member>(100, "id");
+let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<User>(100, "id");
 
-while let Some(members) = pages.try_next().await? {
-    let ids: Vec<i64> = members.iter().map(|member| member.id).collect();
+while let Some(users) = pages.try_next().await? {
+    let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
 
     archived += db::table("users")
         .filter(col("id").is_in(&ids))
@@ -170,10 +166,10 @@ while let Some(members) = pages.try_next().await? {
 The query must select the key column. To walk the keys from highest to lowest, pass `col("id").desc()` instead of `"id"`. `lazy_by_id` takes the same arguments and hands you one row at a time, while still fetching a page per query:
 
 ```rust
-let mut newest_first = db::table("users").lazy_by_id::<Member>(500, col("id").desc());
+let mut newest_first = db::table("users").lazy_by_id::<User>(500, col("id").desc());
 
-while let Some(member) = newest_first.try_next().await? {
-    println!("{}: {}", member.id, member.name);
+while let Some(user) = newest_first.try_next().await? {
+    println!("{}: {}", user.id, user.name);
 }
 ```
 
@@ -269,7 +265,7 @@ pub struct UserSearch {
     email: Option<String>,
 }
 
-pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec<Member>>> {
+pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec<User>>> {
     let terms: Vec<Condition> = [
         search.name.as_deref().map(|name| col("name").like(format!("%{name}%"))),
         search.email.as_deref().map(|email| col("email").like(format!("%{email}%"))),
@@ -278,13 +274,13 @@ pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec
     .flatten()
     .collect();
 
-    let members = db::table("users")
+    let users = db::table("users")
         .filter(search.role.as_deref().map(|role| col("role").eq(role)))
         .when(!terms.is_empty(), |query| query.filter(db::any(terms)))
         .get()
         .await?;
 
-    Ok(Json(members))
+    Ok(Json(users))
 }
 ```
 

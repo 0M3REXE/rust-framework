@@ -115,6 +115,21 @@ let posts = Post::query()
     .await?;
 ```
 
+The two kinds of query show the difference. On page 500, `paginate` asks the database to skip 7,485 rows:
+
+```sql
+SELECT * FROM posts ORDER BY created_at DESC, id DESC LIMIT 15 OFFSET 7485
+```
+
+`cursor_paginate` asks for the rows after the last one it showed, which an index on the ordered columns finds directly. It fetches one extra row to learn whether there's a next page:
+
+```sql
+SELECT * FROM posts
+WHERE created_at < ? OR (created_at = ? AND id < ?)
+ORDER BY created_at DESC, id DESC
+LIMIT 16
+```
+
 We recommend cursor pagination for feeds, infinite scroll, and large tables. It links only to the previous and next pages, so use `paginate` when your page shows numbered links.
 
 Order by columns that together hold a different value for each row, such as a timestamp followed by the key. A model query without an `order_by` pages by its key. The ordered columns can't hold NULL, and a query from `db::table` must select them, because the paginator reads each page's cursor from its last row. The request carries the cursor in its `cursor` query parameter.

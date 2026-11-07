@@ -16,7 +16,6 @@
 - [Validating in a handler](#validating-in-a-handler)
     - [Adding rules in the handler](#adding-rules-in-the-handler)
     - [Adding errors after validation](#adding-errors-after-validation)
-    - [Writing rules by hand](#writing-rules-by-hand)
 - [Filters that ignore bad values](#lenient-input)
 - [Available rules](#rules)
     - [Text and choices](#text-and-choices)
@@ -35,6 +34,7 @@
 - [Custom messages and labels](#custom-messages-and-labels)
 - [Custom rules](#custom-rules)
     - [Asynchronous checks](#async-rules)
+    - [Writing rules by hand](#writing-rules-by-hand)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -192,7 +192,21 @@ After a failed form redirects back, the next request has the errors and the user
 {% endif %}
 ```
 
-Views also receive every error as `errors`, so `errors.title` holds the title's messages. [Forms and CSRF](templates.md#forms-and-csrf) shows a complete form. Inertia pages receive each field's first message in the `errors` prop, where Inertia's form helpers read them.
+Views also receive every error as `errors`, so `errors.title` holds the title's messages. To list every message above the form, loop over the map:
+
+```html
+{% if errors %}
+    <ul class="errors">
+        {% for field, messages in errors|items %}
+            {% for message in messages %}
+                <li>{{ message }}</li>
+            {% endfor %}
+        {% endfor %}
+    </ul>
+{% endif %}
+```
+
+[Forms and CSRF](templates.md#forms-and-csrf) shows a complete form. Inertia pages receive each field's first message in the `errors` prop, where Inertia's form helpers read them.
 
 In a handler, [`request.old("title")`](requests.md#old-input) returns the submitted value as an `Option<serde_json::Value>`. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted.
 
@@ -500,28 +514,6 @@ return Ok(Redirect::to("/cart").with_errors(errors).with_input(request.all()));
 ```
 
 For a page with [several forms](#pages-with-several-forms), name the form with `errors.for_form("login")`.
-
-<a name="writing-rules-by-hand"></a>
-### Writing rules by hand
-
-When `#[validate(...)]` attributes can't describe your type, derive only `Deserialize`, and implement `Validate` yourself. `declared_rules` returns the rules for each field, using dots for nested fields, such as `address.city`:
-
-```rust
-use laravel::validation::{Rule, Rules, Validate};
-
-impl Validate for StorePost {
-    fn declared_rules() -> Rules {
-        Rules::new()
-            .field("title", [Rule::required(), Rule::string(), Rule::max_length(255)])
-            .field("subtitle", [Rule::string(), Rule::max_length(255)])
-            .nullable("subtitle")
-    }
-}
-```
-
-A hand-written `Validate` doesn't infer rules from field types, so add `Rule::string()` and `.nullable(..)` yourself. To validate a request with the type, implement `ValidatesRequest` too. Each attribute in [Available rules](#rules) has a `Rule` constructor of the same name.
-
-To check a JSON object that didn't come from a request, pass its `serde_json::Map` to `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
 
 <a name="lenient-input"></a>
 ## Filters that ignore bad values
@@ -1317,6 +1309,28 @@ pub struct Register {
 ```
 
 Put cheap rules first and add `bail`, so input that's already invalid never reaches the query. An error returned with `?`, such as a database outage, stops validation and reaches your exception handler, rather than showing up as a field error. When the value itself is what you look up, use the built-in [`unique` and `exists`](#database-records) rules instead.
+
+<a name="writing-rules-by-hand"></a>
+### Writing rules by hand
+
+When `#[validate(...)]` attributes can't describe your type, derive only `Deserialize`, and implement `Validate` yourself. `declared_rules` returns the rules for each field, using dots for nested fields, such as `address.city`:
+
+```rust
+use laravel::validation::{Rule, Rules, Validate};
+
+impl Validate for StorePost {
+    fn declared_rules() -> Rules {
+        Rules::new()
+            .field("title", [Rule::required(), Rule::string(), Rule::max_length(255)])
+            .field("subtitle", [Rule::string(), Rule::max_length(255)])
+            .nullable("subtitle")
+    }
+}
+```
+
+A hand-written `Validate` doesn't infer rules from field types, so add `Rule::string()` and `.nullable(..)` yourself. To validate a request with the type, implement `ValidatesRequest` too. Each attribute in [Available rules](#rules) has a `Rule` constructor of the same name.
+
+To check a JSON object that didn't come from a request, pass its `serde_json::Map` to `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
 
 <a name="testing"></a>
 ## Testing

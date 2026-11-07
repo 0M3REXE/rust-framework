@@ -29,12 +29,12 @@ Packages are the main way to add features to Laravel. A package might be a clien
 
 Many crates, such as `reqwest` and `chrono`, work in any Rust program, and you add them to `Cargo.toml` as usual. This page covers the other kind: crates built for Laravel, which add configuration, services, routes, and views to an application. Such a package is an ordinary library crate that depends on Laravel and plugs into an application through a [service provider](providers.md). Any application can install it by adding the crate and registering your provider.
 
-The examples on this page come from the [example package](../../rust-package/README.md), `laravel-rust-package`. It serves inspiring quotes, and adds configuration, a service, routes, middleware, a view, and a stylesheet to the applications that install it.
+The examples on this page build `example-package`, a package that serves inspiring quotes. It adds configuration, a service, routes, middleware, a view, and a stylesheet to the applications that install it.
 
 <a name="creating-a-package"></a>
 ## Creating a package
 
-Create a library crate with `cargo new --lib`, or start from a copy of the example package. Then add Laravel to its dependencies with the default features turned off:
+Create a library crate with `cargo new --lib`, then add Laravel to its dependencies with the default features turned off:
 
 ```toml
 [dependencies]
@@ -85,29 +85,29 @@ Installing a package takes two steps: add the crate to your application, then re
 From your application's directory, add the package with `cargo add`:
 
 ```shell
-cargo add laravel-rust-package
+cargo add example-package
 ```
 
 Cargo adds the package's latest version to the `[dependencies]` section of your `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-package = "0.1.0"
+example-package = "0.1.0"
 ```
 
 <a name="enabling-package-features"></a>
 ### Enabling package features
 
-Some packages put optional parts behind Cargo features, so applications that don't use them don't compile them. For example, a billing package might keep its invoice PDFs behind a `pdf` feature. The package's README lists its features. Turn on the ones you need with `--features`:
+Some packages put optional parts behind Cargo features, so applications that don't use them don't compile them. For example, `example-package` might keep a PDF export of its quotes behind a `pdf` feature. The package's README lists its features. Turn on the ones you need with `--features`:
 
 ```shell
-cargo add acme-billing --features pdf
+cargo add example-package --features pdf
 ```
 
 To change the features later, edit the dependency in `Cargo.toml`:
 
 ```toml
-acme-billing = { version = "0.3.0", features = ["pdf"] }
+example-package = { version = "0.1.0", features = ["pdf"] }
 ```
 
 You don't need to turn on Laravel features for a package. The package turns on the framework features it uses, and Cargo combines them with your application's.
@@ -122,7 +122,7 @@ use laravel::Application;
 
 Application::configure()
     .with_providers(|providers| {
-        providers.add(laravel_rust_package::InspireServiceProvider);
+        providers.add(example_package::InspireServiceProvider);
     })
 ```
 
@@ -234,7 +234,7 @@ pub async fn inspire(quotes: Inject<Quotes>) -> String {
 }
 ```
 
-Make your handlers public. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so applications link to your routes through them, as in `laravel::url::route(laravel_rust_package::inspire, ())`.
+Make your handlers public. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so applications link to your routes through them, as in `laravel::url::route(example_package::inspire, ())`.
 
 <a name="middleware"></a>
 ## Middleware
@@ -483,7 +483,7 @@ A package's tests build a small application around the package, the same way a r
 
 ```rust
 use laravel::testing::prelude::*;
-use laravel_rust_package::InspireServiceProvider;
+use example_package::InspireServiceProvider;
 
 fn app() -> Application {
     Application::configure()

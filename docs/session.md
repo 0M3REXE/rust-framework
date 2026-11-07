@@ -40,6 +40,16 @@ SESSION_LIFETIME=120
 SESSION_ENCRYPT=false
 ```
 
+The session cookie's own settings come from these variables. The defaults are right for most applications:
+
+| Variable | Sets | Default |
+| --- | --- | --- |
+| `SESSION_COOKIE` | The cookie's name | the app's name, as `my_app_session` |
+| `SESSION_DOMAIN` | The cookie's `Domain` | none |
+| `SESSION_SECURE_COOKIE` | Whether the cookie is sent only over HTTPS | when `APP_URL` is `https` |
+| `SESSION_SAME_SITE` | The cookie's `SameSite` | `lax` |
+| `SESSION_EXPIRE_ON_CLOSE` | Whether the session ends when the browser closes | `false` |
+
 The `cookie` driver is fine while your sessions stay small. Browsers ignore cookies larger than 4 KB, and the limit includes the input and errors that a failed form flashes, so one long text field can fill the cookie. In debug mode and in tests, a session too large for its cookie fails the request. If you see this error, store less in the session, or switch to the `database` or `redis` driver.
 
 <a name="the-database-session-table"></a>
@@ -216,6 +226,7 @@ pub struct MemcachedStore {
 impl SessionStore for MemcachedStore {
     async fn read(&self, id: &str, lifetime: Duration) -> laravel::Result<Option<String>> {
         // Return the payload stored under the ID...
+        todo!()
     }
 
     async fn write(
@@ -227,10 +238,12 @@ impl SessionStore for MemcachedStore {
         write: Write,
     ) -> laravel::Result<()> {
         // Store the payload under the ID, and expire it after the lifetime...
+        todo!()
     }
 
     async fn destroy(&self, id: &str) -> laravel::Result<()> {
         // Delete the payload stored under the ID...
+        todo!()
     }
 }
 ```

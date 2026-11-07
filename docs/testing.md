@@ -53,7 +53,7 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 fn titles_become_slugs() {
-    assert_eq!("Laravel Is Here!".slug(), "laravel-rust-is-here");
+    assert_eq!("Laravel Is Here!".slug(), "laravel-is-here");
 }
 ```
 
@@ -594,14 +594,39 @@ async fn checkout_charges_the_customer(app: Application) {
 }
 ```
 
-Swap before you make the requests that use the service. When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Billing>`, keep your own `Arc` of a fake that implements the trait, such as a `FakeBilling` of your own, and swap it in with `swap_as`:
+Swap before you make the requests that use the service. When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Billing>`, keep your own `Arc` of a fake that implements the trait, and swap it in with `swap_as`:
 
 ```rust
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-let billing = Arc::new(FakeBilling::default());
+use app::services::billing::Billing;
+use async_trait::async_trait;
+use laravel::testing::prelude::*;
 
-app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
+#[derive(Default)]
+struct FakeBilling {
+    charges: Mutex<Vec<u64>>,
+}
+
+#[async_trait]
+impl Billing for FakeBilling {
+    async fn charge(&self, cents: u64) -> laravel::Result<()> {
+        self.charges.lock().unwrap().push(cents);
+
+        Ok(())
+    }
+}
+
+#[laravel::test]
+async fn checkout_charges_the_customer(app: Application) {
+    let billing = Arc::new(FakeBilling::default());
+
+    app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
+
+    app.post("/checkout").await.assert_redirect();
+
+    assert_eq!(*billing.charges.lock().unwrap(), [2_000]);
+}
 ```
 
 <a name="time-travel"></a>
@@ -634,16 +659,16 @@ Each test's application has its own clock, so tests running at the same time don
 <a name="testing-without-requests"></a>
 ## Testing without requests
 
-Some of your code is easier to test by calling it than through a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application, which returns the same instance your handlers get. Say your application has a `Cart` service:
+Some of your code is easier to test by calling it than through a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application, which returns the same instance your handlers get. This test checks that the `Stripe` service from [Swapping services](#swapping-services) uses test keys:
 
 ```rust
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn the_cart_starts_empty(app: Application) {
-    let cart = app.resolve::<Cart>().await;
+async fn stripe_uses_test_keys(app: Application) {
+    let stripe = app.resolve::<Stripe>().await;
 
-    assert_eq!(cart.count(), 0);
+    assert!(stripe.secret().starts_with("sk_test_"));
 }
 ```
 

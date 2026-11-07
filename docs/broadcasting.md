@@ -399,7 +399,7 @@ broadcast::event(OrderShipped {
 .await?;
 ```
 
-`to_others` reads the socket ID that Echo and Inertia send in the request's `X-Socket-ID` header, and leaves out only that browser tab, not the user's other tabs. When your own code sends a request with `fetch`, add the header yourself, with the ID from Echo's `useSocketId` hook. Outside a request, such as in a job, name the socket with `except_socket("123.456")`.
+`to_others` reads the socket ID in the request's `X-Socket-ID` header, and leaves out only that browser tab, not the user's other tabs. Inertia's client sends the header once you pass Echo to its `live` option, as [live props](inertia.md#live-props) shows, and Echo adds it to Axios requests. When your own code sends a request with `fetch`, add the header yourself, with the ID from Echo's `useSocketId` hook. Outside a request, such as in a job, name the socket with `except_socket("123.456")`.
 
 `broadcast::event` runs the same dispatch as `dispatch`, listeners included, with these options:
 

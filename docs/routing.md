@@ -535,7 +535,7 @@ use laravel::time::ToSpan;
 #[config::section]
 fn cors() -> Cors {
     Cors {
-        paths: vec!["api/*".to_owned(), "sanctum/csrf-cookie".to_owned(), "webhooks/*".to_owned()],
+        paths: vec!["api/*".to_owned(), "webhooks/*".to_owned()],
         methods: Allowed::Any,
         origins: Allowed::only(["https://app.example.com"]),
         origin_patterns: Vec::new(),

@@ -357,11 +357,18 @@ Without `disk`, `store` uses the default disk. To choose the file's name, use `s
 use laravel::auth::Authenticated;
 
 pub async fn update(user: Authenticated<User>, Valid(form): Valid<UpdateAvatar>) -> laravel::Result<Redirect> {
-    form.avatar.store_as("avatars", format!("{}.png", user.id)).disk("public").await?;
+    let extension = form.avatar.extension().unwrap_or("png");
+
+    form.avatar
+        .store_as("avatars", format!("{}.{extension}", user.id))
+        .disk("public")
+        .await?;
 
     Ok(Redirect::back())
 }
 ```
+
+`extension` comes from the file's bytes, not from the name the user gave it, so a user can't choose it. Once the `image` rule passes, it's always an image type, such as `png` or `jpg`.
 
 Never pass the upload's `client_name` to `store_as`. The user chooses that name, so one user could name their upload after another user's avatar and replace it. [Requests](requests.md#files) describes the other details of an `UploadedFile`.
 

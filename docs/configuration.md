@@ -209,13 +209,13 @@ Elsewhere, such as in a job or a console command, read it from the configuration
 let key = &laravel::config().section::<Stripe>().key;
 ```
 
-To change a setting in a section you don't own, such as a package's, call `section_mut` in a `with_config` callback. This one turns off the `x-inspiration` header that the skeleton's example package adds to every web response:
+To change a setting in a section you don't own, such as a package's, call `section_mut` in a `with_config` callback. This one turns off the `x-inspiration` header that the [example package](packages.md) adds to every web response:
 
 ```rust
 // src/app.rs
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
-use laravel_rust_package::InspireConfig;
+use example_package::InspireConfig;
 
 pub fn configure() -> ApplicationBuilder {
     Application::configure().with_config(|config, _env| {
@@ -248,20 +248,7 @@ Each of the framework's sections reads its own environment variables. `config.ap
 | `port` | `SERVER_PORT` | `8000` |
 | `shutdown_timeout` | `SERVER_SHUTDOWN_TIMEOUT`, in seconds | 20 seconds |
 
-`config.session` reads these variables:
-
-| Field | Variable | Default |
-| --- | --- | --- |
-| `driver` | `SESSION_DRIVER` | `cookie` |
-| `lifetime` | `SESSION_LIFETIME`, in minutes | 120 minutes |
-| `expire_on_close` | `SESSION_EXPIRE_ON_CLOSE` | `false` |
-| `encrypt` | `SESSION_ENCRYPT` | `false` |
-| `cookie` | `SESSION_COOKIE` | the app's name, as `my_app_session` |
-| `domain` | `SESSION_DOMAIN` | none |
-| `secure` | `SESSION_SECURE_COOKIE` | when `APP_URL` is `https` |
-| `same_site` | `SESSION_SAME_SITE` | `lax` |
-
-The Rustdoc of each section's `from_env`, such as `App::from_env`, lists every variable the section reads. The guide for each of the other sections covers its settings: [cache](cache.md#configuration), [database](database.md#configuration), [encryption](encryption.md#configuration), [filesystems](filesystem.md#configuration), [hashing](hashing.md#configuration), [logging](logging.md#configuration), [mail](mail.md#configuration), [queues](queues.md#configuration), [Redis](redis.md#configuration), [tracing](tracing.md#exporting-traces), and [CORS](routing.md#cors).
+The Rustdoc of each section's `from_env`, such as `App::from_env`, lists every variable the section reads. The guide for each of the other sections covers its settings: [cache](cache.md#configuration), [database](database.md#configuration), [encryption](encryption.md#configuration), [filesystems](filesystem.md#configuration), [hashing](hashing.md#configuration), [logging](logging.md#configuration), [mail](mail.md#configuration), [queues](queues.md#configuration), [Redis](redis.md#configuration), [sessions](session.md#configuration), [tracing](tracing.md#exporting-traces), and [CORS](routing.md#cors).
 
 <a name="debug-mode"></a>
 ## Debug mode

@@ -4,6 +4,7 @@
 - [Configuration](#configuration)
     - [Mailers](#mailers)
     - [Resend](#resend)
+        - [Templates and topics](#transport-options)
     - [Amazon SES](#amazon-ses)
     - [Failing over](#failing-over)
 - [Writing mailables](#writing-mailables)
@@ -18,10 +19,8 @@
     - [Recipients](#recipients)
     - [Queueing mail](#queueing-mail)
     - [Sending in the background](#sending-in-the-background)
-    - [Choosing a mailer](#choosing-a-mailer)
 - [Attachments](#attachments)
     - [Inline images](#inline-images)
-- [Resend templates and topics](#transport-options)
 - [Tracing and logging](#tracing-and-logging)
 - [Writing a transport](#writing-a-transport)
 - [Testing](#testing)
@@ -66,6 +65,7 @@ fn mail(env: &Env) -> Mail {
 ```
 
 <a name="mailers"></a>
+<a name="choosing-a-mailer"></a>
 ### Mailers
 
 Each mailer sends email through a transport:
@@ -79,6 +79,12 @@ Each mailer sends email through a transport:
 
 The `log` mailer is the default, so a new application sends nothing until you choose a provider. Keep it for local development. It logs each email's sender, recipients, and subject at `info`, and the bodies at `debug`, so you can read what your application would have sent.
 
+To send one email through a mailer other than the default, such as the `ses` mailer from your configuration, start with `mail::mailer` instead of `mail::to`. With the `OrderShipped` mailable from [Sending mail](#sending-mail):
+
+```rust
+mail::mailer("ses").to(&customer).send(OrderShipped::new(order)?).await?;
+```
+
 <a name="resend"></a>
 ### Resend
 
@@ -88,6 +94,27 @@ The `log` mailer is the default, so a new application sends nothing until you ch
 MAIL_MAILER=resend
 RESEND_KEY=re_123
 ```
+
+<a name="transport-options"></a>
+#### Templates and topics
+
+Resend can store an email's design as a hosted template, and lets recipients unsubscribe by topic. `with` adds an option that only the `resend` transport reads:
+
+```rust
+use laravel::mail::{Message, resend};
+use laravel::view::{data, view};
+
+Message::new()
+    .subject("Welcome to Acme")
+    .with(resend::Template::new("welcome").variable("CTA_LINK", "https://acme.test/start"));
+
+Message::new()
+    .subject("What's new in October")
+    .view(view("mail.changelog", data! { month => "October" }))
+    .with(resend::Topic::new("product-updates"));
+```
+
+A Resend template supplies the body, so the first message has no `view`, `html`, or `text`. Other transports ignore Resend's options, so a template email fails on SES, which has no body to send.
 
 <a name="amazon-ses"></a>
 ### Amazon SES
@@ -486,15 +513,6 @@ mail::to(&customer).send_background(OrderShipped::new(order)?)?;
 
 The email sends from a background task in the same process, and Laravel reports its errors. Inside a database transaction, it waits for the commit. A background send isn't retried and doesn't survive a crash or a deploy, so use `queue` for email that must arrive.
 
-<a name="choosing-a-mailer"></a>
-### Choosing a mailer
-
-To send through a mailer other than the default, such as the `ses` mailer from your configuration, start with `mail::mailer`:
-
-```rust
-mail::mailer("ses").to(&customer).send(OrderShipped::new(order)?).await?;
-```
-
 <a name="attachments"></a>
 ## Attachments
 
@@ -564,27 +582,6 @@ Message::new()
     .embed("logo", Attachment::from_path("resources/images/logo.png"))
     .html(r#"<img src="cid:logo" alt="Acme"><p>Thanks for signing up.</p>"#)
 ```
-
-<a name="transport-options"></a>
-## Resend templates and topics
-
-Resend can store an email's design as a hosted template, and lets recipients unsubscribe by topic. `with` adds an option that only the `resend` transport reads:
-
-```rust
-use laravel::mail::{Message, resend};
-use laravel::view::{data, view};
-
-Message::new()
-    .subject("Welcome to Acme")
-    .with(resend::Template::new("welcome").variable("CTA_LINK", "https://acme.test/start"));
-
-Message::new()
-    .subject("What's new in October")
-    .view(view("mail.changelog", data! { month => "October" }))
-    .with(resend::Topic::new("product-updates"));
-```
-
-A Resend template supplies the body, so the first message has no `view`, `html`, or `text`. Other transports ignore Resend's options, so a template email fails on SES, which has no body to send.
 
 <a name="tracing-and-logging"></a>
 ## Tracing and logging

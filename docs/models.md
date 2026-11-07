@@ -29,7 +29,6 @@
 - [Events](#events)
     - [Muting events](#muting-events)
     - [Which writes run hooks and events](#which-writes-run-hooks-and-events)
-- [Logging users in](#logging-users-in)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -842,21 +841,6 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | `update!`, `update`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
 | `upsert`, and the query builder's `insert`, `update`, and `delete` | None | None |
-
-<a name="logging-users-in"></a>
-## Logging users in
-
-When your user model derives `Authenticatable`, as the skeleton's `User` does, the session guard logs users in through `model::Users`. Register it in `src/app.rs`:
-
-```rust
-use laravel::model;
-
-Application::configure().with_auth(|auth, _| {
-    auth.session::<model::Users<User>>();
-});
-```
-
-`model::Users` finds users by their key and by their `email` column. [Authentication](authentication.md#your-user-provider) covers the details.
 
 <a name="testing"></a>
 ## Testing

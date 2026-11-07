@@ -28,7 +28,7 @@
 - [Filters](#filters)
     - [Available filters](#available-filters)
     - [Custom filters and functions](#custom-filters-and-functions)
-- [Tests](#tests)
+- [Checking values](#checking-values)
 - [Functions](#functions)
 - [Whitespace control](#whitespace-control)
 - [What isn't supported](#what-isnt-supported)
@@ -168,7 +168,7 @@ Reach a field with a dot, or with brackets when its name isn't a valid identifie
 | `in` | Membership in a list, string, or map: `"admin" in roles`. |
 | `~` | Joins values as strings: `"Order #" ~ order.id`. |
 | `x if condition else y` | A conditional value: `{{ "Active" if user.active else "Inactive" }}`. |
-| `x is test` | A [test](#tests), such as `count is odd`. |
+| `x is test` | A [test](#checking-values), such as `count is odd`. |
 | `x\|filter` | A [filter](#filters), such as `name\|upper`. |
 
 <a name="control-structures"></a>
@@ -647,9 +647,10 @@ Application::configure()
 A package may add filters the same way, through `app.views().minijinja(...)` in its service provider's `register` method. Laravel re-exports MiniJinja as `laravel::view::minijinja`, for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has more filters you may add, such as `truncate` and `wordcount`.
 
 <a name="tests"></a>
-## Tests
+<a name="checking-values"></a>
+## Checking values
 
-A test checks a value, such as whether a number is odd. Write it after the value with `is`, or negate it with `is not`:
+To check a value in a condition, such as whether a number is odd, write a test after the value with `is`, or negate it with `is not`:
 
 ```html
 {% if user is defined %} ... {% endif %}

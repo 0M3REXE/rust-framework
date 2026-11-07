@@ -193,42 +193,13 @@ Long-running commands, such as `serve`, `schedule:work`, and `queue:work`, have 
 <a name="adding-context"></a>
 ### Adding context
 
-Sometimes every message a request writes should say who it was for, such as the tenant in a multi-tenant application. `laravel::context::add` attaches a value to every message written afterward while Laravel handles the request, including any failure it reports. A [middleware](middleware.md) is a good place to add the value:
-
-```rust
-use laravel::http::{Next, middleware};
-use laravel::prelude::*;
-
-#[middleware]
-pub async fn identify_tenant(request: Request, next: Next) -> Response {
-    // `acme.example.com` is the `acme` tenant...
-    let tenant = request.host().split('.').next().unwrap_or_default().to_owned();
-
-    laravel::context::add("tenant", tenant);
-
-    next.run(request).await
-}
-```
-
-In the `text` format, the values follow the message's own fields. In the `json` format, they're the line's `context` object:
+Sometimes every message a request writes should say who it was for, such as the tenant in a multi-tenant application. Laravel attaches the values you add with [`laravel::context::add`](context.md#adding-values) to every message written afterward in the request, including any failure it reports. In the `text` format, the values follow the message's own fields. In the `json` format, they're the line's `context` object:
 
 ```text
 INFO request{id=4bf92f… method=POST path=/posts/42/publish route=/posts/{post}/publish}: app::http::handlers::posts: Post published post.id=42 user.id=7 tenant="acme"
 ```
 
-You may read the values back, too. For a value that only your own code needs, use `add_hidden`, which keeps the value out of the logs:
-
-```rust
-use laravel::context;
-
-let tenant: Option<String> = context::get("tenant");
-
-context::add_hidden("plan", "pro");
-
-let plan: Option<String> = context::get_hidden("plan");
-```
-
-The values belong to the request, and are gone when it ends. A task that you spawn with `tokio::spawn` doesn't have them, so spawn it with [`laravel::task::spawn`](context.md#spawned-tasks) instead.
+To keep a value out of the logs, add it with [`add_hidden`](context.md#hidden-values) instead.
 
 <a name="errors-and-panics"></a>
 ## Errors and panics

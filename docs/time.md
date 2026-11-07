@@ -233,7 +233,7 @@ Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `
 <a name="testing"></a>
 ## Testing
 
-To test code that depends on the time, such as the trial in [Comparing dates](#comparing-dates), move the application's clock instead of waiting. `travel` moves it forward by a span, and `travel_to` moves it to a date such as `civil::date(2026, 10, 5).at(9, 0, 0, 0).in_tz("UTC")?`. After either call, the clock stays where you moved it:
+To test code that depends on the time, such as the trial in [Comparing dates](#comparing-dates), move the application's clock forward with `travel` instead of waiting:
 
 ```rust
 use app::models::User;
@@ -257,4 +257,4 @@ async fn the_dashboard_redirects_to_billing_after_the_trial(app: Application) ->
 }
 ```
 
-`freeze_time` stops the clock where it is, and `travel_back` returns it to the real time. See [Time travel](testing.md#time-travel) for more.
+[Time travel](testing.md#time-travel) covers the other ways to move the clock, and how it stands still between calls.
