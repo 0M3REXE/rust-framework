@@ -30,8 +30,8 @@ pub(crate) fn try_random(length: usize) -> Result<String, getrandom::Error> {
     (0..length).map(|_| Ok(alphabet[below(alphabet.len())?])).collect()
 }
 
-/// A random password with letters, digits and symbols, and at least one of
-/// each when it's long enough.
+/// A random password of `length` characters, with letters, digits, and symbols,
+/// and at least one of each when `length` is 3 or more.
 ///
 /// ```
 /// let password = laravel::str::password(32);
