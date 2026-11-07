@@ -6,28 +6,42 @@
     - [Forms](#forms)
     - [JavaScript and Inertia](#javascript-and-inertia)
 - [Excluding URIs from protection](#excluding-uris-from-protection)
-- [Stricter protection](#stricter-protection)
+- [Checking only the origin](#checking-only-the-origin)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Cross-site request forgery (CSRF) is an attack in which another website makes a logged-in user's browser send a request to your application. Say your application has a `/user/email` route that changes the user's email address. A malicious site could include a hidden form that posts to that route, with the attacker's email address, and submit it when your user visits. Your user's browser sends their session cookie along, so without protection, your application would change the email address.
+Cross-site request forgery (CSRF) is an attack in which another website makes a logged-in user's browser send a request to your application. Imagine your application has a `/user/email` route that accepts a `POST` request to change the user's email address. Without protection, a malicious site could include a form that posts the attacker's own email address to that route, and submit it as soon as the page loads:
 
-Laravel Rust protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) checks every request except `GET`, `HEAD`, and `OPTIONS`, so keep routes that change data behind those methods. Stateless `api` routes aren't checked, because they don't use the session cookie.
+```html
+<form action="https://your-application.com/user/email" method="POST">
+    <input type="email" name="email" value="malicious-email@example.com">
+</form>
+
+<script>
+    document.forms[0].submit();
+</script>
+```
+
+The user's browser sends their session cookie with the request, so if the attacker lures one of your users to that page, your application changes the user's email address.
+
+Laravel Rust protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) checks every request except `GET`, `HEAD`, and `OPTIONS` requests, so don't change data in a route that responds to those methods. Routes in your `api` route file aren't checked, because they don't use the session cookie.
 
 <a name="how-laravel-protects-your-application"></a>
 ## How Laravel Rust protects your application
 
-The `PreventRequestForgery` middleware in the `web` group combines two checks:
+The `PreventRequestForgery` middleware in the `web` group checks each request in two steps:
 
-- If the browser's `Sec-Fetch-Site` header is `same-origin`, the middleware allows the request. Modern browsers send this header over HTTPS, so it covers nearly every request from your own pages.
-- Otherwise, the request must carry the CSRF token from the user's [session](session.md). The middleware rejects a request without a valid token with a `419` response.
+1. If the browser's `Sec-Fetch-Site` header says the request comes from the same origin, the middleware lets it through. Modern browsers send this header over HTTPS, so it covers nearly every request from your own pages.
+2. Otherwise, the request must carry the CSRF token from the user's [session](session.md). The middleware rejects a request without a valid token with a `419` response.
 
-Another site can't read your user's token, so it can't forge a request that carries it.
+Another site can't read your user's token, so it can't forge a request that carries it. The token changes each time the user logs in or out.
 
 <a name="sending-the-token"></a>
 ## Sending the token
+
+The token matters only for requests that fail the origin check, such as those from older browsers or over plain HTTP. Send it from every form and JavaScript request anyway, so those requests work too.
 
 <a name="forms"></a>
 ### Forms
@@ -37,25 +51,43 @@ An HTML form sends the token in a hidden `_token` field. In a [view](templates.m
 ```html
 <form method="POST" action="/profile">
     {{ csrf_field() }}
+
     <!-- ... -->
 </form>
 ```
 
-`csrf_token()` returns the token alone. In Rust, call `laravel::session::csrf_token()?` or `laravel::session::csrf_field()?`. They read the session, so they return an error outside `web` routes.
+To get the token alone, call `csrf_token()` in a view, or `laravel::session::csrf_token()` in Rust. Both read the session, so in Rust the function returns an error on routes outside the `web` group.
 
 <a name="javascript-and-inertia"></a>
 ### JavaScript and Inertia
 
-JavaScript requests usually need no extra work. The CSRF middleware puts the token in an `XSRF-TOKEN` cookie on each response from a `web` route, and HTTP clients such as Axios and the [Inertia](inertia.md) client send it back in an `X-XSRF-TOKEN` header automatically.
+JavaScript requests usually need no extra work. The middleware puts the token in an `XSRF-TOKEN` cookie on every response from a `web` route. HTTP clients such as Axios and the [Inertia](inertia.md) client read that cookie and send its value back in an `X-XSRF-TOKEN` header on their own.
 
-You may also send the token yourself in an `X-CSRF-TOKEN` header, such as from a `<meta>` tag that your page renders with `csrf_token()`. Logging in changes the token, so read it each time you send a request, not once when the page loads.
+If your client doesn't read the cookie, you may send the token in an `X-CSRF-TOKEN` header instead. For example, your layout may render it in a `<meta>` tag:
+
+```html
+<meta name="csrf-token" content="{{ csrf_token() }}">
+```
+
+Then read the tag each time you send a request, not once when the page loads, because logging in changes the token:
+
+```js
+fetch("/messages", {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]').content,
+    },
+    body: JSON.stringify({ body: "Hello!" }),
+});
+```
 
 <a name="excluding-uris-from-protection"></a>
 ## Excluding URIs from protection
 
-Webhook senders, such as Stripe, can't know your user's CSRF token. Exclude their URIs, and verify their requests with the provider's signature instead.
+Some routes receive requests that no browser sends. If you process payments with Stripe, for example, its webhooks post to your application from Stripe's servers, and Stripe can't know your user's CSRF token. Verify those requests with the provider's signature instead.
 
-To exclude URIs, replace the middleware in `src/app.rs` with one that lists them in `except`, where `*` is a wildcard:
+A webhook rarely needs the session, so the best place for it is usually your `api` route file, which CSRF protection doesn't cover. To keep a webhook among your `web` routes, exclude it from the middleware. You may list the URIs to exclude by replacing the middleware in `src/app.rs`, where `*` is a wildcard:
 
 ```rust
 use laravel::http::middleware::PreventRequestForgery;
@@ -65,7 +97,7 @@ use laravel::http::middleware::PreventRequestForgery;
 })
 ```
 
-Or exclude a single route in your route file, with `without_middleware`:
+Or exclude a single route in your route file with `without_middleware`:
 
 ```rust
 use laravel::http::middleware::PreventRequestForgery;
@@ -75,10 +107,10 @@ route
     .without_middleware::<PreventRequestForgery>();
 ```
 
-<a name="stricter-protection"></a>
-## Stricter protection
+<a name="checking-only-the-origin"></a>
+## Checking only the origin
 
-If you serve your application only over HTTPS and support only modern browsers, you may rely on `Sec-Fetch-Site` alone. The middleware then stops using tokens, including the `XSRF-TOKEN` cookie, and rejects every request that the browser doesn't mark as `same-origin` with a `403`:
+If you serve your application only over HTTPS and support only modern browsers, you may rely on the `Sec-Fetch-Site` header alone. With `origin_only`, the middleware stops checking tokens and setting the `XSRF-TOKEN` cookie, and it rejects every request that the browser doesn't mark as same-origin with a `403` response. Configure it in `src/app.rs`:
 
 ```rust
 use laravel::http::middleware::PreventRequestForgery;
@@ -88,12 +120,19 @@ use laravel::http::middleware::PreventRequestForgery;
 })
 ```
 
-If your application spans several subdomains that post to each other, allow requests from the same site too, with `PreventRequestForgery::new().allow_same_site()`.
+> [!WARNING]
+> Browsers send `Sec-Fetch-Site` only over HTTPS. With `origin_only`, every form and JavaScript request to an application served over plain HTTP fails.
+
+If your application spans several subdomains that post to each other, such as `dashboard.example.com` posting to `example.com`, you may also accept requests from the same site with `allow_same_site`. It works with or without `origin_only`:
+
+```rust
+middleware.replace(PreventRequestForgery::new().allow_same_site());
+```
 
 <a name="testing"></a>
 ## Testing
 
-Laravel Rust's [test client](testing.md) sends `Sec-Fetch-Site: same-origin`, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
+Laravel Rust's [test client](testing.md) marks each request as same-origin, as a browser does for your own pages, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
 
 ```rust
 use laravel::testing::prelude::*;
