@@ -26,7 +26,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Middleware inspect and filter the HTTP requests that enter your application. For example, the `Authenticate` middleware sends guests to your login page, and lets logged-in users through to your handler. Sessions, encrypted cookies, and CSRF protection are all middleware too, and you may write your own as a single async function.
+Middleware inspect and filter the HTTP requests that enter your application. For example, the `Authenticate` middleware sends guests to your login page, and lets logged-in users through to your handler.
+
+Each middleware wraps the rest of your application. It sees the request on the way in, may turn it away, and sees the response on the way out. Laravel Rust's sessions, encrypted cookies, and CSRF protection are middleware too, and most applications [use them as they come](#laravels-default-middleware). You may write your own as a single async function.
 
 <a name="defining-middleware"></a>
 ## Defining middleware
@@ -54,26 +56,28 @@ If the token doesn't match, the middleware aborts with a [rendered](errors.md) `
 <a name="middleware-arguments"></a>
 ### Middleware arguments
 
-A middleware may ask for [services](container.md), [config sections](configuration.md#your-own-config-sections), [route parameters](routing.md#route-parameters), or the logged-in user, the same way a handler does. Put these arguments before `request`:
+A middleware may ask for the same arguments a handler does: [services](container.md), [config sections](configuration.md#your-own-config-sections), [route parameters](routing.md#route-parameters), or the logged-in user. Put these arguments before `request`. This middleware logs which user made each request:
 
 ```rust
-use laravel::container::Inject;
+use laravel::auth::Auth;
 use laravel::http::{Next, Request, Response, middleware};
 
 #[middleware]
-pub async fn check_maintenance(maintenance: Inject<Maintenance>, request: Request, next: Next) -> laravel::Result<Response> {
-    laravel::abort_if(maintenance.is_down(), 503)?;
+pub async fn log_user(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    if let Some(user) = auth.user().await? {
+        tracing::info!(user.id = user.id, path = request.path(), "Handling request");
+    }
 
     Ok(next.run(request).await)
 }
 ```
 
-Here, `Maintenance` stands for a [service](container.md) of your own. Only route middleware may take route parameters, because global middleware run before routing.
+Global middleware run before routing and before the session starts, so they can't ask for route parameters or the logged-in user. Attach a middleware like `log_user` to routes, or append it to the `web` group, as [Ordering](#ordering) explains.
 
 <a name="middleware-and-responses"></a>
 ### Middleware and responses
 
-A middleware may also do its work after the handler runs. This one measures how long handling took, and adds a `Server-Timing` header to the response:
+Code before `next.run` runs before your handler, and code after it runs once the response is ready. This middleware measures how long handling took, and adds a `Server-Timing` header to the response:
 
 ```rust
 use std::time::Instant;
@@ -99,7 +103,7 @@ pub async fn add_server_timing(request: Request, next: Next) -> laravel::Result<
 
 `#[middleware]` turns the function into a type of the same name. You attach `ensure_token_is_valid` by that name, and also [exclude](#excluding-middleware) it by that name, as in `without_middleware::<ensure_token_is_valid>()`.
 
-A middleware may also be a struct that implements the `Middleware` trait. Its `handle` method works like a `#[middleware]` function. A struct suits a middleware with settings of its own, such as the framework's `Throttle`:
+A middleware may also be a struct that implements the `Middleware` trait. Its `handle` method works like a `#[middleware]` function, and the struct's fields hold its settings. The framework's own middleware, such as `Throttle`, are structs, so they can offer builder methods:
 
 ```rust
 use laravel::http::{Middleware, Next, Request, Response};
@@ -126,6 +130,8 @@ impl Middleware for EnsureTokenIsValid {
 To run a middleware on every HTTP request to your application, append it to the global middleware in `src/app.rs`:
 
 ```rust
+use crate::http::middleware::ensure_token_is_valid;
+
 Application::configure()
     .with_middleware(|middleware, _| {
         middleware.append(ensure_token_is_valid);
@@ -212,7 +218,7 @@ route
     .without_middleware::<PreventRequestForgery>();
 ```
 
-To exclude a middleware from every route in a group, including nested groups, call `without_middleware` before `group`:
+To exclude a middleware from every route in a route group, including nested groups, call `without_middleware` before `group`:
 
 ```rust
 route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|route| {
@@ -221,12 +227,14 @@ route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|r
 });
 ```
 
+`without_middleware` can't exclude global middleware, because they run before routing. To change a global middleware, [replace or remove](#customizing-the-defaults) it.
+
 <a name="ordering"></a>
 ### Ordering
 
-Global middleware run first, then the route file's group, `web` or `api`, and then the route's own middleware. Within each of these, middleware run in the order you added them, and they see the response in reverse order on the way out.
+Global middleware run first, then the route file's group, `web` or `api`, then the middleware of the route's groups, outermost first, and last the route's own. Within each of these, middleware run in the order you added them, and they see the response in reverse order on the way out.
 
-Global middleware run before routing, so they also run for requests that match no route. A middleware that needs the logged-in user or the session belongs on routes, or in the `web` group, after `StartSession`.
+Global middleware run before routing, so they also run for requests that match no route. A middleware that needs the logged-in user or the session belongs on routes, or in the `web` group, where it runs after `StartSession`.
 
 <a name="middleware-parameters"></a>
 ## Middleware parameters
@@ -321,7 +329,7 @@ On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anyth
 
 Laravel Rust builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel Rust answers only requests for the host in your `APP_URL` and its subdomains, and other hosts get a `400 Bad Request`. In the `local` and `testing` environments, it doesn't check hosts.
 
-If your application also serves other hosts, list them. `*.example.com` means every subdomain of `example.com`:
+If your application also serves other hosts, list them. The list replaces the default, so include your `APP_URL`'s host too. `*.example.com` means every subdomain of `example.com`, but not `example.com` itself:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -388,7 +396,7 @@ route.post("/messages", messages::store).middleware(Throttle::new(Limit::per_min
 <a name="cache-headers"></a>
 ## Cache headers
 
-To let browsers and CDNs cache a route's responses, add `CacheHeaders` to the route or a group. Its methods are the `Cache-Control` directives: `public`, `private`, `no_cache`, `no_store`, `must_revalidate`, `immutable`, `max_age`, and `s_maxage`. With `etag`, a browser that already has a response's contents gets a `304 Not Modified` without the body:
+Some pages look the same to every visitor, such as a pricing page. To let browsers and CDNs cache a route's responses, add `CacheHeaders` to the route or a group. Its methods are the `Cache-Control` directives: `public`, `private`, `no_cache`, `no_store`, `must_revalidate`, `immutable`, `max_age`, and `s_maxage`. With `etag`, a browser that already has a response's contents gets a `304 Not Modified` without the body:
 
 ```rust
 use laravel::http::middleware::CacheHeaders;
