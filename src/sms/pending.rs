@@ -26,7 +26,8 @@ impl PendingSms {
         Self { to, sender: None }
     }
 
-    /// Send through this named sender, rather than the default one.
+    /// Send through this named sender, rather than the default one. An undefined name fails the
+    /// send.
     ///
     /// ```no_run
     /// use laravel::sms;
@@ -51,8 +52,18 @@ impl PendingSms {
     /// # Ok(()) }
     /// ```
     ///
-    /// Awaiting checks the message, then calls the sender. The send doesn't wait for a database
-    /// transaction to commit. Dropping it unawaited sends nothing.
+    /// Awaiting checks the message, then calls the sender, and returns the provider's
+    /// [`SentSms`]. The send doesn't wait for a database transaction to commit. Dropping it
+    /// unawaited sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when the number or the message is invalid, the sender isn't defined, or the
+    /// provider fails or refuses the message.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     #[track_caller]
     pub fn send(self, message: impl Into<Message>) -> PendingSend {
         PendingSend {
@@ -85,6 +96,15 @@ impl PendingSms {
     /// idempotency key. If Telnyx rejects the message with a `4xx` status, the job fails without
     /// another attempt, except for `408`, `429`, and a `409` that says a request with the same
     /// idempotency key is still running.
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when the number or the message is invalid, the sender or queue connection
+    /// isn't defined, the application has no key, or the job can't be dispatched.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     #[track_caller]
     pub fn queue(self, message: impl Into<Message>) -> PendingQueue {
         PendingQueue {
@@ -141,7 +161,7 @@ impl PendingQueue {
         self
     }
 
-    /// Wait before sending: a span or duration, or a timestamp to wait until.
+    /// Wait before sending, for a span such as `5.minutes()` or until a timestamp.
     pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.placement.delay = Some(delay.into());
         self
