@@ -25,7 +25,8 @@ impl crate::foundation::ServiceProvider for ViewServiceProvider {
     }
 }
 
-/// Configures views, through a service provider's registrar or with
+/// Configures views: engines, namespaces, shared data, and the `MiniJinja` environment. You
+/// receive it through a service provider's registrar or with
 /// [`with_views`](crate::foundation::ApplicationBuilder::with_views).
 ///
 /// ```
@@ -59,9 +60,9 @@ impl ViewConfig {
         }
     }
 
-    /// Render views with this extension, such as `"twig"`, through an
-    /// engine, replacing any engine for it. For a view whose name has no
-    /// extension, the finder tries the latest engine's extension first.
+    /// Render views with this extension, such as `"twig"`, through `engine`, replacing any
+    /// engine for it. A leading dot is ignored. For a view whose name has no extension, the
+    /// finder tries the most recently registered engine's extension first.
     pub fn engine(&mut self, extension: &str, engine: impl Engine) -> &mut Self {
         let extension = extension.trim_start_matches('.').to_owned();
         self.engines.retain(|(existing, _)| *existing != extension);
@@ -69,9 +70,9 @@ impl ViewConfig {
         self
     }
 
-    /// Find views named `namespace::name` in a directory, or in files
-    /// embedded with [`embed!`](crate::embed!). A relative directory resolves
-    /// against the application's base path.
+    /// Find views named `namespace::name` in a directory, or in files embedded with
+    /// [`embed!`](crate::embed!), replacing any source for the namespace. A relative directory
+    /// resolves against the application's base path.
     ///
     /// ```
     /// # use laravel::view::ViewConfig;
@@ -94,17 +95,16 @@ impl ViewConfig {
         self
     }
 
-    /// Share a value with every view the application renders, under the
-    /// given name. A view's own data replaces the shared value when the
-    /// names match.
+    /// Share a value with every view the application renders, under `key`. A view's own data
+    /// replaces the shared value when the names match.
     ///
-    /// To share data with the views of one request, such as the signed-in
-    /// user, call [`view::share`](super::share) from a middleware instead.
+    /// To share data with the views of one request, such as the signed-in user, call
+    /// [`view::share`](super::share) from a middleware instead.
     ///
     /// # Panics
     ///
-    /// Panics when the value can't be serialized, such as a map whose keys
-    /// aren't strings.
+    /// Panics when the value can't be serialized as JSON, such as a map whose keys aren't
+    /// strings.
     #[track_caller]
     pub fn share(&mut self, key: &str, value: impl Serialize) -> &mut Self {
         let value = match serde_json::to_value(value) {
@@ -115,10 +115,11 @@ impl ViewConfig {
         self
     }
 
-    /// Configure the built-in `MiniJinja` engine, such as to add filters and
-    /// functions of your own. Each call adds to the engine, whichever
-    /// extensions it's registered for. A package's provider and the
-    /// application can each configure the engine without replacing the
+    /// Configure the built-in `MiniJinja` environment, such as to add filters and functions of
+    /// your own.
+    ///
+    /// Each call adds to the environment, whichever extensions the engine is registered for, so
+    /// a package's provider and the application can each configure it without replacing the
     /// other's configuration. The application's `with_views` runs last.
     ///
     /// ```
