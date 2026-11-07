@@ -663,6 +663,7 @@ struct ChangePassword {
     vault: Vault,
     #[validate(each(required))]
     pins: Vec<laravel::hash::Password>,
+    codes: Vec<laravel::hash::Password>,
     #[validate]
     keys: Vec<Key>,
 }
@@ -680,11 +681,12 @@ struct Key {
     secret: laravel::hash::Password,
 }
 
-const SECRETS: [(&str, &str); 5] = [
+const SECRETS: [(&str, &str); 6] = [
     ("new_password", "hunter2-secret"),
     ("new_password_confirmation", "hunter2-secret"),
     ("vault[secret]", "vault-secret"),
     ("pins[0]", "pin-secret"),
+    ("codes[0]", "code-secret"),
     ("keys[0][secret]", "key-secret"),
 ];
 
@@ -726,7 +728,8 @@ fn password_form(name: &str) -> Vec<(&str, &str)> {
 #[tokio::test]
 async fn password_typed_fields_are_never_flashed_whatever_their_names() {
     let app = password_app();
-    let old_input = json!({ "name": "longer", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } });
+    let old_input =
+        json!({ "name": "longer", "vault": { "label": "Home" }, "pins": {}, "codes": {}, "keys": { "0": {} } });
 
     app.post("/password")
         .header("referer", "/form")
@@ -741,7 +744,7 @@ async fn password_typed_fields_are_never_flashed_whatever_their_names() {
         .assert_invalid(&["name"])
         .assert_session_has(
             "_old_input",
-            json!({ "name": "Ann", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } }),
+            json!({ "name": "Ann", "vault": { "label": "Home" }, "pins": {}, "codes": {}, "keys": { "0": {} } }),
         );
 }
 
