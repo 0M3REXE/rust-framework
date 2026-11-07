@@ -8,14 +8,14 @@ use futures_util::future::BoxFuture;
 use super::{Answer, ExpectedKind, Input, Options, Prompt, PromptError};
 use crate::console::Console;
 
-/// A menu option with a typed value, display label and optional hint.
+/// A menu option for [`Console::choice`](super::Console::choice) and
+/// [`Console::multiselect`](super::Console::multiselect): the value the prompt returns, the label
+/// it shows, and an optional hint.
 ///
-/// `new` preserves the value type. Use an owned `String` for dynamically built text.
-/// Menu values must implement `Clone + Eq + Send + 'static`. Enums need no string
-/// conversion or serialization traits.
-///
-/// Plain strings passed to `choice` or `multiselect` use the same value and label.
-/// Defaults, validation and scripted answers always use the stored value.
+/// The value may be any `Clone + Eq + Send + 'static` type, such as an enum, with no string
+/// conversion. Use an owned `String` for labels built at runtime. A plain string passed as an
+/// option is both its value and its label. Defaults, validators, and scripted answers take the
+/// value.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -34,7 +34,7 @@ pub struct Choice<T = String> {
 }
 
 impl<T> Choice<T> {
-    /// Create an option whose returned value differs from its visible label.
+    /// An option that returns `value` and shows `label`.
     pub fn new(value: T, label: impl Into<String>) -> Self {
         Self {
             value,
@@ -43,7 +43,7 @@ impl<T> Choice<T> {
         }
     }
 
-    /// Show additional information alongside this option.
+    /// Show a hint next to the option's label.
     #[must_use = "use the returned builder"]
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = hint.into();
@@ -57,7 +57,9 @@ impl<S: AsRef<str>> From<S> for Choice {
     }
 }
 
-/// An awaitable single-choice menu returning its stored value's type.
+/// A menu that returns one option's value, from [`Console::choice`](super::Console::choice).
+///
+/// Set its options, then await it for the value or a [`PromptError`](super::PromptError).
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -72,7 +74,7 @@ impl<S: AsRef<str>> From<S> for Choice {
 /// # Ok(()) }
 /// ```
 ///
-/// Menu builders expose selection options. Multiline editing belongs to `ask`:
+/// Multiline editing belongs to `ask`, so menus don't offer it:
 ///
 /// ```compile_fail
 /// # fn example(console: &mut laravel::console::Console) {
@@ -82,7 +84,10 @@ impl<S: AsRef<str>> From<S> for Choice {
 #[must_use = "a prompt does nothing unless awaited"]
 pub struct ChoicePrompt<'a, T>(Prompt<'a, T>);
 
-/// An awaitable menu returning selected values in menu order.
+/// A menu that returns the values of any number of options in menu order, from
+/// [`Console::multiselect`](super::Console::multiselect).
+///
+/// Set its options, then await it for the values or a [`PromptError`](super::PromptError).
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -113,23 +118,28 @@ impl<'a, T: Clone + Eq + Send + 'static> ChoicePrompt<'a, T> {
         Self(Prompt::new(console, question, Single(Menu { choices })))
     }
 
-    /// Initially select this stored value, or use it without interaction.
-    /// The value must belong to the menu.
+    /// Select this option's value first, and return it without interaction.
+    ///
+    /// A value that isn't one of the options fails with
+    /// [`PromptError::InvalidChoice`](super::PromptError::InvalidChoice).
     #[must_use = "use the returned builder"]
     pub fn default(mut self, value: impl Into<T>) -> Self {
         self.0.default = Some(value.into());
         self
     }
 
-    /// Enable filtering menu labels by typing.
+    /// Let the user filter the options by typing part of a label.
     #[must_use = "use the returned builder"]
     pub const fn searchable(mut self) -> Self {
         self.0.options.searchable = true;
         self
     }
 
-    /// Validate the selected value. Rejected terminal selections can be corrected.
-    /// Invalid scripted answers fail the test, and invalid defaults return an error.
+    /// Check the selected value with a validator that returns an error message for a bad one.
+    ///
+    /// On a terminal, the prompt shows the message and asks again. An invalid scripted answer
+    /// fails the test, and an invalid default fails with
+    /// [`PromptError::InvalidAnswer`](super::PromptError::InvalidAnswer).
     #[must_use = "use the returned builder"]
     pub fn validate<F, E>(mut self, validator: F) -> Self
     where
@@ -142,7 +152,9 @@ impl<'a, T: Clone + Eq + Send + 'static> ChoicePrompt<'a, T> {
 }
 
 impl<T: AsRef<str>> ChoicePrompt<'_, T> {
-    /// Require a nonblank value. Only string menus can have blank values, so other menus don't offer this.
+    /// Reject a blank string value. Off by default.
+    ///
+    /// Only string menus can hold blank values, so other menus don't offer this.
     ///
     /// ```compile_fail
     /// # fn example(console: &mut laravel::console::Console) {
@@ -162,8 +174,10 @@ impl<'a, T: Clone + Eq + Send + 'static> MultiselectPrompt<'a, T> {
         Self(Prompt::new(console, question, Multiple(Menu { choices })))
     }
 
-    /// Initially select these stored values, or use them without interaction.
-    /// Values must belong to the menu and cannot repeat. An empty iterator selects none.
+    /// Select these options' values first, and return them without interaction.
+    ///
+    /// An empty iterator selects none. A value that isn't one of the options, or that repeats,
+    /// fails with [`PromptError::InvalidChoice`](super::PromptError::InvalidChoice).
     #[must_use = "use the returned builder"]
     pub fn default<I, S>(mut self, values: I) -> Self
     where
@@ -174,22 +188,26 @@ impl<'a, T: Clone + Eq + Send + 'static> MultiselectPrompt<'a, T> {
         self
     }
 
-    /// Enable filtering menu labels by typing.
+    /// Let the user filter the options by typing part of a label.
     #[must_use = "use the returned builder"]
     pub const fn searchable(mut self) -> Self {
         self.0.options.searchable = true;
         self
     }
 
-    /// Require at least one selection. Defaults to false.
+    /// Require at least one selection. Off by default.
     #[must_use = "use the returned builder"]
     pub const fn required(mut self, required: bool) -> Self {
         self.0.options.required = required;
         self
     }
 
-    /// Validate the selected values in menu order. Rejected terminal selections
-    /// can be corrected. Invalid scripted answers fail the test.
+    /// Check the selected values, in menu order, with a validator that returns an error message
+    /// for a bad selection.
+    ///
+    /// On a terminal, the prompt shows the message and asks again. An invalid scripted answer
+    /// fails the test, and an invalid default fails with
+    /// [`PromptError::InvalidAnswer`](super::PromptError::InvalidAnswer).
     #[must_use = "use the returned builder"]
     pub fn validate<F, E>(mut self, validator: F) -> Self
     where

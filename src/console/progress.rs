@@ -7,13 +7,13 @@ use super::theme::Status;
 mod update;
 pub use update::ProgressUpdate;
 
-/// A scoped spinner or progress bar, writing to stderr.
+/// A spinner or progress bar on stderr, from [`Console::spinner`] or [`Console::progress`].
 ///
-/// Finish with `finish`, `cancel`, or `fail`. Dropping an unfinished handle clears
-/// its animation and writes a cancellation message. The handle borrows `Console`
-/// so other output and prompts cannot interfere with the active display.
-/// Redirected output, tests, `NO_COLOR`, and `--no-interaction` use plain start
-/// and finish messages, without per-tick output.
+/// End it with [`finish`](Self::finish), [`cancel`](Self::cancel), or [`fail`](Self::fail).
+/// Dropping it unfinished clears the animation and writes a cancellation message. It borrows the
+/// [`Console`], so no other output or prompt can run while it's shown. Redirected stderr, tests,
+/// `NO_COLOR`, and `--no-interaction` get a plain line when it starts and one when it ends, with
+/// no animation. `-q` suppresses it.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -51,25 +51,27 @@ impl Console {
     /// ```
     ///
     /// # Errors
-    /// Fails when the initial plain message cannot be written.
+    ///
+    /// Fails when the plain start line can't be written.
     pub fn spinner(&mut self, message: impl Into<String>) -> io::Result<Progress<'_>> {
         Progress::new(self, None, message.into())
     }
 
-    /// Start a progress bar with a known total. See [`Progress`] for an example.
+    /// Start a progress bar that counts up to `total`. See [`Progress`] for an example.
     ///
     /// # Errors
-    /// Fails when the initial plain message cannot be written.
+    ///
+    /// Fails when the plain start line can't be written.
     pub fn progress(&mut self, total: u64, message: impl Into<String>) -> io::Result<Progress<'_>> {
         Progress::new(self, Some(total), message.into())
     }
 
-    /// Run an asynchronous operation while displaying a spinner.
+    /// Show a spinner while an async operation runs, and return the operation's result.
     ///
-    /// The closure runs on the command's task, preserving application context.
-    /// Returns its value on success and its original error on failure. Dropping
-    /// this future or unwinding clears the animation with a cancellation message.
-    /// The console remains borrowed until the operation completes.
+    /// The operation runs on the command's task, in its application context. When it fails, the
+    /// spinner ends with `Failed: ` and the message, or `Cancelled: ` for
+    /// [`PromptError::Cancelled`](super::PromptError::Cancelled). Dropping the future or a panic
+    /// clears the spinner with a cancellation message.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -82,7 +84,8 @@ impl Console {
     /// ```
     ///
     /// # Errors
-    /// Returns the operation's error, or an I/O error writing start or success output.
+    ///
+    /// Returns the operation's error, or the error from writing a plain start or finish line.
     pub async fn spin<T, F, Fut>(&mut self, message: impl Into<String>, work: F) -> crate::Result<T>
     where
         F: FnOnce() -> Fut + Send,
@@ -105,13 +108,13 @@ impl Console {
         }
     }
 
-    /// Process a collection sequentially, advancing after each successful callback.
+    /// Run a callback for each item in turn, advancing a progress bar after each one succeeds.
     ///
-    /// The iterator must have a known exact length. Returns callback results in
-    /// input order. Callbacks receive an owned [`ProgressUpdate`] for changing the
-    /// label and hint, and run in the command's application context. An error stops
-    /// iteration and finishes the bar with a failure or cancellation message. A
-    /// panic or a dropped future cancels the bar through its scoped handle.
+    /// The iterator must know its exact length. Returns the callbacks' results in input order.
+    /// Each callback gets the item and a [`ProgressUpdate`] for changing the label and hint, and
+    /// runs in the command's application context. An error stops the loop and ends the bar with
+    /// `Failed: `, or `Cancelled: ` for [`PromptError::Cancelled`](super::PromptError::Cancelled).
+    /// A panic or a dropped future cancels the bar.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -125,7 +128,8 @@ impl Console {
     /// ```
     ///
     /// # Errors
-    /// Returns the first callback error, or an I/O error writing start or success output.
+    ///
+    /// Returns the first callback error, or the error from writing a plain start or finish line.
     pub async fn progress_each<I, F, Fut, T>(
         &mut self,
         message: impl Into<String>,
@@ -166,10 +170,12 @@ impl Console {
     }
 
     /// Start a group of progress bars and spinners under one heading.
-    /// See [`ProgressGroup`] for simultaneous work and completion semantics.
+    ///
+    /// See [`ProgressGroup`] for how its bars run at once and how the group ends.
     ///
     /// # Errors
-    /// Fails when the initial plain heading cannot be written.
+    ///
+    /// Fails when the plain heading can't be written.
     pub fn progress_group(&mut self, message: impl Into<String>) -> io::Result<ProgressGroup<'_>> {
         ProgressGroup::new(self, message.into())
     }
@@ -193,13 +199,14 @@ impl<'a> Progress<'a> {
         })
     }
 
-    /// Advance the bar, saturating at its total. Spinners have no numeric progress.
+    /// Add `amount` to the bar's count, up to its total. Does nothing for a spinner.
     pub fn advance(&mut self, amount: u64) {
         self.updates.advance(amount);
     }
 
-    /// Update the active label and return this handle for chaining.
-    /// Plain output still writes only start and finish messages.
+    /// Change the label shown next to the bar or spinner.
+    ///
+    /// Plain output still writes only the start and finish lines.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
@@ -214,8 +221,9 @@ impl<'a> Progress<'a> {
         self
     }
 
-    /// Display a subdued hint below the bar or spinner. An empty string clears it.
-    /// See [`Progress::message`] for a chaining example.
+    /// Show a muted hint below the bar or spinner. An empty string clears it.
+    ///
+    /// See [`message`](Self::message) for an example.
     pub fn hint(&mut self, hint: impl Into<String>) -> &mut Self {
         self.updates.hint(hint);
 
@@ -234,26 +242,33 @@ impl<'a> Progress<'a> {
         self.updates.length()
     }
 
-    /// Finish successfully and display a final message.
+    /// End the bar or spinner as a success, with a final message.
     ///
     /// # Errors
-    /// Fails when the final plain message cannot be written.
+    ///
+    /// Fails when the plain finish line can't be written.
     pub fn finish(mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.end(message.as_ref(), End::Success)
     }
 
-    /// Finish with a cancellation message. This does not change the command's exit status.
+    /// End the bar or spinner as cancelled, with a final message.
+    ///
+    /// Doesn't change the command's exit status.
     ///
     /// # Errors
-    /// Fails when the final plain message cannot be written.
+    ///
+    /// Fails when the plain finish line can't be written.
     pub fn cancel(mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.end(message.as_ref(), End::Cancelled)
     }
 
-    /// Finish with an error message. Return an error or status from the handler separately.
+    /// End the bar or spinner as failed, with a final message.
+    ///
+    /// Doesn't fail the command. Return an error or a non-zero status for that.
     ///
     /// # Errors
-    /// Fails when the final plain message cannot be written.
+    ///
+    /// Fails when the plain finish line can't be written.
     pub fn fail(mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.end(message.as_ref(), End::Failed)
     }
@@ -322,16 +337,16 @@ trait GroupOutput: Send + Sync {
     fn record(&self, end: End);
 }
 
-/// A scoped group of simultaneous progress bars and spinners.
+/// Progress bars and spinners shown together under one heading, from
+/// [`Console::progress_group`].
 ///
-/// Child handles borrow the group, so finish them before finishing the group.
-/// The group borrows the console, preventing unrelated output from interfering.
-/// A cancelled or failed child makes the final group cancelled or failed, even
-/// when `finish` is called. Cliclack presents the final outcome for the whole group.
-/// Interactive groups end with a closing message marked like [`Console::success`](super::Console::success),
-/// [`Console::warn`](super::Console::warn), or [`Console::error`](super::Console::error).
-/// Dropping an unfinished group cancels it. Plain output writes headings and
-/// child start and finish messages to stderr, without animation or per-tick output.
+/// Each bar or spinner borrows the group, so finish them before you finish the group. The group
+/// borrows the [`Console`], so no other output can run while it's shown. A cancelled or failed
+/// child makes the whole group end cancelled or failed, even when you call
+/// [`finish`](Self::finish). On a terminal, the group ends with a closing message marked like
+/// [`Console::success`], [`Console::warn`], or [`Console::error`]. Dropping an unfinished group
+/// cancels it. Plain output writes the heading and each child's start and finish lines to
+/// stderr, with no animation.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -383,18 +398,21 @@ impl<'a> ProgressGroup<'a> {
         })
     }
 
-    /// Start a spinner in this group. Multiple child handles may coexist.
+    /// Start a spinner in this group, alongside the group's other bars and spinners.
     ///
     /// # Errors
-    /// Fails when the initial plain message cannot be written.
+    ///
+    /// Fails when the plain start line can't be written.
     pub fn spinner(&self, message: impl Into<String>) -> io::Result<Progress<'_>> {
         self.add(None, message.into())
     }
 
-    /// Start a progress bar in this group. See [`ProgressGroup`] for an example.
+    /// Start a progress bar that counts up to `total` in this group. See [`ProgressGroup`] for an
+    /// example.
     ///
     /// # Errors
-    /// Fails when the initial plain message cannot be written.
+    ///
+    /// Fails when the plain start line can't be written.
     pub fn progress(&self, total: u64, message: impl Into<String>) -> io::Result<Progress<'_>> {
         self.add(Some(total), message.into())
     }
@@ -416,27 +434,34 @@ impl<'a> ProgressGroup<'a> {
         })
     }
 
-    /// Finish the group. Child cancellations and failures retain their outcome.
-    /// This does not change the command's exit status.
+    /// End the group with a final message.
+    ///
+    /// The group ends cancelled or failed if a child did. Doesn't change the command's exit
+    /// status.
     ///
     /// # Errors
-    /// Fails when the final message cannot be written.
+    ///
+    /// Fails when the final message can't be written.
     pub fn finish(mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.end(message.as_ref(), End::Success)
     }
 
-    /// Cancel the group. A child failure still takes precedence.
+    /// End the group as cancelled, or as failed if a child failed.
     ///
     /// # Errors
-    /// Fails when the final message cannot be written.
+    ///
+    /// Fails when the final message can't be written.
     pub fn cancel(mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.end(message.as_ref(), End::Cancelled)
     }
 
-    /// Finish the group with an error. Return a handler error separately.
+    /// End the group as failed, with a final message.
+    ///
+    /// Doesn't fail the command. Return an error or a non-zero status for that.
     ///
     /// # Errors
-    /// Fails when the final message cannot be written.
+    ///
+    /// Fails when the final message can't be written.
     pub fn fail(mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.end(message.as_ref(), End::Failed)
     }
