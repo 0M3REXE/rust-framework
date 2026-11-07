@@ -14,8 +14,8 @@ use crate::config::broadcasting::ConnectionConfig;
 use crate::http::Request;
 use crate::routing::CurrentRoute;
 
-/// A presence member's server-selected identity and public information.
-/// Other subscribers can read this information.
+/// Who a presence channel's subscriber is: an ID and information that the channel's other
+/// subscribers see. A [`Channels::presence`] handler returns it.
 #[derive(Clone, Debug)]
 pub struct Member {
     id: String,
@@ -23,11 +23,21 @@ pub struct Member {
 }
 
 impl Member {
-    /// Create a member from trusted application data, never from a submitted user ID.
+    /// Creates a member with `id` and `info`. Take both from the authenticated user, never from
+    /// the request's input.
+    ///
+    /// ```
+    /// # fn example() -> laravel::Result<()> {
+    /// use laravel::broadcast::Member;
+    /// use serde_json::json;
+    ///
+    /// let member = Member::new("7", json!({ "name": "Taylor" }))?;
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
     ///
-    /// Fails for an empty ID or when the public information cannot be serialized.
+    /// Fails when `id` is empty, or when `info` can't be serialized.
     pub fn new(id: impl Into<String>, info: impl Serialize) -> Result<Self> {
         let id = id.into();
         if id.is_empty() {
@@ -64,13 +74,12 @@ struct Route {
     authorize: Authorize,
 }
 
-/// Private and presence channel routes, also usable as an ordinary POST handler.
+/// The handlers that decide who may subscribe to private and presence channels.
 ///
-/// Register with [`Routing::channels`](crate::routing::Routing::channels) to install
-/// `POST /broadcasting/auth` in the `web` group, with sessions and CSRF protection.
-/// Applications authenticate requests and make access decisions in their handlers or
-/// middleware. For another path, middleware, or connection, route a `Channels` as an ordinary
-/// POST handler instead.
+/// Register them with [`Routing::channels`](crate::routing::Routing::channels), which adds
+/// `POST /broadcasting/auth` to the `web` group, with sessions and CSRF protection. Your handlers
+/// authenticate the user and decide. For another path, other middleware, or another broadcast
+/// connection, route a `Channels` as an ordinary `POST` handler instead.
 ///
 /// Patterns leave out the `private-` or `presence-` prefix. Matching is case-sensitive and covers
 /// the whole name. A `{parameter}` matches one nonempty dot-separated segment, and `Params` reads
@@ -82,7 +91,7 @@ struct Route {
 /// The endpoint accepts `socket_id` and `channel_name` as form fields or JSON, and returns a
 /// `400` for a malformed channel name or socket ID before any handler runs. The server builds and
 /// signs each response, with `Cache-Control: no-store, private`, so submitted member data can't
-/// change it. Authorization requests keep session flash data for the next navigation.
+/// change it. Authorization requests keep the session's flash data for the next page.
 ///
 /// ```
 /// use laravel::{broadcast::Channels, routing::Params};
@@ -110,11 +119,13 @@ impl fmt::Debug for Channels {
 }
 
 impl Channels {
-    /// Register a private-channel handler returning `bool` or `laravel::Result<bool>`.
+    /// Authorize subscriptions to private channels that match `pattern`, such as
+    /// `orders.{order}`. The handler returns `bool` or `laravel::Result<bool>`, and `true` allows
+    /// the subscription.
     ///
-    /// Handlers accept ordinary extractors, including `Params`, `Inject`, config sections,
-    /// and `Request`. The body-reading extractor, if any, must be last.
-    /// The first matching registration decides access; denial never falls through.
+    /// Handlers take the extractors route handlers take, such as `Params`, `Inject`, config
+    /// sections, and `Request`. An extractor that reads the body must come last. The first
+    /// pattern that matches decides, so a denial doesn't fall through to a later pattern.
     ///
     /// # Panics
     ///
@@ -141,9 +152,10 @@ impl Channels {
         )
     }
 
-    /// Register a presence-channel handler returning `Option<Member>` or `laravel::Result<Option<Member>>`.
-    /// `None` denies access. The member ID and public information must come from trusted
-    /// application state. Presence membership itself is maintained by Reverb.
+    /// Authorize subscriptions to presence channels that match `pattern`. The handler returns
+    /// `Option<Member>` or `laravel::Result<Option<Member>>`: the [`Member`] that joins, or `None`
+    /// to deny. Reverb tracks who is subscribed. Handlers take the same extractors as
+    /// [`private`](Self::private) handlers.
     ///
     /// # Panics
     ///
@@ -170,8 +182,8 @@ impl Channels {
         )
     }
 
-    /// Select the broadcast connection whose credentials sign subscription grants.
-    /// Otherwise the configured default is used. The client cannot select this connection.
+    /// Sign subscription grants with this broadcast connection's credentials, instead of the
+    /// default connection's. The client can't choose the connection.
     pub fn via(&mut self, connection: impl Into<String>) -> &mut Self {
         self.connection = Some(connection.into());
         self

@@ -1,12 +1,35 @@
-//! Broadcast events to Reverb through the queue, or publish them immediately.
+//! Send your application's events to the browser over WebSockets, so a page updates when an order
+//! ships or a teammate joins a room.
 //!
-//! `#[derive(Event)]` with `#[event(broadcast(private = "orders.{order_id}"))]`
-//! broadcasts public fields automatically. Use `#[event(broadcast)]` and implement
-//! [`Broadcast`] when channels or the public payload need application logic.
+//! An event with `#[event(broadcast(..))]` publishes its `pub` fields to the channels it names,
+//! through a [Reverb](https://reverb.laravel.com) server, each time you dispatch it. Use
+//! `#[event(broadcast)]` and implement [`Broadcast`] when the channels or the payload need code.
+//! [`event`] dispatches with options such as [`to_others`](PendingBroadcast::to_others), and
+//! [`private`] and its siblings publish a message that isn't an event. [`Channels`] authorizes
+//! subscriptions to private and presence channels, and [`fake`] records broadcasts in tests.
+//!
+//! ```no_run
+//! use laravel::event::Event;
+//!
+//! #[derive(Event)]
+//! #[event(broadcast(private = "orders.{order_id}"))]
+//! pub struct OrderShipped {
+//!     pub order_id: i64,
+//!     pub tracking_number: String,
+//! }
+//!
+//! # async fn example() -> laravel::Result<()> {
+//! OrderShipped { order_id: 42, tracking_number: "TRACK-123".into() }.dispatch().await?;
+//! # Ok(()) }
+//! ```
+//!
+//! The [broadcasting guide](https://github.com/laravel/rust-framework/blob/main/docs/broadcasting.md)
+//! covers configuration, authorization, and receiving broadcasts with Echo.
 //!
 //! # Delivery
 //!
-//! Broadcast preparation and queueing run before the event's listeners, and an error in either
+//! Dispatch publishes through a queued delivery job, unless the attribute says `immediately`.
+//! Preparing the broadcast and queueing it run before the event's listeners, and an error in either
 //! stops the dispatch. Inside a database transaction, they wait for the commit, after the
 //! event's `at_dispatch` listeners. A later listener failure doesn't undo a delivery job the
 //! queue already accepted. The dispatcher evaluates the event's condition, channels, name, and
@@ -106,8 +129,8 @@ pub mod __placeholder {
     }
 }
 
-/// A destination for a broadcast. Constructors take the logical name, without a
-/// `private-` or `presence-` prefix.
+/// A channel to broadcast on. The constructors take the name without its `private-` or
+/// `presence-` prefix, such as `orders.42`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Channel {
     kind: ChannelKind,
@@ -187,7 +210,7 @@ impl Channel {
         self.kind
     }
 
-    /// The logical name, without a private or presence prefix.
+    /// The channel's name, without its `private-` or `presence-` prefix.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -197,11 +220,11 @@ impl Channel {
     }
 }
 
-/// An event's destinations and browser-visible payload.
+/// The channels, name, and payload an event broadcasts with.
 ///
-/// The event derive supplies the default name and public-field payload separately,
-/// so an implementation only needs [`broadcast_on`](Self::broadcast_on).
-/// Methods run once when the event executes, not on each delivery attempt.
+/// Implement it for an event with `#[event(broadcast)]`. The derive supplies the default name and
+/// payload, so an implementation needs only [`broadcast_on`](Self::broadcast_on). The methods run
+/// once, when the event is dispatched, not on each delivery attempt.
 ///
 /// ```
 /// use laravel::broadcast::{Broadcast, Channel};
@@ -223,24 +246,27 @@ impl Channel {
             `#[event(broadcast(private = \"..\"))]`"
 )]
 pub trait Broadcast: __Event {
-    /// Channels to publish to. An empty list skips delivery.
+    /// The channels to publish to. An empty list skips the broadcast.
     ///
     /// # Errors
     ///
-    /// Returns failures constructing the destinations.
+    /// Return an error, such as an invalid [`Channel`] name, to fail the dispatch.
     fn broadcast_on(&self) -> Result<Vec<Channel>>;
 
-    /// The exact wire event name. Defaults to the derive's `name`, or else the struct name
-    /// without its module path.
+    /// The event name that subscribers listen for. Defaults to the attribute's `name`, or else
+    /// the struct's name without its module path. It may be up to 200 bytes and can't start with
+    /// `pusher:`.
     fn broadcast_as(&self) -> &str {
         Self::__NAME
     }
 
-    /// The public JSON object. Defaults to the derive's unrestricted `pub` fields.
+    /// The payload, a JSON object that every subscriber receives. Defaults to the event's `pub`
+    /// fields, without those marked `#[event(skip)]`.
     ///
     /// # Errors
     ///
-    /// Returns serialization failures. A non-object payload fails dispatch.
+    /// Return an error, such as a serialization failure, to fail the dispatch. A value that
+    /// isn't an object also fails the dispatch.
     fn broadcast_with(&self) -> Result<Value> {
         self.__payload()
     }
@@ -257,13 +283,15 @@ pub trait Broadcast: __Event {
     ///
     /// # Errors
     ///
-    /// Returns serialization failures. A non-object value fails dispatch.
+    /// Return an error, such as a serialization failure, to fail the dispatch. A value that
+    /// isn't an object also fails the dispatch.
     #[cfg(feature = "inertia")]
     fn broadcast_props(&self) -> Result<Value> {
         Ok(Value::Object(serde_json::Map::new()))
     }
 
-    /// Whether to broadcast this dispatch. Local listeners still run when this is false.
+    /// Whether to broadcast this dispatch. Defaults to `true`. The event's listeners run either
+    /// way.
     fn broadcast_when(&self) -> bool {
         true
     }
@@ -275,10 +303,11 @@ pub trait __Event: Send + Sync + 'static {
     fn __payload(&self) -> Result<Value>;
 }
 
-/// Dispatch an event, with optional socket exclusion and broadcast connection overrides.
+/// Dispatch a broadcast event with options, such as leaving out the browser that sent the request.
 ///
-/// Await the returned builder to run the same dispatcher as `event::dispatch`, including
-/// local listeners. Dropping the builder does nothing.
+/// Await the returned [`PendingBroadcast`] to dispatch the event as
+/// [`event::dispatch`](crate::event::dispatch) does, listeners included. Dropping it dispatches
+/// nothing.
 ///
 /// ```no_run
 /// use laravel::{broadcast, event::Event};
@@ -294,7 +323,7 @@ pub trait __Event: Send + Sync + 'static {
 ///
 /// # Panics
 ///
-/// Panics when awaited outside an application context.
+/// Awaiting it panics outside an application context.
 #[track_caller]
 pub fn event<E: Broadcast>(event: E) -> PendingBroadcast<E> {
     PendingBroadcast {
@@ -305,7 +334,10 @@ pub fn event<E: Broadcast>(event: E) -> PendingBroadcast<E> {
     }
 }
 
-/// An event dispatch with broadcast-specific options, sent only when awaited.
+/// A broadcast event's dispatch, which [`event`] returns. Set its options, then await it.
+///
+/// Awaiting it fails when a socket to leave out is malformed, and otherwise as the event's
+/// dispatch does.
 #[must_use = "a broadcast event is dispatched only when awaited"]
 pub struct PendingBroadcast<E> {
     event: E,
@@ -325,33 +357,37 @@ impl<E> fmt::Debug for PendingBroadcast<E> {
 }
 
 impl<E: Broadcast> PendingBroadcast<E> {
-    /// Exclude the request's `X-Socket-ID` connection. Without a header, nobody is excluded.
-    /// A malformed header fails dispatch when awaited. This does not exclude the user's other sockets.
+    /// Leave out the browser tab that sent the current request, named by its `X-Socket-ID`
+    /// header. The user's other tabs still receive the broadcast. Without the header, nobody is
+    /// left out. A malformed header fails the dispatch with a `400`.
     pub fn to_others(mut self) -> Self {
         self.exclude = Exclude::Others;
         self
     }
 
-    /// Exclude one explicit socket, including when dispatching outside HTTP.
-    /// An ID without the form `digits.digits` fails dispatch when awaited.
+    /// Leave out one socket, such as `123.456`, which works outside a request too. An ID without
+    /// the form `digits.digits` fails the dispatch.
     pub fn except_socket(mut self, socket: impl Into<String>) -> Self {
         self.exclude = Exclude::Socket(socket.into());
         self
     }
 
-    /// Select a named broadcast connection, not a queue connection.
+    /// Publish through this broadcast connection instead of the default. To choose the queue
+    /// connection, use [`on_connection`](Self::on_connection).
     pub fn via(mut self, connection: impl Into<String>) -> Self {
         self.options.connection = Some(connection.into());
         self
     }
 
-    /// Select the queue connection for this event's delivery job.
+    /// Queue the delivery job on this queue connection. Defaults to
+    /// `config.broadcasting.queue_connection`, or else the default queue connection.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
         self.options.queue_connection = Some(connection.into());
         self
     }
 
-    /// Select the queue for this event's delivery job.
+    /// Queue the delivery job on this queue. Defaults to `config.broadcasting.queue`, or else the
+    /// connection's default queue.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
         self.options.queue = Some(queue.into());
         self
