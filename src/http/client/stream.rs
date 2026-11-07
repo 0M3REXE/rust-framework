@@ -16,7 +16,6 @@ use super::{ConnectionError, Error, Response};
 /// APIs that answer bit by bit, such as server-sent events.
 ///
 /// Its status and headers are available as soon as the response begins. Read the body once, with
-
 /// [`chunks`](Self::chunks), [`events`](Self::events) or [`into_response`](Self::into_response).
 /// The request's [timeout](super::PendingRequest::timeout) limits each wait for more of the
 /// body, rather than the whole body, so a long stream that keeps sending isn't cut off.

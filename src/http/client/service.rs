@@ -172,7 +172,6 @@ impl Client {
 
     /// Wait this long for each response, including its body, unless a request sets its own
     /// [`timeout`](PendingRequest::timeout), such as `10.seconds()`. Zero means no limit.
-
     #[must_use]
     pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
         self.timeout = exact_duration(timeout);

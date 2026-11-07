@@ -120,7 +120,6 @@ impl CacheHeaders {
 
     /// Give responses an `ETag` of their contents, and answer a request whose `If-None-Match`
     /// lists that tag with a `304 Not Modified`.
-
     pub const fn etag(mut self) -> Self {
         self.etag = true;
         self

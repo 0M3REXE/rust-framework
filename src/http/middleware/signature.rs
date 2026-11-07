@@ -35,7 +35,6 @@ impl ValidateSignature {
     /// Let these query parameters be added or changed, such as the `utm_source` an email service
     /// adds to links. Your handler can't trust their values. The middleware always validates
     /// `expires`, even when you list it.
-
     #[must_use]
     pub fn ignore<I, S>(mut self, parameters: I) -> Self
     where

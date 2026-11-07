@@ -44,7 +44,6 @@ impl RequestId {
     }
 
     /// The ID as a string.
-
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

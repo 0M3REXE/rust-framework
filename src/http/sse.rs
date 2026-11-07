@@ -166,7 +166,6 @@ impl Event {
     /// Give the event an ID. A browser that reconnects sends the last one it received as
     /// `Last-Event-ID`, so the stream can resume after it. An event whose ID contains a line
     /// break is reported and skipped.
-
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
         self

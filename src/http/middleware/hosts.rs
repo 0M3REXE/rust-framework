@@ -45,7 +45,6 @@ impl TrustHosts {
 
     /// Trust these hosts only: names such as `example.com`, or `*.example.com` for every subdomain
     /// but not `example.com` itself. `*` trusts any host. Names compare case-insensitively.
-
     pub fn only<I, S>(hosts: I) -> Self
     where
         I: IntoIterator<Item = S>,

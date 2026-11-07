@@ -540,7 +540,6 @@ impl MiddlewareConfig {
     }
 
     /// Add middleware to the start of the global middleware, so it runs before the others.
-
     pub fn prepend(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         self.global.prepend(middleware);
         self

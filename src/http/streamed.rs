@@ -236,7 +236,6 @@ impl JsonStream {
     }
 
     /// Send the array as the value of a key in an object, such as `{"users":[...]}`.
-
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self

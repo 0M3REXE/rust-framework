@@ -96,7 +96,6 @@ impl PlaintextCookies {
 
 impl EncryptCookies {
     /// Encrypt every cookie except the ones with these names, which pass through unchanged.
-
     pub fn except<I, S>(names: I) -> Self
     where
         I: IntoIterator<Item = S>,
