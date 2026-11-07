@@ -26,14 +26,14 @@
 
 Most web applications let their users log in, and keep some pages, such as a dashboard or account settings, for logged-in users. Laravel Rust checks passwords, keeps users logged in with the [session](session.md) and a "remember me" cookie, [resets forgotten passwords](passwords.md), and [verifies email addresses](verification.md). Your application provides the pages and forms. To let users log in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
 
-Two parts find the user for each request. A guard reads who the request comes from, and a provider finds that user, such as in your `users` table. The session guard reads the session, so it works on routes in the `web` group. For API clients that send a token instead, you write a [request guard](#request-guards).
+Laravel Rust finds the user for each request with a guard and a provider. The guard reads who sent the request, and the provider loads that user, usually from your `users` table. The session guard reads the session, so it works on routes in the `web` group. For API clients that send a token instead, you write a [request guard](#request-guards).
 
 Once you know who the user is, [authorization](authorization.md) decides what they may do.
 
 <a name="setting-up"></a>
 ## Setting up
 
-The skeleton already sets up authentication, with a `User` model, a migration for the `users` table, and the session guard. This section shows what each one does, for when you change them, such as to log users in by username.
+The skeleton already sets up authentication, with a `User` model, a migration for the `users` table, and the session guard. The sections below explain each one, in case you need to change them, such as to log users in by username.
 
 <a name="your-user-type"></a>
 ### Your user type
@@ -86,7 +86,7 @@ tx.schema()
 <a name="your-user-provider"></a>
 ### Registering the session guard
 
-The session guard keeps the logged-in user's ID in the session, and asks a provider for the user on each request. For a model user, the provider is `model::Users`, which finds users with the model's queries. Register the guard with it in `src/app.rs`:
+The session guard keeps the logged-in user's ID in the session, and asks a provider for the user on each request. When your users are a model, the provider is `model::Users`, which finds them with the model's queries. Register the guard with it in `src/app.rs`:
 
 ```rust
 use laravel::model;
@@ -99,14 +99,14 @@ Application::configure()
     })
 ```
 
-`model::Users` finds the user who logs in by their email, and lets every user in the table log in. To keep some users out, such as suspended accounts, write a [provider of your own](#writing-your-own-provider) instead.
+`model::Users` looks up the user by the email address they log in with. To stop some users from logging in, such as suspended accounts, write a [provider of your own](#writing-your-own-provider) instead.
 
 An application has one session guard, for one user type. For roles, such as administrators, store the role on your `User` and check it in a [policy](authorization.md).
 
 <a name="marking-pages"></a>
 ### Marking pages
 
-Authentication sends users to some of your pages. A guest who visits a protected page goes to your login page, and a password reset email links to your reset form. To tell Laravel Rust where those pages are, mark the handler of each one with `#[laravel::auth::page(..)]`:
+Laravel Rust needs to know where a few of your pages are. When a guest visits a protected page, it redirects them to your login page, and its password reset emails link to your reset form. Mark the handler for each of these pages with `#[laravel::auth::page(..)]`:
 
 ```rust
 use laravel::inertia::{self, props};
@@ -117,7 +117,7 @@ pub async fn show_login() -> laravel::Result<inertia::Response> {
 }
 ```
 
-The attribute doesn't change the handler, so route it and link to it as usual. Mark the pages that your application has:
+The attribute doesn't change the handler, so you route it and link to it as usual. Mark only the pages your application has:
 
 | Attribute | Page | Who sends users there |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 }
 ```
 
-When the email or password is wrong, `attempt` fails as a [validation](validation.md) error does. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If `User` marks a field `#[auth(username)]`, the error goes on that field instead, so give the form field the same name.
+When the email or password is wrong, `attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If `User` marks a field `#[auth(username)]`, the error goes on that field instead, so give the form field the same name.
 
 On success, `attempt` gives the session a new ID, stores the user in it, and returns the user. `Redirect::intended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the route you give it.
 

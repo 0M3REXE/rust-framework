@@ -157,7 +157,7 @@ SQLite creates the database file itself when the connection URL ends in `?mode=r
 <a name="checking-which-migrations-have-run"></a>
 ### Checking which migrations have run
 
-`migrate:status` lists every migration and whether it has run. Each `migrate` run gives the migrations it runs one batch number, so the migrations in a batch ran together:
+`migrate:status` lists every migration and whether it has run. Each time you run `migrate`, the migrations it runs share one batch number:
 
 ```text
 Migration                                  Batch  Status

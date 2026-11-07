@@ -46,7 +46,7 @@ pub async fn update() -> Response {
 }
 ```
 
-Every response type has `with_cookie`, including redirects, views, and `Json`, so a handler that redirects after a form can set the cookie on its way out:
+Every response type has `with_cookie`, including redirects, views, and `Json`, so a handler that redirects after a form can set the cookie on the redirect:
 
 ```rust
 Redirect::to("/settings").with_cookie(("theme", "dark"))
@@ -105,7 +105,7 @@ Response::new("Dismissed").without_cookie(Cookie::new("tour", "").path("/admin")
 <a name="cookies-and-encryption"></a>
 ## Cookies and encryption
 
-The `EncryptCookies` middleware, the first in the `web` [middleware group](middleware.md#middleware-groups), encrypts the cookies on each response with your application's [encryption key](encryption.md#configuration). When the browser sends them back, it decrypts them before your handler runs. If a value doesn't decrypt, such as one the visitor edited, the middleware drops it, and `cookie` returns `None` as if the browser hadn't sent it.
+The `EncryptCookies` middleware, the first in the `web` [middleware group](middleware.md#middleware-groups), encrypts the cookies on each response with your application's [encryption key](encryption.md#configuration). When the browser sends them back, the middleware decrypts them before your handler runs. If a value doesn't decrypt, such as one the visitor edited, the middleware drops it, and `cookie` returns `None` as if the browser hadn't sent it.
 
 > [!WARNING]
 > `EncryptCookies` encrypts only the cookies on the response that passes back through it. A middleware that runs outside it, such as a global middleware, sends its cookies unencrypted.

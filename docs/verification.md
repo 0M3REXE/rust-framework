@@ -210,12 +210,12 @@ pub async fn update_email(
 }
 ```
 
-Links sent to the old address stop working, because each link only works while the user still has the address it was sent to.
+Links sent to the old address stop working, because each link works only while the user still has the address it was sent to.
 
 <a name="customizing-the-verification-email"></a>
 ## Customizing the verification email
 
-The verification email is `laravel::auth::VerificationEmail`, with the subject "Verify your email address". It's built from the [mail components](mail.md#mail-components). To change its wording or layout, copy the framework's `resources/views/auth/verify-email.html` to `resources/views/vendor/laravel/auth/verify-email.html` in your application, and edit your copy. The view receives `url`, the link, and `minutes`, how long the link works.
+The verification email is `laravel::auth::VerificationEmail`, with the subject "Verify your email address". It uses the [mail components](mail.md#mail-components). To change its wording or layout, copy the framework's `resources/views/auth/verify-email.html` to `resources/views/vendor/laravel/auth/verify-email.html` in your application, and edit your copy. The view receives `url`, the link, and `minutes`, how long the link works.
 
 To send a [mailable](mail.md#writing-mailables) of your own, build the link with `url`, and queue your mailable wherever you would call `send_link`. This `VerifyYourEmail` mailable greets the user by name, and renders `resources/views/mail/verify-your-email.html`:
 

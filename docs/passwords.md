@@ -29,7 +29,7 @@ Reset links start with the request's host. In production, Laravel Rust answers o
 <a name="routing"></a>
 ## Routing
 
-A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `web` routes, behind `RedirectIfAuthenticated`, so a user who is already logged in goes to their home page instead:
+A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `web` routes, behind `RedirectIfAuthenticated`, which sends a user who is already logged in to their home page instead:
 
 ```rust
 use laravel::auth::RedirectIfAuthenticated;
@@ -116,7 +116,7 @@ pub async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<Reset
 
 Make the email field read-only, with `autocomplete="username"`, so a password manager saves the new password for that account.
 
-`reset` checks the token, stores the new password, and returns the user. A token works once, for 60 minutes. When the token is wrong or has expired, the form goes back as it does for a failed validation, with "This password reset token is invalid." on the `email` field, so show that field's errors. Like [changing a password](authentication.md#changing-a-password), a reset logs the user out on every device.
+`reset` checks the token, stores the new password, and returns the user. A token works once, for 60 minutes. When the token is wrong or has expired, `reset` returns a validation error, with "This password reset token is invalid." on the `email` field, so show that field's errors. Like [changing a password](authentication.md#changing-a-password), a reset logs the user out on every device.
 
 <a name="logging-in-after-a-reset"></a>
 ### Logging the user in after a reset

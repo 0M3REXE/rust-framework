@@ -56,7 +56,7 @@ Each method's second argument is the notifiable that receives the message, here 
 
 Laravel Rust calls these methods once for each notifiable, in the code that sends the notification, even when you queue it. URLs, configuration, and [context values](context.md) come from that code. The methods can't be `async`, so load what they need before you send. A method that can fail, such as one that builds a route URL, may return a `laravel::Result` of its message instead. An error fails the send before any message goes out.
 
-Every message is built before the send's `await` finishes, so a notification may borrow its data, as in `InvoicePaid<'a> { invoice: &'a Invoice }`.
+Laravel Rust builds every message before the send's `await` finishes, so a notification may borrow its data, as in `InvoicePaid<'a> { invoice: &'a Invoice }`.
 
 <a name="mail-messages"></a>
 ### Mail messages
@@ -205,7 +205,7 @@ Without `on_connection` and `on_queue`, email jobs use `MAIL_QUEUE_CONNECTION` a
 <a name="choosing-channels"></a>
 ## Choosing channels for each notifiable
 
-By default, every notifiable receives every channel the notification has. Some users would rather not get a text message for every invoice. To let them choose, add a `channels` method that adds the channels each notifiable receives. Say your users table has an `sms_alerts` column that users set on their settings page:
+By default, every notifiable receives every channel the notification has. Some users would rather not get a text message for every invoice. To let them choose, add a `channels` method that picks the channels each notifiable receives. Say your users table has an `sms_alerts` column that users set on their settings page:
 
 ```rust
 use laravel::notification;

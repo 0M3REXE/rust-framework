@@ -281,7 +281,7 @@ APP_BASE_PATH=/srv/my-app
 ```
 
 > [!NOTE]
-> Laravel Rust always reads `.env` from the directory your application starts from, so setting `APP_BASE_PATH` in `.env` doesn't help it find `.env`. Set the variable in the process manager, or start the application from its root, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
+> Laravel Rust always reads `.env` from the directory your application starts from, so `APP_BASE_PATH` in `.env` can't change where it looks for `.env`. Set the variable in the process manager, or start the application from its root, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
 
 Relative paths you give the framework, such as a [`File`](responses.md#files) response's, resolve against the base path. To build paths of your own, use the `app` section's helpers:
 

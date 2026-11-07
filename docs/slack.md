@@ -84,7 +84,7 @@ When `slack_route` returns `None`, as it does here for a team that hasn't picked
 
 `Route::channel` takes a channel ID, such as `C0123ABCDEF`, or a name, such as `#ops`. Prefer IDs, because they still work after someone renames the channel. You'll find a channel's ID at the bottom of its details in Slack. A user ID, such as `U0123ABCDEF`, posts to the user's direct messages with your app, once you turn on the **Messages Tab** under **App Home**.
 
-`Route::webhook(url)` posts to an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead, which needs no token. Each webhook posts to the one channel that was chosen when the webhook was made.
+`Route::webhook(url)` posts to an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead, which needs no token. Each webhook posts to the one channel you chose when you created it.
 
 <a name="writing-messages"></a>
 ## Writing messages

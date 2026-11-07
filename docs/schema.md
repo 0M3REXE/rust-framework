@@ -82,7 +82,7 @@ tx.schema()
 <a name="changing-tables"></a>
 ### Changing tables
 
-To change a table that already exists, call `alter` with the same kind of closure. Each column you define is added to the table, and methods such as `rename_column` and `drop_column` change what the table already has:
+To change a table that already exists, call `alter` with the same kind of closure. `alter` adds each column you define to the table, and methods such as `rename_column` and `drop_column` change what the table already has:
 
 ```rust
 tx.schema()

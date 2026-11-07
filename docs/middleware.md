@@ -28,7 +28,7 @@
 
 Middleware inspect and filter the HTTP requests that enter your application. For example, the `Authenticate` middleware sends guests to your login page, and lets logged-in users through to your handler.
 
-Each middleware wraps the rest of your application. It sees the request on the way in, may turn it away, and sees the response on the way out. Laravel Rust's sessions, encrypted cookies, and CSRF protection are middleware too, and most applications [use them as they come](#laravels-default-middleware). You may write your own as a single async function.
+Each middleware wraps the rest of your application. It sees the request on the way in, may turn it away, and sees the response on the way out. Laravel Rust's sessions, encrypted cookies, and CSRF protection are middleware too, and most applications [use them unchanged](#laravels-default-middleware). You may write your own as a single async function.
 
 <a name="defining-middleware"></a>
 ## Defining middleware

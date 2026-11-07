@@ -106,7 +106,7 @@ impl PostPolicy {
 }
 ```
 
-An ability that isn't about any kind of record, such as viewing the admin dashboard, goes in a policy of its own. Say your users have an `is_admin` column:
+An ability that doesn't involve any kind of record, such as viewing the admin dashboard, goes in a policy of its own. Say your users have an `is_admin` column:
 
 ```rust
 use laravel::auth::policy;
@@ -217,7 +217,7 @@ pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<iner
 }
 ```
 
-`authorize` returns an error for a denial, so `?` ends the handler with the [denial's response](#denying-with-a-message). `can` returns whether the action is allowed, for when you decide what happens next yourself.
+`authorize` returns an error for a denial, so `?` ends the handler with the [denial's response](#denying-with-a-message). `can` returns whether the action is allowed, so you can decide what happens next yourself.
 
 The methods come from the `Authorizable` trait, which the [prelude](README.md#the-prelude) imports. Every type that implements `Authenticatable` implements it.
 

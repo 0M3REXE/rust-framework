@@ -88,7 +88,7 @@ This publishes an `OrderShipped` event to the `private-orders.42` channel, with 
 <a name="channels"></a>
 ### Channels
 
-Use `public`, `private`, or `presence` to choose each channel's type, and repeat them to publish to several channels. Each `{field}` placeholder fills in a field of the event, which may be a private field. A [model](models.md) field fills in its route key, so a [channel callback](#authorizing-subscriptions) can bind the model again:
+Use `public`, `private`, or `presence` to choose each channel's type, and repeat them to publish to several channels. Each `{field}` placeholder takes the value of that field of the event, even a private one. A [model](models.md) field gives its route key, so a [channel callback](#authorizing-subscriptions) can bind the model again:
 
 ```rust
 #[derive(Event)]

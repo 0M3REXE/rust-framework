@@ -34,9 +34,9 @@ To change how your application reports and renders errors, call `with_exceptions
 <a name="debug-mode"></a>
 ## Debug mode
 
-The `APP_DEBUG` environment variable decides how much a failure shows. With `APP_DEBUG=true`, a failure renders a detailed page with the error, where it happened, the errors that caused it, and the request, and JSON responses gain the error's type, file, and line. Without debug mode, a failure's message shows as "Server Error", so a message written for your logs never reaches your users.
+The `APP_DEBUG` environment variable decides how much detail a failure shows. With `APP_DEBUG=true`, a failure renders a detailed page with the error, where it happened, the errors that caused it, and the request, and JSON responses gain the error's type, file, and line. Without debug mode, a failure's message shows as "Server Error", so a message written for your logs never reaches your users.
 
-New applications set `APP_DEBUG` to `true` in their `.env` file, which is what you want during local development:
+New applications set `APP_DEBUG` to `true` in their `.env` file for local development:
 
 ```ini
 APP_DEBUG=true
@@ -48,7 +48,7 @@ APP_DEBUG=true
 <a name="returning-errors"></a>
 ## Returning errors
 
-Handlers and middleware that can fail return `laravel::Result`. With `?`, any type that implements `std::error::Error` converts into Laravel Rust's `Error`, and so does an `anyhow::Error` from a library. Unless the error has a status of its own, it responds with `500 Internal Server Error`:
+Handlers and middleware that can fail return `laravel::Result`. With `?`, any type that implements `std::error::Error` converts into Laravel Rust's `Error`, and so does an `anyhow::Error` from a library. Unless the error has a status of its own, the response is a `500 Internal Server Error`:
 
 ```rust
 use laravel::prelude::*;
@@ -204,7 +204,7 @@ To check whether a user may do something, a [policy](authorization.md) usually r
 <a name="headers"></a>
 ### Headers
 
-Any error may carry headers, such as `Retry-After` on a `429`. Laravel Rust sends them however it renders the error. The `abort` and `abort_with` functions build the same error as `abort!` without returning it, so you may add headers first:
+Any error may carry headers, such as `Retry-After` on a `429`. Laravel Rust sends them whether it renders the error as JSON or as a page. The `abort` and `abort_with` functions build the same error as `abort!` without returning it, so you may add headers first:
 
 ```rust
 use laravel::http::header;

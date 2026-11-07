@@ -71,7 +71,7 @@ Keep the unique index on `name` and `scope`. When two requests check a feature f
 <a name="defining-features"></a>
 ## Defining features
 
-To define a feature, mark a function with `#[flag]`. Laravel Rust finds every `#[flag]` function without registration, so you may keep your features together in `src/features.rs`. The function takes the scope it decides for, usually your `User`, and returns whether the feature is active. This feature rolls a new API out to staff, then to one customer in a hundred:
+To define a feature, mark a function with `#[flag]`. Laravel Rust finds every `#[flag]` function, so you don't register them, and you may keep your features together in `src/features.rs`. The function takes the scope it decides for, usually your `User`, and returns whether the feature is active. This feature rolls a new API out to staff, then to one customer in a hundred:
 
 ```rust
 // src/features.rs
@@ -170,7 +170,7 @@ Every check names a feature and a scope, which is the user, team, or other value
 <a name="users"></a>
 ### Users
 
-Your user type has features with no setup. To check a feature in a handler, take the logged-in user as an `Authenticated<User>` argument and call `active`:
+Features work on your user type without any setup. To check a feature in a handler, take the logged-in user as an `Authenticated<User>` argument and call `active`:
 
 ```rust
 use laravel::auth::Authenticated;

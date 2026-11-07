@@ -511,7 +511,7 @@ pub async fn subscribe(request: Request) -> laravel::Result<Redirect> {
 <a name="transactions"></a>
 ## Transactions
 
-When you move money between two accounts, both updates must happen, or neither may. A transaction keeps related writes together that way. `db::transaction` runs an async closure in a transaction on the default connection. It commits when the closure returns `Ok`, and rolls back when it returns an error:
+When you move money between two accounts, both updates must happen, or neither may. A transaction makes related writes succeed or fail together. `db::transaction` runs an async closure in a transaction on the default connection. It commits when the closure returns `Ok`, and rolls back when it returns an error:
 
 ```rust
 use laravel::db;
@@ -680,7 +680,7 @@ use laravel::db::DatabaseManager;
 })
 ```
 
-Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection opens nothing. Laravel Rust opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
+Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection doesn't open it. Laravel Rust opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections

@@ -111,7 +111,7 @@ A number without a country code, such as `555-0123`, fails the send, because the
 <a name="queueing-messages"></a>
 ### Queueing messages
 
-Waiting on Telnyx slows down the response, and a send that fails because Telnyx is briefly down fails the request with it. `queue` sends the message from a [queue worker](queues.md#running-the-worker) instead, which retries it when the provider fails. Before you await it, you may delay the message and choose where its job goes:
+Waiting on Telnyx slows down the response, and a send that fails because Telnyx is briefly down fails the request too. `queue` sends the message from a [queue worker](queues.md#running-the-worker) instead, which retries it when the provider fails. Before you await it, you may delay the message and choose where its job goes:
 
 ```rust
 use laravel::sms;

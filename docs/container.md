@@ -109,7 +109,7 @@ async fn checkout(stripe: Inject<Stripe>) -> laravel::Result<Checkout> {
 
 `Checkout` shares the same `Stripe` as every handler that takes `Inject<Stripe>`. A dependency registered as a [trait contract](#trait-contracts) works the same way, in an `Arc<dyn Billing>` field.
 
-A factory may also decide as it runs which services it needs, such as a fraud check that only some configurations turn on. Take a `Container` argument as well, and call `container.resolve::<T>().await?` for each service you need. It returns the service as an `Arc<T>`, ready to keep in a field, and a service that's never resolved is never built.
+Sometimes a factory doesn't know which services it needs until it runs, such as when only some configurations turn on a fraud check. Take a `Container` argument as well, and call `container.resolve::<T>().await?` for each service you need. It returns the service as an `Arc<T>`, ready to keep in a field, and a service that's never resolved is never built.
 
 <a name="services-built-from-their-fields"></a>
 ### Services built from their fields
@@ -270,7 +270,7 @@ pub async fn charge_monthly_fee() -> laravel::Result<()> {
 <a name="wiring-services-together"></a>
 ### When the application boots
 
-Laravel Rust builds each service the first time something uses it, not when the application boots. So a factory that fails, such as one whose server is down, fails the first request that needs the service. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
+Laravel Rust builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
 
 ```rust
 // src/app.rs

@@ -306,7 +306,7 @@ pub async fn place_order(user: &User, total: i64) -> laravel::Result<Order> {
 }
 ```
 
-Inside the transaction, `dispatch` returns `Ok` as soon as it holds the event. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail.
+Inside the transaction, `dispatch` returns `Ok` right away and holds the event until the commit. If a held listener fails, `db::transaction` returns its error as an `AfterCommitError`, and the data stays committed. Don't retry the transaction, because the order already exists. [Database](database.md#after-commit-work-from-business-logic) describes after-commit work in more detail.
 
 <a name="running-listeners-in-the-transaction"></a>
 ### Running listeners in the transaction

@@ -286,7 +286,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
 `parse` reads form text as whatever type the field asks for, so `age=42` becomes a `u32`, and a checked checkbox's `on` becomes `true`. Nested fields such as `address[city]` or `items[0][sku]` deserialize into nested structs and lists.
 
-If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field with a message such as "The email field is required." Like a failed validation, it redirects a browser form back, and gives other requests a `422`.
+If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field with a message such as "The email field is required." As with a failed validation, Laravel Rust redirects a browser form back, and gives other requests a `422`.
 
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON

@@ -142,7 +142,7 @@ CACHE_STORE=redis
 <a name="failing-over"></a>
 ### Failing over
 
-When the database that holds your cache goes down, every request that reads the cache fails with it. A `failover` store keeps the cache working by trying other stores in order. When an operation fails on one store, the operation runs on the next. The built-in `failover` store uses the `database` store, then `memory`:
+When the database that holds your cache goes down, every request that reads the cache fails too. A `failover` store keeps the cache working by trying other stores in order. When an operation fails on one store, the operation runs on the next. The built-in `failover` store uses the `database` store, then `memory`:
 
 ```ini
 CACHE_STORE=failover
@@ -154,7 +154,7 @@ To fail over between other stores, define a store with `StoreConfig::failover` i
 cache.add_store("failover", StoreConfig::failover(["redis", "database"]));
 ```
 
-Laravel Rust logs a warning when a store starts failing. Values aren't copied between the stores. [Locks](#atomic-locks) don't fail over. They always use the first store, so while it's down, taking a lock fails.
+Laravel Rust logs a warning when a store starts failing. It doesn't copy values between the stores. [Locks](#atomic-locks) don't fail over. They always use the first store, so while it's down, taking a lock fails.
 
 <a name="using-the-cache"></a>
 ## Using the cache

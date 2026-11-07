@@ -84,4 +84,4 @@ The kernel renders any error or panic that reaches it the same way, so one faili
 <a name="focus-on-service-providers"></a>
 ## Focus on service providers
 
-Each step above runs through the same hooks. Packages add their services, routes, middleware, and commands with a service provider, which can also check its setup when the application boots. Your application doesn't need a provider of its own, because `src/app.rs` has the same hooks, such as `with_services` and `booted`, and they always run after every package's provider. Put your application's own startup code there. [Service providers](providers.md) lists each hook and its `src/app.rs` counterpart.
+Packages take part in each step above through a service provider, which adds their services, routes, middleware, and commands, and can check its setup when the application boots. Your application doesn't need a provider of its own, because `src/app.rs` has the same hooks, such as `with_services` and `booted`, and they always run after every package's provider. Put your application's own startup code there. [Service providers](providers.md) lists each hook and its `src/app.rs` counterpart.

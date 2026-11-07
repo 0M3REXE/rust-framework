@@ -219,7 +219,7 @@ pub async fn invoice(user: Authenticated<User>, Params(id): Params<u64>) -> lara
 }
 ```
 
-Because every download goes through your handler, you may check the user's permission each time. Use this for private files, such as invoices, rather than a URL that anyone could share.
+Because every download goes through your handler, you may check the user's permission each time. Use a download for private files, such as invoices, rather than a URL that anyone could share.
 
 <a name="file-urls"></a>
 ### File URLs

@@ -240,7 +240,7 @@ ERROR request{id=… method=GET path=/reports}: error reported error=No such fil
 ERROR request{id=… method=GET path=/reports}: error reported error=panic at src/http/handlers/reports.rs:42:9: the disk is full type="laravel::exceptions::panic::Panic" causes=[]
 ```
 
-The error handler logs only errors that respond with a `5xx` status. A `404` or a failed validation is an expected outcome, so it writes no `error` line. To keep a server error out of your logs too, [ignore its type](errors.md#ignoring-errors-by-type).
+The error handler logs only errors whose response has a `5xx` status. A `404` or a failed validation is an expected outcome, so it writes no `error` line. To keep a server error out of your logs too, [ignore its type](errors.md#ignoring-errors-by-type).
 
 <a name="framework-log-lines"></a>
 ## Framework log lines

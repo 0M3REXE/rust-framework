@@ -107,7 +107,7 @@ When you serve the router yourself, shutting down is up to you too. Drain your o
 <a name="listing-routes"></a>
 ## Listing routes
 
-As your application grows, `route:list` shows you every route it defines, including the routes its packages add:
+`route:list` shows every route your application defines, including the routes its packages add:
 
 ```shell
 cargo run -- route:list
@@ -611,7 +611,7 @@ To show several bars and spinners at once, under one heading, use `progress_grou
 <a name="trapping-signals"></a>
 ## Handling signals
 
-The operating system sends your command a signal when someone presses Ctrl+C, or when a process manager asks it to stop with `SIGTERM`. By default, the command stops at once. To finish the current piece of work first, `trap` the signal and stop on your own terms. This version of `posts:prune` deletes drafts a page at a time, and stops after the page it's on:
+The operating system sends your command a signal when someone presses Ctrl+C, or when a process manager asks it to stop with `SIGTERM`. By default, the command stops at once. To finish the current piece of work first, `trap` the signal and stop when the work is done. This version of `posts:prune` deletes drafts a page at a time, and stops after the page it's on:
 
 ```rust
 use std::sync::Arc;
@@ -648,7 +648,7 @@ pub async fn prune_drafts(console: &mut Console) -> laravel::Result<()> {
 }
 ```
 
-The callback runs on the command's task while the command awaits, so keep it short: set a flag, and do the cleanup in the command. A trapped signal doesn't stop the command or set its exit status. Returning `Ok(())` is a successful stop, and returning `PromptError::Cancelled` exits with status `130`.
+The callback runs on the command's task while the command awaits, so keep it short: set a flag, and do the cleanup in the command. A trapped signal doesn't stop the command or set its exit status. Return `Ok(())` to exit with status `0`, or `PromptError::Cancelled` to exit with status `130`.
 
 `Signal::Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
 

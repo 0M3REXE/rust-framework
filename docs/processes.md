@@ -204,7 +204,7 @@ let result = import.wait().await?.ensure_successful()?;
 <a name="reading-output-as-it-arrives"></a>
 ### Reading output as it arrives
 
-`chunks` returns the process's output as a stream, starting from the moment the process started. The stream ends when the process closes its output. Unlike an `on_output` callback, you may `await` other work for each chunk. This code writes an import's output to a log file as it arrives:
+`chunks` returns the process's output as a stream, starting from the moment the process started. The stream ends when the process closes its output. Unlike with an `on_output` callback, you may `await` other work for each chunk. This code writes an import's output to a log file as it arrives:
 
 ```rust
 use laravel::process::Process;

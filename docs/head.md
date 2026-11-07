@@ -197,7 +197,7 @@ From lowest to highest, the layers are:
 4. Every `head::merge` call, in order.
 5. On an error page, the status reason as the title, then `errors`, then `error(status)`.
 
-For a single value, such as the title, the highest layer wins, and the other values of lower layers stay. A route's description survives a handler that sets only the title. A value that may repeat, such as an alternate language, is replaced only when a higher layer adds the same one again. A page's Open Graph images replace the defaults' images, so a post's hero image doesn't sit next to the site's default image. The same goes for videos and audio files.
+For a single value, such as the title, the highest layer wins, and lower layers keep their other values. A route's description survives a handler that sets only the title. A value that may repeat, such as an alternate language, is replaced only when a higher layer adds the same one again. A page's Open Graph images replace the defaults' images, so a post's hero image doesn't sit next to the site's default image. The same goes for videos and audio files.
 
 <a name="open-graph-and-twitter"></a>
 ## Open Graph and Twitter

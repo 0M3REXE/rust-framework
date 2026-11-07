@@ -369,7 +369,7 @@ impl UpdateSearchIndex {
 
 Each dispatch waits 30 seconds before it may run. When a dispatch's turn comes, the queue removes it without running it if a later dispatch for the same post is waiting. `debounce_id` may return any type that implements `Display`. Without it, every dispatch of the job replaces the ones before it.
 
-A post that's edited all day would never have its index updated. To cap the wait, add `max_wait`. A dispatch made 2 minutes after the first waiting one runs without waiting:
+A post that's edited all day would never have its index updated, because each edit replaces the waiting dispatch. To cap the wait, add `max_wait`. Once the oldest waiting dispatch is 2 minutes old, the next dispatch runs without waiting:
 
 ```rust
 #[job(debounce_for = 30.seconds(), max_wait = 2.minutes())]
