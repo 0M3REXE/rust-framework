@@ -7,7 +7,6 @@
     - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
     - [Validation responses](#validation-responses)
-    - [Filters that ignore bad values](#lenient-input)
 - [Displaying errors and old input](#errors-and-old-input)
     - [Pages with several forms](#pages-with-several-forms)
 - [Authorization and rules from the request](#request-hooks)
@@ -18,6 +17,7 @@
     - [Adding rules in the handler](#adding-rules-in-the-handler)
     - [Adding errors after validation](#adding-errors-after-validation)
     - [Writing rules by hand](#writing-rules-by-hand)
+- [Filters that ignore bad values](#lenient-input)
 - [Available rules](#rules)
     - [Text and choices](#text-and-choices)
     - [Numbers](#numeric-bounds)
@@ -40,9 +40,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every form and API endpoint receives input you can't trust. Laravel Rust lets you describe that input as a plain Rust struct, put rules on its fields, and receive the validated struct in your handler. When the input doesn't pass, Laravel Rust sends the response that fits the request, so your handler only ever sees good data.
+Every form and API endpoint receives input you can't trust. A sign-up form may arrive without an email address, and an API client may order `-3` of a product. Laravel Rust lets you describe the input you expect as a Rust struct, put rules on its fields, and receive the validated struct in your handler. When the input doesn't pass, Laravel Rust sends the response that fits the request, such as a redirect back to the form with the errors, so your handler sees only input that passed.
 
-Laravel Rust includes rules for text, numbers, dates, files, database records, and more, and you may write your own. Let's start with a complete example.
+Laravel Rust includes rules for text, numbers, dates, formats such as email addresses, files, and database records, and you may write your own. Let's start with a complete example.
 
 <a name="validation-quickstart"></a>
 ## Validation quickstart
@@ -88,13 +88,11 @@ pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
 }
 ```
 
-Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel Rust sends the user back to the form with the errors, as [Validation responses](#validation-responses) describes. Rules run in the order you write them. All the rules are in [Available rules](#rules).
+Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel Rust sends the user back to the form with the errors, as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
 `#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request says who may submit it, so a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. The rule examples later on this page leave it out.
 
 A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
-
-`#[laravel::form]` works with serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It reads `Option`, [`Sometimes`](#fields-a-request-may-leave-out), `Vec`, `String`, and [`Password`](hashing.md#password-length) fields by their written type and adds the rules each type implies, such as `nullable` for `Option`. A field that hides its type behind a type alias, `#[serde(flatten)]`, or `deserialize_with` doesn't get those rules, so [write them by hand](#writing-rules-by-hand).
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -178,45 +176,6 @@ The JSON response has a `message` with the first error and a count of the rest, 
 }
 ```
 
-<a name="lenient-input"></a>
-### Filters that ignore bad values
-
-A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark. There's no previous page with the form, so they never see the error.
-
-Add `lenient` to the struct's `#[validate(..)]` attribute. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
-
-```rust
-use laravel::inertia::{self, Response, props};
-use laravel::validation::Valid;
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Priority {
-    Low,
-    High,
-}
-
-#[laravel::form]
-#[derive(Serialize)]
-#[validate(anyone, lenient)]
-pub struct IssueFilters {
-    priority: Option<Priority>,
-    assignee: Option<i64>,
-    #[validate(max_length = 100)]
-    q: Option<String>,
-    #[serde(default)]
-    labels: Vec<i64>,
-}
-
-pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Response> {
-    // Query the issues that match the filters...
-
-    inertia::render("Issues/Index", props! { filters })
-}
-```
-
-`/issues?priority=bogus&assignee=7` reaches the handler with `priority` as `None` and `assignee` as `Some(7)`. Every field of a lenient input must be an `Option` or a `Sometimes`, or have `#[serde(default)]`, so it has a value when it's left out. A `Sometimes` field that fails is `Missing`. Authorization still runs, so `authenticated` and `authorize(..)` reject a request as usual.
-
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
 
@@ -237,7 +196,7 @@ Views also receive every error as `errors`, so `errors.title` holds the title's 
 
 In a handler, `request.old("title")` returns the submitted value as an `Option<serde_json::Value>`. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted.
 
-Old input never includes password fields. Laravel Rust leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. Uploaded files aren't part of old input either. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
+Old input never includes passwords or uploaded files, so the user enters those again. Laravel Rust leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms
@@ -267,7 +226,7 @@ Templates read a named form's messages by passing its name to `error`, and `erro
 
 Every named form's errors are also in `form_errors`, as in `{% for message in form_errors.login.email %}`. Inertia pages receive a named form's errors under its name, as in `errors.login.email`. JSON responses don't name the form.
 
-A form can also name itself with a hidden `_form` field, as in `<input type="hidden" name="_form" value="login">`. The submitted name wins when validation redirects back.
+When several forms on a page submit the same input type, such as a reply form under each comment, name each form with a hidden `_form` field instead, as in `<input type="hidden" name="_form" value="reply-7">`. When validation redirects back, the submitted name wins over the type's.
 
 <a name="request-hooks"></a>
 ## Authorization and rules from the request
@@ -348,7 +307,7 @@ A type that also needs a `rules` function implements `ValidatesRequest` itself, 
 <a name="authorizing-with-a-policy"></a>
 #### Authorizing with a policy
 
-When a [policy](authorization.md) decides who may submit a form, name the policy method instead of writing `authorize`. Give each record that the method takes as `route("...")`, the route parameter that names it:
+When a [policy](authorization.md) decides who may submit a form, name the policy method instead of writing `authorize`. For each record the method takes, pass `route("...")` with the route parameter that names the record:
 
 ```rust
 use crate::policies::PostPolicy;
@@ -408,7 +367,7 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 To take ownership of the input's fields, split it with `into_parts()`, which returns the input and the request:
 
 ```rust
-let (form, request) = input.into_parts();
+let (form, request) = login.into_parts();
 ```
 
 <a name="validating-in-a-handler"></a>
@@ -495,29 +454,28 @@ rules.field("name", (Rule::max_length(100), Rule::unique(Team::name).ignore(team
 <a name="adding-errors-after-validation"></a>
 ### Adding errors after validation
 
-Some checks happen only after the rules pass, such as asking a payment provider whether a coupon is still valid. To reject the input from your handler, return errors with `invalid!`. The user gets the same response as a failed validation: a redirect back with the errors and old input, or a `422` for a JSON client:
+Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, return errors with `invalid!`. The user gets the same response as a failed validation: a redirect back with the errors and old input, or a `422` for a JSON client:
 
 ```rust
 use laravel::prelude::*;
+use laravel::time::{self, civil::Date};
 use laravel::validation::{Valid, invalid};
 
 #[laravel::form]
-#[validate(anyone)]
-pub struct Checkout {
-    #[validate(max_length = 50)]
-    coupon: Option<String>,
+#[validate(authenticated)]
+pub struct StoreBooking {
+    #[validate(required, date, label = "arrival date")]
+    starts_on: Date,
 }
 
-pub async fn store(coupons: Inject<Coupons>, Valid(form): Valid<Checkout>) -> laravel::Result<Redirect> {
-    if let Some(coupon) = &form.coupon
-        && !coupons.is_active(coupon).await?
-    {
-        invalid!(coupon => "This coupon has expired.");
+pub async fn store(Valid(form): Valid<StoreBooking>) -> laravel::Result<Redirect> {
+    if form.starts_on < time::today() {
+        invalid!(starts_on => "The arrival date can't be in the past.");
     }
 
-    // Place the order...
+    // Store the booking...
 
-    Ok(Redirect::route(orders::index, ()))
+    Ok(Redirect::route(bookings::index, ()))
 }
 ```
 
@@ -565,17 +523,51 @@ A hand-written `Validate` doesn't infer rules from field types, so add `Rule::st
 
 To check a JSON object that didn't come from a request, pass its `serde_json::Map` to `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
 
+<a name="lenient-input"></a>
+## Filters that ignore bad values
+
+A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark, because there's no previous page with a form to show the error on. It's better to drop the bad filter and show the list.
+
+To do that, add `lenient` to the struct's `#[validate(..)]` attribute. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
+
+```rust
+use laravel::inertia::{self, Response, props};
+use laravel::validation::Valid;
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    High,
+}
+
+#[laravel::form]
+#[derive(Serialize)]
+#[validate(anyone, lenient)]
+pub struct IssueFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+    #[validate(max_length = 100)]
+    q: Option<String>,
+    #[serde(default)]
+    labels: Vec<i64>,
+}
+
+pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Response> {
+    // Query the issues that match the filters...
+
+    inertia::render("Issues/Index", props! { filters })
+}
+```
+
+`/issues?priority=bogus&assignee=7` reaches the handler with `priority` as `None` and `assignee` as `Some(7)`. Every field of a lenient input must be an `Option` or a `Sometimes`, or have `#[serde(default)]`, so it has a value when it's left out. A `Sometimes` field that fails is `Missing`. Authorization still runs, so `authenticated` and `authorize(..)` reject a request as usual.
+
 <a name="rules"></a>
 ## Available rules
 
-Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the same name, so `max_length = 100` is `Rule::max_length(100)`. An attribute's list of values is an array in the constructor, as in `one_of("draft", "published")` and `Rule::one_of(["draft", "published"])`. The tables below list the attributes. A few constructors differ:
+Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the same name, so `max_length = 100` is `Rule::max_length(100)`. An attribute's list of values is an array in the constructor, as in `one_of("draft", "published")` and `Rule::one_of(["draft", "published"])`. The tables below list the attributes, and `Rule`'s Rustdoc lists the few constructors whose names or arguments differ.
 
-- `decimal(2, 4)` is `Rule::decimal_between(2, 4)`.
-- Bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`.
-- `Rule::regex`, `Rule::not_regex`, and `Rule::date_format` return a `Result`, because a pattern can be invalid. The attributes check patterns at compile time.
-- With a table name, `exists("categories", "id")` is `Rule::exists_in::<i64>("categories", "id")`, which names the field's type. `exists(Category::id)` is `Rule::exists(Category::id)`, which takes the type from the column.
-
-Unless a rule says otherwise, it skips a field that's missing, blank, or `null`. A field's type comes before its rules, so a `String` field already rejects a number, and a `u32` field already rejects `-1`.
+Unless a rule says otherwise, it skips a field that's missing, blank, or `null`.
 
 <a name="text-and-choices"></a>
 ### Text and choices
@@ -625,7 +617,7 @@ Declare `confirmed` on the original field. You don't need to declare the confirm
 | `decimal(2, 4)` | A number with 2 to 4 decimal places |
 | `multiple_of = 12` | A multiple of 12 |
 
-These rules check numbers, not text length, and they accept numeric text such as `"12.50"`. They compare exact decimal values, so `0.3` is a multiple of `0.1`:
+These rules compare numbers, not text lengths, and they accept numeric text such as `"12.50"`:
 
 ```rust
 #[laravel::form]
@@ -700,6 +692,8 @@ pub struct StoreBooking {
 
 The comparison rules always name another field, never a literal date such as `"tomorrow"`. To check a date against today, compare it in your handler, and return an error with [`invalid!`](#adding-errors-after-validation).
 
+`timezone` accepts a name from the IANA time zone database, such as `America/Chicago` or `UTC`. To get the time zone itself, declare the field as a `String` and pass it to `laravel::time::tz::TimeZone::get(&form.timezone)`.
+
 <a name="date-times"></a>
 #### Date-times
 
@@ -748,11 +742,6 @@ pub async fn update(Valid(form): Valid<UpdateProfile>) -> laravel::Result<Redire
 ```
 
 Use `date_format` instead of `date` or `datetime`, not alongside them. The date comparison rules expect `date` or `datetime` values, so they don't work with other formats.
-
-<a name="timezones"></a>
-#### Time zones
-
-`timezone` requires a name from the IANA time zone database, such as `America/Chicago` or `UTC`. To get the time zone itself, pass the name to `laravel::time::tz::TimeZone::get(&form.timezone)`.
 
 <a name="formats"></a>
 ### Formats
@@ -804,7 +793,7 @@ pub struct StoreProduct {
 }
 ```
 
-Rust's regex syntax doesn't support look-around or backreferences. When you build rules by hand, use `laravel::validation::regex` to compile a pattern yourself, so its types match the framework's, and pass it to `Rule::from(pattern)`.
+Rust's regex syntax doesn't support look-around or backreferences.
 
 <a name="presence-and-acceptance"></a>
 ### Presence and acceptance
@@ -860,7 +849,7 @@ pub struct StorePost {
 
 The rules query the model's table on the model's [database connection](database.md), so they need a database driver feature, such as `database-postgres`. The field's type must match the column's type, so a `String` field with `exists(Category::id)` doesn't compile.
 
-For a table without a model, pass the table's name and then the column's name, as in `exists("categories", "id")`. Without a column name, the rule uses the field's Rust name, so `unique("posts")` on `slug` checks `posts.slug`. You may qualify the table with a schema, as in `"app.posts"`. A table name always queries the default connection.
+For a table without a model, pass the table's name and then the column's name, as in `exists("categories", "id")`. Without a column name, the rule uses the field's Rust name, so `unique("posts")` on `slug` checks `posts.slug`. A table name always queries the default connection.
 
 Each rule checks one value. To check each ID in a list, use `each(exists(..))`. That runs one query per item, so limit the list with `max_items` and add `bail`, which stops a list that's too long before any queries run.
 
@@ -1092,7 +1081,7 @@ A conditional rule doesn't remove a field. A field that isn't an `Option` must s
 <a name="nested-objects"></a>
 ## Nested objects
 
-A field whose type is also marked `#[laravel::form]` is validated with that type's own rules:
+Forms often group related fields, such as the shipping and billing addresses of a checkout form. Declare the group as its own type marked `#[laravel::form]`, and a field of that type applies the type's rules:
 
 ```rust
 #[laravel::form]
@@ -1121,7 +1110,7 @@ A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[v
 <a name="validating-lists"></a>
 ## Validating lists
 
-A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
+An order has a list of items, and a post has a list of tags. A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
 
 ```rust
 use crate::models::Product;
@@ -1292,20 +1281,27 @@ Like the built-in rules, a custom rule skips a field that's missing, blank, or `
 <a name="async-rules"></a>
 ### Asynchronous checks
 
-Rules are async, so a rule may query a database or call another service. Resolve services with `laravel::resolve`, and return their errors with `?`. Here, an application `Blocklist` service rejects email domains it doesn't trust:
+Rules are async, so a rule may query the database or send an HTTP request, and return their errors with `?`. Say your application keeps a `BlockedDomain` model of email domains it doesn't accept for sign-ups. A `unique(BlockedDomain::domain)` rule would compare the whole address with the column, so this rule looks up only the part after the `@`:
 
 ```rust
 use laravel::validation::{Field, RuleError, ValidationRule};
 
-pub struct TrustedEmail;
+use crate::models::BlockedDomain;
 
-impl ValidationRule for TrustedEmail {
+pub struct AllowedEmailDomain;
+
+impl ValidationRule for AllowedEmailDomain {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        let Some(email) = field.value.and_then(|value| value.as_str()) else {
+        let Some((_, domain)) = field.value.and_then(|value| value.as_str()?.rsplit_once('@')) else {
             return Ok(());
         };
 
-        if laravel::resolve::<Blocklist>().await?.blocks(email).await? {
+        let blocked = BlockedDomain::query()
+            .filter(BlockedDomain::domain.eq(domain.to_lowercase()))
+            .exists()
+            .await?;
+
+        if blocked {
             return Err(field.reject("The :attribute uses a domain we don't accept."));
         }
 
@@ -1315,12 +1311,12 @@ impl ValidationRule for TrustedEmail {
 
 #[laravel::form]
 pub struct Register {
-    #[validate(bail, required, email, TrustedEmail)]
+    #[validate(bail, required, email, AllowedEmailDomain)]
     email: String,
 }
 ```
 
-Put cheap rules first and add `bail`, so input that's already invalid never reaches the service. An error returned with `?`, such as a database outage, stops validation and reaches your exception handler, rather than showing up as a field error. For a lookup in one table, use the built-in [`unique` and `exists`](#database-records) rules instead.
+Put cheap rules first and add `bail`, so input that's already invalid never reaches the query. An error returned with `?`, such as a database outage, stops validation and reaches your exception handler, rather than showing up as a field error. When the value itself is what you look up, use the built-in [`unique` and `exists`](#database-records) rules instead.
 
 <a name="testing"></a>
 ## Testing

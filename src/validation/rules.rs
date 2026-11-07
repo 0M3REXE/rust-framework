@@ -11,6 +11,17 @@ use super::{Field, Number, RuleError, ValidationRule};
 ///
 /// Build rules with the constructors, such as [`Rule::required`] and [`Rule::max_length`].
 ///
+/// Each `#[validate(..)]` attribute has a constructor of the same name, and an attribute's list
+/// of values is an array in the constructor. These constructors differ from their attributes:
+///
+/// - `decimal(2, 4)` is [`Rule::decimal_between`].
+/// - Bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`.
+/// - [`Rule::regex`], [`Rule::not_regex`], and [`Rule::date_format`] return a `Result`, because a
+///   pattern can be invalid. The attributes check patterns at compile time.
+/// - With a table name, `exists("categories", "id")` is `Rule::exists_in::<i64>("categories", "id")`,
+///   which names the field's type, and `unique("posts", "slug")` is
+///   `Rule::unique_in::<String>("posts", "slug")`.
+///
 /// ```
 /// use laravel::validation::{Rule, Rules};
 /// let rules = Rules::new()
