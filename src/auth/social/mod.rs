@@ -1,5 +1,10 @@
 //! Social login: let users log in with their Google, GitHub, or Microsoft account.
 //!
+//! Many users would rather sign in with an account they already have than make a new password.
+//! This module sends them to the provider and returns their verified profile, and the
+//! [social login guide](https://github.com/laravel/rust-framework/blob/main/docs/social-login.md)
+//! shows how to find or create the matching user.
+//!
 //! Set a provider's client ID and secret, as [`config::social`](crate::config::social) lists,
 //! then add two routes in the `web` group, which keeps the login's state in the session. The
 //! first sends the user to the provider, and the second receives them back with their profile:
