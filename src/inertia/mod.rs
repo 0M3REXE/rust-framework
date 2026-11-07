@@ -71,6 +71,7 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::exceptions::{ErrorPages, RenderRequest};
 use crate::http::{IntoMiddleware, MiddlewareGroup, Next, Request};
+use crate::session::Flash;
 use crate::view::{Html, View, ViewData};
 
 /// Handles Inertia requests. Every method has a default, so override only the ones you need,
@@ -399,6 +400,8 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
         let handled = OnceLock::new();
         let handled = &handled;
+        let flashed = OnceLock::new();
+        let flashed = &flashed;
 
         let response = layer
             .handle_with(
@@ -426,6 +429,11 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
                     if let Some(RenderRequest(parts)) = response.extensions_mut().remove::<RenderRequest>() {
                         let _ = handled.set(parts);
                     }
+                    // Inertia replaces some responses, such as a redirect to a fragment, so the session flashes the
+                    // redirect's data from the response Inertia sends...
+                    if let Some(flash) = response.extensions_mut().remove::<Flash>() {
+                        let _ = flashed.set(flash);
+                    }
 
                     Ok::<_, Infallible>(response.into_http())
                 },
@@ -446,7 +454,10 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
             return Err(error);
         }
 
-        let response = crate::http::Response::from_http(response.unwrap_or_else(|never| match never {}));
+        let mut response = crate::http::Response::from_http(response.unwrap_or_else(|never| match never {}));
+        if let Some(flash) = flashed.get().cloned() {
+            response.extensions_mut().insert(flash);
+        }
 
         crate::http::middleware::cache::tag_rendered(response).await
     }
