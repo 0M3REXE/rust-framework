@@ -13,8 +13,8 @@ impl Task {
     ///
     /// Seconds and years aren't accepted. When both the day-of-month and day-of-week fields are
     /// restricted, a day that matches either field runs the task.
-    /// Fields support lists, ranges, steps, month and weekday names, and the `L`, `W`, and `#`
-    /// calendar expressions, but not aliases such as `@daily`.
+    /// Fields support lists, ranges, steps, month and weekday names, `?` in one of the day
+    /// fields, and the `L`, `W`, and `#` calendar expressions, but not aliases such as `@daily`.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {

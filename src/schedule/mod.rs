@@ -39,14 +39,22 @@
 //! `next_due_date`, `next_due_date_human`, `timezone`, `has_mutex`, `repeat_seconds`,
 //! `environments`, and `on_one_server`. `command` shows an application command with an `app`
 //! prefix, and a callback by its path. `has_mutex` says whether the task's overlap lock is held.
-//! A task with no occurrence in the next four years makes `--json` fail.
+//! Each row shows the task's own expression and timezone. With `--timezone`, the rows use that
+//! timezone instead, with the expression rewritten for the offset between the two zones at the
+//! task's next run, which may take several rows, or keeps the task's expression when it can't be
+//! rewritten. `--next` sorts the tasks by their next run, and `--environment` keeps the tasks that
+//! run in any of the given environments. A task whose expression never runs, such as
+//! `0 0 31 2 *`, makes `schedule:list` fail.
 
 mod callback;
 pub(crate) mod commands;
+mod conversion;
 pub mod events;
 mod expression;
 mod frequencies;
+mod relative;
 mod task;
+mod wall_clock;
 
 pub use callback::FilterResult;
 pub use task::Task;
