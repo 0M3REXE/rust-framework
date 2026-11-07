@@ -453,8 +453,13 @@ impl Commands {
             }
         }
 
-        std::panic::catch_unwind(AssertUnwindSafe(|| self.definition().debug_assert()))
-            .map_err(|panic| crate::exceptions::panic::into_error(&*panic).to_string())
+        for command in self.registered.values() {
+            let name = command.definition.get_name();
+            definition_is_valid(|| command.definition.clone().debug_assert())
+                .map_err(|reason| format!("command `{name}` is invalid: {reason}"))?;
+        }
+
+        definition_is_valid(|| self.definition().debug_assert())
     }
 
     pub(crate) async fn run(
@@ -517,6 +522,17 @@ impl Commands {
 }
 
 const LONG_RUNNING: [&str; 3] = ["serve", "schedule:work", "queue:work"];
+
+/// Run clap's definition assertions, which panic, and return the panic's message.
+fn definition_is_valid(assert: impl FnOnce()) -> Result<(), String> {
+    std::panic::catch_unwind(AssertUnwindSafe(assert)).map_err(|panic| {
+        panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|message| (*message).to_owned()))
+            .unwrap_or_else(|| "the definition is invalid".to_owned())
+    })
+}
 
 #[cfg(test)]
 mod tests {

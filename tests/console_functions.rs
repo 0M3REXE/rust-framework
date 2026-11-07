@@ -191,6 +191,22 @@ async fn function_commands_receive_arguments_options_services_and_config() {
 }
 
 #[tokio::test]
+async fn a_missing_service_names_the_command_function() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<send_emails>();
+        })
+        .create();
+
+    let result = app.command("newsletter:send 42").await;
+
+    result
+        .assert_exit_code(1)
+        .assert_error_output_contains("injecting `integration::console_functions::send_emails` failed");
+}
+
+#[tokio::test]
 async fn documentation_becomes_the_commands_help() {
     let app = configure().create();
 
