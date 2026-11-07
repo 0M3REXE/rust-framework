@@ -42,6 +42,10 @@ use crate::http::{IntoMiddleware, MiddlewareGroup};
 /// do, so `/café` matches `/caf%C3%A9`, and links use the encoded form. To match literal braces,
 /// write `{{` and `}}`, so `/{{draft}}` matches `/%7Bdraft%7D`.
 ///
+/// A parameter ends its segment, though text may come before it, so `/users/user-{id}` is a
+/// valid URI and `/posts/{post}.html` isn't. Routing ignores a request's trailing slash, so
+/// `/users/` reaches the `/users` route.
+///
 /// Optional parameters, such as `{page?}`, must be whole segments at the end of the URI. A route
 /// with optional parameters is one route for URL generation and `route:list`, so registering
 /// another route for one of its paths and the same method is an error.
