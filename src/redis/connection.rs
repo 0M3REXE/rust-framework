@@ -102,6 +102,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Fails when a command fails, or the results don't decode as `T`.
     pub async fn transaction<T: FromRedisValue>(&self, commands: impl FnOnce(&mut Pipeline)) -> Result<T> {
         let mut transaction = ::redis::pipe();
@@ -129,6 +130,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Fails when a command fails, or the results don't decode as `T`.
     pub async fn pipeline<T: FromRedisValue>(&self, commands: impl FnOnce(&mut Pipeline)) -> Result<T> {
         let mut pipeline = ::redis::pipe();
@@ -150,6 +152,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Awaiting it fails when the command fails, or the reply doesn't decode as `T`.
     pub fn command<T>(&self, name: &str) -> PendingCommand<T> {
         PendingCommand::new(self.clone(), name)
@@ -174,6 +177,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Awaiting it fails when the script fails, or its return value doesn't decode as `T`.
     pub fn eval<T>(&self, script: &str) -> PendingScript<T> {
         PendingScript::new(self.clone(), script)
@@ -195,6 +199,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Fails when the message doesn't serialize, or the command fails.
     pub async fn publish(&self, channel: &str, message: impl Serialize) -> Result<usize> {
         let body = message::body(message)?;
@@ -222,6 +227,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn dedicated(&self) -> Result<MultiplexedConnection> {
         let server = self.server("dedicated connections")?;
@@ -253,6 +259,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
+    ///
     /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn subscribe(&self, channels: impl ToRedisArgs) -> Result<Subscription> {
         self.listen(Topics::Channels(channels.to_redis_args())).await
@@ -262,6 +269,7 @@ impl Connection {
     /// Each message's [`pattern`](crate::redis::Message::pattern) is the pattern it matched.
     ///
     /// # Errors
+    ///
     /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn psubscribe(&self, patterns: impl ToRedisArgs) -> Result<Subscription> {
         self.listen(Topics::Patterns(patterns.to_redis_args())).await

@@ -1,7 +1,8 @@
-//! Named, lazy Redis connections.
+//! Talk to Redis for counters, queues, pub/sub, and anything else you keep in memory across processes.
 //!
-//! A [`Connection`] runs any command of the [`client`] crate: its typed [`Commands`], pipelines and
-//! scripts. Looking up a connection never opens it. The connection's first command opens it.
+//! This module gives you named Redis connections from `config.redis`. A [`Connection`] runs any
+//! command of the [`client`] crate: its typed [`Commands`], pipelines, and scripts. Looking up a
+//! connection never opens it. The connection's first command opens it.
 //!
 //! TLS connections use rustls. Building the application installs rustls's `ring` crypto provider
 //! for the whole process, unless the application installed one first. To use another provider,
@@ -16,6 +17,9 @@
 //! let visits = redis::connection("cache")?.incr("visits", 1).await?;
 //! # Ok(()) }
 //! ```
+//!
+//! The [Redis guide](https://github.com/laravel/rust-framework/blob/main/docs/redis.md) covers
+//! configuration, clusters, pipelines, scripts, and pub/sub.
 
 mod connection;
 mod message;
@@ -43,7 +47,9 @@ pub use ::redis as client;
 /// bytes, use [`client::AsyncCommands`].
 pub use ::redis::AsyncTypedCommands as Commands;
 
-/// The application's Redis connections. Registration and lookup never open a connection.
+/// The application's Redis connections, by name. Registration and lookup never open a connection.
+///
+/// Resolve it with [`manager`] or inject it with `Inject<RedisManager>`.
 pub struct RedisManager {
     default: String,
     registry: Mutex<Registry>,
@@ -66,9 +72,10 @@ impl RedisManager {
         }
     }
 
-    /// Get the default connection, without opening it.
+    /// Get the default connection, named by `config.redis.default`, without opening it.
     ///
     /// # Errors
+    ///
     /// Fails when the default connection isn't defined, or its configuration is invalid.
     pub fn default_connection(&self) -> Result<Connection> {
         self.connection(&self.default)
@@ -77,7 +84,9 @@ impl RedisManager {
     /// Get a connection by name, without opening it. Every lookup of a name shares one connection.
     ///
     /// # Errors
-    /// Fails when the name isn't defined, or its configuration is invalid, such as a URL that doesn't parse.
+    ///
+    /// Fails when the name isn't defined, or its configuration is invalid, such as a URL that doesn't parse or a
+    /// cluster with a database other than 0.
     pub fn connection(&self, name: &str) -> Result<Connection> {
         let mut registry = self.lock();
         if let Some(connection) = registry.connections.get(name) {
@@ -135,6 +144,7 @@ impl std::fmt::Debug for RedisManager {
 /// Resolve the application's Redis manager from its context.
 ///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 #[must_use]
@@ -142,22 +152,28 @@ pub fn manager() -> Inject<RedisManager> {
     crate::container::built("laravel::redis::manager()")
 }
 
-/// Get the default connection, without opening it.
+/// Get the default connection, named by `config.redis.default`, without opening it.
 ///
 /// # Errors
+///
 /// Fails when the default connection isn't defined, or its configuration is invalid.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn default_connection() -> Result<Connection> {
     manager().default_connection()
 }
 
-/// Get a connection by name, without opening it.
+/// Get a connection by name, without opening it. See [`RedisManager::connection`].
 ///
 /// # Errors
+///
 /// Fails when the name isn't defined, or its configuration is invalid.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn connection(name: &str) -> Result<Connection> {
