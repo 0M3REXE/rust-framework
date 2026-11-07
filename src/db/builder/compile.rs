@@ -20,13 +20,13 @@ pub struct Sql {
 }
 
 impl Sql {
-    /// The SQL text, with the connection's placeholders.
+    /// Return the SQL text, with the connection's placeholders, such as `$1` on PostgreSQL.
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    /// The bound values, in placeholder order.
+    /// Return the bound values, in placeholder order.
     #[must_use]
     pub fn bindings(&self) -> &[Value<'static>] {
         &self.bindings
