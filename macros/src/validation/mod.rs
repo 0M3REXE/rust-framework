@@ -4,7 +4,7 @@ use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Type};
 
-use crate::syntax::{option_inner, serde_default, sometimes_inner, type_argument};
+use crate::syntax::{is_named, option_inner, serde_default, sometimes_inner, type_argument};
 use entries::{Children, Entry, ParsedRules, Scope, Target};
 use names::{names, rename};
 use settings::{Settings, settings};
@@ -118,7 +118,12 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let nullable_items = item
             .is_some_and(|(nullable_item, _)| nullable_item)
             .then(|| quote!(.nullable_items(#field_name)));
-        declarations.push(match (parsed.children, item) {
+        // A list of passwords needs item rules, which mark its items as passwords for old input...
+        let children = match parsed.children {
+            None if item.is_some_and(|(_, item)| is_named(item, "Password")) => Some(Children::Values(Vec::new())),
+            children => children,
+        };
+        declarations.push(match (children, item) {
             // Without `nested` or `each`, the field's type supplies its rules when it implements `Validate`.
             (None, item) => {
                 detects_children = true;

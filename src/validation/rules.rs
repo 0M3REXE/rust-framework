@@ -1341,6 +1341,14 @@ impl Rule {
         matches!(self.0, Kind::Password)
     }
 
+    pub(super) const fn queries_database(&self) -> bool {
+        match self.0 {
+            #[cfg(feature = "database")]
+            Kind::Unique(_) | Kind::Exists(_) => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn stops_on_failure(&self) -> bool {
         !matches!(self, Self(Kind::Custom(_))) && ValidationRule::implicit(self)
     }

@@ -115,6 +115,13 @@ struct Registration {
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
+struct ForgotPassword {
+    #[validate(required, email, exists("users", "email"))]
+    email: String,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
@@ -191,6 +198,9 @@ fn application(connection: ConnectionConfig) -> Application {
             routing.web(|route| {
                 route.post("/register", register);
                 route.put("/profile", update_profile);
+                route.post("/forgot-password", |Valid(form): Valid<ForgotPassword>| async move {
+                    form.email
+                });
                 route.put("/teams/{team}/name", rename_team);
                 route.post("/teams/join", join_team);
                 route.post("/teams/{team}/invitations", invite);
@@ -273,6 +283,14 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         response.json()["errors"],
         json!({ "team_id": ["The team id field must be an integer."] }),
         "a value that doesn't decode as the field's type isn't looked up"
+    );
+
+    let response = app.post("/forgot-password").json(json!({ "email": "taylor" })).await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "email": ["The email field must be a valid email address."] }),
+        "a field that already failed a rule isn't looked up"
     );
 
     let register = |owner_id: u64, team_slug: &str| json!({ "email": "abigail@example.com", "team_id": 2, "tag_ids": [], "owner_id": owner_id, "team_slug": team_slug });
