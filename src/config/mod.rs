@@ -1,8 +1,13 @@
 //! Configuration: typed sections read from the environment.
 //!
-//! Each section's `from_env` overlays variables from an [`Env`] on its [`Default`].
-//! Applications override what they need in their own config files, each a function marked
-//! [`#[config::section]`](macro@section):
+//! Your application needs different settings on your machine and in production, such as the
+//! memory cache locally and Redis on the server. [`Config`] holds every setting as a typed
+//! field, one section per subsystem, so a misspelled setting doesn't compile. Read it anywhere
+//! with [`config()`].
+//!
+//! Each section's `from_env` reads its variables from an [`Env`] over its [`Default`]. To
+//! change a section in code, write a config file: a function marked
+//! [`#[config::section]`](macro@section) that returns the section:
 //!
 //! ```
 //! use laravel::config::session::{Driver, Session};
@@ -20,6 +25,10 @@
 //! The application's own sections, such as the credentials of third-party services, are types
 //! that derive [`Section`](derive@Section). Read them with [`Config::section`] or as a
 //! [`struct@Section`] handler argument.
+//!
+//! A variable set to a value that doesn't parse keeps the field's default, and the application
+//! refuses to start, listing every invalid variable. See the
+//! [configuration guide](https://github.com/laravel/rust-framework/blob/main/docs/configuration.md).
 
 use std::any::TypeId;
 
@@ -63,7 +72,7 @@ pub use self::section::{__Builtin, __Minutes, __Registration, __Seconds, __confi
 
 pub use self::unknown_value::UnknownValue;
 
-/// Replace one of the framework's sections, such as [`Cache`](cache::Cache), with what the
+/// Replaces one of the framework's sections, such as [`Cache`](cache::Cache), with what the
 /// function returns. The function takes the [`Env`], or nothing:
 ///
 /// ```
@@ -79,10 +88,12 @@ pub use self::unknown_value::UnknownValue;
 /// }
 /// ```
 ///
-/// Laravel Rust discovers these functions in the application's `app` library crate, as it
-/// does [derived sections](derive@Section), so the application registers nothing. They run
-/// after providers' config defaults and before `with_config` callbacks. Packages opt in with
-/// [`Config::discover`]. For a section of the application's own, derive [`Section`](derive@Section).
+/// The application discovers these functions in its `app` library crate, as it discovers
+/// [derived sections](derive@Section), so you register nothing. Declare the function's module,
+/// or Rust doesn't compile it. The functions run after providers' config defaults and before
+/// `with_config` callbacks. Packages opt in with [`Config::discover`]. For a section of the
+/// application's own, derive [`Section`](derive@Section). Returning a type that isn't one of the
+/// framework's sections doesn't compile:
 ///
 /// ```compile_fail
 /// #[laravel::config::section]
@@ -92,7 +103,8 @@ pub use self::unknown_value::UnknownValue;
 /// ```
 pub use laravel_rust_macros::config_section as section;
 
-/// Read a config section from the environment, over defaults declared on its fields.
+/// Derives a config section that reads its fields from the environment, over defaults declared
+/// on them.
 ///
 /// Each field names the variable it's read from with `#[env(..)]`, and its default with
 /// `default = ..`. The derive writes the section's [`Default`] and its `from_env`, whose
@@ -137,9 +149,10 @@ pub use laravel_rust_macros::config_section as section;
 /// Fields without a default use their type's. The `Env` records invalid values and missing
 /// required ones, and the application lists them when it refuses to start.
 ///
-/// Laravel Rust discovers the sections in the application's `app` library crate, so the
-/// application registers nothing. It sets them from the environment after providers' config
-/// defaults and before the application's config files. Packages opt in with [`Config::discover`].
+/// The application discovers the sections in its `app` library crate, so you register
+/// nothing. It sets them from the environment after providers' config defaults and before the
+/// application's config files. Packages opt in with [`Config::discover`]. Don't derive or
+/// implement `Default` yourself, since the derive writes it. A misspelled option doesn't compile:
 ///
 /// ```compile_fail
 /// #[derive(laravel::config::Section)]
@@ -150,8 +163,7 @@ pub use laravel_rust_macros::config_section as section;
 /// ```
 pub use laravel_rust_macros::Section;
 
-/// The application's configuration, from anywhere in the application,
-/// with typed fields for its keys, so a typo doesn't compile.
+/// Returns the application's configuration, from anywhere in the application.
 ///
 /// ```no_run
 /// let name = &laravel::config().app.name;
@@ -160,11 +172,11 @@ pub use laravel_rust_macros::Section;
 ///
 /// Read the application's own sections with
 /// [`section`](Config::section): `laravel::config().section::<Services>()`.
-/// The configuration is shared, so getting it costs a reference count.
+/// The configuration is shared, so getting it clones an `Arc`.
 ///
 /// # Panics
 ///
-/// Panics outside of the application. While the application is being
+/// Panics outside the application. While the application is being
 /// configured, providers read the configuration as `app.config()`.
 #[track_caller]
 #[must_use]
@@ -172,7 +184,8 @@ pub fn config() -> std::sync::Arc<Config> {
     std::sync::Arc::clone(crate::context::Context::expect("laravel::config()").config())
 }
 
-/// The application's configuration, by section.
+/// The application's configuration: a field for each framework section, and the application's
+/// own sections by type.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     /// The application: name, environment, URL and encryption key.
@@ -223,7 +236,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// Read every section from the environment, over its defaults.
+    /// Reads every framework section from the environment, over its defaults.
     ///
     /// A field with an invalid value keeps its default, and `env` records
     /// the problem for [`Env::validate`].
@@ -256,8 +269,8 @@ impl Config {
         }
     }
 
-    /// Add a section of the application's own, replacing any section of
-    /// the same type. Replacing a [derived](derive@Section) section drops the
+    /// Adds a section of the application's own, replacing any section of
+    /// the same type. Returns `self` to chain more sections. Replacing a [derived](derive@Section) section drops the
     /// invalid and missing variables recorded when it was read, so they no
     /// longer stop the application from starting.
     ///
@@ -283,10 +296,10 @@ impl Config {
         self
     }
 
-    /// Set this crate's [derived](derive@Section) sections from the environment.
+    /// Sets a crate's [derived](derive@Section) sections from the environment.
     ///
-    /// Laravel Rust discovers the application's `app` crate automatically, after every
-    /// provider's `config`. A package opts in from its provider's
+    /// The application discovers its `app` crate automatically, after every provider's
+    /// `config`. A package opts in from its provider's
     /// [`config`](crate::foundation::ServiceProvider::config) method, so the application's
     /// config files can still change what it sets:
     ///
@@ -316,13 +329,13 @@ impl Config {
         env.validate()
     }
 
-    /// A section of the application's own, or `None` when it wasn't set.
+    /// Returns a section of the application's own, or `None` when it isn't set.
     #[must_use]
     pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.sections.get()
     }
 
-    /// A section of the application's own.
+    /// Returns a section of the application's own.
     ///
     /// ```
     /// # use laravel::config::Config;
@@ -334,7 +347,8 @@ impl Config {
     ///
     /// # Panics
     ///
-    /// Panics when the section wasn't [set](Config::set).
+    /// Panics when the section isn't [set](Config::set). Use [`get`](Config::get) for a section
+    /// that may be missing.
     #[track_caller]
     #[must_use]
     pub fn section<T: Send + Sync + 'static>(&self) -> &T {
@@ -345,14 +359,14 @@ impl Config {
         section
     }
 
-    /// A section of the application's own, to change, or `None` when it
-    /// wasn't set.
+    /// Returns a section of the application's own to change, or `None` when it
+    /// isn't set.
     pub fn get_mut<T: Clone + Send + Sync + 'static>(&mut self) -> Option<&mut T> {
         self.sections.make_mut()
     }
 
-    /// A section of the application's own, to change, such as one setting of
-    /// a package's, leaving the rest as the package set them:
+    /// Returns a section of the application's own to change, such as one
+    /// setting of a package's, leaving the rest as the package set them:
     ///
     /// ```
     /// # use laravel::config::{Config, Env};
@@ -373,7 +387,7 @@ impl Config {
     ///
     /// # Panics
     ///
-    /// Panics when the section wasn't [set](Config::set).
+    /// Panics when the section isn't [set](Config::set).
     #[track_caller]
     pub fn section_mut<T: Clone + Send + Sync + 'static>(&mut self) -> &mut T {
         let Some(section) = self.get_mut() else {

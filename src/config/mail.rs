@@ -48,10 +48,10 @@ pub struct Mail {
     pub queue_connection: Option<String>,
     /// The queue for queued email, or `None` for the connection's default queue.
     pub queue: Option<String>,
-    /// The URL of the image that `laravel::mail.message` shows in its header, or `None` to show
+    /// The URL of the image that the `laravel::mail.message` view shows in its header, or `None` to show
     /// the app's name. Mail clients load it from the URL, so it must be public.
     pub logo: Option<String>,
-    /// Mailer definitions, keyed by application-defined names.
+    /// The mailers, by name.
     pub mailers: BTreeMap<String, MailerConfig>,
 }
 
@@ -75,7 +75,7 @@ impl Default for Mail {
 }
 
 impl Mail {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         let mail = Self::default();
         let name = env
@@ -104,7 +104,7 @@ impl Mail {
         mail
     }
 
-    /// Add a named mailer, replacing any mailer with the same name.
+    /// Adds a named mailer, replacing any mailer with the same name.
     ///
     /// ```
     /// use laravel::config::mail::{Mail, MailerConfig, Resend};
@@ -205,7 +205,8 @@ pub struct Resend {
 }
 
 impl Resend {
-    /// A mailer using this API key.
+    /// Returns a mailer using this API key, the endpoint `https://api.resend.com`, and a ten-second
+    /// timeout.
     pub fn new(key: impl Into<String>) -> Self {
         Self {
             key: key.into(),
@@ -214,12 +215,13 @@ impl Resend {
         }
     }
 
-    /// A mailer using `RESEND_KEY`.
+    /// Returns a mailer using `RESEND_KEY`, or an empty key when it isn't set. An empty key fails
+    /// when you send.
     pub fn from_env(env: &Env) -> Self {
         Self::new(env.get::<String>("RESEND_KEY").unwrap_or_default())
     }
 
-    /// Send requests to another origin, such as a proxy.
+    /// Sends requests to another origin, such as a proxy.
     #[must_use]
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = endpoint.into();
@@ -268,13 +270,13 @@ pub struct Ses {
 }
 
 impl Ses {
-    /// A mailer in the AWS SDK's region, with its credentials.
+    /// Returns a mailer that uses the region and credentials the AWS SDK finds.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// A mailer using these variables, when they're set:
+    /// Returns a mailer using these variables, when they're set:
     ///
     /// | Variable | Setting |
     /// | --- | --- |
@@ -300,21 +302,21 @@ impl Ses {
         }
     }
 
-    /// Use this AWS region.
+    /// Uses this AWS region.
     #[must_use]
     pub fn region(mut self, region: impl Into<String>) -> Self {
         self.region = Some(region.into());
         self
     }
 
-    /// Send requests to another endpoint, such as a local emulator.
+    /// Sends requests to another endpoint, such as a local emulator.
     #[must_use]
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = Some(endpoint.into());
         self
     }
 
-    /// Sign requests with this access key, instead of the credentials the AWS SDK finds.
+    /// Signs requests with this access key, instead of the credentials the AWS SDK finds.
     #[must_use]
     pub fn credentials(mut self, key: impl Into<String>, secret: impl Into<String>) -> Self {
         self.credentials = Some(AwsCredentials {
@@ -325,7 +327,7 @@ impl Ses {
         self
     }
 
-    /// Send every email with this configuration set.
+    /// Sends every email with this configuration set.
     #[must_use]
     pub fn configuration_set(mut self, name: impl Into<String>) -> Self {
         self.configuration_set = Some(name.into());
@@ -358,7 +360,7 @@ pub struct CustomMailer {
 }
 
 impl CustomMailer {
-    /// Give the mailer settings of the driver's own type, for a driver that several mailers
+    /// Gives the mailer settings of the driver's own type, for a driver that several mailers
     /// use differently.
     ///
     /// ```

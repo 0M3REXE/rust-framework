@@ -1,5 +1,5 @@
-/// A configuration value that isn't one of the known options.
-/// Returned when parsing session and logging choices.
+/// The error returned when a configuration value isn't one of the known options, such as a
+/// log format, a `SameSite` value, or an empty driver name.
 ///
 /// ```
 /// use laravel::config::{UnknownValue, logging::LogFormat};

@@ -8,6 +8,10 @@ use crate::Result;
 
 /// A custom driver's settings, of the driver's own type. Clones share them.
 ///
+/// Give a custom store, mailer, or queue connection its settings with its `settings` method,
+/// such as [`CustomStore::settings`](crate::config::cache::CustomStore::settings). The driver's
+/// factory reads them back as their type.
+///
 /// Two settings are equal only when they're the same settings or clones of them, not when they
 /// hold equal values, since the settings' type needn't implement `PartialEq`.
 #[derive(Clone)]

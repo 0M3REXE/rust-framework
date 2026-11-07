@@ -48,7 +48,7 @@ impl Default for Slack {
 }
 
 impl Slack {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         Self {
             bot_token: env

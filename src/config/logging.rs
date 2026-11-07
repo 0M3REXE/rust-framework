@@ -37,7 +37,7 @@ use tracing_subscriber::EnvFilter;
 
 use super::{Env, Section, UnknownValue};
 
-/// Logging.
+/// Logging: the default level and format, and the channels that receive each line.
 ///
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
@@ -48,8 +48,7 @@ use super::{Env, Section, UnknownValue};
 /// | `path` | | `storage/logs` |
 /// | `days` | `LOG_DAILY_DAYS` | `14` |
 ///
-/// Laravel Rust writes each line to every channel. A channel
-/// may have a level and format of its own:
+/// Every channel receives every line. A channel may have a level and format of its own:
 ///
 /// ```
 /// use laravel::config::logging::{LogChannel, LogFormat, Logging};
@@ -125,7 +124,7 @@ impl Logging {
 pub struct LogLevel(String);
 
 impl LogLevel {
-    /// The filter, as written.
+    /// Returns the level or filter, as written.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -225,11 +224,11 @@ impl FromStr for LogFormat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub struct LogChannel {
-    /// Where it writes.
+    /// Where the channel writes.
     pub destination: Destination,
-    /// Its level, when it differs from [`Logging::level`].
+    /// The channel's level, or `None` to use [`Logging::level`].
     pub level: Option<LogLevel>,
-    /// Its format, when it differs from [`Logging::format`].
+    /// The channel's format, or `None` to use [`Logging::format`].
     pub format: Option<LogFormat>,
 }
 
@@ -245,7 +244,7 @@ pub enum Destination {
 }
 
 impl Destination {
-    /// Its name, as `LOG_CHANNEL` lists it.
+    /// Returns the destination's name, as `LOG_CHANNEL` lists it.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -257,17 +256,19 @@ impl Destination {
 }
 
 impl LogChannel {
-    /// Standard error, where process managers and containers collect logs.
+    /// Returns a channel that writes to standard error, where process managers and containers
+    /// collect logs.
     pub const fn stderr() -> Self {
         Self::to(Destination::Stderr)
     }
 
-    /// Standard output.
+    /// Returns a channel that writes to standard output.
     pub const fn stdout() -> Self {
         Self::to(Destination::Stdout)
     }
 
-    /// A file per day, in [`Logging::path`], keeping [`Logging::days`] of them.
+    /// Returns a channel that writes a file per day, in [`Logging::path`], keeping
+    /// [`Logging::days`] of them.
     pub const fn daily() -> Self {
         Self::to(Destination::Daily)
     }
@@ -287,7 +288,7 @@ impl LogChannel {
         }
     }
 
-    /// Write only lines at this level and above, or matching this filter,
+    /// Writes only lines at this level and above, or matching this filter,
     /// such as `warn`, instead of the default level.
     ///
     /// # Panics
@@ -304,7 +305,7 @@ impl LogChannel {
         self
     }
 
-    /// Write lines in this format, instead of the default one.
+    /// Writes lines in this format, instead of the default one.
     pub const fn format(mut self, format: LogFormat) -> Self {
         self.format = Some(format);
 

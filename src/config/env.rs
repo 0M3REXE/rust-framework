@@ -49,8 +49,8 @@ impl fmt::Debug for Problems {
 }
 
 impl Env {
-    /// The process's environment, with the variables that `.env` in the
-    /// working directory sets. Variables already set in the process take
+    /// Returns the process's environment, with the variables that `.env` in
+    /// the working directory sets. Variables already set in the process take
     /// precedence over `.env`.
     ///
     /// A `.env` that can't be read or has a mistake loads nothing, and
@@ -93,8 +93,8 @@ impl Env {
         std::mem::take(&mut self.dotenv)
     }
 
-    /// A variable, parsed into a type. Missing and empty values are `None`,
-    /// so a default can follow:
+    /// Returns a variable parsed into `T`, or `None` when it's missing, empty,
+    /// or invalid, so a default can follow:
     ///
     /// ```
     /// # let env = laravel::config::Env::default();
@@ -128,7 +128,7 @@ impl Env {
         }
     }
 
-    /// A variable the application can't run without, parsed into a type.
+    /// Returns a variable the application can't run without, parsed into `T`.
     ///
     /// ```
     /// use laravel::config::Env;
@@ -156,12 +156,14 @@ impl Env {
         self.get(key).unwrap_or_default()
     }
 
-    /// Check that every variable read so far was valid.
+    /// Checks that every variable read so far was valid.
     ///
     /// # Errors
     ///
-    /// Lists every variable that was set to a value that isn't valid for
-    /// the type it was read as.
+    /// Returns an [`InvalidEnv`] that lists every problem recorded so far: a
+    /// variable set to a value that isn't valid for the type it was read as,
+    /// a [required](Env::require) variable that isn't set, and a `.env` file
+    /// that can't be read.
     pub fn validate(&self) -> Result<(), InvalidEnv> {
         let problems = self.problems();
 
@@ -233,7 +235,10 @@ impl fmt::Debug for Env {
     }
 }
 
-/// The environment variables that were set to invalid values.
+/// The error [`Env::validate`] returns: the variables that were invalid or
+/// required but missing, and any problem reading `.env`.
+///
+/// Its `Display` lists one problem per line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidEnv {
     problems: Vec<String>,
