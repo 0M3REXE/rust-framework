@@ -781,6 +781,16 @@ async fn session_validation_failures_show_the_errors() {
 }
 
 #[tokio::test]
+async fn failures_after_a_failed_validation_show_its_errors() {
+    let response = app().post("/invalid").await;
+    let message = failure(|| {
+        response.assert_redirect_to("/dashboard");
+    });
+
+    assert!(message.contains("The title field is required."), "{message}");
+}
+
+#[tokio::test]
 async fn named_form_errors_are_asserted_in_their_form() {
     let response = app().post("/invalid/login").await;
 

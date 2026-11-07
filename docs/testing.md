@@ -317,7 +317,7 @@ The test client follows each redirect with a `GET` and carries the cookies along
 <a name="available-assertions"></a>
 ## Available assertions
 
-`TestResponse` has the assertions below. Each one returns the response, so you may chain them. A failure shows the response's status, the start of its body, and the error it was rendered for, if any.
+`TestResponse` has the assertions below. Each one returns the response, so you may chain them. A failure shows the response's status, the start of its body, and the error it was rendered for, if any. After a failed validation, it also shows the errors the request left in the session.
 
 | Assertion | Asserts |
 | --- | --- |
