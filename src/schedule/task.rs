@@ -245,8 +245,9 @@ impl Task {
     /// Its frequency and its [`between`](Self::between) windows follow the zone's local time, so
     /// a task at `08:00` runs at 8:00 in Chicago all year. A local time the clock skips runs once,
     /// at the first instant after the gap, so a task at `02:30` runs at 3:00 when the clock skips
-    /// from 2:00 to 3:00. A local time the clock repeats runs once, at its first occurrence. An
-    /// unknown timezone stops the application from starting.
+    /// from 2:00 to 3:00. When the clock repeats an hour, a task whose hour field matches every
+    /// hour runs in both copies, and a task pinned to certain hours runs in the first copy only.
+    /// An unknown timezone stops the application from starting.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -503,18 +504,50 @@ impl Task {
     /// The first run after the minute containing `now`.
     ///
     /// The expression matches the task's local wall clock. A local time the clock skips runs at
-    /// the first instant after the gap, and a local time it repeats runs at its first occurrence.
+    /// the first instant after the gap. A local time the clock repeats runs at its first
+    /// occurrence, or at both when the expression matches every hour.
     pub(super) fn next_run(&self, now: Timestamp) -> Result<Timestamp, SearchError> {
         let expression = self.expression();
         let minute = start_of_minute(now);
+        let lookback = 3.hours();
+        let both_copies = expression.matches_every_hour() && self.repeats_hours_near(minute, lookback);
+
+        // Near a repeated hour, start a few hours back so its second copy is searched too...
         let mut local = self.timezone.to_datetime(minute);
+        if both_copies {
+            local -= lookback;
+        }
+        let mut next: Option<Timestamp> = None;
         loop {
             local = expression.next_after(local)?;
+            if let Some(next) = next
+                && local > self.timezone.to_datetime(next) + lookback
+            {
+                return Ok(next);
+            }
+
             let run = resolve(&self.timezone, local);
-            if run > minute {
+            if !both_copies && run > minute {
                 return Ok(run);
             }
+            let second = both_copies.then(|| repeated(&self.timezone, local)).flatten();
+            for run in std::iter::once(run).chain(second) {
+                if run > minute && next.is_none_or(|next| run < next) {
+                    next = Some(run);
+                }
+            }
         }
+    }
+
+    /// Whether the clock falls back within `span` of `minute`.
+    fn repeats_hours_near(&self, minute: Timestamp, span: jiff::Span) -> bool {
+        self.timezone
+            .following(minute - span)
+            .take_while(|transition| transition.timestamp() <= minute + span)
+            .any(|transition| {
+                let before = self.timezone.to_offset(transition.timestamp() - 1.second());
+                transition.offset() < before
+            })
     }
 
     /// When `schedule:list` says the task runs next: its next repeat when a sub-minute task runs
@@ -785,6 +818,13 @@ fn resolve(timezone: &TimeZone, local: DateTime) -> Timestamp {
     }
 
     ambiguous.earlier().expect("scheduler times stay in range")
+}
+
+/// The second occurrence of a local time the clock repeats.
+fn repeated(timezone: &TimeZone, local: DateTime) -> Option<Timestamp> {
+    let ambiguous = timezone.to_ambiguous_timestamp(local);
+    matches!(ambiguous.offset(), AmbiguousOffset::Fold { .. })
+        .then(|| ambiguous.later().expect("scheduler times stay in range"))
 }
 
 fn start_of_minute(timestamp: Timestamp) -> Timestamp {

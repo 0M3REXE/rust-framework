@@ -66,6 +66,15 @@ impl Expression {
         Ok(Self { fields: fields.clone() })
     }
 
+    /// Whether the hour field matches every hour of the day.
+    pub(super) fn matches_every_hour(&self) -> bool {
+        (0..24).all(|hour| {
+            self.fields[HOUR]
+                .split(',')
+                .any(|item| Field::Hour.is_satisfied(hour, item.trim()).unwrap_or(false))
+        })
+    }
+
     /// The first local minute after the one containing `after` that the expression matches.
     pub(super) fn next_after(&self, after: DateTime) -> Result<DateTime, SearchError> {
         if self.fields[DAY] != "*" && self.fields[WEEKDAY] != "*" {

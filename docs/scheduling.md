@@ -207,7 +207,7 @@ schedule
 
 The task's frequency and its `between` windows both use the timezone's local time. `schedule:list` still shows the next run in UTC, and `--json` shows it in the task's timezone.
 
-On the nights daylight saving time starts and ends, some local times are skipped or repeated. A task scheduled at a time the clock skips runs once, right after the jump: when the clock skips from 2:00 to 3:00, tasks at 2:00, 2:30, and every minute in between all run at 3:00. A task scheduled at a time the clock repeats runs once, the first time: when the clock repeats 1:00 to 2:00, a 1:30 task runs at the first 1:30 only, and a task that runs every minute pauses during the repeated hour. `between` windows read their times the same way.
+On the nights daylight saving time starts and ends, some local times are skipped or repeated. A task scheduled at a time the clock skips runs once, right after the jump: when the clock skips from 2:00 to 3:00, tasks at 2:00, 2:30, and every minute in between all run at 3:00. When the clock repeats 1:00 to 2:00, a task that runs every hour or more often, such as `hourly()` or `every_five_minutes()`, keeps running through both copies of the hour. A task pinned to certain hours runs once, the first time, so a 1:30 task runs at the first 1:30 only. `between` windows read a skipped time as the moment after the jump, and a repeated time as its first occurrence.
 
 <a name="preventing-overlap"></a>
 ## Preventing overlap

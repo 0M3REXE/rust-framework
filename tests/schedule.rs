@@ -1321,8 +1321,31 @@ async fn json_listings_follow_the_local_clock_across_dst_and_display_timezones()
             CHICAGO,
             &[("* 2 * * *", "2026-03-09 02:00:00 -05:00", "23 hours from now", CHICAGO)],
         ),
-        // The clock repeats 01:00 to 02:00: repeated times run at their first occurrence, and a
-        // 25-hour day reads as a day...
+        // The clock repeats 01:00 to 02:00: tasks that match every hour run in both copies...
+        listing(
+            "2026-11-01T06:58:00Z",
+            "*/5 * * * *",
+            CHICAGO,
+            &[(
+                "*/5 * * * *",
+                "2026-11-01 01:00:00 -06:00",
+                "2 minutes from now",
+                CHICAGO,
+            )],
+        ),
+        listing(
+            "2026-11-01T06:30:00Z",
+            "0 * * * *",
+            CHICAGO,
+            &[(
+                "0 * * * *",
+                "2026-11-01 01:00:00 -06:00",
+                "30 minutes from now",
+                CHICAGO,
+            )],
+        ),
+        // ...while tasks pinned to an hour run in the first copy only, and a 25-hour day reads as
+        // a day...
         listing(
             "2026-11-01T06:30:00Z",
             "30 1 * * *",
