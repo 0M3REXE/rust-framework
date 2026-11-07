@@ -56,7 +56,7 @@ impl Default for Social {
 }
 
 impl Social {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         Self {
             google: Credentials::from_env(env, "GOOGLE"),
@@ -78,12 +78,13 @@ impl Social {
 /// One provider's OAuth client.
 #[derive(Clone)]
 pub struct Credentials {
-    /// The client ID.
+    /// The client ID, from `{PROVIDER}_CLIENT_ID`.
     pub client_id: String,
-    /// The client secret.
+    /// The client secret, from `{PROVIDER}_CLIENT_SECRET`. Debug output never includes it.
     pub client_secret: String,
     /// The callback URL registered with the provider. A path, such as `/login/google/callback`,
-    /// is relative to the application's URL. Without one, it's `/auth/{provider}/callback`.
+    /// is relative to the application's URL. Without one, it's `/auth/{provider}/callback`. Read
+    /// from `{PROVIDER}_REDIRECT_URI`.
     pub redirect: Option<String>,
 }
 

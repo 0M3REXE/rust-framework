@@ -24,13 +24,13 @@ pub struct Server {
     /// Kubernetes' 30 second grace period.
     #[env("SERVER_SHUTDOWN_TIMEOUT", seconds, default = 20)]
     pub shutdown_timeout: ExactDuration,
-    /// How many files one request may upload.
-    /// The body limit caps the files' size but not their number, and each
-    /// upload is written to a temporary file. A request with more is a `413`.
+    /// How many files one request may upload. The body limit caps the files'
+    /// size but not their number, and each upload is written to a temporary
+    /// file. A request with more fails with a `413`.
     #[env("SERVER_MAX_FILE_UPLOADS", default = 20)]
     pub max_file_uploads: usize,
     /// How many fields, other than files, one form may send, as a
-    /// URL-encoded or multipart body. A request with more is a `413`.
+    /// URL-encoded or multipart body. A request with more fails with a `413`.
     #[env("SERVER_MAX_INPUT_VARS", default = 1000)]
     pub max_input_vars: usize,
 }

@@ -43,7 +43,7 @@ use crate::time::ExactDuration;
 pub struct Queue {
     /// The name of the connection jobs are dispatched to unless they choose another.
     pub default: String,
-    /// Connection definitions, keyed by arbitrary application-defined names.
+    /// The connections, by name.
     pub connections: BTreeMap<String, ConnectionConfig>,
     /// Where jobs that have failed for good are kept, so they can be retried.
     pub failed: FailedJobs,
@@ -71,7 +71,7 @@ impl Default for Queue {
 }
 
 impl Queue {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         let mut queue = Self::default();
         queue.default = env.get("QUEUE_CONNECTION").unwrap_or(queue.default);
@@ -93,7 +93,7 @@ impl Queue {
         queue
     }
 
-    /// Add a named connection, replacing any connection with the same name.
+    /// Adds a named connection, replacing any connection with the same name.
     ///
     /// ```
     /// use laravel::config::queue::{ConnectionConfig, DatabaseQueue, Queue};
@@ -123,7 +123,7 @@ pub enum ConnectionConfig {
     Cloud(CloudQueue),
     /// Nowhere: each job runs as it's dispatched, in the dispatching process.
     Sync,
-    /// Nowhere: each job is discarded. Useful for turning queued work off.
+    /// Nowhere: each job is discarded. Use it to turn queued work off.
     Discard,
     /// With a driver an application or package registered by name. See [`ConnectionConfig::custom`].
     Custom(CustomConnection),
@@ -221,14 +221,14 @@ pub struct CustomConnection {
 }
 
 impl CustomConnection {
-    /// Use another default queue.
+    /// Uses another default queue.
     #[must_use]
     pub fn queue(mut self, queue: impl Into<String>) -> Self {
         self.queue = queue.into();
         self
     }
 
-    /// Give the connection settings of the driver's own type, for a driver that several
+    /// Gives the connection settings of the driver's own type, for a driver that several
     /// connections use differently.
     ///
     /// ```
@@ -289,21 +289,21 @@ impl DatabaseQueue {
         }
     }
 
-    /// Use a named database connection rather than the default one.
+    /// Uses a named database connection rather than the default one.
     #[must_use]
     pub fn connection(mut self, name: impl Into<String>) -> Self {
         self.connection = Some(name.into());
         self
     }
 
-    /// Use another table.
+    /// Uses another table.
     #[must_use]
     pub fn table(mut self, table: impl Into<String>) -> Self {
         self.table = table.into();
         self
     }
 
-    /// Use another default queue.
+    /// Uses another default queue.
     #[must_use]
     pub fn queue(mut self, queue: impl Into<String>) -> Self {
         self.queue = queue.into();
@@ -363,21 +363,21 @@ impl RedisQueue {
         }
     }
 
-    /// Use another Redis connection.
+    /// Uses another Redis connection.
     #[must_use]
     pub fn connection(mut self, name: impl Into<String>) -> Self {
         self.connection = name.into();
         self
     }
 
-    /// Use another default queue.
+    /// Uses another default queue.
     #[must_use]
     pub fn queue(mut self, queue: impl Into<String>) -> Self {
         self.queue = queue.into();
         self
     }
 
-    /// Have a worker wait up to `block_for` for a job to be pushed when none is available, so it
+    /// Makes a worker wait up to `block_for` for a job to be pushed when none is available, so it
     /// takes the job as soon as it's pushed. A zero duration doesn't wait.
     #[must_use]
     pub fn block_for(mut self, block_for: impl Into<ZonedArithmetic>) -> Self {
@@ -481,49 +481,49 @@ impl SqsQueue {
         }
     }
 
-    /// Use this AWS region.
+    /// Uses this AWS region.
     #[must_use]
     pub fn region(mut self, region: impl Into<String>) -> Self {
         self.region = Some(region.into());
         self
     }
 
-    /// Start every queue's URL with this, as `https://sqs.us-east-1.amazonaws.com/123456789012`.
+    /// Starts every queue's URL with this, as `https://sqs.us-east-1.amazonaws.com/123456789012`.
     #[must_use]
     pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
         self.prefix = prefix.into();
         self
     }
 
-    /// Append this to every queue's name.
+    /// Appends this to every queue's name.
     #[must_use]
     pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
         self.suffix = suffix.into();
         self
     }
 
-    /// Use another default queue.
+    /// Uses another default queue.
     #[must_use]
     pub fn queue(mut self, queue: impl Into<String>) -> Self {
         self.queue = queue.into();
         self
     }
 
-    /// Send requests to another endpoint, such as a local emulator.
+    /// Sends requests to another endpoint, such as a local emulator.
     #[must_use]
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = Some(endpoint.into());
         self
     }
 
-    /// Keep payloads too large for an SQS message in a cache store.
+    /// Keeps payloads too large for an SQS message in a cache store.
     #[must_use]
     pub fn overflow(mut self, overflow: SqsOverflow) -> Self {
         self.overflow = Some(overflow);
         self
     }
 
-    /// Sign requests with this access key, instead of the credentials the AWS SDK finds.
+    /// Signs requests with this access key, instead of the credentials the AWS SDK finds.
     #[must_use]
     pub fn credentials(mut self, key: impl Into<String>, secret: impl Into<String>) -> Self {
         self.credentials = Some(AwsCredentials {
@@ -583,14 +583,14 @@ impl SqsOverflow {
         Self::default()
     }
 
-    /// Use this cache store.
+    /// Uses this cache store.
     #[must_use]
     pub fn store(mut self, store: impl Into<String>) -> Self {
         self.store = Some(store.into());
         self
     }
 
-    /// Keep every payload in the cache.
+    /// Keeps every payload in the cache, not only those too large for SQS.
     #[must_use]
     pub const fn always(mut self) -> Self {
         self.always = true;
@@ -691,7 +691,7 @@ fn default_queue() -> String {
 impl FromStr for CloudQueue {
     type Err = serde_json::Error;
 
-    /// Read Laravel Cloud's JSON description of managed queues.
+    /// Parses Laravel Cloud's JSON description of managed queues.
     fn from_str(json: &str) -> Result<Self, Self::Err> {
         let config: CloudConfig = serde_json::from_str(json)?;
         let connection = config.connection;
@@ -789,14 +789,14 @@ impl DatabaseFailedJobs {
         }
     }
 
-    /// Use a named database connection rather than the default one.
+    /// Uses a named database connection rather than the default one.
     #[must_use]
     pub fn connection(mut self, name: impl Into<String>) -> Self {
         self.connection = Some(name.into());
         self
     }
 
-    /// Use another table.
+    /// Uses another table.
     #[must_use]
     pub fn table(mut self, table: impl Into<String>) -> Self {
         self.table = table.into();
@@ -838,21 +838,21 @@ impl DatabaseBatches {
         }
     }
 
-    /// Use a named database connection rather than the default one.
+    /// Uses a named database connection rather than the default one.
     #[must_use]
     pub fn connection(mut self, name: impl Into<String>) -> Self {
         self.connection = Some(name.into());
         self
     }
 
-    /// Use another table for the batches.
+    /// Uses another table for the batches.
     #[must_use]
     pub fn table(mut self, table: impl Into<String>) -> Self {
         self.table = table.into();
         self
     }
 
-    /// Use another table for the batches' jobs.
+    /// Uses another table for the batches' jobs.
     #[must_use]
     pub fn jobs_table(mut self, table: impl Into<String>) -> Self {
         self.jobs_table = table.into();
