@@ -31,7 +31,8 @@ pub trait Then: Callback {
     fn then(self, batch: &Batch) -> impl Future<Output = Result<()>> + Send;
 }
 
-/// A callback with a `catch` method, which a batch calls when its first job fails for good.
+/// A callback with a `catch` method, which a batch calls when its first job fails for good, and
+/// a chain calls when one of its jobs does.
 pub trait Catch: Callback {
     #[doc(hidden)]
     fn catch(self, batch: Option<&Batch>, error: &Error) -> impl Future<Output = Result<()>> + Send;

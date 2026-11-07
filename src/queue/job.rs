@@ -26,14 +26,15 @@ pub trait Job: Queueable {
     /// jobs from packages, doesn't start.
     const NAME: &'static str;
 
-    /// The job's queue, retries and timeout.
+    /// The job's queue, retries and timeout. Defaults to [`JobOptions::new`].
     #[must_use]
     fn options() -> JobOptions {
         JobOptions::new()
     }
 
-    /// The middleware each attempt runs `handle` inside, the first outermost. Called before each
-    /// attempt, so the middleware can depend on the job's data.
+    /// The middleware each attempt runs `handle` inside, the first outermost. The worker calls
+    /// it before each attempt, so the middleware can depend on the job's data. Defaults to
+    /// none.
     #[must_use]
     fn middleware(&self) -> MiddlewareGroup {
         MiddlewareGroup::new()
@@ -63,6 +64,9 @@ pub trait Job: Queueable {
     }
 
     /// Run the job.
+    ///
+    /// An error fails the attempt: the worker retries the job after its backoff, or fails it for
+    /// good once it has no tries left.
     fn handle(self, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
     /// Clean up once the job has failed for good. It receives a copy restored from the payload,

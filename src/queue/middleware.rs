@@ -9,7 +9,8 @@ use super::Attempt;
 use crate::Result;
 use crate::exceptions::panic;
 
-/// Code that runs around a job's `handle`, such as a check that decides whether the job runs now.
+/// Code that runs around a job's `handle`, such as a check that decides whether the job runs
+/// now.
 ///
 /// A job lists its middleware in a `middleware` method on its [`#[job]`](macro@super::job) impl,
 /// and gets a fresh set for each attempt. A middleware runs the rest of the job with
@@ -41,8 +42,9 @@ use crate::exceptions::panic;
 /// middleware don't wrap its `failed` hook. A job's middleware are part of its type, so changing
 /// them applies to jobs already queued.
 ///
-/// Middleware without fields of their own are usually simpler as an async function marked with
-/// [`#[middleware]`](macro@super::middleware).
+/// Most middleware are shorter as an async function marked with
+/// [`#[middleware]`](macro@super::middleware), whose parameters after `next` become the
+/// struct's fields.
 pub trait Middleware: Send + 'static {
     /// Handle the attempt, usually by running the rest of the job with `next`. An error fails the
     /// attempt, as an error from `handle` does.

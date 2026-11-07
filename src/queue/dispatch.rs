@@ -17,11 +17,16 @@ use crate::time::Moment;
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
 ///
+/// Awaiting returns the job's [`JobId`].
+///
 /// Inside a database transaction, the job is held until the transaction commits, and discarded if
 /// it rolls back, so a worker never runs it against data that isn't committed. Awaiting then
 /// returns as soon as the job is held. The job is pushed at most once, even if the code that
 /// committed stops waiting, and is lost if the process exits before the push. If the push fails,
-/// the transaction returns an `AfterCommitError` with the data committed.
+/// the transaction returns an [`AfterCommitError`](crate::db::AfterCommitError) with the data
+/// committed.
+///
+/// See [`queue::dispatch`](super::dispatch) for when awaiting fails or panics.
 ///
 /// ```no_run
 /// # #[derive(laravel::queue::Queueable)]
@@ -79,8 +84,8 @@ impl<J: Job> PendingDispatch<J> {
     }
 
     /// Keep the job from running for a while, as `10.minutes()`, or until a time, as a
-    /// [`Timestamp`](crate::time::Timestamp). The `sync` connection runs the job straight away regardless, and an SQS FIFO
-    /// queue refuses a delayed job.
+    /// [`Timestamp`](crate::time::Timestamp). The `sync` connection runs the job straight away
+    /// regardless, and an SQS FIFO queue refuses a delayed job.
     pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
         self
@@ -157,9 +162,12 @@ impl<J: Job> IntoFuture for PendingDispatch<J> {
 /// Jobs on their way to the queue together. Await it to push them, in as few round trips as the
 /// connection's driver allows.
 ///
-/// Each job keeps its own options and middleware, and goes to its own queue unless
-/// [`on_queue`](Self::on_queue) chooses one for all of them. Inside a database transaction, the
-/// jobs are held until the transaction commits, as a [`dispatch`](super::dispatch) is.
+/// Awaiting returns the jobs' [`JobId`]s, in order. Each job keeps its own options and
+/// middleware, and goes to its own queue unless [`on_queue`](Self::on_queue) chooses one for all
+/// of them. Inside a database transaction, the jobs are held until the transaction commits, as a
+/// [`dispatch`](super::dispatch) is.
+///
+/// See [`queue::bulk`](super::bulk) for when awaiting fails or panics.
 ///
 /// ```no_run
 /// # #[derive(laravel::queue::Queueable)]

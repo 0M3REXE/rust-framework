@@ -19,8 +19,8 @@ use crate::time::ExactDuration;
 
 /// Record this application's dispatched jobs without pushing or running them.
 ///
-/// Keep the returned handle alive while exercising the application. Dropping it removes this fake;
-/// an enclosing fake becomes active again. The newest fake controls dispatch, including when it
+/// Keep the returned handle alive while exercising the application. Dropping it removes this
+/// fake, and an enclosing fake becomes active again. The newest fake controls dispatch, including when it
 /// only selects certain jobs. HTTP requests, console commands and application scopes share the
 /// same fake, and separate applications never share one.
 ///
@@ -64,7 +64,7 @@ pub fn fake() -> QueueFake {
 
 /// An active queue fake and its typed assertions.
 ///
-/// The handle is not cloneable: its lifetime determines when the fake is active.
+/// The handle isn't cloneable, because its lifetime decides when the fake is active.
 #[must_use = "bind the queue fake to a name, as in `let queue = queue::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
 pub struct QueueFake {
     recording: FakeGuard<Recording>,
@@ -73,8 +73,8 @@ pub struct QueueFake {
 impl QueueFake {
     /// Fake only selected jobs, letting others be pushed normally without recording them.
     ///
-    /// The first call switches from all jobs to a selection; further calls add jobs. Configure
-    /// the selection before dispatching jobs.
+    /// The first call switches from all jobs to a selection, and further calls add jobs.
+    /// Configure the selection before dispatching jobs.
     #[must_use = "Keep the selected queue fake alive while exercising the application."]
     pub fn only<J: Job>(self) -> Self {
         self.recording
@@ -204,13 +204,16 @@ impl QueueFake {
     }
 
     /// Assert that a chain of these job types was dispatched: a job of the first type, with the
-    /// others as the rest of its chain, in order, as `assert_chained::<(ShipOrder, RecordShipment)>()`.
+    /// others as the rest of its chain, in order, as
+    /// `assert_chained::<(ShipOrder, RecordShipment)>()`.
     ///
-    /// To check the jobs' data, read [`Pushed::chain`] in [`assert_pushed_where`](Self::assert_pushed_where).
+    /// To check the jobs' data, read [`Pushed::chain`] in
+    /// [`assert_pushed_where`](Self::assert_pushed_where).
     ///
     /// # Panics
     ///
-    /// Panics when no job of the first type was recorded with that chain, naming the recorded chains.
+    /// Panics when no job of the first type was recorded with that chain, naming the recorded
+    /// chains.
     #[track_caller]
     pub fn assert_chained<C: JobTypes>(&self) -> &Self {
         let expected = C::names();
@@ -321,7 +324,7 @@ impl QueueFake {
         self
     }
 
-    /// Assert that this fake recorded no jobs. For a selective fake, this only checks the
+    /// Assert that this fake recorded no jobs. For a selective fake, this checks only the
     /// selected jobs.
     ///
     /// # Panics
