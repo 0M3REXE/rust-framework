@@ -62,7 +62,7 @@ pub fn sub<M>(query: Builder<M>, alias: impl Into<String>) -> Source {
 }
 
 impl AnyConnection {
-    /// Start a query on a table of this connection.
+    /// Start a [query builder](Builder) on a table of this connection.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -76,10 +76,13 @@ impl AnyConnection {
     }
 }
 
-/// A query as a value. Clause methods take and return it, and running it borrows it, so one query
-/// can both count and fetch. A query owns its values, so it's `Send` and `'static`: store it, clone
-/// it to build on it in several directions, or return it from a function. The future that runs a
-/// query doesn't borrow it.
+/// A query you build clause by clause and run with a method such as [`get`](Self::get),
+/// [`first`](Self::first), or [`update`](Self::update).
+///
+/// Clause methods take the query and return it. Running it borrows it, so one query can both
+/// count and fetch. A query owns its values, so it's `Send` and `'static`, and you may store it,
+/// clone it to build on it in several directions, or return it from a function. The future that
+/// runs a query doesn't borrow it.
 ///
 /// `M` is the model a query returns, such as `User` for `User::query()`. A query from
 /// [`db::table`](table) has no model, so it maps rows into the type each terminal method names.
