@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use jiff::ZonedArithmetic;
+
 use super::Env;
 use crate::time::ExactDuration;
 
@@ -164,6 +166,32 @@ impl ConnectionConfig {
     #[must_use]
     pub const fn database(mut self, database: u32) -> Self {
         self.database = Some(database);
+
+        self
+    }
+
+    /// Sets how long opening a connection may take, such as `3.seconds()`, instead of 1 second.
+    #[must_use]
+    pub fn connect_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+        self.connect_timeout = crate::clock::exact_duration(timeout).into();
+
+        self
+    }
+
+    /// Sets how long a command may wait for its response, such as `10.seconds()`, instead of
+    /// 5 seconds.
+    ///
+    /// ```
+    /// use laravel::config::redis::ConnectionConfig;
+    /// use laravel::time::ToSpan;
+    ///
+    /// let connection = ConnectionConfig::new("redis://127.0.0.1:6379")
+    ///     .connect_timeout(3.seconds())
+    ///     .response_timeout(10.seconds());
+    /// ```
+    #[must_use]
+    pub fn response_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+        self.response_timeout = Some(crate::clock::exact_duration(timeout).into());
 
         self
     }
