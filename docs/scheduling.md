@@ -192,14 +192,19 @@ schedule
 <a name="timezones"></a>
 ### Timezones
 
-The scheduler reads every time in UTC, and you can't choose another timezone. Say a report should go out at 8:00 in Chicago all year, which is 13:00 UTC in summer and 14:00 UTC in winter. Schedule both UTC hours, and add a `when` predicate that checks the local hour:
+The scheduler reads every time in UTC unless you tell it otherwise. When a task should follow your users' clock instead, such as a report that goes out at 8:00 in Chicago all year, give the task a `timezone`:
 
 ```rust
 schedule
     .command("reports:send")
-    .twice_daily(13, 14)
-    .when(async || -> laravel::Result<bool> { Ok(laravel::now().in_tz("America/Chicago")?.hour() == 8) });
+    .daily_at("08:00")
+    .timezone("America/Chicago");
 ```
+
+The task's frequency and its `between` windows both use the timezone's local time. `schedule:list` still shows the next run in UTC, and `--json` shows it in the task's timezone.
+
+> [!WARNING]
+> On the nights daylight saving time starts and ends, a task in a timezone that observes it may not run, or may run twice. A task at 2:30 doesn't run on the night the clock skips from 2:00 to 3:00, and a task at 1:30 runs twice on the night 1:00 to 2:00 repeats. Keep such tasks in UTC, or schedule them outside those hours.
 
 <a name="preventing-overlap"></a>
 ## Preventing overlap

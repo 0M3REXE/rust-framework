@@ -23,7 +23,7 @@
 //! });
 //! ```
 //!
-//! `schedule:run` starts every task due in the current UTC minute, whatever second it starts in.
+//! `schedule:run` starts every task due in the current minute, whatever second it starts in.
 //! Running it twice in one minute runs its tasks twice, unless they use [`Task::on_one_runner`].
 //! When a task fails, by returning an error, exiting with a nonzero status, or panicking, the
 //! scheduler reports the failure and still runs the other tasks. If any task, constraint, hook, or
@@ -81,7 +81,8 @@ enum Action {
 /// them.
 ///
 /// Each call adds a task, so you may schedule the same command twice with different options. A
-/// task runs every minute, alongside other tasks, unless you set otherwise. All times are UTC.
+/// task runs every minute, alongside other tasks, unless you set otherwise. Times are UTC unless
+/// a task sets its [timezone](Task::timezone).
 #[derive(Default)]
 pub struct Schedule {
     pub(super) tasks: Vec<Task>,
