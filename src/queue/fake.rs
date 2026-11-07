@@ -24,9 +24,10 @@ use crate::time::ExactDuration;
 /// only selects certain jobs. HTTP requests, console commands and application scopes share the
 /// same fake, and separate applications never share one.
 ///
-/// The fake still encodes each recorded job and checks that its payload decodes, so a job that
-/// the queue can't read back fails its test. Assertions read the job as a worker would, with its
-/// models as you dispatched them but without their relationships, and with no database query.
+/// The fake still encodes each recorded job. Assertions that read a job, such as
+/// [`assert_pushed_where`](QueueFake::assert_pushed_where), decode it as a worker would, so a job
+/// that the queue can't read back fails them. They read its models as you dispatched them but
+/// without their relationships, and with no database query.
 ///
 /// # Panics
 ///
