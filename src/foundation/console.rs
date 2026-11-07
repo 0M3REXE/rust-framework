@@ -13,14 +13,9 @@ use futures_util::{FutureExt, future::FusedFuture};
 
 impl Application {
     /// Run the console command given on the command line, serving the
-    /// application by default. Along with the commands that the application
-    /// and its providers register, these are built in:
-    ///
-    /// - `serve [--host=..] [--port=..]`: serve the application on the `server`
-    ///   section's host and port, or the ones given.
-    /// - `route:list [--json] [--handler=..] [--path=..] [-v]`: list the routes.
-    /// - `key:generate [--show] [--force]`: set `APP_KEY` in `.env`.
-    /// - `list`: list every command.
+    /// application by default. Besides the commands that the application and
+    /// its providers register, the framework's own commands are built in, such
+    /// as `serve`, `route:list`, and `key:generate`. `list` shows them all.
     ///
     /// Commands run in the app's own binary, so they see its routes:
     /// `cargo run -- route:list`.
