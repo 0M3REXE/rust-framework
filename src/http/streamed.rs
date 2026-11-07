@@ -171,7 +171,15 @@ pub struct ClientGone;
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("the response failed part way")]
-struct StreamFailed;
+pub(super) struct StreamFailed;
+
+/// Report an error a stream produced part way through a response, and end the response.
+pub(super) fn failed(error: impl Into<Error>) -> StreamFailed {
+    if let Some(context) = Context::current() {
+        context.report(error.into());
+    }
+    StreamFailed
+}
 
 /// A JSON array sent as its items are made, such as the rows of a large query, so they don't all
 /// have to be in memory at once.
@@ -187,9 +195,10 @@ struct StreamFailed;
 /// }
 /// ```
 ///
-/// An item that can't be serialized is reported, and the response ends
-/// abruptly, so the client sees broken JSON rather than a list that looks
-/// complete.
+/// For a stream that can fail, such as a model's [`cursor`](crate::db::Builder::cursor), use
+/// [`try_new`](Self::try_new). An error from the stream, or an item that can't be serialized, is
+/// reported, and the response ends abruptly, so the client sees broken JSON rather than a list
+/// that looks complete.
 #[must_use = "a JSON stream does nothing unless it's returned"]
 pub struct JsonStream {
     items: stream::BoxStream<'static, std::result::Result<Bytes, StreamFailed>>,
@@ -206,17 +215,38 @@ impl JsonStream {
         S: Stream + Send + 'static,
         S::Item: Serialize,
     {
+        Self::try_new(items.map(Ok::<_, Error>))
+    }
+
+    /// Send the items of a stream that can fail as a JSON array, such as a model's rows:
+    ///
+    /// ```no_run
+    /// use laravel::http::JsonStream;
+    /// # use laravel::stream::{self, Stream};
+    /// # #[derive(serde::Serialize)] struct User { name: String }
+    /// # fn cursor() -> impl Stream<Item = laravel::Result<User>> + Send + 'static { stream::empty() }
+    ///
+    /// async fn users() -> JsonStream {
+    ///     JsonStream::try_new(cursor()) // User::query().cursor()...
+    /// }
+    /// ```
+    ///
+    /// The first error is reported, and the response ends abruptly.
+    pub fn try_new<S, T, E>(items: S) -> Self
+    where
+        S: Stream<Item = std::result::Result<T, E>> + Send + 'static,
+        T: Serialize,
+        E: Into<Error>,
+    {
         let items = items
             .enumerate()
             .map(|(index, item)| {
+                let item = item.map_err(failed)?;
                 let json = serde_json::to_vec(&item).map_err(|error| {
-                    if let Some(context) = Context::current() {
-                        context.report(crate::abort_with(
-                            500,
-                            format!("a streamed JSON item can't be serialized: {error}"),
-                        ));
-                    }
-                    StreamFailed
+                    failed(crate::abort_with(
+                        500,
+                        format!("a streamed JSON item can't be serialized: {error}"),
+                    ))
                 })?;
 
                 let mut chunk = Vec::with_capacity(json.len() + 1);

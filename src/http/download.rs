@@ -3,8 +3,11 @@ use axum::body::{Body, Bytes};
 use futures_util::{Stream, StreamExt};
 use http::{HeaderValue, header};
 
+use crate::error::Error;
+
 use super::file::content_disposition;
 use super::response_headers::PendingHeaders;
+use super::streamed::failed;
 
 /// Content made by the application, rather than a file on disk, sent as a
 /// download: an export, a generated PDF, a zip of a user's files. Its
@@ -56,7 +59,20 @@ impl Download {
         S: Stream + Send + 'static,
         S::Item: Into<Bytes>,
     {
-        let chunks = chunks.map(|chunk| Ok::<_, std::convert::Infallible>(chunk.into()));
+        Self::try_stream(name, chunks.map(Ok::<_, Error>))
+    }
+
+    /// A download made from a stream that can fail, such as rows read with a model's
+    /// [`cursor`](crate::db::Builder::cursor). The first error is reported, and the download
+    /// ends abruptly, so the browser marks it as failed rather than saving a file that looks
+    /// complete.
+    pub fn try_stream<S, T, E>(name: impl Into<String>, chunks: S) -> Self
+    where
+        S: Stream<Item = Result<T, E>> + Send + 'static,
+        T: Into<Bytes>,
+        E: Into<Error>,
+    {
+        let chunks = chunks.map(|chunk| chunk.map(Into::into).map_err(failed));
         Self::new(name, Body::from_stream(chunks))
     }
 

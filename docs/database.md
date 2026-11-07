@@ -728,7 +728,7 @@ use laravel::time::ToSpan;
 .booted(async |_| {
     db::listen(|query| {
         if query.elapsed > 500.milliseconds() {
-            tracing::warn!(sql = %query.sql, elapsed = ?query.elapsed, location = %query.location, "Slow query");
+            tracing::warn!(sql = %query.sql, elapsed = %query.elapsed, location = %query.location, "Slow query");
         }
     });
 })

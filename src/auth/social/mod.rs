@@ -129,8 +129,9 @@ pub struct Email {
     pub verified: bool,
 }
 
-/// The tokens the provider issued. Debug output never includes them.
-#[derive(Clone)]
+/// The tokens the provider issued. Debug output never includes them, but serializing does, so
+/// [encrypt](crate::crypt::encrypt) a token before you store it.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Token {
     /// The access token.
     pub access: String,

@@ -298,7 +298,7 @@ Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters i
 | `token` | `Token` | The access token, for calling the provider's API on the user's behalf |
 | `raw` | `serde_json::Value` | Everything the provider said about the user |
 
-The token's `access` field is the token itself. `refresh` and `expires_at` are set when the provider sends them, and `scopes` lists the scopes the user granted. If you call the provider's API later, encrypt the tokens before you store them, as [Encrypting other types](encryption.md#encrypting-other-types) shows.
+The token's `access` field is the token itself. `refresh` and `expires_at` are set when the provider sends them, and `scopes` lists the scopes the user granted. If you call the provider's API later, store the `Token` encrypted, as [Encrypting other types](encryption.md#encrypting-other-types) shows.
 
 For anything else the provider sends, read `raw` in your callback. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 

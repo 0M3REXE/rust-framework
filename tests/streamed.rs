@@ -82,6 +82,26 @@ fn app(reported: Arc<Mutex<Vec<String>>>) -> Application {
                     JsonStream::new(laravel::stream::iter([1, 2, 3]))
                 });
                 route.get("/nothing", || async { JsonStream::new(laravel::stream::empty::<u8>()) });
+                route.get("/failing-rows", || async {
+                    JsonStream::try_new(laravel::stream::iter([
+                        Ok(1),
+                        Err(laravel::abort_with(500, "the connection dropped")),
+                        Ok(3),
+                    ]))
+                });
+                route.get("/rows", || async {
+                    JsonStream::try_new(laravel::stream::iter([Ok::<_, laravel::Error>(1), Ok(2)])).key("rows")
+                });
+                route.get("/failing-export", || async {
+                    laravel::http::Download::try_stream(
+                        "users.csv",
+                        laravel::stream::iter([
+                            Ok("name\n"),
+                            Err(laravel::abort_with(500, "the export failed")),
+                            Ok("Taylor\n"),
+                        ]),
+                    )
+                });
                 route.get("/broken-json", || async {
                     JsonStream::new(laravel::stream::iter([None, Some(Unserializable)]))
                 });
@@ -203,4 +223,33 @@ async fn an_item_that_cant_be_serialized_breaks_the_json_stream() {
     let reported = reported.lock().unwrap();
     assert_eq!(reported.len(), 1, "{reported:?}");
     assert!(reported[0].contains("not today"), "{reported:?}");
+}
+
+#[tokio::test]
+async fn fallible_json_streams_send_their_items() {
+    app(Arc::default())
+        .get("/api/rows")
+        .await
+        .assert_exact_json(serde_json::json!({ "rows": [1, 2] }));
+}
+
+#[tokio::test]
+async fn a_stream_error_is_reported_and_breaks_the_json_stream() {
+    let reported = Arc::default();
+
+    let body = body_of(app(Arc::clone(&reported)), "/api/failing-rows").await;
+
+    assert!(body.is_err(), "{body:?}");
+    let reported = reported.lock().unwrap();
+    assert_eq!(*reported, ["the connection dropped"], "{reported:?}");
+}
+
+#[tokio::test]
+async fn a_stream_error_is_reported_and_breaks_the_download() {
+    let reported = Arc::default();
+
+    let body = body_of(app(Arc::clone(&reported)), "/api/failing-export").await;
+
+    assert!(body.is_err(), "{body:?}");
+    assert_eq!(*reported.lock().unwrap(), ["the export failed"]);
 }
