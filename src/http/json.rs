@@ -27,7 +27,9 @@ use crate::error::{Error, Result};
 /// A body that isn't JSON is a `400`, and a request whose `Content-Type` isn't JSON is a
 /// `415`. A body over its [`LimitBody`](crate::http::middleware::LimitBody) is a `413`. JSON
 /// that doesn't fit `T` is an [`InvalidInput`](crate::validation::InvalidInput) `422` that
-/// names each wrong field. The error handler renders each of them, as it does any error.
+/// names each wrong field. The error handler renders each of them, as it does any error. An
+/// object passes through the input middleware, such as
+/// [`TrimStrings`](crate::http::middleware::TrimStrings), as input does.
 ///
 /// As a response, a value that can't be serialized, such as a map with keys that aren't
 /// strings, is a reported `500`.

@@ -254,7 +254,7 @@ fn bearer_tokens_are_read_whatever_the_schemes_case() {
 
 mod bodies {
     use laravel::config::Env;
-    use laravel::http::{Middleware, Next, Request, Response};
+    use laravel::http::{Json, Middleware, Next, Request, Response};
     use laravel::routing::Router;
     use laravel::testing::MakesHttpRequests;
     use laravel::{Application, OrAbort};
@@ -271,6 +271,13 @@ mod bodies {
         age: u32,
         #[serde(default)]
         subscribe: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "the fields are read through `Debug`")]
+    struct Post {
+        title: String,
+        summary: Option<String>,
     }
 
     struct VerifySignature;
@@ -303,6 +310,7 @@ mod bodies {
                         let signup: Signup = request.parse()?;
                         Ok::<_, laravel::Error>(format!("{}:{}:{}", signup.name, signup.age, signup.subscribe))
                     });
+                    route.post("/posts", |Json(post): Json<Post>| async move { format!("{:?}", post) });
                     route.post("/count", |request: Request| async move {
                         let count: u32 = request.json()?;
                         Ok::<_, laravel::Error>(count.to_string())
@@ -375,6 +383,16 @@ mod bodies {
             .assert_ok()
             .assert_see("A,B");
         app.post("/api/count").json(serde_json::json!(3)).await.assert_see("3");
+    }
+
+    #[tokio::test]
+    async fn json_objects_pass_through_the_input_middleware() {
+        let (status, text) = send("/api/posts", r#"{"title":"  Hello  ","summary":""}"#, &[]).await;
+
+        assert_eq!(
+            (status, text.as_str()),
+            (200, r#"Post { title: "Hello", summary: None }"#)
+        );
     }
 
     #[tokio::test]

@@ -962,6 +962,10 @@ impl Request {
     /// object, a list such as a batch of items, or a single value. Input
     /// only holds objects, so this is how a handler reads the others.
     ///
+    /// An object passes through the same input middleware as input does, such as
+    /// [`TrimStrings`](crate::http::middleware::TrimStrings). Other values arrive as sent. For the
+    /// exact bytes, use [`content`](Self::content).
+    ///
     /// ```no_run
     /// # #[derive(serde::Deserialize)] struct Item { sku: String }
     /// async fn import(request: laravel::http::Request) -> laravel::Result<String> {
@@ -992,8 +996,11 @@ impl Request {
             }
         };
 
-        let value: Value = serde_json::from_slice(bytes)
+        let mut value: Value = serde_json::from_slice(bytes)
             .map_err(|error| crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {error}")))?;
+        if let (Value::Object(body), Some(transforms)) = (&mut value, Transforms::of(&self.parts.extensions)) {
+            transforms.apply(body);
+        }
 
         super::typed::deserialize(&value, &[]).map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }
