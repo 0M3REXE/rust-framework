@@ -283,6 +283,9 @@ impl Exceptions {
     /// tracker, in addition to logging them. The function receives only failures,
     /// errors with a `5xx` status. Errors with a client status, such as a `404`,
     /// are expected outcomes and aren't reported.
+    ///
+    /// A reporter that panics doesn't stop the request. The exception handler logs the panic
+    /// and still sends the error response.
     pub fn report<E: StdError + Send + Sync + 'static>(
         &mut self,
         report: impl Fn(&E) + Send + Sync + 'static,
@@ -295,7 +298,8 @@ impl Exceptions {
         self
     }
 
-    /// Report every failure with the given function, whatever its type.
+    /// Report every failure with the given function, whatever its type. A reporter that
+    /// panics doesn't stop the request, as with [`report`](Self::report).
     ///
     /// Failures are logged at the `error` level too, with the request's
     /// context, so a `tracing` layer added with
