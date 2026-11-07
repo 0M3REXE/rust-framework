@@ -282,6 +282,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 /// ```no_run
 /// use laravel::event::Event;
 /// use laravel::inertia::{self, Response, props};
+/// use laravel::routing::Params;
 ///
 /// #[derive(Event)]
 /// #[event(broadcast(private = "orders.{order_id}", name = "order.updated"))]
@@ -289,7 +290,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 ///     pub order_id: u64,
 /// }
 ///
-/// pub async fn show(order_id: u64) -> laravel::Result<Response> {
+/// pub async fn show(Params(order_id): Params<u64>) -> laravel::Result<Response> {
 ///     inertia::render(
 ///         "Orders/Show",
 ///         props! {
@@ -297,6 +298,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 ///         },
 ///     )
 /// }
+/// # fn web(route: &mut laravel::routing::Router) { route.get("/orders/{order}", show); }
 /// ```
 ///
 /// # Errors
