@@ -235,8 +235,9 @@ impl Deref for Store {
 
 type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Store>> + Send + Sync>;
 
-/// Feature store drivers. `FEATURE_STORE` selects one by name, and only the selected driver's
-/// factory runs, when the application boots. A registration replaces an earlier one of the same
+/// The registry of feature store drivers, from [`Registrar::features`](crate::container::Registrar::features).
+/// `FEATURE_STORE` selects one by name, and only the selected driver's factory runs, when the
+/// application boots. A registration replaces an earlier one of the same
 /// name, including the built-in `memory` and `database` stores.
 ///
 /// ```

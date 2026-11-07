@@ -14,7 +14,8 @@ use crate::numeric::Decimal;
 
 const SHOWN_ROWS: usize = 5;
 
-/// Asserting what a test left in the database, such as the rows a request inserted.
+/// Asserts what a test left in the database, such as the rows a request inserted. Each method
+/// returns a [`DatabaseAssertion`] to await.
 ///
 /// Each assertion reads the table when it's awaited, on the writer of the default
 /// connection or of the one named with [`DatabaseAssertion::connection`]:
@@ -83,7 +84,7 @@ impl InteractsWithDatabase for Application {
     }
 }
 
-/// A pending database assertion. Await it to read the table and assert.
+/// A database assertion, from [`InteractsWithDatabase`]. Await it to read the table and check it.
 ///
 /// # Panics
 ///

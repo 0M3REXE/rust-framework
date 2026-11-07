@@ -21,18 +21,31 @@ use crate::http::client::Attachment;
 use crate::session::{Session, SessionSeed};
 use crate::view::RenderedView;
 
-/// Sending requests to an application in tests.
-/// The test client is a trait, so it isn't part of
-/// [`Application`]'s own API. Tests import it.
+/// Sends requests to the application in tests, without opening a socket. Each method returns a
+/// [`TestRequest`] to customize and await. The trait keeps the test client out of
+/// [`Application`]'s own API, so tests import it, usually through
+/// [`testing::prelude`](super::prelude).
 ///
-/// A URI with a scheme, such as `https://example.com/users`, is a full URL.
-/// Anything else is a path, with or without its leading `/`: `users` requests `/users`.
-/// A path goes to the scheme, host, and port in `APP_URL`, or to the host in a `Host`
-/// header over `APP_URL`'s scheme. Each method panics when the URI is invalid.
+/// ```no_run
+/// use laravel::testing::MakesHttpRequests;
 ///
-/// Requests come from `127.0.0.1`, and send `Sec-Fetch-Site: same-origin`, as a browser
-/// does on the application's own pages, so CSRF protection lets them through. To test the
+/// # async fn test(app: laravel::Application) {
+/// app.get("/posts").await.assert_ok().assert_see("Posts");
+/// # }
+/// ```
+///
+/// A URI with a scheme, such as `https://example.com/users`, is a full URL. Anything else is a
+/// path, with or without its leading `/`, so `users` requests `/users`. A path goes to the
+/// scheme, host, and port in `APP_URL`, or to the host in a `Host` header over `APP_URL`'s
+/// scheme.
+///
+/// Requests come from `127.0.0.1`, and send `Sec-Fetch-Site: same-origin`, as a browser does
+/// on the application's own pages, so CSRF protection lets them through. To test the
 /// protection, send `sec-fetch-site: cross-site` with [`header`](TestRequest::header).
+///
+/// # Panics
+///
+/// Each method panics when the URI is invalid.
 pub trait MakesHttpRequests {
     /// Send a request with any method to the application.
     #[track_caller]
@@ -102,19 +115,29 @@ fn host(uri: &http::Uri, app_url: Option<&Url>) -> HeaderValue {
     HeaderValue::try_from(host).expect("a parsed host is a valid header")
 }
 
-/// A request to send to the application. Await it to boot the application if needed, send the
-/// request and get the response.
+/// A request to send to the application, from [`MakesHttpRequests`]. Its methods add headers,
+/// cookies, a body, a session, or a user. Await it to boot the application if needed, send the
+/// request, and get the [`TestResponse`].
 ///
-/// A response whose body fails part way, as an erroring stream does, fails
-/// the test unless the test asserts the failure with
-/// [`assert_body_failed`](TestResponse::assert_body_failed).
+/// ```no_run
+/// use laravel::testing::MakesHttpRequests;
+///
+/// # async fn test(app: laravel::Application) {
+/// app.post("/api/users")
+///     .header("accept-language", "fr")
+///     .json(serde_json::json!({ "name": "Abigail" }))
+///     .await
+///     .assert_created();
+/// # }
+/// ```
 ///
 /// # Panics
 ///
-/// Awaiting it panics when the application fails to boot, an
-/// [attached](Self::attach) file can't be read or goes with a
-/// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
-/// follows more than ten redirects.
+/// Awaiting it panics when the application fails to boot, or when a problem with its
+/// `#[laravel::auth::page]` handlers stops it from serving requests. It also panics when an
+/// [attached](Self::attach) file can't be read or goes with a [`json`](Self::json) or raw
+/// [`body`](Self::body), and when [`follow_redirects`](Self::follow_redirects) follows more than
+/// ten redirects.
 #[derive(Debug, Clone)]
 #[must_use = "a test request does nothing unless awaited"]
 pub struct TestRequest {
@@ -250,7 +273,8 @@ impl TestRequest {
         }
     }
 
-    /// Send a JSON body, asking for a JSON response.
+    /// Send a JSON body, asking for a JSON response. It sets both `content-type` and `accept` to
+    /// `application/json`.
     ///
     /// # Panics
     ///
@@ -267,7 +291,8 @@ impl TestRequest {
         self
     }
 
-    /// Send a form body.
+    /// Send a form body, as `application/x-www-form-urlencoded`. With [`attach`](Self::attach),
+    /// the fields go in the multipart form instead.
     ///
     /// # Panics
     ///
@@ -305,9 +330,9 @@ impl TestRequest {
         self
     }
 
-    /// Start the request's session with these values, such as a user's cart.
-    /// Keys may use dot notation. The route must start a
-    /// session, as the `web` group does.
+    /// Start the request's session with these values, such as a user's cart. Keys may use dot
+    /// notation, and calling it again adds to the values. The route must start a session, as the
+    /// `web` group does.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -417,7 +442,7 @@ impl TestRequest {
     ///
     /// # Panics
     ///
-    /// Panics after ten redirects, which is likely a redirect loop.
+    /// Awaiting the request panics after ten redirects, which is likely a redirect loop.
     pub fn follow_redirects(mut self) -> Self {
         self.follow_redirects = true;
         self
