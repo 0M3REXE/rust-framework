@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 /// An exact length of time that the framework reports back, such as a queued job's delay or a
 /// process's timeout, or holds in config, such as a session's lifetime. It compares and orders
 /// with spans, such as `5.minutes()`, counting calendar units from `laravel::now()` in UTC, and
-/// with `std::time::Duration`s. It dereferences to a `Duration`, and converts from either.
+/// with `std::time::Duration`s. It dereferences to a `Duration`, and converts from either. A
+/// negative span or `SignedDuration` converts to zero.
 ///
 /// It adds and subtracts like a `Duration`, with another `ExactDuration` or a `Duration`, and
 /// panics the same way on overflow. It serializes as a `Duration` does.

@@ -1,8 +1,13 @@
 //! Reporting and rendering errors.
 //!
+//! When a handler returns an error, the exception handler logs it if it's a failure and renders
+//! it as a response: JSON for requests that expect JSON, and an error page otherwise. Configure
+//! it with [`Exceptions`], and give your own error types a status with the [`Status`] derive.
+//! See [Error handling](https://github.com/laravel/rust-framework/blob/main/docs/errors.md).
+//!
 //! # Rendering
 //!
-//! The handler renders an error where it happens, with the request as the
+//! The exception handler renders an error where it happens, with the request as the
 //! route's handler received it, so a renderer can use what middleware set up,
 //! such as the session. The response then passes back out through the route's
 //! middleware. Headers returned alongside an error, such as
@@ -36,15 +41,15 @@
 //! own, the page shows where the error was converted, or where a panic
 //! happened.
 //!
-//! # Panics
+//! # Panicking handlers
 //!
 //! A handler's panic renders as a `500`, as a returned failure does, and is
 //! reported with the file and line where it happened. A panic in an error
 //! renderer or error page is reported too, and answered with a built-in
 //! `500`: JSON with the panic message in debug mode, whatever the request
 //! accepts, and a plain "Server Error" otherwise. A panic while a streamed
-//! response body is sent comes after the status, so the handler reports it
-//! and ends the response abruptly instead.
+//! response body is sent comes after the status, so the exception handler
+//! reports it and ends the response abruptly instead.
 
 mod boundary;
 mod page;
@@ -135,7 +140,7 @@ type Responder = Arc<dyn Fn(crate::http::Response, &Error, &Request) -> crate::h
 /// after every provider's, so they replace a package's status or renderer
 /// for a type.
 ///
-/// By default, the handler logs server errors. Errors render as JSON for
+/// By default, the exception handler logs server errors. Errors render as JSON for
 /// requests that expect JSON and as an HTML page otherwise, with full
 /// details when `APP_DEBUG` is on.
 ///
@@ -196,9 +201,10 @@ impl Default for Exceptions {
 
 impl Exceptions {
     /// Respond to errors of a type with a status, as a number or a
-    /// [`StatusCode`], when they're converted with `?` rather than created
-    /// with one. Errors with a client status, such as a `402`, are expected
-    /// outcomes. They aren't reported, and they never get the debug page.
+    /// [`StatusCode`], when `?` converts them. A status given when the error is
+    /// created, such as with [`Error::new`], takes precedence. Errors with a client
+    /// status, such as a `402`, are expected outcomes. They aren't reported, and they
+    /// never get the debug page.
     ///
     /// ```
     /// # use laravel::exceptions::Exceptions;
@@ -234,7 +240,7 @@ impl Exceptions {
     /// the error's status. It returns a response, or `None` to fall back to
     /// the next renderer for the type and then the default rendering.
     ///
-    /// The handler uses the response as it is, so give it the status, and render
+    /// The exception handler uses the response as it is, so give it the status, and render
     /// JSON when the request [expects it](Request::expects_json). With
     /// Inertia, render a page with `request.inertia()?.render(..)`.
     ///
@@ -257,7 +263,7 @@ impl Exceptions {
     /// }
     /// ```
     ///
-    /// The handler tries renderers registered later first, so the
+    /// The exception handler tries renderers registered later first, so the
     /// application's renderers replace a package's.
     pub fn render<E, R>(
         &mut self,
@@ -274,8 +280,9 @@ impl Exceptions {
     }
 
     /// Report errors of a type with the given function, such as to an error
-    /// tracker, in addition to logging them. Only failures are reported.
-    /// Errors with a client status, such as a `404`, are expected outcomes.
+    /// tracker, in addition to logging them. The function receives only failures,
+    /// errors with a `5xx` status. Errors with a client status, such as a `404`,
+    /// are expected outcomes and aren't reported.
     pub fn report<E: StdError + Send + Sync + 'static>(
         &mut self,
         report: impl Fn(&E) + Send + Sync + 'static,
@@ -299,8 +306,8 @@ impl Exceptions {
         self
     }
 
-    /// Never report errors of a type. The handler neither logs them nor
-    /// passes them to the reporters.
+    /// Never report errors of a type. The exception handler neither logs them nor
+    /// passes them to the reporters. They still render as usual.
     pub fn dont_report<E: StdError + Send + Sync + 'static>(&mut self) -> &mut Self {
         self.ignored.push(Error::is::<E>);
         self
@@ -327,7 +334,21 @@ impl Exceptions {
     }
 
     /// Adjust every rendered error response, such as to render error pages
-    /// with Inertia.
+    /// with Inertia. The function receives the response, the error, and the
+    /// request, and returns the response to send. Functions run in the order
+    /// they're registered, each with the previous one's response.
+    ///
+    /// ```
+    /// # use laravel::exceptions::Exceptions;
+    /// use laravel::http::header;
+    ///
+    /// fn configure(exceptions: &mut Exceptions) {
+    ///     exceptions.respond(|mut response, _error, _request| {
+    ///         response.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    ///         response
+    ///     });
+    /// }
+    /// ```
     pub fn respond(
         &mut self,
         respond: impl Fn(crate::http::Response, &Error, &Request) -> crate::http::Response + Send + Sync + 'static,

@@ -1,6 +1,6 @@
 //! Password hashing with bcrypt.
 //!
-//! [`make`] hashes a password with the configured [rounds](crate::config::hashing::Hashing::rounds),
+//! Store a hash of each user's password, never the password itself. [`make`] hashes a password with the configured [rounds](crate::config::hashing::Hashing::rounds),
 //! [`check`] verifies a password against a stored hash, and [`needs_rehash`] says when to replace
 //! a stored hash. Bcrypt is slow on purpose, so `make` and `check` run it on Tokio's blocking pool,
 //! and the runtime's worker threads keep serving other requests.
@@ -14,7 +14,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Hashes use bcrypt's `$2y$` format, and `check` also verifies `$2a$` and `$2b$` hashes.
+//! Hashes use bcrypt's `$2y$` format, and `check` also verifies `$2a$` and `$2b$` hashes. See
+//! [Hashing](https://github.com/laravel/rust-framework/blob/main/docs/hashing.md).
 
 use std::fmt;
 use std::ops::RangeInclusive;
@@ -44,7 +45,8 @@ pub(crate) fn valid_rounds(rounds: u32) -> Result<u32, String> {
 /// The most bytes of a password bcrypt uses.
 pub const MAX_PASSWORD_BYTES: usize = 72;
 
-/// Hash a password with the configured rounds, on Tokio's blocking pool.
+/// Hash a password with the configured rounds, on Tokio's blocking pool, and return the
+/// `$2y$` hash to store.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {

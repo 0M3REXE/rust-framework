@@ -10,7 +10,8 @@
 //! ```
 //!
 //! Tests decide the results for their application with [`Lottery::always_win`],
-//! [`Lottery::always_lose`], and [`Lottery::fix`].
+//! [`Lottery::always_lose`], and [`Lottery::fix`]. See
+//! [Lottery](https://github.com/laravel/rust-framework/blob/main/docs/lottery.md).
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};

@@ -1,5 +1,8 @@
-//! String helpers, as methods on every string once [`Str`] is in scope,
-//! and functions for random strings and identifiers:
+//! String helpers, random strings, and identifiers.
+//!
+//! Applications often turn a post's title into a slug, a model's name into a table name, or a
+//! long comment into a preview. [`Str`] adds those helpers as methods on every string, and this
+//! module's functions make random strings, passwords, UUIDs, and ULIDs:
 //!
 //! ```
 //! use laravel::str::Str;
@@ -14,7 +17,7 @@
 //! ```
 //!
 //! [`Str`] is in the [prelude](crate::prelude) too, and works on `String`s
-//! through `&str`.
+//! through `&str`. See [Strings](https://github.com/laravel/rust-framework/blob/main/docs/strings.md).
 
 use std::ops::RangeBounds;
 
@@ -34,33 +37,33 @@ pub use uuid::Uuid;
 /// ```
 /// use laravel::str::Str;
 ///
-/// let name = String::from("Laravel Php Framework");
+/// let name = String::from("Blog Post Title");
 ///
-/// assert_eq!(name.snake(), "laravel_php_framework");
-/// assert_eq!(name.camel(), "laravelPhpFramework");
+/// assert_eq!(name.snake(), "blog_post_title");
+/// assert_eq!(name.camel(), "blogPostTitle");
 /// assert_eq!("app/Http/Kernel.rs".after_last("/"), "Kernel.rs");
 /// ```
 ///
 /// Lengths, positions and widths count characters, not bytes.
 pub trait Str: sealed::Sealed {
     /// In snake case, with words split before each capital letter and at
-    /// whitespace: `LaravelPhpFramework` and `Laravel Php Framework` are
-    /// both `laravel_php_framework`. A string of lowercase letters stays as
+    /// whitespace: `BlogPostTitle` and `Blog Post Title` are
+    /// both `blog_post_title`. A string of lowercase letters stays as
     /// it is.
     #[must_use]
     fn snake(&self) -> String;
 
-    /// In kebab case: `LaravelPhpFramework` is `laravel-php-framework`.
+    /// In kebab case: `BlogPostTitle` is `blog-post-title`.
     #[must_use]
     fn kebab(&self) -> String;
 
     /// In studly case, also called Pascal case, with words split at
     /// whitespace, `-` and `_`:
-    /// `laravel_php_framework` is `LaravelPhpFramework`.
+    /// `blog_post_title` is `BlogPostTitle`.
     #[must_use]
     fn studly(&self) -> String;
 
-    /// In camel case: `laravel_php_framework` is `laravelPhpFramework`.
+    /// In camel case: `blog_post_title` is `blogPostTitle`.
     #[must_use]
     fn camel(&self) -> String;
 
@@ -150,12 +153,12 @@ pub trait Str: sealed::Sealed {
     #[must_use]
     fn between_first(&self, from: &str, to: &str) -> &str;
 
-    /// Without `prefix` at the start, if it's there once:
+    /// Without one `prefix` at the start, if it starts with it:
     /// `"https://laravel.com".chop_start("https://")` is `laravel.com`.
     #[must_use]
     fn chop_start(&self, prefix: &str) -> &str;
 
-    /// Without `suffix` at the end, if it's there once:
+    /// Without one `suffix` at the end, if it ends with it:
     /// `"app/Models/Photograph.rs".chop_end(".rs")` is `app/Models/Photograph`.
     #[must_use]
     fn chop_end(&self, suffix: &str) -> &str;
@@ -204,7 +207,8 @@ pub trait Str: sealed::Sealed {
     fn resembles(&self, pattern: &str) -> bool;
 
     /// Cut to `limit` characters, ending with `...` when it's longer:
-    /// `"The quick brown fox".limit(9)` is `The quick...`.
+    /// `"The quick brown fox".limit(9)` is `The quick...`. The `...` doesn't count toward the
+    /// limit, and whitespace before it is trimmed.
     #[must_use]
     fn limit(&self, limit: usize) -> String;
 
@@ -249,7 +253,8 @@ pub trait Str: sealed::Sealed {
     fn deduplicate(&self, character: char) -> String;
 
     /// The characters in `range` replaced by `character`:
-    /// `"taylor@example.com".mask('*', 3..)` is `tay***************`.
+    /// `"taylor@example.com".mask('*', 3..)` is `tay***************`. The range counts
+    /// characters, and positions past the end are ignored.
     #[must_use]
     fn mask(&self, character: char, range: impl RangeBounds<usize>) -> String;
 

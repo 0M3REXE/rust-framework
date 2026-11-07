@@ -1,7 +1,21 @@
 //! Authenticated encryption with the application's keys.
 //!
-//! An [`Encrypter`] encrypts values with AES, either in CBC mode with an
-//! HMAC-SHA256 MAC or in GCM mode, into a base64-encoded JSON payload.
+//! When you need to store a secret and read it back later, such as a user's token for another
+//! service, encrypt it. [`encrypt_string`] and [`decrypt_string`] encrypt strings with the
+//! application's `APP_KEY`, and [`encrypt`] and [`decrypt`] do the same for any serializable
+//! value, as JSON. Decrypting tries the current key, then each key in `APP_PREVIOUS_KEYS`, so you
+//! can rotate the key without losing data.
+//!
+//! ```no_run
+//! # fn example(token: &str) -> laravel::Result<()> {
+//! let encrypted = laravel::crypt::encrypt_string(token)?;
+//!
+//! assert_eq!(laravel::crypt::decrypt_string(&encrypted)?, token);
+//! # Ok(()) }
+//! ```
+//!
+//! An [`Encrypter`] does the work with explicit keys. It encrypts with AES, either in CBC mode
+//! with an HMAC-SHA256 MAC or in GCM mode, into a base64-encoded JSON payload.
 //!
 //! ```
 //! use laravel::crypt::{Cipher, Encrypter};
@@ -12,6 +26,8 @@
 //! assert_eq!(encrypter.decrypt_string(&payload)?, "secret");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! See [Encryption](https://github.com/laravel/rust-framework/blob/main/docs/encryption.md).
 
 use std::fmt;
 use std::str::FromStr;
@@ -32,11 +48,12 @@ use sha2::Sha256;
 use crate::config::app::App;
 use crate::context::Context;
 
-/// Encrypt a string with the application's key.
+/// Encrypt a string with the application's key, as [`Encrypter::encrypt_string`] does.
 ///
 /// # Errors
 ///
-/// Fails when the application has no valid key.
+/// Fails when the application has no valid key, or the operating system can't provide random
+/// bytes.
 ///
 /// # Panics
 ///
@@ -48,11 +65,13 @@ pub fn encrypt_string(value: &str) -> crate::Result<String> {
         .encrypt_string(value)?)
 }
 
-/// Decrypt a string with the application's keys.
+/// Decrypt a string encrypted with [`encrypt_string`], trying the current key, then each previous
+/// key.
 ///
 /// # Errors
 ///
-/// Fails without a valid key, or when the payload can't be decrypted.
+/// Fails without a valid key, or when the payload can't be decrypted, as
+/// [`Encrypter::decrypt_string`] describes.
 ///
 /// # Panics
 ///
@@ -64,11 +83,12 @@ pub fn decrypt_string(payload: &str) -> crate::Result<String> {
         .decrypt_string(payload)?)
 }
 
-/// Encrypt a serializable value with the application's key.
+/// Encrypt a serializable value with the application's key, as JSON.
 ///
 /// # Errors
 ///
-/// Fails when the application has no valid key.
+/// Fails when the application has no valid key, the value can't be serialized, or the operating
+/// system can't provide random bytes.
 ///
 /// # Panics
 ///
@@ -80,12 +100,11 @@ pub fn encrypt<T: Serialize>(value: T) -> crate::Result<String> {
         .encrypt(value)?)
 }
 
-/// Decrypt a value encrypted with [`encrypt`].
+/// Decrypt a value encrypted with [`encrypt`], trying the current key, then each previous key.
 ///
 /// # Errors
 ///
-/// Fails without a valid key, or when the payload can't be decrypted
-/// into a `T`.
+/// Fails without a valid key, or when the payload can't be decrypted into a `T`.
 ///
 /// # Panics
 ///
@@ -97,7 +116,20 @@ pub fn decrypt<T: DeserializeOwned>(payload: &str) -> crate::Result<T> {
         .decrypt(payload)?)
 }
 
-/// An encryption cipher.
+/// The cipher an [`Encrypter`] uses, set by `APP_CIPHER`. The default is AES-256-CBC.
+///
+/// It parses from its [name](Self::name), ignoring case, and displays in upper case, such as
+/// `AES-256-CBC`.
+///
+/// ```
+/// use laravel::crypt::Cipher;
+///
+/// let cipher: Cipher = "AES-256-GCM".parse()?;
+///
+/// assert_eq!(cipher, Cipher::Aes256Gcm);
+/// assert_eq!(cipher.key_size(), 32);
+/// # Ok::<(), laravel::crypt::KeyError>(())
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cipher {
@@ -172,7 +204,10 @@ impl fmt::Display for Cipher {
     }
 }
 
-/// Encrypts and decrypts values with the application key. Clones share the keys.
+/// Encrypts values with its current key, and decrypts them with the current key or a previous
+/// one. Clones share the keys.
+///
+/// Its debug output shows the cipher, never the keys.
 #[derive(Clone)]
 pub struct Encrypter {
     /// The current key, then the previous keys.
@@ -181,7 +216,7 @@ pub struct Encrypter {
 }
 
 impl Encrypter {
-    /// An encrypter with a key in either of the forms `APP_KEY` takes: the raw key bytes, or
+    /// An encrypter with one key, in either of the forms `APP_KEY` takes: the raw key bytes, or
     /// `base64:` and the encoded key, as [`generate_key`](Self::generate_key) returns.
     ///
     /// ```
@@ -205,11 +240,11 @@ impl Encrypter {
         })
     }
 
-    /// An encrypter for the application's key, cipher and previous keys.
+    /// An encrypter for the application's key, cipher, and previous keys.
     ///
     /// # Errors
     ///
-    /// Fails when there's no key, or a key is invalid for the cipher.
+    /// Fails when there's no key, or the key or a previous key isn't valid for the cipher.
     pub fn from_config(app: &App) -> Result<Self, KeyError> {
         let key = parse_key(app.key.as_deref().ok_or(KeyError::Missing)?.as_bytes())?;
         app.cipher.validate_key(&key)?;
@@ -271,12 +306,13 @@ impl Encrypter {
         self.encrypt_bytes(value.as_bytes())
     }
 
-    /// Decrypt a string.
+    /// Decrypt a string encrypted with [`encrypt_string`](Self::encrypt_string), trying the
+    /// current key, then each previous key.
     ///
     /// # Errors
     ///
-    /// Fails when the payload is invalid, was tampered with, or was
-    /// encrypted with another key.
+    /// Fails when the payload is invalid, was tampered with, was encrypted with another key, or
+    /// doesn't hold UTF-8 text.
     pub fn decrypt_string(&self, payload: &str) -> Result<String, DecryptError> {
         String::from_utf8(self.decrypt_bytes(payload)?).map_err(|_| DecryptError::Failed)
     }
@@ -295,7 +331,8 @@ impl Encrypter {
         self.encrypt_bytes(&json)
     }
 
-    /// Decrypt a value encrypted with [`Encrypter::encrypt`].
+    /// Decrypt a value encrypted with [`encrypt`](Self::encrypt), trying the current key, then
+    /// each previous key.
     ///
     /// # Errors
     ///
@@ -571,10 +608,12 @@ pub enum DecryptError {
     /// The payload isn't an encrypted payload.
     #[error("The payload is invalid.")]
     InvalidPayload,
-    /// The payload was tampered with, or encrypted with another key.
+    /// A CBC payload's MAC doesn't match any key, so it was tampered with or encrypted with another
+    /// key.
     #[error("The MAC is invalid.")]
     InvalidMac,
-    /// Decryption failed.
+    /// The ciphertext didn't decrypt, or the plaintext isn't the expected string or type. A GCM
+    /// payload that was tampered with or encrypted with another key fails this way.
     #[error("Could not decrypt the data.")]
     Failed,
 }

@@ -27,6 +27,12 @@ use jiff::{Span, Timestamp, Unit, Zoned};
 /// Calendar checks, such as [`is_today`](Self::is_today), use a [`Zoned`]'s
 /// own timezone, and UTC for a [`Timestamp`]. To check a user's day, convert
 /// first: `timestamp.in_tz("America/Chicago")?.is_today()`.
+///
+/// # Panics
+///
+/// The methods that compare with now, such as [`is_past`](Self::is_past),
+/// [`is_today`](Self::is_today), and [`for_humans`](Self::for_humans), panic
+/// outside the application, as [`now`](crate::now) does.
 pub trait Dates: Sized {
     /// Whether it's before now. A [`civil::Date`](Date) is past once its day ends.
     #[must_use]
