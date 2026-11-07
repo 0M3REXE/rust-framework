@@ -357,6 +357,9 @@ impl ApplicationBuilder {
     /// | `BCRYPT_ROUNDS` | `4` |
     /// | `QUEUE_CONNECTION` | `sync` |
     ///
+    /// The `testing` environment also sends every queued job to the default connection, even a
+    /// job that names its own, so queued work runs during the test.
+    ///
     /// To set other variables, or replace these, use
     /// [`with_env`](Self::with_env) or [`with_envs`](Self::with_envs).
     pub fn for_testing(self, base_path: impl AsRef<Path>) -> Self {
@@ -974,7 +977,12 @@ fn assemble(
     shared.services.insert(Arc::new(crate::auth::social::Fakes::default()));
     shared.services.insert(Arc::new(crate::notification::Fakes::default()));
     if !queue_bound {
-        let manager = crate::queue::QueueManager::new(&shared.config.queue, queue, shared.services.container());
+        let manager = crate::queue::QueueManager::new(
+            &shared.config.queue,
+            queue,
+            shared.services.container(),
+            shared.config.app.env == crate::config::app::Environment::Testing,
+        );
         shared.services.insert(Arc::new(manager));
     }
     crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;

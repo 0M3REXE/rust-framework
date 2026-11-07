@@ -360,12 +360,16 @@ pub struct QueueManager {
     drivers: Factories,
     created: Mutex<HashMap<String, Arc<LazyConnection>>>,
     services: Container,
+    /// Whether the application runs in the `testing` environment, where every job goes to the
+    /// default connection.
+    testing: bool,
 }
 
 impl QueueManager {
-    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
+    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container, testing: bool) -> Self {
         Self {
             config: config.clone(),
+            testing,
             fakes: Arc::default(),
             drivers,
             created: Mutex::default(),
@@ -416,7 +420,26 @@ impl QueueManager {
         }
     }
 
+    /// The connection a job sent to `connection` goes to. In the `testing` environment it's the
+    /// default connection, `sync` unless the test sets `QUEUE_CONNECTION`, so jobs, chains,
+    /// batches, and queued listeners, mail, and notifications that name their own connection
+    /// still run inline. The named connection must still be defined.
+    fn target<'a>(&'a self, connection: &'a str) -> Result<&'a str> {
+        self.connection(connection)?;
+
+        Ok(if self.testing { &self.config.default } else { connection })
+    }
+
+    /// Whether a job sent to `connection` runs as it's sent, on a `sync` connection.
+    pub(crate) fn runs_inline(&self, connection: &str) -> Result<bool> {
+        Ok(matches!(
+            self.connection(self.target(connection)?)?,
+            ConnectionConfig::Sync
+        ))
+    }
+
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
+        let connection = self.target(connection)?;
         match self.connection(connection)? {
             ConnectionConfig::Discard => Ok(()),
             ConnectionConfig::Sync => payload.run_once(connection, queue).await,
@@ -430,6 +453,7 @@ impl QueueManager {
     }
 
     pub(crate) async fn bulk(&self, connection: &str, queue: &str, payloads: &[Payload]) -> Result<()> {
+        let connection = self.target(connection)?;
         if matches!(self.connection(connection)?, ConnectionConfig::Discard) {
             return Ok(());
         }

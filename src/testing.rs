@@ -211,8 +211,9 @@ impl Application {
     /// Run `listener` with `event` in a fresh context of the application, resolving its services
     /// as a dispatch would. The event's other listeners don't run.
     ///
-    /// A queued listener pushes its job as a dispatch would. On the `sync` connection, which
-    /// tests use by default, the job runs before this returns.
+    /// A queued listener pushes its job as a dispatch would. The `testing` environment sends every
+    /// job to the default connection, `sync` unless the test sets `QUEUE_CONNECTION`, even when the
+    /// listener names its own, so the job runs before this returns.
     ///
     /// # Errors
     ///

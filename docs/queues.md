@@ -1243,7 +1243,7 @@ queue.add_connection(
 <a name="testing"></a>
 ## Testing
 
-When testing code that dispatches jobs, you'll usually want to check that the job was dispatched without running it, then test the job on its own. Tests use the `sync` connection, so jobs that you don't fake run as soon as they're dispatched.
+When testing code that dispatches jobs, you'll usually want to check that the job was dispatched without running it, then test the job on its own. Tests run every job on the `sync` connection, including jobs, chains, batches, and queued mail and notifications that name their own connection, so jobs that you don't fake run as soon as they're dispatched. A fake still records the connection the job names. To test against a real queue, set `QUEUE_CONNECTION` in the test, and every job goes there instead.
 
 <a name="faking-the-queue"></a>
 ### Faking the queue

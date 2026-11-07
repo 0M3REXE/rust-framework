@@ -390,7 +390,7 @@ async fn customers_get_a_receipt(app: Application) -> laravel::Result<()> {
 }
 ```
 
-`app.listener` returns the listener's error. For a queued listener, it pushes the job as a dispatch would. Tests use the `sync` queue connection, so the job runs before `app.listener` returns.
+`app.listener` returns the listener's error. For a queued listener, it pushes the job as a dispatch would. Tests run every job on the `sync` queue connection, even a listener's job with its own `connection`, so the job runs before `app.listener` returns.
 
 <a name="testing-queued-listeners"></a>
 ### Testing queued listeners

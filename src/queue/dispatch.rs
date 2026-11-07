@@ -10,7 +10,6 @@ use super::job::__Registration;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::Result;
-use crate::config::queue::ConnectionConfig;
 use crate::container::Inject;
 use crate::context::Context;
 use crate::time::Moment;
@@ -258,7 +257,7 @@ async fn send_bulk(manager: Inject<QueueManager>, payloads: Vec<(Payload, String
     let mut target: Option<(String, String)> = None;
     let mut group = Vec::new();
     for (payload, connection, queue) in payloads {
-        let alone = payload.debounce_id.is_some() || matches!(manager.connection(&connection)?, ConnectionConfig::Sync);
+        let alone = payload.debounce_id.is_some() || manager.runs_inline(&connection)?;
         if alone {
             flush(&manager, target.take(), &mut group).await?;
             send(manager.clone(), payload, connection, queue, None).await?;
