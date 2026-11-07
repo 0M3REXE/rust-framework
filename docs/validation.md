@@ -839,7 +839,7 @@ pub struct StorePost {
 }
 ```
 
-The rules query the model's table on the model's [database connection](database.md), so they need a database driver feature, such as `database-postgres`. The field's type must match the column's type, so a `String` field with `exists(Category::id)` doesn't compile.
+The rules query the model's table on the model's [database connection](database.md), so they need a database driver feature, such as `database-postgres`. They run only when the field's earlier rules pass, so an address that fails `email` gets only that error, without a query. The field's type must match the column's type, so a `String` field with `exists(Category::id)` doesn't compile.
 
 For a table without a model, pass the table's name and then the column's name, as in `exists("categories", "id")`. Without a column name, the rule uses the field's Rust name, so `unique("posts")` on `slug` checks `posts.slug`. A table name always queries the default connection.
 

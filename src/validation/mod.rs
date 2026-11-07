@@ -1221,6 +1221,10 @@ async fn validate_rules(
         if !rule.implicit() && skips_ordinary_rules(field.value, nullable) && !field.has_file() {
             continue;
         }
+        // As in Laravel Classic, a field that already failed isn't looked up, so it gets one error...
+        if rule.queries_database() && validation.errors.errors().contains_key(field.name) {
+            continue;
+        }
         match rule.validate(field).await {
             Ok(()) => {}
             Err(RuleError::Invalid(message)) => {
