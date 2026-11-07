@@ -92,9 +92,9 @@ impl HeaderTarget for PendingHeaders {
 /// type whose [`PendingHeaders`] field is named.
 macro_rules! header_methods {
     ($($field:ident)?) => {
-        /// Send a cookie with this response. A `(name, value)` pair uses
-        /// the default attributes. A [`Cookie`](crate::cookie::Cookie) sets its own.
-        /// Replaces a cookie with the same name, path and domain.
+        /// Send a cookie with this response. A `(name, value)` pair uses the default attributes,
+        /// and a [`Cookie`](crate::cookie::Cookie) sets its own. It replaces a cookie this
+        /// response already sends with the same name, path, and domain.
         ///
         /// ```
         /// use laravel::http::{Redirect, Response};
@@ -149,8 +149,10 @@ macro_rules! header_methods {
             self
         }
 
-        /// Send several headers with the response:
-        /// `.with_headers([("x-one", "1"), ("x-two", "2")])`.
+        /// Send several headers with the response, as in
+        /// `.with_headers([("x-one", "1"), ("x-two", "2")])`. Each replaces any header of the
+        /// same name, so of two with one name, the last wins.
+
         ///
         /// A name or value that isn't a valid header fails the response with
         /// a `500` error when it's sent.
