@@ -112,7 +112,13 @@ impl<DB: Backend> Source<'_, DB> {
     }
 }
 
-/// A raw SQL query bound to a logical connection or a borrowed writer transaction.
+/// A raw SQL query on a connection of one `SQLx` backend, or in a transaction it borrows.
+///
+/// Start one with [`Connection::query`] or [`Transaction::query`](super::Transaction::query), using
+/// the backend's own placeholders. Nothing runs until you call one of the methods that execute it,
+/// which return `DB`'s native rows and results. Reads go to a read replica when the connection has
+/// one, unless a transaction, a sticky write, or [`use_write_connection`](Self::use_write_connection)
+/// sends them to the writer. Writes and every `_returning` method use the writer.
 #[must_use = "a query does nothing until it is executed"]
 pub struct Query<'c, DB: Backend> {
     source: Source<'c, DB>,
@@ -152,7 +158,8 @@ impl<'c, DB: Backend> Query<'c, DB> {
         }
     }
 
-    /// Bind a value using `SQLx`'s native encoders. Never interpolate user input into SQL.
+    /// Bind `value` to the next placeholder with `SQLx`'s encoder for `DB`. Query listeners see its
+    /// type but not its value. Bind user input this way instead of writing it into the SQL.
     pub fn bind<'t, T: Encode<'t, DB> + Type<DB>>(self, value: T) -> Self {
         self.push(value, None)
     }
@@ -202,22 +209,24 @@ impl<'c, DB: Backend> Query<'c, DB> {
         self.location
     }
 
-    /// Explicitly disclose a binding's Debug representation in diagnostics. Never use this for secrets.
+    /// Bind `value` to the next placeholder, and show its `Debug` output to query listeners and in
+    /// errors. Never use this for passwords, tokens, or other secrets.
     pub fn bind_visible<'t, T: Encode<'t, DB> + Type<DB> + std::fmt::Debug>(self, value: T) -> Self {
         let shown = format!("{value:?}");
         self.push(value, Some(shown))
     }
 
-    /// Replay this complete non-streaming query once after a classified lost connection.
-    /// Use this only for idempotent operations. A disconnected server may already have applied the first attempt.
-    /// Transactions and cursors never replay, even when this option is requested.
+    /// Run the query once more, on a new connection, when the connection is lost while it runs.
+    ///
+    /// Use it only for a query that's safe to run twice, because the server may have run the first
+    /// attempt before the connection broke. Queries in a transaction and cursors never run twice.
     pub const fn retry_on_lost_connection(mut self) -> Self {
         self.replay = true;
         self
     }
 
-    /// Use the writer for this query's reads, including locking reads and `INSERT ... RETURNING`.
-    /// Writes and transaction queries always use the writer regardless of this setting.
+    /// Run this query on the writer, such as a `SELECT ... FOR UPDATE`. Writes and queries in a
+    /// transaction always use the writer.
     pub const fn use_write_connection(mut self) -> Self {
         self.force_write = true;
         self
@@ -284,12 +293,13 @@ enum Access<T> {
     WriteIf(fn(&T) -> bool),
 }
 
-/// One native completion group, including empty groups and affected-only completions.
+/// One result set from [`Query::select_result_sets`], including sets with no rows.
 #[non_exhaustive]
 pub struct ResultSet<DB: Backend> {
-    /// Rows preceding this completion.
+    /// The set's rows.
     pub rows: Vec<DB::Row>,
-    /// Native completion metadata, including affected rows and driver-specific insert IDs.
+    /// The set's native result, with its affected-row count and, on MySQL and SQLite, the last
+    /// inserted ID.
     pub result: DB::QueryResult,
 }
 
@@ -311,20 +321,24 @@ where
     for<'s> &'s mut DB::Connection: Executor<'s, Database = DB>,
     DB::Arguments: sqlx::IntoArguments<DB>,
 {
-    /// Fetch all rows using the reader unless this scope or query requires the writer.
-    /// This method does not mark records modified, even for SQL with side effects.
+    /// Run the query as a read and return every row. It doesn't count as a write for sticky reads,
+    /// even when the SQL has side effects.
     ///
     /// # Errors
-    /// Fails on connection, binding, or SQL execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the query
+    /// fails.
     pub async fn select(self) -> Result<Vec<DB::Row>> {
         self.run(Access::Read, |connection, query| Box::pin(query.fetch_all(connection)))
             .await
     }
 
-    /// Fetch an optional row using the same routing as `select`.
+    /// Run the query as a read and return its first row, or `None` when it returns no rows.
     ///
     /// # Errors
-    /// Fails on connection, binding, or SQL execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the query
+    /// fails.
     pub async fn select_one(self) -> Result<Option<DB::Row>> {
         self.run(Access::Read, |connection, query| {
             Box::pin(query.fetch_optional(connection))
@@ -332,7 +346,8 @@ where
         .await
     }
 
-    /// Fetch the first row's only column, or `None` for no rows. SQL NULL requires an optional value type.
+    /// Run the query as a read and return its first row's only column, or `None` when it returns no
+    /// rows. Read a column that can be NULL as `Option<T>`.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -342,7 +357,9 @@ where
     /// ```
     ///
     /// # Errors
-    /// Fails on execution or decoding errors, or when the first row contains more than one column.
+    ///
+    /// Returns the query's error, or an error when the row has more than one column or its value
+    /// doesn't decode as `T`.
     pub async fn scalar<T>(self) -> Result<Option<T>>
     where
         T: for<'r> Decode<'r, DB> + Type<DB>,
@@ -362,12 +379,16 @@ where
             .transpose()
     }
 
-    /// Collect every native result completion from a prepared query, including stored procedure calls.
-    /// The result keeps empty result sets, affected-only groups and a procedure's final completion.
-    /// Use `use_write_connection` for calls with side effects. This read does not mark records modified.
+    /// Run the query as a read and return every result set, such as from a stored procedure call.
+    /// Sets with no rows, including a procedure's final status, are kept.
+    ///
+    /// It doesn't count as a write for sticky reads, so call
+    /// [`use_write_connection`](Self::use_write_connection) first for a procedure that writes.
     ///
     /// # Errors
-    /// Fails on acquisition, binding or query execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the query
+    /// fails.
     pub async fn select_result_sets(self) -> Result<Vec<ResultSet<DB>>> {
         self.run(Access::Read, |connection, query| {
             Box::pin(collect_sets(connection.fetch_many(query)))
@@ -375,21 +396,28 @@ where
         .await
     }
 
-    /// Execute on the writer and return the native result. The method marks records modified before
-    /// execution, so zero-row statements and execution failures after acquisition count too.
+    /// Run a statement on the writer, such as DDL, and return its native result.
+    ///
+    /// The statement counts as a write for sticky reads as soon as it starts, so it counts even when
+    /// it changes no rows or fails.
     ///
     /// # Errors
-    /// Fails on connection, binding, or SQL execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the statement
+    /// fails.
     pub async fn statement(self) -> Result<DB::QueryResult> {
         self.run(Access::Write, |connection, query| Box::pin(query.execute(connection)))
             .await
     }
 
-    /// Execute unprepared SQL on the writer, including multiple statements where the backend permits them.
-    /// The method rejects bindings. Successful execution marks records modified even when no rows are affected.
+    /// Run SQL on the writer without preparing it, such as several statements separated by
+    /// semicolons where the backend allows them. The query can't have bindings. Once it succeeds, it
+    /// counts as a write for sticky reads.
     ///
     /// # Errors
-    /// Fails on bindings, connection, or SQL execution errors.
+    ///
+    /// Returns an error when the query has bindings, a connection can't be acquired, or the SQL
+    /// fails.
     pub async fn unprepared(self) -> Result<DB::QueryResult> {
         if !self.bindings.is_empty() {
             return Err(crate::abort_with(
@@ -403,17 +431,21 @@ where
         .await
     }
 
-    /// Execute an insert with statement-style routing and modification bookkeeping.
+    /// Run an insert on the writer and return its native result. Like [`Self::statement`], it counts
+    /// as a write for sticky reads as soon as it starts.
     ///
     /// # Errors
-    /// Fails on connection, binding, or SQL execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the insert
+    /// fails.
     pub async fn insert(self) -> Result<DB::QueryResult> {
         self.statement().await
     }
 
-    /// Execute an insert on the writer and fetch its first returned row, or `None` for no rows.
-    /// Supply the SQL's `RETURNING` clause explicitly on a backend that supports it.
-    /// Modification bookkeeping matches [`Self::insert`], including failures and zero-row inserts.
+    /// Run an insert on the writer and return the first row its `RETURNING` clause returns, or `None`.
+    ///
+    /// Write the `RETURNING` clause yourself. PostgreSQL, SQLite, and MariaDB support it, and MySQL
+    /// doesn't. Like [`Self::insert`], it counts as a write for sticky reads as soon as it starts.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -424,50 +456,68 @@ where
     /// ```
     ///
     /// # Errors
-    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the insert
+    /// fails, such as on a database without `RETURNING`.
     pub async fn insert_returning(self) -> Result<Option<DB::Row>> {
         Ok(self.returning(true, 1).await?.into_iter().next())
     }
 
-    /// Execute an insert and collect every returned row. Supply `RETURNING` explicitly.
-    /// Routing and modification bookkeeping match [`Self::insert_returning`].
+    /// Run an insert on the writer and return every row its `RETURNING` clause returns. See
+    /// [`Self::insert_returning`].
     ///
     /// # Errors
-    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the insert
+    /// fails.
     pub async fn insert_returning_all(self) -> Result<Vec<DB::Row>> {
         self.returning(true, usize::MAX).await
     }
 
-    /// Execute an update on the writer and return its first row, or `None`.
-    /// Supply `RETURNING` explicitly. Only a positive native affected-row count marks records modified.
-    /// The method consumes all results before returning and discards additional rows.
+    /// Run an update on the writer and return the first row its `RETURNING` clause returns, or
+    /// `None`. The update runs to completion, and other returned rows are discarded.
+    ///
+    /// Write the `RETURNING` clause yourself. PostgreSQL and SQLite support it on updates. The
+    /// update counts as a write for sticky reads only when it changes a row.
     ///
     /// # Errors
-    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the update
+    /// fails, such as on a database without `RETURNING`.
     pub async fn update_returning(self) -> Result<Option<DB::Row>> {
         Ok(self.returning(false, 1).await?.into_iter().next())
     }
 
-    /// Execute an update and collect every returned row, with [`Self::update_returning`] bookkeeping.
+    /// Run an update on the writer and return every row its `RETURNING` clause returns. See
+    /// [`Self::update_returning`].
     ///
     /// # Errors
-    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the update
+    /// fails.
     pub async fn update_returning_all(self) -> Result<Vec<DB::Row>> {
         self.returning(false, usize::MAX).await
     }
 
-    /// Execute a delete and return its first row, with [`Self::update_returning`] bookkeeping.
+    /// Run a delete on the writer and return the first row its `RETURNING` clause returns, or `None`.
+    /// PostgreSQL, SQLite, and MariaDB support `RETURNING` on deletes. The delete counts as a write
+    /// for sticky reads only when it removes a row.
     ///
     /// # Errors
-    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the delete
+    /// fails, such as on a database without `RETURNING`.
     pub async fn delete_returning(self) -> Result<Option<DB::Row>> {
         self.update_returning().await
     }
 
-    /// Execute a delete and collect every returned row, with [`Self::update_returning`] bookkeeping.
+    /// Run a delete on the writer and return every row its `RETURNING` clause returns. See
+    /// [`Self::delete_returning`].
     ///
     /// # Errors
-    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the delete
+    /// fails.
     pub async fn delete_returning_all(self) -> Result<Vec<DB::Row>> {
         self.update_returning_all().await
     }
@@ -497,12 +547,12 @@ where
         .map(|(rows, _)| rows)
     }
 
-    /// Execute an insert on the writer and return its first generated integer ID.
-    /// PostgreSQL and SQLite require an explicit `RETURNING` clause with exactly one integer column.
-    /// MySQL uses native auto-increment metadata instead, without a `RETURNING` clause.
-    /// `None` means no returned row, or no MySQL generated ID. This method does not rewrite SQL.
-    /// Use [`Self::insert_returning`] for UUIDs, other key types or multiple returned columns.
-    /// Modification bookkeeping matches [`Self::insert`].
+    /// Run an insert on the writer and return the integer ID of the row it created.
+    ///
+    /// On PostgreSQL and SQLite, add `RETURNING id` with exactly one integer column. On MySQL and
+    /// MariaDB, leave it off, and the ID comes from the auto-increment column. `None` means the insert
+    /// returned no row, or MySQL generated no ID. For UUIDs, other key types, or several columns, use
+    /// [`Self::insert_returning`].
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -513,7 +563,9 @@ where
     /// ```
     ///
     /// # Errors
-    /// Fails on execution or decoding errors, multiple returned columns, or MySQL IDs above `i64::MAX`.
+    ///
+    /// Returns the insert's error, or an error when it returns more than one column, a NULL or
+    /// non-integer ID, or a MySQL ID above `i64::MAX`.
     pub async fn insert_returning_id(self) -> Result<Option<i64>>
     where
         i64: for<'r> Decode<'r, DB> + Type<DB>,
@@ -553,10 +605,13 @@ where
             .transpose()
     }
 
-    /// Execute on the writer, returning affected rows. Only a positive count marks records modified.
+    /// Run an update on the writer and return the number of rows it affected. It counts as a write
+    /// for sticky reads only when that number is above 0.
     ///
     /// # Errors
-    /// Fails on connection, binding, or SQL execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the update
+    /// fails.
     pub async fn update(self) -> Result<u64> {
         self.run(Access::WriteIf(|count| *count > 0), |connection, query| {
             Box::pin(async move { query.execute(connection).await.map(|result| DB::rows_affected(&result)) })
@@ -564,10 +619,13 @@ where
         .await
     }
 
-    /// Execute a delete with affected-row-style routing and modification bookkeeping.
+    /// Run a delete on the writer and return the number of rows it removed. It counts as a write for
+    /// sticky reads only when that number is above 0.
     ///
     /// # Errors
-    /// Fails on connection, binding, or SQL execution errors.
+    ///
+    /// Returns an error when a connection can't be acquired, a value can't be bound, or the delete
+    /// fails.
     pub async fn delete(self) -> Result<u64> {
         self.update().await
     }
@@ -658,26 +716,34 @@ where
         Ok(value)
     }
 
-    /// Stream rows to an async callback sequentially, without collecting the complete result.
-    /// Outside a transaction, the query keeps its pool connection checked out while callbacks run, and
-    /// releases it on completion, error or cancellation. Inside a transaction on PostgreSQL, the callback
-    /// can run other queries in the transaction. [`Self::cursor`] describes how each database reads the
-    /// rows there. Routing and replay behavior match [`Self::cursor`].
+    /// Run the query as a read and call `callback` on each row in turn, without loading every row
+    /// into memory.
+    ///
+    /// Outside a transaction, the query keeps its pooled connection while the callback runs, and
+    /// returns it when the rows end, an error stops them, or the future drops. Inside a transaction on
+    /// PostgreSQL, the callback may run other queries in the transaction. [`Self::cursor`] describes
+    /// how each database reads rows in a transaction.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
     /// # async fn example(connection: laravel::db::Connection<laravel::db::sqlx::Sqlite>) -> laravel::Result<()> {
     /// use laravel::db::sqlx::Row;
-    /// connection.query("SELECT email FROM users").each(|row| async move {
-    ///     let email: String = row.try_get("email")?;
-    ///     println!("{email}");
-    ///     Ok(())
-    /// }).await?;
+    ///
+    /// connection
+    ///     .query("SELECT email FROM users")
+    ///     .each(|row| async move {
+    ///         let email: String = row.try_get("email")?;
+    ///         println!("{email}");
+    ///
+    ///         Ok(())
+    ///     })
+    ///     .await?;
     /// # Ok(()) }
     /// ```
     ///
     /// # Errors
-    /// Stops at the first acquisition, binding, query or callback error and returns it.
+    ///
+    /// Stops at the first acquisition, binding, query, or callback error and returns it.
     pub async fn each<F, Fut>(self, mut callback: F) -> Result<()>
     where
         F: FnMut(DB::Row) -> Fut,
@@ -691,12 +757,15 @@ where
         Ok(())
     }
 
-    /// Stream rows incrementally. Polling restores the creating application context and tracing span.
-    /// Cursors never replay SQL. The cursor records the query at its first rows or empty completion,
-    /// so consumer delays do not count. The stream yields an error once and then ends.
+    /// Run the query as a read and return a stream of its rows, read as you poll it.
     ///
-    /// Outside a transaction, the cursor keeps one pooled connection until exhaustion or drop. Inside a
-    /// transaction, it uses the transaction's connection:
+    /// The stream runs in the application context and tracing span it was created in. It never runs
+    /// the query twice, even with [`retry_on_lost_connection`](Self::retry_on_lost_connection). Query
+    /// listeners see the query when its first rows arrive, so time spent between polls doesn't count
+    /// toward [`QueryInfo::elapsed`]. The stream yields an error once and then ends.
+    ///
+    /// Outside a transaction, the cursor keeps one pooled connection until its rows end or it drops.
+    /// Inside a transaction, it uses the transaction's connection:
     ///
     /// - PostgreSQL declares a server-side cursor and fetches 1000 rows at a time, leaving the
     ///   connection free for other queries in the transaction between batches. The cursor reads the
