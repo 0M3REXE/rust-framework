@@ -7,16 +7,16 @@
     - [Choosing a connection](#choosing-a-connection)
     - [Other commands and return types](#other-commands-and-return-types)
 - [Pipelines and transactions](#pipelines-and-transactions)
-- [Lua scripts](#lua-scripts)
-- [Blocking commands](#blocking-commands)
+    - [Lua scripts](#lua-scripts)
 - [Pub / Sub](#pubsub)
+- [Blocking commands](#blocking-commands)
 - [Lost connections](#lost-connections)
-- [Managing connections at runtime](#managing-connections-at-runtime)
+- [Adding connections at runtime](#adding-connections-at-runtime)
 
 <a name="introduction"></a>
 ## Introduction
 
-[Redis](https://redis.io) is a fast key-value store, and a good home for counters, leaderboards, locks, and state that every server shares. Laravel Rust gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
+Once your application runs on more than one server, a value that every request reads and writes, such as a post's view count, has to live somewhere every server can reach. [Redis](https://redis.io) is an in-memory key-value store. Its keys hold strings, hashes, lists, sets, and sorted sets, so it's a good fit for counters, leaderboards, and locks. Laravel Rust gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
 
 Redis support is the `redis` Cargo feature, which is off by default. Enable it in your `Cargo.toml`:
 
@@ -25,7 +25,7 @@ Redis support is the `redis` Cargo feature, which is off by default. Enable it i
 laravel-rust = { path = "../rust-framework", features = ["redis"] }
 ```
 
-Without the feature, the `laravel::redis` module doesn't exist. The [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) can also keep their data in Redis, with their `redis` store or driver.
+Without the feature, the `laravel::redis` module doesn't exist. The feature also lets the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) keep their data in Redis.
 
 <a name="configuration"></a>
 ## Configuration
@@ -39,7 +39,7 @@ Your application's Redis settings live in `config.redis`. It defines two connect
 
 The cache uses its own database, so clearing the cache doesn't erase your application's data. A database in the URL, such as the `2` in `redis://redis.internal:6379/2`, applies to both connections instead, so leave it out unless you want them to share one.
 
-Put everything else in the URL. `redis://` connects over TCP, `rediss://` over TLS, and `redis+unix:///run/redis.sock` over a Unix socket. Credentials go in the URL too:
+The URL also holds the scheme, the host, and any credentials. `redis://` connects over TCP, `rediss://` over TLS, and `redis+unix:///run/redis.sock` over a Unix socket:
 
 ```ini
 REDIS_URL=rediss://app:secret@redis.internal:6380
@@ -47,7 +47,10 @@ REDIS_URL=rediss://app:secret@redis.internal:6380
 
 Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/`, and `#`, so the password `p@ss` becomes `p%40ss`.
 
-To add a connection, edit the skeleton's `src/config/redis.rs` [config file](configuration.md#config-files). This one adds a `reports` connection:
+> [!WARNING]
+> Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other's jobs.
+
+To add a connection, edit the skeleton's `src/config/redis.rs` [config file](configuration.md#config-files). This one adds a `reports` connection on database 2:
 
 ```rust
 // src/config/redis.rs
@@ -64,12 +67,12 @@ fn redis(env: &Env) -> Redis {
 }
 ```
 
-Each connection waits up to 1 second to connect and 5 seconds for each command's response. The defaults are fine for most applications, and a `ConnectionConfig`'s `connect_timeout` and `response_timeout` methods change them, as in `.response_timeout(10.seconds())`.
+Each connection waits up to 1 second to connect and 5 seconds for each command's response. These defaults are fine for most applications. To change them, call `connect_timeout` or `response_timeout` on the `ConnectionConfig`, as in `.response_timeout(10.seconds())`.
 
 <a name="clusters"></a>
 ### Clusters
 
-For a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/), list some of its nodes. The client discovers the rest:
+When one Redis server can't hold all your data, you may spread it across a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/). In `src/config/redis.rs`, list some of the cluster's nodes, and the client discovers the rest:
 
 ```rust
 redis.add_connection("sessions", ConnectionConfig::cluster([
@@ -78,7 +81,7 @@ redis.add_connection("sessions", ConnectionConfig::cluster([
 ]));
 ```
 
-A cluster has only database 0. Commands that touch several keys, and transactions, must keep their keys in one hash slot, so give related keys a hash tag, such as `{user:42}:name` and `{user:42}:email`. Cluster connections don't support [blocking commands](#blocking-commands) or [Pub / Sub](#pubsub).
+A cluster has only database 0. Commands that touch several keys, and transactions, must keep their keys in one hash slot, so give related keys a hash tag, such as `{user:42}:name` and `{user:42}:email`. Cluster connections don't support [Pub / Sub](#pubsub) or [blocking commands](#blocking-commands).
 
 <a name="running-commands"></a>
 ## Running commands
@@ -104,9 +107,9 @@ let name = redis::default_connection()?.get("name").await?;
 let names = redis::default_connection()?.lrange("names", 5, 10).await?;
 ```
 
-To give a key a lifetime, use `set_ex(key, value, seconds)` or `expire(key, seconds)`. They take whole seconds, not a span such as `5.minutes()`.
+To give a key a lifetime, use `set_ex(key, value, seconds)` or `expire(key, seconds)`. Both take whole seconds, such as `300`, not a span such as `5.minutes()`.
 
-Redis stores strings, so serialize structured values yourself, for example as JSON:
+Redis stores strings, so serialize structured values yourself. These handlers store a user's preferences as JSON and read them back:
 
 ```rust
 use laravel::redis::{self, Commands};
@@ -116,15 +119,19 @@ pub struct Preferences {
     pub theme: String,
 }
 
-let mut redis = redis::default_connection()?;
+pub async fn update(Params(id): Params<i64>, Json(preferences): Json<Preferences>) -> laravel::Result<()> {
+    let json = serde_json::to_string(&preferences)?;
 
-redis.set("preferences:42", serde_json::to_string(&Preferences { theme: "dark".into() })?).await?;
+    redis::default_connection()?.set(format!("user:{id}:preferences"), json).await?;
 
-let preferences: Option<Preferences> = redis
-    .get("preferences:42")
-    .await?
-    .map(|json| serde_json::from_str(&json))
-    .transpose()?;
+    Ok(())
+}
+
+pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Option<Preferences>>> {
+    let json = redis::default_connection()?.get(format!("user:{id}:preferences")).await?;
+
+    Ok(Json(json.map(|json| serde_json::from_str(&json)).transpose()?))
+}
 ```
 
 <a name="choosing-a-connection"></a>
@@ -141,12 +148,12 @@ reports.hset("report:42", "status", "done").await?;
 reports.expire("report:42", 3600).await?;
 ```
 
-Every lookup of a name returns a handle to the same connection, which all requests share, and looking it up doesn't open it. Its first command does, so connection errors show up there. Lookups are cheap, so look connections up where you use them rather than keeping them in a struct.
+Every lookup of a name returns a handle to one connection that all requests share, so lookups are cheap. Look connections up where you use them, instead of keeping them in a struct. A lookup doesn't open the connection. Its first command does, so connection errors show up there.
 
 <a name="other-commands-and-return-types"></a>
 ### Other commands and return types
 
-For another return type, such as bytes, call the method through `client::AsyncCommands`, which lets you choose the type:
+To read a value as another type, such as bytes, call the method through `client::AsyncCommands`, which lets you choose the type:
 
 ```rust
 use laravel::redis::{self, client::AsyncCommands};
@@ -165,11 +172,23 @@ let info: String = redis.command("CLIENT").arg("INFO").await?;
 <a name="pipelines-and-transactions"></a>
 ## Pipelines and transactions
 
-The `transaction` method runs commands in one `MULTI` and `EXEC` transaction, so no other client's command runs between them. Add the commands in the closure, and the method returns their results:
+Sometimes you need to run hundreds of commands at once. Instead of waiting for a round trip to Redis for each one, the `pipeline` method sends them all together. Redis runs them in order, but other clients' commands may run between them. This pipeline resets the view counts of a thousand posts. Mark a command with `ignore` to leave its result out, and write `let () =` when you need no results:
 
 ```rust
 use laravel::redis;
 
+let () = redis::default_connection()?
+    .pipeline(|pipe| {
+        for id in 1..=1000 {
+            pipe.set(format!("post:{id}:views"), 0).ignore();
+        }
+    })
+    .await?;
+```
+
+When no other client's command may run between yours, use `transaction` instead. It sends the commands in one `MULTI` and `EXEC` transaction, and returns their results:
+
+```rust
 let (user_visits, total_visits): (i64, i64) = redis::default_connection()?
     .transaction(|tx| {
         tx.incr("user_visits", 1).incr("total_visits", 1);
@@ -177,24 +196,12 @@ let (user_visits, total_visits): (i64, i64) = redis::default_connection()?
     .await?;
 ```
 
-Redis runs the commands only once it receives the whole transaction, so one command can't use another's result. Use a [Lua script](#lua-scripts) for that.
-
-The `pipeline` method sends many commands in one round trip. Redis runs them in order, but other clients' commands may run between them. Mark a command with `ignore` to leave its result out, and write `let () =` when you need no results:
-
-```rust
-let () = redis::default_connection()?
-    .pipeline(|pipe| {
-        for i in 0..1000 {
-            pipe.set(format!("key:{i}"), i).ignore();
-        }
-    })
-    .await?;
-```
+Redis runs a transaction's commands only once it receives the whole transaction, so one command can't use another's result. Use a Lua script for that.
 
 <a name="lua-scripts"></a>
-## Lua scripts
+### Lua scripts
 
-A Lua script runs on the server as one atomic operation, and can read values while it runs. Pass the script to `eval`, then add keys with `key` and other values with `arg`. The script reads them as `KEYS` and `ARGV`. This script increments a counter, and increments a second counter once the first passes five:
+A Lua script also runs as one atomic operation, and it can read values while it runs and decide what to do next. Pass the script to `eval`, then add keys with `key` and other values with `arg`. The script reads them as `KEYS` and `ARGV`. This script increments a counter, and increments a second counter once the first passes five:
 
 ```rust
 use laravel::redis;
@@ -216,25 +223,10 @@ let counter: i64 = redis::default_connection()?
 
 See the [Redis documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/) for more on scripting.
 
-<a name="blocking-commands"></a>
-## Blocking commands
-
-Every request shares one connection per name, so a blocking command such as `BLPOP` would make every other request's commands wait, and a `WATCH` would apply to other requests' transactions. Run these commands on a dedicated connection instead:
-
-```rust
-use laravel::redis::{self, Commands};
-
-let mut worker = redis::default_connection()?.dedicated().await?;
-
-let job = worker.blpop("queue:default", 5.0).await?; // Option<[String; 2]>
-```
-
-`dedicated` opens a new connection to the same server and database, with no response timeout, and closes it when you drop it. It never reconnects, so if it fails, open another one.
-
 <a name="pubsub"></a>
 ## Pub / Sub
 
-Redis can send messages from one process to many others. Call `publish` on any connection to send a message to a channel's subscribers. The message may be any type that implements `Serialize`. Strings and numbers go as plain text, and structs as JSON:
+Redis can pass messages from one process to many others. A handler may announce that an order shipped, and every process that listens on the `orders` channel receives the announcement. Call `publish` on any connection to send a message. The message may be any type that implements `Serialize`. Strings and numbers go as plain text, and structs as JSON:
 
 ```rust
 use laravel::redis;
@@ -273,19 +265,35 @@ Each `Message` has these methods:
 | `text()` | The message as text |
 | `json::<T>()` | The message deserialized from JSON |
 
-Pass a slice, such as `&["orders", "refunds"]`, to subscribe to several channels. `psubscribe("users.*")` subscribes to every channel that matches a pattern. Dropping the stream unsubscribes.
+To subscribe to several channels, pass a slice, such as `&["orders", "refunds"]`. To subscribe to every channel that matches a pattern, call `psubscribe("users.*")`. Dropping the stream unsubscribes.
 
-If a subscription loses its connection, it reconnects and subscribes again for up to 30 seconds, then ends the stream, and with it your `while let` loop. Redis doesn't keep messages for subscribers, so a message published while the subscription reconnects is lost. For messages that must arrive, use a [queue](queues.md) instead.
+If a subscription loses its connection, it tries to reconnect for 30 seconds. If it can't, the stream ends, and so does your `while let` loop. Redis doesn't keep messages for subscribers, so a message published while the subscription reconnects is lost. For messages that must arrive, use a [queue](queues.md) instead.
+
+<a name="blocking-commands"></a>
+## Blocking commands
+
+Every request shares one connection per name. A blocking command such as `BLPOP` would make every other request's commands wait behind it, and a `WATCH` would apply to other requests' transactions. Run these commands on a dedicated connection instead. This one waits up to 5 seconds for an item on the `uploads` list, and returns the list's name and the item, or `None` when time runs out:
+
+```rust
+use laravel::redis::{self, Commands};
+
+let mut worker = redis::default_connection()?.dedicated().await?;
+
+let upload: Option<[String; 2]> = worker.blpop("uploads", 5.0).await?;
+```
+
+`dedicated` opens a new connection to the same server and database, with no response timeout, and closes it when you drop it. It never reconnects, so if it fails, open another one.
 
 <a name="lost-connections"></a>
 ## Lost connections
 
-When Redis restarts, fails over, or stops answering, the next command opens a new connection. After a failover, the new connection reaches the new primary, and a command the old primary refused runs there instead of failing, since it never ran. When Redis restarts or stops answering, the command that was running fails, unless it's a read such as `GET` or `HGETALL`, which runs once more on the new connection. Laravel Rust never repeats a write that may already have run, so handle errors from writes where retrying matters.
+When Redis restarts or fails over, the next command opens a new connection, so you don't reconnect yourself. A read such as `GET` that was running when the connection dropped runs once more. A write fails instead, because it may already have run. Handle errors from writes where retrying matters.
 
 <a name="managing-connections-at-runtime"></a>
-## Managing connections at runtime
+<a name="adding-connections-at-runtime"></a>
+## Adding connections at runtime
 
-You may add or replace connections while the application runs, such as from a `booted` hook in `src/app.rs`:
+Some connections aren't known until the application runs, such as one whose URL you load from your database. You may add or replace a connection from a `booted` hook in `src/app.rs`:
 
 ```rust
 use laravel::config::redis::ConnectionConfig;
@@ -301,4 +309,4 @@ Application::configure().booted(async |app| {
 });
 ```
 
-Handlers and commands may call `redis::manager().add_connection(..)`. Lookups after that use the new configuration, and handles you looked up before keep the old connection until you drop them.
+Handlers and commands may call `redis::manager().add_connection(..)` too. Later lookups use the new configuration, and handles you looked up earlier keep the old connection until you drop them.
