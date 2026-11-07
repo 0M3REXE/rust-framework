@@ -62,10 +62,10 @@ impl Action {
     }
 }
 
-/// One action, or several, for [`ResourceRoutes::middleware_for`] and
-/// [`ResourceRoutes::without_middleware_for`]: `Action::Show` or `[Action::Show, Action::Update]`.
+/// One action, or several, for the [`ResourceRoutes`] methods that take actions:
+/// `Action::Show` or `[Action::Show, Action::Update]`.
 pub trait Actions {
-    /// The actions.
+    /// The actions, in the order given.
     fn into_actions(self) -> Vec<Action>;
 }
 
@@ -89,9 +89,11 @@ impl Actions for &[Action] {
 
 type Register = Box<dyn FnOnce(&Router) -> Route>;
 
-/// A resource's handlers, one for each action it handles. The [`resource!`](crate::routing::resource)
-/// macro builds one from a module's handlers named after their actions. Build one yourself for
-/// handlers with other names:
+/// A resource's handlers, one for each action it handles, for [`Router::resource`].
+///
+/// The [`resource!`](crate::routing::resource) macro builds one from a module's handlers named
+/// after their actions. Build one yourself for handlers with other names. Setting an action
+/// twice keeps the later handler:
 ///
 /// ```
 /// # use laravel::routing::{Resource, Router};
@@ -201,8 +203,11 @@ where
     }
 }
 
-/// A resource's routes, to configure further. They're registered when it's dropped, at the end of
-/// the statement that registers the resource.
+/// A resource's routes, returned by [`Router::resource`] and
+/// [`resource!`](crate::routing::resource) so you can configure them further.
+///
+/// The routes are registered when this value drops, at the end of the statement that registers
+/// the resource.
 ///
 /// ```
 /// use laravel::http::middleware::PreventRequestForgery;
@@ -291,7 +296,7 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Opt every action's route out of middleware of the given type, even if it comes from a group.
+    /// Opt every action's route out of middleware of type `M`, even if it comes from a group.
     pub fn without_middleware<M: 'static>(&mut self) -> &mut Self {
         for (_, route) in &mut self.routes {
             route.without_middleware::<M>();
@@ -299,7 +304,7 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Opt some actions' routes out of middleware of the given type, even if it comes from a group:
+    /// Opt some actions' routes out of middleware of type `M`, even if it comes from a group:
     /// `.without_middleware_for::<PreventRequestForgery>(Action::Store)`.
     pub fn without_middleware_for<M: 'static>(&mut self, actions: impl Actions) -> &mut Self {
         for route in self.routes_for(actions) {
@@ -356,8 +361,8 @@ impl<'a> ResourceRoutes<'a> {
 
     /// Name the parameters of some of the resource's segments, instead of using each segment's
     /// singular: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`. Write a
-    /// segment as its module or as its URI, `blog_posts` or `blog-posts`. The application doesn't
-    /// start if a segment isn't one of the resource's.
+    /// segment as its module or as its URI, `blog_posts` or `blog-posts`. The application fails
+    /// to start if a segment isn't one of the resource's.
     pub fn parameters<'n>(&mut self, names: impl IntoIterator<Item = (&'n str, &'n str)>) -> &mut Self {
         self.parameters.extend(
             names

@@ -8,7 +8,9 @@ use crate::embed::Embedded;
 
 type RouteFile = Box<dyn FnOnce(&mut Router)>;
 
-/// The application's route files.
+/// The application's route files, which
+/// [`ApplicationBuilder::with_routing`](crate::foundation::ApplicationBuilder::with_routing)
+/// passes to its closure.
 #[derive(Default)]
 pub struct Routing {
     files: Vec<(Option<Group>, RouteFile)>,
@@ -18,10 +20,11 @@ pub struct Routing {
 }
 
 impl Routing {
-    /// Register channel authorization routes and `POST /broadcasting/auth` in the `web` group.
-    /// The channel handlers own identity and access checks. An empty registry denies all channels.
-    /// For a custom path, middleware, or connection, register [`crate::broadcast::Channels`]
-    /// directly as an ordinary POST handler instead.
+    /// Register broadcast channel authorization at `POST /broadcasting/auth`, in the `web` group.
+    ///
+    /// Each channel's handler decides who may join it. The endpoint denies a channel that no
+    /// handler's pattern matches with a `403`. For a custom path, middleware, or connection, register
+    /// [`Channels`](crate::broadcast::Channels) as an ordinary `POST` handler instead.
     pub fn channels(&mut self, register: impl FnOnce(&mut crate::broadcast::Channels) + 'static) -> &mut Self {
         self.web(move |routes| {
             let mut channels = crate::broadcast::Channels::default();
@@ -48,13 +51,12 @@ impl Routing {
         self
     }
 
-    /// Serve a package's assets, embedded with [`embed!`](crate::embed!),
-    /// at `/vendor/<namespace>/<path>`.
-    /// Link to them with [`url::vendor_asset`](crate::url::vendor_asset).
+    /// Serve a package's assets, embedded with [`embed!`](crate::embed!), at
+    /// `/vendor/<namespace>/<path>`. Link to them with
+    /// [`url::vendor_asset`](crate::url::vendor_asset).
     ///
-    /// A file in the application's `public/vendor/<namespace>` takes the
-    /// place of the package's, and registering a namespace again replaces
-    /// its assets.
+    /// A file in the application's `public/vendor/<namespace>` takes the place of the package's.
+    /// Registering a namespace again replaces its assets.
     ///
     /// # Panics
     ///
@@ -70,13 +72,13 @@ impl Routing {
         self
     }
 
-    /// Answer health checks, such as a load balancer's, at this path. The
-    /// response is `200 OK` once the application has booted, and `503 Service
-    /// Unavailable` if it can't boot.
+    /// Answer health checks, such as a load balancer's, at `path`. The response is `200 OK` once
+    /// the application has booted, and `503 Service Unavailable` if it can't boot.
     ///
-    /// The health check runs before any middleware, since load balancers often
-    /// probe by IP address. The application logs it at the `debug` level, so
-    /// frequent probes don't hide other requests in the log.
+    /// The health check runs before any middleware, since load balancers often probe by IP
+    /// address. The application logs each check at the `debug` level, so frequent probes don't
+    /// hide other requests in the log. The application fails to start if the path hides a
+    /// registered route.
     pub fn health(&mut self, path: &str) -> &mut Self {
         self.health = Some(join("", path));
         self

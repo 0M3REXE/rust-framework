@@ -33,9 +33,9 @@ impl Default for HeadConfig {
 impl HeadConfig {
     /// Merge into the defaults, the lowest layer, under every route and page.
     ///
-    /// The defaults' title renders as written. A title from any other layer gets the title prefix
-    /// and suffix. The defaults' Open Graph images, videos and audio files only show on pages
-    /// with none of that kind of their own.
+    /// The defaults' title renders as written. A title from any other layer renders through the
+    /// [title template](Head::title_template). The defaults' Open Graph images, videos, and audio
+    /// files show only on pages with none of that kind of their own.
     pub fn defaults(&mut self, head: Head) -> &mut Self {
         self.defaults = std::mem::take(&mut self.defaults).overlay(head);
         self
@@ -64,8 +64,8 @@ impl HeadConfig {
     /// Name the Inertia prop that carries the head, `head` by default. Pass the same name to the
     /// client's `serverHead` option: `head.inertia_prop("_head")` with `serverHead: '_head'`.
     ///
-    /// A page or shared prop with this name fails the request with a server error, since the client
-    /// adds the prop's strings to the document head as HTML.
+    /// A page or shared prop with this name fails the request with a `500`, since the client adds
+    /// the prop's strings to the document head as HTML.
     pub fn inertia_prop(&mut self, name: impl Into<String>) -> &mut Self {
         self.inertia_prop = name.into();
         self

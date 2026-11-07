@@ -1,5 +1,10 @@
-//! Metadata for the document `<head>`: the title, description, canonical URL, robots rules, Open
-//! Graph and Twitter tags, icons, resource hints, alternates, feeds, custom tags and JSON-LD.
+//! Search engines and link previews read a page's `<head>`, so each page needs its own title,
+//! description, and share image, on top of defaults for the whole site.
+//!
+//! This module provides [`Head`] for the title, description, canonical URL, robots rules, Open
+//! Graph and Twitter tags, icons, resource hints, alternates, feeds, custom tags, and JSON-LD,
+//! with [`merge`] and [`render`] for the current request. See the
+//! [head guide](https://github.com/laravel/rust-framework/blob/main/docs/head.md).
 //!
 //! One type, [`Head`], describes every layer. The application sets defaults and error metadata
 //! with [`with_head`](crate::foundation::ApplicationBuilder::with_head), routes add their own with
@@ -54,10 +59,11 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::view::Html;
 
-/// Metadata for a page's `<head>`, for any layer: the defaults, a route group, a route, a handler
-/// or an error page.
+/// Metadata for a page's `<head>`, for any layer: the defaults, a route group, a route, a
+/// handler, or an error page.
 ///
-/// Every method takes the head and returns it, so a head is plain data that never aliases another:
+/// Every method takes the head and returns it, so a head is plain data that never aliases
+/// another:
 ///
 /// ```
 /// use laravel::head::{Head, Robots};
@@ -119,10 +125,10 @@ impl Head {
         self
     }
 
-    /// The template that every title renders through, except the defaults' own and exact titles.
-    /// `%s` stands for the page's title, and the highest layer's template wins. Without a
-    /// template, a title renders as `%s · {app name}`, such as `About · Laravel`. A template of
-    /// `%s` renders titles as written:
+    /// The template that every title renders through, except the defaults' own title and exact
+    /// titles. `%s` stands for the page's title, and the highest layer's template wins. Without
+    /// a template, a title renders as `%s · {app name}`, such as `About · Laravel`. A template
+    /// of `%s` renders titles as written:
     ///
     /// ```
     /// use laravel::head::Head;
@@ -223,13 +229,13 @@ impl Head {
         self.meta("og:locale", locale)
     }
 
-    /// Add an Open Graph image, keyed by its URL as written. A page's images replace the defaults'
-    /// images.
+    /// Add an Open Graph image, keyed by its URL as written. A page's images replace the
+    /// defaults' images.
     ///
     /// Crawlers need absolute URLs, so a path, such as `/hero.jpg`, resolves against the request's
     /// root when the head renders, as [`url::to`](crate::url::to) does. Outside a request, it
     /// resolves against `app.url`. The same goes for the image's secure URL and for videos, audio
-    /// files and [`twitter_image`](Self::twitter_image).
+    /// files, and [`twitter_image`](Self::twitter_image).
     pub fn og_image(self, image: impl Into<OgImage>) -> Self {
         self.put(Element::OgMedia(image.into().0))
     }
@@ -240,8 +246,9 @@ impl Head {
         self.put(Element::OgMedia(video.into().0))
     }
 
-    /// Add an Open Graph audio file, keyed by its URL as written. A page's audio files replace the
-    /// defaults'. A path resolves against the request's root, as [`og_image`](Self::og_image)'s does.
+    /// Add an Open Graph audio file, keyed by its URL as written. A page's audio files replace
+    /// the defaults'. A path resolves against the request's root, as [`og_image`](Self::og_image)'s
+    /// does.
     pub fn og_audio(self, audio: impl Into<OgAudio>) -> Self {
         self.put(Element::OgMedia(audio.into().0))
     }
@@ -267,7 +274,8 @@ impl Head {
         self.meta("twitter:title", title)
     }
 
-    /// `twitter:description`. Without one, Twitter uses `og:description`, then the page's description.
+    /// `twitter:description`. Without one, Twitter uses `og:description`, then the page's
+    /// description.
     pub fn twitter_description(self, description: impl Into<String>) -> Self {
         self.meta("twitter:description", description)
     }
@@ -350,7 +358,8 @@ impl Head {
         self.link(Link::new("next", href))
     }
 
-    /// The page in another language, keyed by its locale: `alternate("fr", "https://example.com/fr")`.
+    /// The page in another language, keyed by its locale:
+    /// `alternate("fr", "https://example.com/fr")`.
     pub fn alternate(self, locale: impl Into<String>, href: impl Into<String>) -> Self {
         self.link(Link::new("alternate", href).attr("hreflang", locale))
     }
@@ -419,8 +428,8 @@ impl Head {
     }
 }
 
-/// Merge metadata into the current request's head. Later calls win, so a handler can override what
-/// middleware merged. Error metadata wins over both.
+/// Merge metadata into the current request's head. Later calls win, so a handler can override
+/// what middleware merged. Error metadata wins over both.
 ///
 /// ```no_run
 /// use laravel::head::{self, Head};
@@ -463,7 +472,8 @@ impl Head {
 ///
 /// # Panics
 ///
-/// Panics outside of a request.
+/// Panics outside of the application, or when the application isn't handling a request, such
+/// as in a queued job.
 #[track_caller]
 pub fn merge(head: impl Into<Head>) {
     let context = Context::expect("laravel::head::merge()");
@@ -485,8 +495,8 @@ pub fn merge(head: impl Into<Head>) {
 ///
 /// # Errors
 ///
-/// Fails in debug mode when a JSON-LD schema is invalid. Outside debug mode, the head logs a warning
-/// and leaves the schema out.
+/// Fails in debug mode when a JSON-LD schema is invalid. Outside debug mode, the head logs a
+/// warning and leaves the schema out.
 ///
 /// # Panics
 ///

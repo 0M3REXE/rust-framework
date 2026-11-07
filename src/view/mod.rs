@@ -1,8 +1,13 @@
-//! Views: the HTML templates in `resources/views`.
+//! Views keep your HTML in templates under `resources/views`, apart from the handlers that
+//! gather the data a page displays.
 //!
-//! Render a view with [`view`], by its name and the data it displays. Names
-//! use dots for directories: `users.index` is
-//! `resources/views/users/index.html`.
+//! This module provides [`view`] and the [`View`] it returns, the [`data!`] macro, sharing with
+//! [`share`] and [`ViewConfig::share`], Vite tags, and the [`Engine`] trait for other template
+//! languages. See the [views guide](https://github.com/laravel/rust-framework/blob/main/docs/views.md)
+//! and the [templates guide](https://github.com/laravel/rust-framework/blob/main/docs/templates.md).
+//!
+//! Render a view with [`view`], by its name and the data it displays. Names use dots for
+//! directories: `users.index` is `resources/views/users/index.html`.
 //!
 //! ```no_run
 //! use laravel::view::{View, data, view};
@@ -14,9 +19,8 @@
 //! }
 //! ```
 //!
-//! The [`Engine`] for a view's extension renders the view's file.
-//! Laravel Rust has one built in, [`MiniJinja`], for `.html` files in
-//! Jinja's syntax:
+//! The [`Engine`] for a view's extension renders the view's file. The built-in engine is
+//! [`MiniJinja`], for `.html` files in Jinja's syntax, behind the `minijinja` feature:
 //!
 //! ```html
 //! {% extends "layouts.app" %}
@@ -30,8 +34,8 @@
 //! {% endblock %}
 //! ```
 //!
-//! Packages add engines for other kinds of templates, and views of their
-//! own, through [`ViewConfig`].
+//! Packages add engines for other kinds of templates, and views of their own, through
+//! [`ViewConfig`].
 
 pub(crate) mod attributes;
 mod config;
@@ -65,10 +69,11 @@ use crate::error::Result;
 use crate::http::response_headers::PendingHeaders;
 use crate::session::Session;
 
-/// A view to render with some data.
+/// A view to render with some data, returned from a handler or rendered with
+/// [`View::render`].
 ///
-/// The data is anything `Serialize` that serializes to a map, such as a
-/// struct, or the data [`data!`] builds. Use `()` for none:
+/// The data is anything `Serialize` that serializes to a map, such as a struct, or the data
+/// [`data!`] builds. Use `()` for none:
 ///
 /// ```no_run
 /// use laravel::view::{View, view};
@@ -78,13 +83,14 @@ use crate::session::Session;
 /// }
 /// ```
 ///
-/// # View Names
+/// # View names
 ///
-/// A name uses dots for directories, without an extension: `users.index`
-/// is `resources/views/users/index.html`, or the file with another engine's
-/// extension. Templates refer to each other the same way, as in
-/// `{% extends "layouts.app" %}`. A package's views are named with their
-/// namespace, as in `billing::invoice`.
+/// A name uses dots for directories, without an extension: `users.index` is
+/// `resources/views/users/index.html`, or the file with another engine's extension. Templates
+/// refer to each other the same way, as in `{% extends "layouts.app" %}`. A package's views are
+/// named with their namespace, as in `billing::invoice`.
+///
+/// The view isn't looked up until it renders, so a missing view fails then, not here.
 #[track_caller]
 pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
     View {
@@ -97,7 +103,7 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
     }
 }
 
-/// Whether a view exists.
+/// Whether a view with this name exists, in the application's views or a package's.
 ///
 /// # Panics
 ///
@@ -112,8 +118,11 @@ pub fn exists(name: &str) -> bool {
         .is_ok()
 }
 
-/// A view to render with some data, made by [`view`]. It renders when it's
-/// sent as a response, or when you call [`render`](View::render).
+/// A view to render with some data, made by [`view`]. It renders when it's sent as a response,
+/// or when you call [`render`](View::render).
+///
+/// As a response, it's `200 OK` with `text/html`. When it fails to render, the response is the
+/// error page instead.
 #[must_use = "a view does nothing unless it's returned or rendered"]
 #[derive(Debug, Clone)]
 pub struct View {
@@ -128,9 +137,8 @@ pub struct View {
 impl View {
     crate::http::response_headers::header_methods!(headers);
 
-    /// Give the view markup to display without escaping, such as HTML
-    /// rendered from trusted Markdown. The markup replaces any data with
-    /// the same name.
+    /// Give the view markup to display without escaping, such as HTML rendered from trusted
+    /// Markdown. The markup replaces any data with the same name.
     ///
     /// ```no_run
     /// # use laravel::view::{Html, View, data, view};
@@ -148,7 +156,8 @@ impl View {
         self
     }
 
-    /// Render only one `{% block %}` of the view, rather than the whole page.
+    /// Render only the `{% block %}` named `block`, rather than the whole page, such as to
+    /// replace part of a page from a JavaScript request.
     ///
     /// ```no_run
     /// # use laravel::view::{View, data, view};
@@ -170,13 +179,13 @@ impl View {
         if condition { self.fragment(block) } else { self }
     }
 
-    /// Give the view a form's field messages as `errors`. Every view has an
-    /// empty `errors` map unless you supply one, so templates can always check a
-    /// field's messages.
+    /// Give the view a form's field messages as `errors`, in place of the ones the session
+    /// flashed. Every view has an `errors` map, empty unless there are messages, so templates
+    /// can always check a field's messages.
     ///
-    /// Messages for a named [form](crate::validation::InvalidInput::for_form)
-    /// go in `form_errors` instead, under the form's name, which templates read
-    /// with `error("email", form="login")`.
+    /// Messages for a named [form](crate::validation::InvalidInput::for_form) go in
+    /// `form_errors` instead, under the form's name, which templates read with
+    /// `error("email", form="login")`.
     ///
     /// ```no_run
     /// # use laravel::http::StatusCode;
@@ -209,18 +218,18 @@ impl View {
         &self.name
     }
 
-    /// The view's own data, without what's shared with every view.
+    /// The view's own data, without the data shared with every view.
     #[must_use]
     pub const fn data(&self) -> &ViewData {
         &self.data
     }
 
-    /// Render the view.
+    /// Render the view to HTML, with the shared data and the session's form errors.
     ///
     /// # Errors
     ///
-    /// Fails with a server error when the view can't be found, its data
-    /// can't be serialized or isn't a map, or its engine fails to render it.
+    /// Fails with a `500` when the view can't be found, its data can't be serialized or isn't a
+    /// map, or its engine fails to render it.
     ///
     /// # Panics
     ///
@@ -329,11 +338,11 @@ pub(crate) struct RenderedView {
     pub(crate) fragment: Option<String>,
 }
 
-/// A view's data, as a map of names to values serialized as they're added.
+/// A view's data: a map of names to values, each serialized to JSON as it's added.
 /// Rendering the view reports any value that couldn't be serialized.
 ///
-/// Build it with [`data!`], or from any `Serialize` value that
-/// serializes to a map, such as a struct.
+/// Build it with [`data!`], or from any `Serialize` value that serializes to a map, such as a
+/// struct.
 #[derive(Debug, Clone, Default)]
 pub struct ViewData {
     values: Map<String, Value>,
@@ -341,7 +350,7 @@ pub struct ViewData {
 }
 
 impl ViewData {
-    /// No data.
+    /// Empty data.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -364,13 +373,14 @@ impl ViewData {
         }
     }
 
-    /// A value, by its name.
+    /// The value under `name`, serialized, or `None` when there's none or it failed to
+    /// serialize.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.values.get(name)
     }
 
-    /// The names and values.
+    /// The names and values, in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.values.iter().map(|(name, value)| (name.as_str(), value))
     }
@@ -399,9 +409,10 @@ impl Serialize for ViewData {
     }
 }
 
-/// Conversion into a view's [`ViewData`]. It is implemented for every `Serialize`
-/// value that serializes to a map, such as a struct or the data
-/// [`data!`] builds.
+/// Conversion into a view's [`ViewData`], for [`view`]'s data argument.
+///
+/// Every `Serialize` type implements it. A value that doesn't serialize to a map, such as a
+/// number, fails when the view renders.
 pub trait IntoViewData {
     /// Convert into view data.
     fn into_view_data(self) -> ViewData;
@@ -432,8 +443,8 @@ impl<T: Serialize> IntoViewData for T {
     }
 }
 
-/// Build a view's data from the variables it names, from `name => value` pairs,
-/// or from `"name" => value` pairs, as with Inertia's `props!`.
+/// Build a view's [`ViewData`] from the variables it names, from `name => value` pairs, or from
+/// `"name" => value` pairs for names that aren't identifiers.
 ///
 /// ```
 /// use laravel::view::data;
@@ -445,8 +456,8 @@ impl<T: Serialize> IntoViewData for T {
 /// assert_eq!(data.get("page-title").unwrap(), "All users");
 /// ```
 ///
-/// Rendering the view reports a value that can't be serialized, such as a
-/// map whose keys aren't strings.
+/// Rendering the view reports a value that can't be serialized, such as a map whose keys aren't
+/// strings.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __view_data {
@@ -485,12 +496,11 @@ pub mod __private {
     }
 }
 
-/// Share a value with every view rendered for the current request.
-/// A view's own data takes precedence when names match.
+/// Share a value with every view rendered for the current request, such as the signed-in user
+/// from a middleware. A view's own data takes precedence when names match.
 ///
-/// To share a value with every view of every request, use
-/// [`ViewConfig::share`]. Rendering a view reports a value that can't be
-/// serialized.
+/// To share a value with every view of every request, use [`ViewConfig::share`]. Rendering a
+/// view reports a value that can't be serialized.
 ///
 /// # Panics
 ///
@@ -500,14 +510,15 @@ pub fn share(name: &str, value: impl Serialize) {
     Context::expect("laravel::view::share()").share_with_views(name, value);
 }
 
-/// The tags for Vite entry points. The tags load from the dev server while
-/// `npm run dev` runs it, and otherwise from the manifest that `npm run build`
-/// writes. In templates, the helper is `vite(..)`.
+/// The `<script>` and `<link>` tags for Vite entry points, such as
+/// `vite(["resources/js/app.ts"])`. In templates, the helper is `vite(..)`.
 ///
-/// While the dev server runs in debug mode, the page also reloads once the
-/// application restarts with new code. Before reloading, it dispatches a
-/// cancelable `laravel:restarted` event on the `document`, so a page can
-/// refresh its data its own way instead.
+/// The tags load from the dev server while `npm run dev` runs it, and otherwise from the
+/// manifest that `npm run build` writes.
+///
+/// While the dev server runs in debug mode, the page also reloads once the application restarts
+/// with new code. Before reloading, it dispatches a cancelable `laravel:restarted` event on the
+/// `document`, so a page can refresh its data its own way instead.
 ///
 /// # Panics
 ///
@@ -529,9 +540,8 @@ where
     Html::raw(tags)
 }
 
-/// React Fast Refresh's preamble, needed before a React app's asset tags
-/// while Vite's dev server runs, and empty otherwise. In templates, the
-/// helper is `vite_react_refresh()`.
+/// React Fast Refresh's preamble, which a React app needs before its asset tags while Vite's
+/// dev server runs. It's empty otherwise. In templates, the helper is `vite_react_refresh()`.
 ///
 /// # Panics
 ///
@@ -542,9 +552,8 @@ pub fn vite_react_refresh() -> Html {
     Html::raw(assets(context.config()).react_refresh())
 }
 
-/// A value as a JavaScript expression, safe in a `<script>`, and in any
-/// attribute, quoted either way, such as Alpine's `x-data`. In templates,
-/// the `js` filter does the same.
+/// A value as a JavaScript expression that's safe in a `<script>` and in any attribute, quoted
+/// either way, such as Alpine's `x-data`. In templates, the `js` filter does the same.
 ///
 /// ```
 /// # fn main() -> laravel::Result<()> {
@@ -557,7 +566,7 @@ pub fn vite_react_refresh() -> Html {
 ///
 /// # Errors
 ///
-/// Fails with a server error when the value can't be serialized.
+/// Fails with a `500` when the value can't be serialized as JSON.
 pub fn js(value: impl Serialize) -> Result<Html> {
     let json = serde_json::to_string(&value)?;
 
@@ -588,19 +597,19 @@ pub(crate) fn assets(config: &Config) -> ::vite::Vite {
     ::vite::Vite::with_public_dir(config.app.public_path("")).watch(config.app.debug)
 }
 
-/// HTML markup, sent as `text/html`. It is a rendered [`View`], or markup of
-/// your own from [`Html::raw`].
+/// HTML markup, sent as `text/html`: a rendered [`View`], or markup of your own from
+/// [`Html::raw`].
 ///
-/// In a view's data, it's a string, so a template escapes it unless it's
-/// marked safe, as with `MiniJinja`'s `|safe`.
+/// In a view's data, it's a string, so a template escapes it unless it's marked safe, as with
+/// `MiniJinja`'s `|safe`. To pass it unescaped, use [`View::with_html`].
 #[must_use = "rendered markup does nothing unless it's sent or used"]
 #[derive(Clone, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct Html(String);
 
 impl Html {
-    /// Markup to send as it is, without escaping. Use it only for markup
-    /// you trust. Other markup could inject scripts into the page.
+    /// Markup to send as it is, without escaping. Use it only for markup you trust, since other
+    /// markup could inject scripts into the page.
     pub fn raw(markup: impl Into<String>) -> Self {
         Self(markup.into())
     }

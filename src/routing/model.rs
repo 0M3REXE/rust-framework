@@ -14,7 +14,8 @@ use crate::error::{Error, Result};
 /// A record that a route parameter names, such as the post in `/posts/{post}`.
 ///
 /// Implement it to take the record as a handler argument with [`Bound`], or to find it with
-/// [`Request::model`](crate::http::Request::model):
+/// [`Request::model`](crate::http::Request::model). `#[model]` implements it for database models.
+/// Implement it yourself for other types:
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct Post { pub id: i64, pub title: String }
@@ -66,11 +67,11 @@ pub trait RouteModel: Clone + Send + Sync + 'static {
     }
 }
 
-/// The record that the route's [`RouteModel::PARAMETER`] names, as a handler argument. It derefs
-/// to the record.
+/// A handler argument holding the record that the route's [`RouteModel::PARAMETER`] names. It
+/// derefs to the record.
 ///
 /// A key that doesn't parse, such as `/posts/omega` for an `i64` key, and a key that names no
-/// record are both a `404`.
+/// record are both a `404`. An error from [`RouteModel::find`] becomes the response.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Bound<T>(pub T);
 
