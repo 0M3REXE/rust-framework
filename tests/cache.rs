@@ -768,6 +768,28 @@ async fn block_waits_for_the_lock_or_times_out() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn a_lock_that_timed_out_can_be_taken_again_and_stays_held() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            let store = cache::manager().default_store()?;
+            let holder = store.lock("reports", MINUTE);
+            let waiter = store.lock("reports", MINUTE);
+            assert!(holder.acquire().await?);
+
+            let timeout = waiter.block(Duration::ZERO).get(|| async { Ok(()) }).await.unwrap_err();
+            assert!(timeout.is::<LockTimeout>());
+
+            assert!(holder.release().await?);
+            assert!(waiter.acquire().await?);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+
+            assert!(waiter.is_owned().await?, "the timed-out wait released nothing");
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn restored_locks_are_released_by_their_owner_token() -> laravel::Result<()> {
     app()
         .scope(async || {
