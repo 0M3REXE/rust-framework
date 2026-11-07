@@ -6,11 +6,11 @@ use cliclack::Theme;
 use crate::console::color::Colors;
 use crate::console::theme::ConsoleTheme;
 
-/// Updates the presentation of an automatically advanced progress bar.
+/// Changes the label and hint of the bar that [`Console::progress_each`](super::Console::progress_each)
+/// advances.
 ///
-/// `Console::progress_each` passes an updater by value to each callback, so the
-/// updater can move into an async block. `progress_each` controls advancing and
-/// finishing. Updates have no effect after the bar finishes, fails or is cancelled.
+/// `progress_each` passes one to each callback by value, so it can move into an async block.
+/// `progress_each` advances and ends the bar itself. Changes after the bar ends do nothing.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -60,27 +60,29 @@ impl ProgressUpdate {
         }
     }
 
-    /// Update the active label and return this updater for chaining.
-    /// Captured and redirected output still writes only start and finish lines.
+    /// Change the label shown next to the bar.
+    ///
+    /// Plain output still writes only the start and finish lines.
     pub fn message(&mut self, message: impl Into<String>) -> &mut Self {
         self.update(Some(message.into()), None);
         self
     }
 
-    /// Display a subdued hint below the progress bar. An empty string clears it.
-    /// See [`ProgressUpdate`] for a chaining example.
+    /// Show a muted hint below the bar. An empty string clears it.
+    ///
+    /// See [`ProgressUpdate`] for an example.
     pub fn hint(&mut self, hint: impl Into<String>) -> &mut Self {
         self.update(None, Some(hint.into()));
         self
     }
 
-    /// The current completed count. At callback entry, this excludes the current item.
+    /// How many items have finished. When a callback starts, the count leaves out its item.
     #[must_use]
     pub fn position(&self) -> u64 {
         self.state.position.load(Ordering::Relaxed)
     }
 
-    /// The total number of items, or `None` for a spinner.
+    /// The total number of items, which `progress_each` always knows, so this is always `Some`.
     #[must_use]
     pub fn length(&self) -> Option<u64> {
         self.state.length

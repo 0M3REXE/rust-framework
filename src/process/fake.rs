@@ -19,7 +19,7 @@ use crate::testing::{FakeGuard, FakeStack};
 ///
 /// # Panics
 ///
-/// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
+/// Panics outside a request, a command, or [`Application::scope`](crate::Application::scope).
 ///
 /// ```
 /// use laravel::{Application, process};

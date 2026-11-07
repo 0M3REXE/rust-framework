@@ -100,9 +100,11 @@ impl ProcessResult {
     }
 }
 
-/// A process exited with a non-zero code, from [`ProcessResult::ensure_successful`].
+/// The error from [`ProcessResult::ensure_successful`] when a process exited with a non-zero
+/// code or was killed by a signal.
 ///
-/// The error message shows the command, the exit code, and the end of the output.
+/// Its message names the command and the exit code or signal, followed by the last 2,000 bytes
+/// of standard output and of standard error.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProcessFailed {
     result: Box<ProcessResult>,
@@ -142,7 +144,27 @@ impl fmt::Debug for ProcessFailed {
 
 impl StdError for ProcessFailed {}
 
-/// A process ran past its timeout or idle timeout and was killed.
+/// The error when a process ran past its [timeout](super::Process::timeout) or
+/// [idle timeout](super::Process::idle_timeout) and was killed.
+///
+/// [`Process::run`](super::Process::run) and [`RunningProcess::wait`](super::RunningProcess::wait)
+/// return it inside a [`laravel::Error`](crate::Error), so read it with
+/// [`downcast_ref`](crate::Error::downcast_ref). Its message names the command and the limit,
+/// followed by the end of the output, as [`ProcessFailed`]'s does.
+///
+/// ```no_run
+/// use laravel::process::{Process, ProcessTimedOut};
+/// use laravel::time::ToSpan;
+///
+/// # async fn example() -> laravel::Result<()> {
+/// if let Err(error) = Process::new(["bash", "import.sh"]).idle_timeout(30.seconds()).run().await
+///     && let Some(timed_out) = error.downcast_ref::<ProcessTimedOut>()
+/// {
+///     eprintln!("{}", timed_out.result().output());
+/// }
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProcessTimedOut {
     pub(super) result: Box<ProcessResult>,
@@ -151,7 +173,7 @@ pub struct ProcessTimedOut {
 }
 
 impl ProcessTimedOut {
-    /// The output the process wrote before it was killed.
+    /// The output the process wrote before it was killed. Its exit code is `None`.
     pub fn result(&self) -> &ProcessResult {
         &self.result
     }
