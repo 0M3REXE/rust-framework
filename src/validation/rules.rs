@@ -622,7 +622,8 @@ impl Rule {
         Self(Kind::DoesntEndWith(values.into_iter().map(Into::into).collect()))
     }
 
-    /// Require a number greater than or equal to the bound.
+    /// Require a number greater than or equal to the bound. The value may be a JSON number or a
+    /// numeric string. Anything else fails with the `numeric` message.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -632,7 +633,8 @@ impl Rule {
         Self(Kind::MinValue(min.into()))
     }
 
-    /// Require a number less than or equal to the bound.
+    /// Require a number less than or equal to the bound. The value may be a JSON number or a numeric
+    /// string. Anything else fails with the `numeric` message.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -644,7 +646,8 @@ impl Rule {
 
     /// Require a number within an inclusive interval.
     ///
-    /// Reversed intervals and nonfinite bounds fail validation without panicking.
+    /// The value follows [`Rule::min_value`]. Reversed intervals and nonfinite bounds fail validation
+    /// without panicking.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -659,8 +662,9 @@ impl Rule {
 
     /// Require exactly this many written decimal places in a numeric value.
     ///
-    /// Numeric strings retain trailing zeroes. Scientific notation is rejected.
-    /// JSON numbers use their decoded representation. The rule does not change the input.
+    /// Numeric strings keep their trailing zeros, so `"1.50"` has two places. A leading sign is
+    /// allowed, and scientific notation fails. JSON numbers count the places of their decoded value.
+    /// The rule doesn't change the input.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules, Validate};
@@ -704,8 +708,9 @@ impl Rule {
 
     /// Require a number greater than another submitted field.
     ///
-    /// References are relative to the current object. Missing, null or nonnumeric
-    /// references fail the comparison. Both values use their submitted decimal digits.
+    /// References are relative to the current object. Missing, null, or nonnumeric
+    /// references fail the comparison. A nonnumeric value fails with the `numeric` message. Both
+    /// values compare by their submitted decimal digits, without rounding.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -805,8 +810,8 @@ impl Rule {
     ///
     /// Both values must be calendar dates accepted by [`Rule::date`] or timestamps
     /// accepted by [`Rule::datetime`]. Timestamps compare instants at nanosecond precision.
-    /// Calendar dates and timestamps cannot be mixed.
-    /// References are relative to the current object. Missing, null or malformed
+    /// A calendar date compared with a timestamp fails. A value that's neither fails with the `date`
+    /// message. References are relative to the current object. Missing, null, or malformed
     /// references fail the comparison. Arguments always name fields, never literal dates.
     ///
     /// ```
@@ -910,7 +915,8 @@ impl Rule {
         Self(Kind::UrlSchemes(schemes.into_iter().map(Into::into).collect()))
     }
 
-    /// Require at least this many entries in an array or object.
+    /// Require at least this many entries in an array or object. Other values fail with the `array`
+    /// message.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -921,7 +927,8 @@ impl Rule {
         Self(Kind::MinItems(min))
     }
 
-    /// Allow at most this many entries in an array or object.
+    /// Allow at most this many entries in an array or object. Other values fail with the `array`
+    /// message.
     #[must_use]
     pub const fn max_items(max: usize) -> Self {
         Self(Kind::MaxItems(max))
@@ -944,8 +951,9 @@ impl Rule {
         Self(Kind::List)
     }
 
-    /// Require strictly distinct submitted values in a collection.
-    /// Comparison is case-sensitive and does not coerce strings or numbers.
+    /// Require distinct values in a submitted array, or distinct values of an object. Comparison is
+    /// case-sensitive and keeps JSON types, so `1`, `1.0`, and `"1"` are all different. Other values
+    /// fail with the `array` message.
     #[must_use]
     pub const fn distinct() -> Self {
         Self(Kind::Distinct)
@@ -972,7 +980,7 @@ impl Rule {
     }
 
     /// Require an uploaded file whose content is one of these formats, named by extension, such as
-    /// `pdf` or `zip`. The rule reads the file's content, not its name, so it can't recognize formats
+    /// `pdf` or `zip`, ignoring case. `jpg` and `jpeg` name the same format. The rule reads the file's content, not its name, so it can't recognize formats
     /// without a signature, such as plain text or CSV. Use [`Rule::extensions`] for those.
     ///
     /// ```
@@ -1001,13 +1009,15 @@ impl Rule {
         Self(Kind::Extensions(extensions.into_iter().map(Into::into).collect()))
     }
 
-    /// Require an uploaded file of at least this many kilobytes, of 1,024 bytes each.
+    /// Require an uploaded file of at least this many kilobytes, of 1,024 bytes each. Every file of a list
+    /// must pass.
     #[must_use]
     pub const fn min_kilobytes(min: usize) -> Self {
         Self(Kind::MinKilobytes(min))
     }
 
-    /// Allow an uploaded file of at most this many kilobytes, of 1,024 bytes each.
+    /// Allow an uploaded file of at most this many kilobytes, of 1,024 bytes each. Every file of a list
+    /// must pass.
     #[must_use]
     pub const fn max_kilobytes(max: usize) -> Self {
         Self(Kind::MaxKilobytes(max))
@@ -1159,8 +1169,7 @@ impl Rule {
     /// The rule decodes the submitted value as the column's type and binds it, so form text like
     /// `"42"` matches an integer column. In a derive attribute, the rule decodes the value as the
     /// field's type instead, and a field whose type doesn't compare with the column's type doesn't
-    /// compile. If the value doesn't decode, the
-    /// rule passes, and the field reports its type error. A value the database can't store, such as
+    /// compile. If the value doesn't decode, the rule passes, and the field reports its type error. A value the database can't store, such as
     /// a `u64` above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails
     /// without a query. Text comparisons follow the column's collation.
     ///
@@ -1207,7 +1216,8 @@ impl Rule {
 
     /// [`Rule::unique`] for a table without a model. Either name may include a schema, as in
     /// `"app.users"`. The rule queries the default connection. `T` is the field's Rust type, which the
-    /// rule decodes the submitted value as. It isn't checked against the column's type.
+    /// rule decodes the submitted value as. It isn't checked against the column's type. A table or
+    /// column name that isn't a plain identifier fails validation with a `500`.
     ///
     /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
     /// Rust name. A serde rename changes only the input name. With a table name, `ignore` names the
