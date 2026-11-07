@@ -209,21 +209,6 @@ Elsewhere, such as in a job or a console command, read it from the configuration
 let key = &laravel::config().section::<Stripe>().key;
 ```
 
-To change a setting in a section you don't own, such as a package's, call `section_mut` in a `with_config` callback. This one turns off the `x-inspiration` header that the [example package](packages.md) adds to every web response:
-
-```rust
-// src/app.rs
-use laravel::Application;
-use laravel::foundation::ApplicationBuilder;
-use example_package::InspireConfig;
-
-pub fn configure() -> ApplicationBuilder {
-    Application::configure().with_config(|config, _env| {
-        config.section_mut::<InspireConfig>().header = false;
-    })
-}
-```
-
 <a name="the-built-in-sections"></a>
 ## The built-in sections
 
