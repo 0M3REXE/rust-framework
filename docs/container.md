@@ -2,10 +2,10 @@
 
 - [Introduction](#introduction)
 - [Registering services](#registering-services)
+    - [Registering services in `src/app.rs`](#registering-services-in-app)
     - [Service functions](#service-functions)
     - [Depending on other services](#depending-on-other-services)
     - [Services built from their fields](#services-built-from-their-fields)
-    - [Registering services in `src/app.rs`](#registering-services-in-app)
     - [Trait contracts](#trait-contracts)
     - [Replacing a service](#replacing-a-service)
 - [Using services](#using-services)
@@ -30,17 +30,14 @@ Laravel registers its own services, such as the database, the cache, and the mai
 <a name="registering-services"></a>
 ## Registering services
 
-<a name="service-functions"></a>
-### Service functions
+<a name="registering-services-in-app"></a>
+### Registering services in `src/app.rs`
 
-Most services are best written as service functions. Mark an async function with `#[singleton]`, and it becomes the factory of the service it returns. The function takes what the service needs as arguments, the same way a handler does: config sections as `Section<T>`, and other services as `Inject<T>`.
-
-You may put service functions anywhere in your application, such as a `src/services/` module. This file defines a Stripe client, the config section it reads, and the service function that builds it:
+Say your application charges cards through Stripe. The client needs your Stripe key, which a [config section](configuration.md#your-own-config-sections) reads from the environment. This file defines the client and its config section:
 
 ```rust
 // src/services/stripe.rs
 use laravel::config::Section;
-use laravel::container::singleton;
 use laravel::http::client;
 
 #[derive(Clone, Section)]
@@ -67,6 +64,44 @@ impl Stripe {
         Ok(())
     }
 }
+```
+
+Register the service in `src/app.rs` with `with_services`. `singleton` registers an async factory that runs the first time something asks for the service:
+
+```rust
+// src/app.rs
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+
+use crate::services::stripe::{Stripe, StripeConfig};
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure().with_services(|app| {
+        app.singleton(async |app| {
+            let key = &app.config().section::<StripeConfig>().key;
+
+            Ok(Stripe::new(key))
+        });
+    })
+}
+```
+
+Any handler can now take an `Inject<Stripe>`. The factory receives the container, which holds the application's final configuration, and returns a `laravel::Result`, so you may use `?`. If it fails, the code that asked gets the error, and the next request runs the factory again, so a client that couldn't connect during a brief outage recovers on its own.
+
+To depend on another service, resolve it from the container, as in `app.resolve::<Stripe>().await?`. `instance` registers a value that's already built, such as `app.instance(Stripe::new("sk_test_..."))`, and `bind` registers a factory that builds the service anew each time something asks for it.
+
+Register the service itself, such as `Stripe`, rather than an `Arc<Stripe>`. The container already shares one instance, and `Inject<Stripe>` looks for it under `Stripe`. Keep `Arc<T>` for the fields of services that [depend on other services](#depending-on-other-services).
+
+<a name="service-functions"></a>
+### Service functions
+
+As your application adds services, `src/app.rs` grows with a factory for each one. A service function keeps the factory next to the service instead. Mark an async function with `#[singleton]`, and it becomes the factory of the service it returns. The function takes what the service needs as arguments, the same way a handler does: config sections as `Section<T>`, and other services as `Inject<T>`.
+
+This function in `src/services/stripe.rs` replaces the `singleton` call above:
+
+```rust
+// src/services/stripe.rs
+use laravel::container::singleton;
 
 #[singleton]
 async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
@@ -74,9 +109,7 @@ async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
 }
 ```
 
-Laravel finds every service function in your application, so you don't add anything to `src/app.rs`, and any handler can now take an `Inject<Stripe>`. Declare the module with `mod`, such as `pub mod services;` in `src/lib.rs`, or Rust won't compile it and Laravel won't find the function.
-
-The function runs the first time something asks for `Stripe`. If it fails, the code that asked gets the error, and the next request runs the function again, so a client that couldn't connect during a brief outage recovers on its own.
+Laravel finds every service function in your application, so you don't add anything to `src/app.rs`. Declare the module with `mod`, such as `pub mod services;` in `src/lib.rs`, or Rust won't compile it and Laravel won't find the function.
 
 <a name="depending-on-other-services"></a>
 ### Depending on other services
@@ -136,33 +169,6 @@ pub struct Checkout {
 A field marked `#[service(default)]` starts from its type's `Default`, which suits state the service [changes as it's used](#changing-a-services-state), such as this order count. Laravel finds derived services the same way it finds service functions.
 
 Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct. A transient service is built in the request that asks for it, so it may read the request's [context](context.md) and URL. A singleton serves every request, so its factory runs in a context of its own and can't see any one request.
-
-<a name="registering-services-in-app"></a>
-### Registering services in `src/app.rs`
-
-Sometimes your configuration decides which service to build, or a value is ready before the application starts. You may register these services in `src/app.rs` with `with_services`. `singleton` registers an async factory that runs the first time something asks for the service:
-
-```rust
-// src/app.rs
-use laravel::Application;
-use laravel::foundation::ApplicationBuilder;
-
-use crate::services::stripe::{Stripe, StripeConfig};
-
-pub fn configure() -> ApplicationBuilder {
-    Application::configure().with_services(|app| {
-        app.singleton(async |app| {
-            let key = &app.config().section::<StripeConfig>().key;
-
-            Ok(Stripe::new(key))
-        });
-    })
-}
-```
-
-The factory receives the container, which holds the application's final configuration, and returns a `laravel::Result`, so you may use `?`. To depend on another service, resolve it from the container, as in `app.resolve::<Stripe>().await?`. `instance` registers a value that's already built, such as `app.instance(Stripe::new("sk_test_..."))`, and `bind` registers a factory that builds the service anew each time something asks for it.
-
-Register the service itself, such as `Stripe`, rather than an `Arc<Stripe>`. The container already shares one instance, and `Inject<Stripe>` looks for it under `Stripe`. Keep `Arc<T>` for the fields of services that [depend on other services](#depending-on-other-services).
 
 <a name="trait-contracts"></a>
 ### Trait contracts
