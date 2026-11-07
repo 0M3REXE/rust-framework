@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The query builder lets you write database queries in Rust and get typed rows back. You describe what you want, and Laravel Rust writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so everything on this page works on a model query too.
+Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Rust method calls and get typed rows back. Laravel Rust writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so everything on this page works on a model query too.
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it. This handler lists the ten most recent active users:
 
@@ -173,7 +173,7 @@ The query must select the key column. To walk the keys from highest to lowest, p
 let mut newest_first = db::table("users").lazy_by_id::<Member>(500, col("id").desc());
 
 while let Some(member) = newest_first.try_next().await? {
-    // ...
+    println!("{}: {}", member.id, member.name);
 }
 ```
 
@@ -182,7 +182,7 @@ while let Some(member) = newest_first.try_next().await? {
 <a name="select-statements"></a>
 ## Select statements
 
-Without `select`, a query selects every column. `select` takes column names, each with an optional alias, and `add_select` adds to the list:
+Without `select`, a query selects every column. `select` takes column names, each with an optional alias, and `add_select` adds to the list. `distinct` removes duplicate rows:
 
 ```rust
 let users = db::table("users")
@@ -252,7 +252,7 @@ let posts = db::table("posts")
 select * from "posts" where "published" = $1 and ("status" = $2 or ("votes" >= $3 and "created_at" > $4))
 ```
 
-Each `filter` call adds a condition that must also hold. An `or` inside one call never leaks into another, so a filter that a shared helper adds later always applies.
+Each `filter` call adds a condition that must also hold, in its own parentheses. An `or` in one call can't loosen a condition from another, so a filter that a shared function adds later always applies.
 
 A condition is a value, so you may name it, pass it to a function, and build it in a loop. `db::any` and `db::all` combine a list of conditions, and `filter` skips a `None`. Together they suit a search form whose fields are all optional:
 
@@ -402,7 +402,7 @@ db::table("orders").filter(col("created_at").year().eq(2026));
 <a name="full-text-search"></a>
 ### Full-text search
 
-`db::search(columns, terms)` is a condition that matches rows whose columns contain the terms, the way a search engine does. It runs on PostgreSQL, MySQL, and MariaDB. A search filters rows but doesn't order them, so pass it to `order_by` too, to put the most relevant first:
+A `like` condition gets slow on large text columns and can't rank its matches. For a search box over articles or posts, use a full-text search instead. `db::search(columns, terms)` is a condition that matches rows whose columns contain the search terms as words, not as an exact substring. It runs on PostgreSQL, MySQL, and MariaDB. A search filters rows but doesn't order them, so pass it to `order_by` too, to put the most relevant first:
 
 ```rust
 let search = db::search(["title", "body"], "query builder");
@@ -522,7 +522,7 @@ To read the page from the request and link to the other pages, use `paginate` in
 <a name="conditional-clauses"></a>
 ## Conditional clauses
 
-`when` applies clauses only when a condition is true. `when_some` applies them with the value of an `Option`:
+Sometimes a clause should apply only in some cases, such as a filter for a field the request may leave out. `when` applies clauses only when a condition is true. `when_some` applies them with the value of an `Option`:
 
 ```rust
 let only_verified = true;
@@ -531,6 +531,19 @@ let per_page: Option<u64> = Some(25);
 let users = db::table("users")
     .when(only_verified, |query| query.filter(!col("email_verified_at").is_null()))
     .when_some(per_page, |query, per_page| query.limit(per_page));
+```
+
+When several queries share the same clauses, move the clauses into a function that takes a `db::Builder` and returns it:
+
+```rust
+use laravel::db::{self, col};
+
+fn published(query: db::Builder) -> db::Builder {
+    query.filter(col("published").eq(true) & !col("published_at").is_null())
+}
+
+let posts = published(db::table("posts")).latest("published_at").limit(10);
+let count = published(db::table("posts")).filter(col("user_id").eq(42)).count().await?;
 ```
 
 <a name="joins"></a>
@@ -576,7 +589,7 @@ let users = db::table("users")
 <a name="raw-expressions"></a>
 ## Raw expressions
 
-Sometimes you need SQL the builder doesn't model, such as a window function. `db::raw!` drops it in. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
+Sometimes you need SQL the builder doesn't model, such as a window function. `db::raw!` writes your SQL into the query. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
 
 ```rust
 let (multiplier, minimum) = (1.5, 1000);
