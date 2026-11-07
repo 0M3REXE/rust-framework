@@ -400,7 +400,7 @@ impl Client {
         let builder = transport
             .request(request.head.method.clone(), url.clone())
             .headers(request.head.headers.clone());
-        let builder = request.body.apply(builder).await?;
+        let builder = request.body.apply(&request.head, builder).await?;
 
         // A stream's body is handed over unread, and its timeout limits each wait for more...
         within(timeout, url, async {
