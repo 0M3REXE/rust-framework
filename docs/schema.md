@@ -16,17 +16,17 @@
 - [Indexes](#indexes)
     - [Creating indexes](#creating-indexes)
     - [Renaming and dropping indexes](#renaming-and-dropping-indexes)
-    - [Changing large tables](#changing-large-tables)
 - [Foreign keys](#foreign-keys)
     - [Turning foreign key checks off](#turning-foreign-key-checks-off)
 - [Check constraints](#check-constraints)
 - [Vector columns](#vector-columns)
+- [Changing large tables](#changing-large-tables)
 - [Inspecting the schema](#inspecting-the-schema)
 
 <a name="introduction"></a>
 ## Introduction
 
-The schema builder lets you create and change tables in Rust instead of writing `CREATE TABLE` by hand. You describe a table once, and Laravel Rust writes the SQL for your connection's database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
+Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently, so a table written in SQL for PostgreSQL may not run on the SQLite database your tests use. The schema builder lets you describe a table once in Rust, and Laravel Rust writes the SQL for your connection's database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
 You'll use it in [migrations](migrations.md) most of the time. Call `schema()` on the migration's transaction, describe the change, then `.await` it:
 
@@ -58,6 +58,8 @@ tx.schema().drop_if_exists("drafts").await?;
 tx.schema().rename("articles", "posts").await?;
 ```
 
+To see the SQL a change would run, call `to_sql()` on it instead of awaiting it.
+
 <a name="tables"></a>
 ## Tables
 
@@ -80,7 +82,7 @@ tx.schema()
 <a name="changing-tables"></a>
 ### Changing tables
 
-`alter` takes the same closure. New columns are added to the table, and the closure's other methods change or drop what the table already has:
+To change a table that already exists, call `alter` with the same kind of closure. Each column you define is added to the table, and methods such as `rename_column` and `drop_column` change what the table already has:
 
 ```rust
 tx.schema()
@@ -97,13 +99,15 @@ SQLite can't make some changes in place, such as changing a column or adding a f
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
 
+`rename` gives a table a new name, and `drop` deletes it with its rows:
+
 ```rust
 tx.schema().rename("posts", "articles").await?;
 tx.schema().drop("articles").await?;
 tx.schema().drop_if_exists("drafts").await?;
 ```
 
-`drop` fails when the table doesn't exist, and `drop_if_exists` doesn't.
+`drop` fails when the table doesn't exist, and `drop_if_exists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `posts_user_id_foreign`, so drop them by those names afterward.
 
 <a name="table-options"></a>
 ### Table options
@@ -219,7 +223,7 @@ table.after("password", |table| {
 <a name="defaults"></a>
 ### Defaults
 
-`.default` takes a value or an expression. A value, such as `0`, `false`, or `"draft"`, becomes a literal that Laravel Rust escapes for each database. An expression from `db::raw!` is SQL that's copied as you write it, so write one that each of your databases runs:
+A default fills a column when an insert leaves it out. `.default` takes a value or an expression. A value, such as `0`, `false`, or `"draft"`, becomes a literal that Laravel Rust escapes for each database. Laravel Rust copies an expression from `db::raw!` into the SQL as you wrote it, so write one that runs on each of your databases:
 
 ```rust
 use laravel::db;
@@ -231,7 +235,7 @@ tx.schema()
         table.integer("seats").default(180);
         table.boolean("international").default(false);
         table.json("movies").default("[]");
-        table.string("code").default(db::raw!("lower('ABC')"));
+        table.date("booked_on").default(db::raw!("current_date"));
     })
     .await?;
 ```
@@ -256,7 +260,7 @@ tx.schema()
     .await?;
 ```
 
-`stored_as` computes the value when a row is written and stores it. `virtual_as` computes it each time the column is read, and needs version 18 or later on PostgreSQL.
+`stored_as` computes the value when you write the row and stores it. `virtual_as` computes it each time you read the column, and needs version 18 or later on PostgreSQL.
 
 <a name="changing-columns"></a>
 ### Changing columns
@@ -284,6 +288,8 @@ table.date("birthday").change().using(db::raw!("birthday::date"));
 <a name="renaming-and-dropping-columns"></a>
 ### Renaming and dropping columns
 
+Rename and drop columns in `alter`:
+
 ```rust
 tx.schema()
     .alter("users", |table| {
@@ -301,7 +307,7 @@ tx.schema()
 <a name="creating-indexes"></a>
 ### Creating indexes
 
-Add an index on one column with a modifier, or on several with a blueprint method:
+An index lets the database find rows without reading the whole table, and a unique index also refuses a second row with the same value. Add an index on one column with a modifier, or on several columns with a blueprint method:
 
 ```rust
 tx.schema()
@@ -339,20 +345,6 @@ table.index("attributes").algorithm("gin");
 
 A full-text index on PostgreSQL uses the `english` text search configuration. To use another, set it with `.language("simple")`, and pass the same one to the search, so searches use the index.
 
-Building an index blocks writes to the table until it finishes, which can take a while on a big table. On PostgreSQL, `.online()` builds the index `concurrently`, so writes continue. PostgreSQL can't build an index that way inside a transaction, so put it in a [migration without one](migrations.md#running-a-migration-without-a-transaction), which takes the connection as `db`. Other databases ignore `.online()`:
-
-```rust
-use laravel::db::AnyConnection;
-
-pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
-    db.schema()
-        .alter("users", |table| {
-            table.index("last_seen_at").online();
-        })
-        .await
-}
-```
-
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
 
@@ -370,24 +362,6 @@ tx.schema()
 
 The drop methods are `drop_unique`, `drop_index`, `drop_full_text`, `drop_spatial_index`, and `drop_vector_index`. `drop_primary()` takes no arguments, because a table has only one primary key.
 
-<a name="changing-large-tables"></a>
-### Changing large tables
-
-On MySQL and MariaDB, changing a big table can copy every row and block writes while it does. Two options keep the table available.
-
-`.instant()` adds, changes, or drops a column by updating only the table's metadata. `.lock(..)` limits what a change may block: `Lock::None` keeps reads and writes going, and `Lock::Shared` keeps reads going. If the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both options:
-
-```rust
-use laravel::db::schema::Lock;
-
-tx.schema()
-    .alter("orders", |table| {
-        table.string("coupon").nullable().instant();
-        table.index("coupon").lock(Lock::None);
-    })
-    .await?;
-```
-
 <a name="foreign-keys"></a>
 ## Foreign keys
 
@@ -402,10 +376,10 @@ tx.schema()
     .await?;
 ```
 
-`references` names the table instead, and `.column(..)` references a column other than `id`. `foreign` takes several columns and names the columns they reference:
+`references` names the table instead, and `.column(..)` references a column other than `id`. `foreign` takes several columns and names the columns they reference. Chain column modifiers such as `.nullable()` before `constrained` or `references`, which return the foreign key rather than the column:
 
 ```rust
-table.foreign_id("author_id").references("users").null_on_delete();
+table.foreign_id("author_id").nullable().references("users").null_on_delete();
 table.foreign_uuid("team_uuid").references("teams").column("uuid");
 table.foreign(["order_number"]).references("orders", ["number"]).cascade_on_update();
 ```
@@ -419,7 +393,7 @@ These methods choose what happens when the referenced row is deleted or its key 
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
 
-A foreign key is named `{table}_{columns}_foreign` unless you give it a `.name(..)`. Drop it by its name or by its columns. `drop_constrained_foreign_id` drops the foreign key, then the column:
+Laravel Rust names a foreign key `{table}_{columns}_foreign`, such as `posts_user_id_foreign`. Give it another name with `.name(..)`. Drop it by its name or by its columns. `drop_constrained_foreign_id` drops the foreign key, then the column:
 
 ```rust
 table.drop_foreign("posts_user_id_foreign");
@@ -444,12 +418,12 @@ db::default_connection()?
     .await?;
 ```
 
-On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it only delays the checks of foreign keys created with `.deferrable()` until the commit.
+On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.deferrable()` until the commit.
 
 <a name="check-constraints"></a>
 ## Check constraints
 
-A check constraint is a condition every row must meet. Write it as a [query builder condition](queries.md#conditions):
+A check constraint is a condition every row must meet, such as a price that's never negative. The database refuses an insert or an update that breaks it. Write the condition as a [query builder condition](queries.md#conditions):
 
 ```rust
 use laravel::db::col;
@@ -484,6 +458,38 @@ tx.schema()
 
 `.index()` on a vector column adds a cosine-distance index, as `vector_index` does. MariaDB can index only one vector column per table, and only a `not null` one.
 
+<a name="changing-large-tables"></a>
+## Changing large tables
+
+A change that's instant on a new table can block a busy production table for minutes, because the database may copy every row or block writes until the change finishes. Each database has its own way to keep the table available.
+
+On PostgreSQL, building an index blocks writes to the table until the index is built. `.online()` builds it `concurrently`, so writes continue. PostgreSQL can't build an index that way inside a transaction, so put it in a [migration without one](migrations.md#running-a-migration-without-a-transaction), which takes the connection as `db`. Other databases ignore `.online()`:
+
+```rust
+use laravel::db::AnyConnection;
+
+pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
+    db.schema()
+        .alter("users", |table| {
+            table.index("last_seen_at").online();
+        })
+        .await
+}
+```
+
+On MySQL and MariaDB, `.instant()` adds, changes, or drops a column by updating only the table's metadata, without copying its rows. `.lock(..)` on a column, an index, or a foreign key limits what the change may block: `Lock::None` keeps reads and writes going, and `Lock::Shared` keeps reads going. If the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both options:
+
+```rust
+use laravel::db::schema::Lock;
+
+tx.schema()
+    .alter("orders", |table| {
+        table.string("coupon").nullable().instant();
+        table.index("coupon").lock(Lock::None);
+    })
+    .await?;
+```
+
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
 
@@ -508,4 +514,4 @@ if tx.schema().has_column("users", "email").await? {
 | `tables()`, `views()`, `types()` | The database's tables, views, and PostgreSQL types |
 | `columns(table)`, `indexes(table)`, `foreign_keys(table)` | The table's columns, indexes, and foreign keys |
 
-Types and defaults come back as each database reports them, so they differ between databases. To see the SQL a change runs without running it, call `to_sql()` on the change instead of awaiting it.
+Types and defaults come back as each database reports them, so they differ between databases.
