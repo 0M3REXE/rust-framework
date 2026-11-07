@@ -69,8 +69,8 @@ impl Ticks {
     ///
     /// The callback is an async function or closure that returns `()` or
     /// `laravel::Result<()>`, and may take `Inject<T>` services and `Section<T>` config
-    /// sections, which are resolved on each tick. Errors and panics are reported, and the next
-    /// tick runs as usual.
+    /// sections, which are resolved on each tick. The exception handler reports its errors and
+    /// panics, and the next tick runs as usual. Returns the [`Tick`], to name and configure it.
     #[track_caller]
     pub fn every<H, Args>(&mut self, interval: impl Into<ZonedArithmetic>, callback: H) -> &mut Tick
     where
@@ -117,9 +117,9 @@ impl Ticks {
 
 impl Tick {
     /// Name the tick, for its log lines and for [`Application::tick`](crate::Application::tick).
-    /// Without a name, a function tick is known by its path, and a closure tick by where it's added.
-    /// Two ticks with the same name stop the application from starting, so a package should start
-    /// its ticks' names with the package's name, as in `flags:refresh`.
+    /// Without a name, a function tick is known by its path, and a closure tick by where it's
+    /// added. Two ticks with the same name stop the application from starting, so a package
+    /// should start its ticks' names with the package's name, as in `flags:refresh`.
     pub fn name(&mut self, name: impl Into<String>) -> &mut Self {
         self.name = Some(name.into());
         self
