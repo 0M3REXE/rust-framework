@@ -538,6 +538,37 @@ async fn transport_configuration_controls_redirects_without_bypassing_fakes() {
 }
 
 #[tokio::test]
+async fn a_transport_that_cant_be_built_fails_requests_as_invalid_with_its_cause() {
+    let app = application();
+    app.scope(async || {
+        let request = Client::new()
+            .configure_transport(|transport| {
+                transport.add_root_certificate(reqwest::Certificate::from_der(b"not a certificate").unwrap())
+            })
+            .get("http://127.0.0.1:9/unreachable")
+            .retry(3, 10.seconds());
+
+        let error = tokio::time::timeout(Duration::from_secs(1), request)
+            .await
+            .expect("a transport that can't be built isn't retried")
+            .unwrap_err();
+
+        let Error::Invalid(error) = error else {
+            panic!("expected an invalid request, got {error:?}");
+        };
+        let mut causes = vec![error.to_string()];
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            causes.push(cause.to_string());
+            source = cause.source();
+        }
+        assert_eq!(causes[0], "the HTTP client couldn't be created");
+        assert!(causes.iter().any(|cause| cause.contains("certificate")), "{causes:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn transport_overrides_keep_request_options_and_the_selected_clients_hooks() {
     let (url, _) = server().await;
     let app = Application::configure()
