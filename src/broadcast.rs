@@ -73,7 +73,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::config::broadcasting::ConnectionConfig;
 use crate::context::Context;
-use crate::queue::{Attempt, Job, JobOptions};
+use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 
 pub use anonymous::{PendingChannel, PendingSend, presence, private, public};
 pub use channels::{ChannelHandler, Channels, Member};
@@ -382,14 +382,14 @@ impl<E: Broadcast> PendingBroadcast<E> {
     /// Queue the delivery job on this queue connection. Defaults to
     /// `config.broadcasting.queue_connection`, or else the default queue connection.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.options.queue_connection = Some(connection.into());
+        self.options.placement.connection = Some(connection.into());
         self
     }
 
     /// Queue the delivery job on this queue. Defaults to `config.broadcasting.queue`, or else the
     /// connection's default queue.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.options.queue = Some(queue.into());
+        self.options.placement.queue = Some(queue.into());
         self
     }
 }
@@ -428,8 +428,7 @@ fn validate_socket(socket: &str) -> Result<()> {
 pub(crate) struct Options {
     connection: Option<String>,
     socket: Option<String>,
-    queue_connection: Option<String>,
-    queue: Option<String>,
+    placement: Placement,
 }
 
 /// The connection a broadcast leaves out.
@@ -630,6 +629,16 @@ fn deliver(
         let connection = config
             .connection(&name)
             .map_err(|error| crate::abort_with(500, error))?;
+        let queue = (!now)
+            .then(|| {
+                let placement = &options.placement;
+                placement.resolve(
+                    context.services(),
+                    config.queue_connection.as_deref(),
+                    config.queue.as_deref(),
+                )
+            })
+            .transpose()?;
         if let Some(recording) = context.broadcast_fakes().active() {
             let record = Broadcasted {
                 name: message.name,
@@ -646,21 +655,15 @@ fn deliver(
             if now {
                 return record().await;
             }
-            return crate::queue::delivery::record(record).await;
+            return delivery::record(record).await;
         }
-        if now {
+        let Some((queue_connection, queue)) = queue else {
             return publish(connection, &message).await;
-        }
-        let mut dispatch = crate::queue::dispatch(Delivery {
+        };
+        let job = Delivery {
             connection: name,
             message,
-        });
-        if let Some(connection) = options.queue_connection.or_else(|| config.queue_connection.clone()) {
-            dispatch = dispatch.on_connection(connection);
-        }
-        if let Some(queue) = options.queue.or_else(|| config.queue.clone()) {
-            dispatch = dispatch.on_queue(queue);
-        }
-        dispatch.await.map(drop)
+        };
+        delivery::dispatch(job, queue_connection, queue, None).await
     })
 }

@@ -610,7 +610,7 @@ async fn dropping_the_last_broadcast_fake_restores_delivery() {
 }
 
 #[tokio::test]
-async fn the_fake_rejects_an_undefined_connection_as_publishing_does() {
+async fn the_fake_rejects_undefined_connections_as_publishing_does() {
     let app = publishing().create();
     app.scope(async || {
         let broadcasts = broadcast::fake();
@@ -621,8 +621,14 @@ async fn the_fake_rejects_an_undefined_connection_as_publishing_does() {
             .via("pusher")
             .await
             .unwrap_err();
+        let queue = broadcast::public("exports")
+            .send("export.progress", json!({ "percent": 75 }))
+            .on_connection("sqs-missing")
+            .await
+            .unwrap_err();
 
         assert_eq!((event.status().as_u16(), message.status().as_u16()), (500, 500));
+        assert!(queue.to_string().contains("sqs-missing"), "{queue}");
         broadcasts.assert_nothing_broadcasted();
     })
     .await;
