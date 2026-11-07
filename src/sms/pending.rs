@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::fake::{Delivery, Fakes, QueuedSms};
 use super::{Message, PhoneNumber, SentSms, Sms};
 use crate::Result;
+use crate::config::sms::SenderConfig;
 use crate::context::Context;
 use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::time::Moment;
@@ -189,10 +190,13 @@ impl PendingSms {
     pub(crate) fn render(self, context: &Context, message: Message) -> Result<Rendered> {
         let config = &context.config().sms;
         let sender = self.sender.unwrap_or_else(|| config.default.clone());
-        config.sender(&sender)?;
+        let sender_from = match config.sender(&sender)? {
+            SenderConfig::Telnyx(telnyx) => telnyx.from.as_deref(),
+            SenderConfig::Log => None,
+        };
 
         Ok(Rendered {
-            sms: message.render(&self.to, config.from.as_deref())?,
+            sms: message.render(&self.to, sender_from.or(config.from.as_deref()))?,
             sender,
         })
     }

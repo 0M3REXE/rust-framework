@@ -229,6 +229,18 @@ if request.filled("name") {
 }
 ```
 
+`has_any` checks whether any of several fields is present, and `missing` whether a field is absent:
+
+```rust
+if request.has_any(&["name", "email"]) {
+    // ...
+}
+
+if request.missing("name") {
+    // ...
+}
+```
+
 <a name="typed-input-values"></a>
 ### Typed input values
 

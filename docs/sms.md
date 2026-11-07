@@ -61,11 +61,16 @@ Application::configure()
     .with_config(|config, env| {
         let key: String = env.get("TELNYX_ALERTS_KEY").unwrap_or_default();
 
-        config.sms.add_sender("alerts", Telnyx::new(key).messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61"));
+        config.sms.add_sender(
+            "alerts",
+            Telnyx::new(key)
+                .messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61")
+                .from("+15555550150"),
+        );
     })
 ```
 
-Every sender sends from `SMS_FROM` unless the message sets its own number. When the second profile's numbers differ, leave `SMS_FROM` unset so each profile picks from its own pool, or set the number on the message, as [Sending messages](#sending-messages) shows.
+A sender's `from` replaces `SMS_FROM` for its messages. Without one, the sender sends from `SMS_FROM`. A message that [sets its own number](#sending-messages) wins over both.
 
 To send through the `alerts` sender, name it with `sender`. It works with `send` and `queue`:
 

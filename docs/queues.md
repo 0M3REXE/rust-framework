@@ -1217,7 +1217,7 @@ use laravel::queue::events::JobProcessed;
 #[listener]
 pub async fn warn_about_slow_jobs(event: Event<JobProcessed>) -> laravel::Result<()> {
     if event.duration > 30.seconds() {
-        tracing::warn!(job = %event.job.name, queue = %event.job.queue, duration = ?event.duration, "slow job");
+        tracing::warn!(job = %event.job.name, queue = %event.job.queue, duration = %event.duration, "slow job");
     }
 
     Ok(())

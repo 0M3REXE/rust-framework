@@ -324,7 +324,7 @@ schedule
     .daily()
     .before(async || tracing::info!("Sending emails"))
     .on_success(async |result: Event<TaskResult>| {
-        tracing::info!(duration = ?result.duration, "Sent emails");
+        tracing::info!(duration = %result.duration, "Sent emails");
     })
     .on_failure(async |result: Event<TaskResult>| {
         tracing::error!(error = ?result.error, "Couldn't send emails");

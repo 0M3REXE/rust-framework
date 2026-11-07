@@ -114,7 +114,7 @@ When you don't need to handle the failure, return it with `crypt::decrypt_string
 <a name="encrypting-other-types"></a>
 ### Encrypting other types
 
-To encrypt a value that isn't a string, such as a struct, use `encrypt`. It encrypts any value that implements `Serialize`, as JSON, and `decrypt` turns it back into your type. This [social login](social-login.md) callback stores both of the tokens GitHub issues, in a nullable `github_tokens` column:
+To encrypt a value that isn't a string, such as a struct, use `encrypt`. It encrypts any value that implements `Serialize`, as JSON, and `decrypt` turns it back into your type. This [social login](social-login.md) callback stores the tokens GitHub issues, in a nullable `github_token` column:
 
 ```rust
 use laravel::auth::Authenticated;
@@ -123,21 +123,12 @@ use laravel::crypt;
 use laravel::model::update;
 use laravel::prelude::*;
 
-#[derive(Serialize, Deserialize)]
-pub struct GitHubTokens {
-    pub access: String,
-    pub refresh: Option<String>,
-}
-
 pub async fn github_callback(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Redirect> {
     let token = social::user(Provider::GitHub).await?.token;
 
-    let github_tokens = crypt::encrypt(GitHubTokens {
-        access: token.access,
-        refresh: token.refresh,
-    })?;
+    let github_token = crypt::encrypt(token)?;
 
-    update!(user { github_tokens: Some(github_tokens) }).await?;
+    update!(user { github_token: Some(github_token) }).await?;
 
     Ok(Redirect::to("/repositories"))
 }
@@ -146,9 +137,9 @@ pub async fn github_callback(Authenticated(mut user): Authenticated<User>) -> la
 When you read the column back, name the type that `decrypt` should return:
 
 ```rust
-if let Some(encrypted) = &user.github_tokens {
-    let tokens: GitHubTokens = crypt::decrypt(encrypted)?;
+if let Some(encrypted) = &user.github_token {
+    let token: social::Token = crypt::decrypt(encrypted)?;
 
-    // Call GitHub with tokens.access...
+    // Call GitHub with token.access...
 }
 ```

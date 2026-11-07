@@ -129,8 +129,9 @@ pub struct Email {
     pub verified: bool,
 }
 
-/// The tokens the provider issued. Debug output never includes them.
-#[derive(Clone)]
+/// The tokens the provider issued. Debug output never includes them, but serializing does, so
+/// [encrypt](crate::crypt::encrypt) a token before you store it.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Token {
     /// The access token.
     pub access: String,
@@ -177,7 +178,9 @@ pub enum Error {
     Provider(String),
 }
 
-/// Send the user to the provider to log in, with the provider's default scopes.
+/// Send the user to the provider to log in, with the provider's default scopes. From an Inertia
+/// visit, such as a `<Link>`, it responds with a `409` and `X-Inertia-Location`, so the browser
+/// leaves for the provider with a full page load.
 ///
 /// # Errors
 ///
@@ -264,7 +267,7 @@ impl PendingRedirect {
         let provider = self.provider;
         if let Some(fake) = Fakes::of(&context).active() {
             fake.record_redirect(provider);
-            return Ok(Redirect::to(format!("https://social.fake/{provider}/authorize")));
+            return Ok(leave_for(&context, format!("https://social.fake/{provider}/authorize")));
         }
 
         let social = &context.config().social;
@@ -304,8 +307,21 @@ impl PendingRedirect {
             .extend_pairs(&self.parameters);
 
         session.put(&session_key(provider), &login);
-        Ok(Redirect::to(String::from(url)))
+        Ok(leave_for(&context, String::from(url)))
     }
+}
+
+/// A redirect to the provider. An Inertia visit fetches responses in the background, and can't
+/// follow a redirect to another site, so it gets a `409` with `X-Inertia-Location`, which Inertia's
+/// client answers with a full page load.
+fn leave_for(context: &Context, url: String) -> Redirect {
+    if context.is_inertia_visit() {
+        return Redirect::to(url.clone())
+            .status(409)
+            .with_header("x-inertia-location", url);
+    }
+
+    Redirect::to(url)
 }
 
 /// The profile of the user the provider sent back, on the callback route. Each login's callback

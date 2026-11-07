@@ -1085,6 +1085,16 @@ impl Request {
         self.input(path).is_some()
     }
 
+    /// Whether the input has a value at any of the paths, even an empty one.
+    pub fn has_any(&self, paths: &[&str]) -> bool {
+        paths.iter().any(|path| self.has(path))
+    }
+
+    /// Whether the input has no value at the path. The opposite of [`has`](Self::has).
+    pub fn missing(&self, path: &str) -> bool {
+        !self.has(path)
+    }
+
     /// Whether the input has a value at the path that isn't `null`, a string of only whitespace,
     /// or an empty list.
     pub fn filled(&self, path: &str) -> bool {

@@ -110,6 +110,10 @@ async fn echo(request: Request) -> Json<serde_json::Value> {
         "name": request.string("name"),
         "tags": request.input("tags"),
         "admin": request.boolean("admin"),
+        "has_email_or_name": request.has_any(&["email", "name"]),
+        "has_email_or_phone": request.has_any(&["email", "phone"]),
+        "missing_email": request.missing("email"),
+        "missing_name": request.missing("name"),
         "handler": request.current_route().map(|route| route.handler()),
         "is_echo": request.route_is(echo),
     }))
@@ -379,9 +383,17 @@ async fn requests_expose_json_input_and_the_route() {
         .json(json!({ "name": "Taylor", "tags": ["a", "b"] }))
         .await
         .assert_ok()
-        .assert_json(
-            json!({ "name": "Taylor", "tags": ["a", "b"], "admin": true, "handler": "integration::http::echo", "is_echo": true }),
-        );
+        .assert_json(json!({
+            "name": "Taylor",
+            "tags": ["a", "b"],
+            "admin": true,
+            "has_email_or_name": true,
+            "has_email_or_phone": false,
+            "missing_email": true,
+            "missing_name": false,
+            "handler": "integration::http::echo",
+            "is_echo": true,
+        }));
 }
 
 #[tokio::test]

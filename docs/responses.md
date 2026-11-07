@@ -360,7 +360,7 @@ pub async fn export() -> laravel::Result<Download> {
 }
 ```
 
-For a large export, pass `Download::stream` a [stream](#streamed-responses) of chunks. Laravel sends each chunk as it's made, so the whole file never needs to fit in memory.
+For a large export, pass `Download::stream` a [stream](#streamed-responses) of chunks. Laravel sends each chunk as it's made, so the whole file never needs to fit in memory. For chunks made from a query that can fail part way, such as rows from a model's `cursor`, use `Download::try_stream`.
 
 <a name="streamed-responses"></a>
 ## Streamed responses
@@ -418,18 +418,19 @@ export default function Deploy() {
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses
 
-To send a large list as JSON without holding it all in memory, return a `JsonStream` with a stream of items. `key` wraps the list in an object:
+To send a large list as JSON without holding it all in memory, such as every user, return a `JsonStream`. `try_new` takes a stream that can fail, such as a model query's `cursor`, which reads one row at a time. `key` wraps the list in an object:
 
 ```rust
 use laravel::http::JsonStream;
-use laravel::stream::{self, StreamExt};
 
-pub async fn numbers() -> JsonStream {
-    let numbers = stream::iter(1..=10_000).map(|n| json!({ "n": n }));
+use crate::models::User;
 
-    JsonStream::new(numbers).key("numbers") // {"numbers":[{"n":1},{"n":2},...]}
+pub async fn users() -> JsonStream {
+    JsonStream::try_new(User::query().cursor()).key("users") // {"users":[{"id":1,...},...]}
 }
 ```
+
+If the query fails part way, Laravel [reports](errors.md#reporting-errors) the error and ends the response abruptly, so the client sees broken JSON rather than a list that looks complete. For a stream that can't fail, use `JsonStream::new`.
 
 On the frontend, the `useJsonStream` hook reads the response as `useStream` does, and parses the JSON once the stream finishes.
 
