@@ -79,7 +79,6 @@ impl PreventRequestForgery {
 
     /// Also accept `Sec-Fetch-Site: same-site`, for requests from other subdomains of the same
     /// site.
-
     #[must_use]
     pub const fn allow_same_site(mut self) -> Self {
         self.allow_same_site = true;

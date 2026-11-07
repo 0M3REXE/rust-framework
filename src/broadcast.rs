@@ -472,7 +472,7 @@ impl Message {
             return Err(crate::abort_with(
                 500,
                 format!(
-                    "the broadcast event name `{}` must contain 1–200 bytes, no control characters, and can't start with `pusher:`",
+                    "the broadcast event name `{}` must contain 1 to 200 bytes, no control characters, and can't start with `pusher:`",
                     name.escape_debug()
                 ),
             ));

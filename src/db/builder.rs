@@ -17,7 +17,8 @@ pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sq
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
     Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order,
-    Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
+    OrderColumn, Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search,
+    vector,
 };
 
 pub(crate) use self::expr::{ColumnName, ExprKind, Requalify, SourceKind, row_number};
@@ -388,6 +389,27 @@ impl<M> Builder<M> {
     pub fn order_by(mut self, order: impl Into<Order>) -> Self {
         self.select.order_by.push(order.into());
         self
+    }
+
+    /// Order by `column`, newest first: a name on a [`db::table`](super::table) query, or a column
+    /// of the query's model, such as `Post::created_at`. Calls add to the ordering, as
+    /// [`order_by`](Self::order_by) does.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+    /// use laravel::db;
+    ///
+    /// let logins = db::table("logins").latest("created_at").limit(10);
+    /// let posts = Post::query().latest(Post::created_at);
+    /// ```
+    pub fn latest(self, column: impl OrderColumn<M>) -> Self {
+        self.order_by(column.__order(Direction::Desc))
+    }
+
+    /// Order by `column`, oldest first, as [`latest`](Self::latest) takes it.
+    pub fn oldest(self, column: impl OrderColumn<M>) -> Self {
+        self.order_by(column.__order(Direction::Asc))
     }
 
     /// Order by the position of each row's `column` value in `values`, with the rows whose value

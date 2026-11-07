@@ -16,7 +16,6 @@ use super::callback::{Catch, EncodedCallback, Finally, Point, Then};
 use super::chain::{Chain, IntoJobs, Iterable, Link};
 use super::payload::Payload;
 use super::{Job, JobId, ParseIdError, QueueManager};
-use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
 use crate::{Error, Result};
 
@@ -211,7 +210,7 @@ async fn push(
         let Err(error) = chain.dispatch_next(context, Arc::clone(values), Some(id)).await else {
             continue;
         };
-        if matches!(manager.connection(&connection), Ok(ConnectionConfig::Sync)) {
+        if manager.runs_inline(&connection).unwrap_or(false) {
             context.report(error);
             continue;
         }

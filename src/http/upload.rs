@@ -178,7 +178,6 @@ pub struct PendingStore<'a> {
 
 impl PendingStore<'_> {
     /// Copy to this configured disk, such as `"s3"`, instead of the default.
-
     pub fn disk(mut self, name: impl Into<String>) -> Self {
         self.disk = Some(name.into());
         self

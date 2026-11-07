@@ -253,7 +253,6 @@ pub async fn hit(key: &str, limit: Limit) -> Result<()> {
 
 /// Forget the key's attempts against this limit, such as after a successful login. The key's
 /// counts for other limits stay.
-
 ///
 /// # Errors
 ///

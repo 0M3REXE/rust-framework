@@ -1197,7 +1197,6 @@ impl Request {
     /// Decode and validate input with the rules declared on `T`, plus rules the handler adds, for
     /// a rule that needs a value only the handler has. The closure receives `T`'s rules and
     /// returns them. Added rules run after the field's declared rules.
-
     ///
     /// # Errors
     ///

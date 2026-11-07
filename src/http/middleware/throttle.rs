@@ -89,7 +89,6 @@ impl Throttle {
 
     /// Count every client's requests together, as one limit shared by every route with an equal
     /// throttle.
-
     #[must_use]
     pub fn global(mut self) -> Self {
         self.key = Key::Global;

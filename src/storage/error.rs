@@ -65,7 +65,7 @@ impl fmt::Display for InvalidPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The storage path `{}` is invalid: {}.",
+            "the storage path `{}` is invalid: {}",
             self.path.escape_debug(),
             self.reason
         )

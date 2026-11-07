@@ -103,6 +103,8 @@ Application tests call `app::testing::create`, which the skeleton defines in `sr
 | `BCRYPT_ROUNDS` | `4` |
 | `QUEUE_CONNECTION` | `sync` |
 
+In the `testing` environment, every job goes to the default queue connection, even one that names its own connection, so queued work runs during the test.
+
 Your tests may still write files or call other services, so configure those as your application needs. To set other variables for every test, or replace the ones above, pass one to `with_env`, or several to `with_envs`, in `src/testing.rs`:
 
 ```rust

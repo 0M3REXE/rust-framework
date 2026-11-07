@@ -2,6 +2,7 @@
 
 - [Introduction](#introduction)
 - [Running operations concurrently](#concurrent-operations)
+- [Time limits and pauses](#time-limits-and-pauses)
 - [Background work](#managed-background-work)
 - [Spawned tasks](#spawned-tasks)
 - [Blocking work](#blocking-work)
@@ -34,7 +35,48 @@ pub async fn show() -> laravel::Result<Json<serde_json::Value>> {
 
 Pass the operations without `.await`, because the macro awaits them for you. When the operations don't return a `Result`, use `join!` instead, which takes the same arguments and waits for every one.
 
+To wait for whichever of several operations finishes first, use `select!`. It runs the branch of the first operation to finish and drops the others, so they stop where they are. This handler asks two rate services and uses the first answer:
+
+```rust
+use laravel::http::client;
+use laravel::task;
+
+pub async fn rates() -> laravel::Result<String> {
+    let response = task::select! {
+        response = client::get("https://rates.example.com/latest") => response?,
+        response = client::get("https://backup-rates.example.com/latest") => response?,
+    };
+
+    Ok(response.text().into_owned())
+}
+```
+
 These are Tokio's own macros. They run the operations within the current task, so the operations may borrow the handler's local values. The operations take turns on one thread, which suits work that waits on the network or the database. Code that blocks the thread blocks the other operations too, so move it to [`spawn_blocking`](#blocking-work).
+
+<a name="time-limits-and-pauses"></a>
+## Time limits and pauses
+
+A handler that calls another service waits as long as that service takes, and a slow service can hold up your response for a long time. To give an operation a time limit, pass the limit and the operation to `timeout`. The operation's own `Result` comes back inside the timeout's, so write `??`:
+
+```rust
+use laravel::http::client;
+use laravel::task;
+use laravel::time::ToSpan;
+
+pub async fn rates() -> laravel::Result<String> {
+    let response = task::timeout(3.seconds(), client::get("https://rates.example.com/latest")).await??;
+
+    Ok(response.text().into_owned())
+}
+```
+
+When the operation doesn't finish in time, `timeout` cancels it and fails with `task::TimedOut`, which responds with a `504`. To fall back instead, such as to a cached value, check for the error with `error.is::<task::TimedOut>()`.
+
+To pause, such as between calls to an API that limits how often you may call it, await `sleep`. It doesn't block the thread, so other requests keep running while it waits:
+
+```rust
+task::sleep(500.milliseconds()).await;
+```
 
 <a name="managed-background-work"></a>
 ## Background work

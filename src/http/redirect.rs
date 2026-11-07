@@ -169,7 +169,6 @@ impl Redirect {
     /// Flash old form input for the next page's [`old`](crate::http::Request::old), without the
     /// top-level `password`, `password_confirmation`, and `current_password` fields or the fields
     /// given to [`Exceptions::dont_flash`](crate::exceptions::Exceptions::dont_flash).
-
     pub fn with_input(self, input: &serde_json::Map<String, Value>) -> Self {
         let mut input = input.clone();
         for name in crate::validation::PASSWORD_FIELDS {

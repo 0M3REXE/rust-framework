@@ -44,7 +44,6 @@ use super::Response;
 /// The framework's response types, such as [`Redirect`](super::Redirect) and
 /// [`File`](super::File), have their own cookie and header methods, which return their own type.
 /// This trait is in [`laravel::prelude`](crate::prelude).
-
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a response",
     label = "not a response",

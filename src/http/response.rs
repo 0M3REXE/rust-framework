@@ -62,7 +62,6 @@ impl Response {
     /// [`Redirect::with`](super::Redirect::with) does, for a response that leads to another page
     /// without being a redirect. It needs the `web` group's session. Elsewhere, the data is
     /// dropped with a warning in the log.
-
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
         self.0
             .extensions_mut()

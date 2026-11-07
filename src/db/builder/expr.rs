@@ -1352,6 +1352,48 @@ macro_rules! untyped_in_order_of_columns {
 
 untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 
+/// The column [`latest`](Builder::latest) and [`oldest`](Builder::oldest) order by: a name on a
+/// [`db::table`](super::table) query, or a column of the query's model on a model query, such as
+/// `Post::created_at`.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+/// use laravel::db;
+///
+/// let events = db::table("events").latest("created_at");
+/// let posts = Post::query().latest(Post::created_at);
+/// ```
+///
+/// A model query doesn't take a column name:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+/// let posts = Post::query().latest("created_at");
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't order this query by recency",
+    label = "expected a column of the query's model, or a column name on a `db::table` query",
+    note = "on a model query, pass the model's column, such as `Post::created_at`"
+)]
+pub trait OrderColumn<M> {
+    #[doc(hidden)]
+    fn __order(self, direction: Direction) -> Order;
+}
+
+impl OrderColumn<()> for &str {
+    fn __order(self, direction: Direction) -> Order {
+        col(self).order(direction)
+    }
+}
+
+impl OrderColumn<()> for String {
+    fn __order(self, direction: Direction) -> Order {
+        col(self).order(direction)
+    }
+}
+
 /// The right side of [`Expr::is_in`]: a collection of values, or a query.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be the list of `is_in`",

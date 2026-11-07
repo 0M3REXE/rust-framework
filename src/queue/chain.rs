@@ -14,7 +14,6 @@ use super::fake::Dispatched;
 use super::payload::Payload;
 use super::queueable::ModelRows;
 use super::{Job, JobId, QueueManager};
-use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
 use crate::time::Moment;
 use crate::{Error, Result};
@@ -225,7 +224,7 @@ impl Chain {
             }
         };
         let (connection, _) = self.route(manager, &job.job)?;
-        if matches!(manager.connection(&connection)?, ConnectionConfig::Sync) {
+        if manager.runs_inline(&connection)? {
             self.jobs.insert(0, Link::Job(job));
             return Ok(Err(self));
         }

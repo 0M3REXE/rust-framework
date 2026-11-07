@@ -90,7 +90,6 @@ pub struct ConvertEmptyStringsToNull {
 
 impl ConvertEmptyStringsToNull {
     /// Convert every field except these, named by dot-notation path, such as `address.line_2`.
-
     pub fn except<I, S>(fields: I) -> Self
     where
         I: IntoIterator<Item = S>,

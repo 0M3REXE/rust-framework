@@ -474,6 +474,12 @@ The embedding you search with must have as many dimensions as the column. For mo
 db::table("users").order_by(col("created_at").desc()).order_by("name");
 ```
 
+`latest` and `oldest` sort by a date column, newest or oldest first, which covers most feeds and activity logs:
+
+```rust
+db::table("logins").latest("created_at").limit(10);
+```
+
 To sort rows by a list of values in an order you choose, such as ticket statuses in the order your support team works through them, use `in_order_of`. Rows whose value isn't in the list come last. The values may be strings, numbers, or `db::Enum` enums:
 
 ```rust

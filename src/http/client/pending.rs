@@ -423,7 +423,6 @@ impl PendingRequest {
     /// Wait this long for the whole response, including its body, instead of the
     /// [client's](Client::timeout) default of 30 seconds, such as `3.seconds()`. Zero means no
     /// limit.
-
     ///
     /// ```no_run
     /// use laravel::time::ToSpan;

@@ -92,6 +92,9 @@ use crate::{
     config::filesystems::{DiskConfig, Filesystems},
     container::Inject,
 };
+/// The contents of a file, as [`get`] and [`Disk::get`] return them: a cheaply cloned,
+/// reference-counted byte buffer that derefs to `[u8]`.
+pub use bytes::Bytes;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
