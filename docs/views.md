@@ -31,7 +31,7 @@ Returning a whole HTML document from a handler as a string isn't practical. View
 
 This page covers creating views and giving them data. To learn the template syntax itself, such as loops, layouts, and components, see [Templates](templates.md).
 
-New Laravel Rust applications render their pages with [Inertia](inertia.md) and React, and that's the right choice for most new pages. You'll still write views for applications that send HTML from the server, and for the HTML parts of any application, such as Inertia's [root view](inertia.md#the-root-view) and your [emails](mail.md).
+New Laravel applications render their pages with [Inertia](inertia.md) and React, and that's the right choice for most new pages. You'll still write views for applications that send HTML from the server, and for the HTML parts of any application, such as Inertia's [root view](inertia.md#the-root-view) and your [emails](mail.md).
 
 <a name="creating-and-rendering-views"></a>
 ## Creating and rendering views
@@ -238,7 +238,7 @@ Now `/users?q=Alice` returns the whole page, and `/users?q=Alice&fragment=result
 <a name="reloading-views"></a>
 ## Reloading and deploying views
 
-In [debug mode](configuration.md#debug-mode), Laravel Rust reads each view every time it renders, so your edits show up when you refresh the page. Outside debug mode, it compiles each view the first time it renders and keeps it until the application restarts.
+In [debug mode](configuration.md#debug-mode), Laravel reads each view every time it renders, so your edits show up when you refresh the page. Outside debug mode, it compiles each view the first time it renders and keeps it until the application restarts.
 
 Your application reads its views from `resources/views` while it runs, not from its binary. When you deploy, copy `resources/views` to the server with the binary, under the application's [base path](configuration.md#the-base-path).
 
@@ -260,14 +260,14 @@ impl ServiceProvider for BillingServiceProvider {
 }
 ```
 
-A package's view names start with its namespace, so `billing::invoice` is the package's `resources/views/invoice.html`. To customize one of a package's views, put your own version in `resources/views/vendor/billing/invoice.html`. Laravel Rust checks that directory first.
+A package's view names start with its namespace, so `billing::invoice` is the package's `resources/views/invoice.html`. To customize one of a package's views, put your own version in `resources/views/vendor/billing/invoice.html`. Laravel checks that directory first.
 
 `namespace` also takes a directory, for your own views that live outside `resources/views`, such as `views.namespace("mail", "resources/mail")` in `with_views`.
 
 <a name="other-template-engines"></a>
 ## Other template engines
 
-Laravel Rust renders `.html` views with [MiniJinja](https://docs.rs/minijinja). A package may add an engine for another extension, such as `.md`, by implementing `laravel::view::Engine`. Register it in the package's service provider:
+Laravel renders `.html` views with [MiniJinja](https://docs.rs/minijinja). A package may add an engine for another extension, such as `.md`, by implementing `laravel::view::Engine`. Register it in the package's service provider:
 
 ```rust
 use laravel::container::Registrar;

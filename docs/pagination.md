@@ -19,7 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Your users table may start with a dozen rows, but a list of every user soon grows past what one response should hold. Laravel Rust paginates [query builder](queries.md) results and [models](models.md) with no configuration. A paginator reads the current page from the request's `page` query parameter, fetches only that page's rows, and builds the links to the other pages. You may return a paginator from an API, pass it to an Inertia page, or render its links in a view.
+Your users table may start with a dozen rows, but a list of every user soon grows past what one response should hold. Laravel paginates [query builder](queries.md) results and [models](models.md) with no configuration. A paginator reads the current page from the request's `page` query parameter, fetches only that page's rows, and builds the links to the other pages. You may return a paginator from an API, pass it to an Inertia page, or render its links in a view.
 
 <a name="basic-usage"></a>
 ## Basic usage

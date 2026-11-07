@@ -1,7 +1,7 @@
 # CSRF protection
 
 - [Introduction](#introduction)
-- [How Laravel Rust protects your application](#how-laravel-protects-your-application)
+- [How Laravel protects your application](#how-laravel-protects-your-application)
 - [Sending the token](#sending-the-token)
     - [Forms](#forms)
     - [JavaScript and Inertia](#javascript-and-inertia)
@@ -26,10 +26,10 @@ Cross-site request forgery (CSRF) is an attack in which another website makes a 
 
 The user's browser sends their session cookie with the request, so if the attacker lures one of your users to that page, your application changes the user's email address.
 
-Laravel Rust protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) checks every request except `GET`, `HEAD`, and `OPTIONS` requests, so don't change data in a route that responds to those methods. Routes in your `api` route file aren't checked, because they don't use the session cookie.
+Laravel protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) checks every request except `GET`, `HEAD`, and `OPTIONS` requests, so don't change data in a route that responds to those methods. Routes in your `api` route file aren't checked, because they don't use the session cookie.
 
 <a name="how-laravel-protects-your-application"></a>
-## How Laravel Rust protects your application
+## How Laravel protects your application
 
 The `PreventRequestForgery` middleware in the `web` group checks each request in two steps:
 
@@ -132,7 +132,7 @@ middleware.replace(PreventRequestForgery::new().allow_same_site());
 <a name="testing"></a>
 ## Testing
 
-Laravel Rust's [test client](testing.md) marks each request as same-origin, as a browser does for your own pages, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
+Laravel's [test client](testing.md) marks each request as same-origin, as a browser does for your own pages, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
 
 ```rust
 use laravel::testing::prelude::*;

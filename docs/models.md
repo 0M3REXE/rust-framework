@@ -98,7 +98,7 @@ A model that derives `Serialize` includes every column when you send it to a pag
 <a name="table-and-column-names"></a>
 ### Table and column names
 
-Laravel Rust names the table and the columns for you. Most models need none of these overrides:
+Laravel names the table and the columns for you. Most models need none of these overrides:
 
 | Convention | Rule | Override |
 | --- | --- | --- |
@@ -399,7 +399,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
 
 A request can't set a column that the fill struct leaves out, such as `user_id` here, so give each form its own fill struct with only the fields that form should write. The fields before `..input` replace its values, as in Rust's struct update syntax.
 
-Two field attributes change how a field fills:
+Two field attributes change which column a field fills:
 
 - `#[fill(column = "nickname")]` fills a column with another name.
 - `#[fill(skip)]` fills no column, for a form field such as `tag_ids` that you handle yourself.
@@ -662,7 +662,7 @@ To delete many rows without loading them, use the query builder: `Post::query().
 <a name="route-model-binding"></a>
 ## Route model binding
 
-A route that shows or changes one model usually takes its key in the URL, such as `/posts/42`. Instead of looking up the post yourself, take it as a handler argument. Laravel Rust finds it by the route parameter named after the model in snake case: `{post}` for `Post`, and `{blog_post}` for `BlogPost`. Define the route in a route file, and take the model in the handler:
+A route that shows or changes one model usually takes its key in the URL, such as `/posts/42`. Instead of looking up the post yourself, take it as a handler argument. Laravel finds it by the route parameter named after the model in snake case: `{post}` for `Post`, and `{blog_post}` for `BlogPost`. Define the route in a route file, and take the model in the handler:
 
 ```rust
 // src/routes/web.rs
@@ -679,7 +679,7 @@ pub async fn show(post: Post) -> laravel::Result<inertia::Response> {
 }
 ```
 
-The parameter holds the model's key, or the field that `route_key` names. A key with no row responds with a 404, and so does one that doesn't parse, such as `/posts/hello` for an `i64` key.
+The parameter holds the model's key, or the field that `route_key` names. A key with no row gives a 404, and so does one that doesn't parse, such as `/posts/hello` for an `i64` key.
 
 A model is also a route parameter when you build URLs, so `url::route` and `Redirect::route` take it in place of its key:
 
@@ -692,7 +692,7 @@ To bind two parameters of one model type, such as `/users/{user}/friends/{friend
 <a name="nested-models"></a>
 ### Nested models
 
-In a route such as `/users/{user}/posts/{post}`, the post binds only when it belongs to the user, through its [`#[belongs_to]` relationship](model-relationships.md#belongs-to). Another user's post responds with a 404, the same as a missing one:
+In a route such as `/users/{user}/posts/{post}`, the post binds only when it belongs to the user, through its [`#[belongs_to]` relationship](model-relationships.md#belongs-to). A request for another user's post gets a 404, the same as for a missing one:
 
 ```rust
 route.get("/users/{user}/posts/{post}", posts::show);
@@ -762,7 +762,7 @@ The slug needs both hooks. `creating` sets it from the new row's title, and `upd
 <a name="events"></a>
 ## Events
 
-After each write of one model, Laravel Rust dispatches an [event](events.md): `Created<Post>`, `Updated<Post>`, or `Deleted<Post>`, from `laravel::model`. Listen for them to react to a write without changing the code that makes it, such as to send a welcome email when a user signs up:
+After each write of one model, Laravel dispatches an [event](events.md): `Created<Post>`, `Updated<Post>`, or `Deleted<Post>`, from `laravel::model`. Listen for them to react to a write without changing the code that makes it, such as to send a welcome email when a user signs up:
 
 ```rust
 // src/listeners/send_welcome_email.rs
@@ -846,7 +846,7 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 <a name="logging-users-in"></a>
 ## Logging users in
 
-A model that derives `Authenticatable`, as the skeleton's `User` does, logs in with the session guard through `model::Users`. Register it in `src/app.rs`:
+When your user model derives `Authenticatable`, as the skeleton's `User` does, the session guard logs users in through `model::Users`. Register it in `src/app.rs`:
 
 ```rust
 use laravel::model;

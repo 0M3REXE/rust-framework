@@ -28,7 +28,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every change you make to an application can break a page you didn't touch, and tests catch that before your users do. Laravel Rust is built with testing in mind. A test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works can be a single line:
+Every change you make to an application can break a page you didn't touch, and tests catch that before your users do. Laravel is built with testing in mind. A test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works can be a single line:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -53,7 +53,7 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 fn titles_become_slugs() {
-    assert_eq!("Laravel Rust Is Here!".slug(), "laravel-rust-is-here");
+    assert_eq!("Laravel Is Here!".slug(), "laravel-rust-is-here");
 }
 ```
 
@@ -459,7 +459,7 @@ app.post("/checkout")
 <a name="testing-the-database"></a>
 ## Testing the database
 
-A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel Rust gives each test a database of its own and rolls back what the test wrote.
+A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database of its own and rolls back what the test wrote.
 
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
@@ -477,7 +477,7 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-Each test borrows a numbered copy of that database, such as `laravel_test_1`, that no other running test uses, so tests run in parallel. Laravel Rust creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases. It runs your migrations again when they change.
+Each test borrows a numbered copy of that database, such as `laravel_test_1`, that no other running test uses, so tests run in parallel. Laravel creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases. It runs your migrations again when they change.
 
 Each test runs in a transaction that's never committed, so its changes disappear when the test ends. Keep these differences in mind:
 

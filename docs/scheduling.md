@@ -26,12 +26,12 @@
 
 Some work in your application happens on a clock instead of in response to a request, such as sending a weekly digest or deleting stale records every night. In the past, you may have written a cron entry on your server for each of these tasks. Then your schedule lives on the server instead of in source control, and you have to log in to the server to see or change it.
 
-Laravel Rust's scheduler lets you define your schedule in your application's code, next to the commands it runs. The schedule goes through code review and deploys with the rest of your application, and your server needs only one cron entry, which runs the scheduler every minute.
+Laravel's scheduler lets you define your schedule in your application's code, next to the commands it runs. The schedule goes through code review and deploys with the rest of your application, and your server needs only one cron entry, which runs the scheduler every minute.
 
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-The skeleton defines its schedule in the `schedule` function in `src/console/mod.rs`. Laravel Rust finds the `#[schedule::tasks]` function in your application on its own, so you don't register it anywhere. To get started, this schedule calls an async function every day at midnight to clear a table:
+The skeleton defines its schedule in the `schedule` function in `src/console/mod.rs`. Laravel finds the `#[schedule::tasks]` function in your application on its own, so you don't register it anywhere. To get started, this schedule calls an async function every day at midnight to clear a table:
 
 ```rust
 use laravel::db;

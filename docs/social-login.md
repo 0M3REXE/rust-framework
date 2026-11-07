@@ -39,7 +39,7 @@ MICROSOFT_CLIENT_ID=
 MICROSOFT_CLIENT_SECRET=
 ```
 
-When you create the application, the console also asks for a callback URL. That's where the provider sends the user after they approve your application. Laravel Rust expects `/auth/{provider}/callback` on your application's URL, such as `https://example.com/auth/google/callback`. For local development, register `http://localhost:8000/auth/google/callback` too.
+When you create the application, the console also asks for a callback URL. That's where the provider sends the user after they approve your application. Laravel expects `/auth/{provider}/callback` on your application's URL, such as `https://example.com/auth/google/callback`. For local development, register `http://localhost:8000/auth/google/callback` too.
 
 To use another callback URL, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI`, or `MICROSOFT_REDIRECT_URI` to the URL you registered with the provider, and give your [callback route](#routing) the same path. A path on its own is relative to your application's URL:
 
@@ -71,7 +71,7 @@ The **Supported account types** you pick must match `MICROSOFT_TENANT`:
 | `consumers` | Anyone with a personal Microsoft account |
 | A tenant ID | Only people in that one organization |
 
-Under **Token configuration**, add the `xms_edov` optional claim to the ID token. The claim tells Laravel Rust whether a work or school account's email address belongs to the person logging in. Without it, Laravel Rust reports those addresses as unverified, and your application can't [link the accounts](#linking-existing-accounts) to existing users. Personal Microsoft accounts don't need the claim.
+Under **Token configuration**, add the `xms_edov` optional claim to the ID token. The claim tells Laravel whether a work or school account's email address belongs to the person logging in. Without it, Laravel reports those addresses as unverified, and your application can't [link the accounts](#linking-existing-accounts) to existing users. Personal Microsoft accounts don't need the claim.
 
 <a name="preparing-your-users-table"></a>
 ## Preparing your users table
@@ -258,7 +258,7 @@ let profile = match social::user(provider).await {
 };
 ```
 
-You may return the other errors with `?`. `Error::InvalidState`, a `403`, means the callback doesn't belong to a login from this session, such as when someone opens an old callback URL again. `Error::Provider`, a `502`, means the provider failed or sent a response that Laravel Rust doesn't trust. Laravel Rust reports it, so you'll find the reason in your logs.
+You may return the other errors with `?`. `Error::InvalidState`, a `403`, means the callback doesn't belong to a login from this session, such as when someone opens an old callback URL again. `Error::Provider`, a `502`, means the provider failed or sent a response that Laravel doesn't trust. Laravel reports it, so you'll find the reason in your logs.
 
 <a name="access-scopes-and-optional-parameters"></a>
 ### Access scopes and optional parameters

@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Once your application runs on more than one server, a value that every request reads and writes, such as a post's view count, has to live somewhere every server can reach. [Redis](https://redis.io) is an in-memory key-value store. Its keys hold strings, hashes, lists, sets, and sorted sets, so it's a good fit for counters, leaderboards, and locks. Laravel Rust gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
+Once your application runs on more than one server, a value that every request reads and writes, such as a post's view count, has to live somewhere every server can reach. [Redis](https://redis.io) is an in-memory key-value store. Its keys hold strings, hashes, lists, sets, and sorted sets, so it's a good fit for counters, leaderboards, and locks. Laravel gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
 
 Redis support is the `redis` Cargo feature, which is off by default. Enable it in your `Cargo.toml`:
 

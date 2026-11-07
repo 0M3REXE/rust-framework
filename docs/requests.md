@@ -25,9 +25,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every handler answers something the client sent: a sign-up form's fields, an API client's JSON, an uploaded avatar, or an `Accept` header that asks for JSON instead of HTML. Laravel Rust's `Request` holds all of it.
+Every handler answers something the client sent: a sign-up form's fields, an API client's JSON, an uploaded avatar, or an `Accept` header that asks for JSON instead of HTML. Laravel's `Request` holds all of it.
 
-For most forms and API endpoints, you won't need the `Request` itself. Describe the input as a struct instead, and Laravel Rust validates it before your handler runs.
+For most forms and API endpoints, you won't need the `Request` itself. Describe the input as a struct instead, and Laravel validates it before your handler runs.
 
 <a name="typed-validated-input"></a>
 ## Typed, validated input
@@ -54,7 +54,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 }
 ```
 
-Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel Rust redirects a browser form back with its errors and old input, and API clients get a `422` JSON response. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules.
+Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel redirects a browser form back with its errors and old input, and API clients get a `422` JSON response. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules.
 
 When you need headers, cookies, or input that no struct describes, take a `Request` instead.
 
@@ -171,7 +171,7 @@ To check whether the client accepts a type at all, such as before you offer a CS
 <a name="cookies"></a>
 ## Cookies
 
-To read a cookie the browser sent, such as the theme a user picked, use `cookie`. On routes in the `web` group, Laravel Rust encrypts cookies, so `cookie` returns the decrypted value, and `None` for a cookie the browser changed:
+To read a cookie the browser sent, such as the theme a user picked, use `cookie`. On routes in the `web` group, Laravel encrypts cookies, so `cookie` returns the decrypted value, and `None` for a cookie the browser changed:
 
 ```rust
 let theme = request.cookie("theme"); // Option<String>
@@ -286,7 +286,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
 `parse` reads form text as whatever type the field asks for, so `age=42` becomes a `u32`, and a checked checkbox's `on` becomes `true`. Nested fields such as `address[city]` or `items[0][sku]` deserialize into nested structs and lists.
 
-If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field with a message such as "The email field is required." As with a failed validation, Laravel Rust redirects a browser form back, and gives other requests a `422`.
+If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field with a message such as "The email field is required." As with a failed validation, Laravel redirects a browser form back, and gives other requests a `422`.
 
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON
@@ -325,7 +325,7 @@ let signature = request.header("stripe-signature").or_abort(400)?;
 <a name="old-input"></a>
 ### Old input
 
-When a form fails validation, Laravel Rust flashes its input to the session, so you can refill the form with what the user typed. Templates read it with `old`, as [Displaying errors and old input](validation.md#errors-and-old-input) shows. In a handler, call `old` on the request:
+When a form fails validation, Laravel flashes its input to the session, so you can refill the form with what the user typed. Templates read it with `old`, as [Displaying errors and old input](validation.md#errors-and-old-input) shows. In a handler, call `old` on the request:
 
 ```rust
 let name = request.old("name"); // Option<Value>
@@ -379,7 +379,7 @@ let content_type = avatar.content_type(); // Some("image/png")
 let extension = avatar.extension();       // Some("png")
 ```
 
-Laravel Rust detects `content_type` and `extension` from the file's bytes, not from the name the user gave it. They're `None` for formats it doesn't recognize, such as plain text.
+Laravel detects `content_type` and `extension` from the file's bytes, not from the name the user gave it. They're `None` for formats it doesn't recognize, such as plain text.
 
 > [!WARNING]
 > `client_name`, `client_extension`, and `client_content_type` return what the user's browser claimed. Never trust them to decide what a file is, and never use the client name as a path.
@@ -393,7 +393,7 @@ let contents = avatar.bytes().await?; // Vec<u8>
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
-Laravel Rust saves uploads in a temporary directory, and deletes each one once the request is done with it. To keep an upload, copy it to a [filesystem disk](filesystem.md):
+Laravel saves uploads in a temporary directory, and deletes each one once the request is done with it. To keep an upload, copy it to a [filesystem disk](filesystem.md):
 
 ```rust
 let path = avatar.store("avatars").disk("public").await?;

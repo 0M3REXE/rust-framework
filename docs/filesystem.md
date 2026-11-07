@@ -28,7 +28,7 @@ Applications store all kinds of files: avatars that users upload, invoices you g
 <a name="configuration"></a>
 ## Configuration
 
-Files live on named disks. Each disk is a directory on your server or a bucket in S3-compatible storage. `FILESYSTEM_DISK` names the default disk, which the functions in `laravel::storage` use. Laravel Rust defines these disks for you:
+Files live on named disks. Each disk is a directory on your server or a bucket in S3-compatible storage. `FILESYSTEM_DISK` names the default disk, which the functions in `laravel::storage` use. Laravel defines these disks for you:
 
 | Disk | Keeps files | Who may download them |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ If one of your routes uses the same path as a mount, the route wins.
 <a name="s3-compatible-disks"></a>
 ### S3-compatible disks
 
-To store files in Amazon S3, enable Laravel Rust's `s3` feature in your `Cargo.toml`:
+To store files in Amazon S3, enable Laravel's `s3` feature in your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -97,7 +97,7 @@ AWS_USE_PATH_STYLE_ENDPOINT=true
 AWS_URL=https://cdn.example.com
 ```
 
-`AWS_URL` is the start of the disk's [public URLs](#file-urls), such as your CDN's URL. Your bucket's policy decides who may download its files. Laravel Rust never changes a file's permissions, so a public URL to a file in a private bucket doesn't make the file downloadable.
+`AWS_URL` is the start of the disk's [public URLs](#file-urls), such as your CDN's URL. Your bucket's policy decides who may download its files. Laravel never changes a file's permissions, so a public URL to a file in a private bucket doesn't make the file downloadable.
 
 To add another S3 disk, such as a second bucket, add an `S3Disk` in `src/config/filesystems.rs`:
 
@@ -246,7 +246,7 @@ use laravel::storage;
 let url = storage::temporary_url("invoices/1.pdf", 5.minutes()).await?;
 ```
 
-On a local disk, Laravel Rust signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3, the URL takes the browser straight to your bucket.
+On a local disk, Laravel signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3, the URL takes the browser straight to your bucket.
 
 A browser may also upload a file straight to a disk. On S3, this keeps large files, such as videos, from passing through your application. `temporary_upload_url` returns the URL, along with the method and headers that the browser must send unchanged:
 

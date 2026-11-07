@@ -28,12 +28,12 @@
 
 Feature flags let you ship code before everyone sees it. You may turn a new API on for your staff first, then for one customer in a hundred, then for everyone, without a deploy at each step. You may also show each user one of three colors for your "Buy now" button and keep the one that sells best.
 
-In Laravel Rust, a feature is a function that decides the feature's first value for a user, a team, or the whole application. Laravel Rust stores that value, so the user gets the same answer on every later request until you change it.
+In Laravel, a feature is a function that decides the feature's first value for a user, a team, or the whole application. Laravel stores that value, so the user gets the same answer on every later request until you change it.
 
 <a name="storage"></a>
 ## Configuration
 
-By default, Laravel Rust stores feature values in your database, so every server agrees on each user's value and the values survive deploys. These environment variables choose where the values go:
+By default, Laravel stores feature values in your database, so every server agrees on each user's value and the values survive deploys. These environment variables choose where the values go:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ The `memory` store keeps values in each process's memory and loses them when the
 <a name="the-features-table"></a>
 ### The features table
 
-The `database` store needs a table, and Laravel Rust doesn't create it for you. Create it in a [migration](migrations.md):
+The `database` store needs a table, and Laravel doesn't create it for you. Create it in a [migration](migrations.md):
 
 ```rust
 // database/migrations/2026_01_01_000000_create_features_table.rs
@@ -71,7 +71,7 @@ Keep the unique index on `name` and `scope`. When two requests check a feature f
 <a name="defining-features"></a>
 ## Defining features
 
-To define a feature, mark a function with `#[flag]`. Laravel Rust finds every `#[flag]` function, so you don't register them, and you may keep your features together in `src/features.rs`. The function takes the scope it decides for, usually your `User`, and returns whether the feature is active. This feature rolls a new API out to staff, then to one customer in a hundred:
+To define a feature, mark a function with `#[flag]`. Laravel finds every `#[flag]` function, so you don't register them, and you may keep your features together in `src/features.rs`. The function takes the scope it decides for, usually your `User`, and returns whether the feature is active. This feature rolls a new API out to staff, then to one customer in a hundred:
 
 ```rust
 // src/features.rs
@@ -84,7 +84,7 @@ pub fn new_api(user: &User) -> bool {
 }
 ```
 
-The function runs once for each user, on the first check of the feature for that user, and Laravel Rust stores what it returns. Later checks read the stored value without running the function, so each user gets one [lottery](lottery.md) draw and keeps its result.
+The function runs once for each user, on the first check of the feature for that user, and Laravel stores what it returns. Later checks read the stored value without running the function, so each user gets one [lottery](lottery.md) draw and keeps its result.
 
 `#[flag]` turns the function into a unit struct of the same name, and you pass that struct when you check the feature. A misspelled feature doesn't compile.
 
@@ -94,7 +94,7 @@ The function runs once for each user, on the first check of the feature for that
 <a name="stored-names"></a>
 ### Stored names
 
-Laravel Rust stores each value under the feature's name, which is the function's name unless you pass `name`. Renaming the function would lose every stored value, so when you rename one, keep its old name:
+Laravel stores each value under the feature's name, which is the function's name unless you pass `name`. Renaming the function would lose every stored value, so when you rename one, keep its old name:
 
 ```rust
 use laravel::feature::flag;
@@ -132,7 +132,7 @@ pub async fn new_editor(user: &User) -> laravel::Result<bool> {
 
 When the function fails, the check fails with its error, nothing is stored, and the next check runs the function again.
 
-After the scope, the function may also take `Inject<T>` [services](container.md#in-handlers) and `Section<T>` [config sections](configuration.md#your-own-config-sections), in any order. Laravel Rust resolves them only when the function runs, on a scope's first check, so a stored value doesn't change when the config does. To follow the config on every check, read it in a [before hook](#before-hooks).
+After the scope, the function may also take `Inject<T>` [services](container.md#in-handlers) and `Section<T>` [config sections](configuration.md#your-own-config-sections), in any order. Laravel resolves them only when the function runs, on a scope's first check, so a stored value doesn't change when the config does. To follow the config on every check, read it in a [before hook](#before-hooks).
 
 <a name="rich-values"></a>
 ## Rich values
@@ -160,7 +160,7 @@ pub fn purchase_button(user: &User) -> Option<ButtonColor> {
 }
 ```
 
-Laravel Rust stores the value as JSON, such as `"seafoam-green"`. When a stored value no longer fits the type, such as after you remove an enum variant, Laravel Rust runs the function again and stores the new value.
+Laravel stores the value as JSON, such as `"seafoam-green"`. When a stored value no longer fits the type, such as after you remove an enum variant, Laravel runs the function again and stores the new value.
 
 <a name="checking-features"></a>
 ## Checking features
@@ -200,12 +200,12 @@ match user.features().value(features::purchase_button).await? {
 }
 ```
 
-Laravel Rust remembers each value for the rest of the request, so checking a feature twice for one user reads the store once and gives the same answer both times. The next request reads the store again.
+Laravel remembers each value for the rest of the request, so checking a feature twice for one user reads the store once and gives the same answer both times. The next request reads the store again.
 
 <a name="teams-and-other-scopes"></a>
 ### Teams and other scopes
 
-Some features belong to a whole team, such as a new billing page that every member of a team should see at once. To check features for a team, implement `HasFeatures` for your `Team` model. `feature_key` returns the key that Laravel Rust stores the team's values under:
+Some features belong to a whole team, such as a new billing page that every member of a team should see at once. To check features for a team, implement `HasFeatures` for your `Team` model. `feature_key` returns the key that Laravel stores the team's values under:
 
 ```rust
 use laravel::feature::{HasFeatures, ScopeKey};
@@ -410,7 +410,7 @@ for team in &teams {
 <a name="before-hooks"></a>
 ## Before hooks
 
-Say you find a bug in the new checkout halfway through its rollout. You want to hide it from everyone except staff while you fix it, then give each user their stored value back. A before hook does this. It runs on every check, before Laravel Rust reads the stored value, so it can override the value without changing it.
+Say you find a bug in the new checkout halfway through its rollout. You want to hide it from everyone except staff while you fix it, then give each user their stored value back. A before hook does this. It runs on every check, before Laravel reads the stored value, so it can override the value without changing it.
 
 This hook reads a config section in `src/config/services.rs`. While `CHECKOUT_PAUSED` is `true`, only staff see the new checkout:
 

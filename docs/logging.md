@@ -21,7 +21,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-When a user reports that something went wrong, your logs tell you what your application was doing at the time. Laravel Rust writes your log messages to standard error, to a file per day, or to both, as readable text or as JSON. It tags each message with the request or command that wrote it, so you can follow one request through logs that many requests write at once.
+When a user reports that something went wrong, your logs tell you what your application was doing at the time. Laravel writes your log messages to standard error, to a file per day, or to both, as readable text or as JSON. It tags each message with the request or command that wrote it, so you can follow one request through logs that many requests write at once.
 
 You write log messages with the [`tracing`](https://docs.rs/tracing) crate's macros. Every crate that logs with `tracing`, such as your packages and SQLx, writes to the same channels in the same format.
 
@@ -49,7 +49,7 @@ Logging reads these variables:
 <a name="log-levels"></a>
 ### Log levels
 
-The level decides which messages Laravel Rust writes: `trace`, `debug`, `info`, `warn`, or `error`. Laravel Rust writes messages at the given level and above, so `info` writes `info`, `warn`, and `error` messages. To write nothing, use `off`.
+The level decides which messages Laravel writes: `trace`, `debug`, `info`, `warn`, or `error`. Laravel writes messages at the given level and above, so `info` writes `info`, `warn`, and `error` messages. To write nothing, use `off`.
 
 You may also give each module its own level, with `tracing`'s filter syntax. This filter writes `debug` messages from your application, and only warnings from SQLx:
 
@@ -71,7 +71,7 @@ LOG_FORMAT=json
 <a name="channels"></a>
 ### Channels
 
-Channels decide where Laravel Rust writes your logs:
+Channels decide where Laravel writes your logs:
 
 | Channel | Where |
 | --- | --- |
@@ -158,13 +158,13 @@ tracing::warn!(%user.email, ?user.email_verified_at, "The welcome email bounced"
 <a name="request-context"></a>
 ## Request context
 
-Your application handles many requests at once, so your logs mix their messages together. To tell them apart, every request runs inside a `request` span with the request's ID, method, path, and route. Each message written while Laravel Rust handles the request carries these fields, whether your code or a package writes it:
+Your application handles many requests at once, so your logs mix their messages together. To tell them apart, every request runs inside a `request` span with the request's ID, method, path, and route. Each message written while Laravel handles the request carries these fields, whether your code or a package writes it:
 
 ```text
 INFO request{id=4bf92f3577b34da6a3ce929d0e0e4736 method=GET path=/users/1 route=/users/{user}}: app::users: Looking up the user
 ```
 
-As each request finishes, Laravel Rust writes a line with its [status and duration](#framework-log-lines).
+As each request finishes, Laravel writes a line with its [status and duration](#framework-log-lines).
 
 <a name="request-ids"></a>
 ### Request IDs
@@ -193,7 +193,7 @@ Long-running commands, such as `serve`, `schedule:work`, and `queue:work`, have 
 <a name="adding-context"></a>
 ### Adding context
 
-Sometimes every message a request writes should say who it was for, such as the tenant in a multi-tenant application. `laravel::context::add` attaches a value to every message written afterward while Laravel Rust handles the request, including any failure it reports. A [middleware](middleware.md) is a good place to add the value:
+Sometimes every message a request writes should say who it was for, such as the tenant in a multi-tenant application. `laravel::context::add` attaches a value to every message written afterward while Laravel handles the request, including any failure it reports. A [middleware](middleware.md) is a good place to add the value:
 
 ```rust
 use laravel::http::{Next, middleware};
@@ -245,7 +245,7 @@ The error handler logs only errors whose response has a `5xx` status. A `404` or
 <a name="framework-log-lines"></a>
 ## Framework log lines
 
-Laravel Rust logs its own work under `laravel::` targets. Most of these lines are at the `debug` level, so the default `info` level hides them. To see them, raise a target's level. This filter shows every database query and cache operation:
+Laravel logs its own work under `laravel::` targets. Most of these lines are at the `debug` level, so the default `info` level hides them. To see them, raise a target's level. This filter shows every database query and cache operation:
 
 ```ini
 LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug

@@ -30,7 +30,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most applications call other services' APIs, to fetch a user's GitHub profile, charge a card through a payment provider, or post to a customer's webhook. Laravel Rust's HTTP client gives every request a timeout, retries a request when you ask it to, and turns failures into errors you can return with `?`. In your tests, you may fake every response so that your test suite never touches the network.
+Most applications call other services' APIs, to fetch a user's GitHub profile, charge a card through a payment provider, or post to a customer's webhook. Laravel's HTTP client gives every request a timeout, retries a request when you ask it to, and turns failures into errors you can return with `?`. In your tests, you may fake every response so that your test suite never touches the network.
 
 The client is in the `laravel::http::client` module, and is built on [reqwest](https://docs.rs/reqwest).
 
@@ -169,7 +169,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-Send the file while you handle the request it came with, not from a job or a spawned task, because Laravel Rust [deletes uploads](requests.md#keeping-uploaded-files) once that request is done.
+Send the file while you handle the request it came with, not from a job or a spawned task, because Laravel [deletes uploads](requests.md#keeping-uploaded-files) once that request is done.
 
 <a name="headers"></a>
 ### Headers
@@ -365,7 +365,7 @@ match client::get("https://api.github.com/users/taylorotwell").ensure_successful
 }
 ```
 
-With `?`, the error converts into a `laravel::Error`. When one reaches a handler, Laravel Rust [reports](errors.md) it and responds with a `500`. The report names the URL and the start of the body:
+With `?`, the error converts into a `laravel::Error`. When one reaches a handler, Laravel [reports](errors.md) it and responds with a `500`. The report names the URL and the start of the body:
 
 ```text
 the HTTP request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}

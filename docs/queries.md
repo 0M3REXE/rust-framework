@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Rust method calls and get typed rows back. Laravel Rust writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so everything on this page works on a model query too.
+Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Rust method calls and get typed rows back. Laravel writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so everything on this page works on a model query too.
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it. This handler lists the ten most recent active users:
 
@@ -199,7 +199,7 @@ let totals = db::table("orders")
     .group_by(["user_id"]);
 ```
 
-Laravel Rust quotes every table and column name, so a name can never run as SQL.
+Laravel quotes every table and column name, so a name can never run as SQL.
 
 > [!WARNING]
 > Quoting stops SQL injection, but a column name from a request can still read data it shouldn't. Ordering by `password`, for example, reveals the order of everyone's password hashes. Check request input against a list of allowed columns before you use it as a name.
@@ -422,7 +422,7 @@ A method on the search changes how the database reads the terms:
 | `boolean()` | MySQL | `+` before a required word, `-` before an excluded one, and `*` after a prefix |
 | `expanded()` | MySQL | The terms plus words from the best matches |
 
-A query with a method for the other database fails when it runs. PostgreSQL stems words, so "running" finds "run". MySQL doesn't, so search for `run*` with `boolean()` to match word beginnings. `relevance()` returns the score as an expression that you may select.
+A query that uses another database's method fails when it runs. PostgreSQL stems words, so "running" finds "run". MySQL doesn't, so search for `run*` with `boolean()` to match word beginnings. `relevance()` returns the score as an expression that you may select.
 
 > [!WARNING]
 > MySQL's `boolean()` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode on MySQL, or `websearch()` on PostgreSQL.

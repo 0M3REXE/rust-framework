@@ -31,7 +31,7 @@
 
 Most applications email their users, such as an order confirmation when an order ships or a link that resets a forgotten password. With `laravel::mail`, you describe each kind of email as a mailable, a struct whose fields fill in an email [view](views.md). Then you send it through Resend, Amazon SES, or a transport of your own.
 
-Laravel Rust doesn't include an SMTP transport. A package can add one, as [Writing a transport](#writing-a-transport) describes.
+Laravel doesn't include an SMTP transport. A package can add one, as [Writing a transport](#writing-a-transport) describes.
 
 <a name="configuration"></a>
 ## Configuration
@@ -92,7 +92,7 @@ RESEND_KEY=re_123
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-To send through Amazon SES, enable Laravel Rust's `ses` feature in your `Cargo.toml`:
+To send through Amazon SES, enable Laravel's `ses` feature in your `Cargo.toml`:
 
 ```toml
 laravel-rust = { path = "../rust-framework", features = ["ses"] }
@@ -141,7 +141,7 @@ The email's view is named after the struct in kebab case, so `OrderShipped` rend
 | `view` | The view, such as `view = "mail.shipped"` | `mail.` and the struct's name in kebab case |
 | `text` | A view for the text body, instead of text generated from `view`. With `text` and no `view`, the email has only a text body | Text generated from the view |
 
-Values such as URLs belong in a constructor. Laravel Rust builds the email in the code that sends it, so the constructor has the current request's configuration and context:
+Values such as URLs belong in a constructor. Laravel builds the email in the code that sends it, so the constructor has the current request's configuration and context:
 
 ```rust
 use laravel::url;
@@ -227,7 +227,7 @@ mail::to("ops@example.com")
 <a name="mail-views"></a>
 ## Mail views
 
-A mail view is an ordinary [view](views.md) in `resources/views`. Extend `laravel::mail.message` to give it Laravel Rust's email frame: a header that shows your logo or `APP_NAME` and links to `APP_URL`, and a footer. Put the email's body in the `content` block:
+A mail view is an ordinary [view](views.md) in `resources/views`. Extend `laravel::mail.message` to give it Laravel's email frame: a header that shows your logo or `APP_NAME` and links to `APP_URL`, and a footer. Put the email's body in the `content` block:
 
 ```html
 <!-- resources/views/mail/order-shipped.html -->
@@ -336,7 +336,7 @@ The generated text body uses your blocks too. CSS in the `head` block may restyl
 <a name="customizing-the-components"></a>
 ### Customizing the components
 
-To change the components or the frame itself, copy the framework's view from its `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`, keep the file name, and edit your copy. Laravel Rust uses your copy in place of its own:
+To change the components or the frame itself, copy the framework's view from its `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`, keep the file name, and edit your copy. Laravel uses your copy in place of its own:
 
 | Framework view | Your copy |
 | --- | --- |
@@ -449,7 +449,7 @@ mail::to(&customer)
     .await?;
 ```
 
-Laravel Rust renders the email when you queue it, and encrypts it with your application key, so password reset links and other secrets are safe in the queue. Like every job, the email waits for the current [database transaction](queues.md#database-transactions) to commit, and a rollback discards it.
+Laravel renders the email when you queue it, and encrypts it with your application key, so password reset links and other secrets are safe in the queue. Like every job, the email waits for the current [database transaction](queues.md#database-transactions) to commit, and a rollback discards it.
 
 The email's content is fixed when you queue it, so a delayed email shows the order as it was then. When an email must show data as of sending, dispatch a [job](queues.md) of your own that loads the data and calls `send`:
 
@@ -484,7 +484,7 @@ impl SendDeliveryUpdate {
 mail::to(&customer).send_background(OrderShipped::new(order)?)?;
 ```
 
-The email sends from a background task in the same process, and Laravel Rust reports its errors. Inside a database transaction, it waits for the commit. A background send isn't retried and doesn't survive a crash or a deploy, so use `queue` for email that must arrive.
+The email sends from a background task in the same process, and Laravel reports its errors. Inside a database transaction, it waits for the commit. A background send isn't retried and doesn't survive a crash or a deploy, so use `queue` for email that must arrive.
 
 <a name="choosing-a-mailer"></a>
 ### Choosing a mailer
@@ -549,7 +549,7 @@ pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Resu
 }
 ```
 
-`store` generates a file name, so set `name` to the name the recipient sees. The file must still exist when the email sends, including retries a minute or more later. Laravel Rust doesn't delete it, so remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
+`store` generates a file name, so set `name` to the name the recipient sees. The file must still exist when the email sends, including retries a minute or more later. Laravel doesn't delete it, so remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
 
 <a name="inline-images"></a>
 ### Inline images
@@ -589,12 +589,12 @@ A Resend template supplies the body, so the first message has no `view`, `html`,
 <a name="tracing-and-logging"></a>
 ## Tracing and logging
 
-Laravel Rust [traces](tracing.md) each email in a `mail.render` span and a `mail.send` span. The spans carry the mailable's type, the mailer, and IDs, but not addresses, subjects, or bodies. A queued email's job continues the trace of the code that queued it. Each successful send also writes a `debug` line under the `laravel::mail` target, as [Framework log lines](logging.md#framework-log-lines) describes.
+Laravel [traces](tracing.md) each email in a `mail.render` span and a `mail.send` span. The spans carry the mailable's type, the mailer, and IDs, but not addresses, subjects, or bodies. A queued email's job continues the trace of the code that queued it. Each successful send also writes a `debug` line under the `laravel::mail` target, as [Framework log lines](logging.md#framework-log-lines) describes.
 
 <a name="writing-a-transport"></a>
 ## Writing a transport
 
-To send through another provider, write a transport. A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel Rust's [HTTP client](http-client.md), so the HTTP fake can test it:
+To send through another provider, write a transport. A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel's [HTTP client](http-client.md), so the HTTP fake can test it:
 
 ```rust
 use laravel::http::client;
@@ -632,7 +632,7 @@ impl Transport for PostmarkTransport {
 }
 ```
 
-The transport receives an email that Laravel Rust has already rendered and checked. Return the provider's errors from `send`, and a queue worker retries a queued email. A `4xx` response from `ensure_successful`, other than `408`, `409`, or `429`, fails the email without a retry, because sending it again would fail the same way.
+The transport receives an email that Laravel has already rendered and checked. Return the provider's errors from `send`, and a queue worker retries a queued email. A `4xx` response from `ensure_successful`, other than `408`, `409`, or `429`, fails the email without a retry, because sending it again would fail the same way.
 
 Register the transport as a driver from a [service provider](providers.md). The provider reads the token into a config section, and the driver's factory builds the transport on the mailer's first send:
 

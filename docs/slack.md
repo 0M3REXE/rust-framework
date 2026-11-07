@@ -22,7 +22,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Many teams already watch Slack for deploys, payments, and alerts, so it's often the best place to tell them something happened. Laravel Rust sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages, with sections, fields, images, and buttons. A button may also run your code when someone clicks it, such as to refund an invoice from the message that reports the payment.
+Many teams already watch Slack for deploys, payments, and alerts, so it's often the best place to tell them something happened. Laravel sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages, with sections, fields, images, and buttons. A button may also run your code when someone clicks it, such as to refund an invoice from the message that reports the payment.
 
 Say your application has a `Team` model. This notification tells a team that their site was deployed:
 
@@ -100,9 +100,9 @@ let message = Message::new("Invoice #42 was paid by Taylor");
 <a name="text-and-escaping"></a>
 ### Text and escaping
 
-Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel Rust escapes these characters in every string you give a message, so a customer who names themselves `<!channel>` can't notify your whole channel. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
+Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel escapes these characters in every string you give a message, so a customer who names themselves `<!channel>` can't notify your whole channel. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
 
-To send mentions, links, and dates, build `slack::Markdown`, which Laravel Rust sends as it is:
+To send mentions, links, and dates, build `slack::Markdown`, which Laravel sends as it is:
 
 | Function | Returns |
 | --- | --- |
@@ -178,7 +178,7 @@ To post under another name or icon, such as a "Deploy bot" with a rocket, call `
 <a name="slacks-limits"></a>
 ### Slack's limits
 
-Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel Rust checks each message against these limits before it sends anything, so a message over a limit fails in your tests rather than only in production. The error names the block:
+Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel checks each message against these limits before it sends anything, so a message over a limit fails in your tests rather than only in production. The error names the block:
 
 ```text
 the Slack message can't be sent: block 3 (section): text has 3,214 characters; Slack allows 3,000
@@ -189,7 +189,7 @@ When Slack refuses a message for another reason, the send fails with Slack's err
 <a name="buttons-and-menus"></a>
 ## Buttons and menus
 
-Some messages ask for a response, such as a payment alert with a **Refund** button or an incident with a menu to set its priority. When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel Rust checks that Slack signed the request, then runs the button's action, which may update the message or reply to the person who clicked.
+Some messages ask for a response, such as a payment alert with a **Refund** button or an incident with a menu to set its priority. When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel checks that Slack signed the request, then runs the button's action, which may update the message or reply to the person who clicked.
 
 <a name="receiving-interactions"></a>
 ### Receiving interactions

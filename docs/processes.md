@@ -110,7 +110,7 @@ Processes start in your application's [base path](configuration.md#the-base-path
 <a name="timeouts"></a>
 ### Timeouts
 
-Laravel Rust stops a process that runs longer than 60 seconds, and `run` returns a `ProcessTimedOut` error. You may change the limit with `timeout`, or remove it with `forever()`. `idle_timeout` stops a process that goes too long without writing anything, which catches a script stuck waiting on a network call even when you allow it to run for a long time:
+Laravel stops a process that runs longer than 60 seconds, and `run` returns a `ProcessTimedOut` error. You may change the limit with `timeout`, or remove it with `forever()`. `idle_timeout` stops a process that goes too long without writing anything, which catches a script stuck waiting on a network call even when you allow it to run for a long time:
 
 ```rust
 use laravel::prelude::*;

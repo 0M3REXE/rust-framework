@@ -68,7 +68,7 @@ Application::configure()
 
 For most applications, you'll start by defining routes in `src/routes/web.rs`. Routes registered with `web` run the `web` [middleware group](middleware.md#middleware-groups), which provides sessions, encrypted cookies, and [CSRF protection](csrf.md).
 
-If your application also offers an API, such as one that a mobile app calls, define those routes in `src/routes/api.rs`. Routes registered with `api` are stateless and run the `api` middleware group. Laravel Rust prefixes their URIs with `/api`, so a route for `/users` responds to `/api/users`. You may change the prefix with `api_prefix`:
+If your application also offers an API, such as one that a mobile app calls, define those routes in `src/routes/api.rs`. Routes registered with `api` are stateless and run the `api` middleware group. Laravel prefixes their URIs with `/api`, so a route for `/users` responds to `/api/users`. You may change the prefix with `api_prefix`:
 
 ```rust
 routing.api(routes::api::routes).api_prefix("/api/v1");
@@ -152,7 +152,7 @@ cargo run -- route:list
 Add `-v` to see each route's middleware, `--json` for machine-readable output, and `--path=admin` or `--handler=users` to filter the list.
 
 <a name="checking-your-routes"></a>
-Laravel Rust checks your routes when the application starts. If two routes share a method and URI, or a route is invalid, the application stops and lists every problem:
+Laravel checks your routes when the application starts. If two routes share a method and URI, or a route is invalid, the application stops and lists every problem:
 
 ```text
 the application's routes are invalid:
@@ -185,7 +185,7 @@ pub async fn show_comment(Params((post, comment)): Params<(u64, u64)>) -> String
 }
 ```
 
-If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, the request is a `404` and your handler never runs.
+If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, the request gets a `404` and your handler never runs.
 
 > [!NOTE]
 > Use `Params`, not Axum's `Path`. `Path` doesn't understand optional parameters, and rejects invalid values with a plain-text `400` instead of a `404`.
@@ -258,7 +258,7 @@ With this handler on `/categories/{category}`, `/categories/songs` reaches it an
 <a name="records-in-route-parameters"></a>
 ### Models in route parameters
 
-When a parameter holds a model's key, such as the post's ID in `/posts/{post}`, take the [model](models.md#route-model-binding) as a handler argument. Laravel Rust finds the post before your handler runs, and responds with a `404` when there's none:
+When a parameter holds a model's key, such as the post's ID in `/posts/{post}`, take the [model](models.md#route-model-binding) as a handler argument. Laravel finds the post before your handler runs, and responds with a `404` when there's none:
 
 ```rust
 use crate::models::Post;
@@ -483,12 +483,12 @@ route.fallback(pages::not_found);
 The application skeleton's fallback, `async || laravel::abort(404)`, renders unknown pages with its Inertia [error page](errors.md#error-pages). A fallback in your web route file runs the `web` middleware group, like the file's other routes. A fallback handles only URIs under its group's prefix, so your API's fallback handles `/api/..` and your web fallback handles everything else.
 
 <a name="static-files"></a>
-Before a request reaches your fallback, Laravel Rust serves a matching file from your `public` directory, if there is one.
+Before a request reaches your fallback, Laravel serves a matching file from your `public` directory, if there is one.
 
 <a name="form-method-spoofing"></a>
 ## Form method spoofing
 
-HTML forms can only send `GET` and `POST` requests. To call a `PUT`, `PATCH`, or `DELETE` route from a form, add a hidden `_method` field. Laravel Rust uses its value as the request method, and the form still needs its [CSRF token](csrf.md):
+HTML forms can only send `GET` and `POST` requests. To call a `PUT`, `PATCH`, or `DELETE` route from a form, add a hidden `_method` field. Laravel uses its value as the request method, and the form still needs its [CSRF token](csrf.md):
 
 ```html
 <form action="/posts/1" method="POST">
@@ -522,7 +522,7 @@ Global middleware run before routing, so `current_route()` returns `None` there.
 <a name="cors"></a>
 ## CORS
 
-When JavaScript on another domain calls your application, such as a single-page app calling your API, browsers first ask whether you allow it. Laravel Rust answers these cross-origin resource sharing (CORS) requests for you, using the `cors` section of your [configuration](configuration.md). By default, any origin may call routes under `api/*`, and no other routes.
+When JavaScript on another domain calls your application, such as a single-page app calling your API, browsers first ask whether you allow it. Laravel answers these cross-origin resource sharing (CORS) requests for you, using the `cors` section of your [configuration](configuration.md). By default, any origin may call routes under `api/*`, and no other routes.
 
 To change who may call your application, edit the `cors` section in the skeleton's `src/config/cors.rs` [config file](configuration.md#config-files). This version adds a `webhooks/*` path, allows only `https://app.example.com`, and lets requests carry cookies. The other fields keep the skeleton's values:
 
@@ -574,7 +574,7 @@ The application skeleton answers health checks from load balancers and uptime mo
 
 It responds with a `200` once your application has booted, and a `503` if it couldn't, such as when a provider's `boot` failed. It runs before any middleware, so probes by IP address work.
 
-The health route doesn't check your database. Services are built on first use, so a database that's down fails the requests that need it, not the health check. If your application shouldn't serve requests without its database, query it while booting. A failed query stops the application from starting:
+The health route doesn't check your database. Laravel builds services on first use, so a database that's down fails the requests that need it, not the health check. If your application shouldn't serve requests without its database, query it while booting. A failed query stops the application from starting:
 
 ```rust
 use laravel::db;

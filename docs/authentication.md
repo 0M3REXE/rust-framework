@@ -24,9 +24,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most web applications let their users log in, and keep some pages, such as a dashboard or account settings, for logged-in users. Laravel Rust checks passwords, keeps users logged in with the [session](session.md) and a "remember me" cookie, [resets forgotten passwords](passwords.md), and [verifies email addresses](verification.md). Your application provides the pages and forms. To let users log in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
+Most web applications let their users log in, and keep some pages, such as a dashboard or account settings, for logged-in users. Laravel checks passwords, keeps users logged in with the [session](session.md) and a "remember me" cookie, [resets forgotten passwords](passwords.md), and [verifies email addresses](verification.md). Your application provides the pages and forms. To let users log in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
 
-Laravel Rust finds the user for each request with a guard and a provider. The guard reads who sent the request, and the provider loads that user, usually from your `users` table. The session guard reads the session, so it works on routes in the `web` group. For API clients that send a token instead, you write a [request guard](#request-guards).
+Laravel finds the user for each request with a guard and a provider. The guard reads who sent the request, and the provider loads that user, usually from your `users` table. The session guard reads the session, so it works on routes in the `web` group. For API clients that send a token instead, you write a [request guard](#request-guards).
 
 Once you know who the user is, [authorization](authorization.md) decides what they may do.
 
@@ -106,7 +106,7 @@ An application has one session guard, for one user type. For roles, such as admi
 <a name="marking-pages"></a>
 ### Marking pages
 
-Laravel Rust needs to know where a few of your pages are. When a guest visits a protected page, it redirects them to your login page, and its password reset emails link to your reset form. Mark the handler for each of these pages with `#[laravel::auth::page(..)]`:
+Laravel needs to know where a few of your pages are. When a guest visits a protected page, it redirects them to your login page, and its password reset emails link to your reset form. Mark the handler for each of these pages with `#[laravel::auth::page(..)]`:
 
 ```rust
 use laravel::inertia::{self, props};
@@ -254,7 +254,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Respons
 }
 ```
 
-A guest gets what the [`Authenticate`](#redirecting-guests) middleware gives them, so the handler doesn't run.
+A guest gets the same response that the [`Authenticate`](#redirecting-guests) middleware gives guests, and the handler doesn't run.
 
 For a page that guests see too, call `user` on `Auth<User>`. It returns the logged-in user, or `None` for a guest:
 
@@ -281,7 +281,7 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 }
 ```
 
-Laravel Rust loads the user once per request, so `Auth`, `Authenticated`, and `request.user()` all return the same user.
+Laravel loads the user once per request, so `Auth`, `Authenticated`, and `request.user()` all return the same user.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -414,7 +414,7 @@ Declare password fields as `laravel::hash::Password`, not `String`. A `Password`
 <a name="writing-your-own-provider"></a>
 ## Choosing who can log in
 
-`model::Users` lets every user in your `users` table log in. To keep some out, such as suspended accounts, implement `UserProvider` for a [service](container.md) of your own, and register the session guard with it.
+To stop some users from logging in, such as suspended accounts, implement `UserProvider` for a [service](container.md) of your own, and register the session guard with it.
 
 The provider has two queries. `find_for_login` finds the user who logs in with an email. `find` loads the logged-in user on every later request, from the ID in the session or the "remember me" cookie. Leave a user out of `find_for_login` to keep them from logging in. Leave them out of `find` too, to log them out if they're already logged in.
 

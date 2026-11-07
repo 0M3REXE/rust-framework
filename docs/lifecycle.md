@@ -14,7 +14,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-You feel more confident with a tool when you understand how it works. This guide gives you a high-level tour of a Laravel Rust application: how it starts, what happens to a request on its way to your handler, and how the response gets back to the browser. Along the way, you'll see where to register services, add middleware, and handle errors. If some of the terms are new, don't worry. Each one links to the guide that covers it, and a rough picture of the whole is enough to start.
+You feel more confident with a tool when you understand how it works. This guide gives you a high-level tour of a Laravel application: how it starts, what happens to a request on its way to your handler, and how the response gets back to the browser. Along the way, you'll see where to register services, add middleware, and handle errors. If some of the terms are new, don't worry. Each one links to the guide that covers it, and a rough picture of the whole is enough to start.
 
 <a name="starting-up"></a>
 ## Starting up
@@ -32,12 +32,12 @@ fn main() -> ExitCode {
 }
 ```
 
-Your tests call `create` instead, through the `app::create` function in `src/app.rs`. Either way, Laravel Rust puts the application together in this order:
+Your tests call `create` instead, through the `app::create` function in `src/app.rs`. Either way, Laravel puts the application together in this order:
 
-1. **Configuration.** Laravel Rust reads your environment variables and `.env` file. [Service providers](providers.md) set their defaults, then your [config files](configuration.md#config-files) run, so your values override a package's.
+1. **Configuration.** Laravel reads your environment variables and `.env` file. [Service providers](providers.md) set their defaults, then your [config files](configuration.md#config-files) run, so your values override a package's.
 2. **Providers register.** Each package's provider registers its services and adds its routes, middleware, commands, and other definitions.
-3. **Your application registers.** Laravel Rust finds your [service functions](container.md#service-functions), listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks in `src/app.rs` run, after every provider.
-4. **Laravel Rust checks the result.** A mistake such as an invalid environment variable, two routes that conflict, or a task scheduled for a command that doesn't exist stops the application, and the error lists every problem of its kind.
+3. **Your application registers.** Laravel finds your [service functions](container.md#service-functions), listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks in `src/app.rs` run, after every provider.
+4. **Laravel checks the result.** A mistake such as an invalid environment variable, two routes that conflict, or a task scheduled for a command that doesn't exist stops the application, and the error lists every problem of its kind.
 
 These steps run in every test too, so a mistake in your routes fails your test suite instead of a request in production.
 
@@ -46,7 +46,7 @@ These steps run in every test too, so a mistake in your routes fails your test s
 
 Next, the application boots. Every provider's `boot` method runs, followed by the `booted` callbacks in `src/app.rs`. The application boots once, before it serves its first request or runs a command, and every request and command after that shares its [services](container.md#services-are-shared). If a boot hook returns an error, the application stops before it handles anything.
 
-Booting doesn't build your services. Laravel Rust builds each one the first time something asks for it, such as a handler's `Inject<T>` argument, and shares it from then on.
+Booting doesn't build your services. Laravel builds each one the first time something asks for it, such as a handler's `Inject<T>` argument, and shares it from then on.
 
 Once the application boots, `run` serves it, on `127.0.0.1:8000` by default. When you name a [console command](console.md), such as `cargo run -- route:list`, `run` runs that command instead, with the same configuration and services.
 
@@ -56,14 +56,14 @@ Once the application boots, `run` serves it, on `127.0.0.1:8000` by default. Whe
 <a name="the-kernel"></a>
 ### The kernel
 
-Every request first enters Laravel Rust's HTTP kernel. To the server, the kernel is your whole application: it receives a request and returns a response. The kernel removes forwarded headers unless the request came through a [trusted proxy](middleware.md#trusting-proxies). It gives the request a [request ID](logging.md#request-ids) for your logs, and a [context](context.md), which helpers such as `laravel::config()` and `laravel::url::route` read.
+Every request first enters Laravel's HTTP kernel. To the server, the kernel is your whole application: it receives a request and returns a response. The kernel removes forwarded headers unless the request came through a [trusted proxy](middleware.md#trusting-proxies). It gives the request a [request ID](logging.md#request-ids) for your logs, and a [context](context.md), which helpers such as `laravel::config()` and `laravel::url::route` read.
 
 <a name="global-middleware-and-routing"></a>
 ### Global middleware and routing
 
 Next, the request passes through the global [middleware](middleware.md), which run on every request. They reject hosts your application doesn't serve, answer CORS requests, and trim the strings in form input. They run before routing, so [method spoofing](routing.md#form-method-spoofing) can turn an HTML form's `POST` into the `PUT` or `DELETE` your route expects.
 
-Then the router finds the route that matches the request. If no route matches, Laravel Rust serves the matching file from `public/`. If no file matches either, your fallback route handles the request, or the response is a `404`.
+Then the router finds the route that matches the request. If no route matches, Laravel serves the matching file from `public/`. If no file matches either, your fallback route handles the request, or the response is a `404`.
 
 <a name="the-route"></a>
 ### The route
@@ -77,7 +77,7 @@ The matched route runs its middleware, then its handler:
 <a name="sending-the-response"></a>
 ### Sending the response
 
-The response travels back out through the route's middleware in reverse order, so each one may inspect or change it. When a handler returns an error or panics, Laravel Rust [renders the error](errors.md) as a response first, so the route's middleware see a finished response, as they would for any other.
+The response travels back out through the route's middleware in reverse order, so each one may inspect or change it. When a handler returns an error or panics, Laravel [renders the error](errors.md) as a response first, so the route's middleware see a finished response, as they would for any other.
 
 The kernel renders any error or panic that reaches it the same way, so one failing request never takes down the server. Finally, the kernel logs the request with its status and duration and sends the response.
 

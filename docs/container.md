@@ -21,11 +21,11 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most applications talk to something outside themselves, such as a payment provider. The client for that provider needs an API key from your configuration, and every request should share one client instead of building its own. The service container holds values like this. You register a service once, Laravel Rust builds it the first time something needs it, and every handler that asks for it by type gets the same instance.
+Most applications talk to something outside themselves, such as a payment provider. The client for that provider needs an API key from your configuration, and every request should share one client instead of building its own. The service container holds values like this. You register a service once, Laravel builds it the first time something needs it, and every handler that asks for it by type gets the same instance.
 
 A handler that takes `Inject<Stripe>` doesn't need to know where the API key comes from or how the client is built. In tests, you may [swap the service](#swapping-services-in-tests) for a fake without changing the handler.
 
-Laravel Rust registers its own services, such as the database, the cache, and the mailer, and you reach them through helpers such as `laravel::mail::to(..)`. You'll use the container for the services your application adds.
+Laravel registers its own services, such as the database, the cache, and the mailer, and you reach them through helpers such as `laravel::mail::to(..)`. You'll use the container for the services your application adds.
 
 <a name="registering-services"></a>
 ## Registering services
@@ -74,7 +74,7 @@ async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
 }
 ```
 
-Laravel Rust finds every service function in your application, so you don't add anything to `src/app.rs`, and any handler can now take an `Inject<Stripe>`. Declare the module with `mod`, such as `pub mod services;` in `src/lib.rs`, or Rust won't compile it and Laravel Rust won't find the function.
+Laravel finds every service function in your application, so you don't add anything to `src/app.rs`, and any handler can now take an `Inject<Stripe>`. Declare the module with `mod`, such as `pub mod services;` in `src/lib.rs`, or Rust won't compile it and Laravel won't find the function.
 
 The function runs the first time something asks for `Stripe`. If it fails, the code that asked gets the error, and the next request runs the function again, so a client that couldn't connect during a brief outage recovers on its own.
 
@@ -133,7 +133,7 @@ pub struct Checkout {
 }
 ```
 
-A field marked `#[service(default)]` starts from its type's `Default`, which suits state the service [changes as it's used](#changing-a-services-state), such as this order count. Laravel Rust finds derived services the same way it finds service functions.
+A field marked `#[service(default)]` starts from its type's `Default`, which suits state the service [changes as it's used](#changing-a-services-state), such as this order count. Laravel finds derived services the same way it finds service functions.
 
 Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct. A transient service is built in the request that asks for it, so it may read the request's [context](context.md) and URL. A singleton serves every request, so its factory runs in a context of its own and can't see any one request.
 
@@ -217,7 +217,7 @@ A derived service takes the same option, as `#[service(as = dyn Billing)]`. In `
 <a name="replacing-a-service"></a>
 ### Replacing a service
 
-Registering the same type again replaces the earlier registration. Packages register their services first, then Laravel Rust registers your service functions and derived services, and then your `with_services` callbacks run. So when a package registers a service, such as a `Stripe` client from a billing package, your application can replace it with its own:
+Registering the same type again replaces the earlier registration. Packages register their services first, then Laravel registers your service functions and derived services, and then your `with_services` callbacks run. So when a package registers a service, such as a `Stripe` client from a billing package, your application can replace it with its own:
 
 ```rust
 // src/app.rs
@@ -270,7 +270,7 @@ pub async fn charge_monthly_fee() -> laravel::Result<()> {
 <a name="wiring-services-together"></a>
 ### When the application boots
 
-Laravel Rust builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
+Laravel builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
 
 ```rust
 // src/app.rs
@@ -357,7 +357,7 @@ When the container can't build a service, its error says why:
 - **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A".
 - **A factory fails or panics.** The error names the service, and keeps the factory's own error and [status](errors.md#errors-with-their-own-status).
 
-For an `Inject<T>` argument, the request responds with a server error, and Laravel Rust [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that fails stops the application from booting.
+For an `Inject<T>` argument, the request responds with a server error, and Laravel [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that fails stops the application from booting.
 
 <a name="swapping-services-in-tests"></a>
 ## Swapping services in tests

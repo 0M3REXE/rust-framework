@@ -32,9 +32,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Almost every web application stores its data in a database. Laravel Rust supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL through the `db::query!` macro, the [query builder](queries.md), and [models](models.md). All three share the connections, transactions, and read replicas this guide describes.
+Almost every web application stores its data in a database. Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL through the `db::query!` macro, the [query builder](queries.md), and [models](models.md). All three share the connections, transactions, and read replicas this guide describes.
 
-Most of your application's queries will go through models and the query builder. This guide covers setting up your connections, and the raw SQL you'll write when a query is easier to say in SQL. Laravel Rust builds its connections on [SQLx](https://github.com/launchbadge/sqlx). To create and change tables, write [migrations](migrations.md).
+Most of your application's queries will go through models and the query builder. This guide covers setting up your connections, and the raw SQL you'll write when a query is easier to say in SQL. Laravel builds its connections on [SQLx](https://github.com/launchbadge/sqlx). To create and change tables, write [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
@@ -103,7 +103,7 @@ fn database(env: &Env) -> Database {
 }
 ```
 
-Each connection keeps a pool of up to 5 open connections, which is fine for most applications. `ConnectionConfig` also has fields for the pool's timeouts. Laravel Rust opens a connection the first time a query needs one, so a database that's down doesn't stop your application from booting, unless your own boot code queries it.
+Each connection keeps a pool of up to 5 open connections, which is fine for most applications. `ConnectionConfig` also has fields for the pool's timeouts. Laravel opens a connection the first time a query needs one, so a database that's down doesn't stop your application from booting, unless your own boot code queries it.
 
 To run a query on a named connection, see [Using multiple connections](#driver-neutral-connections).
 
@@ -315,7 +315,7 @@ To map a column into a type of your own, such as an `Email` newtype, implement `
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows
 
-After an insert, you'll often need the new row's ID, such as to redirect to the page that shows it. `insert_returning_id` returns that ID. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel Rust reads the auto-increment ID:
+After an insert, you'll often need the new row's ID, such as to redirect to the page that shows it. `insert_returning_id` returns that ID. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel reads the auto-increment ID:
 
 ```rust
 use laravel::db;
@@ -446,7 +446,7 @@ let total: Decimal = order.try_get("total")?;
 | `time::Timestamp` | An instant | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | Text |
 | `numeric::Decimal` | An exact decimal | `NUMERIC` | `DECIMAL` | `NUMERIC` or text |
 
-Laravel Rust stores times in UTC, so a `Timestamp` field reads the schema builder's `timestamps()` columns on every database, even though some of those columns have no timezone.
+Laravel stores times in UTC, so a `Timestamp` field reads the schema builder's `timestamps()` columns on every database, even though some of those columns have no timezone.
 
 Parse decimals from strings, never from floats, so they keep every digit. SQLite has no exact decimal type and stores a `decimal` column's fractions as floating-point numbers, which keep about 15 digits. That's enough for prices, but store larger decimals in a text column on SQLite.
 
@@ -591,7 +591,7 @@ pub async fn place_order(user_id: i64, total: i64) -> laravel::Result<()> {
 db::transaction(async |_| place_order(1, 4_999).await).await?;
 ```
 
-When no transaction is open, the work runs right away. When the transaction rolls back, Laravel Rust discards the work. Inside a savepoint, the work waits for the outermost transaction to commit.
+When no transaction is open, the work runs right away. When the transaction rolls back, Laravel discards the work. Inside a savepoint, the work waits for the outermost transaction to commit.
 
 The work runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the work fails, `db::transaction` returns an `AfterCommitError`, but the data stays committed.
 
@@ -640,7 +640,7 @@ let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE m
     .await?;
 ```
 
-`db::default_connection()` returns the default connection. A connection is cheap to clone, and looking one up opens nothing. Laravel Rust doesn't translate SQL between databases, so when you write SQL for more than one, `connection.driver()` tells you which one you're talking to.
+`db::default_connection()` returns the default connection. A connection is cheap to clone, and looking one up doesn't open it. Laravel doesn't translate SQL between databases, so when you write SQL for more than one, `connection.driver()` tells you which one you're talking to.
 
 <a name="scoped-default-connections"></a>
 ### Scoped default connections
@@ -680,7 +680,7 @@ use laravel::db::DatabaseManager;
 })
 ```
 
-Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection doesn't open it. Laravel Rust opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
+Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection doesn't open it. Laravel opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
@@ -697,9 +697,9 @@ postgres.sticky = true;
 database.add_connection("postgres", postgres);
 ```
 
-`Endpoint::hosts` keeps the URL's credentials, database, and options, and changes only the host. Laravel Rust picks a host at random for each new connection. To connect with other credentials, use `Endpoint::new(url)` instead.
+`Endpoint::hosts` keeps the URL's credentials, database, and options, and changes only the host. Laravel picks a host at random for each new connection. To connect with other credentials, use `Endpoint::new(url)` instead.
 
-Laravel Rust routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer. Raw queries, the query builder, and models all follow these rules.
+Laravel routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer. Raw queries, the query builder, and models all follow these rules.
 
 Replicas can lag a moment behind the writer. With `sticky` on, once a request or console command writes to the connection, its later reads use the writer, so it reads its own writes. To read from the writer for a single query, such as one that must see a row another request just wrote, call `use_write_connection`:
 
@@ -739,7 +739,7 @@ The listener sees every successful query on every connection, with its SQL, its 
 <a name="native-sqlx-access"></a>
 ## Native SQLx access
 
-When you need something Laravel Rust doesn't wrap, such as a type only one database has, use SQLx directly. Laravel Rust re-exports it as `laravel::db::sqlx`. `db::default_connection_for` and `db::connection_for` return a connection for one driver, whose queries bind values with `bind` and return SQLx's own rows:
+When you need something Laravel doesn't wrap, such as a type only one database has, use SQLx directly. Laravel re-exports it as `laravel::db::sqlx`. `db::default_connection_for` and `db::connection_for` return a connection for one driver, whose queries bind values with `bind` and return SQLx's own rows:
 
 ```rust
 use laravel::db::{self, sqlx::{Postgres, Row}};
@@ -757,7 +757,7 @@ let names = rows.iter().map(|row| row.try_get("name")).collect::<Result<Vec<Stri
 
 PostgreSQL numbers its placeholders `$1`, `$2`, and so on, while MySQL and SQLite use `?`. A connection for one driver also gives you SQLx's pool with `pool()`, for SQLx's own query functions. In a transaction that you begin on such a connection, run SQLx queries on `tx.native()` instead, so they join the transaction.
 
-Queries you run through SQLx's pool skip Laravel Rust's query listeners and sticky reads. After writing through it on a sticky connection, call `connection.set_record_modification_state(true)`.
+Queries you run through SQLx's pool skip Laravel's query listeners and sticky reads. After writing through it on a sticky connection, call `connection.set_record_modification_state(true)`.
 
 <a name="testing"></a>
 ## Testing

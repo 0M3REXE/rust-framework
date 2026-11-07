@@ -20,7 +20,7 @@
 
 [Authentication](authentication.md) tells you who the user is, but being logged in doesn't let a user do everything. In a blog, any user may read a published post, while only its author may edit or delete it. Authorization is how your application decides.
 
-Laravel Rust keeps these rules in policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record. You check an ability by passing the policy method itself, so a misspelled ability, or a record of the wrong type, doesn't compile:
+Laravel keeps these rules in policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record. You check an ability by passing the policy method itself, so a misspelled ability, or a record of the wrong type, doesn't compile:
 
 ```rust
 user.authorize(PostPolicy::update, &post).await?;

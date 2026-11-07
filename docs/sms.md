@@ -20,7 +20,7 @@ When you want to reach users on more than one channel, such as an email and a te
 <a name="configuration"></a>
 ## Configuration
 
-Laravel Rust reads its SMS configuration from these environment variables:
+Laravel reads its SMS configuration from these environment variables:
 
 | Variable | Sets | Default |
 | --- | --- | --- |
@@ -99,12 +99,12 @@ sms::to("+15555550123")
     .await?;
 ```
 
-Laravel Rust checks the message before it sends anything, so an invalid number or an empty text fails at the `send` call, before the request reaches Telnyx. It doesn't shorten or split the text. Telnyx splits a long message into parts and charges for each part. A message of up to 160 characters fits in one part, or up to 70 when it contains emoji or other characters outside the GSM alphabet, so keep sign-in codes and alerts short.
+Laravel checks the message before it sends anything, so an invalid number or an empty text fails at the `send` call, before the request reaches Telnyx. It doesn't shorten or split the text. Telnyx splits a long message into parts and charges for each part. A message of up to 160 characters fits in one part, or up to 70 when it contains emoji or other characters outside the GSM alphabet, so keep sign-in codes and alerts short.
 
 <a name="phone-numbers"></a>
 ### Phone numbers
 
-A recipient is a phone number in E.164 form, with its leading `+` and country code, such as `+15555550123`. `to` accepts a `&str`, a `String`, or a `PhoneNumber`. Laravel Rust removes spaces, dashes, dots, and parentheses, so `+1 (555) 555-0123` works too.
+A recipient is a phone number in E.164 form, with its leading `+` and country code, such as `+15555550123`. `to` accepts a `&str`, a `String`, or a `PhoneNumber`. Laravel removes spaces, dashes, dots, and parentheses, so `+1 (555) 555-0123` works too.
 
 A number without a country code, such as `555-0123`, fails the send, because the same national number exists in many countries. Store numbers in E.164 form when users enter them, rather than fixing them up when you send.
 

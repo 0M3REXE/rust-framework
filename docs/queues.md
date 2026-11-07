@@ -58,7 +58,7 @@
 
 While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
 
-A job is a struct whose fields are the job's data, with an async `handle` method that does the work. Your handler dispatches the job, and a worker that you start with `cargo run -- queue:work` runs it. Laravel Rust can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and the code that dispatches and handles jobs is the same for each.
+A job is a struct whose fields are the job's data, with an async `handle` method that does the work. Your handler dispatches the job, and a worker that you start with `cargo run -- queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and the code that dispatches and handles jobs is the same for each.
 
 For work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) runs it in the current process, without a queue. To run an event's listener on the queue, see [queued listeners](events.md#queued-listeners).
 
@@ -123,7 +123,7 @@ Each connection uses one of these drivers:
 | `sqs` | In [Amazon SQS](#amazon-sqs) queues. Needs the `sqs` feature |
 | `cloud` | In [Laravel Cloud's managed queues](#laravel-cloud). Needs the `sqs` feature |
 | `sync` | Nowhere. Each job runs as soon as you dispatch it, in the same process, and its error is returned from the dispatch |
-| `discard` | Nowhere. Each job is thrown away |
+| `discard` | Nowhere. The driver discards each job |
 
 The `sync` connection is handy in local development when you don't want to run a worker, and tests use it by default. To turn queued work off, set `QUEUE_CONNECTION=discard`.
 
@@ -149,13 +149,13 @@ queue.failed = FailedJobs::Discard;
 <a name="redis"></a>
 ### Redis
 
-To keep jobs in Redis, enable Laravel Rust's `redis` feature in your `Cargo.toml`, configure a [Redis connection](redis.md), and set `QUEUE_CONNECTION=redis`:
+To keep jobs in Redis, enable Laravel's `redis` feature in your `Cargo.toml`, configure a [Redis connection](redis.md), and set `QUEUE_CONNECTION=redis`:
 
 ```toml
 laravel-rust = { path = "../rust-framework", features = ["database-postgres", "redis"] }
 ```
 
-Keep your jobs in a different Redis database from your [cache](cache.md), because clearing the cache deletes every key in the cache's database. By default, the `default` Redis connection uses database 0 and the `cache` connection uses database 1. If `REDIS_URL` names a database, both connections use it, so give the queue a Redis connection of its own. Laravel Rust doesn't prefix the queue's keys, so applications that share a Redis server need different databases too.
+Keep your jobs in a different Redis database from your [cache](cache.md), because clearing the cache deletes every key in the cache's database. By default, the `default` Redis connection uses database 0 and the `cache` connection uses database 1. If `REDIS_URL` names a database, both connections use it, so give the queue a Redis connection of its own. Laravel doesn't prefix the queue's keys, so applications that share a Redis server need different databases too.
 
 <a name="blocking"></a>
 #### Blocking
@@ -174,7 +174,7 @@ queue.add_connection("redis", RedisQueue::from_env(env).block_for(5.seconds()));
 <a name="amazon-sqs"></a>
 ### Amazon SQS
 
-To keep jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues, enable Laravel Rust's `sqs` feature in your `Cargo.toml`, and set `QUEUE_CONNECTION=sqs`:
+To keep jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues, enable Laravel's `sqs` feature in your `Cargo.toml`, and set `QUEUE_CONNECTION=sqs`:
 
 ```toml
 laravel-rust = { path = "../rust-framework", features = ["database-postgres", "sqs"] }
@@ -192,7 +192,7 @@ The `sqs` connection reads these variables:
 | `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
 | `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether payloads too large for SQS go into a cache store, and which store | Off, and the default store |
 
-Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel Rust doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
+Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
 
 You may dispatch jobs with a delay longer than SQS's 15-minute limit, and they run once they're due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so the `sqs` driver needs a database feature too, unless you discard failed jobs.
 
@@ -427,7 +427,7 @@ To send every dispatch of a job to one queue, give the job a [`queue` option](#j
 <a name="database-transactions"></a>
 ### Database transactions
 
-A job dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit, and is thrown away if the transaction rolls back. That way, a worker never runs the job before the data it needs is committed. Here's the `store` handler's insert and dispatch in a transaction:
+A job dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit, and a rollback discards it. That way, a worker never runs the job before the data it needs is committed. Here's the `store` handler's insert and dispatch in a transaction:
 
 ```rust
 use laravel::db;
@@ -456,7 +456,7 @@ To run a job now, in the current process, call `dispatch_sync`:
 ProcessPodcast { podcast_id: podcast.id }.dispatch_sync().await?;
 ```
 
-The job runs as a worker would run it, and its error is returned to you. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job runs inside the transaction, so it sees the transaction's rows.
+The job runs as a worker would run it, and `dispatch_sync` returns its error. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job runs inside the transaction, so it sees the transaction's rows.
 
 <a name="dispatching-jobs-in-bulk"></a>
 ### Dispatching jobs in bulk
@@ -758,7 +758,7 @@ queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
     .await?;
 ```
 
-Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next one, the job is retried.
+Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next one, the worker retries the job.
 
 <a name="adding-jobs-to-the-chain"></a>
 ### Adding jobs to the chain
@@ -1006,7 +1006,7 @@ impl SplitImport {
 }
 ```
 
-The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.cancel_batch()`. The batch's jobs that haven't run yet are skipped, and its `then` callbacks never run. Outside a job, call `queue::cancel_batch(batch_id).await?`.
+The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.cancel_batch()`. The worker skips the batch's jobs that haven't run yet, and its `then` callbacks never run. Outside a job, call `queue::cancel_batch(batch_id).await?`.
 
 <a name="inspecting-batches"></a>
 ### Inspecting batches
@@ -1029,7 +1029,7 @@ A `Batch` serializes to JSON, so a route may return it. Its methods include `pro
 <a name="batch-failures"></a>
 ### Batch failures
 
-When a job of a batch fails for good, the batch is cancelled. The worker calls its `catch` callbacks, and skips the jobs that haven't run yet. To keep a batch running after a failure, call `allow_failures`:
+When a job of a batch fails for good, the worker cancels the batch, calls its `catch` callbacks, and skips the jobs that haven't run yet. To keep a batch running after a failure, call `allow_failures`:
 
 ```rust
 queue::batch(jobs).allow_failures().catch(ImportFinished { import_id }).await?;
@@ -1294,7 +1294,7 @@ The predicate receives the job, along with its `id()`, `connection()`, `queue()`
 
 The fake records jobs dispatched inside a transaction once it commits. It stores each job and checks that the job reads back, as the queue would, so a job that the queue can't read back fails the test. The predicate sees the job as a worker would, so a model field such as `job.user` holds the user you dispatched, without its relationships, and needs no database.
 
-To fake only some jobs, select them with `only`, or fake every job except some with `except`. The others are dispatched as usual:
+To fake only some jobs, select them with `only`, or fake every job except some with `except`. The others dispatch as usual:
 
 ```rust
 let queue = queue::fake().only::<ProcessPodcast>();

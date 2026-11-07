@@ -57,7 +57,7 @@ pub async fn store(Valid(input): Valid<NewUser>) -> laravel::Result<Redirect> {
 }
 ```
 
-`show` takes the [user that the route names](models.md#route-model-binding). When no user has that ID, the request gets a `404` page and `show` never runs. `store` takes the [validated](validation.md) form, creates the user, and redirects to the new user's page. A handler that returns `laravel::Result` may use `?` on any error, and Laravel Rust [renders](errors.md) the error as a response.
+`show` takes the [user that the route names](models.md#route-model-binding). When no user has that ID, the request gets a `404` page and `show` never runs. `store` takes the [validated](validation.md) form, creates the user, and redirects to the new user's page. A handler that returns `laravel::Result` may use `?` on any error, and Laravel [renders](errors.md) the error as a response.
 
 Declare each module in `src/http/handlers/mod.rs`, next to the skeleton's `welcome` module:
 
@@ -83,7 +83,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-When a request matches a route's URI, Laravel Rust builds the handler's arguments from the request and calls the handler. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so you link to a route by naming its handler: `laravel::url::route(users::show, &user)` returns the user's URL, such as `http://example.com/users/1`.
+When a request matches a route's URI, Laravel builds the handler's arguments from the request and calls the handler. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so you link to a route by naming its handler: `laravel::url::route(users::show, &user)` returns the user's URL, such as `http://example.com/users/1`.
 
 To run [middleware](middleware.md) before a handler, such as `Authenticate` to keep guests out, attach it to the handler's route:
 
@@ -98,7 +98,7 @@ A module with handlers named `index`, `create`, `store`, `show`, `edit`, `update
 <a name="handler-arguments"></a>
 ## Handler arguments
 
-A handler may take any number of arguments. Each one is an extractor, which Laravel Rust builds from the request before it calls your handler. When it can't build one, it responds without calling the handler, such as with a `404` for a missing user or a redirect back to a form with invalid input. These are the arguments handlers take most often:
+A handler may take any number of arguments. Each one is an extractor, which Laravel builds from the request before it calls your handler. When it can't build one, it responds without calling the handler, such as with a `404` for a missing user or a redirect back to a form with invalid input. These are the arguments handlers take most often:
 
 | Argument | What it is |
 | --- | --- |

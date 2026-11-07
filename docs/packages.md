@@ -25,16 +25,16 @@
 <a name="introduction"></a>
 ## Introduction
 
-Packages are the main way to add features to Laravel Rust. A package might be a client for a payment provider, or a complete admin panel with its own routes, views, and tables.
+Packages are the main way to add features to Laravel. A package might be a client for a payment provider, or a complete admin panel with its own routes, views, and tables.
 
-Many crates, such as `reqwest` and `chrono`, work in any Rust program, and you add them to `Cargo.toml` as usual. This page covers the other kind: crates built for Laravel Rust, which add configuration, services, routes, and views to an application. Such a package is an ordinary library crate that depends on Laravel Rust and plugs into an application through a [service provider](providers.md). Any application can install it by adding the crate and registering your provider.
+Many crates, such as `reqwest` and `chrono`, work in any Rust program, and you add them to `Cargo.toml` as usual. This page covers the other kind: crates built for Laravel, which add configuration, services, routes, and views to an application. Such a package is an ordinary library crate that depends on Laravel and plugs into an application through a [service provider](providers.md). Any application can install it by adding the crate and registering your provider.
 
 The examples on this page come from the [example package](../../rust-package/README.md), `laravel-rust-package`. It serves inspiring quotes, and adds configuration, a service, routes, middleware, a view, and a stylesheet to the applications that install it.
 
 <a name="creating-a-package"></a>
 ## Creating a package
 
-Create a library crate with `cargo new --lib`, or start from a copy of the example package. Then add Laravel Rust to its dependencies with the default features turned off:
+Create a library crate with `cargo new --lib`, or start from a copy of the example package. Then add Laravel to its dependencies with the default features turned off:
 
 ```toml
 [dependencies]
@@ -110,7 +110,7 @@ To change the features later, edit the dependency in `Cargo.toml`:
 acme-billing = { version = "0.3.0", features = ["pdf"] }
 ```
 
-You don't need to turn on Laravel Rust features for a package. The package turns on the framework features it uses, and Cargo combines them with your application's.
+You don't need to turn on Laravel features for a package. The package turns on the framework features it uses, and Cargo combines them with your application's.
 
 <a name="registering-the-provider"></a>
 ### Registering the provider
@@ -277,12 +277,12 @@ The application's engine renders your `.html` views, so your package doesn't nee
 laravel-rust = { path = "../rust-framework", default-features = false, features = ["minijinja"] }
 ```
 
-In debug mode, Laravel Rust reads embedded files from your package's directory instead of the binary, so edits to your views show up without a rebuild. A new file still needs one.
+In debug mode, Laravel reads embedded files from your package's directory instead of the binary, so edits to your views show up without a rebuild. A new file still needs one.
 
 <a name="assets"></a>
 ## Assets
 
-A package embeds its stylesheets, scripts, and images the same way, and Laravel Rust serves them at `/vendor/<namespace>/<path>`. Register them through `app.routing()`:
+A package embeds its stylesheets, scripts, and images the same way, and Laravel serves them at `/vendor/<namespace>/<path>`. Register them through `app.routing()`:
 
 ```rust
 use laravel::container::Registrar;

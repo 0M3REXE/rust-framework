@@ -24,7 +24,7 @@
 
 One action in your application often sets off several others. When a customer places an order, they should get a receipt, the audit log should record the order, and the warehouse should hear about it. If the order code did each of those itself, it would grow with every step you add. Instead, it can dispatch one `OrderPlaced` event, and a listener for each step reacts to it. The order code doesn't know the listeners exist, so adding a step means adding a listener.
 
-An event is a plain Rust struct, and a listener is an async function marked `#[listener]`. Laravel Rust finds your listeners when your application boots, so there's nothing to register. Your models dispatch events of their own when you create, update, or delete them, as [Model events](models.md#events) describes, and [Broadcasting](broadcasting.md) sends events to the browser.
+An event is a plain Rust struct, and a listener is an async function marked `#[listener]`. Laravel finds your listeners when your application boots, so there's nothing to register. Your models dispatch events of their own when you create, update, or delete them, as [Model events](models.md#events) describes, and [Broadcasting](broadcasting.md) sends events to the browser.
 
 <a name="defining-events"></a>
 ## Defining events
@@ -69,7 +69,7 @@ Like a handler, a listener may take [services](container.md) as `Inject<T>` and 
 <a name="discovering-tagged-listeners"></a>
 ### Discovering tagged listeners
 
-Laravel Rust discovers `#[listener]` functions in your application's library, the `app` crate. Put them in any module, as long as `src/lib.rs` declares it, so that it's compiled. The skeleton declares `pub mod listeners` and makes its listeners `pub`, so your tests can name them.
+Laravel discovers `#[listener]` functions in your application's library, the `app` crate. Put them in any module, as long as `src/lib.rs` declares it, so that it's compiled. The skeleton declares `pub mod listeners` and makes its listeners `pub`, so your tests can name them.
 
 A package opts in to discovery from its service provider's `register` method:
 
@@ -86,7 +86,7 @@ An application whose library isn't named `app` calls `events.discover(env!("CARG
 <a name="registering-listeners"></a>
 ### Registering listeners
 
-To register a listener without the attribute, such as a closure or a function from another crate, call `listen` from `with_events` in `src/app.rs`. Laravel Rust infers the event type from the listener's first argument:
+To register a listener without the attribute, such as a closure or a function from another crate, call `listen` from `with_events` in `src/app.rs`. Laravel infers the event type from the listener's first argument:
 
 ```rust
 use laravel::event::Event;
@@ -149,7 +149,7 @@ When a request shouldn't wait for its listeners, call `dispatch_background` inst
 OrderPlaced { order_id: order.id, email: user.email.clone(), total }.dispatch_background()?;
 ```
 
-Because no caller is waiting for the listeners, Laravel Rust [reports](errors.md) their errors. Inside a [database transaction](#database-transactions), the task starts once the transaction commits, and a rollback discards the event. When the server shuts down, it waits for background events until its shutdown deadline.
+Because no caller is waiting for the listeners, Laravel [reports](errors.md) their errors. Inside a [database transaction](#database-transactions), the task starts once the transaction commits, and a rollback discards the event. When the server shuts down, it waits for background events until its shutdown deadline.
 
 > [!WARNING]
 > A background event isn't stored anywhere and isn't retried, so a crash or deploy can lose it. For work that must happen, use a [queued listener](#queued-listeners).
@@ -243,7 +243,7 @@ impl RewardGiftCard {
 }
 ```
 
-`should_queue` runs before Laravel Rust pushes the job, so a skipped listener never reaches the queue.
+`should_queue` runs before Laravel pushes the job, so a skipped listener never reaches the queue.
 
 <a name="debouncing-listeners"></a>
 ### Debouncing listeners

@@ -25,12 +25,12 @@ While a user looks at a page, the data behind it may change: their order ships, 
 
 Say a user keeps their order's page open while the warehouse packs it. When the order ships, your application dispatches an `OrderShipped` event, and its listeners email the tracking number. With broadcasting, the same event also reaches the user's browser, which shows the tracking number without a refresh.
 
-Laravel Rust publishes events to a [Reverb](https://reverb.laravel.com) server, which holds the browsers' WebSocket connections. Each event goes to one or more named channels, and each page subscribes to the channels it needs with Laravel Echo, or with Inertia's [live props](inertia.md#live-props). Anyone may subscribe to a public channel. Your application decides who may subscribe to a private channel, and to a presence channel, which also tells each subscriber who else is subscribed.
+Laravel publishes events to a [Reverb](https://reverb.laravel.com) server, which holds the browsers' WebSocket connections. Each event goes to one or more named channels, and each page subscribes to the channels it needs with Laravel Echo, or with Inertia's [live props](inertia.md#live-props). Anyone may subscribe to a public channel. Your application decides who may subscribe to a private channel, and to a presence channel, which also tells each subscriber who else is subscribed.
 
 <a name="configuration"></a>
 ## Configuration
 
-`BROADCAST_CONNECTION` selects how Laravel Rust publishes:
+`BROADCAST_CONNECTION` selects how Laravel publishes:
 
 | Connection | Publishes |
 | --- | --- |
@@ -52,7 +52,7 @@ REVERB_SCHEME=http
 
 Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key.
 
-Laravel Rust delivers broadcasts through your [queue](queues.md), so run a [queue worker](queues.md#running-the-worker) whenever you expect broadcasts to reach the browser, in development too. Until a worker runs, broadcasts wait in the queue. `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` choose the queue connection and the queue for broadcasts. They default to your default queue connection and its default queue. To publish without the queue, see [Queues and transactions](#delivery-and-transactions).
+Laravel delivers broadcasts through your [queue](queues.md), so run a [queue worker](queues.md#running-the-worker) whenever you expect broadcasts to reach the browser, in development too. Until a worker runs, broadcasts wait in the queue. `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` choose the queue connection and the queue for broadcasts. They default to your default queue connection and its default queue. To publish without the queue, see [Queues and transactions](#delivery-and-transactions).
 
 <a name="broadcasting-events"></a>
 ## Broadcasting events
@@ -160,7 +160,7 @@ impl Broadcast for OrderUpdated {
 }
 ```
 
-`broadcast_with` returns a JSON object. When `broadcast_when` returns `false`, Laravel Rust skips only the broadcast, and the event's listeners still run. To send new values for Inertia's live props, implement `broadcast_props`, as [Inertia](inertia.md#broadcast-new-values) describes.
+`broadcast_with` returns a JSON object. When `broadcast_when` returns `false`, Laravel skips only the broadcast, and the event's listeners still run. To send new values for Inertia's live props, implement `broadcast_props`, as [Inertia](inertia.md#broadcast-new-values) describes.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
@@ -204,7 +204,7 @@ A private channel's callback returns `true` to let the user subscribe. A presenc
 
 Patterns leave out the `private-` or `presence-` prefix, and each `{parameter}` matches one dot-separated part of the channel name. A browser can't subscribe to a private or presence channel that you didn't register.
 
-A callback binds a model as a handler does, from the [route parameter](models.md#route-model-binding) named after it, so `order: Order` reads `{order}`. As in a nested route, `teams.{team}.orders.{order}` binds the order only when it belongs to the team. When no row matches, or the parameter doesn't parse, Laravel Rust refuses the subscription with a `403` and doesn't call your callback.
+A callback binds a model as a handler does, from the [route parameter](models.md#route-model-binding) named after it, so `order: Order` reads `{order}`. As in a nested route, `teams.{team}.orders.{order}` binds the order only when it belongs to the team. When no row matches, or the parameter doesn't parse, Laravel refuses the subscription with a `403` and doesn't call your callback.
 
 > [!WARNING]
 > Registering a channel doesn't log anyone in. A callback that returns `true` without checking the user lets guests subscribe too.
@@ -247,7 +247,7 @@ configureEcho({
 });
 ```
 
-By default, Echo prefixes every event name with an `App.Events` namespace, which Laravel Rust's events don't have. `namespace: false` turns the prefix off, so you listen for an event by the name it broadcasts with, such as `'OrderShipped'`.
+By default, Echo prefixes every event name with an `App.Events` namespace, which Laravel's events don't have. `namespace: false` turns the prefix off, so you listen for an event by the name it broadcasts with, such as `'OrderShipped'`.
 
 Finally, rebuild your assets with `npm run build`, or run `npm run dev` while you develop.
 

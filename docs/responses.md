@@ -27,7 +27,7 @@
 <a name="strings-and-json"></a>
 ### Strings and JSON
 
-Every route and handler returns a response for the user's browser or API client. You rarely build one by hand, because Laravel Rust turns the value your handler returns into a response. The most basic response is a string, which Laravel Rust sends as plain text:
+Every route and handler returns a response for the user's browser or API client. You rarely build one by hand, because Laravel turns the value your handler returns into a response. The most basic response is a string, which Laravel sends as plain text:
 
 ```rust
 use laravel::prelude::*;
@@ -290,7 +290,7 @@ Redirect::to("/login").status(303);
 Redirect::to("/new-home").permanent();
 ```
 
-Inertia needs a `303` after a `PUT`, `PATCH`, or `DELETE` request, and Laravel Rust [changes the status for you](inertia.md#redirects).
+Inertia needs a `303` after a `PUT`, `PATCH`, or `DELETE` request, and Laravel [changes the status for you](inertia.md#redirects).
 
 <a name="files"></a>
 ## Files
@@ -334,10 +334,10 @@ pub async fn avatar(Params(id): Params<u64>) -> File {
 }
 ```
 
-For a file you wrote only for this response, such as a temporary export, call `delete_after_send()`, and Laravel Rust deletes the file once it's sent.
+For a file you wrote only for this response, such as a temporary export, call `delete_after_send()`, and Laravel deletes the file once it's sent.
 
 > [!NOTE]
-> Laravel Rust serves the files in your `public` directory without a route. `File` is for files that your routes decide to serve.
+> Laravel serves the files in your `public` directory without a route. `File` is for files that your routes decide to serve.
 
 <a name="downloads-of-generated-content"></a>
 ### Downloads of generated content
@@ -360,7 +360,7 @@ pub async fn export() -> laravel::Result<Download> {
 }
 ```
 
-For a large export, pass `Download::stream` a [stream](#streamed-responses) of chunks. Laravel Rust sends each chunk as it's made, so the whole file never needs to fit in memory.
+For a large export, pass `Download::stream` a [stream](#streamed-responses) of chunks. Laravel sends each chunk as it's made, so the whole file never needs to fit in memory.
 
 <a name="streamed-responses"></a>
 ## Streamed responses
@@ -383,9 +383,9 @@ pub async fn deploy() -> Streamed {
 }
 ```
 
-`send` fails once the client disconnects, so `?` stops the producer. Laravel Rust [reports](errors.md#reporting-errors) any other error the producer returns, and ends the response abruptly, so the client can tell it was cut short. Streamed responses are `text/plain` unless you set a `content_type`.
+`send` fails once the client disconnects, so `?` stops the producer. Laravel [reports](errors.md#reporting-errors) any other error the producer returns, and ends the response abruptly, so the client can tell it was cut short. Streamed responses are `text/plain` unless you set a `content_type`.
 
-Laravel Rust saves the session before it sends the body. Change the [session](session.md) in the handler, before you return the response, not in the producer.
+Laravel saves the session before it sends the body. Change the [session](session.md) in the handler, before you return the response, not in the producer.
 
 If you already have a stream of chunks, return `Streamed::new(chunks)` instead. The `laravel::stream` module has the stream utilities. Import `StreamExt` for methods such as `map` and `filter`, and call `stream::iter(..)` to make a stream from values you already have.
 
@@ -412,7 +412,7 @@ On the frontend, the `useJsonStream` hook reads the response as `useStream` does
 <a name="event-streams"></a>
 ### Event streams
 
-To update a page as things happen on the server, such as adding each new task to a list, send server-sent events. The browser reads them with its `EventSource` API. Return an `EventStream` with a stream of events. Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel Rust renders as it sends the event:
+To update a page as things happen on the server, such as adding each new task to a list, send server-sent events. The browser reads them with its `EventSource` API. Return an `EventStream` with a stream of events. Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel renders as it sends the event:
 
 ```rust
 use laravel::http::sse::{Event, EventStream};

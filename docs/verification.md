@@ -12,7 +12,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Before you send invoices or password reset links to the address a user signed up with, you'll want to know that they can read mail sent there. Laravel Rust emails the user a signed link, checks the link when they open it, and keeps users who haven't verified their email out of the routes you choose. Your application provides the page that asks users to check their inbox.
+Before you send invoices or password reset links to the address a user signed up with, you'll want to know that they can read mail sent there. Laravel emails the user a signed link, checks the link when they open it, and keeps users who haven't verified their email out of the routes you choose. Your application provides the page that asks users to check their inbox.
 
 Before you start, set up [authentication](authentication.md), so users can log in.
 
@@ -68,7 +68,7 @@ route.middleware(Authenticate).group(|route| {
 });
 ```
 
-Each link carries the user's ID and a hash of their address in the `{id}` and `{hash}` parameters, so the link route needs both. Laravel Rust finds the notice page and the link route through the handlers you [mark](authentication.md#marking-pages) with `#[laravel::auth::page(verification_notice)]` and `#[laravel::auth::page(verify_email)]`, as the handlers below do. If a marked handler has no route, or the link route lacks a parameter, the application refuses to serve requests, with an error that names the attribute.
+Each link carries the user's ID and a hash of their address in the `{id}` and `{hash}` parameters, so the link route needs both. Laravel finds the notice page and the link route through the handlers you [mark](authentication.md#marking-pages) with `#[laravel::auth::page(verification_notice)]` and `#[laravel::auth::page(verify_email)]`, as the handlers below do. If a marked handler has no route, or the link route lacks a parameter, the application refuses to serve requests, with an error that names the attribute.
 
 <a name="sending-verification-links"></a>
 ## Sending verification links
@@ -156,7 +156,7 @@ pub async fn verify(verification: EmailVerification<User>) -> laravel::Result<Re
 
 `verify` fails in these cases:
 
-- A guest goes to the login page. Once they log in, `Redirect::intended` brings them back to the link.
+- A guest gets a redirect to the login page. Once they log in, `Redirect::intended` brings them back to the link.
 - An expired or changed link gets a `403` with an [`InvalidSignature`](urls.md#responding-to-invalid-signed-routes) error.
 - A link for another user, or for an address the user no longer has, gets a `403` with an `InvalidVerificationLink` error.
 

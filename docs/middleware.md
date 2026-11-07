@@ -12,7 +12,7 @@
     - [Excluding middleware](#excluding-middleware)
     - [Ordering](#ordering)
 - [Middleware parameters](#middleware-parameters)
-- [Laravel Rust's default middleware](#laravels-default-middleware)
+- [Laravel's default middleware](#laravels-default-middleware)
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
@@ -28,7 +28,7 @@
 
 Middleware inspect and filter the HTTP requests that enter your application. For example, the `Authenticate` middleware sends guests to your login page, and lets logged-in users through to your handler.
 
-Each middleware wraps the rest of your application. It sees the request on the way in, may turn it away, and sees the response on the way out. Laravel Rust's sessions, encrypted cookies, and CSRF protection are middleware too, and most applications [use them unchanged](#laravels-default-middleware). You may write your own as a single async function.
+Each middleware wraps the rest of your application. It sees the request on the way in, may turn it away, and sees the response on the way out. Laravel's sessions, encrypted cookies, and CSRF protection are middleware too, and most applications [use them unchanged](#laravels-default-middleware). You may write your own as a single async function.
 
 <a name="defining-middleware"></a>
 ## Defining middleware
@@ -191,7 +191,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-Laravel Rust has two groups of its own, `web` and `api`, which run for the routes in your web and API route files. You may add to them in `src/app.rs`:
+Laravel has two groups of its own, `web` and `api`, which run for the routes in your web and API route files. You may add to them in `src/app.rs`:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -271,9 +271,9 @@ route.delete("/posts/{post}", posts::destroy).middleware(ensure_role(Role::Admin
 Each request gets its own clone of the parameters, so their types must implement `Clone`. To [exclude](#excluding-middleware) the middleware from a route, name it without its parameters: `without_middleware::<ensure_role>()`.
 
 <a name="laravels-default-middleware"></a>
-## Laravel Rust's default middleware
+## Laravel's default middleware
 
-Laravel Rust sets up the middleware most applications need, so sessions, cookies, and CSRF protection work from the first request:
+Laravel sets up the middleware most applications need, so sessions, cookies, and CSRF protection work from the first request:
 
 | Middleware | Where | What it does |
 | --- | --- | --- |
@@ -307,7 +307,7 @@ Your `with_middleware` closure runs after every [service provider](providers.md)
 <a name="trusting-proxies"></a>
 ### Trusting proxies
 
-When your application runs behind a load balancer that terminates TLS, the load balancer describes the original request in `X-Forwarded-*` headers: the client's IP address, and whether it used HTTPS. Any client can send those headers, so Laravel Rust ignores them unless the request came through a proxy you trust. Without a trusted proxy, `request.ip()` is your load balancer's address, and URLs start with `http://`.
+When your application runs behind a load balancer that terminates TLS, the load balancer describes the original request in `X-Forwarded-*` headers: the client's IP address, and whether it used HTTPS. Any client can send those headers, so Laravel ignores them unless the request came through a proxy you trust. Without a trusted proxy, `request.ip()` is your load balancer's address, and URLs start with `http://`.
 
 List your load balancer's IP addresses or networks in `src/app.rs`:
 
@@ -322,12 +322,12 @@ If you don't know your load balancer's address, you may trust every proxy with `
 > [!WARNING]
 > Trust `"*"` only when your load balancer replaces any `X-Forwarded-For` header the client sent. Otherwise, the first address is whatever the client claims.
 
-On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anything. Unless you list proxies yourself, Laravel Rust trusts every proxy there.
+On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anything. Unless you list proxies yourself, Laravel trusts every proxy there.
 
 <a name="trusting-hosts"></a>
 ### Trusting hosts
 
-Laravel Rust builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel Rust answers only requests for the host in your `APP_URL` and its subdomains, and other hosts get a `400 Bad Request`. In the `local` and `testing` environments, it doesn't check hosts.
+Laravel builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel answers only requests for the host in your `APP_URL` and its subdomains, and other hosts get a `400 Bad Request`. In the `local` and `testing` environments, it doesn't check hosts.
 
 If your application also serves other hosts, list them. The list replaces the default, so include your `APP_URL`'s host too. `*.example.com` means every subdomain of `example.com`, but not `example.com` itself:
 
@@ -414,7 +414,7 @@ route
 <a name="tower-layers"></a>
 ## Tower layers
 
-Laravel Rust is built on Axum, so any Tower layer may be a middleware. Add the layer's crate to your `Cargo.toml`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
+Laravel is built on Axum, so any Tower layer may be a middleware. Add the layer's crate to your `Cargo.toml`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
 
 ```rust
 use laravel::http::layer;

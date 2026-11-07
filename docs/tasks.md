@@ -118,7 +118,7 @@ pub async fn ship(Params(id): Params<u64>) -> laravel::Result<Redirect> {
 }
 ```
 
-The work returns a `laravel::Result<()>`, and Laravel Rust [reports](errors.md#reporting-errors) its errors and panics as it does a handler's. Capture what the work needs, such as IDs, with `async move`. Don't read the request or the session inside the work, because it may still be running after the response is sent. `background` itself fails only once the application has begun to shut down, so pass its error on with `?`.
+The work returns a `laravel::Result<()>`, and Laravel [reports](errors.md#reporting-errors) its errors and panics as it does a handler's. Capture what the work needs, such as IDs, with `async move`. Don't read the request or the session inside the work, because it may still be running after the response is sent. `background` itself fails only once the application has begun to shut down, so pass its error on with `?`.
 
 When the server stops, it waits for background work to finish, up to `SERVER_SHUTDOWN_TIMEOUT`. Console commands wait the same way once they finish, so you may start background work from a [command](console.md#background-work) or a [scheduled](scheduling.md) callback too.
 
@@ -147,7 +147,7 @@ pub async fn show() -> laravel::Result<Json<serde_json::Value>> {
 
 The task must own what it uses, so capture values with `async move`. Awaiting the handle fails if the task panicked, and otherwise gives you the task's output. When that output is a `Result` too, `??` unwraps both. Nothing reports a spawned task's errors for you, so return them from your handler or [report](errors.md#reporting-errors) them.
 
-Dropping the handle doesn't stop the task. It keeps running, but the server doesn't wait for it when it stops. Use [`background`](#managed-background-work) for work that shutdown should wait for.
+Dropping the handle doesn't stop the task. It keeps running, but when the server stops, it doesn't wait for the task. Use [`background`](#managed-background-work) for work that shutdown should wait for.
 
 <a name="blocking-work"></a>
 ## Blocking work
@@ -189,7 +189,7 @@ Application::configure()
     })
 ```
 
-`ViewCounts` stands for a [service](container.md) of your own. A tick's callback is an async function or closure that returns `()` or `laravel::Result<()>`, and may take `Inject<T>` services and `Section<T>` [config sections](configuration.md#your-own-config-sections). Each tick runs in its own context, where `resolve`, `config`, and `once` work as they do in a request. Laravel Rust reports a tick's errors and panics, and the next tick runs as usual. A [service provider](providers.md) adds ticks with `app.ticks()` in `register`.
+`ViewCounts` stands for a [service](container.md) of your own. A tick's callback is an async function or closure that returns `()` or `laravel::Result<()>`, and may take `Inject<T>` services and `Section<T>` [config sections](configuration.md#your-own-config-sections). Each tick runs in its own context, where `resolve`, `config`, and `once` work as they do in a request. Laravel reports a tick's errors and panics, and the next tick runs as usual. A [service provider](providers.md) adds ticks with `app.ticks()` in `register`.
 
 The interval counts from when the previous tick finishes, so ticks never overlap. You may adjust a tick with these methods:
 

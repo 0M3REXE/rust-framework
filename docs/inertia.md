@@ -31,7 +31,7 @@
 
 Building a single-page application usually means building two applications: a JSON API on the server, and a client in the browser that routes and loads data from it. Every change to one then needs a matching change to the other. [Inertia](https://inertiajs.com) lets you skip the API. You write routes and handlers as you would for any other page, and each handler renders a React, Vue, or Svelte page component with the props it needs.
 
-Inertia support is built into Laravel Rust, through the `inertia` Cargo feature, which is on by default. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite Plus, and registers the Inertia middleware for you, so you can start by [rendering a page](#rendering-pages).
+Inertia support is built into Laravel, through the `inertia` Cargo feature, which is on by default. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite Plus, and registers the Inertia middleware for you, so you can start by [rendering a page](#rendering-pages).
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
@@ -105,7 +105,7 @@ The root view is a view like any other. It sees the data [shared with every view
 Ok(inertia::render("Dashboard", props! {})?.with_view_data("theme", "dark"))
 ```
 
-Outside [debug mode](configuration.md#debug-mode), Laravel Rust reads the root view and Vite's manifest once. Restart your application after you rebuild your assets.
+Outside [debug mode](configuration.md#debug-mode), Laravel reads the root view and Vite's manifest once. Restart your application after you rebuild your assets.
 
 <a name="using-another-root-view"></a>
 ### Using another root view
@@ -218,7 +218,7 @@ A callback runs after your handler returns, so it can't borrow the handler's var
 | `inertia::once(..)` | Resolved once and remembered by the page. `.until(7.days())` makes the page forget it after that time. |
 | `inertia::scroll_with(async \|\| { .. })` | A [paginator](pagination.md#infinite-scroll) for Inertia's `<InfiniteScroll>`. `inertia::scroll(paginator)` takes one you already fetched. |
 
-A callback may return a `laravel::Result` and use `?`. Its error is handled like one your handler returns, so `or_abort` works inside it too. To keep a failing prop from failing the whole page, mark it `.rescue()`. The page then receives the other props, and Inertia's client learns that this one failed:
+A callback may return a `laravel::Result` and use `?`. Laravel handles its error like one your handler returns, so `or_abort` works inside it too. To keep a failing prop from failing the whole page, mark it `.rescue()`. The page then receives the other props, and Inertia's client learns that this one failed:
 
 ```rust
 posts => inertia::defer(async move || Post::query().filter(Post::user_id.eq(user_id)).get().await).rescue(),
@@ -273,7 +273,7 @@ Inertia's form helpers, such as `useForm` and `<Form>`, submit to your handlers 
 <a name="validation-errors"></a>
 ### Validation errors
 
-Validate a form with [typed validation](validation.md), using `Valid<T>` or `request.validate::<T>().await?`. When validation fails, Laravel Rust redirects the user back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them.
+Validate a form with [typed validation](validation.md), using `Valid<T>` or `request.validate::<T>().await?`. When validation fails, Laravel redirects the user back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them.
 
 For an error you find in the handler itself, such as a name that's already taken, return it with `invalid!`. It redirects back the same way:
 
@@ -284,7 +284,7 @@ invalid!(name => "This name is already in use.");
 ```
 
 > [!NOTE]
-> The Inertia crate's own `back_with_errors` and `ValidationErrors` are for plain Axum applications. In Laravel Rust, use `invalid!` or `Redirect::back().with_errors(..)`.
+> The Inertia crate's own `back_with_errors` and `ValidationErrors` are for plain Axum applications. In Laravel, use `invalid!` or `Redirect::back().with_errors(..)`.
 
 <a name="flash-data"></a>
 ### Flash data
@@ -315,7 +315,7 @@ To flash and redirect in one chain, take the request's `Inertia` as a handler ar
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, Laravel Rust turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
+Redirect with [`Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, Laravel turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
 
 An Inertia visit can't follow a redirect to another site. To send the user to an external URL, such as a payment page, or to force a full page load, return `inertia::location` from your handler:
 
@@ -520,7 +520,7 @@ When you deploy new assets, users who already have your application open are sti
 
 Without server-side rendering, a first visit gets an empty page until the browser has downloaded and run your JavaScript. Server-side rendering (SSR) renders the first visit on the server, so the browser and search engines receive the complete HTML. SSR is off by default. Turn it on with `INERTIA_SSR=true`.
 
-In development, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before you start your application, because outside debug mode Laravel Rust checks for the bundle only once.
+In development, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before you start your application, because outside debug mode Laravel checks for the bundle only once.
 
 If the SSR server is down, or a page fails to render, the page renders in the browser instead.
 

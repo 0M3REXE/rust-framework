@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A new Laravel Rust application already has a place for your routes, handlers, models, and page components, so you, your teammates, and the agents that write code with you know where to find each part. You're free to organize your modules however you like. Still, the skeleton's layout is a good place to start, and it's the layout these docs assume.
+A new Laravel application already has a place for your routes, handlers, models, and page components, so you, your teammates, and the agents that write code with you know where to find each part. You're free to organize your modules however you like. Still, the skeleton's layout is a good place to start, and it's the layout these docs assume.
 
 A new application starts with these files, leaving out lockfiles and tool settings such as `tsconfig.json`:
 
@@ -109,7 +109,7 @@ A few more paths appear as you work, and Git ignores them: Cargo's build output 
 | `bootstrap/ssr/` | The [server-side rendering](inertia.md#server-side-rendering) bundle that `npm run build:ssr` builds. |
 | `tests/` | Your [tests](#the-tests-directory). |
 
-You may rename your project in the `[package]` section of `Cargo.toml`, but keep the `[lib]` name `app`. Laravel Rust looks in the `app` crate for your commands, listeners, and the other functions you mark with attributes such as `#[command]`, and `#[laravel::test]` calls `app::testing::create` to build each test's application. Your tests import your code by that name too, as in `use app::models::User`.
+You may rename your project in the `[package]` section of `Cargo.toml`, but keep the `[lib]` name `app`. Laravel looks in the `app` crate for your commands, listeners, and the other functions you mark with attributes such as `#[command]`, and `#[laravel::test]` calls `app::testing::create` to build each test's application. Your tests import your code by that name too, as in `use app::models::User`.
 
 <a name="the-resources-directory"></a>
 ### The `resources` directory
@@ -127,7 +127,7 @@ The `resources` directory holds your frontend's source, which Vite builds into `
 <a name="the-storage-directory"></a>
 ### The `storage` directory
 
-The `storage` directory holds the files your application writes, and Git ignores what's inside. `storage/app/` is for files your application keeps, such as uploads or a SQLite database. The `public` [disk](filesystem.md) stores its files in `storage/app/public`, and Laravel Rust [serves them](filesystem.md#the-public-disk) at `/storage`, so a user can download an avatar stored at `avatars/1.png` from `/storage/avatars/1.png`. The `local` disk keeps private files in `storage/app/private`.
+The `storage` directory holds the files your application writes, and Git ignores what's inside. `storage/app/` is for files your application keeps, such as uploads or a SQLite database. The `public` [disk](filesystem.md) stores its files in `storage/app/public`, and Laravel [serves them](filesystem.md#the-public-disk) at `/storage`, so a user can download an avatar stored at `avatars/1.png` from `/storage/avatars/1.png`. The `local` disk keeps private files in `storage/app/private`.
 
 `storage/framework/sessions/` holds session files when `SESSION_DRIVER` is `file`, and `storage/logs/` holds log files when you use the `daily` [log channel](logging.md#channels). By default, sessions live in an encrypted cookie and logs go to standard error, so both directories stay empty until you change those settings.
 
@@ -155,7 +155,7 @@ Most of your code lives in `src`, with a module for each kind of code, such as `
 <a name="routes-handlers-and-middleware"></a>
 ### Routes, handlers, and middleware
 
-The `src/routes` directory holds your route files. Most routes belong in `web.rs`, whose routes run with sessions, encrypted cookies, [CSRF protection](csrf.md), and Inertia. Routes in `api.rs` are stateless, and Laravel Rust prefixes their URIs with `/api`, so the skeleton's `/users` route responds at `/api/users`. `channels.rs` decides who may subscribe to your private and presence [broadcast channels](broadcasting.md). [Routing](routing.md#the-default-route-files) covers the route files in detail.
+The `src/routes` directory holds your route files. Most routes belong in `web.rs`, whose routes run with sessions, encrypted cookies, [CSRF protection](csrf.md), and Inertia. Routes in `api.rs` are stateless, and Laravel prefixes their URIs with `/api`, so the skeleton's `/users` route responds at `/api/users`. `channels.rs` decides who may subscribe to your private and presence [broadcast channels](broadcasting.md). [Routing](routing.md#the-default-route-files) covers the route files in detail.
 
 Routes point at [handlers](handlers.md), the async functions in `src/http/handlers` that turn a request into a response. Give each resource its own module, such as `handlers::posts` for the routes that list, show, and store posts. `src/http/middleware` holds your [middleware](middleware.md), including `HandleInertiaRequests`, which [shares data](inertia.md#shared-data) with every page, and an example `#[middleware]` function you may replace.
 
@@ -209,4 +209,4 @@ pub use send_welcome_email::SendWelcomeEmail;
 
 Declare a module `pub` when your tests need its items, such as a job your test checks was dispatched. The skeleton keeps `console` private, because tests run commands by name.
 
-Laravel Rust finds your commands, schedule, listeners, jobs, service functions, feature flags, and config sections by their attributes, so you don't register them in `src/app.rs`. Rust compiles only the modules you declare, though. If you forget a `mod` line, Rust skips the file without a warning, and nothing in it runs.
+Laravel finds your commands, schedule, listeners, jobs, service functions, feature flags, and config sections by their attributes, so you don't register them in `src/app.rs`. Rust compiles only the modules you declare, though. If you forget a `mod` line, Rust skips the file without a warning, and nothing in it runs.

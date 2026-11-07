@@ -12,20 +12,20 @@
 <a name="introduction"></a>
 ## Introduction
 
-When a page is slow, a trace shows you where the time went. A trace is a timeline of one request. Each query, cache read, and outgoing request is a timed span inside the request's span, so you can see which one took the longest. Laravel Rust exports traces with [OpenTelemetry](https://opentelemetry.io) to any tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger.
+When a page is slow, a trace shows you where the time went. A trace is a timeline of one request. Each query, cache read, and outgoing request is a timed span inside the request's span, so you can see which one took the longest. Laravel exports traces with [OpenTelemetry](https://opentelemetry.io) to any tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger.
 
 You don't add any code to get these spans. Requests, console commands, queued jobs, queries, and the rest of the work in [What's traced](#whats-traced) are already spans, so you may turn on the exporter and start reading traces.
 
 <a name="exporting-traces"></a>
 ## Exporting traces
 
-To export traces, enable Laravel Rust's `opentelemetry` feature in your `Cargo.toml`:
+To export traces, enable Laravel's `opentelemetry` feature in your `Cargo.toml`:
 
 ```toml
 laravel-rust = { path = "../rust-framework", features = ["opentelemetry"] }
 ```
 
-Then set OpenTelemetry's standard environment variables in your `.env`. Laravel Rust starts exporting once you set an endpoint:
+Then set OpenTelemetry's standard environment variables in your `.env`. Laravel starts exporting once you set an endpoint:
 
 ```ini
 OTEL_SERVICE_NAME=storefront
@@ -42,14 +42,14 @@ These are the variables most applications set:
 
 | Variable | What it does |
 | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | The base URL to send traces to. Laravel Rust adds `/v1/traces`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | The base URL to send traces to. Laravel adds `/v1/traces`. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The full URL to send traces to, instead of the base URL. |
 | `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | Headers to send, such as an API key: `x-api-key=secret`. |
 | `OTEL_SERVICE_NAME` | The name your tracing tool groups your traces under. Your `APP_NAME` by default. |
 | `OTEL_RESOURCE_ATTRIBUTES` | More attributes for your service, such as `deployment.environment.name=production`. |
 | `OTEL_SDK_DISABLED` | Set to `true` to stop exporting without removing the endpoint. |
 
-Laravel Rust exports spans in batches in the background, so a request never waits for your tracing tool. If the tool is unreachable, your application keeps running and logs the error. Before a console command exits or the server stops, Laravel Rust exports the spans that are still waiting.
+Laravel exports spans in batches in the background, so a request never waits for your tracing tool. If the tool is unreachable, your application keeps running and logs the error. Before a console command exits or the server stops, Laravel exports the spans that are still waiting.
 
 <a name="sentry"></a>
 ### Sentry
@@ -66,19 +66,19 @@ To send errors to Sentry too, add Sentry's `tracing` layer, as [Logging](logging
 <a name="sampling"></a>
 ### Sampling
 
-By default, Laravel Rust exports every trace. A busy application can produce more traces than you want to pay to store, so you may keep a share of them with a sampler:
+By default, Laravel exports every trace. A busy application can produce more traces than you want to pay to store, so you may keep a share of them with a sampler:
 
 ```ini
 OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
 ```
 
-With these settings, Laravel Rust keeps one in ten of the traces that start in your service. A request that continues another service's trace follows that service's decision instead, so a trace is either kept whole or dropped whole.
+With these settings, Laravel keeps one in ten of the traces that start in your service. A request that continues another service's trace follows that service's decision instead, so a trace is either kept whole or dropped whole.
 
 <a name="whats-traced"></a>
 ## What's traced
 
-Laravel Rust names each span the way tracing tools expect, and gives it the attributes from OpenTelemetry's semantic conventions:
+Laravel names each span the way tracing tools expect, and gives it the attributes from OpenTelemetry's semantic conventions:
 
 | Span | Name |
 | --- | --- |
@@ -92,7 +92,7 @@ Laravel Rust names each span the way tracing tools expect, and gives it the attr
 | Each [Redis](redis.md) command | The command, such as `GET` |
 | Each [email](mail.md#tracing-and-logging) rendered and sent | `mail.render` or `mail.send` |
 
-Laravel Rust marks a span as failed when its request responds with a `5xx` status, its command exits with an error, or its job attempt fails. Spans never include the values bound to a query, the arguments of a Redis command, or an email's addresses and body.
+Laravel marks a span as failed when its request responds with a `5xx` status, its command exits with an error, or its job attempt fails. Spans never include the values bound to a query, the arguments of a Redis command, or an email's addresses and body.
 
 <a name="your-own-spans"></a>
 ## Your own spans
@@ -121,21 +121,21 @@ By default, the attribute records each argument in the span. `skip_all` leaves t
 
 To run a single future in a span instead of a whole function, call `instrument` on it from the `tracing::Instrument` trait, as in `.instrument(tracing::info_span!("popular_posts"))`.
 
-Laravel Rust exports spans at the `debug` level and above, so a `trace_span!` stays out of your traces. Messages you [log](logging.md) inside a span, at or above your log level, become the span's events.
+Laravel exports spans at the `debug` level and above, so a `trace_span!` stays out of your traces. Messages you [log](logging.md) inside a span, at or above your log level, become the span's events.
 
 A task you start with [`task::spawn`](tasks.md) stays in the span that started it. A task you start with `tokio::spawn` doesn't, so its queries show up in traces of their own.
 
 <a name="traces-across-services"></a>
 ## Traces across services
 
-When one of your services calls another, you'll want a single trace that follows the request through both. Laravel Rust uses W3C Trace Context headers for this. A request that arrives with a `traceparent` header continues the trace the header names, and each [outgoing request](http-client.md) sends the header, so the services you call can continue your trace.
+When one of your services calls another, you'll want a single trace that follows the request through both. Laravel uses W3C Trace Context headers for this. A request that arrives with a `traceparent` header continues the trace the header names, and each [outgoing request](http-client.md) sends the header, so the services you call can continue your trace.
 
 A [queued job](queues.md) continues the trace of the request or command that dispatched it, even when a worker on another server runs the job.
 
 <a name="exporting-another-way"></a>
 ## Exporting another way
 
-The `OTEL_*` variables configure an exporter that sends traces over HTTP. To export spans another way, such as with an exporter from your tracing vendor's crate, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry crates to your `Cargo.toml`. Use the same version as Laravel Rust, or your provider's type won't match the one Laravel Rust takes:
+The `OTEL_*` variables configure an exporter that sends traces over HTTP. To export spans another way, such as with an exporter from your tracing vendor's crate, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry crates to your `Cargo.toml`. Use the same version as Laravel, or your provider's type won't match the one Laravel takes:
 
 ```toml
 opentelemetry_sdk = "0.33"
@@ -157,4 +157,4 @@ Application::configure()
     })
 ```
 
-Laravel Rust then uses your provider instead of the exporter that the `OTEL_*` variables configure, and shuts it down when your application exits. Laravel Rust installs the provider before the Tokio runtime starts, so an exporter that needs a runtime, such as OTLP over gRPC, panics.
+Laravel then uses your provider instead of the exporter that the `OTEL_*` variables configure, and shuts it down when your application exits. Laravel installs the provider before the Tokio runtime starts, so an exporter that needs a runtime, such as OTLP over gRPC, panics.

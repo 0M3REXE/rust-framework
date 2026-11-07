@@ -26,7 +26,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently, so a table written in SQL for PostgreSQL may not run on the SQLite database your tests use. The schema builder lets you describe a table once in Rust, and Laravel Rust writes the SQL for your connection's database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
+Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently, so a table written in SQL for PostgreSQL may not run on the SQLite database your tests use. The schema builder lets you describe a table once in Rust, and Laravel writes the SQL for your connection's database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
 You'll use it in [migrations](migrations.md) most of the time. Call `schema()` on the migration's transaction, describe the change, then `.await` it:
 
@@ -94,7 +94,7 @@ tx.schema()
     .await?;
 ```
 
-SQLite can't make some changes in place, such as changing a column or adding a foreign key. For those, Laravel Rust rebuilds the table for you, with its rows and indexes.
+SQLite can't make some changes in place, such as changing a column or adding a foreign key. For those, Laravel rebuilds the table for you, with its rows and indexes.
 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
@@ -223,7 +223,7 @@ table.after("password", |table| {
 <a name="defaults"></a>
 ### Defaults
 
-A default fills a column when an insert leaves it out. `.default` takes a value or an expression. A value, such as `0`, `false`, or `"draft"`, becomes a literal that Laravel Rust escapes for each database. Laravel Rust copies an expression from `db::raw!` into the SQL as you wrote it, so write one that runs on each of your databases:
+A default fills a column when an insert leaves it out. `.default` takes a value or an expression. A value, such as `0`, `false`, or `"draft"`, becomes a literal that Laravel escapes for each database. Laravel copies an expression from `db::raw!` into the SQL as you wrote it, so write one that runs on each of your databases:
 
 ```rust
 use laravel::db;
@@ -331,7 +331,7 @@ tx.schema()
 | `spatial_index(columns)` | A spatial index, except on SQLite |
 | `vector_index(column)` | A cosine-distance index. See [Vector columns](#vector-columns) |
 
-Laravel Rust names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.name(..)`:
+Laravel names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.name(..)`:
 
 ```rust
 table.unique(["team_id", "email"]).name("users_team_email_unique");
@@ -348,7 +348,7 @@ A full-text index on PostgreSQL uses the `english` text search configuration. To
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
 
-Drop an index by its name, or by its columns as a list, which name it by convention:
+Drop an index by its name, or pass its columns as a list to drop the index with the conventional name:
 
 ```rust
 tx.schema()
@@ -393,7 +393,7 @@ These methods choose what happens when the referenced row is deleted or its key 
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
 
-Laravel Rust names a foreign key `{table}_{columns}_foreign`, such as `posts_user_id_foreign`. Give it another name with `.name(..)`. Drop it by its name or by its columns. `drop_constrained_foreign_id` drops the foreign key, then the column:
+Laravel names a foreign key `{table}_{columns}_foreign`, such as `posts_user_id_foreign`. Give it another name with `.name(..)`. Drop it by its name or by its columns. `drop_constrained_foreign_id` drops the foreign key, then the column:
 
 ```rust
 table.drop_foreign("posts_user_id_foreign");

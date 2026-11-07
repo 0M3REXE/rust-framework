@@ -8,7 +8,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel Rust uses one itself to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100.
+Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel uses one itself to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100.
 
 <a name="drawing"></a>
 ## Drawing
@@ -27,7 +27,7 @@ pub async fn show(user: User) -> laravel::Result<Response> {
 }
 ```
 
-Every call to `draw` is a new draw, so the same user sees the survey on some visits and not on others. When each user should get one draw and keep its result, such as when you roll a new feature out to 1 user in 10, draw inside a [feature flag](feature-flags.md#defining-features) instead. Laravel Rust stores the flag's result for each user.
+Every call to `draw` is a new draw, so the same user sees the survey on some visits and not on others. When each user should get one draw and keep its result, such as when you roll a new feature out to 1 user in 10, draw inside a [feature flag](feature-flags.md#defining-features) instead. Laravel stores the flag's result for each user.
 
 <a name="session-cleanup-odds"></a>
 ### Session cleanup odds

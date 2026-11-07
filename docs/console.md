@@ -292,7 +292,7 @@ Unlike command functions, command structs need [registering](#registering-comman
 <a name="registering-commands"></a>
 ## Registering commands
 
-Laravel Rust registers every `#[command]` function in your application's `app` crate for you. Put them in any module, as long as you declare it with `mod`.
+Laravel registers every `#[command]` function in your application's `app` crate for you. Put them in any module, as long as you declare it with `mod`.
 
 Register [command structs](#command-structs) in `src/app.rs` with `add`:
 

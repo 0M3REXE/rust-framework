@@ -40,9 +40,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every form and API endpoint receives input you can't trust. A sign-up form may arrive without an email address, and an API client may order `-3` of a product. Laravel Rust lets you describe the input you expect as a Rust struct, put rules on its fields, and receive the validated struct in your handler. When the input doesn't pass, Laravel Rust sends the response that fits the request, such as a redirect back to the form with the errors, so your handler sees only input that passed.
+Every form and API endpoint receives input you can't trust. A sign-up form may arrive without an email address, and an API client may order `-3` of a product. Laravel lets you describe the input you expect as a Rust struct, put rules on its fields, and receive the validated struct in your handler. When the input doesn't pass, Laravel sends the response that fits the request, such as a redirect back to the form with the errors, so your handler sees only input that passed.
 
-Laravel Rust includes rules for text, numbers, dates, formats such as email addresses, files, and database records, and you may write your own. Let's start with a complete example.
+Laravel includes rules for text, numbers, dates, formats such as email addresses, files, and database records, and you may write your own. Let's start with a complete example.
 
 <a name="validation-quickstart"></a>
 ## Validation quickstart
@@ -88,7 +88,7 @@ pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
 }
 ```
 
-Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel Rust sends the user back to the form with the errors, as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
+Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel sends the user back to the form with the errors, as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
 `#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request says who may submit it, so a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. The rule examples later on this page leave it out.
 
@@ -152,14 +152,14 @@ Sometimes you want to stop checking a field after its first failure. Add `bail` 
 title: String,
 ```
 
-`bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When `required` or another [presence rule](#presence-and-acceptance) fails, Laravel Rust skips the rest of that field's rules even without `bail`.
+`bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When `required` or another [presence rule](#presence-and-acceptance) fails, Laravel skips the rest of that field's rules even without `bail`.
 
 <a name="validation-responses"></a>
 ### Validation responses
 
-When validation fails, Laravel Rust responds based on the kind of request:
+When validation fails, Laravel responds based on the kind of request:
 
-- A browser form on a route in the `web` group redirects back to the previous page. The errors and the submitted input go in the session, so the form can [show them](#errors-and-old-input).
+- A browser form on a route in the `web` group gets a redirect back to the previous page. The errors and the submitted input go in the session, so the form can [show them](#errors-and-old-input).
 - An [Inertia](inertia.md#validation-errors) form gets the same redirect, and the page receives the errors in its `errors` prop.
 - A request that expects JSON, or a route in the `api` group, gets a `422 Unprocessable Content` with the errors as JSON.
 - A browser request to a route without a session can't carry errors through a redirect, so it gets the `422` error page.
@@ -196,7 +196,7 @@ Views also receive every error as `errors`, so `errors.title` holds the title's 
 
 In a handler, [`request.old("title")`](requests.md#old-input) returns the submitted value as an `Option<serde_json::Value>`. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted.
 
-Old input never includes passwords or uploaded files, so the user enters those again. Laravel Rust leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
+Old input never includes passwords or uploaded files, so the user enters those again. Laravel leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms
@@ -267,12 +267,12 @@ pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect>
 }
 ```
 
-`authorize` is required, and `rules` is optional. Without `rules`, Laravel Rust validates with the declared rules. A nested type or list item uses its declared rules, so only the type the handler validates needs `ValidatesRequest`.
+`authorize` is required, and `rules` is optional. Without `rules`, Laravel validates with the declared rules. A nested type or list item uses its declared rules, so only the type the handler validates needs `ValidatesRequest`.
 
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
-`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and Laravel Rust doesn't validate the input. `authorize` may load the user, read the route, or resolve services, and `?` works inside it.
+`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and Laravel doesn't validate the input. `authorize` may load the user, read the route, or resolve services, and `?` works inside it.
 
 To tell the user why you rejected the request, abort with your own message instead of returning `false`:
 
@@ -320,7 +320,7 @@ pub struct UpdatePost {
 }
 ```
 
-On a route such as `PUT /posts/{post}`, Laravel Rust finds the post and checks `PostPolicy::update` for the current user. A denial gets the policy's response, such as a `403` with its message. The handler may take `post: Post` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. [Authorizing a form](authorization.md#authorizing-a-form) has more.
+On a route such as `PUT /posts/{post}`, Laravel finds the post and checks `PostPolicy::update` for the current user. A denial gets the policy's response, such as a `403` with its message. The handler may take `post: Post` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. [Authorizing a form](authorization.md#authorizing-a-form) has more.
 
 A type with `#[validate(authorize(..))]` can't have a `rules` function. When it needs one, implement `ValidatesRequest` yourself and call `request.authorize(..)` in `authorize`.
 
@@ -808,7 +808,7 @@ Rust's regex syntax doesn't support look-around or backreferences.
 | `accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
 | `declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 
-An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel Rust skips the field's later rules. Rules that apply only when another field has a value, such as `required_if`, are in [Conditional rules](#conditional-rules).
+An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel skips the field's later rules. Rules that apply only when another field has a value, such as `required_if`, are in [Conditional rules](#conditional-rules).
 
 Use `accepted` for a checkbox that the user must tick, such as accepting your terms of service. A browser doesn't submit an unchecked checkbox at all, so give an optional checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The newsletter field is required.":
 

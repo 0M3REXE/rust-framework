@@ -17,9 +17,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Your application often needs to tell users that something happened. When a customer pays an invoice, you might email them, send them a short text message, and post the payment to their team's Slack channel. A notification describes that event once, with one message for each channel, and Laravel Rust delivers each message to each user or team you name.
+Your application often needs to tell users that something happened. When a customer pays an invoice, you might email them, send them a short text message, and post the payment to their team's Slack channel. A notification describes that event once, with one message for each channel, and Laravel delivers each message to each user or team you name.
 
-Laravel Rust sends notifications by email, by text message, to Slack, and through [channels that packages add](#package-channels), such as Discord. Email goes through [mail](mail.md) and text messages through [SMS](sms.md), with the configuration and queues those pages describe, so set up the channels you use there first. Laravel Rust has no database or broadcast channels.
+Laravel sends notifications by email, by text message, to Slack, and through [channels that packages add](#package-channels), such as Discord. Email goes through [mail](mail.md) and text messages through [SMS](sms.md), with the configuration and queues those pages describe, so set up the channels you use there first. Laravel has no database or broadcast channels.
 
 Keep notifications short and informational. To send one email with its own layout and attachments, such as an order receipt, send a [mailable](mail.md) directly.
 
@@ -54,9 +54,9 @@ impl InvoicePaid {
 
 Each method's second argument is the notifiable that receives the message, here a `&User`. Every method in one `impl` takes the same notifiable type. To send the notification to teams too, write a second `#[notification]` impl whose methods take `&Team`, as the [Slack example](#slack-messages) does.
 
-Laravel Rust calls these methods once for each notifiable, in the code that sends the notification, even when you queue it. URLs, configuration, and [context values](context.md) come from that code. The methods can't be `async`, so load what they need before you send. A method that can fail, such as one that builds a route URL, may return a `laravel::Result` of its message instead. An error fails the send before any message goes out.
+Laravel calls these methods once for each notifiable, in the code that sends the notification, even when you queue it. URLs, configuration, and [context values](context.md) come from that code. The methods can't be `async`, so load what they need before you send. A method that can fail, such as one that builds a route URL, may return a `laravel::Result` of its message instead. An error fails the send before any message goes out.
 
-Laravel Rust builds every message before the send's `await` finishes, so a notification may borrow its data, as in `InvoicePaid<'a> { invoice: &'a Invoice }`.
+Laravel builds every message before the send's `await` finishes, so a notification may borrow its data, as in `InvoicePaid<'a> { invoice: &'a Invoice }`.
 
 <a name="mail-messages"></a>
 ### Mail messages
@@ -74,7 +74,7 @@ pub struct InvoicePaidEmail {
 }
 ```
 
-Laravel Rust adds the notifiable's address to the email's recipients, so the mailable doesn't name a recipient. [Mail](mail.md#writing-mailables) covers views, subjects, and attachments.
+Laravel adds the notifiable's address to the email's recipients, so the mailable doesn't name a recipient. [Mail](mail.md#writing-mailables) covers views, subjects, and attachments.
 
 <a name="sms-messages"></a>
 ### SMS messages
@@ -225,12 +225,12 @@ impl InvoicePaid {
 }
 ```
 
-`channels` runs once for each notifiable, before Laravel Rust builds any message. It can't wait or fail, so it can't query the database. Load what it needs onto the notifiable or the notification before you send.
+`channels` runs once for each notifiable, before Laravel builds any message. It can't wait or fail, so it can't query the database. Load what it needs onto the notifiable or the notification before you send.
 
 <a name="package-channels"></a>
 ## Package channels
 
-Your users may want notifications where Laravel Rust has no channel, such as Discord. A package can add that channel, and your notifications build its messages next to their email and text messages.
+Your users may want notifications where Laravel has no channel, such as Discord. A package can add that channel, and your notifications build its messages next to their email and text messages.
 
 <a name="sending-through-a-package-channel"></a>
 ### Sending through a package channel

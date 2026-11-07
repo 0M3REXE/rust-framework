@@ -30,7 +30,7 @@ APP_URL=https://example.com
 <a name="urls-for-routes"></a>
 ## URLs for routes
 
-Routes in Laravel Rust don't have names. Instead, you generate a route's URL from its handler with `url::route`. When you change the route's URI, every link follows it, and when you rename or remove the handler, every link to it fails to compile. For a route registered as `route.get("/users/{user}", users::show)`, a handler may link to user `1` like this:
+Routes in Laravel don't have names. Instead, you generate a route's URL from its handler with `url::route`. When you change the route's URI, every link follows it, and when you rename or remove the handler, every link to it fails to compile. For a route registered as `route.get("/users/{user}", users::show)`, a handler may link to user `1` like this:
 
 ```rust
 use laravel::url;
@@ -66,7 +66,7 @@ url::route(archive::show, (2026, None::<u8>))?; // "http://example.com/archive/2
 <a name="domain-parameters"></a>
 ### Domain parameters
 
-A route in a [domain group](routing.md#domain-routing) takes the URL's host from its domain. Always pass the domain's parameters, because Laravel Rust never takes them from the current request. Positional parameters fill the domain first, then the path. For a route at `/users/{user}` in a `{account}.example.com` group:
+A route in a [domain group](routing.md#domain-routing) takes the URL's host from its domain. Always pass the domain's parameters, because Laravel never takes them from the current request. Positional parameters fill the domain first, then the path. For a route at `/users/{user}` in a `{account}.example.com` group:
 
 ```rust
 url::route(users::show, ("acme", 42))?;                          // "http://acme.example.com/users/42"
@@ -167,7 +167,7 @@ use laravel::url;
 let url = url::temporary_signed_route(invoices::download, 30.minutes(), 42)?;
 ```
 
-Laravel Rust signs URLs with your application's `APP_KEY`, so signing fails without one. Signed URLs use the `signature` and `expires` query parameters, so don't give your own parameters those names.
+Laravel signs URLs with your application's `APP_KEY`, so signing fails without one. Signed URLs use the `signature` and `expires` query parameters, so don't give your own parameters those names.
 
 <a name="validating-signed-route-requests"></a>
 ### Validating signed route requests

@@ -1,13 +1,13 @@
-# Laravel Rust documentation
+# Laravel for Rust documentation
 
-Welcome to Laravel Rust! It's a full-stack web framework for Rust, with expressive APIs, clear conventions, frontend tooling, typed configuration, and async handlers.
+Welcome to Laravel for Rust! It's a full-stack web framework, with async handlers, typed configuration, a database layer, queues, and frontend tooling.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
 <a name="the-prelude"></a>
 ### The prelude
 
-Most examples in these docs assume Laravel Rust's prelude:
+Most examples in these docs assume Laravel's prelude:
 
 ```rust
 use laravel::prelude::*;

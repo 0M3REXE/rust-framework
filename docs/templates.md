@@ -19,7 +19,7 @@
     - [Including views](#including-views)
 - [Components with macros](#components-with-macros)
     - [Component attributes](#component-attributes)
-- [Laravel Rust's helpers](#laravels-helpers)
+- [Laravel's helpers](#laravels-helpers)
     - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
     - [Head metadata](#head-metadata)
@@ -37,7 +37,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most pages need more than fixed HTML. An orders page lists the signed-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel Rust's [views](views.md) are templates written in [Jinja](https://jinja.palletsprojects.com)'s syntax and rendered by [MiniJinja](https://docs.rs/minijinja), with loops, layouts, filters, and reusable components for that work.
+Most pages need more than fixed HTML. An orders page lists the signed-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel's [views](views.md) are templates written in [Jinja](https://jinja.palletsprojects.com)'s syntax and rendered by [MiniJinja](https://docs.rs/minijinja), with loops, layouts, filters, and reusable components for that work.
 
 This page covers what you'll use day to day. To learn where views live and how a handler renders one, see [Views](views.md). For the rest of the syntax, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html).
 
@@ -388,7 +388,7 @@ Then import them in each view that uses them:
 
 A component often needs to accept extra HTML attributes, such as a class or a `data-` attribute. Take them as a map, and display them with `attributes(..)`. A map is needed because a macro accepts only the arguments it names, and names like `data-order` can't be arguments.
 
-The `merge` method sets the component's defaults. A given `class` or `style` is added to the default, and any other given attribute replaces its default:
+The `merge` method sets the component's defaults. It adds a given `class` or `style` to the default, and any other given attribute replaces its default:
 
 ```html
 <!-- resources/views/components/button.html -->
@@ -419,7 +419,7 @@ The `merge` method sets the component's defaults. A given `class` or `style` is 
 </button>
 ```
 
-Text and numbers are escaped. `true` displays the bare name, as in `disabled`, and `false`, `none`, or a missing value leaves the attribute out. `class` may be a list of classes and maps of classes to conditions, as in `["btn", {"active": is_active}]`.
+`attributes` escapes text and numbers. `true` displays the bare name, as in `disabled`, and `false`, `none`, or a missing value leaves the attribute out. `class` may be a list of classes and maps of classes to conditions, as in `["btn", {"active": is_active}]`.
 
 For defaults whose names aren't valid arguments, pass `merge` a map first, as in `.merge({"aria-label": label}, class="icon")`. Attributes also have these methods:
 
@@ -440,7 +440,7 @@ A component built on another may add to its attributes and pass them along:
 ```
 
 <a name="laravels-helpers"></a>
-## Laravel Rust's helpers
+## Laravel's helpers
 
 Every template has functions for the work most pages share, such as loading assets, linking to routes, and protecting forms.
 
@@ -530,7 +530,7 @@ HTML forms can send only `GET` and `POST` requests. To call a `PUT`, `PATCH`, or
 </form>
 ```
 
-When a form fails [validation](validation.md#validating-in-a-handler), Laravel Rust redirects back, and the view receives the field's errors. To show a field's first message, use `error(..)`. It returns nothing when the field has no errors, so it also works as a check. To keep what the user typed, use `old(..)`, which returns the submitted value, or else its second argument:
+When a form fails [validation](validation.md#validating-in-a-handler), Laravel redirects back, and the view receives the field's errors. To show a field's first message, use `error(..)`. It returns nothing when the field has no errors, so it also works as a check. To keep what the user typed, use `old(..)`, which returns the submitted value, or else its second argument:
 
 ```html
 <input name="email" value="{{ old("email", user.email) }}" class="{{ "invalid" if error("email") }}">
@@ -540,7 +540,7 @@ When a form fails [validation](validation.md#validating-in-a-handler), Laravel R
 {% endif %}
 ```
 
-Name a nested field with dots, as in `error("address.city")` and `old("address.city")`. Password fields are never kept for `old`.
+Name a nested field with dots, as in `error("address.city")` and `old("address.city")`. `old` never returns password fields.
 
 Every view also has an `errors` variable, which maps each field to all of its messages. Use it for a summary, as in `{% if errors %}`, or to list every message with `{% for message in errors.email|default([]) %}`. The `default` keeps the loop from failing for a field without errors. On a [page with several forms](validation.md#pages-with-several-forms), name the form to read its errors: `error("email", form="login")`.
 
@@ -644,7 +644,7 @@ Application::configure()
 {{ order.total|money }} &copy; {{ year() }}
 ```
 
-A package may add filters the same way, through `app.views().minijinja(...)` in its service provider's `register` method. Laravel Rust re-exports MiniJinja as `laravel::view::minijinja`, for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has more filters you may add, such as `truncate` and `wordcount`.
+A package may add filters the same way, through `app.views().minijinja(...)` in its service provider's `register` method. Laravel re-exports MiniJinja as `laravel::view::minijinja`, for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has more filters you may add, such as `truncate` and `wordcount`.
 
 <a name="tests"></a>
 ## Tests
@@ -675,7 +675,7 @@ MiniJinja's [test reference](https://docs.rs/minijinja/latest/minijinja/tests/in
 <a name="functions"></a>
 ## Functions
 
-Besides [Laravel Rust's helpers](#laravels-helpers), and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), MiniJinja provides these functions:
+Besides [Laravel's helpers](#laravels-helpers), and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), MiniJinja provides these functions:
 
 | Function | |
 | --- | --- |

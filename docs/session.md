@@ -24,7 +24,7 @@ The `StartSession` middleware starts the session. The `web` [middleware group](m
 <a name="configuration"></a>
 ### Configuration
 
-The `SESSION_DRIVER` environment variable sets where Laravel Rust keeps session data:
+The `SESSION_DRIVER` environment variable sets where Laravel keeps session data:
 
 - `cookie`, the default, keeps the session in an encrypted cookie, so it needs no storage.
 - `file` keeps sessions in `storage/framework/sessions`.
@@ -67,12 +67,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
 If your users have UUIDs, create `user_id` with `table.uuid("user_id")` instead. Each row records the signed-in user's ID, IP address, and user agent as of the session's latest request, so you may use the table to show users the devices they're signed in on.
 
-The driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use another connection or table, set `SESSION_CONNECTION` or `SESSION_TABLE`. You don't need to schedule a cleanup, because Laravel Rust deletes expired rows on 2 requests in 100.
+The driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use another connection or table, set `SESSION_CONNECTION` or `SESSION_TABLE`. You don't need to schedule a cleanup, because Laravel deletes expired rows on 2 requests in 100.
 
 <a name="redis-sessions"></a>
 ### Redis sessions
 
-The `redis` driver needs Laravel Rust's `redis` Cargo feature. Then select it in your environment:
+The `redis` driver needs Laravel's `redis` Cargo feature. Then select it in your environment:
 
 ```ini
 SESSION_DRIVER=redis
@@ -97,7 +97,7 @@ pub async fn show(session: Session) -> String {
 
 Route middleware may take a `Session` argument too. On a route without a session, such as an `api` route, the request fails with a server error that says the session is missing. Where a request may have no session, call `request.session()` instead, which returns a `Result`.
 
-Laravel Rust saves the session after your handler returns, before it sends the response body. If you return a [streamed response](responses.md#streamed-responses), change the session before you return it.
+Laravel saves the session after your handler returns, before it sends the response body. If you return a [streamed response](responses.md#streamed-responses), change the session before you return it.
 
 <a name="retrieving-data"></a>
 ### Retrieving data
@@ -235,7 +235,7 @@ impl SessionStore for MemcachedStore {
 }
 ```
 
-Laravel Rust serializes and encrypts the session for you, so your store saves each payload and returns it unchanged:
+Laravel serializes and encrypts the session for you, so your store saves each payload and returns it unchanged:
 
 - `read` returns the payload stored under the ID. It returns `None` when there's none, or when the session has been idle longer than `lifetime`.
 - `write` stores the payload. When `write` is `Write::Existing`, store it only if the session is still stored, so a session that a logout destroyed while the request ran stays destroyed. `identity` holds the user's ID, IP address, and user agent, for stores that keep them.

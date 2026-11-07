@@ -15,7 +15,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust keeps all of your application's configuration in one typed value, `laravel::config::Config`. It has a section for each part of the framework, such as `app`, `session`, `cache`, and `database`, and room for sections of your own, such as the keys for the services your application calls. Every setting is a field, so a misspelled setting doesn't compile.
+Laravel keeps all of your application's configuration in one typed value, `laravel::config::Config`. It has a section for each part of the framework, such as `app`, `session`, `cache`, and `database`, and room for sections of your own, such as the keys for the services your application calls. Every setting is a field, so a misspelled setting doesn't compile.
 
 Most settings come from environment variables. When a setting needs code, such as a second database connection, you write a config file in `src/config/`. Config files are Rust functions, so they may use the same types and functions as the rest of your application.
 
@@ -24,7 +24,7 @@ Most settings come from environment variables. When a setting needs code, such a
 
 It's often helpful to have different settings depending on where your application runs. For example, you may use the memory cache on your machine and Redis in production.
 
-Laravel Rust reads your process's environment variables, along with the `.env` file in the directory your application starts from. Variables already set in the process, such as by your server, take precedence over `.env`. A fresh application includes a `.env.example` file with the most common variables, which you copy to `.env` when you set up the application. If you work with a team, keep `.env.example` up to date with placeholder values, so everyone can see which variables the application needs.
+Laravel reads your process's environment variables, along with the `.env` file in the directory your application starts from. Variables already set in the process, such as by your server, take precedence over `.env`. A fresh application includes a `.env.example` file with the most common variables, which you copy to `.env` when you set up the application. If you work with a team, keep `.env.example` up to date with placeholder values, so everyone can see which variables the application needs.
 
 > [!WARNING]
 > Don't commit your `.env` file to source control. Each developer and server needs its own, and it holds secrets such as your encryption key.
@@ -103,7 +103,7 @@ The `..Session::from_env(env)` at the end fills in every other field from the en
 mod session;
 ```
 
-Laravel Rust finds every `#[config::section]` function in your application, so you don't register them. Config files run after [service providers](providers.md) set their defaults, so your values win.
+Laravel finds every `#[config::section]` function in your application, so you don't register them. Config files run after [service providers](providers.md) set their defaults, so your values win.
 
 For a small change, you may call `with_config` in `src/app.rs` instead. Its callbacks run after your config files:
 
@@ -171,7 +171,7 @@ pub struct Stripe {
 }
 ```
 
-Laravel Rust finds the sections in your application and reads them from the environment when it starts, so you don't register them. `STRIPE_KEY` is [required](#required-variables), so the application won't start without it. A field whose variable isn't set takes its `default`, or its type's default.
+Laravel finds the sections in your application and reads them from the environment when it starts, so you don't register them. `STRIPE_KEY` is [required](#required-variables), so the application won't start without it. A field whose variable isn't set takes its `default`, or its type's default.
 
 Each field's `#[env(..)]` takes the variable's name, followed by any of these options:
 
@@ -274,14 +274,14 @@ The Rustdoc of each section's `from_env`, such as `App::from_env`, lists every v
 <a name="the-base-path"></a>
 ## The base path
 
-Laravel Rust finds your `public`, `storage`, and `resources` directories in your application's base path. By default, the base path is the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH` in its environment:
+Laravel finds your `public`, `storage`, and `resources` directories in your application's base path. By default, the base path is the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH` in its environment:
 
 ```ini
 APP_BASE_PATH=/srv/my-app
 ```
 
 > [!NOTE]
-> Laravel Rust always reads `.env` from the directory your application starts from, so `APP_BASE_PATH` in `.env` can't change where it looks for `.env`. Set the variable in the process manager, or start the application from its root, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
+> Laravel always reads `.env` from the directory your application starts from, so `APP_BASE_PATH` in `.env` can't change where it looks for `.env`. Set the variable in the process manager, or start the application from its root, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
 
 Relative paths you give the framework, such as a [`File`](responses.md#files) response's, resolve against the base path. To build paths of your own, use the `app` section's helpers:
 

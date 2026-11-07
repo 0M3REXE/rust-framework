@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Almost every application works with dates. A post shows when it was published, an invitation expires after a week, and a trial ends 30 days after sign-up. Laravel Rust re-exports the [Jiff](https://docs.rs/jiff) date library as `laravel::time`, so you don't need a separate dependency. Jiff converts between timezones, accounts for daylight saving time, and adds months and days by the calendar, so a month after January 31 is the end of February.
+Almost every application works with dates. A post shows when it was published, an invitation expires after a week, and a trial ends 30 days after sign-up. Laravel re-exports the [Jiff](https://docs.rs/jiff) date library as `laravel::time`, so you don't need a separate dependency. Jiff converts between timezones, accounts for daylight saving time, and adds months and days by the calendar, so a month after January 31 is the end of February.
 
 You'll mostly use three of its types:
 
@@ -46,7 +46,7 @@ Always read the time with `laravel::now()`, not Jiff's `Zoned::now()` or the sta
 <a name="timezones"></a>
 ### Timezones
 
-Laravel Rust has no application-wide timezone setting. Its clock, time travel in tests, and [scheduled tasks](scheduling.md#timezones) all use UTC. Keep your dates in UTC while you calculate and store them, and convert them with `in_tz` when you show a user their local time:
+Laravel has no application-wide timezone setting. Its clock, time travel in tests, and [scheduled tasks](scheduling.md#timezones) all use UTC. Keep your dates in UTC while you calculate and store them, and convert them with `in_tz` when you show a user their local time:
 
 ```rust
 let chicago = laravel::now().in_tz("America/Chicago")?;
@@ -163,7 +163,7 @@ laravel::time::today().for_humans();            // today
 <a name="lengths-of-time"></a>
 ## Lengths of time
 
-Anywhere Laravel Rust takes a length of time, such as a cache lifetime or a job's delay, you may pass a span such as `10.minutes()`. This handler caches the number of users for ten minutes:
+Anywhere Laravel takes a length of time, such as a cache lifetime or a job's delay, you may pass a span such as `10.minutes()`. This handler caches the number of users for ten minutes:
 
 ```rust
 use laravel::cache;
@@ -176,7 +176,7 @@ cache::put("users:count", count, 10.minutes()).await?;
 
 A job's delay and a temporary URL's expiration may also be a date, such as `laravel::now().end_of_day()?`, to wait or last until then.
 
-When Laravel Rust holds or reports a length of time, such as the session lifetime in your configuration, it's an `ExactDuration`. You may compare it with a span, as in `lifetime > 1.hour()`, and it dereferences to a `std::time::Duration` for libraries that take one. To set one in [configuration](configuration.md), convert a span with `into` in `src/app.rs`:
+When Laravel holds or reports a length of time, such as the session lifetime in your configuration, it's an `ExactDuration`. You may compare it with a span, as in `lifetime > 1.hour()`, and it dereferences to a `std::time::Duration` for libraries that take one. To set one in [configuration](configuration.md), convert a span with `into` in `src/app.rs`:
 
 ```rust
 Application::configure()

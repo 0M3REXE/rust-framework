@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most web applications let users reset a forgotten password. A user asks for a reset link, opens the email, and picks a new password. Laravel Rust makes and checks the reset tokens, sends the email, and saves the new password, so your application only provides the routes and the forms. Your handlers do the rest with `Passwords<User>`, which they take as an argument.
+Most web applications let users reset a forgotten password. A user asks for a reset link, opens the email, and picks a new password. Laravel makes and checks the reset tokens, sends the email, and saves the new password, so your application only provides the routes and the forms. Your handlers do the rest with `Passwords<User>`, which they take as an argument.
 
 Before you start, set up [authentication](authentication.md), so users can log in.
 
@@ -22,9 +22,9 @@ Before you start, set up [authentication](authentication.md), so users can log i
 
 The reset email goes to `mail::to(&user)`, so your `User` model needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. The email is [queued](mail.md#queueing-mail), so the response doesn't wait for your mail provider, and a [queue worker](queues.md#running-the-worker) must run to send it.
 
-Laravel Rust keeps reset tokens in your default [cache](cache.md) store. When you run more than one server, use a store that every server shares, such as `database` or `redis`, not `memory`.
+Laravel keeps reset tokens in your default [cache](cache.md) store. When you run more than one server, use a store that every server shares, such as `database` or `redis`, not `memory`.
 
-Reset links start with the request's host. In production, Laravel Rust answers only requests for the host in your `APP_URL` and its subdomains, so a forged `Host` header can't point a link at another site. If you serve other domains too, add them to your [trusted hosts](middleware.md#trusting-hosts).
+Reset links start with the request's host. In production, Laravel answers only requests for the host in your `APP_URL` and its subdomains, so a forged `Host` header can't point a link at another site. If you serve other domains too, add them to your [trusted hosts](middleware.md#trusting-hosts).
 
 <a name="routing"></a>
 ## Routing

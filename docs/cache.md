@@ -26,7 +26,7 @@
 
 Some of the work your application does is slow, such as a report that takes seconds to compute, or a call to an API that limits how often you may call it. When the result doesn't change on every request, you may cache it for a while, so later requests read the stored result instead of doing the work again.
 
-Laravel Rust gives you one API for every cache store, so you may start with the in-memory store and move to a database or Redis without changing your code. This dashboard handler counts the users at most once every 10 minutes:
+Laravel gives you one API for every cache store, so you may start with the in-memory store and move to a database or Redis without changing your code. This dashboard handler counts the users at most once every 10 minutes:
 
 ```rust
 use laravel::cache;
@@ -42,7 +42,7 @@ pub async fn show() -> laravel::Result<String> {
 <a name="configuration"></a>
 ## Configuration
 
-`CACHE_STORE` names the store that the `laravel::cache` functions use. Laravel Rust defines these stores for you:
+`CACHE_STORE` names the store that the `laravel::cache` functions use. Laravel defines these stores for you:
 
 | Store | Keeps values |
 | --- | --- |
@@ -128,7 +128,7 @@ cargo run -- cache:prune reports
 <a name="the-redis-store"></a>
 ### The Redis store
 
-The `redis` store keeps values on the `cache` [Redis connection](redis.md#configuration) and locks on the `default` connection. Enable Laravel Rust's `redis` Cargo feature, as the [Redis guide](redis.md) shows, then select the store:
+The `redis` store keeps values on the `cache` [Redis connection](redis.md#configuration) and locks on the `default` connection. Enable Laravel's `redis` Cargo feature, as the [Redis guide](redis.md) shows, then select the store:
 
 ```ini
 CACHE_STORE=redis
@@ -154,7 +154,7 @@ To fail over between other stores, define a store with `StoreConfig::failover` i
 cache.add_store("failover", StoreConfig::failover(["redis", "database"]));
 ```
 
-Laravel Rust logs a warning when a store starts failing. It doesn't copy values between the stores. [Locks](#atomic-locks) don't fail over. They always use the first store, so while it's down, taking a lock fails.
+Laravel logs a warning when a store starts failing. It doesn't copy values between the stores. [Locks](#atomic-locks) don't fail over. They always use the first store, so while it's down, taking a lock fails.
 
 <a name="using-the-cache"></a>
 ## Using the cache
@@ -487,7 +487,7 @@ LOG_LEVEL=info,laravel::cache=debug
 <a name="several-stores-one-driver"></a>
 ## Custom drivers
 
-To keep values in a backend that Laravel Rust has no driver for, such as Memcached, write a driver. A driver is a type that implements `laravel::cache::Store`, which keeps encoded string values by key. The cache handles serialization, prefixes, lifetimes, and logging for you:
+To keep values in a backend that Laravel has no driver for, such as Memcached, write a driver. A driver is a type that implements `laravel::cache::Store`, which keeps encoded string values by key. The cache handles serialization, prefixes, lifetimes, and logging for you:
 
 ```rust
 use std::time::Duration;

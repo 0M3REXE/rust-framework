@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Deep inside your application, a function often needs a configuration value, a route's URL, or a service, even though nothing passed it the application. Laravel Rust keeps these in a context, so helpers such as `laravel::config`, `laravel::url::route`, and `laravel::resolve` can find them. The context holds the application's configuration, routes, and services, along with the values that belong to the current request or command.
+Deep inside your application, a function often needs a configuration value, a route's URL, or a service, even though nothing passed it the application. Laravel keeps these in a context, so helpers such as `laravel::config`, `laravel::url::route`, and `laravel::resolve` can find them. The context holds the application's configuration, routes, and services, along with the values that belong to the current request or command.
 
 For example, any function in your application may build a user's profile URL without taking the application as an argument:
 

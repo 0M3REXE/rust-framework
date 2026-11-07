@@ -1,6 +1,6 @@
 # Installation
 
-- [Meet Laravel Rust](#meet-laravel)
+- [Meet Laravel](#meet-laravel)
 - [Creating an application](#creating-an-application)
     - [Databases and migrations](#databases-and-migrations)
     - [Running the application](#running-the-application)
@@ -8,11 +8,11 @@
 - [Next steps](#next-steps)
 
 <a name="meet-laravel"></a>
-## Meet Laravel Rust
+## Meet Laravel
 
-Laravel Rust is a web application framework for Rust. Every web application needs routing, middleware, sessions, a database, queues, and tests, and Laravel Rust provides them, so you can spend your time on what your application does.
+Laravel for Rust is a full-stack web application framework. Every web application needs routing, middleware, sessions, a database, queues, and tests, and Laravel provides them, so you can spend your time on what your application does.
 
-Laravel Rust is built on [Axum](https://docs.rs/axum), so any Axum extractor or Tower layer works in your application. Most of the time, you'll use Laravel Rust's own router, request, middleware, and test client. When you need Axum directly, Laravel Rust re-exports it as `laravel::axum`.
+Laravel is built on [Axum](https://docs.rs/axum), so any Axum extractor or Tower layer works in your application. Most of the time, you'll use Laravel's own router, request, middleware, and test client. When you need Axum directly, Laravel re-exports it as `laravel::axum`.
 
 <a name="creating-an-application"></a>
 ## Creating an application
@@ -102,7 +102,7 @@ The skeleton includes a [health route](routing.md#the-health-route) at `/up` for
 <a name="next-steps"></a>
 ## Next steps
 
-Now that your application is running, you may be wondering what to learn next. Start with these guides to see how a Laravel Rust application fits together:
+Now that your application is running, you may be wondering what to learn next. Start with these guides to see how a Laravel application fits together:
 
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
