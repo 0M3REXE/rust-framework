@@ -500,26 +500,32 @@ pub struct MemcachedStore {
 
 impl Store for MemcachedStore {
     async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
+        // Return the value stored under the key...
         todo!()
     }
 
     async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
+        // Store the value under the key, and expire it after the TTL...
         todo!()
     }
 
     async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
+        // Store the value only if the key is missing, and return whether you stored it...
         todo!()
     }
 
     async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
+        // Add to an existing counter and return its new value, or `None` when the key is missing...
         todo!()
     }
 
     async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        // Delete the key, and return whether it existed...
         todo!()
     }
 
     async fn flush(&self) -> laravel::Result<()> {
+        // Delete every key...
         todo!()
     }
 }

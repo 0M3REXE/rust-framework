@@ -659,16 +659,16 @@ Each test's application has its own clock, so tests running at the same time don
 <a name="testing-without-requests"></a>
 ## Testing without requests
 
-Some of your code is easier to test by calling it than through a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application, which returns the same instance your handlers get. This test checks that the `Stripe` service from [Swapping services](#swapping-services) uses test keys:
+Some of your code is easier to test by calling it than through a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application, which returns the same instance your handlers get. Say your application has a `Cart` service, whose `count` method returns the number of items in the cart:
 
 ```rust
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn stripe_uses_test_keys(app: Application) {
-    let stripe = app.resolve::<Stripe>().await;
+async fn the_cart_starts_empty(app: Application) {
+    let cart = app.resolve::<Cart>().await;
 
-    assert!(stripe.secret().starts_with("sk_test_"));
+    assert_eq!(cart.count(), 0);
 }
 ```
 

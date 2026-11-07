@@ -549,22 +549,27 @@ impl FeatureStore for RedisFeatureStore {
     }
 
     async fn set(&self, feature: &str, scope: &ScopeKey, value: &str) -> laravel::Result<()> {
+        // Store the value, replacing any earlier one...
         todo!()
     }
 
     async fn update_all(&self, feature: &str, value: &str) -> laravel::Result<()> {
+        // Replace every stored value of the feature...
         todo!()
     }
 
     async fn forget(&self, feature: &str, scope: &ScopeKey) -> laravel::Result<()> {
+        // Delete the scope's value...
         todo!()
     }
 
     async fn purge(&self, features: &[&str]) -> laravel::Result<()> {
+        // Delete every value of these features...
         todo!()
     }
 
     async fn stored_names(&self) -> laravel::Result<Vec<String>> {
+        // Return the name of every feature that has a stored value...
         todo!()
     }
 }
