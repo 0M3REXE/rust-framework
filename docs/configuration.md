@@ -237,6 +237,7 @@ Each of the framework's sections reads its own environment variables. `config.ap
 | `url` | `APP_URL` | `http://localhost` |
 | `key` | `APP_KEY` | none. Run `cargo run -- key:generate` |
 | `previous_keys` | `APP_PREVIOUS_KEYS`, comma-separated | none |
+| `cipher` | `APP_CIPHER` | `AES-256-CBC` |
 | `base_path` | `APP_BASE_PATH` | `.`, the directory your application starts from |
 
 `config.server` reads these variables, which [serving your application](console.md#serving-your-application) explains:

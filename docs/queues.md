@@ -275,7 +275,7 @@ The queue stores the job's fields until a worker runs it, so a job carries plain
 
 `handle` consumes the job and returns `()` or `laravel::Result<()>`. Besides `self`, it may take [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the job's [`&Attempt`](#inside-a-job), in any order.
 
-Each job runs in a fresh [application context](context.md), so `config`, `resolve`, URLs, and `once` all work, but there's no request or session. The context starts with the [context values](context.md) of the code that dispatched the job, so a value such as the current tenant carries over to the job.
+Each job runs in a fresh [application context](context.md), so `config`, `resolve`, URLs, and `once` all work, but there's no request or session. The context starts with the [context values](context.md#adding-values) of the code that dispatched the job, so a value such as the current tenant carries over to the job.
 
 <a name="models-in-jobs"></a>
 ### Models in jobs

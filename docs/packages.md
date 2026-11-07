@@ -292,7 +292,7 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-Link to an asset with [`vendor_asset`](urls.md#packages-assets), in Rust or in a view:
+Link to an asset with [`vendor_asset`](urls.md#package-assets), in Rust or in a view:
 
 ```html
 <link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">

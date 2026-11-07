@@ -609,4 +609,4 @@ To give each user a different value, call `feature::fake_using` with a closure. 
 feature::fake_using(features::new_api, |user| user.id == 1);
 ```
 
-To decide the draws in features that use a [lottery](lottery.md#testing), call `Lottery::always_win()` or `Lottery::always_lose()`. When one feature's value matters in an HTTP test, use `feature::fake` instead of `Lottery::fix`. `ShareFeatures` checks every feature on each request, so other features may take the draws you fixed.
+To decide the draws in features that use a [lottery](lottery.md#testing), call `Lottery::always_win()` or `Lottery::always_lose()`. When one feature's value matters in an HTTP test, use `feature::fake` instead of `Lottery::fix`. The session middleware draws for cleanup on every web request, and `ShareFeatures` checks every feature, so they may take the draws you fixed.

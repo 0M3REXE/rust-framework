@@ -75,7 +75,7 @@ To store files in Amazon S3, enable Laravel Rust's `s3` feature in your `Cargo.t
 
 ```toml
 [dependencies]
-laravel-rust = { version = "0.1", features = ["s3"] }
+laravel-rust = { path = "../rust-framework", features = ["s3"] }
 ```
 
 Then fill in the `AWS_*` variables in your `.env` file. Without the access keys, the disk uses the AWS SDK's default credentials, such as the IAM role of the server it runs on:

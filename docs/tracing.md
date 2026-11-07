@@ -22,7 +22,7 @@ You don't add any code to get these spans. Requests, console commands, queued jo
 To export traces, enable Laravel Rust's `opentelemetry` feature in your `Cargo.toml`:
 
 ```toml
-laravel-rust = { version = "0.1", features = ["opentelemetry"] }
+laravel-rust = { path = "../rust-framework", features = ["opentelemetry"] }
 ```
 
 Then set OpenTelemetry's standard environment variables in your `.env`. Laravel Rust starts exporting once you set an endpoint:

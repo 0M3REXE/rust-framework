@@ -90,7 +90,7 @@ Laravel Rust records each migration by its file name, without `.rs`. Once anothe
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction
 
-Some statements can't run in a transaction, such as an [`online`](schema.md#indexes) index build on PostgreSQL. A large backfill may also need to commit in chunks rather than hold one long transaction open. To run a migration without a transaction, take `&AnyConnection` instead:
+Some statements can't run in a transaction, such as an [`online`](schema.md#changing-large-tables) index build on PostgreSQL. A large backfill may also need to commit in chunks rather than hold one long transaction open. To run a migration without a transaction, take `&AnyConnection` instead:
 
 ```rust
 // database/migrations/2026_10_27_160000_index_posts_slug.rs

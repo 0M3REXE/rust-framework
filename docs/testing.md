@@ -248,26 +248,26 @@ app.post("/webhooks/stripe")
 Each request starts with no cookies, as a new browser does. To carry the cookies from one response to the next request, and with them the user's session, use `with_cookies_from`:
 
 ```rust
-let first = app.post("/cart").json(json!({ "item": 1 })).await;
+let first = app.post("/settings/theme").form([("theme", "dark")]).await;
 
-app.get("/cart")
+app.get("/settings")
     .with_cookies_from(&first)
     .await
-    .assert_see("1 item");
+    .assert_see("Dark theme");
 ```
 
 To start a request with session data, use `with_session`. To check what the request left in the session, including flashed data, use `assert_session_has` and `assert_session_missing`:
 
 ```rust
-app.post("/cart/checkout")
-    .with_session(json!({ "cart": [1, 2] }))
+app.post("/checkout")
+    .with_session(json!({ "coupon": "WELCOME10" }))
     .await
     .assert_redirect_to("/orders")
     .assert_session_has("status", "Order placed!")
-    .assert_session_missing("cart");
+    .assert_session_missing("coupon");
 ```
 
-Session keys may use "dot" notation, such as `cart.0`. These methods work only for routes that start a session, as the `web` group's routes do.
+Session keys may use "dot" notation, such as `settings.theme`. These methods work only for routes that start a session, as the `web` group's routes do.
 
 To send a cookie of your own, use `cookie` with its plain value. To check a cookie that a response set, use `assert_cookie`, which compares the decrypted value, or `assert_cookie_expired` for a cookie the response removes:
 
@@ -409,11 +409,20 @@ app.get("/users/1")
 A response that rendered a [view](views.md) remembers the view's name and the data it received:
 
 ```rust
-app.get("/users")
-    .await
-    .assert_view_is("users.index")
-    .assert_view_has("users.0.name", "Taylor")
-    .assert_view_missing("errors");
+use laravel::model::create;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn the_user_list_shows_each_user(app: Application) -> laravel::Result<()> {
+    create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+
+    app.get("/users")
+        .await
+        .assert_view_is("users.index")
+        .assert_view_has("users.0.name", "Taylor");
+
+    Ok(())
+}
 ```
 
 <a name="testing-head-metadata"></a>
@@ -653,8 +662,10 @@ async fn newsletters_can_be_sent(app: Application) {
     app.command("newsletter:send --queue=high")
         .await
         .assert_successful()
-        .assert_output_contains("Sent.");
+        .assert_error_output_contains("Sent.");
 }
 ```
+
+Messages such as `console.success` go to stderr, so check them with `assert_error_output_contains`. Check `line` and table output, which go to stdout, with `assert_output_contains`.
 
 To answer a command's prompts, call `expects_question`, `expects_confirmation`, or the other `expects_` methods before you await the command. [Testing commands](console.md#testing-commands) shows each one.
