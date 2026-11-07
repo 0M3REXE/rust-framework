@@ -3,7 +3,7 @@
 - [Introduction](#introduction)
 - [The Inertia middleware](#the-inertia-middleware)
 - [The root view](#the-root-view)
-    - [Rendering the root view yourself](#rendering-the-root-view-yourself)
+    - [Using another root view](#using-another-root-view)
 - [Rendering pages](#rendering-pages)
     - [Props](#props)
     - [Lazy, deferred, and other props](#lazy-deferred-and-other-props)
@@ -14,11 +14,12 @@
     - [Redirects](#redirects)
 - [Error pages](#error-pages)
     - [Rendering an error as a page](#rendering-an-error-as-a-page)
+- [History encryption](#history-encryption)
 - [Live props](#live-props)
+    - [Set up the client](#set-up-the-client)
     - [Listen on one channel](#listen-on-one-channel)
     - [Throttle refreshes](#throttle-refreshes)
     - [Broadcast new values](#broadcast-new-values)
-    - [Set up the client](#set-up-the-client)
 - [Asset versioning](#asset-versioning)
 - [Server-side rendering](#server-side-rendering)
 - [Testing pages](#testing-pages)
@@ -28,18 +29,18 @@
 <a name="introduction"></a>
 ## Introduction
 
-[Inertia](https://inertiajs.com) lets you build a single-page application with React, Vue, or Svelte while your Rust handlers keep the routing and data loading. There's no API to build: your handlers render page components and pass them props.
+Building a single-page application usually means building two applications: a JSON API on the server, and a client in the browser that routes and loads data from it. Every change to one then needs a matching change to the other. [Inertia](https://inertiajs.com) lets you skip the API. You write routes and handlers as you would for any other page, and each handler renders a React, Vue, or Svelte page component with the props it needs.
 
-Inertia support is built into Laravel Rust and on by default. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite Plus, so you can start building pages right away.
+Inertia support is built into Laravel Rust, through the `inertia` Cargo feature, which is on by default. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite Plus, and registers the Inertia middleware for you, so you can start by [rendering a page](#rendering-pages).
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
 
-Your application has a `HandleInertiaRequests` middleware in `src/http/middleware`. You customize Inertia by implementing methods of the `inertia::Middleware` trait. Each method has a default, so you implement only the ones you need:
+You configure Inertia in your application's `HandleInertiaRequests` middleware, in `src/http/middleware`. It implements the `inertia::Middleware` trait, whose methods all have defaults, so you implement only the ones you need. The skeleton's middleware shares the application's name with every page and renders errors with the `Error` page component:
 
 ```rust
-use laravel::http::Request;
 use laravel::inertia::{self, Props, props};
+use laravel::prelude::*;
 
 pub struct HandleInertiaRequests;
 
@@ -56,7 +57,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-Other methods change the [root view](#rendering-the-root-view-yourself), the [asset version](#asset-versioning), and anything else about how pages render, through `configure`.
+The trait's other methods choose the [root view](#using-another-root-view) and the [asset version](#asset-versioning), and `configure` changes other settings, such as [history encryption](#history-encryption).
 
 The skeleton adds the middleware to the `web` [middleware group](middleware.md#middleware-groups) in `src/app.rs`:
 
@@ -73,7 +74,7 @@ Inertia works only on routes that run this middleware. On an `api` route, `inert
 <a name="the-root-view"></a>
 ## The root view
 
-The first visit to your application renders the root view: the HTML document your pages live in. By default, it's the `app` [view](views.md), in `resources/views/app.html`:
+A user's first visit to your application gets a full HTML document, the root view, with the page inside it. Later visits fetch only the next page's data. By default, the root view is the `app` [view](views.md), in `resources/views/app.html`:
 
 ```html
 <!DOCTYPE html>
@@ -98,7 +99,7 @@ The first visit to your application renders the root view: the HTML document you
 | `{{ vite(...) }}` | The asset tags for your Vite entry points. |
 | `{{ vite_react_refresh() }}` | React Fast Refresh, while Vite's development server runs. |
 
-The root view is a view like any other. It sees the data [shared with every view](views.md#sharing-data-with-all-views), and it may extend a layout. To pass it data for a single response, use `with_view_data`:
+The root view is a view like any other. It sees the data [shared with every view](views.md#sharing-data-with-all-views), and it may extend a layout. To pass it data for one response without sending that data to the page, chain `with_view_data` onto `render`:
 
 ```rust
 Ok(inertia::render("Dashboard", props! {})?.with_view_data("theme", "dark"))
@@ -106,10 +107,10 @@ Ok(inertia::render("Dashboard", props! {})?.with_view_data("theme", "dark"))
 
 Outside [debug mode](configuration.md#debug-mode), Laravel Rust reads the root view and Vite's manifest once. Restart your application after you rebuild your assets.
 
-<a name="rendering-the-root-view-yourself"></a>
-### Rendering the root view yourself
+<a name="using-another-root-view"></a>
+### Using another root view
 
-To use another view as the root view, override your middleware's `root_view` method and give the view's name to `page.view(..)`:
+To use another view as the root view, override your middleware's `root_view` method and pass the view's name to `page.view`:
 
 ```rust
 use laravel::inertia::{self, RootPage};
@@ -140,7 +141,7 @@ pub async fn show(user: User) -> laravel::Result<Response> {
 
 Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`.
 
-A page with no props of its own, besides the [shared ones](#shared-data), doesn't need a handler. [`route.inertia("/about", "About")`](routing.md#view-and-inertia-routes) renders the `About` component. For Inertia's other options, such as `clear_history` and `encrypt_history`, take the request's `Inertia` as a handler argument.
+A page that needs no props besides the [shared ones](#shared-data) doesn't need a handler. [`route.inertia("/about", "About")`](routing.md#view-and-inertia-routes) renders the `About` component.
 
 <a name="props"></a>
 ### Props
@@ -179,10 +180,14 @@ struct ShowProps {
 inertia::render("Users/Show", ShowProps { user, can_edit: true })
 ```
 
+The browser receives every prop, and anyone using the page can read them. Send only what the page shows, and mark a model's private fields `#[serde(skip)]`. A user's `PasswordHash` and `RememberToken` can't serialize at all, so they never reach a page.
+
 <a name="lazy-deferred-and-other-props"></a>
 ### Lazy, deferred, and other props
 
-Some props are slow to load, or only some visits need them. Inertia's prop types control when a prop's data loads and how the client combines it. This page loads the user's posts right after the first render, so the slow query doesn't hold up the page:
+Some props are slow to load, and only some visits need others. Inertia's client may ask for only some of a page's props, in a partial reload, such as `router.reload({ only: ['posts'] })` after the user changes a filter. Inertia's prop types control when each prop loads and how the client combines it with what the page already has.
+
+This page loads the user's posts right after the first render, so the slow query doesn't hold up the page:
 
 ```rust
 use laravel::inertia::{self, Response, props};
@@ -206,7 +211,7 @@ A callback runs after your handler returns, so it can't borrow the handler's var
 | --- | --- |
 | `inertia::lazy(async \|\| { .. })` | Computed only when the prop is part of the response. |
 | `inertia::optional(..)` | Sent only when a partial reload asks for it. |
-| `inertia::defer(..)` | Left out of the first render. The page fetches it right after. |
+| `inertia::defer(..)` | Left out of the first render. The page fetches it right after, with the other deferred props. `.group("sidebar")` fetches it in a separate request with the other props in its group. |
 | `inertia::always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
 | `inertia::merge(value)` | Appended to its existing value on the page, as in "load more" lists. |
 | `inertia::once(..)` | Resolved once and remembered by the page. `.until(7.days())` makes the page forget it after that time. |
@@ -221,14 +226,16 @@ posts => inertia::defer(async move || Post::query().filter(Post::user_id.eq(user
 <a name="shared-data"></a>
 ## Shared data
 
-Every page receives the props that your middleware's `share` method returns. Put data your layouts need there, such as the application's name or the logged-in user. `share` is async and returns a `laravel::Result`, so it may load data and use `?`.
+Some data belongs on every page, such as the logged-in user in your navigation bar. Instead of passing it from every handler, return it from your middleware's `share` method, and every page receives it along with its own props. `share` is async and returns a `laravel::Result`, so it may load data and use `?`. Every response carries the shared props, so share only what most pages use.
 
 To share the logged-in user, call [`request.user()`](authentication.md#retrieving-the-logged-in-user). Pages receive `null` for a guest:
 
 ```rust
-use laravel::http::Request;
 use laravel::inertia::{self, Props, props};
+use laravel::prelude::*;
 use serde_json::json;
+
+use crate::models::User;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
@@ -241,9 +248,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-Your user type must implement `Serialize`. Mark its password and remember token `#[serde(skip_serializing)]`, so pages never receive them.
-
-`share` runs on every request, before your handler. A value your handler changes, such as the session's cart, or one that's expensive to compute, belongs in a [lazy](#lazy-deferred-and-other-props) prop, which Inertia computes when the page renders. A clone of the session shares its data, so a lazy prop may keep one:
+`share` runs on every request, before your handler. Make a prop [lazy](#lazy-deferred-and-other-props) when your handler changes its value, such as the cart in the session, or when it's expensive to compute. Inertia computes a lazy prop when the page renders, after your handler returns. A lazy prop can't borrow the request, so give it a clone of the session, which shares the request's session data:
 
 ```rust
 async fn share(&self, request: &Request) -> laravel::Result<Props> {
@@ -261,6 +266,8 @@ Because `share` reads the user before your handler runs, redirect after a login 
 
 <a name="forms"></a>
 ## Forms
+
+Inertia's form helpers, such as `useForm` and `<Form>`, submit to your handlers like any other request. Your handler validates the input, saves it, and redirects, and Inertia's client shows the next page without a full page load.
 
 <a name="validation-errors"></a>
 ### Validation errors
@@ -281,7 +288,7 @@ invalid!(name => "This name is already in use.");
 <a name="flash-data"></a>
 ### Flash data
 
-Flash data reaches the next page in its `flash` field instead of its props, so the browser's history doesn't keep it. Use it for notifications, such as a toast after a form saves:
+After a form saves, you'll often want to tell the user it worked, with a toast or a banner. Flash the message with `inertia::flash`. The next page receives it in its `flash` field rather than its props, so the message doesn't come back when the user returns to the page through their browser history:
 
 ```rust
 use laravel::inertia;
@@ -307,18 +314,22 @@ To flash and redirect in one chain, take the request's `Inertia` as a handler ar
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, Laravel Rust turns a `302` into the `303` that Inertia needs.
+Redirect with [`Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, Laravel Rust turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
 
-To send the user to an external URL, or to force a full page load, use `location`:
+An Inertia visit can't follow a redirect to another site. To send the user to an external URL, such as a payment page, or to force a full page load, return `inertia::location` from your handler:
 
 ```rust
-inertia::location("https://billing.stripe.com/...")
+use laravel::inertia::{self, HttpResponse};
+
+pub async fn billing() -> laravel::Result<HttpResponse> {
+    inertia::location("https://billing.stripe.com/p/session/test_123")
+}
 ```
 
 <a name="error-pages"></a>
 ## Error pages
 
-Your application's errors may render as an Inertia page, so they share your layout. Return the page component's name from your middleware's `error_page` method, as the skeleton does:
+When a page fails, or a user follows a link to a page that doesn't exist, you want the error page to keep your application's layout. Return a page component's name from your middleware's `error_page` method, as the skeleton does, and errors render as that Inertia page:
 
 ```rust
 use laravel::inertia;
@@ -332,12 +343,12 @@ impl inertia::Middleware for HandleInertiaRequests {
 
 The `Error` component receives `status` and `message` props, along with your shared props. Read shared props as optional there, because a shared prop that fails is left out of the error page. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page.
 
-On routes that run the middleware, the error page replaces your [error views](errors.md#error-pages). To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(async || laravel::abort(404))`.
+On routes that run the middleware, the error page replaces your [error views](errors.md#error-pages). A URL that matches no route doesn't run the middleware. That's why the skeleton's web routes end with a fallback route, `route.fallback(async || laravel::abort(404))`, so "not found" pages render as the error page too.
 
 <a name="rendering-an-error-as-a-page"></a>
 ### Rendering an error as a page
 
-To give one type of error a page of its own, such as a declined card with a link to update it, register a [renderer](errors.md#rendering-errors) in `src/app.rs` that renders the page with the request's Inertia:
+To give one type of error a page of its own, such as a declined card with a link to update it, register a [renderer](errors.md#rendering-errors) in `src/app.rs`. The renderer renders the page through the request's `Inertia`:
 
 ```rust
 use laravel::inertia::props;
@@ -366,10 +377,29 @@ Application::configure()
 
 `request.inertia()` is `None` on routes without Inertia's middleware, so `?` leaves those errors to the default rendering.
 
+<a name="history-encryption"></a>
+## History encryption
+
+Inertia keeps each page's props in the browser's history, so the back button can show a page without a request. After a user logs out, the back button could still show the private pages they visited. To prevent that, turn on history encryption in your middleware's `configure` method:
+
+```rust
+use laravel::inertia;
+
+impl inertia::Middleware for HandleInertiaRequests {
+    fn configure(&self, config: inertia::Config) -> inertia::Config {
+        config.encrypt_history(true)
+    }
+}
+```
+
+Then call `clear_history` on the request's `Inertia` when the user [logs out](authentication.md#logging-out). The client discards its key, so the back button can't restore the encrypted pages. To encrypt only some pages, leave `configure` alone and chain `.encrypt_history(true)` onto `render` instead.
+
+The client encrypts with the browser's Web Crypto API, which works only on HTTPS sites and `localhost`.
+
 <a name="live-props"></a>
 ## Live props
 
-A live prop refreshes when the page receives one of its [broadcast events](broadcasting.md). Use it for values that change while the page is open, such as an order's status or an unread count. The client refreshes the prop with a partial reload, so it gets whatever your handler returns at that moment.
+Some pages show values that change while the user looks at them, such as an order's status or an unread count. A live prop refreshes when the page receives one of its [broadcast events](broadcasting.md). The client refreshes the prop with a partial reload, so it gets whatever your handler returns at that moment.
 
 To make a prop live, pass `inertia::on(&event)` to its `live` method. The prop listens for the event on each channel the event broadcasts on:
 
@@ -394,7 +424,30 @@ pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Response> {
 }
 ```
 
-`on` only builds the listeners. It doesn't dispatch the event. To refresh a prop from several events, call `live` once for each event. A live prop may also be deferred, optional, once, or always, but a `merge` prop can't be live.
+`on` only reads the event's channels and name. It doesn't dispatch the event. To refresh a prop from several events, call `live` once for each event. A live prop may also be deferred, optional, once, or always, but a `merge` prop can't be live.
+
+<a name="set-up-the-client"></a>
+### Set up the client
+
+Live props need Inertia's client 3.11 or later, with a transport passed to the `live` option of `createInertiaApp`. For Reverb with React, [install and configure Echo](broadcasting.md#installing-echo), then pass the `echo()` transport in `resources/js/app.tsx`:
+
+```js
+import { createInertiaApp } from '@inertiajs/react';
+import { echo } from '@inertiajs/react/echo';
+import { configureEcho } from '@laravel/echo-react';
+
+configureEcho({
+    broadcaster: 'reverb',
+    namespace: false,
+});
+
+createInertiaApp({
+    live: echo(),
+    // ...
+});
+```
+
+The client subscribes and unsubscribes as the user navigates. Private and presence channels need authorization. See [Authorizing subscriptions](broadcasting.md#authorizing-subscriptions).
 
 <a name="listen-on-one-channel"></a>
 ### Listen on one channel
@@ -456,38 +509,15 @@ The client writes these values into the page without a request.
 
 Inertia's client sends the page's socket ID with each request. So when your handler dispatches the event with `broadcast::event(event).to_others()`, the page that made the change doesn't refresh. See [Dispatch options](broadcasting.md#dispatch-options).
 
-<a name="set-up-the-client"></a>
-### Set up the client
-
-Live props need Inertia's client 3.11 or later. Pass a transport to the `live` option of `createInertiaApp`. For Reverb with React, [install and configure Echo](broadcasting.md#installing-echo), then pass the `echo()` transport in `resources/js/app.tsx`:
-
-```js
-import { createInertiaApp } from '@inertiajs/react';
-import { echo } from '@inertiajs/react/echo';
-import { configureEcho } from '@laravel/echo-react';
-
-configureEcho({
-    broadcaster: 'reverb',
-    namespace: false,
-});
-
-createInertiaApp({
-    live: echo(),
-    // ...
-});
-```
-
-The client subscribes and unsubscribes as the user navigates. Private and presence channels need authorization. See [Authorizing subscriptions](broadcasting.md#authorizing-subscriptions).
-
 <a name="asset-versioning"></a>
 ## Asset versioning
 
-When you deploy new assets, Inertia reloads the page on the next visit, so users pick them up. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from your middleware's `version` method.
+When you deploy new assets, users who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from your middleware's `version` method.
 
 <a name="server-side-rendering"></a>
 ## Server-side rendering
 
-Server-side rendering pre-renders your pages on the server, so the first visit arrives as complete HTML. SSR is off by default. Turn it on with `INERTIA_SSR=true`.
+Without server-side rendering, a first visit gets an empty page until the browser has downloaded and run your JavaScript. Server-side rendering (SSR) renders the first visit on the server, so the browser and search engines receive the complete HTML. SSR is off by default. Turn it on with `INERTIA_SSR=true`.
 
 In development, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before you start your application, because outside debug mode Laravel Rust checks for the bundle only once.
 
@@ -551,7 +581,7 @@ A scope fails if its closure doesn't assert on every prop in the scoped value, s
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 
-To test the props a partial reload gets, reload the page you asserted on. `reload_only` asks for only the given props, as `router.reload({ only: [..] })` does in the browser. `reload_except` asks for every prop except the given ones, and `reload` reloads the whole page. The reload sends the original request's headers, cookies, and user, and awaiting it returns the reloaded page:
+To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `reload_only` asks for only the given props, as `router.reload({ only: [..] })` does in the browser. `reload_except` asks for every prop except the given ones, and `reload` reloads the whole page. The reload sends the original request's headers, cookies, and user, and awaiting it returns the reloaded page:
 
 ```rust
 let page = app.get("/posts/1").await.assert_inertia();
