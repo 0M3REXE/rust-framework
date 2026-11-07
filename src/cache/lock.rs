@@ -140,9 +140,8 @@ impl Lock {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let (guard, callback) = self.release_on_drop(callback);
-        if !self.acquire().await? {
-            guard.disarm();
+        let (mut guard, callback) = self.release_on_drop(callback);
+        if !guard.acquire().await? {
             return Ok(None);
         }
 
@@ -269,9 +268,8 @@ impl Lock {
         self.store.as_ref()
     }
 
-    /// Arm the release for a caller that stops waiting, before it takes the lock, because the store
-    /// can take the lock before the caller stops waiting for its answer. Releasing a lock this owner
-    /// never took does nothing. Returns the callback's future, which isn't run until awaited.
+    /// The release for a caller that stops waiting, which [`ReleaseOnDrop::acquire`] arms, and the
+    /// callback's future, which isn't run until awaited.
     fn release_on_drop<T, F, Fut>(&self, callback: F) -> (ReleaseOnDrop<'_>, impl Future<Output = Result<T>>)
     where
         F: FnOnce() -> Fut,
@@ -284,7 +282,8 @@ impl Lock {
         #[cfg(not(feature = "database"))]
         let callback = async move { callback().await };
         let guard = ReleaseOnDrop {
-            lock: Some(self),
+            lock: self,
+            armed: false,
             context: super::repository::context(),
             #[cfg(feature = "database")]
             commits,
@@ -322,7 +321,9 @@ impl Lock {
 /// Releases a lock that [`Lock::get`] or [`Block::get`] took when its caller stops waiting, such as a
 /// request that times out or whose client disconnects, before the callback and release finish.
 struct ReleaseOnDrop<'a> {
-    lock: Option<&'a Lock>,
+    lock: &'a Lock,
+    /// Whether this owner may hold the lock, so dropping the guard releases it.
+    armed: bool,
     context: Context,
     /// Commits the callback began, which the release waits for.
     #[cfg(feature = "database")]
@@ -330,16 +331,28 @@ struct ReleaseOnDrop<'a> {
 }
 
 impl ReleaseOnDrop<'_> {
+    /// Try to take the lock. The guard is armed while the store answers, since the store can take
+    /// the lock before the caller stops waiting for its answer, and stays armed only if it took it.
+    /// A lock the store refused isn't released, so a later attempt with this owner keeps the lock...
+    async fn acquire(&mut self) -> Result<bool> {
+        self.armed = true;
+        let taken = self.lock.acquire().await?;
+        self.armed = taken;
+
+        Ok(taken)
+    }
+
     fn disarm(mut self) {
-        self.lock = None;
+        self.armed = false;
     }
 }
 
 impl Drop for ReleaseOnDrop<'_> {
     fn drop(&mut self) {
-        let Some(lock) = self.lock.take().cloned() else {
+        if !self.armed {
             return;
-        };
+        }
+        let lock = self.lock.clone();
 
         // The future was dropped mid-callback, so release in the background, under its context...
         #[cfg(feature = "database")]
@@ -394,16 +407,25 @@ impl Block<'_> {
         Fut: Future<Output = Result<T>>,
     {
         let lock = self.lock;
-        let (guard, callback) = lock.release_on_drop(callback);
-        self.await?;
+        let (mut guard, callback) = lock.release_on_drop(callback);
+        self.wait(Some(&mut guard)).await?;
 
         lock.run_and_release(guard, callback).await
     }
 
-    async fn acquire(self) -> Result<()> {
+    /// Try to take the lock until the wait runs out, through `guard` when a callback runs holding it.
+    async fn wait(self, mut guard: Option<&mut ReleaseOnDrop<'_>>) -> Result<()> {
         let started = tokio::time::Instant::now();
 
-        while !self.lock.acquire().await? {
+        loop {
+            let taken = match guard.as_deref_mut() {
+                Some(guard) => guard.acquire().await?,
+                None => self.lock.acquire().await?,
+            };
+            if taken {
+                return Ok(());
+            }
+
             if started.elapsed() + self.lock.between_attempts > self.wait {
                 return Err(Error::new(
                     423,
@@ -416,8 +438,6 @@ impl Block<'_> {
 
             tokio::time::sleep(self.lock.between_attempts).await;
         }
-
-        Ok(())
     }
 }
 
@@ -426,7 +446,7 @@ impl<'a> IntoFuture for Block<'a> {
     type IntoFuture = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
     fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.acquire())
+        Box::pin(self.wait(None))
     }
 }
 
