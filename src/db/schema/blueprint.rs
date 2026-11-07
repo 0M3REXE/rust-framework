@@ -1038,7 +1038,7 @@ impl ColumnDefinition {
     /// ```no_run
     /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
     /// tx.schema().create("posts", |table| {
-    ///     table.foreign_id("author_id").references("users").null_on_delete();
+    ///     table.foreign_id("author_id").nullable().references("users").null_on_delete();
     /// }).await?;
     /// # Ok(()) }
     /// ```

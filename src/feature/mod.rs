@@ -472,7 +472,7 @@ where
 /// }
 /// ```
 ///
-/// Laravel Rust also implements it for `()`, the scope of application-wide features. The
+/// Laravel also implements it for `()`, the scope of application-wide features. The
 /// prelude imports it, for `features`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't have features",

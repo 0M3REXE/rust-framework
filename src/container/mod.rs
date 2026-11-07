@@ -16,7 +16,10 @@
 //!
 //! A singleton is built once and shared. A transient service is built on every
 //! resolution. A missing service, a cycle or a failing factory fails that
-//! resolution, and the next resolution builds a failed service again.
+//! resolution, and the next resolution builds a failed service again. A task that a factory
+//! spawns with [`task::spawn`](crate::task::spawn) fails with the cycle error when it resolves
+//! the factory's own service before the factory returns, since the factory may be waiting for
+//! the task.
 //!
 //! ```
 //! use laravel::config::Section;

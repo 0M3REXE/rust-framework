@@ -101,7 +101,7 @@ pub struct Schedule {
 /// }
 /// ```
 ///
-/// Laravel Rust discovers these functions in the application's `app` library crate, so the
+/// Laravel discovers these functions in the application's `app` library crate, so the
 /// application registers nothing. They run after every provider's tasks and before
 /// [`with_schedule`](crate::foundation::ApplicationBuilder::with_schedule) callbacks. Packages opt
 /// in with [`Registrar::discover`](crate::container::Registrar::discover).

@@ -550,6 +550,8 @@ impl Disk {
         }
     }
     /// Create a directory and any missing parents. A read-through disk creates it on its primary.
+    /// S3 has no directories, only shared path prefixes, so an S3 disk writes an empty object
+    /// named after the directory with a trailing `/`.
     ///
     /// # Errors
     ///

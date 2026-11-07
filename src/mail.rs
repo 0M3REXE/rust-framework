@@ -32,7 +32,7 @@
 //!
 //! # Tracing
 //!
-//! Laravel Rust traces mail for every transport:
+//! Laravel traces mail for every transport:
 //!
 //! | Span | Attributes |
 //! | --- | --- |

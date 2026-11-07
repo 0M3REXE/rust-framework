@@ -16,7 +16,7 @@ use crate::{Error, Result};
 
 /// A rendered and checked email, which transports send and [`fake`](super::fake) records.
 ///
-/// Laravel Rust makes an `Email` from a [`Message`](super::Message) when the email is sent or
+/// Laravel makes an `Email` from a [`Message`](super::Message) when the email is sent or
 /// queued. Its addresses are valid, and its subject, names, and headers have no line breaks, so a
 /// transport sends it without repeating those checks. A transport can't change it.
 #[derive(Debug, Clone)]

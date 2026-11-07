@@ -12,7 +12,7 @@
     - [Excluding middleware](#excluding-middleware)
     - [Ordering](#ordering)
 - [Middleware parameters](#middleware-parameters)
-- [Laravel Rust's default middleware](#laravels-default-middleware)
+- [Laravel's default middleware](#laravels-default-middleware)
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
@@ -26,7 +26,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Middleware inspect and filter the HTTP requests that enter your application. For example, the `Authenticate` middleware sends guests to your login page, and lets logged-in users through to your handler. Sessions, encrypted cookies, and CSRF protection are all middleware too, and you may write your own as a single async function.
+Middleware inspect and filter the HTTP requests that enter your application. For example, the `Authenticate` middleware sends guests to your login page, and lets logged-in users through to your handler.
+
+Each middleware wraps the rest of your application. It sees the request on the way in, may turn it away, and sees the response on the way out. Laravel's sessions, encrypted cookies, and CSRF protection are middleware too, and most applications [use them unchanged](#laravels-default-middleware). You may write your own as a single async function.
 
 <a name="defining-middleware"></a>
 ## Defining middleware
@@ -54,26 +56,28 @@ If the token doesn't match, the middleware aborts with a [rendered](errors.md) `
 <a name="middleware-arguments"></a>
 ### Middleware arguments
 
-A middleware may ask for [services](container.md), [config sections](configuration.md#your-own-config-sections), [route parameters](routing.md#route-parameters), or the logged-in user, the same way a handler does. Put these arguments before `request`:
+A middleware may ask for the same arguments a handler does: [services](container.md), [config sections](configuration.md#your-own-config-sections), [route parameters](routing.md#route-parameters), or the logged-in user. Put these arguments before `request`. This middleware logs which user made each request:
 
 ```rust
-use laravel::container::Inject;
+use laravel::auth::Auth;
 use laravel::http::{Next, Request, Response, middleware};
 
 #[middleware]
-pub async fn check_maintenance(maintenance: Inject<Maintenance>, request: Request, next: Next) -> laravel::Result<Response> {
-    laravel::abort_if(maintenance.is_down(), 503)?;
+pub async fn log_user(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+    if let Some(user) = auth.user().await? {
+        tracing::info!(user.id = user.id, path = request.path(), "Handling request");
+    }
 
     Ok(next.run(request).await)
 }
 ```
 
-Here, `Maintenance` stands for a [service](container.md) of your own. Only route middleware may take route parameters, because global middleware run before routing.
+Global middleware run before routing and before the session starts, so they can't ask for route parameters or the logged-in user. Attach a middleware like `log_user` to routes, or append it to the `web` group, as [Ordering](#ordering) explains.
 
 <a name="middleware-and-responses"></a>
 ### Middleware and responses
 
-A middleware may also do its work after the handler runs. This one measures how long handling took, and adds a `Server-Timing` header to the response:
+Code before `next.run` runs before your handler, and code after it runs once the response is ready. This middleware measures how long handling took, and adds a `Server-Timing` header to the response:
 
 ```rust
 use std::time::Instant;
@@ -99,7 +103,7 @@ pub async fn add_server_timing(request: Request, next: Next) -> laravel::Result<
 
 `#[middleware]` turns the function into a type of the same name. You attach `ensure_token_is_valid` by that name, and also [exclude](#excluding-middleware) it by that name, as in `without_middleware::<ensure_token_is_valid>()`.
 
-A middleware may also be a struct that implements the `Middleware` trait. Its `handle` method works like a `#[middleware]` function. A struct suits a middleware with settings of its own, such as the framework's `Throttle`:
+A middleware may also be a struct that implements the `Middleware` trait. Its `handle` method works like a `#[middleware]` function, and the struct's fields hold its settings. The framework's own middleware, such as `Throttle`, are structs, so they can offer builder methods:
 
 ```rust
 use laravel::http::{Middleware, Next, Request, Response};
@@ -126,6 +130,8 @@ impl Middleware for EnsureTokenIsValid {
 To run a middleware on every HTTP request to your application, append it to the global middleware in `src/app.rs`:
 
 ```rust
+use crate::http::middleware::ensure_token_is_valid;
+
 Application::configure()
     .with_middleware(|middleware, _| {
         middleware.append(ensure_token_is_valid);
@@ -185,7 +191,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-Laravel Rust has two groups of its own, `web` and `api`, which run for the routes in your web and API route files. You may add to them in `src/app.rs`:
+Laravel has two groups of its own, `web` and `api`, which run for the routes in your web and API route files. You may add to them in `src/app.rs`:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -212,7 +218,7 @@ route
     .without_middleware::<PreventRequestForgery>();
 ```
 
-To exclude a middleware from every route in a group, including nested groups, call `without_middleware` before `group`:
+To exclude a middleware from every route in a route group, including nested groups, call `without_middleware` before `group`:
 
 ```rust
 route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|route| {
@@ -221,12 +227,14 @@ route.prefix("/webhooks").without_middleware::<PreventRequestForgery>().group(|r
 });
 ```
 
+`without_middleware` can't exclude global middleware, because they run before routing. To change a global middleware, [replace or remove](#customizing-the-defaults) it.
+
 <a name="ordering"></a>
 ### Ordering
 
-Global middleware run first, then the route file's group, `web` or `api`, and then the route's own middleware. Within each of these, middleware run in the order you added them, and they see the response in reverse order on the way out.
+Global middleware run first, then the route file's group, `web` or `api`, then the middleware of the route's groups, outermost first, and last the route's own. Within each of these, middleware run in the order you added them, and they see the response in reverse order on the way out.
 
-Global middleware run before routing, so they also run for requests that match no route. A middleware that needs the logged-in user or the session belongs on routes, or in the `web` group, after `StartSession`.
+Global middleware run before routing, so they also run for requests that match no route. A middleware that needs the logged-in user or the session belongs on routes, or in the `web` group, where it runs after `StartSession`.
 
 <a name="middleware-parameters"></a>
 ## Middleware parameters
@@ -263,9 +271,9 @@ route.delete("/posts/{post}", posts::destroy).middleware(ensure_role(Role::Admin
 Each request gets its own clone of the parameters, so their types must implement `Clone`. To [exclude](#excluding-middleware) the middleware from a route, name it without its parameters: `without_middleware::<ensure_role>()`.
 
 <a name="laravels-default-middleware"></a>
-## Laravel Rust's default middleware
+## Laravel's default middleware
 
-Laravel Rust sets up the middleware most applications need, so sessions, cookies, and CSRF protection work from the first request:
+Laravel sets up the middleware most applications need, so sessions, cookies, and CSRF protection work from the first request:
 
 | Middleware | Where | What it does |
 | --- | --- | --- |
@@ -299,7 +307,7 @@ Your `with_middleware` closure runs after every [service provider](providers.md)
 <a name="trusting-proxies"></a>
 ### Trusting proxies
 
-When your application runs behind a load balancer that terminates TLS, the load balancer describes the original request in `X-Forwarded-*` headers: the client's IP address, and whether it used HTTPS. Any client can send those headers, so Laravel Rust ignores them unless the request came through a proxy you trust. Without a trusted proxy, `request.ip()` is your load balancer's address, and URLs start with `http://`.
+When your application runs behind a load balancer that terminates TLS, the load balancer describes the original request in `X-Forwarded-*` headers: the client's IP address, and whether it used HTTPS. Any client can send those headers, so Laravel ignores them unless the request came through a proxy you trust. Without a trusted proxy, `request.ip()` is your load balancer's address, and URLs start with `http://`.
 
 List your load balancer's IP addresses or networks in `src/app.rs`:
 
@@ -314,14 +322,14 @@ If you don't know your load balancer's address, you may trust every proxy with `
 > [!WARNING]
 > Trust `"*"` only when your load balancer replaces any `X-Forwarded-For` header the client sent. Otherwise, the first address is whatever the client claims.
 
-On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anything. Unless you list proxies yourself, Laravel Rust trusts every proxy there.
+On [Laravel Cloud](https://cloud.laravel.com), you don't need to configure anything. Unless you list proxies yourself, Laravel trusts every proxy there.
 
 <a name="trusting-hosts"></a>
 ### Trusting hosts
 
-Laravel Rust builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel Rust answers only requests for the host in your `APP_URL` and its subdomains, and other hosts get a `400 Bad Request`. In the `local` and `testing` environments, it doesn't check hosts.
+Laravel builds absolute URLs, such as password reset links, from the request's host, so a forged `Host` header could point those links at another site. In production, Laravel answers only requests for the host in your `APP_URL` and its subdomains, and other hosts get a `400 Bad Request`. In the `local` and `testing` environments, it doesn't check hosts.
 
-If your application also serves other hosts, list them. `*.example.com` means every subdomain of `example.com`:
+If your application also serves other hosts, list them. The list replaces the default, so include your `APP_URL`'s host too. `*.example.com` means every subdomain of `example.com`, but not `example.com` itself:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -337,7 +345,7 @@ Every route limits how large a request's body may be, and how long handling the 
 <a name="body-size"></a>
 ### Body size
 
-A body read into memory, such as JSON or a form, may be up to 2 MB. A multipart form, whose files stream to disk, may be up to 16 MB. A larger body gets a `413 Payload Too Large` response.
+A body read into memory, such as JSON or a form, may be up to 2 MB. A multipart form, whose files stream to disk, may be up to 16 MB. A larger body gets a `413 Payload Too Large` response. A form may also have at most 1,000 fields and upload at most 20 files, which you may raise with `SERVER_MAX_INPUT_VARS` and `SERVER_MAX_FILE_UPLOADS`.
 
 `LimitBody` sets the limit for bodies read into memory, and `LimitUploads` sets the limit for multipart forms:
 
@@ -388,7 +396,7 @@ route.post("/messages", messages::store).middleware(Throttle::new(Limit::per_min
 <a name="cache-headers"></a>
 ## Cache headers
 
-To let browsers and CDNs cache a route's responses, add `CacheHeaders` to the route or a group. Its methods are the `Cache-Control` directives: `public`, `private`, `no_cache`, `no_store`, `must_revalidate`, `immutable`, `max_age`, and `s_maxage`. With `etag`, a browser that already has a response's contents gets a `304 Not Modified` without the body:
+Some pages look the same to every visitor, such as a pricing page. To let browsers and CDNs cache a route's responses, add `CacheHeaders` to the route or a group. Its methods are the `Cache-Control` directives: `public`, `private`, `no_cache`, `no_store`, `must_revalidate`, `immutable`, `max_age`, and `s_maxage`. With `etag`, a browser that already has a response's contents gets a `304 Not Modified` without the body:
 
 ```rust
 use laravel::http::middleware::CacheHeaders;
@@ -406,7 +414,7 @@ route
 <a name="tower-layers"></a>
 ## Tower layers
 
-Laravel Rust is built on Axum, so any Tower layer may be a middleware. Add the layer's crate to your `Cargo.toml`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
+Laravel is built on Axum, so any Tower layer may be a middleware. Add the layer's crate to your `Cargo.toml`, such as `tower-http` with its `compression-gzip` feature, and wrap the layer with `layer`:
 
 ```rust
 use laravel::http::layer;

@@ -15,7 +15,7 @@
 //! ```
 //!
 //! Each send checks the message before it returns, so an invalid number, an empty text, or a
-//! `from` value with control characters fails the send. Laravel Rust doesn't count or split the
+//! `from` value with control characters fails the send. Laravel doesn't count or split the
 //! text. Named senders choose the provider. The `SMS_SENDER` variable selects the default, which
 //! must exist when the application boots. A missing Telnyx key fails when you send, not at
 //! startup.

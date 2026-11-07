@@ -139,7 +139,7 @@ pub enum ViewError {
     },
     /// No engine is registered, so no view can be rendered.
     #[error(
-        "the view `{name}` can't be rendered: no view engine is registered; turn on Laravel Rust's `minijinja` \
+        "the view `{name}` can't be rendered: no view engine is registered; turn on Laravel's `minijinja` \
          feature, or register an engine with `views.engine(..)`"
     )]
     NoEngines {

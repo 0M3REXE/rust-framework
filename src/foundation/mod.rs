@@ -1,6 +1,6 @@
 //! The application: configuring, building, and running it.
 //!
-//! Every Laravel Rust application starts in `src/app.rs` with
+//! Every Laravel application starts in `src/app.rs` with
 //! [`Application::configure`]. The [`ApplicationBuilder`] it returns collects your providers,
 //! routes, middleware, and other settings, then [`run`](ApplicationBuilder::run) serves the
 //! application or runs a console command, and [`create`](ApplicationBuilder::create) builds it
@@ -63,7 +63,7 @@ use crate::view::ViewConfig;
 /// use laravel::routing::Router;
 ///
 /// fn web(route: &mut Router) {
-///     route.get("/", || async { "Hello from Laravel Rust" });
+///     route.get("/", || async { "Hello from Laravel for Rust" });
 /// }
 ///
 /// fn main() -> ExitCode {
@@ -668,7 +668,7 @@ impl ApplicationBuilder {
     /// ```
     ///
     /// When the application boots, it borrows a numbered copy of the default connection's
-    /// database, such as `laravel_test_1`, that no other running test uses. Laravel Rust creates
+    /// database, such as `laravel_test_1`, that no other running test uses. Laravel creates
     /// the copy if it doesn't exist. It rebuilds the copy as `migrate:fresh` does when the
     /// migrations changed or a previous test committed to it. Each connection runs the test on one
     /// physical connection, inside a transaction that's never committed. The application's own

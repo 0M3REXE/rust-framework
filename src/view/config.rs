@@ -128,7 +128,7 @@ impl ViewConfig {
     /// fn views(views: &mut ViewConfig) {
     ///     views.minijinja(|environment| {
     ///         environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
-    ///         environment.add_function("year", || 2026);
+    ///         environment.add_function("year", || laravel::now().year());
     ///     });
     /// }
     /// ```

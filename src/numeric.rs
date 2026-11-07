@@ -3,7 +3,7 @@
 /// An arbitrary-precision decimal: [`bigdecimal::BigDecimal`], re-exported.
 /// Serde accepts decimal strings and JSON numbers. Serialization produces a string
 /// to preserve precision in clients. Prefer parsing text over converting a float.
-/// Laravel Rust's request decoding preserves numeric text for ordinary `Decimal` fields.
+/// Laravel's request decoding preserves numeric text for ordinary `Decimal` fields.
 /// With direct Serde decoding, or with `untagged` or `flatten` buffering, use strings
 /// to avoid floats.
 ///

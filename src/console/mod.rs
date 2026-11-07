@@ -98,7 +98,7 @@ pub use clap;
 /// options, such as `visible_alias = "mail"` or `hide = true`. The function's doc comment is the
 /// command's description. Its arguments are the command line, with their doc comments as help
 /// and clap's `#[arg(..)]` options. The exceptions are one `&mut Console`, one `&Application`, and
-/// any `Inject<T>` services and `Section<T>` config sections, which Laravel Rust resolves when the
+/// any `Inject<T>` services and `Section<T>` config sections, which Laravel resolves when the
 /// command runs. Command functions in the `app` crate are [discovered](Commands::discover).
 ///
 /// ```
@@ -137,6 +137,7 @@ pub use clap;
 /// Its `handle` method consumes `self` and takes the same dependencies in any order. Either form
 /// returns `()`, `u8`, `laravel::Result<()>` or `laravel::Result<u8>`. See the
 /// [module example](self). The attribute doesn't support generic functions, impls, or methods.
+/// Declare a command function at the top level of a module, not inside another function.
 ///
 /// ```compile_fail
 /// use laravel::console::clap;
@@ -374,7 +375,7 @@ impl Commands {
             .error(Tone::Error.clap(colors));
 
         clap::Command::new("app")
-            .about("Laravel Rust")
+            .about("Laravel for Rust")
             .styles(styles)
             .help_template(format!(
                 "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"

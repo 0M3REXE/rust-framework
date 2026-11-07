@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::time::Timestamp;
 
-/// Text in Slack's markdown, `mrkdwn`, that Laravel Rust sends as it is.
+/// Text in Slack's markdown, `mrkdwn`, that Laravel sends as it is.
 ///
 /// Every other string a message takes is escaped, so a user named `<!channel>` can't ping a
 /// whole channel. [`markdown!`](super::markdown), [`mention`], [`link`], and [`date`] return

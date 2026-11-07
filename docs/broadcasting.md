@@ -21,22 +21,24 @@
 <a name="introduction"></a>
 ## Introduction
 
-Many applications show data that changes while the user is looking at it: an order that ships, a deploy that finishes, a teammate who joins a room. Rather than poll for changes, your application can broadcast its [events](events.md) to the browser over WebSockets, and the page updates the moment the event happens.
+While a user looks at a page, the data behind it may change: their order ships, a deploy finishes, or a teammate joins the room. Instead of having the page poll your server for changes, your application may broadcast its [events](events.md) to the browser over a WebSocket connection.
 
-Laravel Rust publishes events to a [Reverb](https://reverb.laravel.com) server, which holds the WebSocket connections. Browsers subscribe to channels with Laravel Echo, or with Inertia's [live props](inertia.md#broadcast-new-values). Anyone may subscribe to a public channel. Your application decides who may subscribe to private and presence channels.
+Say a user keeps their order's page open while the warehouse packs it. When the order ships, your application dispatches an `OrderShipped` event, and its listeners email the tracking number. With broadcasting, the same event also reaches the user's browser, which shows the tracking number without a refresh.
+
+Laravel publishes events to a [Reverb](https://reverb.laravel.com) server, which holds the browsers' WebSocket connections. Each event goes to one or more named channels, and each page subscribes to the channels it needs with Laravel Echo, or with Inertia's [live props](inertia.md#live-props). Anyone may subscribe to a public channel. Your application decides who may subscribe to a private channel, and to a presence channel, which also tells each subscriber who else is subscribed.
 
 <a name="configuration"></a>
 ## Configuration
 
-`BROADCAST_CONNECTION` selects how Laravel Rust publishes:
+`BROADCAST_CONNECTION` selects how Laravel publishes:
 
 | Connection | Publishes |
 | --- | --- |
 | `reverb` | To a Reverb server |
-| `log` | Nowhere. It writes each broadcast's event name, channels, and payload to the log. The skeleton uses it for local development |
-| `discard` | Nowhere, and logs nothing. A missing or empty `BROADCAST_CONNECTION` selects it |
+| `log` | Nowhere. It writes each broadcast's event name, channels, and payload to the log. The skeleton uses it for local development. |
+| `discard` | Nowhere, and logs nothing. A missing or empty `BROADCAST_CONNECTION` selects it. |
 
-To publish to Reverb, set the same application credentials that your Reverb server uses:
+To publish to Reverb, you need a running Reverb server. [Reverb's documentation](https://laravel.com/docs/reverb) describes how to run one. Then set the same application credentials that your Reverb server uses:
 
 ```ini
 BROADCAST_CONNECTION=reverb
@@ -50,12 +52,12 @@ REVERB_SCHEME=http
 
 Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key.
 
-Laravel Rust delivers broadcasts through your [queue](queues.md), so run a [queue worker](queues.md#running-the-worker) in production. `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` choose where broadcasts go, and default to the default queue connection and queue.
+Laravel delivers broadcasts through your [queue](queues.md), so run a [queue worker](queues.md#running-the-worker) whenever you expect broadcasts to reach the browser, in development too. Until a worker runs, broadcasts wait in the queue. `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` choose the queue connection and the queue for broadcasts. They default to your default queue connection and its default queue. To publish without the queue, see [Queues and transactions](#delivery-and-transactions).
 
 <a name="broadcasting-events"></a>
 ## Broadcasting events
 
-To broadcast an event, name its channels in its `#[event(broadcast(..))]` attribute:
+Any [event](events.md#defining-events) may broadcast. Name its channels in its `#[event(broadcast(..))]` attribute. This `OrderShipped` event broadcasts on a private channel for its order:
 
 ```rust
 use laravel::event::Event;
@@ -69,7 +71,7 @@ pub struct OrderShipped {
 }
 ```
 
-Then dispatch the event as usual, such as from the handler that ships the order:
+Then dispatch the event as you would any other, such as from the handler that ships the order:
 
 ```rust
 OrderShipped {
@@ -81,12 +83,12 @@ OrderShipped {
 .await?;
 ```
 
-This publishes an `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. The event's [listeners](events.md#defining-listeners) still run as usual.
+This publishes an `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. The event's [listeners](events.md#defining-listeners) still run.
 
 <a name="channels"></a>
 ### Channels
 
-Use `public`, `private`, or `presence` to choose each channel's type, and repeat them to publish to several channels. Each `{field}` placeholder shows a field of the event, and may name a private field. A [model](models.md) field shows its route key, so a [channel callback](#authorizing-subscriptions) can take the model back:
+Use `public`, `private`, or `presence` to choose each channel's type, and repeat them to publish to several channels. Each `{field}` placeholder takes the value of that field of the event, even a private one. A [model](models.md) field gives its route key, so a [channel callback](#authorizing-subscriptions) can bind the model again:
 
 ```rust
 #[derive(Event)]
@@ -102,7 +104,9 @@ pub struct OrderShipped {
 }
 ```
 
-The event's name defaults to the struct's name, such as `OrderShipped`. `name` replaces it. Use private channels for anything about one user or one order, because anyone may subscribe to a public channel.
+Use private channels for anything about one user or one order, because anyone may subscribe to a public channel.
+
+The event's name defaults to the struct's name, such as `OrderShipped`, and `name` replaces it. To listen for a name that contains dots, Echo needs a leading dot, as in `'.order.shipped'`. [Listening for events](#listening-for-events) explains why.
 
 <a name="the-payload"></a>
 ### The payload
@@ -126,7 +130,7 @@ Every subscriber receives the same payload, so broadcast only what every subscri
 <a name="custom-broadcasts"></a>
 ### Custom broadcasts
 
-When the channels or the payload need code, write `#[event(broadcast)]` and implement `Broadcast` yourself. `broadcast_on` returns the channels, and you may also implement `broadcast_with` for the payload, `broadcast_as` for the name, and `broadcast_when` to skip some dispatches:
+When the attribute isn't enough, such as for a payload with its own shape, or for an update that only some dispatches should broadcast, write `#[event(broadcast)]` and implement `Broadcast` yourself. `broadcast_on` returns the channels, and you may also implement `broadcast_with` for the payload, `broadcast_as` for the name, and `broadcast_when` to skip some dispatches:
 
 ```rust
 use laravel::broadcast::{Broadcast, Channel};
@@ -156,18 +160,19 @@ impl Broadcast for OrderUpdated {
 }
 ```
 
-`broadcast_with` returns a JSON object. When `broadcast_when` returns `false`, the event's listeners still run. To send new values for Inertia's live props, implement `broadcast_props`, as [Inertia](inertia.md#broadcast-new-values) describes.
+`broadcast_with` returns a JSON object. When `broadcast_when` returns `false`, Laravel skips only the broadcast, and the event's listeners still run. To send new values for Inertia's live props, implement `broadcast_props`, as [Inertia](inertia.md#broadcast-new-values) describes.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
 
-Before a browser may subscribe to a private or presence channel, your application must say yes. The skeleton registers channels in `src/routes/channels.rs`, and serves Echo's authorization requests at `POST /broadcasting/auth`. Each channel takes a pattern and a callback, which may take the same arguments as a [handler](handlers.md), such as `Auth`, `Params`, and models.
+Before a browser subscribes to a private or presence channel, Echo asks your application whether the current user may subscribe. The skeleton registers its channels in `src/routes/channels.rs`, and `src/app.rs` passes them to `routing.channels`, which answers Echo's requests at `POST /broadcasting/auth`. Each channel takes a pattern and a callback, which may take the same arguments as a [handler](handlers.md), such as `Auth`, `Params`, and models.
 
-Say your application has an `Order` [model](models.md), and each user belongs to a team through a `team_id` column. These routes let a user subscribe to their own orders, and to their team's presence channel:
+Say your application has an `Order` [model](models.md), and each user belongs to a team through a `team_id` column. These channels let a user subscribe to their own orders, and to their team's presence channel:
 
 ```rust
 use laravel::auth::Auth;
 use laravel::broadcast::{Channels, Member};
+use laravel::prelude::*;
 
 pub fn routes(channel: &mut Channels) {
     channel.private("orders.{order}", order);
@@ -191,7 +196,7 @@ async fn team(Params(team): Params<i64>, auth: Auth<User>) -> laravel::Result<Op
         return Ok(None);
     }
 
-    Ok(Some(Member::new(user.id.to_string(), json!({ "name": user.name }))?))
+    Ok(Some(Member::new(user.id.to_string(), json!({ "id": user.id, "name": user.name }))?))
 }
 ```
 
@@ -199,7 +204,7 @@ A private channel's callback returns `true` to let the user subscribe. A presenc
 
 Patterns leave out the `private-` or `presence-` prefix, and each `{parameter}` matches one dot-separated part of the channel name. A browser can't subscribe to a private or presence channel that you didn't register.
 
-A callback takes a model as a handler does, by the [route parameter](models.md#route-model-binding) named after it, so `order: Order` reads `{order}`. In `teams.{team}.orders.{order}`, the order binds only when it belongs to the team. When no row matches, or the parameter doesn't parse, the endpoint refuses the subscription with a 403 before the callback runs.
+A callback binds a model as a handler does, from the [route parameter](models.md#route-model-binding) named after it, so `order: Order` reads `{order}`. As in a nested route, `teams.{team}.orders.{order}` binds the order only when it belongs to the team. When no row matches, or the parameter doesn't parse, Laravel refuses the subscription with a `403` and doesn't call your callback.
 
 > [!WARNING]
 > Registering a channel doesn't log anyone in. A callback that returns `true` without checking the user lets guests subscribe too.
@@ -210,6 +215,8 @@ The skeleton registers an `example-channel` that returns `true`. Replace it with
 ## Receiving broadcasts
 
 In the browser, [Laravel Echo](https://github.com/laravel/echo) subscribes to channels and listens for events. Echo provides hooks for React, which the skeleton uses.
+
+If a page only needs to reload or update its Inertia props when an event arrives, use [live props](inertia.md#live-props) instead of listening yourself.
 
 <a name="installing-echo"></a>
 ### Installing Echo
@@ -240,7 +247,7 @@ configureEcho({
 });
 ```
 
-By default, Echo prefixes every event name with an `App.Events` namespace, which Laravel Rust's events don't have. `namespace: false` turns the prefix off, so you listen for an event by the name it broadcasts with, such as `'OrderShipped'`.
+By default, Echo prefixes every event name with an `App.Events` namespace, which Laravel's events don't have. `namespace: false` turns the prefix off, so you listen for an event by the name it broadcasts with, such as `'OrderShipped'`.
 
 Finally, rebuild your assets with `npm run build`, or run `npm run dev` while you develop.
 
@@ -329,10 +336,10 @@ export function TeamMembers({ team }) {
         channel()
             ?.here((members) => setMembers(members))
             .joining((member) => setMembers((members) => [...members, member]))
-            .leaving((member) => setMembers((members) => members.filter((other) => other.name !== member.name)));
+            .leaving((member) => setMembers((members) => members.filter((other) => other.id !== member.id)));
     }, [channel]);
 
-    return members.map((member) => <span key={member.name}>{member.name}</span>);
+    return members.map((member) => <span key={member.id}>{member.name}</span>);
 }
 ```
 
@@ -375,8 +382,6 @@ export function ConnectionIndicator() {
 }
 ```
 
-To reload or update Inertia props when an event arrives, use [live props](inertia.md#live-props) instead.
-
 <a name="dispatch-options"></a>
 ## Dispatch options
 
@@ -394,7 +399,7 @@ broadcast::event(OrderShipped {
 .await?;
 ```
 
-`to_others` reads the socket ID that Echo and Inertia send in the request's `X-Socket-ID` header, and leaves out only that browser tab, not the user's other tabs. Outside a request, name the socket yourself with `except_socket("123.456")`.
+`to_others` reads the socket ID in the request's `X-Socket-ID` header, and leaves out only that browser tab, not the user's other tabs. Inertia's client sends the header once you pass Echo to its `live` option, as [live props](inertia.md#live-props) shows, and Echo adds it to Axios requests. When your own code sends a request with `fetch`, add the header yourself, with the ID from Echo's `useSocketId` hook. Outside a request, such as in a job, name the socket with `except_socket("123.456")`.
 
 `broadcast::event` runs the same dispatch as `dispatch`, listeners included, with these options:
 
@@ -408,7 +413,7 @@ broadcast::event(OrderShipped {
 <a name="one-off-broadcasts"></a>
 ## One-off broadcasts
 
-To publish a message that isn't an application event, such as an export's progress, name the channel and send an event name and a payload. Say a job exports a report, and knows its `export_id`:
+Some messages don't need an event type of their own, such as the progress of a long export. To publish one, name the channel, then send an event name and a payload. Say a job exports a report, and knows its `export_id`:
 
 ```rust
 use laravel::broadcast;

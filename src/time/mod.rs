@@ -2,7 +2,7 @@
 //!
 //! Whether you're showing when a post was published or checking whether an invitation has
 //! expired, you work with dates. This module re-exports [Jiff](https://docs.rs/jiff)'s types,
-//! traits, and modules, so applications use Laravel Rust's version without adding the dependency.
+//! traits, and modules, so applications use Laravel's version without adding the dependency.
 //! [`laravel::now()`](crate::now) returns the current time, [`Dates`] adds everyday checks,
 //! arithmetic, and formatting, and [`ExactDuration`] and [`Moment`] are the lengths and points in
 //! time that framework APIs take and report.

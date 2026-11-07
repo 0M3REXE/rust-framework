@@ -18,9 +18,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-[Authentication](authentication.md) tells you who the user is. Authorization decides what they may do, such as whether they may edit a post. Laravel Rust keeps these rules in policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record.
+[Authentication](authentication.md) tells you who the user is, but being logged in doesn't let a user do everything. In a blog, any user may read a published post, while only its author may edit or delete it. Authorization is how your application decides.
 
-You check an ability by passing the policy method itself, so a misspelled ability, or a record of the wrong type, doesn't compile:
+Laravel keeps these rules in policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record. You check an ability by passing the policy method itself, so a misspelled ability, or a record of the wrong type, doesn't compile:
 
 ```rust
 user.authorize(PostPolicy::update, &post).await?;
@@ -52,9 +52,9 @@ impl PostPolicy {
 }
 ```
 
-Name the methods after the actions they allow. The usual ones are `view_any`, `view`, `create`, `update`, `delete`, `restore`, and `force_delete`.
+Declare the `policies` module in `src/lib.rs`, as [adding your own modules](structure.md#adding-your-own-modules) describes. There's nothing to register: you import a policy with `use` wherever you check it.
 
-Laravel Rust doesn't register or discover policies, so you may put them in any module and import them with `use`. A policy method is an ordinary function, so you may also call it directly.
+Name each method after the action it allows. The usual names are `view_any`, `view`, `create`, `update`, `delete`, `restore`, and `force_delete`, but you may add any ability your application needs.
 
 > [!NOTE]
 > `#[policy]` treats every function in the block as an ability, so put helper functions in a separate `impl` block.
@@ -79,19 +79,21 @@ impl PostPolicy {
 }
 ```
 
-| Constructor | Response to a denial |
+The response a denied user gets depends on the constructor:
+
+| Constructor | What a denied user gets |
 | --- | --- |
-| `Access::allow()` | None. The action is allowed |
-| `Access::deny("...")` | A `403` with the message |
-| `Access::deny_as_not_found()` | A `404`, as if the record didn't exist |
-| `Access::deny_with_status(401)` | The status, with the status's own message |
+| `Access::allow()` | Nothing. The action is allowed. |
+| `Access::deny("...")` | A `403` with the message. |
+| `Access::deny_as_not_found()` | A `404`, as if the record didn't exist. |
+| `Access::deny_with_status(401)` | The status, with the status's own message. |
 
 Use `deny_as_not_found` to hide records from users who shouldn't know they exist, such as another team's projects.
 
 <a name="abilities-without-a-record"></a>
 ### Abilities without a record
 
-Some abilities don't involve a record, such as creating a post. Their methods take only the user. This one lets users create posts once they've verified their email:
+Some abilities don't involve a record yet, such as creating a post. Their methods take only the user. This one lets users create posts once they've verified their email:
 
 ```rust
 #[policy]
@@ -104,7 +106,22 @@ impl PostPolicy {
 }
 ```
 
-An ability that isn't about any kind of record, such as viewing the admin dashboard, goes in a policy of its own, such as `AdminPolicy::view_dashboard`.
+An ability that doesn't involve any kind of record, such as viewing the admin dashboard, goes in a policy of its own. Say your users have an `is_admin` column:
+
+```rust
+use laravel::auth::policy;
+
+use crate::models::User;
+
+pub struct AdminPolicy;
+
+#[policy]
+impl AdminPolicy {
+    pub fn view_dashboard(user: &User) -> bool {
+        user.is_admin
+    }
+}
+```
 
 <a name="guests"></a>
 ### Guests
@@ -125,7 +142,7 @@ impl PostPolicy {
 <a name="before"></a>
 ### Allowing administrators everything
 
-To allow every ability of a policy for some users, add a `before` method. It takes the user and returns an `Option<bool>`. Say your users have an `is_admin` column:
+You'll often want administrators to perform every action a policy covers. Rather than check `is_admin` in every method, add a `before` method. It takes the user and returns an `Option<bool>`:
 
 ```rust
 #[policy]
@@ -145,7 +162,7 @@ To decide by ability, take the ability's name as a second argument, as in `fn be
 <a name="asynchronous-checks"></a>
 ### Asynchronous checks
 
-A policy method may be async and return a `laravel::Result`, so it can query the database. This one lets authors delete a post only until someone comments on it:
+Some decisions need a query. A policy method may be async and return a `laravel::Result`, so it can read the database with `?`. This one lets authors delete a post only until someone comments on it:
 
 ```rust
 use laravel::auth::{Access, policy};
@@ -175,30 +192,32 @@ An error, such as a database outage, fails the request with a server error rathe
 <a name="checking-abilities"></a>
 ## Checking abilities
 
-Your user type has two methods for checking abilities. Pass each one the policy method, then the method's other arguments. In a handler, take the user as an `Authenticated<User>`, and the post as a `Post`, which [finds the post](models.md#route-model-binding) that the route's `{post}` parameter names:
+Once you've written a policy, check it in the handler before you act. Your user type has two methods for this: `authorize` and `can`. Pass each one the policy method, then the method's other arguments.
+
+In a handler, take the user as an `Authenticated<User>`, and the post as a `Post`, which [finds the post](models.md#route-model-binding) that the route's `{post}` parameter names:
 
 ```rust
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-use crate::models::Post;
+use crate::models::{Post, User};
 use crate::policies::post::PostPolicy;
 
 pub async fn edit(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
     user.authorize(PostPolicy::update, &post).await?;
 
-    inertia::render("posts/Edit", props! { "post" => &post })
+    inertia::render("Posts/Edit", props! { "post" => &post })
 }
 
 pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
     let can_delete = user.can(PostPolicy::delete, &post).await?;
 
-    inertia::render("posts/Show", props! { "post" => &post, "canDelete" => can_delete })
+    inertia::render("Posts/Show", props! { "post" => &post, "canDelete" => can_delete })
 }
 ```
 
-`authorize` returns an error for a denial, so `?` ends the handler with the [denial's response](#denying-with-a-message). `can` returns whether the action is allowed.
+`authorize` returns an error for a denial, so `?` ends the handler with the [denial's response](#denying-with-a-message). `can` returns whether the action is allowed, so you can decide what happens next yourself.
 
 The methods come from the `Authorizable` trait, which the [prelude](README.md#the-prelude) imports. Every type that implements `Authenticatable` implements it.
 
@@ -209,7 +228,11 @@ The methods come from the `Authorizable` trait, which the [prelude](README.md#th
 
 ```rust
 use laravel::auth::Auth;
+use laravel::inertia;
 use laravel::prelude::*;
+
+use crate::models::{Post, User};
+use crate::policies::post::PostPolicy;
 
 pub async fn show(auth: Auth<User>, post: Post) -> laravel::Result<inertia::Response> {
     auth.authorize(PostPolicy::view, &post).await?;
@@ -229,9 +252,13 @@ A guest gets a `403` from `authorize`, and `false` from `can`, unless the method
 <a name="passing-more-arguments"></a>
 ### Passing more arguments
 
-A method may take up to three arguments after the user. Say an author may move their post to a `Category`, unless the category is locked:
+A method may take up to three arguments after the user, when the decision depends on more than one record. Say an author may move their post to a `Category`, unless the category is locked:
 
 ```rust
+use laravel::auth::policy;
+
+use crate::models::{Category, Post, User};
+
 #[policy]
 impl PostPolicy {
     pub fn move_to(user: &User, post: &Post, category: &Category) -> bool {
@@ -242,7 +269,7 @@ impl PostPolicy {
 }
 ```
 
-Pass two or three arguments as a tuple:
+Pass two or three arguments as a tuple, in the method's order:
 
 ```rust
 user.authorize(PostPolicy::move_to, (&post, &category)).await?;
@@ -251,11 +278,14 @@ user.authorize(PostPolicy::move_to, (&post, &category)).await?;
 <a name="authorizing-a-form"></a>
 ### Authorizing a form
 
-A [form type](validation.md#authorizing-the-request) may name the policy method that decides who may submit it. Give each argument after the user as `route("...")`, the route parameter that names a record:
+A [form type](validation.md#authorizing-the-request) may name the policy method that decides who may submit it, so the handler doesn't call `authorize` itself. Give each argument after the user as `route("...")`, the route parameter that names a record:
 
 ```rust
 use laravel::prelude::*;
 use laravel::validation::Valid;
+
+use crate::models::Post;
+use crate::policies::post::PostPolicy;
 
 #[laravel::form]
 #[validate(authorize(PostPolicy::update, route("post")))]
@@ -283,6 +313,8 @@ A policy may decide abilities for a type other than your user, such as a team wh
 ```rust
 use laravel::auth::{Authorizable, policy};
 
+use crate::models::Team;
+
 impl Authorizable for Team {}
 
 pub struct ProjectPolicy;
@@ -295,23 +327,30 @@ impl ProjectPolicy {
 }
 ```
 
-Then check the team as you would a user:
+Then check the team as you would a user, such as in a handler for the route `/teams/{team}/projects`:
 
 ```rust
-team.authorize(ProjectPolicy::create, ()).await?;
+pub async fn store(team: Team) -> laravel::Result<Redirect> {
+    team.authorize(ProjectPolicy::create, ()).await?;
+
+    // ...
+}
 ```
 
-Every method of a policy takes the same type first. To check abilities for users and teams, write a policy for each.
+Every method of a policy takes the same type first. To check abilities for both users and teams, write a policy for each.
 
 <a name="sharing-abilities-with-the-frontend"></a>
 ## Sharing abilities with the frontend
 
-Check abilities on the server, and send the results to the frontend so it can hide links and buttons. With [Inertia](inertia.md), pass them as props:
+Your pages often need to know what the user may do, so they can hide an **Edit** button from someone who can't edit. Check the abilities on the server, and send the results to the page. With [Inertia](inertia.md), pass them as props:
 
 ```rust
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
+
+use crate::models::{Post, User};
+use crate::policies::post::PostPolicy;
 
 pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
     let can = json!({
@@ -319,18 +358,41 @@ pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<iner
         "delete": user.can(PostPolicy::delete, &post).await?,
     });
 
-    inertia::render("posts/Show", props! { "post" => &post, "can" => can })
+    inertia::render("Posts/Show", props! { "post" => &post, "can" => can })
 }
 ```
 
-For abilities that every page needs, such as whether the user may create posts, share them from your Inertia middleware's [`share`](inertia.md#shared-data) with `request.can(PostPolicy::create, ()).await?`.
+For abilities that every page needs, such as whether the user may create posts, return them from your Inertia middleware's [`share`](inertia.md#shared-data) method, in `src/http/middleware`:
+
+```rust
+use laravel::http::Request;
+use laravel::inertia::{self, Props, props};
+
+use crate::models::User;
+use crate::policies::post::PostPolicy;
+
+impl inertia::Middleware for HandleInertiaRequests {
+    async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        let user: Option<User> = request.user().await?;
+
+        Ok(props! {
+            auth => json!({
+                "user": user,
+                "permissions": {
+                    "post": { "create": request.can(PostPolicy::create, ()).await? },
+                },
+            }),
+        })
+    }
+}
+```
 
 A hidden button doesn't protect anything, so the handler for the action must still call `authorize`.
 
 <a name="testing"></a>
 ## Testing
 
-To test a handler's authorization, send requests as different users with [`acting_as`](authentication.md#testing), and check the response:
+To test a handler's authorization, send requests as different users with [`acting_as`](authentication.md#testing), and check each response:
 
 ```rust
 use laravel::model::create;
@@ -359,4 +421,4 @@ async fn only_the_author_may_update_a_post(app: Application) -> laravel::Result<
 }
 ```
 
-A policy method is an ordinary function, so a unit test may also call it with records you build in the test. `before` runs in a direct call too.
+A policy method is an ordinary function, so a unit test may also call it directly with records you build in the test, as in `PostPolicy::update(&user, &post)`. `before` runs in a direct call too.

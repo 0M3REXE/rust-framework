@@ -1,4 +1,4 @@
-//! Laravel Rust's procedural macros. Use them through the `laravel` crate, which re-exports
+//! Laravel for Rust's procedural macros. Use them through the `laravel` crate, which re-exports
 //! and documents them:
 //!
 //! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, MustVerifyEmail, policy}`

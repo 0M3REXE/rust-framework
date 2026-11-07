@@ -4,38 +4,39 @@
 - [Configuration](#configuration)
     - [The public disk](#the-public-disk)
     - [S3-compatible disks](#s3-compatible-disks)
+    - [Read-through disks](#read-through-disks)
 - [Obtaining disk instances](#obtaining-disk-instances)
+    - [On-demand disks](#on-demand-disks)
 - [Retrieving files](#retrieving-files)
-    - [Downloading files](#urls-and-http-responses)
+    - [Downloading files](#downloading-files)
     - [File URLs](#file-urls)
     - [Temporary URLs](#temporary-urls)
     - [File metadata](#file-metadata)
-- [Storing files](#reads-writes-and-metadata)
+- [Storing files](#storing-files)
     - [Streaming large files](#streaming-large-files)
-    - [Copying and moving files](#copying-and-moving)
-    - [File uploads](#uploaded-files)
+    - [Copying and moving files](#copying-and-moving-files)
+    - [File uploads](#file-uploads)
 - [Deleting files](#deleting-files)
 - [Directories](#directories)
-- [Read-through disks](#read-through-disks)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Applications store all kinds of files: avatars that users upload, invoices you generate, exports for a nightly report. Laravel Rust's storage gives you one API for files on your server's disk and in S3-compatible object storage, so your code reads and writes files the same way wherever they live. Switching from local storage in development to S3 in production is a configuration change.
+Applications store all kinds of files: avatars that users upload, invoices you generate, exports for a nightly report. The `laravel::storage` module gives you one API for files on your server's disk and in S3-compatible object storage, so your code reads and writes a file the same way wherever it lives. Once you enable the `s3` feature, moving from local storage in development to S3 in production takes only a change to your `.env` file.
 
 <a name="configuration"></a>
 ## Configuration
 
-Files live on named disks. Each disk is a directory on your server, or a bucket in S3-compatible storage. `FILESYSTEM_DISK` names the default disk, which the functions in `laravel::storage` use. Laravel Rust defines these disks for you:
+Files live on named disks. Each disk is a directory on your server or a bucket in S3-compatible storage. `FILESYSTEM_DISK` names the default disk, which the functions in `laravel::storage` use. Laravel defines these disks for you:
 
 | Disk | Keeps files | Who may download them |
 | --- | --- | --- |
-| `local` | In `storage/app/private`. The default | Your handlers, and anyone with a [temporary URL](#temporary-urls) |
+| `local` | In `storage/app/private`. This is the default disk | Your handlers, and anyone with a [temporary URL](#temporary-urls) |
 | `public` | In `storage/app/public` | Anyone, from `/storage` |
-| `s3` | In the S3 bucket that the `AWS_*` variables configure | Whoever your bucket's policy allows |
+| `s3` | In the bucket that the `AWS_*` variables configure | Whoever your bucket's policy allows |
 
-You may add disks of your own in `src/config/filesystems.rs`. A local disk's root is relative to your application's base path:
+Your application's `src/config/filesystems.rs` file returns its disks, and you may add disks of your own there. A local disk's root is relative to your application's base path:
 
 ```rust
 // src/config/filesystems.rs
@@ -55,9 +56,9 @@ fn filesystems(env: &Env) -> Filesystems {
 <a name="the-public-disk"></a>
 ### The public disk
 
-The `public` disk is for files anyone may download, such as avatars. Laravel Rust serves its files from your application at `/storage`, so a file stored at `avatars/1.png` is at `https://example.com/storage/avatars/1.png`. There's no symbolic link to create.
+The `public` disk is for files that anyone may download, such as avatars. Your application serves its files at `/storage`, so a file stored at `avatars/1.png` is at `https://example.com/storage/avatars/1.png`. You don't need to create a symbolic link.
 
-A local disk you add isn't served unless you give it a mount, the URL path to serve it from. Add `public()` to let anyone download its files. Without it, only [temporary URLs](#temporary-urls) work:
+A local disk that you add isn't served at all until you give it a mount, the URL path that serves its files. With a mount alone, only [temporary URLs](#temporary-urls) can download its files. Add `public()` to let anyone download them:
 
 ```rust
 filesystems.add_disk("images", LocalDisk::new("storage/app/images").mount("/images").public());
@@ -65,12 +66,19 @@ filesystems.add_disk("images", LocalDisk::new("storage/app/images").mount("/imag
 filesystems.add_disk("documents", LocalDisk::new("storage/app/documents").mount("/documents"));
 ```
 
-Your application's routes take precedence over disk mounts.
+If one of your routes uses the same path as a mount, the route wins.
 
 <a name="s3-compatible-disks"></a>
 ### S3-compatible disks
 
-To store files in Amazon S3, enable the `s3` Cargo feature and fill in the `AWS_*` variables in your `.env` file:
+To store files in Amazon S3, enable Laravel's `s3` feature in your `Cargo.toml`:
+
+```toml
+[dependencies]
+laravel-rust = { path = "../rust-framework", features = ["s3"] }
+```
+
+Then fill in the `AWS_*` variables in your `.env` file. Without the access keys, the disk uses the AWS SDK's default credentials, such as the IAM role of the server it runs on:
 
 ```ini
 FILESYSTEM_DISK=s3
@@ -81,7 +89,7 @@ AWS_DEFAULT_REGION=us-east-1
 AWS_BUCKET=your-bucket
 ```
 
-When you leave out the keys, the AWS SDK finds credentials the usual way, such as from an IAM role. Other S3-compatible services, such as Cloudflare R2, DigitalOcean Spaces, or MinIO, also need their endpoint. MinIO and some others need path-style URLs too:
+The `s3` disk also works with other S3-compatible services, such as Cloudflare R2, DigitalOcean Spaces, and MinIO. Set `AWS_ENDPOINT` to the service's endpoint. MinIO and some other services also need `AWS_USE_PATH_STYLE_ENDPOINT`:
 
 ```ini
 AWS_ENDPOINT=https://objects.example.com
@@ -89,9 +97,9 @@ AWS_USE_PATH_STYLE_ENDPOINT=true
 AWS_URL=https://cdn.example.com
 ```
 
-`AWS_URL` sets the base of the disk's [public URLs](#file-urls), such as your CDN. Your bucket's policy decides who may download its files. Laravel Rust doesn't change a file's permissions, so a public URL for a private file doesn't make it downloadable.
+`AWS_URL` is the start of the disk's [public URLs](#file-urls), such as your CDN's URL. Your bucket's policy decides who may download its files. Laravel never changes a file's permissions, so a public URL to a file in a private bucket doesn't make the file downloadable.
 
-To define another S3 disk, use `S3Disk` in your config file:
+To add another S3 disk, such as a second bucket, add an `S3Disk` in `src/config/filesystems.rs`:
 
 ```rust
 use laravel::config::filesystems::S3Disk;
@@ -102,10 +110,25 @@ documents.public_url = Some("https://documents.example.com".into());
 filesystems.add_disk("documents", documents);
 ```
 
+<a name="read-through-disks"></a>
+### Read-through disks
+
+When you move your files from one disk to another, such as from local storage to S3, a read-through disk lets your application keep running while the files move. It reads each file from its primary disk, or from its fallback when the primary doesn't have the file. It writes to the primary:
+
+```rust
+use laravel::config::filesystems::ReadThroughDisk;
+
+filesystems.add_disk("uploads", ReadThroughDisk::new("s3", "local"));
+```
+
+When a read finds a file on the fallback, the disk copies the file to the primary, so the next read finds it there. If that copy fails, the read still returns the file. To fail the read instead, add `throw_on_promotion_failure()`. To leave files on the fallback, add `without_promotion()`.
+
+Deleting a file deletes it from both disks, so an old copy can't come back from the fallback.
+
 <a name="obtaining-disk-instances"></a>
 ## Obtaining disk instances
 
-The functions in `laravel::storage` use the default disk. This handler writes a file to it:
+The functions in `laravel::storage` use the default disk. This handler writes a report to it:
 
 ```rust
 use laravel::prelude::*;
@@ -118,18 +141,34 @@ pub async fn store() -> laravel::Result<Redirect> {
 }
 ```
 
-To use another disk, pass its name to `storage::disk`. The disk has the same methods:
+To use another disk, pass its name to `storage::disk`. The disk it returns has the same methods:
 
 ```rust
 storage::disk("s3")?.put("reports/monthly.csv", "name,total\nTaylor,42\n").await?;
 ```
 
-You may use storage in handlers, commands, jobs, and anywhere else your application's code runs. Paths are relative to the disk's root, such as `reports/monthly.csv`. A path with a `..` segment, a leading `/`, or a backslash fails with `storage::InvalidPath`.
+You may use storage anywhere your application's code runs, such as handlers, commands, and jobs. Paths are relative to the disk's root, so on the `local` disk, `reports/monthly.csv` is `storage/app/private/reports/monthly.csv`. A path that starts with `/` or has a `..` segment fails with `storage::InvalidPath`.
+
+<a name="on-demand-disks"></a>
+### On-demand disks
+
+Sometimes you need a disk that your config doesn't define, such as a directory that a console command receives as an argument. Pass its configuration to `storage::build`:
+
+```rust
+use laravel::config::filesystems::LocalDisk;
+use laravel::storage;
+
+let imports = storage::build(LocalDisk::new("/var/imports"))?;
+
+let orders = imports.get("orders.csv").await?;
+```
+
+A disk from `build` has no mount, so it can't generate URLs. It can still send [downloads](#downloading-files).
 
 <a name="retrieving-files"></a>
 ## Retrieving files
 
-`get` reads a file's contents. `json` reads a JSON file into any type that implements `Deserialize`:
+`get` reads a file's contents, and `json` reads a JSON file into any type that implements `Deserialize`:
 
 ```rust
 use laravel::storage;
@@ -139,7 +178,7 @@ let contents = storage::get("reports/monthly.csv").await?;
 let settings: serde_json::Value = storage::json("settings.json").await?;
 ```
 
-`get` and `json` read the whole file into memory, so they refuse files over 8 MiB with a `storage::TooLarge` error. Use `get_with_limit(path, bytes)` to allow a larger file, or [stream](#streaming-large-files) it.
+`get` and `json` read the whole file into memory, so they refuse a file over 8 MiB with a `storage::TooLarge` error. To read a larger file, raise the limit with `get_with_limit(path, bytes)`, or [stream](#streaming-large-files) the file.
 
 `exists` and `missing` tell you whether a file is there:
 
@@ -149,7 +188,7 @@ if storage::exists("reports/monthly.csv").await? {
 }
 ```
 
-Reading a missing file fails with `storage::NotFound`. Returned from a handler, it's a server error, since a file your application expects is usually one it stored itself. When the request names the file, check for `NotFound` and respond with a `404`:
+Reading a missing file fails with `storage::NotFound`. When a handler returns that error, the user sees a server error, because a file your application expects is usually one it stored itself. When the request names the file, respond with a `404` instead:
 
 ```rust
 use laravel::prelude::*;
@@ -163,10 +202,10 @@ pub async fn show(Params(name): Params<String>) -> laravel::Result<Bytes> {
 }
 ```
 
-<a name="urls-and-http-responses"></a>
+<a name="downloading-files"></a>
 ### Downloading files
 
-To send a file to the user, return `download` from a handler. The browser saves the file with its name, and you may choose another name or content type. `response` shows the file in the browser instead, such as a PDF or an image. A missing file responds with a `404`:
+To send a file to the user, return `download` from a handler. The browser saves the file under the last segment of its path, and `name` gives it another name. To show the file in the browser instead, such as a PDF or an image, return `response`. Both respond with a `404` when the file is missing:
 
 ```rust
 use laravel::auth::Authenticated;
@@ -180,7 +219,7 @@ pub async fn invoice(user: Authenticated<User>, Params(id): Params<u64>) -> lara
 }
 ```
 
-Because the file goes through your handler, you may check the user's permission on every download. The response supports range requests, so browsers can resume large downloads and seek within videos.
+Because every download goes through your handler, you may check the user's permission each time. Use a download for private files, such as invoices, rather than a URL that anyone could share.
 
 <a name="file-urls"></a>
 ### File URLs
@@ -193,12 +232,12 @@ use laravel::storage;
 let url = storage::disk("public")?.url("avatars/1.png").await?;
 ```
 
-For the `public` disk, this is a URL such as `https://example.com/storage/avatars/1.png`. For an S3 disk, it starts with `AWS_URL` when you set one.
+On the `public` disk, this URL is `https://example.com/storage/avatars/1.png`. On an S3 disk, the URL starts with `AWS_URL` when you set it, and with the bucket's own URL otherwise.
 
 <a name="temporary-urls"></a>
 ### Temporary URLs
 
-For a private file, create a temporary URL that works until a time you choose. Anyone with the URL may download the file until then, so check the user's permission before you hand one out:
+To share a private file for a short time, create a temporary URL. Anyone with the URL may download the file until it expires, so check the user's permission before you give one out:
 
 ```rust
 use laravel::prelude::*;
@@ -207,9 +246,9 @@ use laravel::storage;
 let url = storage::temporary_url("invoices/1.pdf", 5.minutes()).await?;
 ```
 
-On a local disk, Laravel Rust signs the URL with your application key and serves the file from the disk's mount. On S3, the URL takes the browser straight to your bucket.
+On a local disk, Laravel signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3, the URL takes the browser straight to your bucket.
 
-You may also let a browser upload a file straight to a disk. `temporary_upload_url` returns the URL, along with the method and headers the browser must send unchanged:
+A browser may also upload a file straight to a disk. On S3, this keeps large files, such as videos, from passing through your application. `temporary_upload_url` returns the URL, along with the method and headers that the browser must send unchanged:
 
 ```rust
 let upload = storage::temporary_upload_url("incoming/video.mp4", 5.minutes()).await?;
@@ -230,12 +269,12 @@ let bytes = storage::size("reports/monthly.csv").await?;
 let modified = storage::last_modified("reports/monthly.csv").await?;
 ```
 
-A MIME type comes from the file's name or the storage service, so don't trust it as proof of what the file holds.
+The MIME type comes from the file's name or from the storage service, not from the file's contents, so don't trust it to tell you what the file holds.
 
-<a name="reads-writes-and-metadata"></a>
+<a name="storing-files"></a>
 ## Storing files
 
-`put` writes a file, replacing any file already at the path. It takes text or bytes, owned or borrowed. This stores a report, then an avatar downloaded with the [HTTP client](http-client.md):
+`put` writes a file, and replaces any file already at the path. It takes text or bytes, owned or borrowed. This stores a report, then an avatar that the [HTTP client](http-client.md) downloads:
 
 ```rust
 use laravel::http::client;
@@ -248,25 +287,29 @@ let avatar = client::get("https://example.com/avatars/taylor.png").ensure_succes
 storage::put("avatars/1.png", avatar.bytes()).await?;
 ```
 
-A local disk replaces the file only once the write succeeds, so a reader never sees half a file.
-
 <a name="streaming-large-files"></a>
 ### Streaming large files
 
-`read_stream` and `write_stream` move a file without holding all of it in memory. This copies a large export from one disk to another:
+`put` holds the whole file in memory. For a large file, such as a video or a database export, use `write_stream`, which writes the file as its bytes arrive. This saves a large export from a partner's API to S3:
 
 ```rust
+use laravel::http::client;
 use laravel::storage;
+use laravel::stream::TryStreamExt;
 
-let file = storage::disk("local")?.read_stream("exports/orders.csv").await?;
+let export = client::get("https://partner.example.com/exports/orders.csv").stream().await?;
 
-storage::disk("s3")?.write_stream("exports/orders.csv", file.stream).await?;
+let chunks = export.chunks().map_err(laravel::Error::from);
+
+storage::disk("s3")?.write_stream("exports/orders.csv", Box::pin(chunks)).await?;
 ```
 
-<a name="copying-and-moving"></a>
+`read_stream` reads a file the same way. Its `stream` field yields the file's bytes, which you may pass to `write_stream` on another disk.
+
+<a name="copying-and-moving-files"></a>
 ### Copying and moving files
 
-`copy` and `move_to` copy or move a file on one disk. `copy_to_disk` and `move_to_disk` move a file to another disk, and `to` gives it a new path there:
+`copy` and `move_to` copy or move a file within a disk. `copy_to_disk` and `move_to_disk` copy or move a file to the same path on another disk, and `to` gives it a new path there:
 
 ```rust
 use laravel::storage;
@@ -280,20 +323,27 @@ local.copy_to_disk(&s3, "reports/annual.pdf").await?;
 local.move_to_disk(&s3, "reports/annual.pdf").to("archive/annual.pdf").await?;
 ```
 
-Moving to another disk copies the file, then deletes the original. If the copy fails, the original stays where it was.
+Moving a file to another disk copies it, then deletes the original. If the copy fails, the original stays where it was.
 
-<a name="uploaded-files"></a>
+<a name="file-uploads"></a>
 ### File uploads
 
-Most files your users send you, such as avatars and documents, arrive as uploads. `store` saves an upload in a directory under a random name, with an extension that matches its contents. It returns the file's path on the disk, for you to keep in your database:
+Most files that your users send you, such as avatars and documents, arrive as uploads. Declare the upload as an `UploadedFile` field of a [validated form](validation.md#files), then call `store` with a directory. `store` saves the file in that directory under a random name, with an extension that matches its contents. It returns the file's path on the disk, for you to keep in your database:
 
 ```rust
+use laravel::http::UploadedFile;
 use laravel::prelude::*;
+use laravel::validation::Valid;
 
-pub async fn update(request: Request) -> laravel::Result<Redirect> {
-    let avatar = request.file("avatar").or_abort(422)?;
+#[laravel::form]
+#[validate(authenticated)]
+pub struct UpdateAvatar {
+    #[validate(required, image, max_kilobytes = 2048)]
+    avatar: UploadedFile,
+}
 
-    let path = avatar.store("avatars").disk("public").await?;
+pub async fn update(Valid(form): Valid<UpdateAvatar>) -> laravel::Result<Redirect> {
+    let path = form.avatar.store("avatars").disk("public").await?;
 
     // Save the path on the user...
 
@@ -301,13 +351,26 @@ pub async fn update(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-Without `disk`, `store` uses the default disk. To choose the file's name, use `store_as`:
+Without `disk`, `store` uses the default disk. To choose the file's name, use `store_as`. This handler names each user's avatar after their ID:
 
 ```rust
-let path = avatar.store_as("avatars", "1.png").disk("public").await?;
+use laravel::auth::Authenticated;
+
+pub async fn update(user: Authenticated<User>, Valid(form): Valid<UpdateAvatar>) -> laravel::Result<Redirect> {
+    let extension = form.avatar.extension().unwrap_or("png");
+
+    form.avatar
+        .store_as("avatars", format!("{}.{extension}", user.id))
+        .disk("public")
+        .await?;
+
+    Ok(Redirect::back())
+}
 ```
 
-Never name a file with the name the user's browser sent. It's the user's choice, and may be anything. [Validate](validation.md) uploads before you store them.
+`extension` comes from the file's bytes, not from the name the user gave it, so a user can't choose it. Once the `image` rule passes, it's always an image type, such as `png` or `jpg`.
+
+Never pass the upload's `client_name` to `store_as`. The user chooses that name, so one user could name their upload after another user's avatar and replace it. [Requests](requests.md#files) describes the other details of an `UploadedFile`.
 
 <a name="deleting-files"></a>
 ## Deleting files
@@ -323,7 +386,7 @@ storage::delete("avatars/1.png").await?;
 <a name="directories"></a>
 ## Directories
 
-`files` lists the files in a directory, and `all_files` includes the files in its subdirectories too. `directories` and `all_directories` do the same for directories. Each returns a stream of paths. Collect it with `try_collect`:
+`files` lists the files in a directory, and `all_files` also lists the files in its subdirectories. `directories` and `all_directories` list directories the same way. Each returns a stream of paths, which `try_collect` collects into a `Vec`:
 
 ```rust
 use laravel::storage;
@@ -332,44 +395,35 @@ use laravel::stream::TryStreamExt;
 let reports: Vec<String> = storage::files("reports")?.try_collect().await?;
 ```
 
-`make_directory` creates a directory, and `delete_directory` removes one with everything in it. On S3, a directory is the shared start of its files' paths.
-
-<a name="read-through-disks"></a>
-## Read-through disks
-
-When you move your files from one disk to another, such as from local storage to S3, a read-through disk lets your application use both while the move happens. It reads each file from its primary disk, or from its fallback when the primary doesn't have it. It writes to the primary:
-
-```rust
-use laravel::config::filesystems::ReadThroughDisk;
-
-filesystems.add_disk("uploads", ReadThroughDisk::new("s3", "local"));
-```
-
-When a read finds a file on the fallback, the disk copies the file to the primary, so the next read finds it there. If that copy fails, the read still returns the file. To fail the read instead, add `throw_on_promotion_failure()`. To leave files on the fallback, add `without_promotion()`.
-
-Deleting a file deletes it from both disks, so an old copy can't come back from the fallback.
+`make_directory` creates a directory, and `delete_directory` deletes a directory with everything in it.
 
 <a name="testing"></a>
 ## Testing
 
-`storage::fake` replaces a disk with a temporary directory for the rest of the test, even when the disk uses S3. Fake the disk before your test sends any requests:
+`storage::fake` replaces a disk with an empty temporary directory for the rest of the test, even when the disk uses S3. Fake the disk at the start of the test, before any request uses it. This test uploads an avatar to the `store_as` handler from [File uploads](#file-uploads):
 
 ```rust
+use laravel::http::client::Attachment;
+use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn avatars_can_be_uploaded(app: Application) -> laravel::Result<()> {
+async fn users_can_upload_an_avatar(app: Application) -> laravel::Result<()> {
     let disk = storage::fake("public")?;
 
-    // Upload an avatar...
+    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
 
-    disk.assert_exists("avatars/1.png").await;
-    disk.assert_missing("avatars/2.png").await;
-    disk.assert_contents("avatars/1.png", b"...").await;
+    app.post("/avatar")
+        .acting_as(&user)
+        .attach("avatar", Attachment::from_path("tests/fixtures/avatar.png"))
+        .await
+        .assert_redirect();
+
+    disk.assert_exists(&format!("avatars/{}.png", user.id)).await;
 
     Ok(())
 }
 ```
 
-Each test's fake belongs to its own application, so tests that run at the same time never share files. [Testing](testing.md) shows how to upload a file in a test request.
+`assert_missing` checks that a file isn't there, and `assert_contents` checks a file's bytes. Each test's fake belongs to its own application, so tests that run at the same time never share files. [Testing](testing.md) describes how to send other kinds of request.

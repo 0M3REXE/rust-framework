@@ -487,7 +487,7 @@ fn guard_head_prop<'a>(name: &str, kind: &str, mut keys: impl Iterator<Item = &'
     };
 
     Err(PropError::new(anyhow::anyhow!(
-        "the {kind} prop `{key}` would replace the head that Laravel Rust shares as the Inertia prop `{name}`: \
+        "the {kind} prop `{key}` would replace the head that Laravel shares as the Inertia prop `{name}`: \
          rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
     )))
 }

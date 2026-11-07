@@ -22,7 +22,7 @@ use super::text::{IntoMarkdown, Text};
 /// }));
 /// ```
 ///
-/// Laravel Rust checks JSON blocks only for the limit on the number of blocks. A message read
+/// Laravel checks JSON blocks only for the limit on the number of blocks. A message read
 /// back from JSON, such as in a queue worker, holds every block as JSON.
 #[derive(Debug, Clone)]
 pub struct Block(pub(super) Kind);
