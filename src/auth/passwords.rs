@@ -248,7 +248,8 @@ impl<U: Authenticatable> Passwords<U> {
     /// doesn't cancel the user's link. A browser form goes back with the error and its
     /// input, and a JSON client gets a `422`. Fails when the password can't be hashed, such as one
     /// over [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), or the provider or the cache
-    /// fails.
+    /// fails. The token is deleted before the provider stores the hash, so if storing fails, the
+    /// user needs a new link.
     pub async fn reset(&self, email: &str, token: &str, password: &Password) -> Result<U> {
         let Some(user) = self.validate(email, token).await? else {
             return Err(invalid());
