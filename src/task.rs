@@ -1,9 +1,26 @@
 //! Concurrent operations and tasks that keep the application's context and tracing span.
 //!
-//! Use [`join!`] or [`try_join!`] for concurrent work within the calling task,
-//! [`spawn`] for an independently scheduled task, [`background`] for
-//! best-effort work managed by the application's shutdown lifecycle, and
-//! [`Ticks`] for work that repeats while the server runs.
+//! A handler that calls two services can wait for both at once, and a request that records
+//! analytics doesn't need to wait for the write. A task started with Tokio directly loses the
+//! application context, so `resolve`, `config` and `once` panic inside it. The functions here
+//! carry the context and tracing span into the task. The
+//! [concurrency guide](https://github.com/laravel/rust-framework/blob/main/docs/tasks.md) walks
+//! through them.
+//!
+//! Use [`join!`] or [`try_join!`] for concurrent work within the calling task, [`spawn`] for an
+//! independently scheduled task, [`spawn_blocking`] for synchronous work, [`background`] for
+//! best-effort work that the application's shutdown waits for, and [`Ticks`] for work that
+//! repeats while the server runs.
+//!
+//! ```no_run
+//! use laravel::task;
+//! # async fn profile(id: i64) -> laravel::Result<String> { Ok(String::new()) }
+//! # async fn orders(id: i64) -> laravel::Result<Vec<i64>> { Ok(Vec::new()) }
+//!
+//! # async fn example(user_id: i64) -> laravel::Result<()> {
+//! let (profile, orders) = task::try_join!(profile(user_id), orders(user_id))?;
+//! # Ok(()) }
+//! ```
 
 pub(crate) mod ticks;
 
@@ -21,15 +38,16 @@ pub use tokio::{join, try_join};
 
 /// Spawn an async task with the caller's context and tracing span.
 ///
-/// The task shares the context, including values and `once` memos, rather than
-/// copying it. Errors and unwind panics come back through Tokio's handle, and
-/// nothing reports them automatically. Dropping the handle detaches the task
-/// but does not cancel it. The server's graceful shutdown does not track this
-/// task. Use [`background`] for managed fire-and-forget work.
+/// Returns Tokio's [`JoinHandle`], which resolves to the task's output.
+///
+/// The task shares the context, including values and `once` memos, rather than copying it.
+/// Errors and unwind panics come back through the handle, and nothing reports them. Dropping the
+/// handle detaches the task but doesn't cancel it. The server's graceful shutdown doesn't wait
+/// for the task. Use [`background`] for fire-and-forget work that shutdown waits for.
 ///
 /// # Panics
 ///
-/// Panics outside the application or without a Tokio runtime.
+/// Panics outside an application context, or without a Tokio runtime.
 ///
 /// ```no_run
 /// async fn example() -> laravel::Result<String> {
@@ -50,15 +68,16 @@ where
 
 /// Run a synchronous closure on Tokio's blocking pool, keeping context and tracing.
 ///
-/// The closure shares the caller's context. Errors and unwind panics arrive
-/// through the handle. Started blocking work cannot be aborted, even if the
-/// caller times out or drops its handle. Limit concurrency for CPU-heavy
-/// workloads, and use an async task for ordinary async I/O. Server shutdown
-/// does not track this work.
+/// Returns Tokio's [`JoinHandle`], which resolves to the closure's return value.
+///
+/// The closure shares the caller's context. Unwind panics come back through the handle. Started
+/// blocking work can't be aborted, even if the caller times out or drops its handle. Limit how
+/// many run at once for CPU-heavy work, and use an async task for ordinary async I/O. Server
+/// shutdown doesn't wait for this work.
 ///
 /// # Panics
 ///
-/// Panics outside the application or without a Tokio runtime.
+/// Panics outside an application context, or without a Tokio runtime.
 ///
 /// ```no_run
 /// async fn example() -> laravel::Result<String> {
@@ -80,22 +99,23 @@ where
 
 /// Schedule best-effort async work, reporting errors and unwind panics.
 ///
-/// The work starts immediately with the caller's shared context and tracing
-/// span. A successful return means admission, not completion. The server
-/// waits for admitted work during graceful shutdown, and
-/// [`Application::run`](crate::Application::run) waits once its console
-/// command finishes. Both cancel the work at the deadline. Background work
-/// is neither after-response deferral nor a durable queue. It has no retries
-/// and no guarantees after the process exits. Nested command invocations,
-/// test command invocations, and custom runtimes do not wait for it.
+/// The work starts straight away, with the caller's shared context and tracing span. `Ok` means
+/// the work started, not that it finished. The exception handler reports its error or panic.
+///
+/// The server waits for started work during graceful shutdown, and
+/// [`Application::run`](crate::Application::run) waits once its console command finishes. Both
+/// cancel the work at the deadline. Nested command invocations, test command invocations, and
+/// custom runtimes don't wait for it. The work isn't deferred until after the response, and it
+/// isn't durable. It has no retries and nothing runs it after the process exits. Use a
+/// [queued job](crate::queue) for work that must happen.
 ///
 /// # Errors
 ///
-/// Fails without a Tokio runtime or when the application has begun to shut down.
+/// Fails without a Tokio runtime, or when the application has begun to shut down.
 ///
 /// # Panics
 ///
-/// Panics outside the application.
+/// Panics outside an application context.
 ///
 /// ```no_run
 /// async fn example() -> laravel::Result<()> {

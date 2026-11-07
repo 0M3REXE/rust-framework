@@ -426,8 +426,9 @@ mod unix {
 impl Console {
     /// Register a synchronous callback for one or more signals during this command.
     ///
-    /// Callbacks run on the command's task, in its application context, whenever it yields, so
-    /// keep them short: request a stop, then finish the work in the command. Multiple traps are
+    /// Callbacks run on the command's task, in its application context, whenever it yields, so a
+    /// slow callback delays the command. Have it request a stop, and finish the work in the
+    /// command. Multiple traps are
     /// additive, and each matching callback receives the signal in registration order. A trapped
     /// signal doesn't stop the command or change its exit status, and the operating system may
     /// coalesce repeated signals. A callback that panics fails the command like a panic in the
@@ -470,11 +471,12 @@ impl Console {
         self.traps.register(self.is_captured(), signals.into(), callback)
     }
 
-    /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.
-    /// Captured tests never install signal handlers, so in tests this future stays pending.
-    /// Create the future before borrowing the console for progress. Use it around
-    /// asynchronous work, after prompts have completed.
-    /// For graceful shutdown callbacks, use [`trap`](Self::trap).
+    /// Return a future that completes on Ctrl+C or, on Unix, `SIGTERM`.
+    ///
+    /// The future doesn't borrow the console, so create it before you start a spinner or progress
+    /// bar, and use it around async work after your prompts. In tests, which install no signal
+    /// handlers, it never completes. To run a callback on a signal instead, use
+    /// [`trap`](Self::trap).
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {

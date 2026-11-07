@@ -8,9 +8,11 @@ use super::CurrentRoute;
 use super::params_de::Parameters;
 use crate::error::{Error, abort};
 
-/// Domain and path parameters, parsed into a type, with Laravel Rust's errors.
-/// Optional parameters can be `Option` fields in a deserializable struct,
-/// or `Option` elements of a tuple, which are `None` when they're absent.
+/// A handler argument that parses the route's domain and path parameters into `T`.
+///
+/// `T` may be one value, a tuple in parameter order, or a deserializable struct whose fields
+/// name the parameters. Optional parameters can be `Option` fields or `Option` tuple elements,
+/// which are `None` when the request leaves them out.
 ///
 /// ```
 /// use laravel::routing::Params;
@@ -29,12 +31,12 @@ use crate::error::{Error, abort};
 /// }
 /// ```
 ///
-/// A parameter that doesn't parse, such as `/users/taylor` for a `u64`, is a
-/// `404`, since there's no such page. Domain parameters precede path parameters in tuples.
-/// Parameters that don't fit the type at all are a mistake in the route, so
-/// they're a `500`. Examples are two parameters for one, a struct field the
-/// route has no parameter for, or an absent parameter for a tuple element
-/// that isn't an `Option`.
+/// Domain parameters come before path parameters in tuples.
+///
+/// A parameter that doesn't parse, such as `/users/taylor` for a `u64`, is a `404`, since
+/// there's no such page. Parameters that don't fit `T` at all are a mistake in the route, so
+/// they're a `500`: two parameters for one value, a struct field the route has no parameter
+/// for, or an absent parameter for a tuple element that isn't an `Option`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Params<T>(pub T);
 

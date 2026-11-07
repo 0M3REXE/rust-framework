@@ -1,5 +1,5 @@
-//! The [prelude](crate::prelude) plus the test clients' traits, so tests can send requests,
-//! run commands and jobs, and check the database with one import:
+//! The [prelude](crate::prelude) plus the traits that give an [`Application`] its test methods,
+//! so one import lets a test send requests, run commands and jobs, and check the database:
 //!
 //! ```
 //! use laravel::testing::prelude::*;

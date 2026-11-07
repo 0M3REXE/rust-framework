@@ -382,7 +382,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 #create_builder(::laravel::model::CreateBuilder::new())
             }
 
-            /// Delete the rows whose keys are in `keys`, one model at a time, and return how many were deleted.
+            /// Find the models whose keys are in `keys`, then delete each one as `delete` does, with
+            /// its `deleting` hook and `Deleted` event. Returns how many rows were deleted.
             #[track_caller]
             #vis fn destroy(
                 keys: impl ::core::iter::IntoIterator<Item = #key_ty>,

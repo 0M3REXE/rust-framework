@@ -11,11 +11,11 @@ use futures_util::future::BoxFuture;
 use crate::error::Result;
 use crate::http::Request;
 
-/// Keeps session payloads by session ID.
+/// Keeps session payloads by session ID, for a session driver of your own.
 ///
-/// Laravel Rust has file, [memory](MemoryStore), database and Redis drivers. A package adds another, such as Memcached, by implementing this
-/// trait and registering a named factory
-/// with [`Drivers::extend`](super::Drivers::extend):
+/// The built-in drivers are `cookie`, `file`, [`memory`](MemoryStore), `database`, and `redis`.
+/// A package adds another, such as Memcached, by implementing this trait and registering a named
+/// factory with [`Drivers::extend`](super::Drivers::extend):
 ///
 /// ```
 /// use std::time::Duration;
@@ -50,28 +50,26 @@ use crate::http::Request;
 /// }
 /// ```
 ///
-/// Payloads are already serialized, and encrypted when `SESSION_ENCRYPT` is on.
-/// IDs are 40 ASCII letters and digits, so they're safe in file names and keys.
+/// Payloads arrive serialized, and encrypted when `SESSION_ENCRYPT` is on. IDs are 40 ASCII
+/// letters and digits, so they're safe in file names and keys.
 pub trait SessionStore: Send + Sync + 'static {
-    /// The payload of a session that hasn't been idle longer than `lifetime`.
+    /// The payload of the session `id`, or `None` when it's missing or has been idle longer
+    /// than `lifetime`.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be read. A missing or expired session
-    /// isn't an error. It's `None`.
+    /// Fails when the store can't be read. A missing or expired session isn't an error.
     fn read(&self, id: &str, lifetime: Duration) -> impl Future<Output = Result<Option<String>>> + Send;
 
-    /// Store a session's payload. Stores that expire data themselves can
-    /// use `lifetime`, and stores that keep who a session belongs to can
-    /// use `identity`, from the request saving it.
+    /// Store a session's payload. Stores that expire data themselves may use `lifetime`, and
+    /// stores that keep who a session belongs to may use `identity`, from the request saving it.
     ///
-    /// `write` is [`Write::Existing`] when [`read`](Self::read) found the
-    /// session at the start of the request. Another request may have destroyed
-    /// the session since then, such as by logging out. If the store can write
-    /// only to a session that's still stored, it should, so the destroyed
-    /// session stays destroyed, as the built-in stores do. For
-    /// [`Write::New`], such as for a new or regenerated ID, the store creates
-    /// the session or overwrites an expired copy.
+    /// `write` is [`Write::Existing`] when [`read`](Self::read) found the session at the start
+    /// of the request. Another request may have destroyed the session since then, such as by
+    /// logging out. If the store can write only to a session that's still stored, it should, so
+    /// the destroyed session stays destroyed, as the built-in stores do. For [`Write::New`],
+    /// such as for a new or regenerated ID, the store creates the session or overwrites an
+    /// expired copy.
     ///
     /// # Errors
     ///
@@ -85,19 +83,20 @@ pub trait SessionStore: Send + Sync + 'static {
         write: Write,
     ) -> impl Future<Output = Result<()>> + Send;
 
-    /// Remove a session, such as after its ID was regenerated.
+    /// Remove the session `id`, such as after its ID was regenerated.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be written. A missing session isn't an error.
     fn destroy(&self, id: &str) -> impl Future<Output = Result<()>> + Send;
 
-    /// Remove every session of the user whose ID is `user_id`, as
-    /// [`Identity::user_id`] gives it, except the session `except`. Laravel Rust
-    /// calls it when a user changes or resets their password, after it writes
-    /// the current session. Does nothing by default, for stores that can't find
-    /// sessions by user. Those sessions stay stored, but they can't log the
-    /// user in, because they hold the old password's fingerprint.
+    /// Remove every session of the user whose ID is `user_id`, as [`Identity::user_id`] gives
+    /// it, except the session `except`.
+    ///
+    /// The framework calls it after writing the current session when a user changes or resets
+    /// their password. The default does nothing, for stores that can't find sessions by user.
+    /// Those sessions stay stored, but they can't log the user in, because they hold the old
+    /// password's fingerprint.
     ///
     /// # Errors
     ///
@@ -107,9 +106,9 @@ pub trait SessionStore: Send + Sync + 'static {
         async { Ok(()) }
     }
 
-    /// Remove sessions idle longer than `lifetime`, now and then, as the
-    /// session config's lottery decides. Does nothing by default, for
-    /// stores that expire data themselves.
+    /// Remove sessions idle longer than `lifetime`. [`StartSession`](super::StartSession) calls
+    /// it on the requests that the session config's lottery picks. The default does nothing,
+    /// for stores that expire data themselves.
     ///
     /// # Errors
     ///
@@ -123,7 +122,8 @@ pub trait SessionStore: Send + Sync + 'static {
 /// Whether a [`SessionStore::write`] saves a session the request read, or a new one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Write {
-    /// The request read the session from the store, though another request may have destroyed it since.
+    /// The request read the session from the store, though another request may have destroyed
+    /// it since.
     Existing,
     /// The session is new, or has a regenerated ID, so the store hasn't seen it.
     New,
@@ -158,10 +158,10 @@ impl<S: SessionStore> SessionStore for Arc<S> {
     }
 }
 
-/// Who a session belongs to, as of the request saving it: the client's IP
-/// address and user agent, and the ID of the user logged in with the
-/// session. Stores may keep it so users can see where they're signed
-/// in, as the `database` driver does.
+/// Who a session belongs to, as of the request saving it: the client's IP address and user
+/// agent, and the ID of the user logged in with the session.
+///
+/// Stores may keep it so users can see where they're signed in, as the `database` driver does.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identity {
     ip_address: Option<IpAddr>,
@@ -187,19 +187,20 @@ impl Identity {
         }
     }
 
-    /// The client's IP address, as [`Request::ip`] reports it.
+    /// The client's IP address, as [`Request::ip`] reports it, or `None` when it's unknown.
     pub fn ip_address(&self) -> Option<IpAddr> {
         self.ip_address
     }
 
-    /// The client's `User-Agent` header, up to its first 500 characters.
+    /// The client's `User-Agent` header, up to its first 500 characters, or `None` when the
+    /// request has none.
     pub fn user_agent(&self) -> Option<&str> {
         self.user_agent.as_deref()
     }
 
     /// The ID of the user logged in with the session, through the
     /// [session guard](crate::auth::AuthConfig::session), as it serializes, such as a number or a
-    /// string. `None` for a guest.
+    /// string, or `None` for a guest.
     pub fn user_id(&self) -> Option<&serde_json::Value> {
         self.user_id.as_ref()
     }
@@ -311,6 +312,7 @@ fn is_expired(modified: SystemTime, lifetime: Duration) -> bool {
 }
 
 /// Keeps sessions in memory, for tests. This store is the `memory` driver.
+///
 /// Clones share the sessions, which are lost when the process exits.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryStore {

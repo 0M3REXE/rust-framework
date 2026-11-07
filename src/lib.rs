@@ -1,6 +1,11 @@
 //! # Laravel Rust
 //!
-//! A full-stack Rust web framework.
+//! A full-stack web framework for Rust.
+//!
+//! Most web applications need the same things: routing, validation, sessions, a database,
+//! queues, mail, and tests that exercise them. Laravel Rust provides them in one crate,
+//! configured from the environment. This application serves a home page and a form handler
+//! that redirects back to it:
 //!
 //! ```no_run
 //! use std::process::ExitCode;
@@ -31,9 +36,29 @@
 //! }
 //! ```
 //!
+//! [`Application`] is where an application starts, and the [`prelude`] imports the types and
+//! traits most handlers use. The [documentation](https://github.com/laravel/rust-framework/blob/main/docs/README.md)
+//! has a guide for each feature.
+//!
 //! Laravel Rust is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any
 //! Axum extractor or tower layer works. The crate re-exports [`axum`] for applications that need
 //! to use Axum directly.
+//!
+//! # Features
+//!
+//! | Feature | Enables |
+//! | --- | --- |
+//! | `inertia` (default) | [Inertia](https://inertiajs.com) pages, in `laravel::inertia` |
+//! | `minijinja` (default) | `.html` views in Jinja's syntax, rendered by MiniJinja |
+//! | `database-sqlite`, `database-postgres`, `database-mysql` | Database connections for each driver, in `laravel::db`, and models in `laravel::model` |
+//! | `redis` | Redis connections, in `laravel::redis`, and the `redis` cache store, session driver, and queue driver |
+//! | `s3` | S3-compatible file storage |
+//! | `sqs` | The `sqs` and `cloud` queue drivers |
+//! | `ses` | The `ses` mail transport |
+//! | `opentelemetry` | Trace export over OTLP, configured by the `OTEL_*` variables |
+//!
+//! Enabling `database` without a driver feature is a compile error, so enable a driver feature
+//! instead.
 
 #![warn(missing_docs)]
 
@@ -107,7 +132,7 @@ pub use axum;
 #[doc(hidden)]
 pub use inventory as __inventory;
 /// Embed a directory's files in the binary, relative to the crate's
-/// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
+/// `Cargo.toml`, as an [`Embedded`](embed::Embedded): `laravel::embed!("resources/views")`.
 pub use laravel_rust_macros::embed;
 
 /// Run a synchronous or asynchronous unit test, or an application test.
@@ -198,7 +223,8 @@ pub use crate::view::view;
 /// keyed by its arguments. A request is one context, and so are a command and each
 /// [`Application::scope`](crate::Application::scope).
 ///
-/// The attribute is [`once`](fn@crate::once) and [`once_for`] for a whole function. Later calls with equal
+/// The attribute applies [`once`](fn@crate::once) to a whole function, keyed by its arguments as
+/// [`once_for`] is. Later calls with equal
 /// arguments get a clone of the first call's result, and calls running at the same time share
 /// one computation, even when one of them stops waiting. A result that's an error is remembered
 /// too.

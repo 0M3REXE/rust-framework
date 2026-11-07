@@ -1,10 +1,14 @@
-//! Run external processes: build a command, run it or start it, and read its
-//! result, with fakes for tests.
+//! Run other programs, such as `git`, `ffmpeg`, or a build script, and read what they wrote.
 //!
-//! Commands are lists of arguments, passed to the program without a shell, so
-//! input can't change what runs. [`Process::shell`] opts in to a shell for
-//! pipes and globs. Processes start in the application's base path, inherit its
-//! environment, and time out after 60 seconds.
+//! [`run`] runs a command and waits for its [`ProcessResult`]. [`Process`] sets options first,
+//! and [`Process::start`] returns a [`RunningProcess`] you can read from, signal, or stop while it
+//! runs. [`fake`] replaces processes in tests. The
+//! [processes guide](https://github.com/laravel/rust-framework/blob/main/docs/processes.md)
+//! walks through each of these.
+//!
+//! Commands are lists of arguments, passed to the program without a shell, so input can't change
+//! what runs. [`Process::shell`] opts in to a shell for pipes and globs. Processes start in the
+//! application's base path, inherit its environment, and time out after 60 seconds.
 //!
 //! ```no_run
 //! use laravel::process::{self, Process};
@@ -28,10 +32,10 @@
 //!
 //! A run returns once the process exits. It doesn't wait for programs the process started in the
 //! background, such as a server launched with `&`, and its result leaves out what they write
-//! afterward. Passing a whole command line as one argument, such as `Process::new(["node
-//! report.js"])`, fails to start, with an error that says to split the arguments. Without an
-//! inherited `PATH`, Unix looks for the program in a short default list of directories. A negative
-//! timeout counts as zero.
+//! afterward. Passing a whole command line as one argument, such as
+//! `Process::new(["node report.js"])`, fails to start, with an error that says to split the
+//! arguments. Without an inherited `PATH`, Unix looks for the program in a short default list of
+//! directories. A zero or negative timeout means no timeout.
 //!
 //! On Unix, each process leads its own process group. Signals, [`RunningProcess::stop`],
 //! timeouts, and dropping the process reach the whole group, so they also stop the programs it
@@ -74,19 +78,19 @@ use driver::Sink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Run a command and wait for its result, with the default options.
+/// Run a command with the default options and wait for its result.
 ///
-/// The shorthand for [`Process::new(command).run()`](Process::run). A non-zero
-/// exit is a result, not an error. Chain
-/// [`ensure_successful`](ProcessResult::ensure_successful) to turn it into an error.
+/// The same as [`Process::new(command).run()`](Process::run). A non-zero exit is a result, not an
+/// error. Chain [`ensure_successful`](ProcessResult::ensure_successful) to turn it into one.
 ///
 /// # Errors
 ///
-/// Fails when the process can't start, times out, or its output can't be read.
+/// Fails when the process can't start, times out, or its output can't be read. While
+/// [faked](fake), it also fails for a stray process or for a sequence that has run out.
 ///
 /// # Panics
 ///
-/// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
+/// Panics outside a request, a command, or [`Application::scope`](crate::Application::scope).
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
@@ -166,10 +170,10 @@ impl Process {
         }
     }
 
-    /// A command line run by the system's shell: `sh -c` on Unix, `cmd /S /C` on Windows.
+    /// A command line run by the system's shell: `sh -c` on Unix, `cmd /C` on Windows.
     ///
-    /// Use it for pipes, redirects and globs. Never interpolate untrusted input
-    /// into the script. Pass the input to [`Process::new`] as an argument instead.
+    /// Use it for pipes, redirects, and globs. Never interpolate untrusted input into the script.
+    /// Pass the input to [`Process::new`] as an argument instead.
     ///
     /// ```
     /// use laravel::process::Process;
@@ -193,10 +197,10 @@ impl Process {
         self
     }
 
-    /// Stop the process with [`ProcessTimedOut`] once it has run this long, such as
-    /// `5.minutes()` with [`ToSpan`](crate::time::ToSpan) in scope, or a
-    /// `std::time::Duration`. Defaults to 60 seconds. A zero timeout means no
-    /// timeout, like [`forever`](Self::forever).
+    /// Kill the process and fail with [`ProcessTimedOut`] once it has run this long.
+    ///
+    /// Takes a span such as `5.minutes()` or a `std::time::Duration`. Defaults to 60 seconds. A
+    /// zero or negative timeout means no timeout, like [`forever`](Self::forever).
     ///
     /// ```
     /// use laravel::process::Process;
@@ -209,15 +213,19 @@ impl Process {
         self
     }
 
-    /// Let the process run for as long as it takes.
+    /// Remove the timeout, so the process runs until it exits.
+    ///
+    /// An [`idle_timeout`](Self::idle_timeout) still applies.
     pub fn forever(mut self) -> Self {
         self.invocation.timeout = None;
         self
     }
 
-    /// Stop the process with [`ProcessTimedOut`] once it has gone this long without
-    /// any output, such as `30.seconds()` or a `std::time::Duration`. A zero
-    /// idle timeout means no idle timeout.
+    /// Kill the process and fail with [`ProcessTimedOut`] once it has gone this long without
+    /// writing any output.
+    ///
+    /// Takes a span such as `30.seconds()` or a `std::time::Duration`. There's no idle timeout by
+    /// default, and a zero or negative one means none.
     pub fn idle_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
         self.invocation.idle_timeout = limit(timeout);
         self
@@ -232,7 +240,7 @@ impl Process {
         self
     }
 
-    /// Set several environment variables for the process.
+    /// Set several environment variables for the process, as [`env`](Self::env) does.
     pub fn envs<I, K, V>(mut self, variables: I) -> Self
     where
         I: IntoIterator<Item = (K, V)>,
@@ -278,10 +286,11 @@ impl Process {
         self
     }
 
-    /// Don't keep the process's output in its result, to save memory.
+    /// Leave the output out of the process's result, so a process that writes a lot doesn't hold
+    /// it all in memory.
     ///
-    /// [`on_output`](Self::on_output) and [`RunningProcess::chunks`] still
-    /// receive all of it.
+    /// [`ProcessResult::output`] and [`ProcessResult::error_output`] are empty. [`on_output`](Self::on_output)
+    /// and [`RunningProcess::chunks`] still receive every chunk.
     pub fn quietly(mut self) -> Self {
         self.quietly = true;
         self
@@ -289,10 +298,11 @@ impl Process {
 
     /// Call a function with each chunk of output as soon as it's read.
     ///
-    /// Chunks from standard output and standard error arrive in the order they
-    /// were read, exactly as the process wrote them. A chunk may hold part of a
-    /// line, or several lines. For async work with each chunk,
-    /// [start](Self::start) the process and read its [`chunks`](RunningProcess::chunks).
+    /// Chunks from standard output and standard error arrive in the order they were read, exactly
+    /// as the process wrote them. A chunk may hold part of a line, or several lines. The callback
+    /// runs on the task that reads the output, so a slow callback delays reading. For async work
+    /// with each chunk, [start](Self::start) the process and read its
+    /// [`chunks`](RunningProcess::chunks).
     ///
     /// ```no_run
     /// use laravel::process::{OutputKind, Process};
@@ -327,7 +337,7 @@ impl Process {
     ///
     /// # Panics
     ///
-    /// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
+    /// Panics outside a request, a command, or [`Application::scope`](crate::Application::scope).
     #[track_caller]
     pub fn run(self) -> impl Future<Output = Result<ProcessResult>> + Send {
         let caller = Location::caller();
@@ -351,10 +361,10 @@ impl Process {
         }
     }
 
-    /// Start the process and return while it runs.
+    /// Start the process and return a [`RunningProcess`] while it runs.
     ///
-    /// A background task reads the output, so the process never waits on a full pipe.
-    /// Dropping the [`RunningProcess`] kills the process.
+    /// A background task reads the output, so the process never waits on a full pipe. Dropping
+    /// the [`RunningProcess`] kills the process.
     ///
     /// ```no_run
     /// use laravel::process::Process;
@@ -375,7 +385,7 @@ impl Process {
     ///
     /// # Panics
     ///
-    /// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
+    /// Panics outside a request, a command, or [`Application::scope`](crate::Application::scope).
     #[track_caller]
     pub fn start(self) -> Result<RunningProcess> {
         let context = Context::expect("laravel::process::Process::start()");
@@ -457,8 +467,8 @@ impl fmt::Debug for Invocation {
 }
 
 impl Invocation {
-    /// The command line. It is the arguments quoted for a shell, such as
-    /// `ls -la 'my files'`, or a [shell](Process::shell) script as written.
+    /// The command line: the arguments quoted for a shell, such as `ls -la 'my files'`, or a
+    /// [shell](Process::shell) script as written. Fake patterns and assertions match against it.
     pub fn command(&self) -> &str {
         &self.command
     }
@@ -498,7 +508,9 @@ impl Invocation {
         self.idle_timeout.map(ExactDuration::from)
     }
 
-    /// The value set for an environment variable with [`Process::env`], if any.
+    /// The value set for an environment variable with [`Process::env`] or [`Process::envs`].
+    ///
+    /// Returns `None` for an inherited variable, or one removed with [`Process::env_remove`].
     pub fn env(&self, name: impl AsRef<OsStr>) -> Option<&OsStr> {
         self.env.get(name.as_ref()).and_then(Option::as_deref)
     }

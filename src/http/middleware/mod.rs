@@ -1,5 +1,12 @@
-//! Middleware: code that runs around the handling of a request, and the
-//! framework's own middleware.
+//! The framework's own middleware, for the checks most applications need on every request.
+//!
+//! The defaults that [`MiddlewareConfig`](super::MiddlewareConfig) installs live here, such as
+//! [`TrustHosts`], [`TrimStrings`], and [`PreventRequestForgery`], along with middleware you
+//! attach yourself: [`Throttle`], [`ValidateSignature`], [`CacheHeaders`], and the limits
+//! [`LimitBody`], [`LimitUploads`], and [`Timeout`]. The [`Middleware`](super::Middleware) trait
+//! and [`#[middleware]`](macro@super::middleware) attribute for writing your own are in
+//! [`laravel::http`](super). See the
+//! [middleware guide](https://github.com/laravel/rust-framework/blob/main/docs/middleware.md).
 
 pub(crate) mod cache;
 mod cors;

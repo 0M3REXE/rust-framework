@@ -39,11 +39,11 @@ use crate::time::ExactDuration;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cache {
-    /// The name of the store the `laravel::cache` helpers use.
+    /// The name of the store the `laravel::cache` helpers use unless you name another.
     pub default: String,
     /// Prepended to every key, so applications sharing a store don't collide.
     pub prefix: String,
-    /// Store definitions, keyed by arbitrary application-defined names.
+    /// The stores, by name.
     pub stores: BTreeMap<String, StoreConfig>,
 }
 
@@ -66,7 +66,7 @@ impl Default for Cache {
 }
 
 impl Cache {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         let mut cache = Self::default();
         cache.default = env.get("CACHE_STORE").unwrap_or(cache.default);
@@ -80,7 +80,7 @@ impl Cache {
         cache
     }
 
-    /// Add a named store, replacing any store with the same name.
+    /// Adds a named store, replacing any store with the same name.
     ///
     /// ```
     /// use laravel::config::cache::{Cache, DatabaseStore, StoreConfig};
@@ -194,7 +194,7 @@ pub struct CustomStore {
 }
 
 impl CustomStore {
-    /// Give the store settings of the driver's own type, for a driver that several stores
+    /// Gives the store settings of the driver's own type, for a driver that several stores
     /// use differently.
     ///
     /// ```
@@ -288,35 +288,35 @@ impl DatabaseStore {
         }
     }
 
-    /// Use a named database connection rather than the default one.
+    /// Uses a named database connection rather than the default one.
     #[must_use]
     pub fn connection(mut self, name: impl Into<String>) -> Self {
         self.connection = Some(name.into());
         self
     }
 
-    /// Use another table.
+    /// Uses another table, optionally qualified by its schema.
     #[must_use]
     pub fn table(mut self, table: impl Into<String>) -> Self {
         self.table = table.into();
         self
     }
 
-    /// Keep locks on a named database connection rather than the store's.
+    /// Keeps locks on a named database connection rather than the store's.
     #[must_use]
     pub fn lock_connection(mut self, name: impl Into<String>) -> Self {
         self.lock_connection = Some(name.into());
         self
     }
 
-    /// Keep locks in another table.
+    /// Keeps locks in another table.
     #[must_use]
     pub fn lock_table(mut self, table: impl Into<String>) -> Self {
         self.lock_table = table.into();
         self
     }
 
-    /// Delete expired values and locks in the background at most this often, such as
+    /// Deletes expired values and locks in the background at most this often, such as
     /// `30.minutes()` with [`ToSpan`](crate::time::ToSpan) in scope. The processes sharing the
     /// tables prune once per interval between them. After one process prunes, the others skip
     /// pruning until the interval passes. A zero interval turns pruning off.
@@ -334,7 +334,7 @@ impl DatabaseStore {
         self
     }
 
-    /// Never delete expired values and locks in the background. Run `cache:prune` yourself,
+    /// Turns off deleting expired values and locks in the background. Run `cache:prune` yourself,
     /// such as from the scheduler, to delete them.
     #[must_use]
     pub const fn without_pruning(mut self) -> Self {
@@ -393,14 +393,14 @@ impl RedisStore {
         }
     }
 
-    /// Use another Redis connection.
+    /// Uses another Redis connection.
     #[must_use]
     pub fn connection(mut self, name: impl Into<String>) -> Self {
         self.connection = name.into();
         self
     }
 
-    /// Keep locks on another Redis connection.
+    /// Keeps locks on another Redis connection.
     #[must_use]
     pub fn lock_connection(mut self, name: impl Into<String>) -> Self {
         self.lock_connection = name.into();

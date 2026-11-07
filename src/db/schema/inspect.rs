@@ -130,11 +130,12 @@ pub enum TypeKind {
 }
 
 impl<'a> Schema<'a> {
-    /// Whether a table exists. A name such as `"analytics.events"` looks in another PostgreSQL
+    /// Return whether a table exists. A name such as `"analytics.events"` looks in another PostgreSQL
     /// schema, MySQL database, or attached SQLite database.
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn has_table(self, table: impl Into<String>) -> BoxFuture<'a, Result<bool>> {
         let location = Location::caller();
@@ -167,10 +168,11 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// Whether a table has a column, ignoring case.
+    /// Return whether a table has a column, ignoring case.
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn has_column(self, table: impl Into<String>, column: impl Into<String>) -> BoxFuture<'a, Result<bool>> {
         let columns = self.columns(table);
@@ -183,7 +185,7 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// Whether a table has an index or primary key with this name, ignoring case, or on exactly
+    /// Return whether a table has an index or primary key with this name, ignoring case, or on exactly
     /// these columns, in order.
     ///
     /// ```no_run
@@ -194,7 +196,8 @@ impl<'a> Schema<'a> {
     /// ```
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn has_index(self, table: impl Into<String>, index: impl IntoIndexName) -> BoxFuture<'a, Result<bool>> {
         let indexes = self.indexes(table);
@@ -202,11 +205,12 @@ impl<'a> Schema<'a> {
         Box::pin(async move { Ok(indexes.await?.iter().any(|other| other.is(&index))) })
     }
 
-    /// Whether a table has a unique index or primary key with this name, ignoring case, or on
+    /// Return whether a table has a unique index or primary key with this name, ignoring case, or on
     /// exactly these columns, in order.
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn has_unique(self, table: impl Into<String>, index: impl IntoIndexName) -> BoxFuture<'a, Result<bool>> {
         let indexes = self.indexes(table);
@@ -219,7 +223,7 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// Whether a table has every one of these columns, ignoring case.
+    /// Return whether a table has every one of these columns, ignoring case.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
@@ -230,7 +234,8 @@ impl<'a> Schema<'a> {
     /// ```
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn has_columns(self, table: impl Into<String>, columns: impl IntoColumns) -> BoxFuture<'a, Result<bool>> {
         let existing = self.columns(table);
@@ -243,11 +248,12 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// Whether a view exists, ignoring case. A name such as `"analytics.daily_signups"` looks in
+    /// Return whether a view exists, ignoring case. A name such as `"analytics.daily_signups"` looks in
     /// another PostgreSQL schema or MySQL database.
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn has_view(self, view: impl Into<String>) -> BoxFuture<'a, Result<bool>> {
         let location = Location::caller();
@@ -259,11 +265,12 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// The views of the PostgreSQL schemas on the search path, of the connection's MySQL or
+    /// Return the views of the PostgreSQL schemas on the search path, of the connection's MySQL or
     /// MariaDB database, or of the SQLite `main` database, by name.
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn views(self) -> BoxFuture<'a, Result<Vec<View>>> {
         let location = Location::caller();
@@ -271,7 +278,7 @@ impl<'a> Schema<'a> {
         Box::pin(async move { views(&mut on, None, location).await })
     }
 
-    /// A table's foreign keys. SQLite doesn't report their names.
+    /// Return a table's foreign keys. SQLite doesn't report their names.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
@@ -281,7 +288,8 @@ impl<'a> Schema<'a> {
     /// ```
     ///
     /// # Errors
-    /// Fails on query errors. A missing table has no foreign keys.
+    ///
+    /// Returns an error when the query fails. A missing table has no foreign keys.
     #[track_caller]
     pub fn foreign_keys(self, table: impl Into<String>) -> BoxFuture<'a, Result<Vec<ForeignKey>>> {
         let location = Location::caller();
@@ -343,12 +351,12 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// The user-defined types of the PostgreSQL schemas on the search path, such as enums and
+    /// Return the user-defined types of the PostgreSQL schemas on the search path, such as enums and
     /// domains, without the array types PostgreSQL creates for each.
     ///
     /// # Errors
-    /// Fails on query errors, and on databases other than PostgreSQL, which have no user-defined
-    /// types.
+    /// Returns an error when the query fails, and on databases other than PostgreSQL, which have
+    /// no user-defined types.
     #[track_caller]
     pub fn types(self) -> BoxFuture<'a, Result<Vec<UserType>>> {
         let location = Location::caller();
@@ -392,7 +400,7 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// The tables of the PostgreSQL schemas on the search path, of the connection's MySQL or
+    /// Return the tables of the PostgreSQL schemas on the search path, of the connection's MySQL or
     /// MariaDB database, or of the SQLite `main` database, by name.
     ///
     /// ```no_run
@@ -402,7 +410,8 @@ impl<'a> Schema<'a> {
     /// ```
     ///
     /// # Errors
-    /// Fails on query errors.
+    ///
+    /// Returns an error when the query fails.
     #[track_caller]
     pub fn tables(self) -> BoxFuture<'a, Result<Vec<Table>>> {
         let location = Location::caller();
@@ -438,7 +447,7 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// A table's columns, in order.
+    /// Return a table's columns, in order.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
@@ -449,7 +458,8 @@ impl<'a> Schema<'a> {
     /// ```
     ///
     /// # Errors
-    /// Fails on query errors. A missing table has no columns.
+    ///
+    /// Returns an error when the query fails. A missing table has no columns.
     #[track_caller]
     pub fn columns(self, table: impl Into<String>) -> BoxFuture<'a, Result<Vec<Column>>> {
         let location = Location::caller();
@@ -501,10 +511,11 @@ impl<'a> Schema<'a> {
         })
     }
 
-    /// A table's indexes and primary key, by name.
+    /// Return a table's indexes and primary key, by name.
     ///
     /// # Errors
-    /// Fails on query errors. A missing table has no indexes.
+    ///
+    /// Returns an error when the query fails. A missing table has no indexes.
     #[track_caller]
     pub fn indexes(self, table: impl Into<String>) -> BoxFuture<'a, Result<Vec<Index>>> {
         let location = Location::caller();

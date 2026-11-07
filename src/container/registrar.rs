@@ -48,11 +48,13 @@ pub(crate) struct Binding {
     pub(super) kind: Kind,
 }
 
-/// Declares services and subsystem definitions, in
-/// [`ServiceProvider::register`](crate::foundation::ServiceProvider::register).
+/// Registers services and subsystem definitions, such as routes, commands, and drivers.
 ///
-/// The config is final by then, so a provider can decide which services to
-/// register, or which implementation to build:
+/// A provider receives a `Registrar` in
+/// [`ServiceProvider::register`](crate::foundation::ServiceProvider::register), and so does
+/// a callback given to [`with_services`](crate::foundation::ApplicationBuilder::with_services).
+/// Registering a type again replaces its earlier registration. The configuration is final by
+/// then, so you can decide which services to register, or which implementation to build:
 ///
 /// ```
 /// use std::sync::Arc;
@@ -153,30 +155,32 @@ impl Registrar {
         self.instance(events);
     }
 
-    /// The application's configuration, after every config file has run.
+    /// Returns the application's final configuration, after every config file has run.
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
     }
 
-    /// Register event listeners before automatic application discovery and application callbacks.
+    /// Returns the event dispatcher, to register listeners. These listeners register before the
+    /// application's discovered listeners and its `with_events` callbacks.
     pub const fn events(&mut self) -> &mut Dispatcher {
         &mut self.events
     }
 
-    /// Register named session factories. Only the selected factory runs, when a request first uses the session.
+    /// Returns the session drivers, to register a named session factory. Only the configured
+    /// driver's factory runs, when a request first uses the session.
     pub const fn sessions(&mut self) -> &mut Drivers {
         &mut self.sessions
     }
 
-    /// Register named feature store drivers. Only the selected driver's factory runs, when the
-    /// application boots.
+    /// Returns the feature store drivers, to register a named driver. Only the configured driver's
+    /// factory runs, when the application boots.
     pub const fn features(&mut self) -> &mut crate::feature::Drivers {
         &mut self.features
     }
 
-    /// Register named cache drivers. A driver's factory creates each store that uses the driver
-    /// when the store is first used.
+    /// Returns the cache drivers, to register a named driver. The driver's factory creates each
+    /// store that uses the driver when the store is first used.
     ///
     /// ```
     /// use laravel::{cache::MemoryStore, container::Registrar, foundation::ServiceProvider};
@@ -191,8 +195,8 @@ impl Registrar {
         &mut self.cache
     }
 
-    /// Register named mail transports. A driver's factory creates the transport of each mailer
-    /// that uses the driver on the mailer's first send.
+    /// Returns the mail drivers, to register a named transport. The driver's factory creates the
+    /// transport of each mailer that uses the driver on the mailer's first send.
     ///
     /// ```
     /// use laravel::container::Registrar;
@@ -219,45 +223,51 @@ impl Registrar {
         &mut self.mail
     }
 
-    /// Register named queue drivers. A driver's factory creates the driver of each connection
-    /// that uses it, when a job is first pushed to the connection or a worker first works it.
-    /// See [`Drivers`](crate::queue::Drivers) for writing a driver.
+    /// Returns the queue drivers, to register a named driver. The driver's factory creates the
+    /// driver of each connection that uses it, when a job is first pushed to the connection or a
+    /// worker first works it. See [`Drivers`](crate::queue::Drivers) for writing a driver.
     pub const fn queue(&mut self) -> &mut crate::queue::Drivers {
         &mut self.queue
     }
 
-    /// Register routes and package assets before application routing callbacks.
+    /// Returns the routing definition, to register routes and package assets. These register
+    /// before the application's routing callbacks.
     pub const fn routing(&mut self) -> &mut Routing {
         &mut self.routing
     }
 
-    /// Configure middleware before application middleware callbacks.
+    /// Returns the middleware configuration. Changes made here apply before the application's
+    /// middleware callbacks.
     pub const fn middleware(&mut self) -> &mut MiddlewareConfig {
         &mut self.middleware
     }
 
-    /// Register view engines, namespaces and shared data before application view callbacks.
+    /// Returns the view configuration, to register view engines, namespaces, and shared data.
+    /// These register before the application's view callbacks.
     pub const fn views(&mut self) -> &mut ViewConfig {
         &mut self.views
     }
 
-    /// Register tracing layers before application logging callbacks.
+    /// Returns the log layers, to register `tracing` layers. These register before the
+    /// application's logging callbacks.
     pub const fn logging(&mut self) -> &mut LogLayers {
         &mut self.logging
     }
 
-    /// Register error reporting and rendering before application exception callbacks.
+    /// Returns the exception configuration, to register how errors are reported and rendered.
+    /// These register before the application's exception callbacks.
     pub const fn exceptions(&mut self) -> &mut Exceptions {
         &mut self.exceptions
     }
 
-    /// Set head defaults and error metadata before application head callbacks, so the
-    /// application's settings win.
+    /// Returns the head configuration, to set head defaults and error page metadata. The
+    /// application's head callbacks run later, so their settings win.
     pub const fn head(&mut self) -> &mut HeadConfig {
         &mut self.head
     }
 
-    /// Register commands before application command callbacks.
+    /// Returns the console commands, to register commands. These register before the
+    /// application's command callbacks.
     ///
     /// ```
     /// use laravel::{container::Registrar, foundation::ServiceProvider, console::clap};
@@ -278,7 +288,8 @@ impl Registrar {
         &mut self.commands
     }
 
-    /// Append scheduled tasks before application schedule callbacks.
+    /// Returns the schedule, to add scheduled tasks. These come before the application's schedule
+    /// callbacks.
     ///
     /// ```
     /// use laravel::{container::Registrar, foundation::ServiceProvider};
@@ -293,7 +304,8 @@ impl Registrar {
         &mut self.schedule
     }
 
-    /// Add ticks, which repeat while the application serves, before the application's.
+    /// Returns the ticks, to add work that repeats while the application serves. These come before
+    /// the application's ticks.
     ///
     /// ```
     /// use laravel::time::ToSpan;
@@ -309,8 +321,9 @@ impl Registrar {
         &mut self.ticks
     }
 
-    /// Register a package's migrations, which run with the application's in name order. Build them
-    /// with [`migrations!`](crate::db::migrations!), which embeds them in the binary:
+    /// Returns the migrations, to register a package's migrations. They run with the application's,
+    /// in name order. Build them with [`migrations!`](crate::db::migrations!), which embeds them in
+    /// the binary:
     ///
     /// ```ignore
     /// fn register(&self, app: &mut Registrar) {
@@ -322,15 +335,24 @@ impl Registrar {
         &mut self.migrations
     }
 
-    /// Register a service that's already built.
+    /// Registers a service that's already built. Everything that resolves `T` shares it.
+    ///
+    /// ```
+    /// use laravel::container::Registrar;
+    /// # pub struct Stripe;
+    /// # impl Stripe { fn new(key: &str) -> Self { Stripe } }
+    ///
+    /// fn register(app: &mut Registrar) {
+    ///     app.instance(Stripe::new("sk_test_..."));
+    /// }
+    /// ```
     pub fn instance<T: Send + Sync + 'static>(&mut self, service: T) -> &mut Self {
         self.instance_as(Arc::new(service))
     }
 
-    /// Register an existing shared service under `T`, including a trait object.
+    /// Registers a shared service that's already built under `T`, which may be a trait object.
     ///
-    /// The key is `T`, not `Arc<T>`. Consumers resolve `T` or take `Inject<T>`.
-    /// Later registrations under the same key replace this one.
+    /// The service registers as `T`, not `Arc<T>`, so code resolves `T` or takes `Inject<T>`.
     ///
     /// ```
     /// use std::sync::Arc;
@@ -350,14 +372,12 @@ impl Registrar {
         self.register::<T>(Kind::Instance(Arc::new(service)))
     }
 
-    /// Register a service built anew by an async factory on every resolution.
+    /// Registers a transient service, which an async factory builds anew on every resolution.
     ///
-    /// Concurrent resolutions run independent factories. Cloning the returned handle
-    /// shares that particular instance. A transient binding has no per-request lifetime, but its
-    /// factory runs in the context that resolves it, so it sees the request's
-    /// [context values](crate::context) and URL. A singleton's factory runs in a context of its
-    /// own, and a singleton that stores the service keeps the instance it received when it was built.
-    /// Later registrations under the same type replace this one.
+    /// Each resolution runs the factory, even when several run at the same time. The factory runs
+    /// in the context that resolves the service, so in a request it sees the request's
+    /// [context values](crate::context) and URL. A singleton that depends on a transient service
+    /// keeps the instance it received when it was built.
     ///
     /// ```
     /// use std::sync::Arc;
@@ -382,10 +402,11 @@ impl Registrar {
         self.bind_as(move |app| factory(app).map(|built| built.map(Arc::new)))
     }
 
-    /// Register an uncached factory returning a handle, including a trait object.
+    /// Registers a transient service under `T`, which may be a trait object, built by a factory
+    /// that returns `Arc<T>`.
     ///
-    /// The factory runs on every resolution and returns `Arc<T>`, and the key is `T`.
-    /// Returning an existing handle deliberately shares it instead of creating a new instance.
+    /// The factory runs on every resolution. It may return an existing handle to share it instead
+    /// of building a new instance.
     ///
     /// ```
     /// use std::sync::Arc;
@@ -406,13 +427,29 @@ impl Registrar {
         self.factory(factory, Lifetime::Transient)
     }
 
-    /// Register a service built by an async factory the first time it's
-    /// resolved, then shared. The factory resolves the services it depends
-    /// on from the [`Container`] it's given, whatever order they were
-    /// registered in. When the factory fails, the next resolution calls it again.
+    /// Registers a singleton, which an async factory builds the first time it's resolved, then
+    /// shares.
     ///
-    /// Registering the same type again replaces the registration, so a later provider,
-    /// such as the application's own, can swap a package's service.
+    /// The factory resolves the services it depends on from the [`Container`] it receives,
+    /// whatever order they were registered in. It runs in a context of its own, not in the
+    /// request that first resolves the service. When the factory fails, the next resolution runs
+    /// it again. A later registration of the same type, such as the application's own, replaces
+    /// a package's service.
+    ///
+    /// ```
+    /// use laravel::container::Registrar;
+    /// # pub struct StripeConfig { key: String }
+    /// # pub struct Stripe;
+    /// # impl Stripe { fn new(key: &str) -> Self { Stripe } }
+    ///
+    /// fn register(app: &mut Registrar) {
+    ///     app.singleton(async |app| {
+    ///         let key = &app.config().section::<StripeConfig>().key;
+    ///
+    ///         Ok(Stripe::new(key))
+    ///     });
+    /// }
+    /// ```
     pub fn singleton<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
         T: Send + Sync + 'static,
@@ -422,11 +459,11 @@ impl Registrar {
         self.singleton_as(move |app| factory(app).map(|built| built.map(Arc::new)))
     }
 
-    /// Register a shared service built on first resolution, including a trait object.
+    /// Registers a singleton under `T`, which may be a trait object, built by a factory that
+    /// returns `Arc<T>`.
     ///
-    /// The factory returns `Arc<T>` and the key is `T`. The factory may resolve a concrete
-    /// singleton and return its handle as a trait object without rebuilding it.
-    /// The trait must support dynamic dispatch and be `Send + Sync + 'static`.
+    /// The factory may resolve a concrete singleton and return its handle as a trait object, so
+    /// both share one instance. A trait object must be `Send + Sync + 'static`.
     ///
     /// ```
     /// use std::sync::Arc;
@@ -478,7 +515,7 @@ impl Registrar {
         })
     }
 
-    /// Register this crate's [`#[singleton]`](macro@super::singleton) functions and [`#[derive(Service)]`](derive@super::Service)
+    /// Discovers and registers a crate's [`#[singleton]`](macro@super::singleton) functions and [`#[derive(Service)]`](derive@super::Service)
     /// types, its [`#[listener]`](crate::event::listener) functions, its
     /// [command functions](macro@crate::console::command), and its
     /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) functions.
@@ -486,9 +523,9 @@ impl Registrar {
     /// Applications discover the `app` crate automatically. They register its services after
     /// providers register theirs and before `with_services` callbacks, and its listeners as
     /// [`Dispatcher::discover`] describes. To opt in, pass `env!("CARGO_CRATE_NAME")` from a
-    /// package's provider, or from an application with a custom library name. Each crate is
-    /// discovered once. If two of a crate's services register under the same type, the
-    /// application doesn't start.
+    /// package's provider, or from an application with a custom library name. Discovering a crate
+    /// again does nothing. If two of a crate's services register under the same type, the
+    /// application doesn't start, and the startup error names both.
     ///
     /// ```
     /// use laravel::{container::Registrar, foundation::ServiceProvider};

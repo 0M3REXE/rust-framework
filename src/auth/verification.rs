@@ -202,7 +202,8 @@ impl<U: MustVerifyEmail, S: Send + Sync> FromRequestParts<S> for EmailVerificati
 }
 
 impl<U: MustVerifyEmail> EmailVerification<U> {
-    /// Email the user a link that verifies their email address, unless they've verified it.
+    /// Emails the user a link that verifies their email address. Does nothing for a user who has
+    /// already verified it.
     ///
     /// It queues a [`VerificationEmail`] with the user's [`url`](Self::url) to `mail::to(&user)`,
     /// so `&U` must convert into an [`Address`].
@@ -221,7 +222,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
         mail::to(user).queue(VerificationEmail { url: self.url(user)? }).await
     }
 
-    /// The link that verifies the user's email address, for an email of your own. It opens the
+    /// Returns the link that verifies the user's email address, for an email of your own. It opens the
     /// handler marked [`#[laravel::auth::page(verify_email)]`](macro@super::page), with the user's ID and a
     /// hash of their email address as the route's `{id}` and `{hash}` parameters, and works for 60
     /// minutes.

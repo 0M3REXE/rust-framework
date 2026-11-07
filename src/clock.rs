@@ -10,8 +10,8 @@ use crate::context::Context;
 ///
 /// It's the system's time, unless a test has [traveled](crate::Application::travel) to another.
 ///
-/// Laravel Rust reads the time through `now` for signed URLs and sessions. Your code should too,
-/// so tests can move the time rather than wait.
+/// Signed URLs and sessions read the time through `now`. Read it the same way in your code, so
+/// tests can move the time instead of waiting.
 ///
 /// The result is a [`Zoned`](crate::time::Zoned), from [`laravel::time`](crate::time),
 /// which formats, compares and does calendar math:

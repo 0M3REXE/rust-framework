@@ -29,9 +29,9 @@ use crate::{Error, Result};
 
 /// A published Resend template that supplies the email's body, with its variables.
 ///
-/// A template email has no `html` or `text` body of its own. Resend uses the template's subject
-/// and reply-to address unless the message sets them. The sender is the message's `from`, or
-/// `MAIL_FROM_ADDRESS`, never the template's.
+/// The message can't set an HTML or text body of its own, or the send fails. Resend uses the
+/// template's subject and reply-to address unless the message sets them. The sender is the
+/// message's `from`, or `MAIL_FROM_ADDRESS`, never the template's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Template {
     id: String,
@@ -40,7 +40,7 @@ pub struct Template {
 }
 
 impl Template {
-    /// A template by its ID or alias.
+    /// Use the template with this ID or alias.
     pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
@@ -68,7 +68,7 @@ pub struct Topic {
 }
 
 impl Topic {
-    /// A topic by its ID.
+    /// Use the topic with this ID.
     pub fn new(id: impl Into<String>) -> Self {
         Self { id: id.into() }
     }

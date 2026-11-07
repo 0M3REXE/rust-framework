@@ -70,7 +70,7 @@ impl<M: Model> Builder<M> {
 
     /// Count the matching models, then fetch the requested page of `per_page` models, with the query's
     /// relations loaded. The page comes from the current request's `page` query parameter, and a
-    /// page size of 0 is 1. When nothing matches, it runs only the count.
+    /// page size of 0 is 1. When the page is past the last match, it runs only the count.
     ///
     /// ```no_run
     /// # use laravel::model::model;
@@ -119,9 +119,12 @@ impl<M: Model> Builder<M> {
     /// ```
     ///
     /// # Errors
-    /// Fails before running a query when the query orders by a column of an `Option` type, because
-    /// a cursor can't place a NULL, or by an expression that isn't a column or an alias, or has a
-    /// `union`. Also fails when the connection can't be resolved, or on query or mapping errors.
+    /// Fails before running a query when the query has a `union`, or orders by a column of an
+    /// `Option` type, by an expression that isn't a column or a select alias, or by two columns
+    /// that a row holds under one name, such as `posts.id` and `users.id`. Fails after the query
+    /// when a row lacks an ordered column, such as a joined table's column that the query doesn't
+    /// select, or holds NULL in one. Also fails when the connection can't be resolved, or on query
+    /// or mapping errors.
     #[track_caller]
     pub fn cursor_paginate(&self, per_page: u64) -> Paginate<CursorPaginator<M>> {
         let location = self.call_site();

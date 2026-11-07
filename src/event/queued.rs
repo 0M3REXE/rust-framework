@@ -19,8 +19,8 @@ use crate::{Error, Result};
 /// from an impl with a `handle` function. Dispatching the event pushes a [`Queued`] job holding
 /// the event, and a worker runs [`handle`](Self::handle) with a copy restored from the queue. The
 /// event derives [`Queueable`](derive@crate::queue::Queueable), so the queue stores its model
-/// fields as their keys. [`Created<M>`](crate::model::Created) and [`Updated<M>`](crate::model::Updated)
-/// are queueable too.
+/// fields as their keys. [`Created<M>`](crate::model::Created) and
+/// [`Updated<M>`](crate::model::Updated) are queueable too.
 ///
 /// If the connection can't take the job, the dispatch returns the connection's error. On the
 /// `sync` connection, the listener runs in the dispatch, and its error fails the dispatch.
@@ -30,10 +30,11 @@ pub trait QueuedListener: Send + Sync + 'static {
     /// The event this listener handles.
     type Event: Queueable;
 
-    /// The name the queue stores the listener's job under. It defaults to the listener's path.
+    /// The name the queue stores the listener's job under. `#[listener(queued)]` sets it to the
+    /// listener's path, unless its `name = ".."` option gives another.
     const NAME: &'static str;
 
-    /// The job's queue, retries and timeout.
+    /// The job's queue, retries and timeout. Defaults to [`JobOptions::new`].
     #[must_use]
     fn options() -> JobOptions {
         JobOptions::new()
@@ -61,14 +62,15 @@ pub trait QueuedListener: Send + Sync + 'static {
         true
     }
 
-    /// The middleware each attempt runs `handle` inside, the first outermost.
+    /// The middleware each attempt runs `handle` inside, the first outermost. Defaults to none.
     #[must_use]
     fn middleware(event: &Self::Event) -> MiddlewareGroup {
         let _ = event;
         MiddlewareGroup::new()
     }
 
-    /// What tells this listener's debounced jobs apart, when its options set `debounce_for`.
+    /// What tells this listener's debounced jobs apart, when its options set `debounce_for`, as
+    /// [`Job::debounce_id`] describes. Defaults to an empty ID, so every job shares one.
     #[must_use]
     fn debounce_id(event: &Self::Event) -> String {
         let _ = event;
@@ -76,16 +78,21 @@ pub trait QueuedListener: Send + Sync + 'static {
     }
 
     /// Handle the event on the worker.
+    ///
+    /// An error fails the attempt, and the worker retries the job or fails it for good, as for
+    /// any job.
     fn handle(event: Event<Self::Event>, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
-    /// Clean up once the job has failed for good, with a copy of the event restored from the queue.
+    /// Clean up once the job has failed for good, with a copy of the event restored from the
+    /// queue.
     fn failed(event: Event<Self::Event>, error: &Error, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send {
         let _ = (event, error, attempt);
         async { Ok(()) }
     }
 }
 
-/// The job a [queued listener](QueuedListener) pushes: the listener's event, waiting for a worker.
+/// The job a [queued listener](QueuedListener) pushes: the listener's event, waiting for a
+/// worker.
 ///
 /// It dereferences to the event, so queue fake assertions and [`app.job(..)`] read the event's
 /// fields directly:

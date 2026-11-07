@@ -12,13 +12,16 @@ use crate::session::{Session, session_cookie};
 
 const XSRF_COOKIE: &str = "XSRF-TOKEN";
 
-/// Rejects cross-site requests that change state.
+/// Rejects cross-site requests that change state, with a `419` response.
 ///
-/// A `POST`, `PUT`, `PATCH` or `DELETE` is allowed when the browser says it
-/// comes from the same origin (`Sec-Fetch-Site: same-origin`). Otherwise it
-/// must carry the session's CSRF token: in a `_token` field, an
-/// `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN` header that JavaScript
-/// clients, including Inertia, send from the `XSRF-TOKEN` cookie.
+/// `GET`, `HEAD`, and `OPTIONS` requests always pass. Any other request passes when the browser
+/// says it comes from the same origin, with `Sec-Fetch-Site: same-origin`. Otherwise it must carry
+/// the session's CSRF token: in a `_token` field, an `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN`
+/// header that JavaScript clients, including Inertia, send from the `XSRF-TOKEN` cookie. The
+/// middleware sets that cookie on every response.
+///
+/// It reads the session, so it must run after [`StartSession`](crate::session::StartSession), as
+/// it does in the `web` group. Without a session, it responds with a `500`.
 ///
 /// When a request carries more than one token, the `_token` field wins, then `X-CSRF-TOKEN`,
 /// then `X-XSRF-TOKEN`. The middleware looks for `_token` only in form and JSON bodies, and
@@ -44,13 +47,15 @@ pub struct PreventRequestForgery {
 }
 
 impl PreventRequestForgery {
-    /// The default protection.
+    /// Protection for every path, with the CSRF token as a fallback to the origin check. This is
+    /// the default in the `web` group.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Don't protect these paths, where `*` is a wildcard: `webhooks/*`.
+    /// Don't protect these paths, where `*` is a wildcard, as in `webhooks/*`. Leading and
+    /// trailing slashes don't matter.
     #[must_use]
     pub fn except<I, S>(mut self, paths: I) -> Self
     where
@@ -61,15 +66,20 @@ impl PreventRequestForgery {
         self
     }
 
-    /// Check only the origin, without the CSRF token fallback. Browsers send
-    /// `Sec-Fetch-Site` only over HTTPS.
+    /// Check only `Sec-Fetch-Site`, with no CSRF token fallback, and stop setting the
+    /// `XSRF-TOKEN` cookie. A request that fails the check gets a `403`.
+    ///
+    /// Browsers send `Sec-Fetch-Site` only over HTTPS, so every state-changing request over plain
+    /// HTTP fails.
     #[must_use]
     pub const fn origin_only(mut self) -> Self {
         self.origin_only = true;
         self
     }
 
-    /// Also allow requests from the same site, such as other subdomains.
+    /// Also accept `Sec-Fetch-Site: same-site`, for requests from other subdomains of the same
+    /// site.
+
     #[must_use]
     pub const fn allow_same_site(mut self) -> Self {
         self.allow_same_site = true;

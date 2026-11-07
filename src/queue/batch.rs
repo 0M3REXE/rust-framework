@@ -508,7 +508,8 @@ pub(crate) fn is_cancelled(id: BatchId) -> BoxFuture<'static, Result<bool>> {
     })
 }
 
-/// Find a batch by its ID, to see how far along it is.
+/// Find a batch by its ID, to see how far along it is. Returns `None` when no batch has the ID,
+/// such as after `queue:prune-batches` deleted it.
 ///
 /// Under a [queue fake](super::fake), this returns a batch the fake recorded, with every job
 /// pending.
@@ -694,8 +695,8 @@ impl Batch {
 /// The jobs of a batch: a job or chain, a tuple of jobs and chains of any types, or an iterable
 /// of jobs or chains of one type. Iterables are consumed and encoded immediately.
 ///
-/// [`queue::batch`](super::batch) and [`Attempt::add_to_batch`](super::Attempt::add_to_batch) take it.
-/// Generic helpers forward the inferred `Kind` with a bound such as `impl IntoBatchJobs<Kind>`.
+/// [`queue::batch`](super::batch) and [`Attempt::add_to_batch`](super::Attempt::add_to_batch)
+/// take it. Generic helpers forward the inferred `Kind` with a bound such as `impl IntoBatchJobs<Kind>`.
 pub trait IntoBatchJobs<Kind = ()>: Sealed<Kind> {
     /// The jobs, each as a chain.
     #[doc(hidden)]
@@ -783,13 +784,15 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 
 /// A batch of jobs on its way to the queue. Await it to dispatch every job at once.
 ///
+/// Awaiting returns the batch's [`BatchId`]. See [`queue::batch`](super::batch) for when it
+/// fails or panics.
+///
 /// The jobs run side by side, on as many workers as take them. Once every job has run, the worker
 /// that ran the last one calls the batch's [`then`](Self::then) callbacks if they all succeeded,
 /// and its [`finally`](Self::finally) callbacks whatever happened. The first job that fails for
 /// good calls the [`catch`](Self::catch) callbacks with its error and cancels the batch, unless
-/// the batch [allows failures](Self::allow_failures). Inside a
-/// database transaction, the batch waits for the transaction to commit, as a
-/// [`dispatch`](super::dispatch) does.
+/// the batch [allows failures](Self::allow_failures). Inside a database transaction, the batch
+/// waits for the transaction to commit, as a [`dispatch`](super::dispatch) does.
 ///
 /// ```no_run
 /// # #[derive(laravel::queue::Queueable)] pub struct ImportCsv { pub import_id: i64, pub chunk: u32 }

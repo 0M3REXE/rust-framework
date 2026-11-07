@@ -1,5 +1,10 @@
 //! Models: structs that are rows of a table, with typed columns and queries.
 //!
+//! Most of an application's work is reading and writing rows, such as users and their posts.
+//! [`#[model]`](model) makes a struct the model of a table. The struct gets a typed [`Column`]
+//! constant per field, queries that return the struct, creates and updates whose values the
+//! compiler checks against the columns' types, and relations that load related models.
+//!
 //! ```no_run
 //! # async fn example() -> laravel::Result<()> {
 //! use laravel::model::model;
@@ -25,7 +30,9 @@
 //! ```
 //!
 //! The [models guide](https://github.com/laravel/rust-framework/blob/main/docs/models.md) covers
-//! declaring, querying, and writing models.
+//! declaring, querying, and writing models, and the
+//! [relationships guide](https://github.com/laravel/rust-framework/blob/main/docs/model-relationships.md)
+//! covers relations.
 
 mod column;
 mod create;
@@ -87,7 +94,8 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// `#[fills(User)]` names the model. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
-/// `String` field fills a [`PasswordHash`](crate::hash::PasswordHash) column with its hash. A
+/// `String` or [`Password`](crate::hash::Password) field fills a
+/// [`PasswordHash`](crate::hash::PasswordHash) column with its hash. A
 /// [`Sometimes`](crate::validation::Sometimes) field fills its column only when the request sent the field.
 ///
 /// A reference to the struct fills the same columns with clones of the fields, so the struct stays
@@ -222,10 +230,10 @@ pub use laravel_rust_macros::create;
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
 /// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
-/// `first_or_create`, `update_or_create`, `upsert`, `update`, `increment`,
-/// `decrement`, `delete`, `delete_quietly`, `fresh`, `refresh`, and `load`. A field can't take
-/// one of those names, or `fill` or `quietly`, which the builders below have. Give it another
-/// name, and keep the column's name with `#[column("..")]`.
+/// `first_or_create`, `update_or_create`, `upsert`, `update`, `increment`, `decrement`, `delete`,
+/// `delete_quietly`, `fresh`, `refresh`, `without_relations`, and `load`. A field can't take one
+/// of those names, or `fill` or `quietly`, which the builders below have. Give it another name,
+/// and keep the column's name with `#[column("..")]`.
 ///
 /// `create` returns a create builder, such as `PersonCreate`, and `update` returns an update
 /// builder, such as `PersonUpdate`. Each has a setter per column, named after the field, and a
@@ -288,7 +296,7 @@ pub use laravel_rust_macros::update;
 #[doc(hidden)]
 pub use serde as __serde;
 
-/// A struct whose values are rows of a table. Implement it with [`#[model]`](model).
+/// A struct whose values are rows of a table. [`#[model]`](model) implements it.
 pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
     /// The key's type.
     type Key: ModelKey;
@@ -456,6 +464,9 @@ pub fn __stamp<T: From<Timestamp>>(now: Timestamp) -> T {
 }
 
 /// A type that can be a model's key.
+///
+/// The database assigns integer keys. A create generates a version 7 [`Uuid`](uuid::Uuid) or a
+/// [`Ulid`](ulid::Ulid) key when it doesn't set one. A create must set a `String` key.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be a model key",
     label = "expected an integer, `Uuid`, `Ulid`, or `String` key",
@@ -473,7 +484,7 @@ pub trait ModelKey:
 pub enum KeySource<K> {
     /// The database assigns it, such as an auto-incrementing integer.
     Database,
-    /// The application generated this key.
+    /// The application generates the key, such as a new UUID.
     Generated(K),
     /// The create must set it.
     Input,

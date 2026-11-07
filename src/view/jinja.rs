@@ -15,17 +15,16 @@ use crate::session::Session;
 
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
-/// Renders views in Jinja's syntax with `MiniJinja`. It is Laravel Rust's
-/// default engine, for `.html` files.
+/// Renders views in Jinja's syntax with `MiniJinja`. It's the default engine, for `.html`
+/// files.
 ///
-/// Templates find each other with view names, as in
-/// `{% extends "layouts.app" %}`, and have Laravel Rust's helpers: the
-/// functions `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`,
-/// `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
-/// `old(name)`, `feature(name)` and `attributes(..)`, and the filters `js`, `date` and
-/// `for_humans`. Strings escape
-/// HTML special characters without escaping slashes, `None` prints nothing,
-/// and printing or looping over data a view wasn't given is an error.
+/// Templates find each other with view names, as in `{% extends "layouts.app" %}`, and have
+/// the framework's helpers: the functions `vite(..)`, `vite_react_refresh()`, `url(..)`,
+/// `route(..)`, `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
+/// `old(name)`, `error(name)`, `feature(name)`, and `attributes(..)`, the filters `js`, `date`,
+/// and `for_humans`, and the globals `app_name` and `app_url`. Strings escape HTML special
+/// characters without escaping slashes, `None` prints nothing, and printing or looping over
+/// data a view wasn't given is an error.
 ///
 /// `date` and `for_humans` read a timestamp such as `2026-10-05T14:30:00Z`, a date and time
 /// without a zone, a date such as `2026-10-05`, or a Unix timestamp. They read a value without
@@ -35,9 +34,9 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 /// Add filters and functions of your own with
 /// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
 ///
-/// The engine needs the `minijinja` feature, which is on by default. An
-/// application that renders no views of its own may turn off the default
-/// features and keep the ones it uses, such as `inertia`.
+/// The engine needs the `minijinja` feature, which is on by default. An application that
+/// renders no views of its own may turn off the default features and keep the ones it uses,
+/// such as `inertia`.
 pub struct MiniJinja {
     environments: RwLock<Vec<Cached>>,
 }
@@ -50,7 +49,7 @@ struct Prepared {
 }
 
 impl MiniJinja {
-    /// The engine, with Laravel Rust's helpers.
+    /// The engine, with the framework's helpers.
     #[must_use]
     pub fn new() -> Self {
         Self {

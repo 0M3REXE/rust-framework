@@ -1,7 +1,7 @@
 //! Build Slack messages with Block Kit, and handle their buttons and menus.
 //!
-//! Notifications send these messages through the [`Slack`](crate::notification::Slack)
-//! channel. A [`Message`] holds blocks, such as [`Section`]s and [actions](Message::actions),
+//! Many teams watch Slack for deploys, payments, and alerts, so a notification can post there
+//! through the [`Slack`](crate::notification::Slack) channel. A [`Message`] holds blocks, such as [`Section`]s and [actions](Message::actions),
 //! and a button or menu can run an [`Action`] when someone uses it:
 //!
 //! ```
@@ -19,9 +19,12 @@
 //!     ]);
 //! ```
 //!
-//! Every string a message takes is escaped, so text from your users can't mention a whole
-//! channel or add links. [`markdown!`], [`mention`], [`link`], and [`date`] build the
-//! [`Markdown`] that's sent as it is.
+//! Every string that a message sends as markdown is escaped, so text from your users can't
+//! mention a whole channel or add links. [`markdown!`], [`mention`], [`link`], and [`date`] build
+//! the [`Markdown`] that's sent as it is. The [Slack guide] covers setting up a Slack app,
+//! receiving [`interactions`], posting to other workspaces, and testing.
+//!
+//! [Slack guide]: https://github.com/laravel/rust-framework/blob/main/docs/slack.md
 
 mod blocks;
 mod channel;
@@ -62,7 +65,7 @@ pub use laravel_rust_macros::slack_markdown as markdown;
 /// [`#[job]`](macro@crate::queue::job)'s options.
 ///
 /// `handle` takes `self`, and optionally an `&`[`Interaction`], `Inject<T>` services, and
-/// `Section<T>` config sections. It returns `()` or a
+/// [`config::Section<T>`](struct@crate::config::Section) config sections. It returns `()` or a
 /// `laravel::Result<()>`:
 ///
 /// ```
@@ -84,5 +87,6 @@ pub use laravel_rust_macros::slack_markdown as markdown;
 /// }
 /// ```
 ///
-/// The attribute registers the action and the queued job that runs it.
+/// The attribute registers the action and the queued job that runs it. The job retries an error
+/// as its options allow.
 pub use laravel_rust_macros::slack_action as action;

@@ -12,9 +12,10 @@ use super::theme::{Status, Tone};
 
 /// A command's output and interactive input.
 ///
-/// Plain lines and tables use stdout. Informational and diagnostic messages,
-/// success and step messages, prompts, and progress use stderr. The console
-/// disables styling for redirected streams, under `NO_COLOR`, and in in-process tests.
+/// Plain lines, markup, and tables go to stdout. Status messages, verbose diagnostics, prompts,
+/// and progress go to stderr, so piping a command's stdout leaves them on the terminal. The
+/// console turns off styling for redirected streams, under `NO_COLOR`, and in tests. With `-q`,
+/// it writes only [`error`](Self::error) messages.
 #[derive(Debug)]
 pub struct Console {
     output: Output,
@@ -149,11 +150,11 @@ impl Console {
         self.verbosity = verbosity;
     }
 
-    /// Whether a real interactive terminal is available for custom terminal UI.
+    /// Whether an interactive terminal is available, for terminal UI of your own.
     ///
-    /// Returns false for captured tests, `--no-interaction`, or redirected stdin
-    /// or stderr. Scripted answers to the built-in prompt helpers still work in
-    /// tests even when this returns false.
+    /// Returns `false` in tests, with `--no-interaction`, and when stdin or stderr is redirected.
+    /// Tests can still answer the built-in prompts with scripted answers when this returns
+    /// `false`.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
@@ -167,7 +168,7 @@ impl Console {
         !self.is_captured() && !self.no_interaction && io::stdin().is_terminal() && io::stderr().is_terminal()
     }
 
-    /// The exact output level selected by the global quiet and verbose flags.
+    /// The output level selected by the global `-q` and `-v` flags.
     ///
     /// ```no_run
     /// # fn example(console: &laravel::console::Console) {
@@ -182,7 +183,7 @@ impl Console {
         self.verbosity
     }
 
-    /// Whether ordinary output and progress are suppressed, with `-q` or `--quiet`.
+    /// Whether `-q` or `--quiet` suppresses all output except errors.
     #[must_use]
     pub fn is_quiet(&self) -> bool {
         self.verbosity == Verbosity::Quiet
@@ -229,9 +230,9 @@ impl Console {
         self.write_line(Stream::Stderr, message.as_ref(), Verbosity::Debug);
     }
 
-    /// Write a line to stdout, without adding styling or changing supplied escape sequences.
+    /// Write a line to stdout as given, without adding styling or removing escape sequences.
     ///
-    /// Applications can format custom colors with the `console` crate:
+    /// `-q` suppresses it. To color a line yourself, you may format it with the `console` crate:
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -247,15 +248,15 @@ impl Console {
     /// Supports `fg`, `bg`, and `options` attributes, closed with `</>`. Nested tags inherit
     /// and restore outer formatting. Colors include ANSI names, Tailwind CSS v4.3.3 shades,
     /// and `#rgb` or `#rrggbb` values. Options are `bold`, `underscore`, `blink`, `reverse`, and `conceal`.
-    /// Use [`escape_markup`](super::escape_markup) for interpolated literal or untrusted text.
+    /// Pass interpolated or untrusted text through [`escape_markup`](super::escape_markup).
     ///
     /// Unknown or invalid tags and their matching `</>` remain literal. Unclosed styles end
     /// with this call. An unmatched `</>` remains literal. `\<` and `\\` escape `<` and `\`.
-    /// `markup` removes raw terminal escapes, and control characters other than newlines and tabs.
+    /// `markup` removes raw terminal escapes and control characters other than newlines and tabs.
     /// Captured, redirected, `NO_COLOR`, and `TERM=dumb` output omits recognized tags and
     /// styling. Quiet mode suppresses the line, as it does for [`line`](Self::line).
     ///
-    /// Tag names and attributes are case-sensitive, and hex colors aren't. Terminals without true
+    /// Tag names and attributes are case-sensitive. Hex colors aren't. Terminals without true
     /// color get the nearest 256-color or ANSI color. `conceal` hides text only on the screen, so
     /// don't rely on it for secrets.
     ///
@@ -292,14 +293,16 @@ impl Console {
         self.line("");
     }
 
-    /// Display an informational message on stderr with a blue dot.
-    /// Captured and redirected output is a plain line.
+    /// Write an informational message to stderr, marked with a blue dot on a terminal.
+    ///
+    /// Tests and redirected stderr get the message as a plain line. `-q` suppresses it.
     pub fn info(&mut self, message: impl AsRef<str>) {
         self.message(Status::Info, message.as_ref());
     }
 
-    /// Display a successful operation on stderr with a green solid diamond.
-    /// Captured and redirected output is a plain line.
+    /// Write a success message to stderr, marked with a green solid diamond on a terminal.
+    ///
+    /// Tests and redirected stderr get the message as a plain line. `-q` suppresses it.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -310,7 +313,9 @@ impl Console {
         self.message(Status::Success, message.as_ref());
     }
 
-    /// Display a step in a process on stderr with a green hollow diamond.
+    /// Write a step of a longer task to stderr, marked with a green hollow diamond on a terminal.
+    ///
+    /// Tests and redirected stderr get the message as a plain line. `-q` suppresses it.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -321,14 +326,17 @@ impl Console {
         self.message(Status::Step, message.as_ref());
     }
 
-    /// Display a warning on stderr with an amber triangle.
-    /// Captured and redirected output is a plain line.
+    /// Write a warning to stderr, marked with an amber triangle on a terminal.
+    ///
+    /// Tests and redirected stderr get the message as a plain line. `-q` suppresses it.
     pub fn warn(&mut self, message: impl AsRef<str>) {
         self.message(Status::Warning, message.as_ref());
     }
 
-    /// Display an error on stderr with a rose square, including in quiet mode.
-    /// Captured and redirected output is a plain line.
+    /// Write an error to stderr, marked with a rose square on a terminal, even with `-q`.
+    ///
+    /// Tests and redirected stderr get the message as a plain line. Writing an error doesn't fail
+    /// the command. Return an error or a non-zero status for that.
     pub fn error(&mut self, message: impl AsRef<str>) {
         self.message(Status::Error, message.as_ref());
     }
@@ -337,7 +345,10 @@ impl Console {
         self.error(super::arguments::parser_error(error));
     }
 
-    /// Display a titled note on stderr. Redirected and captured output is plain text.
+    /// Write a note to stderr: the title on one line and the message below it, marked like
+    /// [`info`](Self::info).
+    ///
+    /// Tests and redirected stderr get plain text. `-q` suppresses it.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -348,11 +359,11 @@ impl Console {
         self.message(Status::Info, &format!("{}\n{}", title.as_ref(), message.as_ref()));
     }
 
-    /// Fail with the error of the first write that failed, such as once
-    /// nothing reads stdout. The output methods don't return errors. After a
-    /// write to stdout or stderr fails, they skip later writes to that stream,
-    /// and the command ends with the failure when it returns. A command that
-    /// writes in a long loop can call this to stop early.
+    /// Return the error of the first write that failed, such as once nothing reads stdout.
+    ///
+    /// The output methods don't return errors. After a write to stdout or stderr fails, they skip
+    /// later writes to that stream, and the command ends with the failure when it returns. A
+    /// command that writes in a long loop can call this to stop early.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console, rows: Vec<String>) -> std::io::Result<()> {
@@ -365,8 +376,8 @@ impl Console {
     ///
     /// # Errors
     ///
-    /// Fails when a write failed. It returns the error once. The command then
-    /// ends with that error, unless the command handles it.
+    /// Fails when a write failed since the last call. Each failure is returned once, and the
+    /// command ends with it unless the command handles it.
     pub fn ensure_written(&mut self) -> io::Result<()> {
         self.failure.take().map_or(Ok(()), Err)
     }
@@ -476,13 +487,11 @@ impl Console {
         }
     }
 
-    /// Render a table with headers and rows. Cells support Unicode and newlines.
+    /// Write a table with headers and rows to stdout. Cells may hold Unicode and newlines.
     ///
-    /// The header and each row are arrays with the same length. The compiler
-    /// checks the cell count. The number of rows can vary at runtime.
-    ///
-    /// Terminal output wraps to the available width. Captured and redirected
-    /// output uses the full content width.
+    /// The header and each row are arrays of the same length, so a row with the wrong number of
+    /// cells doesn't compile. On a terminal, the table wraps to the terminal's width. Tests and
+    /// redirected stdout get the full width of the content. `-q` suppresses it.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {

@@ -14,9 +14,9 @@ use crate::routing::Handler;
 use axum::routing::{MethodFilter, MethodRouter};
 use tower::ServiceExt;
 
-/// Route middleware that responds `400 Bad Request` unless the feature is active. A user's
-/// feature is checked for the request's user, and is inactive for guests unless it takes
-/// `Option<&User>`. Stack it to require several features:
+/// Route middleware that responds `400 Bad Request` unless the feature is active. In debug mode,
+/// the response names the feature. A user's feature is checked for the request's user, and is
+/// inactive for guests unless it takes `Option<&User>`. Stack it to require several features:
 ///
 /// ```no_run,standalone_crate
 /// # use laravel::routing::Router;
@@ -157,10 +157,15 @@ where
 /// {% if feature("purchase-button") == "tart-orange" %} ... {% endif %}
 /// ```
 ///
-/// It loads every feature whose scope is `U`, for the user or as a guest, and every
-/// application-wide feature, with one store query. `feature(name)` returns the value, as
-/// [`Features::all`] lists it: `false` when inactive, or the JSON of a rich value. A name the
-/// application doesn't define fails the render.
+/// On every request, it loads every feature whose scope is `U`, for the user or as a guest, and
+/// every application-wide feature, with one store query, whether or not the view checks them.
+/// Later checks in the request, such as [`Features::all`] in an Inertia `share`, reuse those
+/// values.
+///
+/// `feature(name)` returns the value as [`Features::all`] lists it: `false` when inactive, or
+/// the JSON of a rich value. These fail the render: a name the application doesn't define, with
+/// a suggestion when it differs from a defined name only by `-` or `_`, a feature of another
+/// scope type, and any `feature(..)` call in a request this middleware didn't run for.
 pub struct ShareFeatures<U>(PhantomData<fn() -> U>);
 
 impl<U: Authenticatable> ShareFeatures<U> {

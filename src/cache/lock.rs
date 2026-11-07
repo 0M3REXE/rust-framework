@@ -92,13 +92,18 @@ impl Lock {
         self
     }
 
-    /// Take the lock, unless anyone holds it, and say whether it was taken. This owner can't
-    /// take a lock it already holds again. [Refresh](Self::refresh) the lock instead.
+    /// Take the lock, unless anyone holds it, and say whether it was taken. A lock this owner
+    /// already holds isn't taken again, so `acquire` returns `false`. [Refresh](Self::refresh)
+    /// the lock instead.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be written or doesn't support locks, or when the lock's
     /// duration is zero, as a [restored](super::Repository::restore_lock) lock's is.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn acquire(&self) -> Result<bool> {
         self.store()
             .acquire_lock(&self.key, &self.owner, self.positive_ttl(self.ttl)?)
@@ -126,6 +131,10 @@ impl Lock {
     /// # Errors
     ///
     /// Fails like [`acquire`](Self::acquire) and [`release`](Self::release), or with the callback's error.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn get<T, F, Fut>(&self, callback: F) -> Result<Option<T>>
     where
         F: FnOnce() -> Fut,
@@ -142,7 +151,8 @@ impl Lock {
 
     /// Wait up to `wait` for the lock, trying again every [`between_attempts`](Self::between_attempts).
     /// Await the returned [`Block`] to take the lock, or call [`get`](Block::get) on it to run a
-    /// callback while holding the lock.
+    /// callback while holding the lock. Awaiting it fails with [`LockTimeout`] when the lock isn't
+    /// free in time.
     ///
     /// ```no_run
     /// use laravel::cache::{self, LockTimeout};
@@ -177,6 +187,10 @@ impl Lock {
     /// # Errors
     ///
     /// Fails when the store can't be written or doesn't support locks.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn release(&self) -> Result<bool> {
         self.store().release_lock(&self.key, &self.owner).await
     }
@@ -186,6 +200,10 @@ impl Lock {
     /// # Errors
     ///
     /// Fails when the store can't be written or doesn't support locks.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn force_release(&self) -> Result<()> {
         self.store().force_release_lock(&self.key).await
     }
@@ -196,6 +214,10 @@ impl Lock {
     ///
     /// Fails when the store can't be written or doesn't support locks, or when the lock's
     /// duration is zero. Refresh a restored lock with [`refresh_for`](Self::refresh_for).
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn refresh(&self) -> Result<bool> {
         self.refresh_for(self.ttl).await
     }
@@ -205,6 +227,10 @@ impl Lock {
     /// # Errors
     ///
     /// Fails when the store can't be written or doesn't support locks, or when `ttl` is zero.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn refresh_for(&self, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
         let ttl = self.positive_ttl(exact_duration(ttl))?;
 
@@ -216,6 +242,10 @@ impl Lock {
     /// # Errors
     ///
     /// Fails when the store can't be read or doesn't support locks.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn is_locked(&self) -> Result<bool> {
         Ok(self.store().lock_owner(&self.key).await?.is_some())
     }
@@ -225,6 +255,10 @@ impl Lock {
     /// # Errors
     ///
     /// Fails when the store can't be read or doesn't support locks.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn is_owned(&self) -> Result<bool> {
         Ok(self.store().lock_owner(&self.key).await?.as_deref() == Some(self.owner.as_str()))
     }
@@ -330,8 +364,11 @@ impl fmt::Debug for Lock {
     }
 }
 
-/// Waiting for a [`Lock`]. Await it to take the lock, or call [`get`](Self::get) to run a callback
-/// while holding the lock.
+/// Waiting for a [`Lock`], which [`Lock::block`] returns. Await it to take the lock, or call
+/// [`get`](Self::get) to run a callback while holding the lock.
+///
+/// Awaiting it fails with [`LockTimeout`] when the lock isn't free within the wait, and otherwise
+/// as [`Lock::acquire`] does. It panics outside an application context.
 #[derive(Debug)]
 #[must_use = "a lock is only taken when this is awaited"]
 pub struct Block<'a> {
@@ -341,12 +378,16 @@ pub struct Block<'a> {
 
 impl Block<'_> {
     /// Take the lock, run the callback, and release the lock, even when the callback fails or the
-    /// caller stops waiting.
+    /// caller stops waiting. Returns the callback's value.
     ///
     /// # Errors
     ///
     /// Fails with [`LockTimeout`], a `423 Locked` error, when the lock isn't free in time. Also fails
     /// as [`Lock::acquire`] and [`Lock::release`] do, or with the callback's error.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn get<T, F, Fut>(self, callback: F) -> Result<T>
     where
         F: FnOnce() -> Fut,

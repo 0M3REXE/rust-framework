@@ -489,7 +489,8 @@ pub trait LoadRelations<M: Model> {
     /// relation runs one query.
     ///
     /// # Errors
-    /// Fails on query or mapping errors, and when a relation that always has a row finds none.
+    /// Fails on query or mapping errors, and when a relation that isn't an `Option` finds no row,
+    /// such as a `BelongsTo<User>` whose user was deleted.
     fn load(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>>;
 }
 

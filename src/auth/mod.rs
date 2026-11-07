@@ -1,4 +1,11 @@
-//! Authentication: logging users in and out with the session.
+//! Authentication: logging users in and out, and checking what they may do.
+//!
+//! Most applications let users log in and keep some pages for them alone. This module logs users
+//! in with the session, protects routes, resets passwords, verifies email addresses, and checks
+//! [policies](crate::auth::policy) before a user acts on a record. The
+//! [authentication guide](https://github.com/laravel/rust-framework/blob/main/docs/authentication.md)
+//! and the [authorization guide](https://github.com/laravel/rust-framework/blob/main/docs/authorization.md)
+//! walk through each part.
 //!
 //! Your application tells Laravel Rust how to find its users with a [`UserProvider`], and derives
 //! [`Authenticatable`] for its user type. For a [model](crate::model) user, the provider is
@@ -86,11 +93,13 @@ use crate::error::Result;
 use crate::hash::PasswordHash;
 use crate::http::Request;
 use crate::routing::{HandlerId, RouteHandler};
-/// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
+/// Derives [`Authenticatable`](trait@Authenticatable) from a user's `id`, `password`, and
+/// `remember_token` fields. The trait's docs describe the field types and `#[auth(..)]` markers.
 pub use laravel_rust_macros::Authenticatable;
-/// Implement [`MustVerifyEmail`](trait@MustVerifyEmail) from a user's fields. See the trait.
+/// Derives [`MustVerifyEmail`](trait@MustVerifyEmail) from a user's `email` and
+/// `email_verified_at` fields. The trait's docs describe the field types and `#[auth(..)]` markers.
 pub use laravel_rust_macros::MustVerifyEmail;
-/// Make an `impl` block's methods a policy's abilities, which
+/// Turns an `impl` block's methods into a policy's abilities, which
 /// [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize) check.
 ///
 /// ```
@@ -159,7 +168,7 @@ pub use laravel_rust_macros::MustVerifyEmail;
 /// ```
 pub use laravel_rust_macros::policy;
 
-/// Mark a handler as a page that authentication sends users to.
+/// Marks a handler as a page that authentication sends users to.
 ///
 /// - `#[laravel::auth::page(login)]`: the login page, where [`Authenticate`] sends guests.
 ///   Without it, guests get a `401`.

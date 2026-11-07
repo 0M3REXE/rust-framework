@@ -47,8 +47,10 @@ impl Message {
     }
 
     /// Deserialize the message from JSON, as [`publish`](super::Connection::publish) sends structs and collections.
+    /// `publish` sends a string as it is, not as JSON, so read a string with [`text`](Self::text).
     ///
     /// # Errors
+    ///
     /// Fails when the message isn't JSON, or doesn't match `T`.
     pub fn json<T: DeserializeOwned>(&self) -> crate::Result<T> {
         Ok(serde_json::from_slice(&self.body)?)

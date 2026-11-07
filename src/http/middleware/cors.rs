@@ -12,14 +12,18 @@ use crate::error::Result;
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
-/// Answers cross-origin requests to the paths in the `cors` [config
-/// section](crate::config::cors::Cors), `api/*` by default, including
-/// preflight requests. It leaves other paths alone.
+/// Adds CORS headers to requests for the paths in the `cors` [config
+/// section](crate::config::cors::Cors), `api/*` by default, and answers their preflight requests.
+/// It leaves other paths alone.
 ///
-/// It runs on every request, before routing, so it answers preflight
-/// requests even though no route handles `OPTIONS`. A preflight is an
-/// `OPTIONS` request with an `Access-Control-Request-Method` header. Any
-/// other `OPTIONS` request reaches its route, like other requests do.
+/// It's global middleware, so it runs before routing and answers preflight requests even though
+/// no route handles `OPTIONS`. A preflight is an `OPTIONS` request with an
+/// `Access-Control-Request-Method` header. Any other `OPTIONS` request reaches its route.
+///
+/// When the config allows any method or header, the response allows the ones the preflight asks
+/// for. With `credentials`, an allowed origin of "any" becomes the request's own origin, because
+/// browsers refuse `*` with credentials.
+
 #[derive(Debug, Default)]
 pub struct HandleCors {
     layer: OnceLock<CorsLayer>,

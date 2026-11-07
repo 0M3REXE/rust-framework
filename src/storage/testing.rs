@@ -2,7 +2,20 @@ use super::Disk;
 use crate::Result;
 use std::ops::Deref;
 
-/// A temporary disk with public-behavior assertions. Cloned disks keep the directory alive.
+/// A fake disk for tests, which [`storage::fake`](super::fake) returns. It's a [`Disk`] in a
+/// temporary directory, with assertions about its files.
+///
+/// Every clone, and every handle the application resolves, keeps the directory alive.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// let disk = laravel::storage::fake("public")?;
+///
+/// // Upload an avatar through the application...
+///
+/// disk.assert_exists("avatars/1.png").await;
+/// # Ok(()) }
+/// ```
 #[derive(Clone, Debug)]
 pub struct FakeDisk(pub(super) Disk);
 
@@ -14,9 +27,10 @@ impl Deref for FakeDisk {
 }
 
 impl FakeDisk {
-    /// Assert a file exists.
+    /// Assert that a file exists.
     ///
     /// # Panics
+    ///
     /// Panics if the file is absent or the existence check fails.
     pub async fn assert_exists(&self, path: &str) {
         assert!(
@@ -26,9 +40,10 @@ impl FakeDisk {
             "expected storage file `{path}` to exist"
         );
     }
-    /// Assert a file is absent.
+    /// Assert that a file is missing.
     ///
     /// # Panics
+    ///
     /// Panics if the file exists or the existence check fails.
     pub async fn assert_missing(&self, path: &str) {
         assert!(
@@ -38,9 +53,10 @@ impl FakeDisk {
             "expected storage file `{path}` to be missing"
         );
     }
-    /// Assert exact file contents, using the default read limit.
+    /// Assert that a file's contents are exactly `expected`. Reads up to 8 MiB.
     ///
     /// # Panics
+    ///
     /// Panics on a read failure or differing contents.
     pub async fn assert_contents(&self, path: &str, expected: impl AsRef<[u8]>) {
         assert_eq!(
@@ -54,11 +70,16 @@ impl FakeDisk {
     }
 }
 
-/// Install an application-local fake before any disks are resolved.
+/// Replace a disk with a [`FakeDisk`] for this application. Call it before the application
+/// resolves any disk. See [`StorageManager::fake`](super::StorageManager::fake).
 ///
 /// # Errors
-/// Fails for unknown disks, late installation, or temporary-directory errors.
+///
+/// Fails when any disk has been resolved, when no disk has the name, or when the temporary
+/// directory can't be created.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 pub fn fake(name: &str) -> Result<FakeDisk> {
     super::manager().fake(name)

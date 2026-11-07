@@ -9,27 +9,29 @@ use crate::cookie::SameSite;
 use crate::lottery::Lottery;
 use crate::time::ExactDuration;
 
-/// Sessions, read from the environment by [`Session::from_env`].
+/// Sessions, read from the environment by [`Session::from_env`]. Read it as
+/// `laravel::config().session`.
 #[derive(Debug, Clone, PartialEq, Eq, Section)]
 pub struct Session {
     /// Where session data is kept.
     #[env("SESSION_DRIVER", default = Driver::Cookie)]
     pub driver: Driver,
-    /// How long an idle session lasts.
+    /// How long an idle session lasts, read from `SESSION_LIFETIME` in minutes.
     #[env("SESSION_LIFETIME", minutes, default = 120)]
     pub lifetime: ExactDuration,
     /// Whether the session ends when the browser closes.
     #[env("SESSION_EXPIRE_ON_CLOSE", default = false)]
     pub expire_on_close: bool,
-    /// Whether to encrypt session data at rest.
+    /// Whether to encrypt session data in the `file`, `database`, `redis`, and custom stores. The
+    /// `cookie` driver always encrypts.
     #[env("SESSION_ENCRYPT", default = false)]
     pub encrypt: bool,
     /// Where the `file` driver keeps sessions, in the application's
     /// [base path](super::app::App::base_path) unless absolute.
     #[section(default = "storage/framework/sessions")]
     pub files: PathBuf,
-    /// The database connection the `database` driver uses, or the Redis connection the `redis` driver uses.
-    /// `None` uses the default connection.
+    /// The database connection the `database` driver uses, or the Redis connection the `redis`
+    /// driver uses. `None` uses the default connection.
     #[env("SESSION_CONNECTION")]
     pub connection: Option<String>,
     /// The table the `database` driver uses, optionally qualified by its schema, as `app.sessions`.
@@ -40,7 +42,7 @@ pub struct Session {
     /// The odds of cleaning up expired sessions on a request, 2 in 100 by default.
     #[section(default = Lottery::odds(2, 100))]
     pub lottery: Lottery,
-    /// The name of the session cookie. The default is named after the app, as `my_app_session`.
+    /// The name of the session cookie. The default comes from `APP_NAME`, as `my_app_session`.
     #[env(with = cookie_from_env, default = cookie_name(&App::default().name))]
     pub cookie: String,
     /// The path the session cookie is sent for.
@@ -49,7 +51,8 @@ pub struct Session {
     /// The domain the session cookie is sent for.
     #[env("SESSION_DOMAIN")]
     pub domain: Option<String>,
-    /// Whether the cookie is sent only over HTTPS. `None` follows `APP_URL`.
+    /// Whether the cookie is sent only over HTTPS. `None` sends it only over HTTPS when `APP_URL`
+    /// starts with `https`.
     #[env("SESSION_SECURE_COOKIE")]
     pub secure: Option<bool>,
     /// Whether the browser hides the cookie from JavaScript.
@@ -71,9 +74,9 @@ fn cookie_name(app_name: &str) -> String {
 
 /// Where session data is kept.
 ///
-/// The default is the cookie, which needs no storage. Custom names select
-/// stores registered through [`Drivers`](crate::session::Drivers). A name that no store is
-/// registered for stops the application at startup, after packages have registered their stores.
+/// The default is the cookie, which needs no storage. Names are case-insensitive. Any other
+/// name selects a store registered through [`Drivers`](crate::session::Drivers). A name that no
+/// store is registered for stops the application at startup. An empty name fails to parse.
 ///
 /// ```
 /// use laravel::config::session::Driver;

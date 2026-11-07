@@ -7,11 +7,11 @@ use futures_util::future::BoxFuture;
 
 use crate::error::{Error, Result};
 
-/// Keeps encoded cache values by key: the contract behind every cache driver.
+/// A cache backend that keeps encoded values by key. Every cache driver creates one.
 ///
-/// Laravel Rust has [`MemoryStore`](super::MemoryStore), [`DiscardStore`](super::DiscardStore), and
-/// database and Redis stores. A package adds another by implementing this trait and registering a
-/// named factory with [`Drivers::extend`](super::Drivers::extend):
+/// The framework provides [`MemoryStore`](super::MemoryStore), [`DiscardStore`](super::DiscardStore),
+/// and database and Redis stores. To add another, implement this trait and register a named factory
+/// with [`Drivers::extend`](super::Drivers::extend):
 ///
 /// ```
 /// use std::time::Duration;
@@ -57,8 +57,9 @@ use crate::error::{Error, Result};
 /// [`Repository`](super::Repository) encodes. Integers are their decimal digits, so stores can
 /// increment them in place. Every value has a TTL, and it's never zero.
 ///
-/// `increment_or_add`, `touch`, `many` and `put_many` combine the required methods unless a
-/// store overrides them with one step.
+/// `increment_or_add`, `touch`, `many`, and `put_many` combine the required methods unless a
+/// store overrides them with one step. `compare_and_swap` fails by default, and
+/// [rate limiting](crate::rate_limit) needs it.
 ///
 /// [Locks](super::Lock) are optional. A store supports them by implementing the five lock methods,
 /// from [`acquire_lock`](Self::acquire_lock) to [`lock_owner`](Self::lock_owner), which fail by
@@ -341,8 +342,10 @@ impl<S: Store> Store for Arc<S> {
     }
 }
 
-/// Keeps nothing, so every read misses. `DiscardStore` is the `discard` driver. Acquiring or releasing
-/// one of its locks always succeeds, so its locks exclude nothing.
+/// A store that keeps nothing, so every read misses. `DiscardStore` is the `discard` driver.
+///
+/// `add` returns `false`, and `increment` returns `None`. Acquiring or releasing one of its locks
+/// always succeeds, so its locks exclude nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DiscardStore;
 

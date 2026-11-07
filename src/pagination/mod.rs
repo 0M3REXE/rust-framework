@@ -1,4 +1,8 @@
-//! Pages of results, with the links that move between them.
+//! Pages of query results, with the links that move between them.
+//!
+//! A list of users or posts soon grows past what one response should hold. A query's `paginate`,
+//! `simple_paginate`, or `cursor_paginate` fetches one page and returns a [`Paginator`],
+//! [`SimplePaginator`], or [`CursorPaginator`], which knows the URLs of the pages around it.
 //!
 //! ```no_run
 //! # use laravel::model::model;
@@ -11,9 +15,10 @@
 //! # Ok(()) }
 //! ```
 //!
-//! A paginator reads its page from the current request's `page` query parameter, and serializes
-//! with its items under `data`, beside its page numbers and links. See
-//! [Pagination](https://github.com/laravel/rust-framework/blob/main/docs/pagination.md).
+//! A paginator reads its page from the current request's `page` query parameter, or its cursor
+//! from `cursor`, and serializes with its items under `data`, beside its page numbers and links.
+//! The [pagination guide](https://github.com/laravel/rust-framework/blob/main/docs/pagination.md)
+//! covers rendering the links and paginating for Inertia.
 
 use std::borrow::Cow;
 #[cfg(feature = "database")]
@@ -43,7 +48,11 @@ const QUERY_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').r
 /// [`paginate`](crate::db::Builder::paginate) counts the matching rows, then fetches one page.
 ///
 /// It serializes with the items under `data`, and with `current_page`, `last_page`, `per_page`,
-/// `total`, `from`, `to`, `path`, the page URLs, and `links`, a list of page links to render.
+/// `total`, `from`, `to`, `path`, `first_page_url`, `last_page_url`, `prev_page_url`,
+/// `next_page_url`, and `links`. `from` and `to` are the 1-based positions of the page's first
+/// and last items, or `null` on an empty page. `links` is a list of `{ url, label, page, active }`
+/// entries to render: the previous page, the pages around the current page with the first and
+/// last two pages, and the next page. A `...` entry with a `null` URL stands for pages left out.
 #[derive(Clone, Debug)]
 pub struct Paginator<T> {
     items: Vec<T>,
@@ -54,7 +63,7 @@ pub struct Paginator<T> {
 
 /// A page of items that knows only whether another page follows. A query's
 /// [`simple_paginate`](crate::db::Builder::simple_paginate) fetches one row more than the page
-/// holds instead of counting every row, so it suits large tables and "load more" lists.
+/// holds instead of counting every row, which suits large tables and "load more" lists.
 ///
 /// It serializes like [`Paginator`], without `last_page`, `total`, `last_page_url`, and `links`,
 /// and with `current_page_url`.
@@ -208,7 +217,8 @@ impl Urls {
 
 impl<T> Paginator<T> {
     /// A paginator for one page of items, out of `total` items. Page URLs start from the current
-    /// request's URL. Page numbers and page sizes have a minimum of 1.
+    /// request's URL, or the application's URL outside a request. Page numbers and page sizes
+    /// have a minimum of 1.
     ///
     /// ```
     /// use laravel::pagination::Paginator;
@@ -266,7 +276,7 @@ impl<T> Paginator<T> {
         self.pages.per_page
     }
 
-    /// The number of items on every page together.
+    /// The number of items across all pages.
     pub const fn total(&self) -> u64 {
         self.total
     }

@@ -62,13 +62,13 @@ impl Access {
         Self::deny_with_status(StatusCode::NOT_FOUND)
     }
 
-    /// Whether the action is allowed.
+    /// Returns whether the action is allowed.
     pub fn allowed(&self) -> bool {
         self.0.is_none()
     }
 
-    /// `Ok` when the action is allowed, or else the error that renders the denial: a `403` with
-    /// \"This action is unauthorized.\" unless the denial gives another status or message.
+    /// Returns `Ok` when the action is allowed, or else the error that renders the denial: a `403`
+    /// with "This action is unauthorized." unless the denial gives another status or message.
     ///
     /// # Errors
     ///

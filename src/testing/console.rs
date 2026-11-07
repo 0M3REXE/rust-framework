@@ -6,38 +6,51 @@ use std::pin::Pin;
 use crate::Application;
 use crate::console::{Answer, ChoiceAnswer, Console, ExpectedPrompt, Signal};
 
-/// Invoke registered commands in-process, without installing logging, handling
-/// process signals or exporting `.env` into the process environment.
-/// Framework commands use the same runner. The built-in `serve` requires the
-/// application's binary, but you can test its help here. Other commands
-/// perform their normal work, including filesystem writes.
+/// Runs the application's console commands in tests and captures their output. Each method
+/// returns a [`TestCommand`] to await.
 ///
 /// ```
 /// use laravel::console::{Console, clap};
 /// use laravel::testing::MakesConsoleRequests;
+///
 /// #[derive(clap::Parser)]
 /// #[command(name = "greet")]
-/// struct Greet { name: String }
+/// struct Greet {
+///     name: String,
+/// }
+///
 /// #[laravel::console::command]
 /// impl Greet {
 ///     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
 ///         console.line(format!("Hello, {}!", self.name));
+///
 ///         Ok(())
 ///     }
 /// }
+///
 /// let app = laravel::Application::configure()
 ///     .replace_env(laravel::config::Env::default())
-///     .with_commands(|commands, _| { commands.add::<Greet>(); })
+///     .with_commands(|commands, _| {
+///         commands.add::<Greet>();
+///     })
 ///     .create();
+///
 /// laravel::testing::__run(async {
-///     app.command("greet 'Taylor Otwell'").await
+///     app.command("greet 'Taylor Otwell'")
+///         .await
 ///         .assert_successful()
 ///         .assert_output_contains("Hello, Taylor Otwell!");
 /// });
 /// ```
+///
+/// Commands run in the test's process. They don't install logging, handle process signals, or
+/// export `.env` to the process environment. Otherwise they do their normal work, including
+/// writing files. Framework commands, such as `migrate`, run the same way, except `serve`,
+/// which needs the application's binary, so only its `--help` works here.
 pub trait MakesConsoleRequests {
-    /// Run a command line. The method parses quotes and escapes without shell execution,
-    /// environment expansion or command substitution.
+    /// Run a command line, split into arguments at spaces, with quotes and backslash escapes as
+    /// a shell reads them. No shell runs, so variables and command substitutions stay as
+    /// written.
     ///
     /// # Panics
     ///
@@ -45,8 +58,8 @@ pub trait MakesConsoleRequests {
     #[track_caller]
     fn command(&self, command: &str) -> TestCommand;
 
-    /// Run a command using exact arguments, starting with its command name.
-    /// This accepts OS strings, including non-UTF-8 file paths.
+    /// Run a command with exact arguments, starting with its name, such as
+    /// `["import", "data/users.csv"]`. Arguments may be OS strings, such as non-UTF-8 file paths.
     #[track_caller]
     fn command_args<I, S>(&self, arguments: I) -> TestCommand
     where
@@ -74,7 +87,25 @@ impl MakesConsoleRequests for Application {
     }
 }
 
-/// A pending command invocation. Await it to boot and execute the command.
+/// A command to run, from [`MakesConsoleRequests`]. Its methods script the command's prompts
+/// and signals. Await it to boot the application if needed, run the command, and get the
+/// [`TestCommandResult`].
+///
+/// A command that fails, including when the application fails to boot, exits with a nonzero
+/// code and writes its error to stderr. It doesn't panic, so assert the result with
+/// [`assert_failed`](TestCommandResult::assert_failed).
+///
+/// Without `expects_` calls, prompts take their defaults, and a prompt without one fails the
+/// command as noninteractive. With them, the command must ask exactly the expected prompts, in
+/// order.
+///
+/// # Panics
+///
+/// With expected prompts, awaiting it panics when a prompt fails, such as one other than the
+/// next expected prompt or one that rejects its scripted answer, and when the command didn't ask
+/// every expected prompt. It also panics when the command didn't trap a signal from
+/// [`sends_signal`](Self::sends_signal). The message includes the exit code and both output
+/// streams.
 #[derive(Debug)]
 #[must_use = "a test command does nothing unless awaited"]
 pub struct TestCommand {
@@ -97,8 +128,19 @@ impl TestCommand {
         }
     }
 
-    /// Expect a text question and supply its answer, in invocation order.
-    /// The test checks every expectation after the command completes.
+    /// Expect the command's next prompt to be a text question, and answer it.
+    ///
+    /// ```no_run
+    /// use laravel::testing::MakesConsoleRequests;
+    ///
+    /// # async fn example(app: laravel::Application) {
+    /// app.command("make:user")
+    ///     .expects_question("Name?", "Taylor")
+    ///     .expects_confirmation("Make them an admin?", false)
+    ///     .await
+    ///     .assert_successful();
+    /// # }
+    /// ```
     #[must_use = "use the returned builder"]
     pub fn expects_question(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
@@ -108,8 +150,7 @@ impl TestCommand {
         self
     }
 
-    /// Expect a confirmation and supply its answer, in invocation order.
-    /// The test checks every expectation after the command completes.
+    /// Expect the command's next prompt to be a confirmation, and answer it.
     #[must_use = "use the returned builder"]
     pub fn expects_confirmation(mut self, question: impl Into<String>, answer: bool) -> Self {
         self.prompts.push(ExpectedPrompt {
@@ -119,18 +160,25 @@ impl TestCommand {
         self
     }
 
-    /// Expect a choice and supply one of its typed values, in invocation order.
-    /// The test checks every expectation after the command completes.
-    /// String literals work with owned and borrowed string menus. Other values
-    /// must have the menu's exact type. A wrong type fails with a named diagnostic.
+    /// Expect the command's next prompt to be a choice, and answer with one of its values.
+    /// A string literal answers a menu of `String` or `&str` values. Other answers must have
+    /// the menu's value type, and an answer of another type fails the prompt with a message
+    /// that names both types.
     ///
     /// ```no_run
-    /// # async fn example(app: laravel::Application) {
     /// use laravel::testing::MakesConsoleRequests;
+    ///
     /// #[derive(Clone, PartialEq, Eq)]
-    /// enum Environment { Production, Staging }
-    /// app.command("setup").expects_choice("Environment?", Environment::Staging)
-    ///     .await.assert_successful();
+    /// enum Environment {
+    ///     Production,
+    ///     Staging,
+    /// }
+    ///
+    /// # async fn example(app: laravel::Application) {
+    /// app.command("deploy")
+    ///     .expects_choice("Environment?", Environment::Staging)
+    ///     .await
+    ///     .assert_successful();
     /// # }
     /// ```
     #[must_use = "use the returned builder"]
@@ -142,16 +190,19 @@ impl TestCommand {
         self
     }
 
-    /// Expect a multiselect and supply its values in invocation order.
-    /// Every answer must appear in the command's options, without duplicates.
-    /// Use the menu's stored value type, including for an empty iterator. String
-    /// literals also work with owned string menus. Convert dynamically borrowed
-    /// text to an owned `String`.
+    /// Expect the command's next prompt to be a multiselect, and answer with these values.
+    /// Each answer must be one of the menu's options, and appear once. Answers have the menu's
+    /// value type, even when there are none. String literals also answer a menu of `String`
+    /// values. For borrowed text that isn't a literal, pass owned `String`s.
     ///
     /// ```no_run
-    /// # async fn example(app: laravel::Application) {
     /// use laravel::testing::MakesConsoleRequests;
-    /// app.command("setup").expects_multiselect("Roles?", ["editor"]).await.assert_successful();
+    ///
+    /// # async fn example(app: laravel::Application) {
+    /// app.command("make:user")
+    ///     .expects_multiselect("Roles?", ["editor"])
+    ///     .await
+    ///     .assert_successful();
     /// # }
     /// ```
     #[must_use = "use the returned builder"]
@@ -167,15 +218,8 @@ impl TestCommand {
         self
     }
 
-    /// Expect masked password input and supply its answer in invocation order.
-    /// Expectation diagnostics and debug output redact the answer.
-    ///
-    /// ```no_run
-    /// # async fn example(app: laravel::Application) {
-    /// use laravel::testing::MakesConsoleRequests;
-    /// app.command("login").expects_password("Password?", "test-secret").await.assert_successful();
-    /// # }
-    /// ```
+    /// Expect the command's next prompt to be a password, and answer it. Failure messages and
+    /// `Debug` output hide the answer.
     #[must_use = "use the returned builder"]
     pub fn expects_password(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
@@ -185,17 +229,19 @@ impl TestCommand {
         self
     }
 
-    /// Deliver a simulated signal once a matching trap is registered and the handler yields.
-    ///
-    /// The test delivers signals in the supplied order, to this invocation only.
-    /// It installs no OS handlers and sends no real process signals.
-    /// Unused signals fail the test after the command ends.
+    /// Send the command a signal once it traps that signal and its handler next yields.
+    /// Signals arrive in the order you send them, and only this command receives them. No real
+    /// process signal is sent, and no OS handler is installed.
     ///
     /// ```no_run
-    /// # async fn example(app: laravel::Application) {
     /// use laravel::console::Signal;
     /// use laravel::testing::MakesConsoleRequests;
-    /// app.command("work").sends_signal(Signal::Interrupt).await.assert_successful();
+    ///
+    /// # async fn example(app: laravel::Application) {
+    /// app.command("queue:work")
+    ///     .sends_signal(Signal::Interrupt)
+    ///     .await
+    ///     .assert_successful();
     /// # }
     /// ```
     #[must_use = "use the returned builder"]
@@ -244,7 +290,9 @@ impl IntoFuture for TestCommand {
     }
 }
 
-/// A command's exit status and independently captured stdout and stderr.
+/// How a command ended: its exit code, and its stdout and stderr, captured separately and
+/// without terminal styling. A failing assertion's message includes the exit code and both
+/// output streams.
 #[derive(Debug)]
 pub struct TestCommandResult {
     exit_code: u8,
@@ -254,7 +302,7 @@ pub struct TestCommandResult {
 }
 
 impl TestCommandResult {
-    /// The command's numeric exit status.
+    /// The command's exit code.
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
         self.exit_code
@@ -272,18 +320,18 @@ impl TestCommandResult {
         &self.error_output
     }
 
-    /// Questions requested by the command, in invocation order.
-    /// The list includes prompts answered by defaults or rejected as noninteractive.
+    /// The questions of the prompts the command asked, in order, including prompts answered by
+    /// their defaults or rejected as noninteractive.
     #[must_use]
     pub fn questions(&self) -> &[String] {
         &self.questions
     }
 
-    /// Assert the exact exit status.
+    /// Assert the exit code.
     ///
     /// # Panics
     ///
-    /// Panics when the status differs, including both output streams in the message.
+    /// Panics when the command exited with another code.
     #[track_caller]
     pub fn assert_exit_code(&self, expected: u8) -> &Self {
         assert!(
@@ -294,21 +342,21 @@ impl TestCommandResult {
         self
     }
 
-    /// Assert a successful exit status (`0`).
+    /// Assert that the command succeeded, with exit code `0`.
     ///
     /// # Panics
     ///
-    /// Panics when the command failed.
+    /// Panics when the command exited with another code.
     #[track_caller]
     pub fn assert_successful(&self) -> &Self {
         self.assert_exit_code(0)
     }
 
-    /// Assert any nonzero exit status.
+    /// Assert that the command failed, with any nonzero exit code.
     ///
     /// # Panics
     ///
-    /// Panics when the command succeeded, including both output streams in the message.
+    /// Panics when the command exited with `0`.
     #[track_caller]
     pub fn assert_failed(&self) -> &Self {
         assert!(
@@ -323,7 +371,7 @@ impl TestCommandResult {
     ///
     /// # Panics
     ///
-    /// Panics when stdout doesn't contain the text. The panic message includes the exit code and both output streams.
+    /// Panics when stdout doesn't contain the text.
     #[track_caller]
     pub fn assert_output_contains(&self, expected: &str) -> &Self {
         assert!(
@@ -338,7 +386,7 @@ impl TestCommandResult {
     ///
     /// # Panics
     ///
-    /// Panics when stderr doesn't contain the text. The panic message includes the exit code and both output streams.
+    /// Panics when stderr doesn't contain the text.
     #[track_caller]
     pub fn assert_error_output_contains(&self, expected: &str) -> &Self {
         assert!(
@@ -349,10 +397,11 @@ impl TestCommandResult {
         self
     }
 
-    /// Assert that the command requested a question with this exact text.
+    /// Assert that the command asked a prompt with this exact question.
     ///
     /// # Panics
-    /// Panics when the question was never requested.
+    ///
+    /// Panics when the command didn't ask the question.
     #[track_caller]
     pub fn assert_asked(&self, question: &str) -> &Self {
         assert!(

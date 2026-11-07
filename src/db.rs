@@ -1,17 +1,37 @@
-//! Named, lazy `SQLx` connections with scoped read and write routing.
+//! Database connections, raw SQL, and transactions.
+//!
+//! Most handlers read or write a few rows. This module runs that SQL on the connections your
+//! database configuration defines. [`query!`] binds the Rust values it captures as query parameters,
+//! [`table`] starts a [query builder](Builder), and [`transaction`] runs writes that must succeed or
+//! fail together. Each connection opens its pool on the first query, and a connection with read
+//! replicas sends reads to them. The [database guide](https://github.com/laravel/rust-framework/blob/main/docs/database.md)
+//! covers configuration and the common queries.
 //!
 //! ```no_run
-//! # #[cfg(feature = "database-sqlite")]
 //! # async fn example() -> laravel::Result<()> {
-//! use laravel::db::{self, sqlx::{Row, Sqlite}};
-//! let connection = db::default_connection_for::<Sqlite>()?;
-//! let users = connection.query("SELECT name FROM users WHERE active = ?")
-//!     .bind(true).select().await?;
+//! use laravel::db;
+//!
+//! let active = true;
+//! let users = db::query!("SELECT id, name FROM users WHERE active = {active}")
+//!     .select()
+//!     .await?;
+//!
 //! for user in users {
 //!     let name: String = user.try_get("name")?;
 //! }
+//!
+//! db::transaction(async |tx| {
+//!     db::query!(tx, "UPDATE accounts SET balance = balance - 25 WHERE id = 1").update().await?;
+//!     db::query!(tx, "UPDATE accounts SET balance = balance + 25 WHERE id = 2").update().await?;
+//!     Ok(())
+//! })
+//! .await?;
 //! # Ok(()) }
 //! ```
+//!
+//! [`default_connection`] and [`connection`] return an [`AnyConnection`], which works with every
+//! enabled driver. [`connection_for`] returns a [`Connection`] for one `SQLx` backend, for code that
+//! needs the native driver.
 
 mod backend;
 mod builder;
@@ -69,43 +89,81 @@ pub use self::neutral::{
 pub use self::query::{Query, ResultSet};
 pub use self::transaction::Transaction;
 pub use crate::__db_values as values;
-/// Bind and decode fieldless enums as text on driver-neutral queries.
-/// The type must implement Serde `Serialize` and `Deserialize`. The derive uses their string
-/// representation, renames, and aliases. Non-string serialization fails before query execution.
-/// Use `db::Json` for enums with associated data or structured representations.
+/// Derive binding and decoding for a fieldless enum, stored as text.
+///
+/// The enum must implement Serde's `Serialize` and `Deserialize`. Each variant's text is its Serde
+/// name, so `rename`, `rename_all`, and `alias` apply. A variant that doesn't serialize as a string
+/// fails when you bind it, before the query runs. For enums with fields, derive [`Json`](macro@Json)
+/// instead.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
+///
 /// #[derive(serde::Serialize, serde::Deserialize, db::Enum)]
 /// #[serde(rename_all = "snake_case")]
 /// enum Status { Pending, Active }
+///
 /// let status = Status::Active;
-/// let ip: std::net::IpAddr = "2001:db8::42".parse()?;
-/// db::query!("INSERT INTO users (status, ip) VALUES ({status}, {ip})").insert().await?;
-/// let row = db::query!("SELECT status, ip FROM users LIMIT 1").select_one().await?.unwrap();
-/// let status: Status = row.try_get("status")?;
-/// let ip: std::net::IpAddr = row.try_get("ip")?;
+/// db::query!("INSERT INTO users (status) VALUES ({status})").insert().await?;
+///
+/// let user = db::query!("SELECT status FROM users LIMIT 1").select_one().await?;
+/// if let Some(user) = user {
+///     let status: Status = user.try_get("status")?;
+/// }
 /// # Ok(()) }
 /// ```
+///
+/// A variant with fields is a compile error:
 ///
 /// ```compile_fail
 /// #[derive(serde::Serialize, serde::Deserialize, laravel::db::Enum)]
 /// enum Status { Active { id: i64 } }
 /// ```
 pub use laravel_rust_macros::Enum;
-/// Map named struct fields from database columns, with optional `#[db(rename = "column")]` attributes.
-/// The derive uses the driver-neutral codecs. Missing columns and incompatible values return errors.
-/// `SQLx`'s own `query_as` uses `SQLx`'s `FromRow` trait, not this one.
-pub use laravel_rust_macros::FromRow;
-/// Bind a serializable application type as JSON. When the type also implements `Deserialize`,
-/// it decodes from a JSON column too, so it works as a `FromRow` field.
+/// Derive [`FromRow`](trait@FromRow) for a struct with named fields, mapping each field from the
+/// column with the same name.
+///
+/// `#[db(rename = "column")]` reads a field from a column with another name. `#[db(json)]` decodes
+/// a JSON column into a field that implements `Deserialize`. Each field's type must implement
+/// [`Decode`]. Mapping ignores extra columns. A missing column, a NULL in a field that isn't an
+/// `Option`, or a value of another type returns an error.
+///
+/// This derive maps rows for this module's queries. `SQLx`'s own `query_as` needs `SQLx`'s
+/// `FromRow` trait instead.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
+///
+/// #[derive(db::FromRow)]
+/// struct Subscriber {
+///     id: i64,
+///     #[db(rename = "email_address")]
+///     email: String,
+///     #[db(json)]
+///     tags: Vec<String>,
+/// }
+///
+/// let subscribers = db::query!("SELECT id, email_address, tags FROM subscribers")
+///     .select_as::<Subscriber>()
+///     .await?;
+/// # Ok(()) }
+/// ```
+pub use laravel_rust_macros::FromRow;
+/// Derive binding a serializable type as JSON, and decoding it from a JSON column when it also
+/// implements `Deserialize`.
+///
+/// A type that only implements `Serialize` still binds. With `Deserialize`, the type also works as
+/// a [`FromRow`](macro@FromRow) field and with `try_get`.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
 /// #[derive(serde::Serialize, db::Json)]
 /// struct Preferences { theme: String }
+///
 /// let preferences = Preferences { theme: "dark".into() };
 /// db::query!("INSERT INTO users (preferences) VALUES ({preferences})").insert().await?;
 /// # Ok(()) }
@@ -144,23 +202,28 @@ pub use laravel_rust_macros::Json;
 /// [migrations guide](https://github.com/laravel/rust-framework/blob/main/docs/migrations.md#rebuilding-after-adding-a-migration)
 /// shows.
 pub use laravel_rust_macros::migrations;
-/// Build a raw query with borrowed captured values and driver-specific placeholders.
+/// Build a raw SQL query that binds the values it captures, returning an [`AnyQuery`] or [`Query`].
 ///
-/// `{value}` or `{user.id}` binds a borrowed value. `{...values}` or `{...user.roles}`
-/// binds each item of a borrowed collection. `{...users(name, email)}` expands rows
-/// using those borrowed fields, with parentheses around each row.
-/// Empty expansions fail before the query acquires a connection. Use `{{` and `}}` for literal
-/// braces, including inside quoted SQL or comments. The macro rejects bindings inside quotes or comments.
-/// `--`, `/* */` and `#` start comments, except that `#>`, `#>>` and `#-` are JSON operators.
-/// The macro evaluates the connection expression once and does not consume it. A transaction
-/// stays mutably borrowed until the returned query is executed or dropped.
-/// Without a receiver, the macro resolves the effective default connection at construction. If
-/// that fails, running the query returns the error, so the caller doesn't need to return a
-/// `Result`. Inside a transaction on the same connection, the query joins it. Use
-/// `outside_transaction()` on a connection to run beside the transaction instead.
-/// The database checks the SQL at execution. Nothing checks it against a schema at compilation.
-/// The macro rejects manual `?` and `$1` parameters. Use ordinary `query().bind()` for SQL
-/// containing `?` operators or dialect syntax outside the template lexer.
+/// `{value}` or `{user.id}` binds a borrowed value. `{...values}` or `{...user.roles}` binds each
+/// item of a borrowed collection, separated by commas. `{...users(name, email)}` expands one
+/// parenthesized row per item from those fields. The macro writes each driver's placeholders. An
+/// empty expansion fails when the query runs, before it acquires a connection. Write `{{` and `}}`
+/// for literal braces, including inside quoted SQL and comments.
+///
+/// Bindings can't appear inside quotes or comments. `--`, `/* */`, and `#` start comments, except
+/// that `#>`, `#>>`, and `#-` are JSON operators. The macro also rejects `?` and `$1` placeholders.
+/// For SQL that uses `?` as an operator, call `query` on a connection and bind the values with
+/// `bind`.
+///
+/// The first argument may be a connection or a transaction. The macro evaluates it once and
+/// borrows it, so a transaction stays mutably borrowed until the query runs or drops. Without one,
+/// the query uses the current default connection. If that connection can't be resolved, running
+/// the query returns the error, so the calling function doesn't need to return a `Result`. A query
+/// on a connection with a transaction open in this task joins the transaction. To run beside it,
+/// pass `connection.outside_transaction()`.
+///
+/// The database checks the SQL when the query runs. Nothing checks it against your schema at
+/// compile time.
 ///
 /// ```no_run
 /// # #[cfg(feature = "database-sqlite")]
@@ -263,10 +326,13 @@ pub use laravel_rust_macros::raw;
 pub use serde::Serialize as __Serialize;
 #[doc(hidden)]
 pub use serde::de::DeserializeOwned as __DeserializeOwned;
-/// `SQLx`, re-exported so applications use the framework's driver and value types.
+/// The `SQLx` crate, re-exported so applications use the same version and driver types as the
+/// framework.
 pub use sqlx;
-/// Explicit JSON binding and decoding, including arbitrary serializable structs.
-/// `Json(None::<i64>)` represents JSON null; `None::<Json<i64>>` represents SQL NULL.
+/// A wrapper that binds any serializable value as JSON and decodes a JSON column into any
+/// deserializable type.
+///
+/// `Json(None::<i64>)` binds JSON `null`, and `None::<Json<i64>>` binds SQL NULL.
 pub use sqlx::types::Json;
 
 struct Entry {
@@ -360,7 +426,22 @@ struct Registry {
     connections: BTreeMap<String, Arc<Entry>>,
 }
 
-/// Application-owned connection definitions. Registration and lookup never open a database.
+/// The application's registered connections and its default connection name.
+///
+/// The framework registers one manager per application, built from the database configuration.
+/// Resolve it with [`manager`]. Registering and looking up connections never opens a database.
+///
+/// ```no_run
+/// # fn example() -> laravel::Result<()> {
+/// use laravel::config::database::ConnectionConfig;
+/// use laravel::db;
+///
+/// let manager = db::manager();
+/// manager.add_connection("reporting", ConnectionConfig::new("postgres://reports@10.0.0.5/reporting"));
+///
+/// let reporting = manager.connection("reporting")?;
+/// # Ok(()) }
+/// ```
 pub struct DatabaseManager {
     id: u64,
     base_path: PathBuf,
@@ -371,7 +452,8 @@ pub struct DatabaseManager {
 }
 
 impl DatabaseManager {
-    /// Build a manager from configuration, without parsing URLs or constructing pools.
+    /// Build a manager from the database configuration. Relative SQLite paths resolve against
+    /// `base_path`. URLs aren't parsed and no pool is created until a connection is used.
     pub fn new(config: &DatabaseConfig, base_path: impl Into<PathBuf>) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -393,10 +475,12 @@ impl DatabaseManager {
         manager
     }
 
-    /// Add or replace a definition. Existing handles keep their configuration, and a transaction open
-    /// on the name keeps the queries of old and new handles. A replaced definition's pools close once
-    /// no handle, query or transaction still uses them.
-    /// Call it safely in provider boot hooks, in `booted` callbacks, and during requests.
+    /// Register a connection under `name`, replacing any connection already registered there.
+    ///
+    /// Handles to a replaced connection keep its old configuration and pools, and the pools close
+    /// once no handle, query, or transaction uses them. A transaction open on the name keeps the
+    /// queries of both old and new handles. You may call this in boot hooks, in `booted`
+    /// callbacks, and during requests.
     pub fn add_connection(&self, name: impl Into<String>, config: ConnectionConfig) {
         let name = name.into();
         let mode = self.mode(&name);
@@ -409,13 +493,16 @@ impl DatabaseManager {
         drop(old);
     }
 
-    /// Choose the default for future lookups. The default is application-wide, not a per-request setting.
+    /// Set the default connection name for later lookups across the whole application.
+    ///
+    /// To change the default for one block of code, use [`using_connection`](Self::using_connection).
     pub fn set_default_connection(&self, name: impl Into<String>) {
         let name = name.into();
         self.registry.lock().unwrap_or_else(PoisonError::into_inner).default = name;
     }
 
-    /// Return the effective default name, including this task's scoped override.
+    /// Return the default connection name, or the name a surrounding
+    /// [`using_connection`](Self::using_connection) set for this task.
     ///
     /// ```no_run
     /// # async fn example() {
@@ -432,7 +519,7 @@ impl DatabaseManager {
         })
     }
 
-    /// Return registered names in sorted order, including definitions never opened.
+    /// Return every registered connection name in sorted order, including connections never used.
     ///
     /// ```no_run
     /// # async fn example() {
@@ -449,11 +536,13 @@ impl DatabaseManager {
             .collect()
     }
 
-    /// Return a copy of a named definition without parsing URLs or opening pools.
-    /// Mutating the copy does not change the registered definition.
+    /// Return a copy of a connection's configuration. Changing the copy doesn't change the
+    /// registered connection. Pass the changed copy to [`add_connection`](Self::add_connection) to
+    /// replace it.
     ///
     /// # Errors
-    /// Fails when the name is undefined.
+    ///
+    /// Returns an error when no connection is registered under `name`.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -464,10 +553,13 @@ impl DatabaseManager {
         Ok(self.entry(name)?.config.clone())
     }
 
-    /// Run a future with a task-local default for this manager, without changing its shared default.
-    /// Nested scopes restore the previous name even on panic or cancellation. Concurrent futures
-    /// are isolated. Captured contexts and framework-spawned tasks inherit the override. Raw Tokio
-    /// tasks and fresh application scopes do not. Connection lookup resolves the name lazily.
+    /// Run `future` with `name` as its default connection, leaving the application's default
+    /// unchanged.
+    ///
+    /// The override applies only inside `future`, including tasks it starts through the framework,
+    /// such as with `task::spawn`. Raw `tokio::spawn` tasks and new application scopes don't
+    /// inherit it. When `future` finishes, panics, or is dropped, the previous default applies
+    /// again. The name isn't checked until a query looks it up.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -481,20 +573,24 @@ impl DatabaseManager {
         defaults::using(self.id, name.into(), future).await
     }
 
-    /// Resolve the effective default without opening any physical connection.
+    /// Return a handle to the default connection, without opening it.
     ///
     /// # Errors
-    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
+    ///
+    /// Returns an error when the default name isn't registered, or its driver's Cargo feature isn't
+    /// enabled.
     #[track_caller]
     pub fn default_connection(&self) -> Result<AnyConnection> {
         self.connection(&self.default_connection_name())
     }
 
-    /// Resolve a named connection without opening it. Clones share lazy reader and writer pools.
-    /// Use [`AnyConnection::typed`] for a connection of one backend.
+    /// Return a handle to the connection registered under `name`, without opening it. Handles to
+    /// one connection share its pools. Call [`AnyConnection::typed`] for a [`Connection`] on one
+    /// backend.
     ///
     /// # Errors
-    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
+    ///
+    /// Returns an error when `name` isn't registered, or its driver's Cargo feature isn't enabled.
     #[track_caller]
     pub fn connection(&self, name: &str) -> Result<AnyConnection> {
         AnyConnection::new(self.entry(name)?)
@@ -519,12 +615,16 @@ impl DatabaseManager {
         }
     }
 
-    /// Create an unregistered connection. Keep the handle to reuse its pools. Creation does no I/O.
-    /// Dropping the last handle closes its pools. A native pool taken from the handle closes with its
-    /// own last clone instead.
+    /// Create a connection that isn't registered under any name. Its [`name`](AnyConnection::name)
+    /// is `on-demand`.
+    ///
+    /// Creating it opens nothing. Keep the handle to reuse its pools, which close when the last
+    /// handle drops. A native pool taken with [`Connection::pool`] stays open until its own last
+    /// clone drops.
     ///
     /// # Errors
-    /// Fails if the definition uses an unsupported or disabled driver.
+    ///
+    /// Returns an error when the configuration's driver feature isn't enabled.
     pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
         AnyConnection::new(Entry::new(None, "on-demand".into(), config, self, Mode::Configured))
     }
@@ -536,18 +636,22 @@ impl DatabaseManager {
             .map_or(Mode::Configured, |refresh| refresh.mode(name))
     }
 
-    /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
-    /// Unknown names are ignored. The connection keeps its sticky and forced-writer routing state.
+    /// Close the connection's reader and writer pools. Existing handles open new pools on their next
+    /// query, and connections already checked out, such as an open transaction's, may finish.
+    ///
+    /// Read routing state stays as it was, such as sticky writes and
+    /// [`use_write_connection_when_reading`](AnyConnection::use_write_connection_when_reading). An unregistered name does nothing.
     pub fn disconnect(&self, name: &str) {
         if let Ok(entry) = self.entry(name) {
             entry.disconnect();
         }
     }
 
-    /// Give future lookups fresh pools for the same definition. Existing handles and transactions keep
-    /// the old pools, which close once they're released. Call `disconnect` first to retire them
-    /// immediately. The connection keeps its sticky and forced-writer routing state. Unknown names are
-    /// ignored.
+    /// Give later lookups of the connection new pools with the same configuration.
+    ///
+    /// Existing handles and transactions keep the old pools, which close once nothing uses them.
+    /// Call [`disconnect`](Self::disconnect) first to close the old pools right away. Read routing
+    /// state stays as it was. An unregistered name does nothing.
     pub fn purge(&self, name: &str) {
         let mode = self.mode(name);
         let old = {
@@ -560,8 +664,8 @@ impl DatabaseManager {
         drop(old);
     }
 
-    /// Remove a definition from future lookups. Existing handles and transactions remain valid,
-    /// and the definition's pools close once they are released.
+    /// Unregister a connection, so later lookups of `name` fail. Existing handles and transactions
+    /// keep working, and the connection's pools close once nothing uses them.
     pub fn remove_connection(&self, name: &str) {
         let old = self
             .registry
@@ -572,12 +676,17 @@ impl DatabaseManager {
         drop(old);
     }
 
-    /// Permanently close this manager's initialized pools and wait for checked-out connections.
-    /// Closing begins immediately, even if the returned future is dropped. Existing transactions may
-    /// finish, but no handle can acquire or reopen a pool afterward. Unused definitions stay unopened.
-    /// Shutdown covers pools that handles can still reach, their native clones, and retired generations.
-    /// A native pool that outlived every handle to its connection belongs to the application and stays open.
-    /// Do not await the shutdown while you hold a connection yourself. Custom runtimes should bound the wait.
+    /// Close every pool this manager opened, for good, and return a future that resolves once the
+    /// connections checked out of them are returned.
+    ///
+    /// Closing starts when you call this method, even if you drop the future. Open transactions may
+    /// finish, but no handle can acquire a connection afterward. Shutdown also closes native pools
+    /// taken from handles that still exist, and pools that [`disconnect`](Self::disconnect) or
+    /// [`purge`](Self::purge) replaced. A native pool that outlived every handle to its connection
+    /// stays open.
+    ///
+    /// The future waits for every checked-out connection, so don't await it while you hold one.
+    /// When you call this yourself, bound the wait with a timeout.
     ///
     /// ```no_run
     /// # async fn example(manager: &laravel::db::DatabaseManager) {
@@ -606,21 +715,27 @@ impl fmt::Debug for DatabaseManager {
     }
 }
 
-/// Resolve the application's database manager from its context.
+/// Return the current application's [`DatabaseManager`].
 ///
 /// # Panics
-/// Panics outside an application context, or when the manager has not been registered.
+///
+/// Panics outside an application context, or when the application has no database manager.
 #[track_caller]
 #[must_use]
 pub fn manager() -> Inject<DatabaseManager> {
     crate::container::built("laravel::db::manager()")
 }
 
-/// Resolve the effective default driver-neutral connection, without opening it.
+/// Return a handle to the default connection, without opening it. Inside
+/// [`using_connection`], this is the connection that call names.
 ///
 /// # Errors
-/// Fails for missing definitions, or for drivers that are unsupported or disabled.
+///
+/// Returns an error when the default name isn't registered, or its driver's Cargo feature isn't
+/// enabled.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn default_connection() -> Result<AnyConnection> {
@@ -639,44 +754,110 @@ pub fn __query_default_connection() -> neutral::AnyQuery<'static> {
     }
 }
 
-/// Resolve a named driver-neutral connection, without opening it.
+/// Return a handle to the connection registered under `name`, without opening it.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// let reporting = db::connection("reporting")?;
+/// let month = "2026-10";
+///
+/// let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE month = {month} GROUP BY region")
+///     .select()
+///     .await?;
+/// # Ok(()) }
+/// ```
 ///
 /// # Errors
-/// Fails for missing definitions, or for drivers that are unsupported or disabled.
+///
+/// Returns an error when `name` isn't registered, or its driver's Cargo feature isn't enabled.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn connection(name: &str) -> Result<AnyConnection> {
     manager().connection(name)
 }
 
-/// Get the default connection from the application context, without opening it.
+/// Return a handle to the default connection on the `SQLx` backend `DB`, without opening it.
+///
+/// ```no_run
+/// # #[cfg(feature = "database-postgres")]
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db::{self, sqlx::{Postgres, Row}};
+///
+/// let connection = db::default_connection_for::<Postgres>()?;
+///
+/// let rows = connection
+///     .query("SELECT name FROM users WHERE tags @> $1")
+///     .bind(vec!["beta"])
+///     .select()
+///     .await?;
+///
+/// for row in rows {
+///     let name: String = row.try_get("name")?;
+/// }
+/// # Ok(()) }
+/// ```
 ///
 /// # Errors
-/// Fails when the default is undefined or its source uses another backend.
+///
+/// Returns an error when the default name isn't registered, or the connection uses another
+/// backend.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn default_connection_for<DB: Backend>() -> Result<Connection<DB>> {
     default_connection()?.typed()
 }
 
-/// Get a named connection from the application context, without opening it.
+/// Return a handle to the connection registered under `name` on the `SQLx` backend `DB`, without
+/// opening it. See [`default_connection_for`] for an example.
 ///
 /// # Errors
-/// Fails when the name is undefined or its source uses another backend.
+///
+/// Returns an error when `name` isn't registered, or the connection uses another backend.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn connection_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
     connection(name)?.typed()
 }
 
-/// Begin a writer transaction on the default connection.
+/// Begin a transaction on the default connection's writer, which you commit or roll back
+/// yourself.
+///
+/// Dropping the transaction without committing it rolls it back. Prefer [`transaction`], which
+/// commits and rolls back for you. See [`Transaction`] for how other queries join a transaction you
+/// manage.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// let mut transaction = db::begin().await?;
+///
+/// db::query!(transaction, "INSERT INTO notes (body) VALUES ('Keep this note')")
+///     .insert()
+///     .await?;
+///
+/// transaction.commit().await?;
+/// # Ok(()) }
+/// ```
 ///
 /// # Errors
-/// Fails on connection lookup, writer acquisition or transaction startup.
+///
+/// Returns an error when the default connection can't be resolved, a writer connection can't be
+/// acquired, or the database can't begin the transaction.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
@@ -684,32 +865,46 @@ pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
     async move { connection?.begin().await }
 }
 
-/// Run a callback in a writer transaction on the default connection.
-/// Commit when the callback succeeds, and roll back when it returns an error.
+/// Run `callback` in a transaction on the default connection, returning the callback's value.
 ///
-/// The transaction runs one statement at a time, so queries started together with `join!` take turns
-/// on its connection. While one `join!` branch runs a nested transaction, queries from the other
-/// branches fail, because they would otherwise run inside its savepoint. When a query is canceled
-/// before the database answers, such as by a timeout, it may or may not have run, so the transaction
-/// rejects further queries and rolls back.
+/// The transaction commits when the callback returns `Ok`, and rolls back when it returns an error.
+/// Every query on the connection joins the transaction while the callback runs, including ones
+/// that don't go through `tx`. Inside another transaction on the same connection, the callback
+/// runs in a savepoint, so an error rolls back only its own writes.
 ///
-/// # Errors
-/// Returns connection lookup, startup, callback, commit, rollback or deferred callback failures.
-/// # Panics
-/// Panics outside an application context.
+/// The transaction runs one statement at a time, so queries started together with `join!` take
+/// turns on its connection. While one `join!` branch runs a nested transaction, queries from the
+/// other branches fail, because they would otherwise run inside its savepoint. When a query is
+/// canceled before the database answers, such as by a timeout, it may or may not have run, so the
+/// transaction rejects later queries and rolls back.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 ///
 /// let order_id = db::transaction(async |tx| {
-///     let order = db::query!(tx, "INSERT INTO orders (total) VALUES (100)").insert().await?;
+///     let id = db::query!(tx, "INSERT INTO orders (total) VALUES (100) RETURNING id")
+///         .insert_returning_id()
+///         .await?;
+///
 ///     db::query!(tx, "INSERT INTO audits (subject) VALUES ('order')").insert().await?;
-///     Ok(order.last_insert_id()?)
+///
+///     Ok(id)
 /// })
 /// .await?;
 /// # Ok(()) }
 /// ```
+///
+/// # Errors
+///
+/// Returns the callback's error after rolling back. Also returns an error when the default
+/// connection can't be resolved, the transaction can't begin, commit, or roll back, or
+/// [`after_commit`] work fails after the commit. That last error is an [`AfterCommitError`], and
+/// the data stays committed.
+///
+/// # Panics
+///
+/// Panics outside an application context.
 #[track_caller]
 pub fn transaction<T, F>(callback: F) -> impl Future<Output = Result<T>>
 where
@@ -719,12 +914,37 @@ where
     async move { connection?.transaction(callback).await }
 }
 
-/// Retry a complete transaction on the default connection after a classified concurrency failure.
-/// See [`AnyConnection::transaction_with_attempts`] for the retry rules.
+/// Run `callback` in a transaction on the default connection, and run it again from the start
+/// when the database cancels the transaction for a deadlock or serialization failure.
+///
+/// `attempts` counts the first attempt. Each attempt calls a fresh clone of `callback`, so the
+/// closure must be `Clone`. See [`Connection::transaction_with_attempts`] for the errors that
+/// retry.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// let id = 42_i64;
+///
+/// db::transaction_with_attempts(3, async |tx| {
+///     db::query!(tx, "UPDATE accounts SET balance = balance + 1 WHERE id = {id}")
+///         .update()
+///         .await?;
+///
+///     Ok(())
+/// })
+/// .await?;
+/// # Ok(()) }
+/// ```
 ///
 /// # Errors
-/// Returns connection lookup failures, invalid attempt counts, exhaustion or non-retryable errors.
+///
+/// Returns an error when `attempts` is 0, the default connection can't be resolved, an error
+/// doesn't retry, or the last attempt fails.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn transaction_with_attempts<T, F>(attempts: u32, callback: F) -> impl Future<Output = Result<T>>
@@ -735,35 +955,47 @@ where
     async move { connection?.transaction_with_attempts(attempts, callback).await }
 }
 
-/// Call `callback` after each successful managed query on every connection.
-/// The callback receives redacted binding values by default.
+/// Call `callback` after each successful query on every connection.
 ///
-/// # Panics
-/// Panics outside an application context, or when the manager isn't registered.
+/// The callback receives the query's [`QueryInfo`]. Binding values stay hidden unless the query
+/// bound them with `bind_visible`. Register listeners once, such as in a `booted` callback. Native
+/// `SQLx` queries skip listeners.
 ///
 /// ```no_run
 /// laravel::db::listen(|query| {
 ///     tracing::debug!(connection = %query.connection, sql = %query.sql, elapsed = ?query.elapsed);
 /// });
 /// ```
+///
+/// # Panics
+///
+/// Panics outside an application context.
 #[track_caller]
 pub fn listen(callback: impl Fn(&QueryInfo) + Send + Sync + 'static) {
     manager().listen(callback);
 }
 
-/// Run a future with a task-local default connection in the application context.
-/// See [`DatabaseManager::using_connection`] for inheritance and restoration behavior.
+/// Run `future` with `name` as its default connection, for every query inside it, including the
+/// query builder's and models'.
 ///
-/// # Panics
-/// Panics outside an application context, or when the manager isn't registered.
+/// See [`DatabaseManager::using_connection`] for which tasks inherit the override.
 ///
 /// ```no_run
-/// # async fn example() {
-/// laravel::db::using_connection("reporting", async {
-///     assert_eq!(laravel::db::manager().default_connection_name(), "reporting");
-/// }).await;
-/// # }
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// db::using_connection("tenant_42", async {
+///     let count = db::query!("SELECT COUNT(*) FROM projects").scalar::<i64>().await?;
+///
+///     Ok::<_, laravel::Error>(())
+/// })
+/// .await?;
+/// # Ok(()) }
 /// ```
+///
+/// # Panics
+///
+/// Panics outside an application context.
 pub async fn using_connection<F: Future>(name: impl Into<String>, future: F) -> F::Output {
     manager().using_connection(name, future).await
 }

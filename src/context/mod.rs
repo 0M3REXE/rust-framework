@@ -1,20 +1,24 @@
-//! The context of the work being done: a request, or work run with
-//! [`Application::scope`](crate::Application::scope).
+//! The context of the work at hand: a request, a console command, a job, or
+//! work run with [`Application::scope`](crate::Application::scope).
 //!
-//! Everything the application runs, runs inside a [`Context`]. Helpers read
-//! the context, so code never has to pass it around:
+//! Helpers such as [`config`](crate::config()), [`resolve`](crate::resolve) and
+//! [`url::route`](crate::url::route) need the application, and you don't want to
+//! pass it through every function. They read the current [`Context`] instead,
+//! which the framework sets up for each request and command it runs.
 //!
-//! - [`resolve`](crate::resolve), [`url::route`](crate::url::route), [`url::to`](crate::url::to)
-//!   and [`crypt`](crate::crypt)'s helpers need only the application, so they
-//!   work in any context.
-//! - [`once`](crate::once()) memoizes within one context, so its results last
-//!   as long as the request or the scope.
-//! - [`laravel::cookie`](crate::cookie) and [`Redirect::back`](crate::http::Redirect::back)'s
-//!   referer belong to a request.
+//! - Most helpers need only the application, so they work in any context.
+//! - [`cookie`](crate::cookie)'s functions and the referer that
+//!   [`Redirect::back`](crate::http::Redirect::back) uses belong to a request.
+//! - [`once`](crate::once()) and [`once_for`] memoize a value
+//!   for as long as the context lasts.
+//! - [`add`] and its siblings attach values to the context. Every log line
+//!   written in the context carries the values you [`add`].
 //!
-//! The application adds values of its own with [`add`], such as the user a
-//! request is for. Every log line written in the context carries those
-//! values.
+//! A task spawned with `tokio::spawn` has no context, so helpers in it panic.
+//! Spawn it with [`task::spawn`](crate::task::spawn), or wrap its future in
+//! [`Context::scope`].
+//!
+//! See the [context guide](https://github.com/laravel/rust-framework/blob/main/docs/context.md).
 
 mod body;
 mod once;
@@ -48,30 +52,14 @@ tokio::task_local! {
     static CURRENT: Context;
 }
 
-/// The context of one unit of work: a request, or work run with
-/// [`Application::scope`](crate::Application::scope). Clones share one
-/// context.
+/// The context of one unit of work: a request, a console command, a job, or
+/// work run with [`Application::scope`](crate::Application::scope).
 ///
-/// Helpers find the context of the task they run in. To move work to
-/// another task, such as with `tokio::spawn`, run the work in the context
-/// with [`Context::scope`]. The work then shares the context's memoized
-/// results:
-///
-/// ```no_run
-/// use laravel::context::Context;
-///
-/// # async fn home() {}
-/// async fn store() -> laravel::Result<()> {
-///     let context = Context::current().expect("handling a request");
-///
-///     tokio::spawn(context.scope(async {
-///         let url = laravel::url::route(home, ());
-///         // ...
-///     }));
-///
-///     Ok(())
-/// }
-/// ```
+/// Helpers find the context of the task they run in, so you rarely touch a
+/// `Context` yourself. Get it with [`Context::current`] to carry it into a task
+/// spawned with `tokio::spawn`, using [`Context::scope`]. Clones share one
+/// context, including its memoized values and the values you
+/// [`add`].
 #[derive(Clone)]
 pub struct Context {
     state: Arc<State>,
@@ -227,7 +215,8 @@ impl Context {
         self
     }
 
-    /// The context of the work this task is doing, if any.
+    /// Returns the context of the current task, or `None` outside the application, such as in a
+    /// task spawned with `tokio::spawn`.
     pub fn current() -> Option<Self> {
         let context = CURRENT.try_with(Self::clone).ok();
         #[cfg(feature = "database")]
@@ -266,22 +255,26 @@ impl Context {
         )
     }
 
-    /// Run a future in this context, so helpers work inside it.
+    /// Returns a future that runs `future` in this context, so helpers work inside it.
     ///
-    /// [`laravel::task::spawn`](crate::task::spawn) does this for you. To use `tokio::spawn`
-    /// directly, run the task's future in the context. The task shares the context, so `once`
-    /// still computes each value once. It doesn't carry the tracing span, so instrument the
-    /// future yourself:
+    /// [`laravel::task::spawn`](crate::task::spawn) does this for you, and also carries the
+    /// tracing span. To use `tokio::spawn` directly, wrap the task's future. The task shares the
+    /// context, so `once` still computes each value once. The context doesn't carry the tracing
+    /// span, so instrument the future yourself:
     ///
     /// ```no_run
     /// use laravel::context::Context;
+    /// use tracing::Instrument;
     ///
     /// # async fn example() {
     /// let context = Context::current().expect("handling a request");
     ///
-    /// tokio::spawn(context.scope(async {
+    /// let task = context.scope(async {
     ///     let url = laravel::url::to("/users");
-    /// }));
+    ///     // ...
+    /// });
+    ///
+    /// tokio::spawn(task.instrument(tracing::Span::current()));
     /// # }
     /// ```
     pub fn scope<F: Future>(self, future: F) -> impl Future<Output = F::Output> {
@@ -343,7 +336,8 @@ impl Context {
         self.state.app.shutdown.cutting_off()
     }
 
-    /// Whether this is a request's context.
+    /// Returns whether this context belongs to an HTTP request, rather than to a command, a job, or
+    /// [`Application::scope`](crate::Application::scope).
     #[must_use]
     pub fn is_request(&self) -> bool {
         self.state.request.is_some()

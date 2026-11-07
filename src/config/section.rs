@@ -19,6 +19,9 @@ pub(super) type Sections = TypeMap;
 
 /// A config section of the application's own, as a handler argument.
 ///
+/// `Section<T>` dereferences to `T`. Service factories, `#[derive(Service)]` fields, jobs,
+/// listeners, and scheduled callbacks take it the same way.
+///
 /// ```
 /// use laravel::config::Section;
 ///
@@ -31,8 +34,7 @@ pub(super) type Sections = TypeMap;
 /// }
 /// ```
 ///
-/// Responds with a server error when the section was never
-/// [set](super::Config::set).
+/// When the section isn't [set](super::Config::set), the request fails with a server error.
 pub struct Section<T>(Arc<T>);
 
 impl<T> Deref for Section<T> {

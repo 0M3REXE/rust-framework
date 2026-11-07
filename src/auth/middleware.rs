@@ -10,7 +10,7 @@ use crate::http::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
 use crate::routing::url::route_to;
 
-/// Lets only users that the session guard logged in through.
+/// Middleware that lets through only users the session guard logged in.
 ///
 /// It sends a guest to the handler marked [`#[laravel::auth::page(login)]`](macro@super::page). For a `GET`
 /// request, the session remembers the page for [`Redirect::intended`]. A request that expects
@@ -143,7 +143,7 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     }
 }
 
-/// Sends users that the session guard logged in to the handler marked
+/// Middleware that sends users the session guard logged in to the handler marked
 /// [`#[laravel::auth::page(home)]`](macro@super::page), or else to `/`. Use it for pages only guests need,
 /// such as the login page.
 #[derive(Debug, Clone, Copy, Default)]
@@ -166,7 +166,7 @@ impl Middleware for RedirectIfAuthenticated {
     }
 }
 
-/// Lets only users who have verified their email address through. Users whose type doesn't
+/// Middleware that lets through only users who have verified their email address. Users whose type doesn't
 /// derive [`MustVerifyEmail`](trait@super::MustVerifyEmail) always get through.
 ///
 /// It sends a user who hasn't verified their email to the handler marked

@@ -1,6 +1,11 @@
-//! Cookie attributes and encryption. Read cookies with
-//! [`Request::cookie`](crate::http::Request::cookie) and send them with
-//! [`Response::with_cookie`](crate::http::Response::with_cookie).
+//! Cookies, for small values the browser keeps between requests, such as a theme or a
+//! dismissed banner.
+//!
+//! Read cookies with [`Request::cookie`](crate::http::Request::cookie), and send them with
+//! [`Response::with_cookie`](crate::http::Response::with_cookie), as a `("name", "value")` pair
+//! or a [`Cookie`] with attributes. On routes in the `web` group, [`EncryptCookies`] encrypts
+//! every cookie you send and decrypts the ones the browser sends back. See the
+//! [cookies guide](https://github.com/laravel/rust-framework/blob/main/docs/cookies.md).
 //!
 //! ```no_run
 //! use laravel::http::{Request, Response};
@@ -35,13 +40,24 @@ use crate::error::Result;
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
-/// Encrypts cookies present on the outgoing response, and decrypts the
-/// ones the browser sends back, except the given cookies. The middleware
-/// doesn't encrypt cookies added after it returns.
+/// Encrypts the cookies on outgoing responses, and decrypts the ones the browser sends back,
+/// except the cookies you name. It's the first middleware in the `web` group.
 ///
-/// The middleware binds each encrypted value to its cookie's name, so the
-/// value can't move to another cookie. It drops values that fail to decrypt,
-/// as if the browser hadn't sent them.
+/// Each encrypted value is bound to its cookie's name, so it can't move to another cookie. The
+/// middleware drops values that fail to decrypt, as if the browser hadn't sent them. It doesn't
+/// encrypt cookies that middleware outside it adds to the response.
+///
+/// ```
+/// use laravel::cookie::EncryptCookies;
+/// use laravel::http::MiddlewareConfig;
+///
+/// fn configure(middleware: &mut MiddlewareConfig) {
+///     middleware.replace(EncryptCookies::except(["analytics_consent"]));
+/// }
+/// ```
+///
+/// When the application has no valid encryption key, every request through it fails with that
+/// error.
 #[derive(Debug, Clone, Default)]
 pub struct EncryptCookies {
     except: Arc<[String]>,
@@ -79,7 +95,8 @@ impl PlaintextCookies {
 }
 
 impl EncryptCookies {
-    /// Encrypt every cookie except these.
+    /// Encrypt every cookie except the ones with these names, which pass through unchanged.
+
     pub fn except<I, S>(names: I) -> Self
     where
         I: IntoIterator<Item = S>,

@@ -111,7 +111,7 @@ impl<M, T> Column<M, T> {
 }
 
 impl<M: Model, T> Column<M, T> {
-    /// `=`.
+    /// `=`. On a column of an `Option` type, `eq(None)` matches rows where the column is NULL.
     pub fn eq(self, value: impl ComparableTo<T>) -> Condition
     where
         T: Send + Sync + 'static,
@@ -124,7 +124,7 @@ impl<M: Model, T> Column<M, T> {
         }
     }
 
-    /// `<>`.
+    /// `<>`. On a column of an `Option` type, `ne(None)` matches rows where the column isn't NULL.
     pub fn ne(self, value: impl ComparableTo<T>) -> Condition {
         self.expr().ne(value.into_expr())
     }
@@ -155,7 +155,7 @@ impl<M: Model, T> Column<M, T> {
         self.expr().is_in(values)
     }
 
-    /// `between low and high`.
+    /// `between low and high`, which includes both ends.
     pub fn between(self, low: impl ComparableTo<T>, high: impl ComparableTo<T>) -> Condition {
         self.expr().between(low.into_expr(), high.into_expr())
     }
@@ -209,8 +209,8 @@ macro_rules! text_matches {
                 self.expr().like(pattern.as_ref().to_owned())
             }
 
-            /// Whether the value starts with `text`. `%` and `_` in `text` match only themselves,
-            /// and case is ignored as for [`Self::like`].
+            /// Whether the value starts with `text`. `%` and `_` in `text` match only themselves.
+            /// Case sensitivity is the same as for [`Self::like`].
             pub fn starts_with(self, text: impl AsRef<str>) -> Condition {
                 self.expr().like_text("", text.as_ref(), "%")
             }

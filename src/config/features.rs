@@ -4,11 +4,12 @@ use std::str::FromStr;
 
 use super::{Section, UnknownValue};
 
-/// Feature flags, read from the environment by [`Features::from_env`].
+/// Feature flags, read from the environment by [`Features::from_env`]. Read it as
+/// `laravel::config().features`.
 #[derive(Debug, Clone, PartialEq, Eq, Section)]
 pub struct Features {
-    /// Where feature values are stored. `database` by default, or `memory` without a database
-    /// driver feature.
+    /// Where feature values are stored. `database` by default, or `memory` without the
+    /// `database` feature.
     #[env("FEATURE_STORE", default = Store::default())]
     pub store: Store,
     /// The database connection the `database` store uses. `None` uses the default connection.
@@ -21,7 +22,8 @@ pub struct Features {
 
 /// Where feature values are stored.
 ///
-/// Custom names select stores registered through [`Drivers`](crate::feature::Drivers).
+/// Names are case-insensitive. Any other name selects a store registered through
+/// [`Drivers`](crate::feature::Drivers). An empty name fails to parse.
 ///
 /// ```
 /// use laravel::config::features::Store;
@@ -31,11 +33,12 @@ pub struct Features {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Store {
     /// In the application's memory. Values are lost when the application stops, so use it for
-    /// tests and local work. It's the default without a database driver feature, so an
+    /// tests and local work. It's the default without the `database` feature, so an
     /// application without a database boots.
     #[cfg_attr(not(feature = "database"), default)]
     Memory,
-    /// In a database table, [`Features::table`], on [`Features::connection`]. It's the default.
+    /// In a database table, [`Features::table`], on [`Features::connection`]. It's the default
+    /// with the `database` feature.
     #[cfg_attr(feature = "database", default)]
     Database,
     /// In a store registered by an application or package.

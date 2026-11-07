@@ -5,8 +5,8 @@
 //! markup leniently into a small tree, then writes each element as text: paragraphs separated by
 //! blank lines, links as `text: url`, headings underlined, quotes indented, list items with
 //! markers, and data tables as rows of cells. It reads layout tables, marked
-//! `role="presentation"`, as plain blocks. Entities decode once, at the end of parsing, so values the view escaped
-//! come out as written.
+//! `role="presentation"`, as plain blocks. Entities decode once, at the end of parsing, so values
+//! the view escaped come out as written.
 
 /// The plain text version of an email's HTML.
 pub(super) fn from_html(html: &str) -> String {
