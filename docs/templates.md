@@ -4,20 +4,17 @@
 - [Displaying data](#displaying-data)
     - [Escaping](#escaping)
     - [Missing data](#missing-data)
+    - [Passing data to scripts](#passing-data-to-scripts)
+    - [Raw blocks](#raw-blocks)
     - [Comments](#comments)
 - [Expressions](#expressions)
-    - [Values, attributes, and items](#values-attributes-and-items)
+    - [Values, fields, and items](#values-fields-and-items)
     - [Operators](#operators)
 - [Control structures](#control-structures)
     - [If statements](#if-statements)
     - [Loops](#loops)
     - [The loop variable](#the-loop-variable)
     - [Setting variables](#setting-variables)
-- [Filters](#filters)
-    - [Available filters](#available-filters)
-    - [Custom filters and functions](#custom-filters-and-functions)
-- [Tests](#tests)
-- [Functions](#functions)
 - [Layouts](#layouts)
     - [Including views](#including-views)
 - [Components with macros](#components-with-macros)
@@ -28,17 +25,21 @@
     - [Head metadata](#head-metadata)
     - [Forms and CSRF](#forms-and-csrf)
     - [Session data](#session-data)
-    - [Passing data to scripts](#passing-data-to-scripts)
-- [Whitespace and raw blocks](#whitespace-and-raw-blocks)
+- [Filters](#filters)
+    - [Available filters](#available-filters)
+    - [Custom filters and functions](#custom-filters-and-functions)
+- [Tests](#tests)
+- [Functions](#functions)
+- [Whitespace control](#whitespace-control)
 - [What isn't supported](#what-isnt-supported)
 - [Debugging templates](#debugging-templates)
 
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Rust's [views](views.md) are templates in [Jinja](https://jinja.palletsprojects.com)'s syntax, rendered by [MiniJinja](https://docs.rs/minijinja). Templates give you layouts, loops, filters, and reusable components, and every value you display is escaped for HTML, so a user's input can't add scripts to your page.
+Most pages need more than fixed HTML. An orders page lists the signed-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel Rust's [views](views.md) are templates written in [Jinja](https://jinja.palletsprojects.com)'s syntax and rendered by [MiniJinja](https://docs.rs/minijinja), with loops, layouts, filters, and reusable components for that work.
 
-This page covers what you'll use day to day. For the rest, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html).
+This page covers what you'll use day to day. To learn where views live and how a handler renders one, see [Views](views.md). For the rest of the syntax, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html).
 
 <a name="displaying-data"></a>
 ## Displaying data
@@ -55,10 +56,12 @@ Any [expression](#expressions) works between the braces, such as a value transfo
 Hello, {{ name|upper }}. You have {{ orders|length }} orders.
 ```
 
+Every view may also display `app_name` and `app_url`, which hold your `APP_NAME` and `APP_URL`. Data with the same name replaces them.
+
 <a name="escaping"></a>
 ### Escaping
 
-Everything you display is escaped for HTML. A value of `None` displays nothing, and booleans display as `true` and `false`, as in `aria-expanded="{{ open }}"`.
+Every value you display is escaped for HTML, so a comment that contains a `<script>` tag shows as text and never runs. A value of `None` displays nothing, and booleans display as `true` and `false`, as in `aria-expanded="{{ open }}"`.
 
 To display a value without escaping it, use the `safe` filter:
 
@@ -89,7 +92,34 @@ Displaying or looping over a variable the view wasn't given is an error, not an 
 To fall back to a value instead, use the `default` filter:
 
 ```html
-<title>{{ title|default("Laravel") }}</title>
+<title>{{ title|default(app_name) }}</title>
+```
+
+<a name="passing-data-to-scripts"></a>
+### Passing data to scripts
+
+Sometimes a script on the page needs your handler's data, such as the points of a chart. To hand data to JavaScript, use the `js` filter. It's safe in scripts and in quoted attributes, such as Alpine's `x-data`. Always quote the attribute:
+
+```html
+<div x-data="{ points: {{ points|js }} }"></div>
+
+<script>
+    const points = {{ points|js }};
+</script>
+```
+
+> [!WARNING]
+> Don't use `tojson` in a double-quoted attribute. It doesn't escape double quotes, so your data could add attributes of its own. Use `js`, or put `tojson` in a single-quoted attribute, as in `data-points='{{ points|tojson }}'`.
+
+<a name="raw-blocks"></a>
+### Raw blocks
+
+Some JavaScript frameworks display values with the same curly braces. To leave that markup for the framework, wrap it in a `raw` block, and the template outputs it as it is:
+
+```html
+{% raw %}
+    <div>Hello, {{ name }}.</div>
+{% endraw %}
 ```
 
 <a name="comments"></a>
@@ -104,8 +134,8 @@ Comments stay out of the rendered HTML:
 <a name="expressions"></a>
 ## Expressions
 
-<a name="values-attributes-and-items"></a>
-### Values, attributes, and items
+<a name="values-fields-and-items"></a>
+### Values, fields, and items
 
 Strings take either kind of quote, and you write lists and maps as in JSON:
 
@@ -245,142 +275,10 @@ A variable set inside a loop is forgotten when the iteration ends. To keep a run
 Paid: {{ totals.paid }}
 ```
 
-<a name="filters"></a>
-## Filters
-
-Filters transform a value. Write them after the value with `|`. They may take arguments, and they chain from left to right:
-
-```html
-{{ name|title }}
-{{ tags|join(", ") }}
-{{ users|selectattr("active")|map(attribute="email")|join(", ") }}
-```
-
-<a name="available-filters"></a>
-### Available filters
-
-| Strings | |
-| --- | --- |
-| `upper`, `lower` | Changes the case. |
-| `title`, `capitalize` | Capitalizes each word, or only the first. |
-| `trim` | Removes whitespace from either end. |
-| `replace(from, to)` | Replaces text. |
-| `split(separator)`, `lines` | Splits into a list, or into lines. |
-| `format(..)` | Fills `%s` placeholders: `"%s of %s"\|format(page, pages)`. |
-| `indent(width)` | Indents lines after the first. |
-| `urlencode` | Encodes for a URL's query string. |
-| `string` | Converts to a string. |
-
-| Lists | |
-| --- | --- |
-| `length`, `count` | The number of items, also of a string or map. |
-| `join(separator)` | Joins items into a string. |
-| `first`, `last` | The first or last item. |
-| `min`, `max`, `sum` | The smallest, largest, or total. |
-| `sort`, `reverse`, `unique` | Sorts, reverses, or removes duplicates. `sort(attribute="name")` sorts by a field. |
-| `map(attribute=..)` | Takes a field of each item: `users\|map(attribute="email")`. `map("upper")` applies a filter to each item instead. |
-| `select(test)`, `reject(test)` | Keeps, or drops, items that pass a test: `numbers\|select("odd")`. |
-| `selectattr(field)`, `rejectattr(field)` | Keeps, or drops, items whose field is true, or passes a test: `users\|selectattr("role", "eq", "admin")`. |
-| `groupby(field)` | Groups items by a field, each group with a `grouper` and its `list`. |
-| `batch(size)`, `slice(count)` | Splits into rows of a size, or into a number of columns. |
-| `chain(..)`, `zip(..)` | Joins lists end to end, or pairs their items. |
-| `list` | Converts to a list. |
-
-| Numbers | |
-| --- | --- |
-| `round(precision)` | Rounds: `price\|round(2)`. |
-| `abs` | The absolute value. |
-| `int`, `float` | Converts to a number. |
-
-| Dates | |
-| --- | --- |
-| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in UTC: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. Pass `tz="America/Chicago"` to show it in another timezone. |
-| `for_humans` | How long ago, or until: `created_at\|for_humans` is `3 minutes ago`, or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time), so tests can move it. |
-
-Both date filters read the dates that your models serialize, such as `2026-10-05T14:30:00Z` and `2026-10-05`.
-
-| Maps | |
-| --- | --- |
-| `items` | The keys and values, for a loop. |
-| `dictsort` | The keys and values, sorted by key. |
-| `attr(name)` | A field by name. |
-
-| Other | |
-| --- | --- |
-| `default(value)`, `d(value)` | A fallback for a missing value. |
-| `safe` | Marks a value as markup, to display without escaping. |
-| `escape`, `e` | Escapes a value now, as displaying it would. |
-| `js` | A value as JavaScript, safe in scripts and quoted attributes. See [Passing data to scripts](#passing-data-to-scripts). |
-| `tojson` | A value as JSON. |
-| `bool` | Converts to `true` or `false`. |
-| `pprint` | A readable form of any value, for debugging. |
-
-<a name="custom-filters-and-functions"></a>
-### Custom filters and functions
-
-When the built-in filters don't cover what you need, you may add your own. Configure MiniJinja with `minijinja` in `with_views` in `src/app.rs`. Each filter or function is a plain Rust function or closure:
-
-```rust
-use laravel::prelude::*;
-
-Application::configure()
-    .with_views(|views, _| {
-        views.minijinja(|environment| {
-            environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
-            environment.add_function("year", || 2026);
-        });
-    })
-```
-
-```html
-{{ order.total|money }} &copy; {{ year() }}
-```
-
-A package may add filters the same way, through `app.views().minijinja(...)` in its service provider's `register` method. Laravel Rust re-exports MiniJinja as `laravel::view::minijinja`, for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has more filters you may add, such as `truncate` and `wordcount`.
-
-<a name="tests"></a>
-## Tests
-
-Tests check a value. Write them after the value with `is`, or negate them with `is not`:
-
-```html
-{% if user is defined %} ... {% endif %}
-{% if loop.index is divisibleby(3) %}<hr>{% endif %}
-{% if name is not none %} ... {% endif %}
-```
-
-| Test | Passes when the value |
-| --- | --- |
-| `defined`, `undefined` | Was, or wasn't, given to the view. |
-| `none` | Is `None`. |
-| `true`, `false`, `boolean` | Is `true`, `false`, or either. |
-| `odd`, `even`, `divisibleby(n)` | Is an odd or even number, or a multiple of `n`. |
-| `number`, `integer`, `float`, `string` | Is of that type. |
-| `sequence`, `mapping`, `iterable` | Is a list, a map, or anything a loop can go over. |
-| `lower`, `upper` | Is a string all in lower, or upper, case. |
-| `startingwith(text)`, `endingwith(text)` | Is a string that starts, or ends, with the text. |
-| `in(list)` | Is in the list, as with the `in` operator. |
-| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | Compares as `==`, `!=`, `<`, `<=`, `>`, and `>=` do, for filters such as `selectattr`. |
-| `safe` | Is markup, which won't be escaped. |
-
-<a name="functions"></a>
-## Functions
-
-MiniJinja provides these functions:
-
-| Function | |
-| --- | --- |
-| `range(stop)`, `range(start, stop, step)` | A list of numbers: `{% for i in range(1, 6) %}`. |
-| `dict(..)` | A map from its arguments: `dict(size="large", color="red")`. |
-| `namespace(..)` | An object that keeps values set inside loops. See [Setting variables](#setting-variables). |
-| `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
-
-Laravel Rust adds its [helpers](#laravels-helpers), and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages). Every view can also read `app_name` and `app_url`, from `APP_NAME` and `APP_URL`. Data with the same names replaces them.
-
 <a name="layouts"></a>
 ## Layouts
 
-Most pages share the same structure, such as a header, a navigation bar, and a footer. Define that structure once as a layout, with `block` tags that mark the parts each page fills in:
+Most pages share the same structure, such as a header, a navigation bar, and a footer. Repeating that markup in every view would mean editing every view to change it. Instead, define the structure once as a layout, with `block` tags that mark the parts each page fills in:
 
 ```html
 <!-- resources/views/layouts/app.html -->
@@ -389,10 +287,14 @@ Most pages share the same structure, such as a header, a navigation bar, and a f
 <html lang="en">
     <head>
         <meta charset="utf-8">
-        <title>{% block title %}{% endblock %} - Laravel</title>
+        <title>{% block title %}{% endblock %} - {{ app_name }}</title>
         {{ vite("resources/css/app.css") }}
     </head>
     <body>
+        {% block sidebar %}
+            <nav><a href="/users">Users</a></nav>
+        {% endblock %}
+
         {% block content %}{% endblock %}
     </body>
 </html>
@@ -416,7 +318,17 @@ A page extends the layout and fills its blocks:
 {% endblock %}
 ```
 
-A block may keep the layout's content and add to it with `{{ super() }}`. Layouts may extend other layouts, and you may render any block on its own as a [fragment](views.md#rendering-fragments).
+A block the page doesn't fill keeps the layout's content, as `sidebar` does here. To keep the layout's content and add to it, display `{{ super() }}` in the page's block:
+
+```html
+{% block sidebar %}
+    {{ super() }}
+
+    <p>Filter users by role.</p>
+{% endblock %}
+```
+
+Layouts may extend other layouts, and you may render any block on its own as a [fragment](views.md#rendering-fragments).
 
 <a name="including-views"></a>
 ### Including views
@@ -440,7 +352,7 @@ To include a view that may not exist, add `ignore missing`, as in `{% include "p
 <a name="components-with-macros"></a>
 ## Components with macros
 
-Macros are reusable pieces of markup that take arguments, so they work as components. Arguments may have defaults, and you may pass them by position or by name. Define your macros in their own view:
+Most applications repeat small pieces of markup, such as buttons and cards, across many pages. Macros are pieces of markup that take arguments, so you write each piece once and use it as a component. Arguments may have defaults, and you may pass them by position or by name. Define your macros in their own view:
 
 ```html
 <!-- resources/views/components.html -->
@@ -530,6 +442,8 @@ A component built on another may add to its attributes and pass them along:
 <a name="laravels-helpers"></a>
 ## Laravel Rust's helpers
 
+Every template has functions for the work most pages share, such as loading assets, linking to routes, and protecting forms.
+
 <a name="assets-with-vite"></a>
 ### Assets with Vite
 
@@ -541,7 +455,9 @@ The `vite` function renders the tags for your [Vite](https://vite.dev) entry poi
 </head>
 ```
 
-Each entry point must be an `input` in `vite.config.ts`. The skeleton's only input is `resources/js/app.tsx`, which imports `resources/css/app.css`, so add the stylesheet to the `input` list to load it on its own in a layout for your views. For React, put `{{ vite_react_refresh() }}` before the `vite` call. While the dev server runs in debug mode, the page also reloads after your application restarts with new code.
+Each entry point must be listed in `input` in `vite.config.ts`. The skeleton lists only `resources/js/app.tsx`, which imports `resources/css/app.css` for its Inertia pages. To load the stylesheet on its own in a layout, add it to `input` too. For React, put `{{ vite_react_refresh() }}` before the `vite` call.
+
+While the dev server runs in debug mode, the page also reloads after your application restarts with new code.
 
 <a name="urls"></a>
 ### URLs
@@ -552,7 +468,7 @@ The `url` function generates a full URL to a path in your application:
 <a href="{{ url("/about") }}">About us</a>
 ```
 
-`route` generates the URL of one of your routes. Name the route's handler by its path, as `route:list` prints it. The last segments are enough, such as `posts::show` for `app::http::handlers::posts::show`:
+`route` generates the URL of one of your routes. A template can't refer to a Rust function, so name the route's handler by its path, as `route:list` prints it. The last segments are enough, such as `posts::show` for `app::http::handlers::posts::show`:
 
 ```html
 <a href="{{ route("posts::show", post) }}">{{ post.title }}</a>
@@ -603,6 +519,17 @@ Forms that post to routes in the `web` group need the session's [CSRF token](csr
 
 `csrf_token()` returns the token itself, for JavaScript clients to send in an `X-CSRF-TOKEN` header. See [CSRF protection](csrf.md#javascript-and-inertia).
 
+HTML forms can send only `GET` and `POST` requests. To call a `PUT`, `PATCH`, or `DELETE` route, add a hidden `_method` field, as [form method spoofing](routing.md#form-method-spoofing) describes:
+
+```html
+<form method="POST" action="{{ route("posts::destroy", post) }}">
+    {{ csrf_field() }}
+    <input type="hidden" name="_method" value="DELETE">
+
+    <button type="submit">Delete post</button>
+</form>
+```
+
 When a form fails [validation](validation.md#validating-in-a-handler), Laravel Rust redirects back, and the view receives the field's errors. To show a field's first message, use `error(..)`. It returns nothing when the field has no errors, so it also works as a check. To keep what the user typed, use `old(..)`, which returns the submitted value, or else its second argument:
 
 ```html
@@ -630,24 +557,135 @@ The `session` function reads a value from the [session](session.md), such as a f
 
 `csrf_token()`, `csrf_field()`, and `session(..)` need a session, so they work only in views rendered for routes in the `web` group.
 
-<a name="passing-data-to-scripts"></a>
-### Passing data to scripts
+<a name="filters"></a>
+## Filters
 
-To hand data to JavaScript, use the `js` filter. It's safe in scripts and in quoted attributes, such as Alpine's `x-data`. Always quote the attribute:
+Filters transform a value. Write them after the value with `|`. They may take arguments, and they chain from left to right:
 
 ```html
-<div x-data="{ points: {{ points|js }} }"></div>
-
-<script>
-    const points = {{ points|js }};
-</script>
+{{ name|title }}
+{{ tags|join(", ") }}
+{{ users|selectattr("active")|map(attribute="email")|join(", ") }}
 ```
 
-> [!WARNING]
-> Don't use `tojson` in a double-quoted attribute. It doesn't escape double quotes, so your data could add attributes of its own. Use `js`, or put `tojson` in a single-quoted attribute, as in `data-points='{{ points|tojson }}'`.
+<a name="available-filters"></a>
+### Available filters
 
-<a name="whitespace-and-raw-blocks"></a>
-## Whitespace and raw blocks
+These are the filters you'll reach for most. MiniJinja's [filter reference](https://docs.rs/minijinja/latest/minijinja/filters/index.html) lists every filter and its arguments.
+
+| Strings | |
+| --- | --- |
+| `upper`, `lower` | Changes the case. |
+| `title`, `capitalize` | Capitalizes each word, or only the first. |
+| `trim` | Removes whitespace from either end. |
+| `replace(from, to)` | Replaces text. |
+| `split(separator)`, `lines` | Splits into a list, or into lines. |
+| `format(..)` | Fills `%s` placeholders: `"%s of %s"\|format(page, pages)`. |
+| `urlencode` | Encodes for a URL's query string. |
+
+| Lists | |
+| --- | --- |
+| `length`, `count` | The number of items, also of a string or map. |
+| `join(separator)` | Joins items into a string. |
+| `first`, `last` | The first or last item. |
+| `min`, `max`, `sum` | The smallest, largest, or total. |
+| `sort`, `reverse`, `unique` | Sorts, reverses, or removes duplicates. `sort(attribute="name")` sorts by a field. |
+| `map(attribute=..)` | Takes a field of each item: `users\|map(attribute="email")`. `map("upper")` applies a filter to each item instead. |
+| `select(test)`, `reject(test)` | Keeps, or drops, items that pass a test: `numbers\|select("odd")`. |
+| `selectattr(field)`, `rejectattr(field)` | Keeps, or drops, items whose field is true, or passes a test: `users\|selectattr("role", "eq", "admin")`. |
+| `groupby(field)` | Groups items by a field, each group with a `grouper` and its `list`. |
+| `batch(size)`, `slice(count)` | Splits into rows of a size, or into a number of columns. |
+
+| Numbers | |
+| --- | --- |
+| `round(precision)` | Rounds: `price\|round(2)`. |
+| `abs` | The absolute value. |
+| `int`, `float` | Converts to a number. |
+
+| Dates | |
+| --- | --- |
+| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in UTC: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. Pass `tz="America/Chicago"` to show it in another timezone. |
+| `for_humans` | How long ago, or until: `created_at\|for_humans` is `3 minutes ago`, or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time), so tests can move it. |
+
+Both date filters read the dates that your models serialize, such as `2026-10-05T14:30:00Z` and `2026-10-05`.
+
+| Maps | |
+| --- | --- |
+| `items` | The keys and values, for a loop. |
+| `dictsort` | The keys and values, sorted by key. |
+
+| Other | |
+| --- | --- |
+| `default(value)`, `d(value)` | A fallback for a missing value. |
+| `safe` | Marks a value as markup, to display without escaping. |
+| `escape`, `e` | Escapes a value now, as displaying it would. |
+| `js` | A value as JavaScript, safe in scripts and quoted attributes. See [Passing data to scripts](#passing-data-to-scripts). |
+| `tojson` | A value as JSON. |
+| `pprint` | A readable form of any value, for debugging. |
+
+<a name="custom-filters-and-functions"></a>
+### Custom filters and functions
+
+When the built-in filters don't cover what you need, you may add your own. In `src/app.rs`, call `minijinja` on the view config in `with_views`. Each filter or function is a plain Rust function or closure:
+
+```rust
+use laravel::prelude::*;
+
+Application::configure()
+    .with_views(|views, _| {
+        views.minijinja(|environment| {
+            environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
+            environment.add_function("year", || laravel::now().year());
+        });
+    })
+```
+
+```html
+{{ order.total|money }} &copy; {{ year() }}
+```
+
+A package may add filters the same way, through `app.views().minijinja(...)` in its service provider's `register` method. Laravel Rust re-exports MiniJinja as `laravel::view::minijinja`, for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has more filters you may add, such as `truncate` and `wordcount`.
+
+<a name="tests"></a>
+## Tests
+
+A test checks a value, such as whether a number is odd. Write it after the value with `is`, or negate it with `is not`:
+
+```html
+{% if user is defined %} ... {% endif %}
+{% if loop.index is divisibleby(3) %}<hr>{% endif %}
+{% if name is not none %} ... {% endif %}
+```
+
+MiniJinja's [test reference](https://docs.rs/minijinja/latest/minijinja/tests/index.html) lists every test. These are the common ones:
+
+| Test | Passes when the value |
+| --- | --- |
+| `defined`, `undefined` | Was, or wasn't, given to the view. |
+| `none` | Is `None`. |
+| `true`, `false`, `boolean` | Is `true`, `false`, or either. |
+| `odd`, `even`, `divisibleby(n)` | Is an odd or even number, or a multiple of `n`. |
+| `number`, `integer`, `float`, `string` | Is of that type. |
+| `sequence`, `mapping`, `iterable` | Is a list, a map, or anything a loop can go over. |
+| `startingwith(text)`, `endingwith(text)` | Is a string that starts, or ends, with the text. |
+| `in(list)` | Is in the list, as with the `in` operator. |
+| `eq`, `ne`, `lt`, `le`, `gt`, `ge` | Compares as `==`, `!=`, `<`, `<=`, `>`, and `>=` do, for filters such as `selectattr`. |
+| `safe` | Is markup, which won't be escaped. |
+
+<a name="functions"></a>
+## Functions
+
+Besides [Laravel Rust's helpers](#laravels-helpers), and `feature(..)` for [feature flags](feature-flags.md#sharing-features-with-pages), MiniJinja provides these functions:
+
+| Function | |
+| --- | --- |
+| `range(stop)`, `range(start, stop, step)` | A list of numbers: `{% for i in range(1, 6) %}`. |
+| `dict(..)` | A map from its arguments: `dict(size="large", color="red")`. |
+| `namespace(..)` | An object that keeps values set inside loops. See [Setting variables](#setting-variables). |
+| `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
+
+<a name="whitespace-control"></a>
+## Whitespace control
 
 A `-` inside a tag's delimiter removes the whitespace on that side, including newlines:
 
@@ -659,21 +697,13 @@ A `-` inside a tag's delimiter removes the whitespace on that side, including ne
 </ul>
 ```
 
-To output template syntax as it is, such as for a JavaScript framework that uses the same braces, wrap it in a `raw` block:
-
-```html
-{% raw %}
-    <div>{{ rendered by your JavaScript }}</div>
-{% endraw %}
-```
-
 <a name="what-isnt-supported"></a>
 ## What isn't supported
 
 Some things that other template languages offer aren't available:
 
 - **Methods of values.** Templates can't call methods such as `name.upper()`. Use [filters](#filters), and add your own for anything missing.
-- **Arbitrary code.** Templates can't run code of their own. Put logic in your handler.
+- **Rust code.** Templates can't run code of their own. Put logic in your handler, or in a [custom filter](#custom-filters-and-functions).
 - **Component tags.** Tags such as `<x-button>` don't work. Use [macros](#components-with-macros).
 - **Stacks.** A view can't push content into a stack that a layout displays elsewhere. Use blocks, or pass what a layout needs as data.
 - **Translations.** Templates have no translation helper, and `{% trans %}` isn't available.
