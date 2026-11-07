@@ -7,13 +7,12 @@ use super::{Dispatcher, Event, Payload};
 use crate::context::Context;
 use crate::testing::{FakeGuard, FakeStack};
 
-/// Record this application's events without running their listeners.
+/// Record this application's events without broadcasting them or running their listeners.
 ///
-/// Keep the returned handle alive while exercising the application. Dropping it
-/// removes this fake, and an enclosing fake becomes active again. The newest fake
-/// controls dispatch, even when it selects only certain types.
-/// HTTP requests, console commands and application scopes share the same fake.
-/// Separate applications never share fake state.
+/// Keep the returned handle alive while exercising the application. Dropping it removes this
+/// fake, and an enclosing fake becomes active again. The newest fake controls dispatch, even when
+/// it selects only certain types. HTTP requests, console commands and application scopes share
+/// the same fake. Separate applications never share fake state.
 ///
 /// A faked [`dispatch_background`](super::dispatch_background) records the event before it
 /// returns. Inside a database transaction, the fake records an event when the outermost
@@ -51,7 +50,7 @@ pub fn fake() -> EventFake {
 
 /// An active event fake and its typed dispatch assertions.
 ///
-/// The handle is not cloneable, because its lifetime determines when the fake is active.
+/// The handle isn't cloneable, because its lifetime decides when the fake is active.
 /// The fake keeps dispatched events until this handle and any event snapshots are dropped.
 /// Event payloads need no `Clone`, `Debug` or serialization implementation.
 #[must_use = "bind the event fake to a name, as in `let events = event::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
@@ -111,8 +110,8 @@ impl EventFake {
 
     /// A snapshot of recorded events of this exact type, in dispatch order.
     ///
-    /// Clones the shared handles, never their payloads. The snapshot remains valid
-    /// after the fake is dropped. Use it for assertions beyond the built-in ones.
+    /// The snapshot clones the shared handles, never the events, and stays valid after the fake
+    /// is dropped. Use it for assertions beyond the built-in ones.
     pub fn dispatched<E: Send + Sync + 'static>(&self) -> Vec<Event<E>> {
         self.recording
             .state()
@@ -176,7 +175,7 @@ impl EventFake {
         self
     }
 
-    /// Assert that this exact event type was not dispatched.
+    /// Assert that this exact event type wasn't dispatched.
     ///
     /// # Panics
     ///
