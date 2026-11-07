@@ -220,7 +220,7 @@ To change one setting in a section, such as a package's, use `section_mut` in a 
 
 ```rust
 use laravel::Application;
-use laravel_rust_package::InspireConfig;
+use example_package::InspireConfig;
 
 Application::configure()
     .with_config(|config, _env| {

@@ -26,7 +26,7 @@
 
 Packages are the main way to add features to Laravel Rust. A package might be a client for a payment provider or a complete admin panel. Either way, it's an ordinary Rust crate that depends on `laravel` and plugs into an application through a [service provider](providers.md). Once you've written one, any application can install it by adding the crate and registering your provider.
 
-This page builds on `laravel-rust-package`, a small package of inspiring quotes that adds configuration, a service, routes, middleware, a view, and a stylesheet.
+This page builds on `example-package`, a small package of inspiring quotes that adds configuration, a service, routes, middleware, a view, and a stylesheet.
 
 <a name="creating-a-package"></a>
 ## Creating a package
@@ -82,14 +82,14 @@ Installing a package takes two steps: add the crate to your application, then re
 From your application's directory, add the package with `cargo add`:
 
 ```shell
-cargo add laravel-rust-package
+cargo add example-package
 ```
 
 Cargo adds the package's latest version to the `[dependencies]` section of your `Cargo.toml`:
 
 ```toml
 [dependencies]
-laravel-rust-package = "0.1.0"
+example-package = "0.1.0"
 ```
 
 <a name="enabling-package-features"></a>
@@ -119,7 +119,7 @@ use laravel::Application;
 
 Application::configure()
     .with_providers(|providers| {
-        providers.add(laravel_rust_package::InspireServiceProvider);
+        providers.add(example_package::InspireServiceProvider);
     })
 ```
 
@@ -253,7 +253,7 @@ pub async fn inspire(quotes: Inject<Quotes>) -> String {
 }
 ```
 
-Make your handlers public. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so applications link to your routes through them, as in `laravel::url::route(laravel_rust_package::inspire, ())`.
+Make your handlers public. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so applications link to your routes through them, as in `laravel::url::route(example_package::inspire, ())`.
 
 <a name="middleware"></a>
 ## Middleware
@@ -461,7 +461,7 @@ A package's tests build a small application around the package, the same way a r
 
 ```rust
 use laravel::testing::prelude::*;
-use laravel_rust_package::InspireServiceProvider;
+use example_package::InspireServiceProvider;
 
 fn app() -> Application {
     Application::configure()
