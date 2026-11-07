@@ -1143,12 +1143,19 @@ impl Hooks for Contestant {
     }
 }
 
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn first_or_create_returns_a_row_another_connection_committed_inside_a_postgres_transaction()
--> laravel::Result<()> {
-    let app = app_on(|| ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()));
+/// Inside a transaction, `first_or_create` loses a race with a row another connection commits
+/// between its lookup and its insert, and returns that row.
+async fn first_or_create_race(url: String) -> laravel::Result<()> {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.default = "app".into();
+            config
+                .database
+                .add_connection("app", ConnectionConfig::new(url.clone()));
+            config.database.add_connection("directory", ConnectionConfig::new(url));
+        })
+        .create();
 
     app.scope(async || {
         let connection = db::default_connection()?;
@@ -1193,6 +1200,22 @@ async fn first_or_create_returns_a_row_another_connection_committed_inside_a_pos
         Ok(())
     })
     .await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn first_or_create_returns_a_row_another_connection_committed_inside_a_postgres_transaction()
+-> laravel::Result<()> {
+    first_or_create_race(std::env::var("OMEGA_TEST_POSTGRES_URL")?).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn first_or_create_returns_a_row_another_connection_committed_inside_a_mysql_transaction() -> laravel::Result<()>
+{
+    first_or_create_race(crate::support::mysql_or_mariadb_url().await?).await
 }
 
 #[derive(Clone, Debug, Authenticatable)]

@@ -575,7 +575,9 @@ async fn insert_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) 
     match created {
         Ok(model) => Ok(Row::Created(model)),
         Err(error) if crate::db::is_unique_violation(&error) => {
-            let existing = query.use_write_connection().first().await?;
+            // A MySQL transaction reads from its snapshot, which predates the row that won the
+            // race. A locking read sees the latest committed row...
+            let existing = query.shared_lock().first().await?;
             existing.map(Row::Existing).ok_or(error)
         }
         Err(error) => Err(error),
