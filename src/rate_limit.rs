@@ -16,10 +16,10 @@
 //! ```
 //!
 //! A limit allows its attempts all at once, then gives them back one at a time: a limit of 60 a
-//! minute allows a burst of 60, then one more each second. A key never gets more attempts than the
-//! limit within any span of the limit's length, so a key that uses up `Limit::per_hour(1)` gets its
-//! next attempt exactly an hour later. An attempt over the limit doesn't count, so retrying doesn't
-//! make the wait longer.
+//! minute allows a burst of 60, then one more each second. Over time, a key averages the limit,
+//! but within one span it may use the burst and the attempts it gets back meanwhile, almost twice
+//! the limit. A key that uses up `Limit::per_hour(1)` gets its next attempt exactly an hour later.
+//! An attempt over the limit doesn't count, so retrying doesn't make the wait longer.
 //!
 //! A key may be any string. The same key with different limits has separate counts.
 //!
