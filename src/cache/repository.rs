@@ -109,6 +109,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be read, or when the value can't be read as a `T`.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         let Some(value) = self.read(key).await? else {
             return Ok(None);
@@ -122,6 +126,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be read.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn has(&self, key: &str) -> Result<bool> {
         Ok(self.read(key).await?.is_some())
     }
@@ -139,6 +147,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be read, or when a value can't be read as a `T`.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn many<T: DeserializeOwned>(
         &self,
         keys: impl IntoIterator<Item = impl AsRef<str>>,
@@ -157,6 +169,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be read or written, or when the value can't be read as a `T`.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn pull<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         let value = self.get(key).await?;
         self.forget(key).await?;
@@ -178,6 +194,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the value can't be serialized, or the store can't be written.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn put(&self, key: &str, value: impl Serialize, ttl: impl Into<ZonedArithmetic>) -> Result<()> {
         let context = context();
         let ttl = exact_duration(ttl);
@@ -214,6 +234,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when a value can't be serialized, or the store can't be written.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn put_many<K: AsRef<str>, V: Serialize>(
         &self,
         values: impl IntoIterator<Item = (K, V)>,
@@ -263,6 +287,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the value can't be serialized, or the store can't be written.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn add(&self, key: &str, value: impl Serialize, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
         let context = context();
         let ttl = exact_duration(ttl);
@@ -304,6 +332,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let context = context();
         let prefixed = self.key(key);
@@ -333,6 +365,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn increment_or_add(&self, key: &str, by: i64, ttl: impl Into<ZonedArithmetic>) -> Result<i64> {
         let context = context();
         let ttl = exact_duration(ttl);
@@ -377,6 +413,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn decrement(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let Some(by) = by.checked_neg() else {
             return Err(crate::abort_with(
@@ -393,6 +433,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be written.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn forget(&self, key: &str) -> Result<bool> {
         let context = context();
         let started = Instant::now();
@@ -429,6 +473,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be read or written.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn touch(&self, key: &str, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
         let context = context();
         let ttl = exact_duration(ttl);
@@ -465,6 +513,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be read or written, or with the callback's error.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn remember<T, F, Fut>(&self, key: &str, ttl: impl Into<ZonedArithmetic>, callback: F) -> Result<T>
     where
         T: Serialize + DeserializeOwned,
@@ -513,6 +565,10 @@ impl Repository {
     ///
     /// Fails when the store can't be read or written, or with the callback's error when it runs
     /// before returning.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn flexible<T, F, Fut>(
         &self,
         key: &str,
@@ -565,6 +621,10 @@ impl Repository {
     /// # Errors
     ///
     /// Fails when the store can't be written.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside an application context.
     pub async fn flush(&self) -> Result<()> {
         let context = context();
         let started = Instant::now();
