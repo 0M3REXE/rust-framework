@@ -126,7 +126,7 @@ To export spans another way, such as over gRPC, build an OpenTelemetry tracer pr
 use opentelemetry_sdk::trace::SdkTracerProvider;
 
 let provider = SdkTracerProvider::builder()
-    .with_batch_exporter(my_exporter)
+    .with_batch_exporter(example_exporter)
     .build();
 
 Application::configure()

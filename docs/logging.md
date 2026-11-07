@@ -250,7 +250,7 @@ Anything that receives `tracing` events, such as an error tracker, can receive y
 ```rust
 Application::configure()
     .with_logging(|logging, _| {
-        logging.layer(my_layer);
+        logging.layer(example_layer);
     })
 ```
 

@@ -298,7 +298,7 @@ To map a column into a type of your own, such as an `Email` newtype, implement `
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows
 
-`insert_returning_id` returns the ID of the row an insert created. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL, leave it off, and Laravel Rust reads the auto-increment ID:
+`insert_returning_id` returns the ID of the row an insert created. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel Rust reads the auto-increment ID:
 
 ```rust
 use laravel::db;
@@ -536,7 +536,7 @@ A few things to keep in mind:
 <a name="retrying-concurrency-failures"></a>
 ### Handling deadlocks
 
-Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, up to the number of attempts you give it, counting the first:
+Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, or when a transaction gives up waiting for a lock, up to the number of attempts you give it, counting the first:
 
 ```rust
 use laravel::db;
