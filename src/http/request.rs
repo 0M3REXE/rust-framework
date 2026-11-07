@@ -33,11 +33,12 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
     extensions.get::<Arc<Config>>().unwrap_or(&DEFAULT_CONFIG)
 }
 
-/// An incoming request with typed input, session and URL helpers.
+/// An incoming request: its URL, headers, cookies, input, uploaded files, session, and route.
 ///
-/// As a handler argument it reads the body, so input is available right
-/// away: query string parameters merged with a JSON or form body. Because it's
-/// an extractor that reads the body, it must be the last argument.
+/// As a handler argument it reads the body, so input is available right away: query string
+/// parameters merged with a JSON or form body, with body values winning. Because it reads the
+/// body, it must be the handler's last argument. Reading the body fails as
+/// [`load_input`](Self::load_input) does, and the error becomes the response.
 ///
 /// ```no_run
 /// async fn store(request: laravel::http::Request) -> laravel::Result<String> {
@@ -48,13 +49,13 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// }
 /// ```
 ///
-/// Middleware receive one too. There, body input is read only once
-/// something needs it: [`Request::load_input`], or changing input with
-/// [`merge`](Request::merge) or [`replace`](Request::replace). Changes made in a middleware are what
-/// later middleware and the handler see.
+/// Middleware receive one too. There, only the query string is input until something reads the
+/// body: [`load_input`](Self::load_input), [`merge`](Self::merge), or [`replace`](Self::replace).
+/// Later middleware and the handler see the input as a middleware leaves it.
 ///
-/// To change input whenever it's read, without reading the body to do it,
-/// use [`Request::transform_input`], as `TrimStrings` does.
+/// To change input whenever it's read, without reading the body to do it, use
+/// [`transform_input`](Self::transform_input), as
+/// [`TrimStrings`](crate::http::middleware::TrimStrings) does.
 pub struct Request {
     parts: Parts,
     body: SyncWrapper<Body>,
@@ -148,7 +149,8 @@ struct LoadedInput {
 }
 
 impl Request {
-    /// Wrap an HTTP request.
+    /// Wrap an HTTP request, with its query string as input. Input that middleware already read
+    /// from the body comes along.
     pub fn from_http(request: http::Request<Body>) -> Self {
         let (mut parts, body) = request.into_parts();
 
@@ -216,7 +218,8 @@ impl Request {
         context.set_form_input(input);
     }
 
-    /// Turn back into an HTTP request, keeping any body input already read.
+    /// Turn back into an HTTP request. Body input already read stays with it, so a later
+    /// `from_http` doesn't read the body again.
     pub fn into_http(mut self) -> http::Request<Body> {
         let body = match self.loaded.take() {
             Some(loaded) => {
@@ -270,7 +273,9 @@ impl Request {
         crate::http::middleware::limits::max_body(&self.parts.extensions, &self.parts.headers)
     }
 
-    /// Read the body and merge its JSON or form input with the query input.
+    /// Read the body and merge its JSON or form input into the query input, with body values
+    /// winning. A multipart form's files become [`file`](Self::file)s. Once the body is read,
+    /// later calls do nothing.
     ///
     /// # Errors
     ///
@@ -335,8 +340,7 @@ impl Request {
         self.publish_form_input();
     }
 
-    /// Transform existing input and any body input read later, without
-    /// loading the body first.
+    /// Transform the input now, and any body input read later, without reading the body first.
     ///
     /// ```
     /// use laravel::http::{Middleware, Next, Request, Response};
@@ -357,8 +361,8 @@ impl Request {
     /// }
     /// ```
     ///
-    /// Transforms run in the order they were added, so middleware that run
-    /// first transform first.
+    /// Transforms run in the order they were added, so middleware that run first transform
+    /// first. They also apply to [`query`](Self::query).
     pub fn transform_input(&mut self, transform: impl Fn(&mut Map<String, Value>) + Send + Sync + 'static) {
         transform(&mut self.input);
         self.publish_form_input();
@@ -369,7 +373,7 @@ impl Request {
             .push(Arc::new(transform));
     }
 
-    /// Add input, replacing matching top-level keys. Loads the body first.
+    /// Add input, replacing matching top-level keys. Reads the body first, if it hasn't been read.
     ///
     /// ```
     /// # async fn handle(mut request: laravel::http::Request) -> laravel::Result<()> {
@@ -380,8 +384,8 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails as [`Request::load_input`] does, or with a server error when
-    /// the value doesn't serialize to a JSON object.
+    /// Fails as [`load_input`](Self::load_input) does, or with a `500` when the value doesn't
+    /// serialize to a JSON object or `null`.
     pub async fn merge(&mut self, input: impl Serialize) -> Result<()> {
         let input = object(input)?;
         self.load_input().await?;
@@ -395,8 +399,8 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails as [`Request::load_input`] does, or with a server error when
-    /// the value doesn't serialize to a JSON object.
+    /// Fails as [`load_input`](Self::load_input) does, or with a `500` when the value doesn't
+    /// serialize to a JSON object or `null`.
     pub async fn replace(&mut self, input: impl Serialize) -> Result<()> {
         let input = object(input)?;
         self.load_input().await?;
@@ -414,7 +418,7 @@ impl Request {
         &mut self.parts.method
     }
 
-    /// The URI, as the client sent it.
+    /// The URI, as the client sent it, before routing strips a nested router's prefix.
     pub fn uri(&self) -> &Uri {
         self.parts
             .extensions
@@ -432,14 +436,15 @@ impl Request {
         format!("{}{}", self.root(), self.path())
     }
 
-    /// The URL with the query string.
+    /// The URL with the query string, such as `https://example.com/users?page=2`.
     pub fn full_url(&self) -> String {
         let path_and_query = self.uri().path_and_query().map_or("/", |path| path.as_str());
 
         format!("{}{path_and_query}", self.root())
     }
 
-    /// The scheme and host, such as `https://example.com`.
+    /// The scheme and host, with any port, such as `https://example.com`, as a trusted proxy
+    /// reports them.
     pub fn root(&self) -> String {
         root(self.headers(), self.uri())
     }
@@ -455,10 +460,9 @@ impl Request {
         self.root().starts_with("https://")
     }
 
-    /// The URL with the given query parameters added, replacing any with
-    /// the same names: `full_url_with_query([("sort", "name")])`, or
-    /// `[("page", page + 1)]`, for links that change one parameter of the
-    /// current page.
+    /// The URL with the given query parameters added, replacing any with the same names, for
+    /// links that change one parameter of the current page: `full_url_with_query([("sort",
+    /// "name")])`. Replacing `tags` also removes `tags[]` and `tags[0]`.
     pub fn full_url_with_query<I, K, V>(&self, query: I) -> String
     where
         I: IntoIterator<Item = (K, V)>,
@@ -476,8 +480,8 @@ impl Request {
         self.url_with(&pairs)
     }
 
-    /// The URL without the given query parameters, such as a filter
-    /// being cleared: `full_url_without_query(["page"])`.
+    /// The URL without the given query parameters, such as when a filter is cleared:
+    /// `full_url_without_query(["page"])`.
     pub fn full_url_without_query<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> String {
         let names: Vec<&str> = names.into_iter().collect();
         let mut pairs = self.query_pairs();
@@ -502,8 +506,8 @@ impl Request {
         }
     }
 
-    /// Whether the path matches a pattern, where `*` is a wildcard:
-    /// `request.resembles("admin/*")`.
+    /// Whether the path matches a pattern, where `*` is a wildcard, as in
+    /// `request.resembles("admin/*")`. Leading and trailing slashes don't matter.
     pub fn resembles(&self, pattern: &str) -> bool {
         self.path().trim_matches('/').resembles(pattern.trim_matches('/'))
     }
@@ -525,7 +529,8 @@ impl Request {
         )
     }
 
-    /// A request header.
+    /// A request header's value. `None` when the header is missing, or its value isn't visible
+    /// ASCII. With several values, it's the first.
     pub fn header(&self, name: impl header::AsHeaderName) -> Option<&str> {
         self.parts.headers.get(name).and_then(|value| value.to_str().ok())
     }
@@ -540,8 +545,8 @@ impl Request {
         &mut self.parts.headers
     }
 
-    /// The token of a `Bearer` `Authorization` header, whatever the
-    /// scheme's case.
+    /// The token of a `Bearer` `Authorization` header, whatever the scheme's case. `None` when
+    /// there's no such header or the token is empty.
     pub fn bearer_token(&self) -> Option<&str> {
         let (scheme, token) = self.header(header::AUTHORIZATION)?.split_once(' ')?;
         let token = token.trim_start();
@@ -549,9 +554,10 @@ impl Request {
         (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
     }
 
-    /// The client's IP address: as reported by a [trusted proxy](crate::http::MiddlewareConfig::trust_proxies),
-    /// or the peer the server is talking to. An IPv4 address is IPv4, even
-    /// when a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`.
+    /// The client's IP address, as a [trusted proxy](crate::http::MiddlewareConfig::trust_proxies)
+    /// reports it, or else the peer the server is talking to. An IPv4 address is IPv4, even when
+    /// a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`. `None` when the
+    /// server doesn't know the peer, as for a request built by hand.
     pub fn ip(&self) -> Option<std::net::IpAddr> {
         self.extension::<TrustedClient>().map(|client| client.0).or_else(|| {
             self.extension::<ConnectInfo<SocketAddr>>()
@@ -559,9 +565,9 @@ impl Request {
         })
     }
 
-    /// A cookie's value, as the browser sent it. With the `web` group,
-    /// values are already decrypted. Cookies attached to a response do not
-    /// change the request's values.
+    /// A cookie's value, as the browser sent it. On routes in the `web` group, values are already
+    /// decrypted, and a value that fails to decrypt is `None`. Cookies attached to a response
+    /// don't change the request's values.
     pub fn cookie(&self, name: &str) -> Option<String> {
         crate::cookie::parse(&self.parts.headers)
             .find(|cookie| cookie.name() == name)
@@ -591,16 +597,16 @@ impl Request {
         })
     }
 
-    /// Whether the client asked for JSON in its `Accept` header.
+    /// Whether the type the `Accept` header prefers most is JSON, such as `application/json` or
+    /// `application/vnd.api+json`.
     pub fn wants_json(&self) -> bool {
         self.acceptable_types()
             .first()
             .is_some_and(|preferred| preferred.contains("/json") || preferred.contains("+json"))
     }
 
-    /// The content types the `Accept` header lists, most preferred first,
-    /// by their quality values. Types it rules out, with `q=0`, aren't
-    /// included.
+    /// The content types the `Accept` header lists, lowercased, most preferred first by their
+    /// quality values. Types it rules out, with `q=0`, aren't included.
     pub fn acceptable_types(&self) -> Vec<String> {
         let mut types: Vec<(String, f32)> = self
             .parts
@@ -637,9 +643,8 @@ impl Request {
         })
     }
 
-    /// Which of the content types the client prefers, in the order its
-    /// `Accept` header gives, for responding in the format a client asks
-    /// for, such as Markdown for an agent.
+    /// Which of the content types the client prefers, by its `Accept` header, for responding in
+    /// the format a client asks for, such as Markdown for an agent.
     ///
     /// ```no_run
     /// # fn markdown() -> String { String::new() }
@@ -653,9 +658,9 @@ impl Request {
     /// # }
     /// ```
     ///
-    /// Types may be short names, such as `"json"`. A client asking for a
-    /// more specific type of one, such as `application/vnd.api+json` for
-    /// `"json"`, prefers it. It's `None` when the client accepts none of
+    /// Types may be short names, such as `"json"`. A client asking for a more specific type of
+    /// one, such as `application/vnd.api+json` for `"json"`, prefers it. A client that accepts
+    /// `*/*` first prefers the first type you list. It's `None` when the client accepts none of
     /// them, or sent no `Accept` header.
     pub fn prefers<'a>(&self, types: &[&'a str]) -> Option<&'a str> {
         self.acceptable_types().iter().find_map(|accept| {
@@ -797,14 +802,15 @@ impl Request {
         Arc::clone(config_of(&self.parts.extensions))
     }
 
-    /// The request's ID, which every log line written while handling it
-    /// carries. See [`RequestId`](crate::http::RequestId).
+    /// The request's ID, which every log line written while handling it carries. `None` for a
+    /// request that didn't pass through the application, such as one built by hand. See
+    /// [`RequestId`](crate::http::RequestId).
     pub fn id(&self) -> Option<&str> {
         self.extension::<super::RequestId>().map(super::RequestId::as_str)
     }
 
-    /// The matched route, once the request has been routed.
-    /// Returns `None` before routing or when no route matched.
+    /// The matched route, once the request has been routed. `None` before routing, such as in
+    /// global middleware, or when no route matched.
     ///
     /// ```
     /// # fn inspect(request: laravel::http::Request) {
@@ -819,9 +825,9 @@ impl Request {
         self.extension::<CurrentRoute>()
     }
 
-    /// Whether the matched route is handled by the given handler:
-    /// `route_is(users::show)`. To match several routes, match their paths
-    /// with [`resembles`](Self::resembles).
+    /// Whether the matched route's handler is the given one, as in `route_is(users::show)`.
+    /// `false` before routing. To match several routes, match their paths with
+    /// [`resembles`](Self::resembles).
     pub fn route_is<H, T>(&self, handler: H) -> bool
     where
         H: RouteHandler<T>,
@@ -829,8 +835,8 @@ impl Request {
         self.current_route().is_some_and(|route| route.is(handler))
     }
 
-    /// A domain or path parameter of the matched route, such as `user` in `/users/{user}`.
-    /// Returns `None` when the parameter is absent or no route has matched.
+    /// A domain or path parameter of the matched route, such as `user` in `/users/{user}`. `None`
+    /// when the parameter is absent or no route has matched.
     ///
     /// ```
     /// # fn inspect(request: laravel::http::Request) {
@@ -913,17 +919,17 @@ impl Request {
     ///
     /// # Panics
     ///
-    /// Panics outside of the application's context, as [`laravel::once`](fn@crate::once) does.
+    /// Panics outside an application context, as [`laravel::once`](fn@crate::once) does.
     pub async fn model<T: crate::routing::RouteModel>(&self, name: &str) -> Result<T> {
         crate::routing::find_model(&self.parts, name).await
     }
 
-    /// A value from the request extensions, such as one added by middleware.
+    /// A value from the request extensions by its type, such as one an earlier middleware added.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.parts.extensions.get()
     }
 
-    /// The request extensions.
+    /// The request extensions, to add values that later middleware and the handler can read.
     pub const fn extensions_mut(&mut self) -> &mut http::Extensions {
         &mut self.parts.extensions
     }
@@ -942,9 +948,9 @@ impl Request {
     /// }
     /// ```
     ///
-    /// Like input, it's read right away in a handler, and in a middleware
-    /// once it calls [`Request::load_input`]. It's `None` until then. A
-    /// multipart body's files go to disk rather than memory, so it has none.
+    /// Like input, it's read right away in a handler, and in a middleware once it calls
+    /// [`load_input`](Self::load_input). It's `None` until then, and for a multipart body,
+    /// whose files go to disk rather than memory.
     pub const fn content(&self) -> Option<&Bytes> {
         match &self.loaded {
             Some(Loaded::Bytes(bytes)) => Some(bytes),
@@ -966,8 +972,9 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with a `400` when the body isn't JSON, and with a `422` naming
-    /// the field when it doesn't fit the type, as [`parse`](Request::parse) does.
+    /// Fails with a `400` when the body isn't JSON or is a multipart form, and with a `422`
+    /// naming the field when it doesn't fit the type, as [`parse`](Self::parse) does. Fails with
+    /// a `500` in middleware that hasn't read the body with [`load_input`](Self::load_input).
     pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
         let bytes = match &self.loaded {
             Some(Loaded::Bytes(bytes)) => bytes,
@@ -995,8 +1002,8 @@ impl Request {
     /// name, in dot notation: `avatar`, `user.avatar` for `user[avatar]`, or
     /// `photos.0` for the first of `photos[]`.
     ///
-    /// Like input, files are read with the body: right away in a handler,
-    /// and in a middleware once it calls [`Request::load_input`].
+    /// Like input, files are read with the body: right away in a handler, and in a middleware
+    /// once it calls [`load_input`](Self::load_input).
     pub fn file(&self, name: &str) -> Option<&UploadedFile> {
         self.files.get(name)
     }
@@ -1044,12 +1051,14 @@ impl Request {
         self.extension::<Session>()?.old(path)
     }
 
-    /// An input value as a string.
+    /// An input value as a string. `None` when it's missing or isn't a string, such as a JSON
+    /// number.
     pub fn string(&self, path: &str) -> Option<&str> {
         self.input(path)?.as_str()
     }
 
-    /// An input value as an integer, parsing strings from forms.
+    /// An input value as an integer, parsing strings from forms. `None` when it's missing or
+    /// isn't a whole number that fits an `i64`.
     pub fn integer(&self, path: &str) -> Option<i64> {
         match self.input(path)? {
             Value::Number(number) => number.as_i64(),
@@ -1076,7 +1085,8 @@ impl Request {
         self.input(path).is_some()
     }
 
-    /// Whether the input has a non-empty value at the path.
+    /// Whether the input has a value at the path that isn't `null`, a string of only whitespace,
+    /// or an empty list.
     pub fn filled(&self, path: &str) -> bool {
         match self.input(path) {
             None | Some(Value::Null) => false,
@@ -1104,8 +1114,9 @@ impl Request {
             .collect()
     }
 
-    /// A query string parameter, ignoring body input. Input middleware such as
-    /// `TrimStrings` apply here as they do to [`input`](Request::input).
+    /// A query string parameter, by dot-notation path, ignoring body input. `None` when it's
+    /// missing or isn't a single value, such as `tags[]`. Input middleware such as `TrimStrings`
+    /// apply here as they do to [`input`](Self::input).
     pub fn query(&self, key: &str) -> Option<String> {
         let mut query = input::parse_form(self.uri().query()?);
         if let Some(transforms) = Transforms::of(&self.parts.extensions) {
@@ -1114,9 +1125,8 @@ impl Request {
         input::get(&query, key).and_then(Value::as_str).map(str::to_owned)
     }
 
-    /// An input value, deserialized into a type: a date, an enum, a float,
-    /// a list. It's `None` when the input is missing or empty, and a `422`
-    /// naming the field when it doesn't fit the type, as with [`parse`](Request::parse).
+    /// An input value, deserialized into a type, such as a date, an enum, a float, or a list.
+    /// It's `None` when the input is missing, `null`, or an empty string.
     ///
     /// ```no_run
     /// # async fn search(request: laravel::http::Request) -> laravel::Result<()> {
@@ -1136,7 +1146,8 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with a `422` when the value doesn't fit the type.
+    /// Fails with a `422` naming the field when the value doesn't fit the type, as
+    /// [`parse`](Self::parse) does.
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>> {
         let Some(value) = self
             .input(path)
@@ -1156,17 +1167,17 @@ impl Request {
     /// First, `T`'s [`authorize`](crate::validation::ValidatesRequest::authorize) runs. Then validation
     /// uses the rules that `T`'s [`rules`](crate::validation::ValidatesRequest::rules) returns. Both rule
     /// and decoding errors are collected, even when another field prevents the type from being
-    /// constructed. Catch the errors to render a form with `422`, or use `?` for the normal
-    /// validation response.
+    /// constructed.
     ///
     /// # Errors
     ///
-    /// JSON and API requests receive `422`. Browser requests with a session
-    /// redirect back with errors and old input. Passwords aren't flashed.
-    /// When `authorize` returns `false`, validation fails with a `403`.
-    /// Operational failures in async rules abort validation and reach the normal
-    /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
-    /// to handle field errors, or use `?` to propagate either kind of failure.
+    /// Fails with [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid) when
+    /// fields don't pass. As a response, it's a `422` for JSON and API requests, and for browser
+    /// requests with a session, a redirect back with the errors and old input, without passwords.
+    /// Fails with [`ValidationError::Failed`](crate::validation::ValidationError::Failed) holding
+    /// a `403` when `authorize` returns `false`, or the error of `authorize`, `rules`, or an async
+    /// rule that couldn't run. Match `Invalid` to render the form yourself, or use `?` for the
+    /// standard responses.
     ///
     /// ```no_run
     /// # async fn store(request: laravel::http::Request) -> laravel::Result<()> {
@@ -1183,9 +1194,10 @@ impl Request {
         self.validate_with(|rules| rules)
     }
 
-    /// Decode and validate input with the rules declared on `T`, plus rules the handler adds. Use it
-    /// for a rule that needs a value only the handler has. The closure receives `T`'s rules and
+    /// Decode and validate input with the rules declared on `T`, plus rules the handler adds, for
+    /// a rule that needs a value only the handler has. The closure receives `T`'s rules and
     /// returns them. Added rules run after the field's declared rules.
+
     ///
     /// # Errors
     ///

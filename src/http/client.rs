@@ -1,4 +1,5 @@
-//! Outgoing HTTP requests: call other applications' APIs, and fake them in tests.
+//! Outgoing HTTP requests, for when your application calls another service's API, such as
+//! GitHub's or a payment provider's, and fakes of those requests for tests.
 //!
 //! Start a request with a verb, chain its options, and await it:
 //!
@@ -29,7 +30,7 @@
 //! Module helpers send each request with the application's [`Client`], looked up at send time.
 //! An explicitly constructed client can start requests too, using its own settings and shared
 //! connections. Both work wherever the application's other helpers do, and [`fake`] answers both
-//! in tests.
+//! in tests. See the [HTTP client guide](https://github.com/laravel/rust-framework/blob/main/docs/http-client.md).
 
 mod attachment;
 mod body;

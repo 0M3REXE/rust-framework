@@ -5,7 +5,8 @@ use jiff::{Timestamp, ZonedArithmetic};
 
 use crate::config::UnknownValue;
 
-/// A cookie to send with [`Response::with_cookie`](crate::http::Response::with_cookie):
+/// A cookie with attributes, to send with
+/// [`Response::with_cookie`](crate::http::Response::with_cookie):
 ///
 /// ```no_run
 /// use laravel::cookie::Cookie;
@@ -19,11 +20,11 @@ use crate::config::UnknownValue;
 /// # }
 /// ```
 ///
-/// A cookie without a lifetime lasts until the browser closes. A
-/// `("name", "value")` pair converts to such a cookie. A cookie that doesn't
-/// set its own attributes gets the session cookie's `Path`, `Domain`, `Secure`
-/// and `SameSite`, and it is `HttpOnly`. Outside an application, the defaults
-/// are `Path=/`, `SameSite=Lax`, and `HttpOnly`.
+/// A cookie without a lifetime lasts until the browser closes. A `("name", "value")` pair
+/// converts to such a cookie. Each attribute you don't set comes from the session config: the
+/// session cookie's `Path`, `Domain`, `Secure`, and `SameSite`. Cookies are `HttpOnly` unless you
+/// say otherwise. Outside an application, the defaults are `Path=/`, `SameSite=Lax`, and
+/// `HttpOnly`.
 #[derive(Debug, Clone)]
 #[must_use = "a cookie does nothing unless it's attached to a response"]
 pub struct Cookie(cookie::Cookie<'static>);
@@ -34,11 +35,9 @@ impl Cookie {
         Self(cookie::Cookie::new(name.into(), value.into()))
     }
 
-    /// Keep the cookie for this long by setting its `Max-Age`. The lifetime can
-    /// be a span such as `30.days()`, with [`ToSpan`](crate::time::ToSpan) in
-    /// scope, or a `std::time::Duration`. Calendar units count from
-    /// [`laravel::now()`](crate::now) in UTC, or from the system's time outside
-    /// the application.
+    /// Keep the cookie for this long by setting its `Max-Age`, such as `30.days()`. Calendar
+    /// units count from [`laravel::now()`](crate::now) in UTC, or from the system's time outside
+    /// an application.
     pub fn max_age(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
         let lifetime = crate::clock::exact_duration(lifetime);
         self.0
@@ -46,21 +45,21 @@ impl Cookie {
         self
     }
 
-    /// Keep the cookie until a time, such as a [`Zoned`](crate::time::Zoned)
-    /// from [`laravel::now()`](crate::now), by setting its `Expires`.
+    /// Keep the cookie until a time, such as a [`Zoned`](crate::time::Zoned) from
+    /// [`laravel::now()`](crate::now), by setting its `Expires`, to the second.
     pub fn expires(mut self, at: impl Into<Timestamp>) -> Self {
         let at = OffsetDateTime::from_unix_timestamp(at.into().as_second()).unwrap_or(OffsetDateTime::UNIX_EPOCH);
         self.0.set_expires(at);
         self
     }
 
-    /// Keep the cookie for 400 days, as long as browsers allow.
+    /// Keep the cookie for 400 days, the longest that browsers allow, by setting its `Max-Age`.
     pub fn forever(mut self) -> Self {
         self.0.set_max_age(Duration::days(400));
         self
     }
 
-    /// Send the cookie only for paths under this one.
+    /// Send the cookie only with requests for this path and the paths under it.
     pub fn path(mut self, path: impl Into<String>) -> Self {
         self.0.set_path(path.into());
         self
@@ -72,19 +71,22 @@ impl Cookie {
         self
     }
 
-    /// Send the cookie only over HTTPS, or, with `false`, over any connection.
+    /// Send the cookie only over HTTPS, or, with `false`, over any connection. Without this, the
+    /// cookie follows the session's `secure` setting, or else whether `APP_URL` uses `https`.
     pub fn secure(mut self, secure: bool) -> Self {
         self.0.set_secure(secure);
         self
     }
 
-    /// Hide the cookie from JavaScript, or, with `false`, let scripts read it.
+    /// Hide the cookie from JavaScript, or, with `false`, let scripts read it. Cookies are
+    /// `HttpOnly` by default.
     pub fn http_only(mut self, http_only: bool) -> Self {
         self.0.set_http_only(http_only);
         self
     }
 
-    /// When to send the cookie with requests from other sites.
+    /// When the browser sends the cookie with requests from other sites. Without this, the cookie
+    /// follows the session's `same_site` setting.
     pub fn same_site(mut self, same_site: SameSite) -> Self {
         self.0.set_same_site(cookie::SameSite::from(same_site));
         self
@@ -144,7 +146,8 @@ pub enum SameSite {
     Lax,
     /// Sent only with requests from the same site.
     Strict,
-    /// Sent with every request. Requires `secure`.
+    /// Sent with every request, including those from other sites. Browsers reject a cookie with
+    /// this value unless it's [`secure`](Cookie::secure).
     None,
 }
 

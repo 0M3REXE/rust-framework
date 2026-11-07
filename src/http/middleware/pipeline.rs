@@ -20,7 +20,11 @@ use crate::error::Result;
 use crate::http::{Request, Response};
 use crate::session::StartSession;
 
-/// Request middleware wrapping the next handler.
+/// Code that runs around a request's handler, written as a type.
+///
+/// `handle` receives the request and the rest of the stack as [`Next`]. It may pass the request
+/// on, change it first, change the response after, or return its own response without calling
+/// `next`. An error it returns becomes the response, rendered by the exception handler.
 ///
 /// ```
 /// use laravel::http::{Middleware, Next, Request, Response};
@@ -36,14 +40,17 @@ use crate::session::StartSession;
 /// }
 /// ```
 ///
-/// Middleware are attached by value, so parameters are fields and the
-/// compiler checks them: `.middleware(`[`Throttle::new(Limit::per_minute(60))`](super::Throttle::new)`)`. Middleware
-/// without parameters is usually simpler as an async function marked with
-/// [`#[middleware]`](macro@crate::http::middleware). Any tower layer can be used as
-/// middleware too, with [`layer`].
+/// You attach middleware by value, so its parameters are fields that the compiler checks, as in
+/// `.middleware(`[`Throttle::new(Limit::per_minute(60))`](super::Throttle::new)`)`. For middleware
+/// that's a single function, [`#[middleware]`](macro@crate::http::middleware) writes this impl
+/// for you. To use a tower layer as middleware, wrap it with [`layer`].
 pub trait Middleware: Send + Sync + 'static {
-    /// Handle the request, usually by passing it to `next`. The exception
-    /// handler renders errors.
+    /// Handle the request, usually by passing it to `next` and returning its response.
+    ///
+    /// # Errors
+    ///
+    /// An error skips the rest of the stack, and the exception handler renders it as the
+    /// response.
     fn handle(&self, request: Request, next: Next) -> impl Future<Output = Result<Response>> + Send;
 }
 
@@ -82,11 +89,14 @@ impl __MiddlewareResult for Result<Response> {
     }
 }
 
-/// The rest of the middleware stack, and the handler.
+/// The rest of the middleware stack and the route's handler, passed to [`Middleware::handle`].
 pub struct Next(axum::middleware::Next);
 
 impl Next {
-    /// Pass the request on, and get the response.
+    /// Pass the request to the rest of the stack, and return its response.
+    ///
+    /// An error later in the stack has already been rendered, so the response may be an error
+    /// page.
     pub async fn run(self, request: Request) -> Response {
         Response::from_http(self.0.run(request.into_http()).await)
     }
@@ -112,7 +122,8 @@ struct Entry {
 
 /// An ordered list of middleware. The first runs first, wrapping the rest.
 ///
-/// Groups are values: build one and attach it anywhere middleware go.
+/// A group is a value you attach anywhere middleware go, such as a route, a route group, or
+/// [`MiddlewareConfig::web`]:
 ///
 /// ```
 /// # use laravel::http::{Middleware, MiddlewareGroup, Next, Request, Response};
@@ -140,7 +151,7 @@ impl MiddlewareGroup {
         Self::default()
     }
 
-    /// Add middleware to the end of the group, returning it for chaining.
+    /// Add middleware to the end of the group, and return the group.
     #[must_use]
     pub fn with(mut self, middleware: impl IntoMiddleware) -> Self {
         self.append(middleware);
@@ -159,8 +170,8 @@ impl MiddlewareGroup {
         self
     }
 
-    /// Remove middleware of the given type: a [`Middleware`], or a tower
-    /// layer by its own type, such as `CorsLayer`, or as `Layer<CorsLayer>`.
+    /// Remove every middleware of the given type: a [`Middleware`], or a tower layer named by its
+    /// own type, such as `CorsLayer`, or as `Layer<CorsLayer>`.
     pub fn remove<M: 'static>(&mut self) -> &mut Self {
         self.entries.retain(|entry| !entry.ids.contains(&TypeId::of::<M>()));
         self
@@ -174,8 +185,8 @@ impl MiddlewareGroup {
         group
     }
 
-    /// Replace the middleware of the same type, keeping its position. A
-    /// group without one is left as it is.
+    /// Replace the middleware of the same type, keeping its position. A group without one stays
+    /// as it is.
     pub fn replace(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         let replacement = middleware.into_group().entries;
         let is_replaced = |entry: &Entry| replacement.iter().any(|new| new.ids[0] == entry.ids[0]);
@@ -194,7 +205,8 @@ impl MiddlewareGroup {
         self.entries.iter().any(|entry| entry.ids.contains(&TypeId::of::<M>()))
     }
 
-    /// The type names of the middleware, in order.
+    /// The full type names of the middleware, such as `laravel::http::middleware::TrimStrings`,
+    /// in the order they run.
     pub fn names(&self) -> impl ExactSizeIterator<Item = &'static str> {
         self.entries.iter().map(|entry| entry.name)
     }
@@ -258,8 +270,9 @@ impl fmt::Debug for MiddlewareGroup {
     }
 }
 
-/// Conversion into a [`MiddlewareGroup`]: implemented for [`Middleware`],
-/// groups, tower layers wrapped with [`layer`], and tuples of these.
+/// Anything you can attach as middleware: a [`Middleware`], a [`MiddlewareGroup`], a tower layer
+/// wrapped with [`layer`], a limit such as [`LimitBody`](super::LimitBody), or a tuple of up to
+/// six of these, which run in order.
 pub trait IntoMiddleware {
     /// Convert into a group.
     fn into_group(self) -> MiddlewareGroup;
@@ -319,12 +332,24 @@ impl MiddlewareGroup {
     }
 }
 
-/// A tower layer, used as middleware. Create one with [`layer`].
+/// A tower layer used as middleware. Create one with [`layer`].
 #[derive(Debug, Clone)]
 pub struct Layer<L>(L);
 
-/// Use a tower layer, such as `tower_http::cors::CorsLayer` or
-/// `tower_sessions::SessionManagerLayer`, as middleware.
+/// Use a tower layer, such as `tower_http::compression::CompressionLayer`, as middleware.
+///
+/// The layer's service must not fail: its error type is `Infallible`, as it is for the layers in
+/// `tower_http`.
+///
+/// ```
+/// use laravel::http::layer;
+/// use laravel::routing::Router;
+/// use tower_http::cors::CorsLayer;
+///
+/// fn routes(route: &mut Router) {
+///     route.get("/status", || async { "Up" }).middleware(layer(CorsLayer::permissive()));
+/// }
+/// ```
 pub const fn layer<L>(layer: L) -> Layer<L> {
     Layer(layer)
 }
@@ -373,23 +398,24 @@ tuple_middleware!(A, B, C, D);
 tuple_middleware!(A, B, C, D, E);
 tuple_middleware!(A, B, C, D, E, F);
 
-/// The application's middleware: global middleware, which runs on every
-/// request, and the `web` and `api` groups, which run on the routes of the
-/// web and API route files.
+/// The application's middleware: the global middleware, which runs on every request before
+/// routing, and the `web` and `api` groups, which run on the routes of the web and API route
+/// files.
 ///
-/// The default middleware are:
+/// Before any middleware, the kernel applies the [trusted proxies](Self::trust_proxies). The
+/// default middleware are:
 ///
-/// - global, in order: [`TrustHosts`], [`HandleCors`], [`SpoofMethods`],
-///   [`TrimStrings`] and [`ConvertEmptyStringsToNull`], after the
-///   [trusted proxies](Self::trust_proxies) are applied, first of all;
-/// - `web`: [`EncryptCookies`], [`StartSession`] and [`PreventRequestForgery`].
+/// - Global, in order: [`TrustHosts`], [`HandleCors`], [`SpoofMethods`], [`TrimStrings`], and
+///   [`ConvertEmptyStringsToNull`].
+/// - `web`, in order: [`EncryptCookies`], [`StartSession`], and [`PreventRequestForgery`].
+/// - `api`: none.
 ///
 /// Every route also has a [`LimitBody`](super::LimitBody) of 2 MB for a body read into memory,
-/// a [`LimitUploads`](super::LimitUploads) of 16 MB for a multipart form, and a [`Timeout`](super::Timeout) of 30
-/// seconds, unless middleware set others.
+/// a [`LimitUploads`](super::LimitUploads) of 16 MB for a multipart form, and a
+/// [`Timeout`](super::Timeout) of 30 seconds, unless middleware sets others.
 ///
-/// Customize a default with [`MiddlewareConfig::replace`], or drop it with
-/// [`MiddlewareConfig::remove`]:
+/// Customize a default with [`replace`](Self::replace), or drop it with
+/// [`remove`](Self::remove):
 ///
 /// ```
 /// use laravel::http::MiddlewareConfig;
@@ -429,9 +455,13 @@ impl Default for MiddlewareConfig {
 }
 
 impl MiddlewareConfig {
-    /// Trust `X-Forwarded-*` headers from the given proxies: IP addresses,
-    /// networks such as `10.0.0.0/8`, or `*` for any. Without trusted
-    /// proxies, the headers are ignored.
+    /// Trust `X-Forwarded-*` and `Forwarded` headers from the given proxies: IP addresses,
+    /// networks such as `10.0.0.0/8`, or `*` for any.
+    ///
+    /// The kernel removes those headers from requests that come from any other address, and
+    /// reads the client's address from the nearest `X-Forwarded-For` entry that isn't a trusted
+    /// proxy. An application that never calls this trusts no proxies, except on Laravel Cloud,
+    /// where it trusts every proxy.
     ///
     /// # Panics
     ///
@@ -447,10 +477,9 @@ impl MiddlewareConfig {
         self
     }
 
-    /// Trust `X-Forwarded-*` headers from the given proxies, as
-    /// [`trust_proxies`](Self::trust_proxies) does, or return an error rather than panic when one
-    /// of them isn't an IP address or network. After an error, the trusted proxies stay as they
-    /// were.
+    /// Trust proxies as [`trust_proxies`](Self::trust_proxies) does, but return an error instead
+    /// of panicking when one isn't an IP address or network. After an error, the trusted proxies
+    /// stay as they were.
     ///
     /// ```
     /// use laravel::http::MiddlewareConfig;
@@ -485,8 +514,8 @@ impl MiddlewareConfig {
         self.replace(TrustHosts::only(hosts))
     }
 
-    /// Replace the default middleware of the same type, wherever it is: in
-    /// the global middleware and both groups.
+    /// Replace the middleware of the same type wherever it is, in the global middleware and in
+    /// both groups, keeping its position.
     pub fn replace(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         let replacement = middleware.into_group();
 
@@ -496,7 +525,7 @@ impl MiddlewareConfig {
         self
     }
 
-    /// Remove middleware of the given type from every group.
+    /// Remove middleware of the given type from the global middleware and both groups.
     pub fn remove<M: 'static>(&mut self) -> &mut Self {
         for group in [&mut self.global, &mut self.web, &mut self.api] {
             group.remove::<M>();
@@ -504,13 +533,14 @@ impl MiddlewareConfig {
         self
     }
 
-    /// Add global middleware, which runs last of the global middleware.
+    /// Add middleware to the end of the global middleware, so it runs after the others.
     pub fn append(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         self.global.append(middleware);
         self
     }
 
-    /// Add global middleware, which runs first.
+    /// Add middleware to the start of the global middleware, so it runs before the others.
+
     pub fn prepend(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         self.global.prepend(middleware);
         self

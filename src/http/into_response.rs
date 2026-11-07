@@ -41,9 +41,10 @@ use super::Response;
 /// }
 /// ```
 ///
-/// Laravel Rust's own responses have the cookie and header methods
-/// themselves, returning their own type. It's in
-/// [`laravel::prelude`](crate::prelude).
+/// The framework's response types, such as [`Redirect`](super::Redirect) and
+/// [`File`](super::File), have their own cookie and header methods, which return their own type.
+/// This trait is in [`laravel::prelude`](crate::prelude).
+
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a response",
     label = "not a response",
@@ -61,7 +62,8 @@ pub trait IntoResponse: Sized {
     /// ```
     fn into_response(self) -> Response;
 
-    /// Send a cookie with this response, replacing the same name, path and domain.
+    /// Send a cookie with this response, replacing one it already sends with the same name, path,
+    /// and domain.
     ///
     /// ```
     /// use laravel::http::{IntoResponse, Json};
@@ -84,8 +86,8 @@ pub trait IntoResponse: Sized {
         self.into_response().without_cookie(cookie)
     }
 
-    /// Send a header with the response. It replaces any of the same name.
-    /// A name or value that isn't a valid header makes the response a `500` error.
+    /// Send a header with the response, replacing any of the same name. A name or value that
+    /// isn't a valid header makes the response a `500` error.
     #[track_caller]
     fn with_header<K, V>(self, name: K, value: V) -> Response
     where
@@ -97,8 +99,8 @@ pub trait IntoResponse: Sized {
         self.into_response().with_header(name, value)
     }
 
-    /// Send several headers with the response.
-    /// A name or value that isn't a valid header makes the response a `500` error.
+    /// Send several headers with the response, each replacing any of the same name. A name or
+    /// value that isn't a valid header makes the response a `500` error.
     #[track_caller]
     fn with_headers<K, V>(self, headers: impl IntoIterator<Item = (K, V)>) -> Response
     where

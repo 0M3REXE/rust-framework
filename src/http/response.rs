@@ -10,8 +10,8 @@ use super::response_headers::{HeaderTarget, header_methods};
 use super::status::IntoStatusCode;
 use crate::session::Flash;
 
-/// An HTTP response: anything a handler returns becomes one, and middleware
-/// get one from `next.run(request)`.
+/// An HTTP response. Anything a handler returns becomes one, and middleware get one from
+/// `next.run(request)`.
 ///
 /// ```
 /// use laravel::http::{Response, StatusCode};
@@ -21,15 +21,15 @@ use crate::session::Flash;
 /// }
 /// ```
 ///
-/// It dereferences to the `http` crate's response, as Axum uses it, for
-/// `headers_mut()`, `status()`, `extensions()` and the rest.
+/// It dereferences to the `http` crate's response, as Axum uses it, for `headers_mut()`,
+/// `status()`, `extensions()`, and the rest.
 #[derive(Default)]
 #[must_use = "a response does nothing unless it's returned"]
 pub struct Response(http::Response<Body>);
 
 impl Response {
-    /// A response from anything that can be one, such as a string, a
-    /// `(StatusCode, body)` tuple or a view.
+    /// A response from anything that implements [`IntoResponse`](super::IntoResponse), such as a
+    /// string, a `(StatusCode, body)` tuple, or a view.
     pub fn new(response: impl super::IntoResponse) -> Self {
         response.into_response()
     }
@@ -59,9 +59,10 @@ impl Response {
     }
 
     /// Flash data to the session for the next request, as
-    /// [`Redirect::with`](super::Redirect::with) does, for responses that
-    /// lead to another page without being a redirect. Like a redirect's, it
-    /// needs the `web` group's session.
+    /// [`Redirect::with`](super::Redirect::with) does, for a response that leads to another page
+    /// without being a redirect. It needs the `web` group's session. Elsewhere, the data is
+    /// dropped with a warning in the log.
+
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
         self.0
             .extensions_mut()

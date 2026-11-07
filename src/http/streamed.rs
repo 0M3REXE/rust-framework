@@ -51,7 +51,8 @@ pub struct Streamed {
 impl Streamed {
     super::response_headers::header_methods!(headers);
 
-    /// Send a stream's chunks as they come.
+    /// Send a stream's chunks as they come. For a producer that can fail or that needs to know
+    /// when the client goes, use [`channel`](Self::channel).
     pub fn new<S>(chunks: S) -> Self
     where
         S: Stream + Send + 'static,
@@ -61,9 +62,9 @@ impl Streamed {
         Self::with_body(Body::from_stream(chunks))
     }
 
-    /// Send what a producer sends, as it sends it. The producer runs in
-    /// the request's context, so helpers such as `view()` work in it.
-    /// It starts once the response is returned.
+    /// Send what a producer sends, as it sends it. The producer runs as its own task in the
+    /// request's context, so helpers such as `view()` work in it. It starts when the response is
+    /// built from this value.
     ///
     /// [`Sender::send`] fails once the client has gone, so `?` stops the
     /// producer without reporting anything. Any other error the
@@ -101,8 +102,8 @@ impl Streamed {
         }
     }
 
-    /// The response's content type, such as `text/markdown`, rather than
-    /// `text/plain`. A content type that isn't a valid header value fails the response.
+    /// The response's content type, such as `text/markdown`, rather than `text/plain;
+    /// charset=utf-8`. A content type that isn't a valid header value fails the response.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
         self.headers.content_type(&content_type.into());
         self
@@ -149,11 +150,12 @@ impl fmt::Debug for Streamed {
 pub struct Sender(mpsc::Sender<std::result::Result<Bytes, StreamFailed>>);
 
 impl Sender {
-    /// Send a chunk, once the client has room for it.
+    /// Send a chunk. While 16 earlier chunks are still waiting for the client, it waits.
     ///
     /// # Errors
     ///
-    /// Fails once the client has gone, so the producer can stop.
+    /// Fails with [`ClientGone`], a `499`, once the client has gone, so `?` stops the producer.
+    /// [`Streamed::channel`] doesn't report that error.
     pub async fn send(&self, chunk: impl Into<Bytes>) -> Result<()> {
         self.0
             .send(Ok(chunk.into()))
@@ -162,7 +164,7 @@ impl Sender {
     }
 }
 
-/// The client of a streamed response has gone.
+/// The error [`Sender::send`] returns once the client of a streamed response has gone.
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("the client is no longer receiving the response")]
 pub struct ClientGone;
@@ -171,8 +173,8 @@ pub struct ClientGone;
 #[error("the response failed part way")]
 struct StreamFailed;
 
-/// A JSON array sent as its items are made, such as the rows of a large
-/// query, so they needn't all be in memory at once.
+/// A JSON array sent as its items are made, such as the rows of a large query, so they don't all
+/// have to be in memory at once.
 ///
 /// ```no_run
 /// use laravel::http::JsonStream;
@@ -233,8 +235,8 @@ impl JsonStream {
         }
     }
 
-    /// Send the array as the value of a key in an object:
-    /// `{"users":[...]}`, as APIs often do.
+    /// Send the array as the value of a key in an object, such as `{"users":[...]}`.
+
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
