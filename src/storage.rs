@@ -1,4 +1,12 @@
-//! Named local and S3 storage, streaming transfers, and read-through disks.
+//! Keep the files your application stores, such as uploads and generated reports, on your server
+//! or in S3-compatible storage.
+//!
+//! Files live on named disks from `config.filesystems`. The functions in this module use the
+//! default disk, which `FILESYSTEM_DISK` names, and [`disk`] picks another disk by name. A [`Disk`]
+//! reads and writes files, streams them to other disks, and serves them as
+//! [downloads](Disk::download) or through [URLs](Disk::url). The
+//! [file storage guide](https://github.com/laravel/rust-framework/blob/main/docs/filesystem.md)
+//! covers configuration, uploads, and testing.
 //!
 //! ```no_run
 //! # async fn example() -> laravel::Result<()> {
@@ -90,7 +98,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-/// Application-scoped disk registry. Lookup validates configuration but opens no connections.
+/// The application's disks, by name. Looking a disk up checks its configuration but opens no
+/// connection.
+///
+/// Resolve it with [`manager`] or inject it with `Inject<StorageManager>`.
 #[derive(Debug)]
 pub struct StorageManager {
     config: Filesystems,
@@ -105,7 +116,8 @@ struct Registry {
 }
 
 impl StorageManager {
-    /// Create a registry. Relative local roots resolve against `base_path`.
+    /// Creates a manager for the disks in `config`. A local disk's relative root resolves against
+    /// `base_path`.
     pub fn new(config: &Filesystems, base_path: &Path) -> Self {
         Self {
             config: config.clone(),
@@ -114,10 +126,14 @@ impl StorageManager {
         }
     }
 
-    /// Resolve a named disk, without connecting or touching its root directory.
+    /// A disk by name. The first lookup creates the disk, and later lookups share it. Neither
+    /// connects to S3 nor touches the disk's root directory.
     ///
     /// # Errors
-    /// Returns unknown names, invalid configuration, or cyclic read-through definitions.
+    ///
+    /// Fails when no disk has the name, when its configuration is invalid, such as an S3 disk
+    /// without a bucket or without the `s3` feature, or when a read-through disk reads through
+    /// itself.
     pub fn disk(&self, name: &str) -> Result<Disk> {
         let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         registry.resolved = true;
@@ -143,10 +159,11 @@ impl StorageManager {
         Ok(disk)
     }
 
-    /// Resolve the configured default disk.
+    /// The default disk, named by `config.filesystems.default`.
     ///
     /// # Errors
-    /// Returns the same configuration errors as `disk`.
+    ///
+    /// Fails as [`disk`](Self::disk) does.
     pub fn default_disk(&self) -> Result<Disk> {
         self.disk(&self.config.default)
     }
@@ -164,10 +181,12 @@ impl StorageManager {
             })
     }
 
-    /// Build an on-demand disk without registering a name.
+    /// Creates a disk from `config` without naming it. A read-through configuration's primary and
+    /// fallback name defined disks. The new disk has no mount, so a local one can't generate URLs.
     ///
     /// # Errors
-    /// Returns invalid configuration or missing referenced disks.
+    ///
+    /// Fails when the configuration is invalid, or names a disk that isn't defined.
     pub fn build(&self, config: impl Into<DiskConfig>) -> Result<Disk> {
         self.open(&config.into(), |name| self.disk(name))
     }
@@ -212,12 +231,18 @@ impl StorageManager {
         Ok(Disk(Arc::new(backend)))
     }
 
-    /// Replace an unresolved disk with an isolated temporary local disk.
+    /// Replaces a disk with an empty local disk in a temporary directory, for tests. The directory
+    /// is deleted once the last handle to the fake is dropped.
     ///
-    /// Install fakes before resolving any disks; existing disk handles are never silently replaced.
-    /// A fake of a disk without a mount generates unsigned application URLs under the disk's name.
+    /// Install fakes before the application resolves any disk, since handles to the real disk
+    /// aren't replaced. A fake of a local disk keeps its mount and visibility. A fake of a disk
+    /// without a mount, such as an S3 disk, generates unsigned application URLs under the disk's
+    /// name.
+    ///
     /// # Errors
-    /// Returns an error after resolution has started, for unknown names, or if a temp directory cannot be made.
+    ///
+    /// Fails when any disk has been resolved, when no disk has the name, or when the temporary
+    /// directory can't be created.
     pub fn fake(&self, name: &str) -> Result<FakeDisk> {
         let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         if registry.resolved {
@@ -237,42 +262,52 @@ impl StorageManager {
     }
 }
 
-/// Resolve the application's storage manager.
+/// Resolve the application's storage manager from its context.
 ///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn manager() -> Inject<StorageManager> {
     crate::container::built("laravel::storage::manager()")
 }
 
-/// Resolve a named disk.
+/// A disk by name, from the application context. See [`StorageManager::disk`].
 ///
 /// # Errors
-/// Returns invalid disk configuration.
+///
+/// Fails when no disk has the name, or its configuration is invalid.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn disk(name: &str) -> Result<Disk> {
     manager().disk(name)
 }
 
-/// Resolve the default disk.
+/// The default disk, from the application context. See [`StorageManager::default_disk`].
 ///
 /// # Errors
-/// Returns invalid disk configuration.
+///
+/// Fails when the default disk isn't defined, or its configuration is invalid.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn default_disk() -> Result<Disk> {
     manager().default_disk()
 }
 
-/// Build an unregistered disk using the application's base path and registry.
+/// Creates a disk from `config` without naming it. See [`StorageManager::build`].
 ///
 /// # Errors
-/// Returns invalid disk configuration.
+///
+/// Fails when the configuration is invalid, or names a disk that isn't defined.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 #[track_caller]
 pub fn build(config: impl Into<DiskConfig>) -> Result<Disk> {
@@ -284,8 +319,12 @@ macro_rules! default_disk_operation {
         $(#[$meta])*
         ///
         /// # Errors
-        /// Returns disk configuration or operation errors.
+        ///
+        /// Fails when the default disk can't be resolved, and otherwise as the [`Disk`] method of
+        /// the same name does.
+        ///
         /// # Panics
+        ///
         /// Panics outside an application context.
         pub async fn $name($($arg: $ty),*) -> $output {
             default_disk()?.$name($($arg),*).await
@@ -294,49 +333,52 @@ macro_rules! default_disk_operation {
 }
 
 default_disk_operation! {
-    /// Write bytes on the default disk.
+    /// Write `contents` to `path` on the default disk, replacing any file there. See [`Disk::put`].
     fn put(path: &str, contents: impl Contents) -> Result<()>;
-    /// Read bytes from the default disk with the default buffered-read limit.
+    /// Read a file of up to 8 MiB from the default disk. See [`Disk::get`].
     fn get(path: &str) -> Result<bytes::Bytes>;
-    /// Read bytes from the default disk with an explicit limit.
+    /// Read a file of up to `limit` bytes from the default disk. See [`Disk::get_with_limit`].
     fn get_with_limit(path: &str, limit: u64) -> Result<bytes::Bytes>;
-    /// Open a stream on the default disk.
+    /// Open a file on the default disk for streaming. See [`Disk::read_stream`].
     fn read_stream(path: &str) -> Result<ReadFile>;
-    /// Write a stream on the default disk.
+    /// Write a stream to `path` on the default disk. See [`Disk::write_stream`].
     fn write_stream(path: &str, stream: ByteStream) -> Result<()>;
-    /// Check whether a file exists on the default disk.
+    /// Whether a file exists on the default disk. See [`Disk::exists`].
     fn exists(path: &str) -> Result<bool>;
-    /// Check whether a file is missing on the default disk.
+    /// Whether a file is missing from the default disk. See [`Disk::missing`].
     fn missing(path: &str) -> Result<bool>;
-    /// Delete a file from the default disk.
+    /// Delete a file from the default disk. See [`Disk::delete`].
     fn delete(path: &str) -> Result<()>;
-    /// Read metadata on the default disk.
+    /// A file's size, MIME type, and modification time on the default disk. See [`Disk::metadata`].
     fn metadata(path: &str) -> Result<Metadata>;
-    /// Read a file's size on the default disk.
+    /// A file's size in bytes on the default disk. See [`Disk::size`].
     fn size(path: &str) -> Result<u64>;
-    /// Read a file's modification time on the default disk.
+    /// When a file on the default disk was last modified. See [`Disk::last_modified`].
     fn last_modified(path: &str) -> Result<Option<std::time::SystemTime>>;
-    /// Read a file's MIME type on the default disk.
+    /// A file's MIME type on the default disk. See [`Disk::mime_type`].
     fn mime_type(path: &str) -> Result<Option<String>>;
-    /// Copy a file on the default disk.
+    /// Copy a file to `destination` on the default disk. See [`Disk::copy`].
     fn copy(path: &str, destination: &str) -> Result<()>;
-    /// Move a file on the default disk.
+    /// Move a file to `destination` on the default disk. See [`Disk::move_to`].
     fn move_to(path: &str, destination: &str) -> Result<()>;
-    /// Create a directory on the default disk.
+    /// Create a directory on the default disk. See [`Disk::make_directory`].
     fn make_directory(path: &str) -> Result<()>;
-    /// Check whether a directory exists on the default disk.
+    /// Whether a directory exists on the default disk. See [`Disk::directory_exists`].
     fn directory_exists(path: &str) -> Result<bool>;
-    /// Delete a directory on the default disk.
+    /// Delete a directory and everything in it from the default disk. See [`Disk::delete_directory`].
     fn delete_directory(path: &str) -> Result<()>;
-    /// Persist an upload on the default disk.
+    /// Store an upload in `directory` on the default disk under a random name, and return its path.
+    /// See [`Disk::put_file`].
     fn put_file(directory: &str, file: &crate::http::UploadedFile) -> Result<String>;
-    /// Persist an upload with an explicit filename on the default disk.
+    /// Store an upload as `directory/name` on the default disk, and return its path. See
+    /// [`Disk::put_file_as`].
     fn put_file_as(directory: &str, file: &crate::http::UploadedFile, name: &str) -> Result<String>;
-    /// Generate a public URL on the default disk. The disk must support public URLs.
+    /// A public URL for a file on the default disk. See [`Disk::url`].
     fn url(path: &str) -> Result<String>;
-    /// Generate a temporary download URL on the default disk.
+    /// A URL that downloads a file from the default disk until `expiration`. See [`Disk::temporary_url`].
     fn temporary_url(path: &str, expiration: impl Into<crate::time::Moment>) -> Result<String>;
-    /// Generate a temporary upload URL with its required method and headers on the default disk.
+    /// A signed request that uploads a file to the default disk until `expiration`. See
+    /// [`Disk::temporary_upload_url`].
     fn temporary_upload_url(path: &str, expiration: impl Into<crate::time::Moment>) -> Result<SignedRequest>;
 }
 
@@ -345,8 +387,12 @@ macro_rules! default_disk_listing {
         $(#[$meta])*
         ///
         /// # Errors
-        /// Returns disk configuration errors. The returned stream reports path and listing errors.
+        ///
+        /// Fails when the default disk can't be resolved. The stream yields path and listing errors
+        /// as items.
+        ///
         /// # Panics
+        ///
         /// Panics outside an application context.
         pub fn $name(path: &str) -> Result<EntryStream> {
             Ok(default_disk()?.$name(path))
@@ -355,41 +401,52 @@ macro_rules! default_disk_listing {
 }
 
 default_disk_listing! {
-    /// List immediate files on the default disk.
+    /// The files directly in a directory on the default disk. See [`Disk::files`].
     fn files;
-    /// List files recursively on the default disk.
+    /// The files in a directory and its subdirectories on the default disk. See [`Disk::all_files`].
     fn all_files;
-    /// List immediate directories on the default disk.
+    /// The directories directly in a directory on the default disk. See [`Disk::directories`].
     fn directories;
-    /// List directories recursively on the default disk.
+    /// The directories in a directory and its subdirectories on the default disk. See
+    /// [`Disk::all_directories`].
     fn all_directories;
 }
 
-/// Send a default-disk file as a download. Read errors are handled by the HTTP response boundary.
+/// A response that sends a file on the default disk as a download. See [`Disk::download`].
 ///
 /// # Errors
-/// Returns disk configuration errors or an invalid path.
+///
+/// Fails when the default disk can't be resolved, or the path is invalid.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 pub fn download(path: &str) -> Result<FileResponse> {
     default_disk()?.download(path)
 }
 
-/// Send a default-disk file inline. Read errors are handled by the HTTP response boundary.
+/// A response that shows a file on the default disk in the browser. See [`Disk::response`].
 ///
 /// # Errors
-/// Returns disk configuration errors or an invalid path.
+///
+/// Fails when the default disk can't be resolved, or the path is invalid.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 pub fn response(path: &str) -> Result<FileResponse> {
     default_disk()?.response(path)
 }
 
-/// Decode a JSON file on the default disk.
+/// Read a JSON file of up to 8 MiB on the default disk as a `T`. See [`Disk::json`].
 ///
 /// # Errors
-/// Returns disk configuration, read, or JSON errors.
+///
+/// Fails when the default disk can't be resolved, when the file can't be read, or when it isn't
+/// JSON that matches `T`.
+///
 /// # Panics
+///
 /// Panics outside an application context.
 pub async fn json<T: serde::de::DeserializeOwned>(path: &str) -> Result<T> {
     default_disk()?.json(path).await
