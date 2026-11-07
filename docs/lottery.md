@@ -8,29 +8,31 @@
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes you only want code to run for a share of your requests: logging extra detail for 1 request in 100, or rolling a [feature](feature-flags.md) out to 1 user in 10. A lottery decides whether something happens, with odds such as 1 in 100. Laravel Rust uses one itself to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100.
+Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel Rust uses one itself to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100.
 
 <a name="drawing"></a>
 ## Drawing
 
-`Lottery::odds(wins, out_of)` holds the odds, and `draw` returns `true` when the draw wins. You may draw anywhere in your application, such as in a handler or middleware:
+Create a lottery with `Lottery::odds(wins, out_of)`, then call `draw`, which returns `true` when the draw wins. You may draw anywhere in your application, such as in a handler or middleware. This dashboard handler asks for feedback on 1 visit in 20:
 
 ```rust
+use laravel::inertia::{self, Response, props};
 use laravel::lottery::Lottery;
+use laravel::prelude::*;
 
-if Lottery::odds(1, 100).draw() {
-    tracing::info!("This request was sampled.");
-} else {
-    // The other 99 requests in 100...
+pub async fn show(user: User) -> laravel::Result<Response> {
+    let survey = Lottery::odds(1, 20).draw();
+
+    inertia::render("Dashboard", props! { user, survey })
 }
 ```
 
-Each draw is random and independent of the others.
+Every call to `draw` is a new draw, so the same user sees the survey on some visits and not on others. When each user should get one draw and keep its result, such as when you roll a new feature out to 1 user in 10, draw inside a [feature flag](feature-flags.md#defining-features) instead. Laravel Rust stores the flag's result for each user.
 
 <a name="session-cleanup-odds"></a>
 ### Session cleanup odds
 
-`Lottery` is a plain value, so a config section can hold one. The session config's `lottery` field sets the odds of cleaning up expired sessions, and is 2 in 100 by default. The default is fine for most applications. To change it, set the field in your session config file:
+The session config's `lottery` field holds the odds that a request cleans up expired sessions. The default of 2 in 100 is fine for most applications. To change it, set the field in your session config file:
 
 ```rust
 // src/config/session.rs
@@ -50,21 +52,30 @@ fn session(env: &Env) -> Session {
 <a name="testing"></a>
 ## Testing
 
-Random results make tests flaky, so you may decide the result of every draw in a test:
+A random result makes a test flaky, so you may decide the result of every draw in a test. This test makes every draw win, so the dashboard always asks for feedback:
 
 ```rust
 use laravel::lottery::Lottery;
+use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn sampled_requests_are_logged(app: Application) {
+async fn the_dashboard_asks_for_feedback(app: Application) -> laravel::Result<()> {
+    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+
     Lottery::always_win();
 
-    app.get("/").await.assert_ok();
+    app.get("/dashboard")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("survey", true);
+
+    Ok(())
 }
 ```
 
-These functions decide the draws in the test's application, including the session cleanup draw and the draws in your features:
+These functions decide every draw in the test's application, including the session cleanup draw and the draws in your feature flags:
 
 ```rust
 // Every draw wins, whatever its odds...
@@ -82,4 +93,4 @@ Lottery::determine_results_normally();
 
 Each test gets its own application, so one test's `always_win` doesn't change the draws in another test running in parallel.
 
-`Lottery::fix` hands its results to the application's draws in the order they happen, whichever code draws. In an HTTP test, middleware such as [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) may draw before your handler does. To pin one feature's value, use [`feature::fake`](feature-flags.md#testing) instead.
+`Lottery::fix` hands its results to the application's draws in the order they happen, whichever code draws. In an HTTP test, the session middleware draws for cleanup before your handler runs, and middleware such as [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) may draw too. To decide a handler's draw, use `always_win` or `always_lose`. To pin one feature's value, use [`feature::fake`](feature-flags.md#testing).
