@@ -2,13 +2,12 @@
 
 - [Creating responses](#creating-responses)
     - [Strings and JSON](#strings-and-json)
+    - [HTML](#html)
     - [Created and no content](#created-and-no-content)
     - [Status codes and headers](#status-codes-and-headers)
     - [Cookies](#cookies)
-    - [HTML](#html)
 - [Redirects](#redirects)
     - [Redirecting to routes](#redirecting-to-routes)
-    - [Redirecting back](#redirecting-back)
     - [Redirecting with flashed session data](#redirecting-with-flashed-session-data)
     - [Redirecting to the intended page](#redirecting-to-the-intended-page)
     - [Redirect status codes](#redirect-status-codes)
@@ -20,6 +19,7 @@
     - [Streamed JSON responses](#streamed-json-responses)
     - [Event streams](#event-streams)
 - [Responses of your own](#responses-of-your-own)
+- [Testing](#testing)
 
 <a name="creating-responses"></a>
 ## Creating responses
@@ -27,7 +27,7 @@
 <a name="strings-and-json"></a>
 ### Strings and JSON
 
-Every handler returns a response, and Laravel Rust turns plain Rust values into HTTP responses for you, whether that's a string, JSON, a file download, or a live event stream. The most basic response is a string, which Laravel Rust sends as plain text:
+Every route and handler returns a response for the user's browser or API client. You rarely build one by hand, because Laravel Rust turns the value your handler returns into a response. The most basic response is a string, which Laravel Rust sends as plain text:
 
 ```rust
 use laravel::prelude::*;
@@ -37,7 +37,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-To return JSON, wrap any `Serialize` value in `Json`:
+To return JSON, wrap any `Serialize` value in `Json`. Models are `Serialize`, so a handler may return them as they are:
 
 ```rust
 use laravel::prelude::*;
@@ -51,119 +51,12 @@ pub async fn index() -> laravel::Result<Json<Vec<User>>> {
 }
 ```
 
-<a name="created-and-no-content"></a>
-### Created and no content
-
-APIs often answer a new resource with `201 Created`, and a deletion with `204 No Content`. `Created` sends its value as JSON with a `201`, and `NoContent` sends an empty `204`:
-
-```rust
-use laravel::http::{Created, NoContent};
-use laravel::model::create;
-use laravel::prelude::*;
-use laravel::validation::Valid;
-
-use crate::models::Post;
-
-pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Created<Post>> {
-    let post = create!(Post { ..input }).await?;
-
-    Ok(Created(post))
-}
-
-pub async fn destroy(post: Post) -> laravel::Result<NoContent> {
-    post.delete().await?;
-
-    Ok(NoContent)
-}
-```
-
-`NewPost` is the post's [fill struct](models.md#fill-structs), and `destroy` takes the post that the route names.
-
-To give the new resource's URL, add a `Location` header. Adding a header turns the `Created` into a `Response`:
-
-```rust
-use laravel::http::{Created, header};
-use laravel::prelude::*;
-use laravel::url;
-
-pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Response> {
-    let post = create!(Post { ..input }).await?;
-
-    let location = url::route(posts::show, &post)?;
-
-    Ok(Created(post).with_header(header::LOCATION, location))
-}
-```
-
-<a name="status-codes-and-headers"></a>
-### Status codes and headers
-
-To add a status code or headers to another response, return a tuple:
-
-```rust
-use laravel::http::header;
-use laravel::prelude::*;
-
-pub async fn export() -> (StatusCode, &'static str) {
-    // Queue the export...
-
-    (StatusCode::ACCEPTED, "Your export is being prepared.")
-}
-
-pub async fn feed() -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, "application/rss+xml")], view("feed", data! {}))
-}
-```
-
-Every response also has `with_header`, and `with_headers` for several at once. A header replaces any header of the same name, including defaults such as a file's `Content-Type`:
-
-```rust
-pub async fn show() -> impl IntoResponse {
-    view("reports.show", data! {}).with_header("cache-control", "no-store")
-}
-```
-
-When a handler's branches return different kinds of responses, return `Response`, and call `.into_response()` on each branch. `Response` has `with_status` for its status:
-
-```rust
-use laravel::prelude::*;
-
-pub async fn show(request: Request) -> Response {
-    let report = json!({ "title": "Q3 Sales", "total": 1_200 });
-
-    if request.expects_json() {
-        return Json(report).into_response();
-    }
-
-    view("reports.show", data! { report }).into_response()
-}
-```
-
-When the handler also uses `?`, return `laravel::Result<Response>`, and wrap the branches in `Ok(..)`.
-
-<a name="cookies"></a>
-### Cookies
-
-Attach cookies to a response with `with_cookie`, and delete them with `without_cookie`:
-
-```rust
-use laravel::prelude::*;
-
-pub async fn update_theme() -> Redirect {
-    Redirect::back().with_cookie(("theme", "dark"))
-}
-
-pub async fn forget_theme() -> Redirect {
-    Redirect::back().without_cookie("theme")
-}
-```
-
-See [Cookies](cookies.md) for lifetimes, attributes, and encryption.
+Fields marked `#[serde(skip)]` stay out of the JSON. The skeleton's `User` model skips its `password` and `remember_token` this way.
 
 <a name="html"></a>
 ### HTML
 
-To send HTML, render a [view](views.md), which escapes every value for you:
+To send HTML, render a [view](views.md), which escapes every value you pass it:
 
 ```rust
 use laravel::prelude::*;
@@ -186,10 +79,135 @@ pub async fn terms() -> Html {
 
 Applications built on the skeleton render most pages with [Inertia](inertia.md) instead.
 
+<a name="created-and-no-content"></a>
+### Created and no content
+
+A JSON API usually answers a new resource with `201 Created` and a deletion with `204 No Content`. `Created` sends its value as JSON with a `201`, and `NoContent` sends an empty `204`. In this `posts` module, `NewPost` is the post's [fill struct](models.md#fill-structs), `store` creates the post for the logged-in user, and `destroy` takes the post that the route names:
+
+```rust
+use laravel::auth::Authenticated;
+use laravel::http::{Created, NoContent};
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel::validation::Valid;
+
+use crate::models::{Post, User};
+
+#[laravel::form(fills = Post)]
+#[validate(authenticated)]
+pub struct NewPost {
+    #[validate(required, max_length = 255)]
+    pub title: String,
+    #[validate(required)]
+    pub body: String,
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewPost>,
+) -> laravel::Result<Created<Post>> {
+    let post = create!(Post { user: &user, ..input }).await?;
+
+    Ok(Created(post))
+}
+
+pub async fn destroy(post: Post) -> laravel::Result<NoContent> {
+    post.delete().await?;
+
+    Ok(NoContent)
+}
+```
+
+To tell the client where the new post lives, add a `Location` header with its URL. Adding a header turns the `Created` into a `Response`:
+
+```rust
+use laravel::http::header;
+use laravel::url;
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewPost>,
+) -> laravel::Result<Response> {
+    let post = create!(Post { user: &user, ..input }).await?;
+
+    let location = url::route(show, &post)?;
+
+    Ok(Created(post).with_header(header::LOCATION, location))
+}
+```
+
+<a name="status-codes-and-headers"></a>
+### Status codes and headers
+
+To give a response another status code or extra headers, return it in a tuple with them:
+
+```rust
+use laravel::http::header;
+use laravel::prelude::*;
+
+pub async fn export() -> (StatusCode, &'static str) {
+    // Queue the export...
+
+    (StatusCode::ACCEPTED, "Your export is being prepared.")
+}
+
+pub async fn feed() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/rss+xml")], view("feed", data! {}))
+}
+```
+
+You may also call `with_header` on any response, or `with_headers` to add several at once. A header replaces any header of the same name, including one the response sets itself, such as a file's `Content-Type`:
+
+```rust
+pub async fn show() -> impl IntoResponse {
+    view("reports.show", data! {}).with_header("cache-control", "no-store")
+}
+```
+
+To set `Cache-Control` for a group of routes, add the [`CacheHeaders`](middleware.md#cache-headers) middleware instead.
+
+A handler whose branches return different kinds of responses must return one type, so return `Response` and call `.into_response()` on each branch. When the handler also uses `?`, return `laravel::Result<Response>` and wrap each branch in `Ok(..)`:
+
+```rust
+use laravel::prelude::*;
+
+pub async fn show(request: Request) -> Response {
+    let report = json!({ "title": "Q3 Sales", "total": 1_200 });
+
+    if request.expects_json() {
+        return Json(report).into_response();
+    }
+
+    view("reports.show", data! { report }).into_response()
+}
+```
+
+To change the status of a `Response`, call `with_status`, as in `.with_status(StatusCode::GONE)`.
+
+<a name="cookies"></a>
+### Cookies
+
+To set a cookie, call `with_cookie` on the response. To delete one, call `without_cookie`:
+
+```rust
+use laravel::prelude::*;
+
+pub async fn update_theme() -> Redirect {
+    Redirect::back().with_cookie(("theme", "dark"))
+}
+
+pub async fn forget_theme() -> Redirect {
+    Redirect::back().without_cookie("theme")
+}
+```
+
+See [Cookies](cookies.md) for lifetimes, attributes, and encryption.
+
 <a name="redirects"></a>
+<a name="redirecting-back"></a>
 ## Redirects
 
-Return a `Redirect` to send the user to another path or URL:
+After a form saves, you'll usually send the user to another page rather than render one. To redirect to a path or a full URL, such as a payment provider's checkout page, return `Redirect::to`. To send the user back to the page they came from, return `Redirect::back()`:
 
 ```rust
 use laravel::prelude::*;
@@ -197,56 +215,69 @@ use laravel::prelude::*;
 pub async fn dashboard() -> Redirect {
     Redirect::to("/home/dashboard")
 }
+
+pub async fn dismiss_banner() -> Redirect {
+    // Dismiss the banner...
+
+    Redirect::back()
+}
 ```
+
+You don't need to redirect back when a form's input is invalid. [Validation](validation.md#validation-responses) does it for you, with the errors and the old input.
 
 <a name="redirecting-to-routes"></a>
 ### Redirecting to routes
 
-To redirect to one of your application's routes, name the route by [its handler](routing.md#routes-are-identified-by-their-handlers). `Redirect::route` takes parameters the same way as [`url::route`](urls.md):
+To redirect to one of your application's routes, name the route by [its handler](routing.md#routes-are-identified-by-their-handlers). `Redirect::route` takes parameters the same way as [`url::route`](urls.md#route-parameters), so you may pass a model for its ID. This handler stores a post from the [`NewPost`](#created-and-no-content) form, then redirects to the page that shows it:
 
 ```rust
+use laravel::auth::Authenticated;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::validation::Valid;
 
-use crate::models::Post;
+use crate::models::{Post, User};
 
-pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
-    let post = create!(Post { ..input }).await?;
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewPost>,
+) -> laravel::Result<Redirect> {
+    let post = create!(Post { user: &user, ..input }).await?;
 
     Ok(Redirect::route(posts::show, &post))
 }
 ```
 
-<a name="redirecting-back"></a>
-### Redirecting back
-
-To send the user back to the page they came from, such as the form they submitted, return `Redirect::back()`.
-
 <a name="redirecting-with-flashed-session-data"></a>
 ### Redirecting with flashed session data
 
-Use `with` to [flash data](session.md#flash-data) to the session along with a redirect, such as a message confirming that a form was saved. The next page reads it once:
+You'll often redirect and [flash data](session.md#flash-data) to the session at the same time, such as a message that confirms the form was saved. Call `with` on the redirect:
 
 ```rust
 use laravel::prelude::*;
 
-pub async fn update(request: Request) -> laravel::Result<Redirect> {
+pub async fn update() -> Redirect {
     // Update the user's profile...
 
-    Ok(Redirect::back().with("status", "Profile updated!"))
+    Redirect::back().with("status", "Profile updated!")
 }
 ```
 
-Flash data needs a session, so `with` works only on routes in the `web` middleware group.
+The next page reads the message once. A view reads it with [`session("status")`](templates.md#session-data), and an Inertia page receives it in its [flash data](inertia.md#flash-data). Flash data needs a session, so `with` works only on routes in the `web` middleware group.
 
 <a name="redirecting-to-the-intended-page"></a>
 ### Redirecting to the intended page
 
-After a user logs in, `Redirect::intended` sends them to the page they tried to visit before [`Authenticate`](authentication.md#redirecting-guests) sent them to log in. If there isn't one, it redirects to the route you give it:
+When a guest visits a page that needs a login, [`Authenticate`](authentication.md#redirecting-guests) sends them to the login page first. After they log in, `Redirect::intended` sends them on to the page they wanted. If there isn't one, it redirects to the route you give it:
 
 ```rust
-Ok(Redirect::intended(dashboard::show, ()))
+use laravel::prelude::*;
+
+pub async fn store() -> Redirect {
+    // Log the user in...
+
+    Redirect::intended(dashboard::show, ())
+}
 ```
 
 <a name="redirect-status-codes"></a>
@@ -259,13 +290,17 @@ Redirect::to("/login").status(303);
 Redirect::to("/new-home").permanent();
 ```
 
+Inertia needs a `303` after a `PUT`, `PATCH`, or `DELETE` request, and Laravel Rust [changes the status for you](inertia.md#redirects).
+
 <a name="files"></a>
 ## Files
+
+Some files shouldn't be public, such as invoices and reports that only their owner may see. Return them from a handler as a `File`, after any checks the route needs.
 
 <a name="file-downloads"></a>
 ### File downloads
 
-To make the user's browser download a file, return `File::download` with the file's path. The download takes the file's name on disk, unless you give it another name with `name`:
+To make the user's browser download a file, return `File::download` with the file's path. The browser saves it under the file's name on disk, unless you give it another with `name`:
 
 ```rust
 use laravel::http::File;
@@ -278,7 +313,7 @@ pub async fn report() -> File {
 <a name="file-responses"></a>
 ### File responses
 
-To display a file, such as an image or a PDF, in the user's browser instead of downloading it, return `File::new`:
+To show a file in the browser instead of downloading it, such as an image or a PDF, return `File::new`:
 
 ```rust
 use laravel::http::File;
@@ -289,40 +324,48 @@ pub async fn invoice(Params(id): Params<u64>) -> File {
 }
 ```
 
-Either way, the content type comes from the file's extension, and browsers may cache the file and resume a download. A missing file is a `404`. Relative paths resolve against your application's [base path](configuration.md#the-base-path), not the working directory.
+For both kinds of file, the content type comes from the file's extension, and browsers may cache the file and resume a download. A missing file is a `404`. Relative paths resolve against your application's [base path](configuration.md#the-base-path), not the working directory.
 
-If a file has no extension, give it a content type with `content_type`. For a file made only for this response, such as a temporary export, call `delete_after_send`, and Laravel Rust deletes it once it's sent:
+If a file has no extension, give it a content type with `content_type`:
 
 ```rust
-File::new(path).content_type("image/png");
-
-File::download(export_path).name("users.csv").delete_after_send();
+pub async fn avatar(Params(id): Params<u64>) -> File {
+    File::new(format!("storage/avatars/{id}")).content_type("image/png")
+}
 ```
 
+For a file you wrote only for this response, such as a temporary export, call `delete_after_send()`, and Laravel Rust deletes the file once it's sent.
+
 > [!NOTE]
-> Laravel Rust serves the files in your `public` directory without a route. `File` is for files your routes decide to serve, such as those behind authentication.
+> Laravel Rust serves the files in your `public` directory without a route. `File` is for files that your routes decide to serve.
 
 <a name="downloads-of-generated-content"></a>
 ### Downloads of generated content
 
-For content your application generates, such as a PDF or a CSV export, return a `Download` with a name and the content. The content type comes from the name:
+To offer content your application generates as a download, such as a CSV export, you don't need to write it to disk first. Return a `Download` with a name and the content. The content type comes from the name:
 
 ```rust
 use laravel::http::Download;
 
-pub async fn export() -> Download {
-    let csv = "name,email\nTaylor,taylor@example.com\n";
+pub async fn export() -> laravel::Result<Download> {
+    let users = User::all().await?;
 
-    Download::new("users.csv", csv)
+    let mut csv = String::from("name,email\n");
+
+    for user in users {
+        csv.push_str(&format!("{},{}\n", user.name, user.email));
+    }
+
+    Ok(Download::new("users.csv", csv))
 }
 ```
 
-For a large export, pass `Download::stream` a stream of chunks. Laravel Rust sends each chunk as it's made, so the whole file never needs to fit in memory.
+For a large export, pass `Download::stream` a [stream](#streamed-responses) of chunks. Laravel Rust sends each chunk as it's made, so the whole file never needs to fit in memory.
 
 <a name="streamed-responses"></a>
 ## Streamed responses
 
-A streamed response sends chunks as they're made, which suits large exports and AI answers that arrive token by token. The simplest way to stream is `Streamed::channel`. Its producer starts once the handler returns, and sends chunks with `sender.send`:
+Some responses take a while to make, such as an AI model's answer, which arrives token by token. A streamed response sends each chunk as soon as you have it, so the user sees the answer grow instead of waiting for all of it. Return `Streamed::channel` with a producer. The producer starts once the handler returns, and sends chunks with `sender.send`:
 
 ```rust
 use laravel::http::Streamed;
@@ -340,11 +383,13 @@ pub async fn deploy() -> Streamed {
 }
 ```
 
-`send` fails once the client disconnects, so `?` stops the producer. Laravel Rust [reports](errors.md#reporting-errors) any other error the producer returns, and ends the response abruptly, so the client can tell it was cut short. On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads streamed responses.
+`send` fails once the client disconnects, so `?` stops the producer. Laravel Rust [reports](errors.md#reporting-errors) any other error the producer returns, and ends the response abruptly, so the client can tell it was cut short. Streamed responses are `text/plain` unless you set a `content_type`.
 
-If you already have a stream of chunks, return `Streamed::new(chunks)` instead. `laravel::stream` re-exports the stream utilities: import `StreamExt` for methods such as `map` and `filter`, and use `stream::iter(..)` to make a stream from values you already have.
+Laravel Rust saves the session before it sends the body. Change the [session](session.md) in the handler, before you return the response, not in the producer.
 
-Streamed responses are `text/plain` unless you set a `content_type`.
+If you already have a stream of chunks, return `Streamed::new(chunks)` instead. The `laravel::stream` module has the stream utilities. Import `StreamExt` for methods such as `map` and `filter`, and call `stream::iter(..)` to make a stream from values you already have.
+
+On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads a streamed response as it arrives. `useStream` sends a `POST` request, so register the route with `route.post` in your `web` routes. The hook sends the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets.
 
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses
@@ -362,10 +407,12 @@ pub async fn numbers() -> JsonStream {
 }
 ```
 
+On the frontend, the `useJsonStream` hook reads the response as `useStream` does, and parses the JSON once the stream finishes.
+
 <a name="event-streams"></a>
 ### Event streams
 
-To push server-sent events to a page, which the browser reads with its `EventSource` API, return an `EventStream` with a stream of events. Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel Rust renders as it sends the event:
+To update a page as things happen on the server, such as adding each new task to a list, send server-sent events. The browser reads them with its `EventSource` API. Return an `EventStream` with a stream of events. Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel Rust renders as it sends the event:
 
 ```rust
 use laravel::http::sse::{Event, EventStream};
@@ -393,7 +440,7 @@ When its events run out, a stream sends an `update` event of `</stream>`, which 
 <a name="responses-of-your-own"></a>
 ## Responses of your own
 
-Any type may become a response by implementing `IntoResponse`, which keeps handlers short when several of them build similar responses:
+When several handlers build the same kind of response, you may give it a type of its own by implementing `IntoResponse`. Handlers then return the type:
 
 ```rust
 use laravel::http::{IntoResponse, Json, Response, StatusCode};
@@ -407,4 +454,28 @@ impl<T: Serialize> IntoResponse for Accepted<T> {
 }
 ```
 
-The type then has `with_header`, `with_cookie`, and the other response methods too.
+The type also gets `with_header`, `with_cookie`, and the other response methods.
+
+<a name="testing"></a>
+## Testing
+
+To test a response, request its route in a test and assert what came back. These tests check the `feed` and `dashboard` handlers from earlier on this page, registered at `/feed` and `/dashboard`:
+
+```rust
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn the_feed_is_rss(app: Application) {
+    app.get("/feed")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/rss+xml");
+}
+
+#[laravel::test]
+async fn the_old_dashboard_redirects(app: Application) {
+    app.get("/dashboard").await.assert_redirect_to("/home/dashboard");
+}
+```
+
+[Available assertions](testing.md#available-assertions) lists the assertions for statuses, headers, cookies, redirects, and JSON. To check the page a redirect leads to, [follow the redirect](testing.md#following-redirects).
