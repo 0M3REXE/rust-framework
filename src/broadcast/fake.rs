@@ -28,11 +28,12 @@ pub struct Broadcasted {
 
 /// Record broadcasts in a test instead of queueing them or publishing to Reverb.
 ///
-/// The event's listeners still run. A queued broadcast is recorded when it would be queued, so
-/// inside a database transaction, at the commit. A broadcast that publishes at once is recorded at
-/// once. Every request and scope of this application shares the fake, and other applications
-/// don't see it. Dropping the returned [`BroadcastFake`] stops recording and restores any fake
-/// that was active before.
+/// The fake checks each broadcast as publishing does, so an invalid channel name or an undefined
+/// connection still fails the dispatch. The event's listeners still run. A queued broadcast is
+/// recorded when it would be queued, so inside a database transaction, at the commit. A broadcast
+/// that publishes at once is recorded at once. Every request and scope of this application shares
+/// the fake, and other applications don't see it. Dropping the returned [`BroadcastFake`] stops
+/// recording and restores any fake that was active before.
 ///
 /// ```no_run
 /// use laravel::broadcast;

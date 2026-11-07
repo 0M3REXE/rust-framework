@@ -163,13 +163,13 @@ impl<P> PendingSend<'_, P> {
 
     /// Queue the delivery job on this queue connection. Has no effect on `send_now`.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.options.queue_connection = Some(connection.into());
+        self.options.placement.connection = Some(connection.into());
         self
     }
 
     /// Queue the delivery job on this queue. Has no effect on `send_now`.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.options.queue = Some(queue.into());
+        self.options.placement.queue = Some(queue.into());
         self
     }
 }
