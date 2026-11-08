@@ -97,6 +97,7 @@ clap = { version = "4.5", features = ["derive", "wrap_help"] }
 cliclack = "0.5"
 comfy-table = { version = "7.2", default-features = false, features = ["tty"] }
 console = "0.16"
+cronexpr = "1.7"
 deunicode = "1"
 dotenvy = "0.15"
 email_address = { version = "0.2.9", default-features = false }

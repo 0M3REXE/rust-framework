@@ -5,15 +5,14 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::civil::{DateTime, Time};
-use jiff::tz::{AmbiguousOffset, TimeZone};
-use jiff::{Timestamp, ToSpan, ZonedArithmetic};
+use jiff::civil::{self, Time};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned, ZonedArithmetic};
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use tokio::time::Instant;
 
-use super::conversion;
-use super::expression::{Expression, SearchError};
+use super::expression::Expression;
 use super::{Action, Call, Filter, FilterResult, Hook, TaskInfo, TaskResult, callback};
 use crate::config::Config;
 use crate::console::{Commands, Console};
@@ -33,7 +32,6 @@ pub struct Task {
     pub(super) description: String,
     pub(super) name: Option<String>,
     pub(super) fields: [String; 5],
-    pub(super) timezone: TimeZone,
     pub(super) invalid: Option<String>,
     pub(super) repeat_seconds: Option<u8>,
     pub(super) sequential: bool,
@@ -81,7 +79,6 @@ impl fmt::Debug for Task {
             .field("description", &self.description)
             .field("name", &self.name)
             .field("fields", &self.fields)
-            .field("timezone", &self.timezone_name())
             .field("arguments", &self.arguments)
             .field("environments", &self.environments)
             .field("sequential", &self.sequential)
@@ -99,7 +96,6 @@ impl Task {
             name: None,
             action,
             fields: std::array::from_fn(|_| "*".to_owned()),
-            timezone: TimeZone::UTC,
             invalid: None,
             repeat_seconds: None,
             sequential: false,
@@ -240,43 +236,11 @@ impl Task {
         self
     }
 
-    /// Read the task's times in a timezone, such as `America/Chicago`, instead of UTC.
-    ///
-    /// Its frequency and its [`between`](Self::between) windows follow the zone's local time, so
-    /// a task at `08:00` runs at 8:00 in Chicago all year. A local time the clock skips runs once,
-    /// at the first instant after the gap, so a task at `02:30` runs at 3:00 when the clock skips
-    /// from 2:00 to 3:00. When the clock repeats an hour, a task whose hour field matches every
-    /// hour runs in both copies, and a task pinned to certain hours runs in the first copy only.
-    /// An unknown timezone stops the application from starting.
-    ///
-    /// ```
-    /// laravel::Application::configure().with_schedule(|schedule, _| {
-    ///     schedule.command("reports:send").daily_at("08:00").timezone("America/Chicago");
-    /// });
-    /// ```
-    pub fn timezone(&mut self, timezone: impl AsRef<str>) -> &mut Self {
-        let name = timezone.as_ref();
-        match TimeZone::get(name) {
-            Ok(timezone) => self.timezone = timezone,
-            Err(_) => self.invalid = Some(format!("unknown timezone `{name}`")),
-        }
-        self
-    }
-
-    pub(super) fn timezone_name(&self) -> &str {
-        self.timezone
-            .iana_name()
-            .expect("a task's timezone comes from its name")
-    }
-
-    /// Run only between two `HH:MM` times in the task's [timezone](Self::timezone), inclusive.
+    /// Run only between two UTC `HH:MM` times, inclusive.
     ///
     /// A window may cross midnight, such as `between("22:00", "02:00")`. The window compares the
     /// minute `schedule:run` started in, so `between("08:00", "17:00")` includes the `17:00` run
-    /// and its sub-minute repeats. Both times are read on that minute's local date: a time the
-    /// clock skips reads as the first instant after the gap, and a time it repeats as its first
-    /// occurrence.
-    /// An invalid time stops the application from starting.
+    /// and its sub-minute repeats. An invalid time stops the application from starting.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -287,7 +251,7 @@ impl Task {
         self.window(start.as_ref(), end.as_ref(), true)
     }
 
-    /// Skip runs between two `HH:MM` times, inclusive, as [`between`](Self::between) reads
+    /// Skip runs between two UTC `HH:MM` times, inclusive, as [`between`](Self::between) reads
     /// them.
     pub fn unless_between(&mut self, start: impl AsRef<str>, end: impl AsRef<str>) -> &mut Self {
         self.window(start.as_ref(), end.as_ref(), false)
@@ -488,107 +452,21 @@ impl Task {
 
     pub(super) fn is_due(&self, timestamp: Timestamp, config: &Config) -> bool {
         (self.environments.is_empty() || self.environments.iter().any(|env| env == config.app.env.as_str()))
-            && self.runs_at(timestamp)
+            && self.expression().matches(timestamp)
     }
 
-    /// Whether the task's next run after the previous minute is the minute containing `timestamp`.
-    fn runs_at(&self, timestamp: Timestamp) -> bool {
-        let minute = start_of_minute(timestamp);
-        self.next_run(minute - 1.minute()).is_ok_and(|run| run == minute)
-    }
-
-    pub(super) fn runs_in_any(&self, environments: &[String]) -> bool {
-        self.environments.is_empty() || environments.iter().any(|env| self.environments.contains(env))
-    }
-
-    /// The first run after the minute containing `now`.
-    ///
-    /// The expression matches the task's local wall clock. A local time the clock skips runs at
-    /// the first instant after the gap. A local time the clock repeats runs at its first
-    /// occurrence, or at both when the expression matches every hour.
-    pub(super) fn next_run(&self, now: Timestamp) -> Result<Timestamp, SearchError> {
+    pub(super) fn next_run(&self, timestamp: Timestamp) -> Option<Zoned> {
         let expression = self.expression();
-        let minute = start_of_minute(now);
-        let lookback = 3.hours();
-        let both_copies = expression.matches_every_hour() && self.repeats_hours_near(minute, lookback);
-
-        // Near a repeated hour, start a few hours back so its second copy is searched too...
-        let mut local = self.timezone.to_datetime(minute);
-        if both_copies {
-            local -= lookback;
-        }
-        let mut next: Option<Timestamp> = None;
-        loop {
-            local = expression.next_after(local)?;
-            if let Some(next) = next
-                && local > self.timezone.to_datetime(next) + lookback
-            {
-                return Ok(next);
-            }
-
-            let run = resolve(&self.timezone, local);
-            if !both_copies && run > minute {
-                return Ok(run);
-            }
-            let second = both_copies.then(|| repeated(&self.timezone, local)).flatten();
-            for run in std::iter::once(run).chain(second) {
-                if run > minute && next.is_none_or(|next| run < next) {
-                    next = Some(run);
-                }
-            }
-        }
-    }
-
-    /// Whether the clock falls back within `span` of `minute`.
-    fn repeats_hours_near(&self, minute: Timestamp, span: jiff::Span) -> bool {
-        self.timezone
-            .following(minute - span)
-            .take_while(|transition| transition.timestamp() <= minute + span)
-            .any(|transition| {
-                let before = self.timezone.to_offset(transition.timestamp() - 1.second());
-                transition.offset() < before
-            })
-    }
-
-    /// When `schedule:list` says the task runs next: its next repeat when a sub-minute task runs
-    /// this minute, or else its next run.
-    pub(super) fn next_due(&self, now: Timestamp) -> Result<Timestamp, SearchError> {
         if let Some(seconds) = self.repeat_seconds
-            && self.runs_at(now)
+            && expression.matches(timestamp)
         {
-            let minute = start_of_minute(now);
             let seconds = i64::from(seconds);
-            let elapsed = now.as_second() - minute.as_second();
-            return Ok(minute + ((elapsed / seconds + 1) * seconds).seconds());
+            let next = (timestamp.as_second().div_euclid(seconds) + 1) * seconds;
+            return Timestamp::from_second(next)
+                .ok()
+                .map(|time| time.to_zoned(TimeZone::UTC));
         }
-
-        self.next_run(now)
-    }
-
-    /// The task's cron expression for a clock in `timezone`, with the timezone it reads in.
-    ///
-    /// The rewrite uses the offset between the two zones at the task's next run, so it holds
-    /// only until either zone's offset changes. It may take several expressions. An expression
-    /// that can't be rewritten keeps its own fields and the task's timezone.
-    pub(super) fn listed_expressions<'a>(
-        &'a self,
-        now: Timestamp,
-        timezone: &'a TimeZone,
-    ) -> Vec<(String, &'a TimeZone)> {
-        let at = self.next_run(now).unwrap_or(now);
-        let offset = (timezone.to_offset(at).seconds() - self.timezone.to_offset(at).seconds()) / 60;
-        let expression = self.fields.join(" ");
-        if offset == 0 {
-            return vec![(expression, timezone)];
-        }
-
-        match conversion::shift(&self.fields, i64::from(offset)) {
-            Some(expressions) => expressions
-                .into_iter()
-                .map(|expression| (expression, timezone))
-                .collect(),
-            None => vec![(expression, &self.timezone)],
-        }
+        expression.next(timestamp)
     }
 
     fn expression(&self) -> Expression {
@@ -618,7 +496,6 @@ impl Task {
             hash.update(value);
         };
         field(self.fields.join(" ").as_bytes());
-        field(self.timezone_name().as_bytes());
         field(&[self.repeat_seconds.unwrap_or(0)]);
         field(self.name.as_deref().unwrap_or_default().as_bytes());
         match &self.action {
@@ -642,8 +519,8 @@ impl Task {
         format!("framework/schedule-{}", hex::encode(hash.finalize()))
     }
 
-    pub(super) async fn filters_pass(&self, now: Timestamp) -> Result<bool> {
-        if !self.windows.iter().all(|window| window.admits(now, &self.timezone)) {
+    pub(super) async fn filters_pass(&self, minute: Timestamp) -> Result<bool> {
+        if !self.windows.iter().all(|window| window.admits(minute)) {
             return Ok(false);
         }
         for filter in &self.filters {
@@ -777,58 +654,16 @@ struct Window {
 }
 
 impl Window {
-    /// Whether the window holds a minute, with both times read on that minute's local date as
-    /// [`resolve`] reads them. A window that crosses midnight starts the day before, or ends the
-    /// day after, whichever holds the minute.
-    fn admits(&self, now: Timestamp, timezone: &TimeZone) -> bool {
-        let minute = start_of_minute(now);
-        let date = timezone.to_datetime(minute).date();
-        let at = |days: i64, time: Time| {
-            resolve(
-                timezone,
-                date.checked_add(days.days())
-                    .expect("a date in range")
-                    .to_datetime(time),
-            )
+    fn admits(&self, minute: Timestamp) -> bool {
+        let time = minute.to_zoned(TimeZone::UTC).time();
+        let time = civil::time(time.hour(), time.minute(), 0, 0);
+        let within = if self.start <= self.end {
+            self.start <= time && time <= self.end
+        } else {
+            time >= self.start || time <= self.end
         };
-        let (mut start, mut end) = (at(0, self.start), at(0, self.end));
-        if end < start {
-            if start > minute {
-                start = at(-1, self.start);
-            } else {
-                end = at(1, self.end);
-            }
-        }
-
-        (start <= minute && minute <= end) == self.inside
+        within == self.inside
     }
-}
-
-/// The instant of a local time: its first occurrence when the clock repeats it, or the first
-/// instant after the gap when the clock skips it.
-fn resolve(timezone: &TimeZone, local: DateTime) -> Timestamp {
-    let ambiguous = timezone.to_ambiguous_timestamp(local);
-    if let AmbiguousOffset::Gap { after, .. } = ambiguous.offset() {
-        let before_gap = after.to_timestamp(local).expect("scheduler times stay in range");
-        return timezone
-            .following(before_gap)
-            .next()
-            .expect("a gap ends at a transition")
-            .timestamp();
-    }
-
-    ambiguous.earlier().expect("scheduler times stay in range")
-}
-
-/// The second occurrence of a local time the clock repeats.
-fn repeated(timezone: &TimeZone, local: DateTime) -> Option<Timestamp> {
-    let ambiguous = timezone.to_ambiguous_timestamp(local);
-    matches!(ambiguous.offset(), AmbiguousOffset::Fold { .. })
-        .then(|| ambiguous.later().expect("scheduler times stay in range"))
-}
-
-fn start_of_minute(timestamp: Timestamp) -> Timestamp {
-    Timestamp::from_second(timestamp.as_second().div_euclid(60) * 60).expect("a minute start is in range")
 }
 
 fn cache_store(store: Option<&str>) -> Result<crate::cache::Repository> {

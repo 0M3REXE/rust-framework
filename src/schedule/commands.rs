@@ -4,16 +4,14 @@ use std::time::Duration;
 
 use comfy_table::Cell;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
+use jiff::{Timestamp, Unit, Zoned};
 use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio::time::Instant;
 use tracing::Instrument;
 
 use super::events::{ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting};
-use super::expression::SearchError;
-use super::{Schedule, Task, TaskResult, relative};
+use super::{Schedule, Task, TaskResult};
 use crate::cache::Lock;
 use crate::console::markup::clean;
 use crate::console::theme::elapsed;
@@ -312,15 +310,6 @@ async fn release(overlap: Option<Lock>) -> Result<()> {
 #[derive(clap::Parser)]
 #[command(name = "schedule:list")]
 struct List {
-    /// The timezone that times should be displayed in.
-    #[arg(long)]
-    timezone: Option<String>,
-    /// Display the tasks scheduled to run on this environment.
-    #[arg(long = "environment")]
-    environments: Vec<String>,
-    /// Sort the listed tasks by their next due date.
-    #[arg(long)]
-    next: bool,
     /// Print the tasks as JSON.
     #[arg(long)]
     json: bool,
@@ -330,61 +319,25 @@ struct List {
 impl List {
     async fn handle(self, schedule: Inject<Schedule>, console: &mut Console) -> Result<()> {
         let now = crate::now().timestamp();
-        let display = match &self.timezone {
-            Some(name) => {
-                TimeZone::get(name).map_err(|_| crate::abort_with(500, format!("unknown timezone `{name}`")))?
-            }
-            None => TimeZone::UTC,
-        };
-
-        let mut tasks = Vec::new();
+        let mut locked = Vec::with_capacity(schedule.tasks.len());
         for task in &schedule.tasks {
-            if !self.environments.is_empty() && !task.runs_in_any(&self.environments) {
-                continue;
-            }
-            let has_mutex = match task.overlap_lock(schedule.cache_store.as_deref())? {
+            locked.push(match task.overlap_lock(schedule.cache_store.as_deref())? {
                 Some(lock) => lock.is_locked().await?,
                 None => false,
-            };
-            let next = task.next_due(now).map_err(|error| unlisted(task, error))?;
-            tasks.push((task, has_mutex, next));
+            });
         }
-        if self.next {
-            tasks.sort_by_key(|(_, _, next)| *next);
-        }
+        let tasks = schedule.tasks.iter().zip(locked);
 
         if self.json {
-            let mut rows = Vec::new();
-            for (task, has_mutex, next) in tasks {
-                // Without a display timezone, each task reads in its own...
-                let timezone = if self.timezone.is_some() {
-                    &display
-                } else {
-                    &task.timezone
-                };
-                let next = next.to_zoned(timezone.clone());
-                for (expression, label) in task.listed_expressions(now, timezone) {
-                    rows.push(JsonListing {
-                        expression,
-                        command: task.command_line().unwrap_or_else(|| task.description.clone()),
-                        description: task.name.as_deref(),
-                        next_due_date: next.strftime("%Y-%m-%d %H:%M:%S %:z").to_string(),
-                        next_due_date_human: relative::from_now(now, next.timestamp(), timezone),
-                        timezone: timezone_name(label),
-                        has_mutex,
-                        repeat_seconds: task.repeat_seconds,
-                        environments: &task.environments,
-                        on_one_server: task.on_one_runner,
-                    });
-                }
-            }
-            console.line(serde_json::to_string(&rows)?);
-        } else if tasks.is_empty() {
+            let tasks = tasks
+                .map(|(task, has_mutex)| JsonListing::new(task, now, has_mutex))
+                .collect::<Result<Vec<_>>>()?;
+            console.line(serde_json::to_string(&tasks)?);
+        } else if schedule.tasks.is_empty() {
             console.info("No scheduled tasks found.");
         } else {
             let verbose = console.is_verbose();
-            let repeats = tasks.iter().any(|(task, _, _)| task.repeat_seconds.is_some());
-            let next_header = format!("Next run ({})", timezone_name(&display));
+            let repeats = schedule.tasks.iter().any(|task| task.repeat_seconds.is_some());
             let mut headers = vec!["Task"];
             if verbose {
                 headers.push("Command");
@@ -393,51 +346,37 @@ impl List {
             if repeats {
                 headers.push("Repeat");
             }
-            headers.push(&next_header);
+            headers.push("Next run (UTC)");
 
-            let mut rows = Vec::new();
-            for (task, has_mutex, next) in tasks {
-                for (expression, label) in task.listed_expressions(now, &display) {
-                    let name = if has_mutex {
+            console.listing(
+                headers,
+                tasks.map(|(task, has_mutex)| {
+                    let label = if has_mutex {
                         format!("{} [locked]", task.description)
                     } else {
                         task.description.clone()
                     };
-                    let mut row = vec![Cell::new(name)];
+                    let mut row = vec![Cell::new(label)];
                     if verbose {
                         row.push(Cell::new(task.command_line().unwrap_or_default()));
                     }
-                    row.push(Cell::new(if *label == display {
-                        expression
-                    } else {
-                        format!("{expression} ({})", timezone_name(label))
-                    }));
+                    row.push(Cell::new(task.fields.join(" ")));
                     if repeats {
                         row.push(Cell::new(
                             task.repeat_seconds
                                 .map_or(String::new(), |seconds| format!("{seconds}s")),
                         ));
                     }
-                    let local = next.to_zoned(display.clone());
-                    row.push(Cell::new(local.strftime("%Y-%m-%d %H:%M:%S").to_string()));
-                    rows.push(row);
-                }
-            }
-            console.listing(headers, rows);
+                    row.push(Cell::new(task.next_run(now).map_or_else(
+                        || "No occurrence within four years".to_owned(),
+                        |next| next.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                    )));
+                    row
+                }),
+            );
         }
         Ok(())
     }
-}
-
-fn unlisted(task: &Task, error: SearchError) -> crate::Error {
-    crate::abort_with(
-        500,
-        format!("scheduled task `{}` has no next run: {error}", task.description),
-    )
-}
-
-fn timezone_name(timezone: &TimeZone) -> &str {
-    timezone.iana_name().unwrap_or("UTC")
 }
 
 #[derive(Serialize)]
@@ -447,11 +386,63 @@ struct JsonListing<'a> {
     description: Option<&'a str>,
     next_due_date: String,
     next_due_date_human: String,
-    timezone: &'a str,
+    timezone: &'static str,
     has_mutex: bool,
     repeat_seconds: Option<u8>,
     environments: &'a [String],
     on_one_server: bool,
+}
+
+impl<'a> JsonListing<'a> {
+    fn new(task: &'a Task, now: Timestamp, has_mutex: bool) -> Result<Self> {
+        let next = task.next_run(now).ok_or_else(|| {
+            crate::abort_with(
+                500,
+                format!(
+                    "scheduled task `{}` has no occurrence within four years",
+                    task.description
+                ),
+            )
+        })?;
+        Ok(Self {
+            expression: task.fields.join(" "),
+            command: task.command_line().unwrap_or_else(|| task.description.clone()),
+            description: task.name.as_deref(),
+            next_due_date: due_date(&next),
+            next_due_date_human: from_now(now, &next)?,
+            timezone: "UTC",
+            has_mutex,
+            repeat_seconds: task.repeat_seconds,
+            environments: &task.environments,
+            on_one_server: task.on_one_runner,
+        })
+    }
+}
+
+fn due_date(time: &Zoned) -> String {
+    time.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
+}
+
+fn from_now(now: Timestamp, next: &Zoned) -> Result<String> {
+    let current = now.to_zoned(jiff::tz::TimeZone::UTC);
+    let months = (i64::from(next.year()) - i64::from(current.year())) * 12 + i64::from(next.month())
+        - i64::from(current.month())
+        - i64::from((next.day(), next.time()) < (current.day(), current.time()));
+    let seconds = now.until((Unit::Second, next.timestamp()))?.get_seconds();
+    let (count, unit) = [
+        (months / 12, "year"),
+        (months, "month"),
+        (seconds / (7 * 86_400), "week"),
+        (seconds / 86_400, "day"),
+        (seconds / 3_600, "hour"),
+        (seconds / 60, "minute"),
+        (seconds, "second"),
+    ]
+    .into_iter()
+    .find(|(count, _)| *count > 0)
+    .unwrap_or((0, "second"));
+    let plural = if count == 1 { "" } else { "s" };
+    Ok(format!("{count} {unit}{plural} from now"))
 }
 
 /// Clear scheduled task overlap locks.

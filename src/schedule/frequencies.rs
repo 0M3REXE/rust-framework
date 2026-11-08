@@ -8,13 +8,12 @@ const MONTH: usize = 3;
 const DAY_OF_WEEK: usize = 4;
 
 impl Task {
-    /// Replace the task's schedule with a five-field cron expression, evaluated in the task's
-    /// [timezone](Self::timezone).
+    /// Replace the task's schedule with a five-field cron expression, evaluated in UTC.
     ///
     /// Seconds and years aren't accepted. When both the day-of-month and day-of-week fields are
     /// restricted, a day that matches either field runs the task.
-    /// Fields support lists, ranges, steps, month and weekday names, `?` in one of the day
-    /// fields, and the `L`, `W`, and `#` calendar expressions, but not aliases such as `@daily`.
+    /// Fields support lists, ranges, steps, month and weekday names, and the `L`, `W`, and `#`
+    /// calendar expressions, but not aliases such as `@daily`.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -201,12 +200,12 @@ impl Task {
         self.daily_at("00:00")
     }
 
-    /// Run daily at an `HH:MM` time.
+    /// Run daily at a UTC `HH:MM` time.
     pub fn daily_at(&mut self, time: impl AsRef<str>) -> &mut Self {
         self.at(time)
     }
 
-    /// Run at an `HH:MM` time, keeping the day and month fields.
+    /// Run at a UTC `HH:MM` time, keeping the day and month fields.
     ///
     /// An invalid time stops the application from starting.
     pub fn at(&mut self, time: impl AsRef<str>) -> &mut Self {
@@ -220,12 +219,12 @@ impl Task {
         self
     }
 
-    /// Run at two hours each day, from 0 to 23, at minute zero.
+    /// Run at two UTC hours each day, from 0 to 23, at minute zero.
     pub fn twice_daily(&mut self, first: u8, second: u8) -> &mut Self {
         self.twice_daily_at(first, second, 0)
     }
 
-    /// Run at two hours each day, from 0 to 23, at the given minute, from 0 to 59.
+    /// Run at two UTC hours each day, from 0 to 23, at the given minute, from 0 to 59.
     pub fn twice_daily_at(&mut self, first: u8, second: u8, minute: u8) -> &mut Self {
         self.field(MINUTE, minute.to_string())
             .field(HOUR, format!("{first},{second}"))
@@ -236,7 +235,7 @@ impl Task {
         self.daily().sundays()
     }
 
-    /// Run weekly on a day, at an `HH:MM` time. Day 0 is Sunday and day 6 is Saturday.
+    /// Run weekly on a day, at a UTC `HH:MM` time. Day 0 is Sunday and day 6 is Saturday.
     pub fn weekly_on(&mut self, day: u8, time: impl AsRef<str>) -> &mut Self {
         self.days([day]).at(time)
     }
@@ -251,7 +250,7 @@ impl Task {
         self.monthly_on(1, "00:00")
     }
 
-    /// Run monthly on a day from 1 to 31, at an `HH:MM` time.
+    /// Run monthly on a day from 1 to 31, at a UTC `HH:MM` time.
     pub fn monthly_on(&mut self, day: u8, time: impl AsRef<str>) -> &mut Self {
         self.field(DAY_OF_MONTH, day.to_string()).at(time)
     }
@@ -267,12 +266,12 @@ impl Task {
         self.daily().field(DAY_OF_MONTH, list(days))
     }
 
-    /// Run on two days of each month, at an `HH:MM` time.
+    /// Run on two days of each month, at a UTC `HH:MM` time.
     pub fn twice_monthly(&mut self, first: u8, second: u8, time: impl AsRef<str>) -> &mut Self {
         self.days_of_month([first, second]).at(time)
     }
 
-    /// Run on the last day of each month, at an `HH:MM` time.
+    /// Run on the last day of each month, at a UTC `HH:MM` time.
     pub fn last_day_of_month(&mut self, time: impl AsRef<str>) -> &mut Self {
         self.field(DAY_OF_MONTH, "L").at(time)
     }
@@ -282,7 +281,7 @@ impl Task {
         self.quarterly_on(1, "00:00")
     }
 
-    /// Run on a day of January, April, July and October, at an `HH:MM` time.
+    /// Run on a day of January, April, July and October, at a UTC `HH:MM` time.
     pub fn quarterly_on(&mut self, day: u8, time: impl AsRef<str>) -> &mut Self {
         self.monthly_on(day, time).field(MONTH, "1,4,7,10")
     }
@@ -292,7 +291,7 @@ impl Task {
         self.yearly_on(1, 1, "00:00")
     }
 
-    /// Run yearly on a month from 1 to 12 and a day from 1 to 31, at an `HH:MM` time.
+    /// Run yearly on a month from 1 to 12 and a day from 1 to 31, at a UTC `HH:MM` time.
     pub fn yearly_on(&mut self, month: u8, day: u8, time: impl AsRef<str>) -> &mut Self {
         self.monthly_on(day, time).field(MONTH, month.to_string())
     }

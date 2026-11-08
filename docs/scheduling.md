@@ -132,10 +132,6 @@ To see every task with its schedule and next run time in UTC, run `schedule:list
 cargo run -- schedule:list
 ```
 
-`--timezone=America/Chicago` shows the times in another timezone, and rewrites each task's cron expression for that timezone's clock. `--next` sorts the tasks by their next run, and `--environment=production` lists only the tasks that run in that environment. You may pass `--environment` more than once.
-
-With `--json`, each task keeps its own expression and timezone, so a tool that runs the expression in that timezone stays correct when daylight saving time starts or ends. When you pass `--timezone` with `--json`, the rewritten expression only holds until either timezone's offset changes. An expression that can't be rewritten, such as one that uses `L` or month names, keeps its own fields and the task's timezone.
-
 <a name="frequencies-and-constraints"></a>
 ## Frequencies and constraints
 
@@ -196,18 +192,14 @@ schedule
 <a name="timezones"></a>
 ### Timezones
 
-The scheduler reads every time in UTC unless you tell it otherwise. When a task should follow your users' clock instead, such as a report that goes out at 8:00 in Chicago all year, give the task a `timezone`:
+The scheduler reads every time in UTC, and you can't choose another timezone. Say a report should go out at 8:00 in Chicago all year, which is 13:00 UTC in summer and 14:00 UTC in winter. Schedule both UTC hours, and add a `when` predicate that checks the local hour:
 
 ```rust
 schedule
     .command("reports:send")
-    .daily_at("08:00")
-    .timezone("America/Chicago");
+    .twice_daily(13, 14)
+    .when(async || -> laravel::Result<bool> { Ok(laravel::now().in_tz("America/Chicago")?.hour() == 8) });
 ```
-
-The task's frequency and its `between` windows both use the timezone's local time. `schedule:list` still shows the next run in UTC, and `--json` shows it in the task's timezone.
-
-On the nights daylight saving time starts and ends, some local times are skipped or repeated. A task scheduled at a time the clock skips runs once, right after the jump: when the clock skips from 2:00 to 3:00, tasks at 2:00, 2:30, and every minute in between all run at 3:00. When the clock repeats 1:00 to 2:00, a task that runs every hour or more often, such as `hourly()` or `every_five_minutes()`, keeps running through both copies of the hour. A task pinned to certain hours runs once, the first time, so a 1:30 task runs at the first 1:30 only. `between` windows read a skipped time as the moment after the jump, and a repeated time as its first occurrence.
 
 <a name="preventing-overlap"></a>
 ## Preventing overlap

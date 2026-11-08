@@ -23,7 +23,7 @@
 //! });
 //! ```
 //!
-//! `schedule:run` starts every task due in the current minute, whatever second it starts in.
+//! `schedule:run` starts every task due in the current UTC minute, whatever second it starts in.
 //! Running it twice in one minute runs its tasks twice, unless they use [`Task::on_one_runner`].
 //! When a task fails, by returning an error, exiting with a nonzero status, or panicking, the
 //! scheduler reports the failure and still runs the other tasks. If any task, constraint, hook, or
@@ -39,20 +39,13 @@
 //! `next_due_date`, `next_due_date_human`, `timezone`, `has_mutex`, `repeat_seconds`,
 //! `environments`, and `on_one_server`. `command` shows an application command with an `app`
 //! prefix, and a callback by its path. `has_mutex` says whether the task's overlap lock is held.
-//! Each row shows the task's own expression and timezone. With `--timezone`, the rows use that
-//! timezone instead, with the expression rewritten for the offset between the two zones at the
-//! task's next run, which may take several rows. An expression that can't be rewritten keeps its
-//! own fields and the task's timezone. `--next` sorts the tasks by their next run, and `--environment` keeps the tasks that
-//! run in any of the given environments. A task whose expression never runs, such as
-//! `0 0 31 2 *`, makes `schedule:list` fail.
+//! A task with no occurrence in the next four years makes `--json` fail.
 
 mod callback;
 pub(crate) mod commands;
-mod conversion;
 pub mod events;
 mod expression;
 mod frequencies;
-mod relative;
 mod task;
 
 pub use callback::FilterResult;
@@ -88,8 +81,7 @@ enum Action {
 /// them.
 ///
 /// Each call adds a task, so you may schedule the same command twice with different options. A
-/// task runs every minute, alongside other tasks, unless you set otherwise. Times are UTC unless
-/// a task sets its [timezone](Task::timezone).
+/// task runs every minute, alongside other tasks, unless you set otherwise. All times are UTC.
 #[derive(Default)]
 pub struct Schedule {
     pub(super) tasks: Vec<Task>,
