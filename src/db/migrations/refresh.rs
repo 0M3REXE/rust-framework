@@ -113,7 +113,7 @@ pub(in crate::db) async fn refresh(
         manager.add_seeded(run_seed(seed).await?);
         return Ok(());
     };
-    let fingerprint = fingerprint(migrations, seed);
+    let fingerprint = fingerprint(migrations);
     if let Some(seeded) = claim(&connection, &fingerprint).await? {
         manager.add_seeded(seeded);
         return Ok(());
@@ -143,13 +143,11 @@ pub(in crate::db) async fn refresh(
 }
 
 /// A hash of the builds of the crates that registered migrations, which changes whenever one of
-/// them recompiles, and of the `seed_once` seeder's name.
-fn fingerprint(migrations: &Migrations, seed: Option<&__Seeder>) -> String {
+/// them recompiles. It leaves out the `seed_once` seeder, whose slots are its own.
+fn fingerprint(migrations: &Migrations) -> String {
     let mut builds = migrations.builds.clone();
     builds.sort_unstable();
-    let builds = builds.into_iter().flat_map(u64::to_le_bytes);
-    let seed = seed.map(|seed| seed.name).unwrap_or_default().bytes();
-    format!("{:016x}", fnv1a(builds.chain(seed)))
+    format!("{:016x}", fnv1a(builds.into_iter().flat_map(u64::to_le_bytes)))
 }
 
 /// Run the `seed_once` seeder, if there is one, and return the seeders that ran.
