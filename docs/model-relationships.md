@@ -565,7 +565,14 @@ post.tags().detach(&release).await?;
 post.tags().update_join_row(&rust, db::values! { pinned: true }).await?;
 ```
 
-`sync` and `toggle` return a `model::SyncChanges`, with the keys they `attached` and `detached`:
+To set columns of the join rows as you link them, pass a pair of the models and their values. `attach` and `toggle` set the values on the rows they insert, and `sync` sets them on every row it keeps, too:
+
+```rust
+post.tags().attach((&rust, db::values! { pinned: true })).await?;
+post.tags().sync([(&release, db::values! { pinned: true }), (&rust, db::values! { pinned: false })]).await?;
+```
+
+`sync` and `toggle` return a `model::SyncChanges`, with the keys they `attached` and `detached`, and the keys whose values `sync` `updated`:
 
 ```rust
 let changes = post.tags().sync([2, 3]).await?;

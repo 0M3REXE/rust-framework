@@ -105,6 +105,8 @@ pub(crate) struct App {
     pub(crate) broadcast_fakes: Arc<crate::broadcast::Fakes>,
     pub(crate) feature_fakes: Arc<crate::feature::Fakes>,
     pub(crate) lottery_draws: crate::lottery::Draws,
+    #[cfg(feature = "database")]
+    pub(crate) factories: crate::model::Factories,
     /// The problems with the `#[laravel::auth::page(..)]` handlers, which stop the application from
     /// serving requests but not from running console commands.
     pub(crate) auth_problems: Vec<String>,
@@ -407,6 +409,11 @@ impl Context {
         &self.state.app.lottery_draws
     }
 
+    #[cfg(feature = "database")]
+    pub(crate) fn factories(&self) -> &crate::model::Factories {
+        &self.state.app.factories
+    }
+
     pub(crate) fn broadcast_socket(&self) -> Option<&str> {
         self.state.request.as_ref()?.broadcast_socket.as_deref()
     }
@@ -591,6 +598,8 @@ impl App {
             broadcast_fakes: Arc::default(),
             feature_fakes: Arc::default(),
             lottery_draws: crate::lottery::Draws::default(),
+            #[cfg(feature = "database")]
+            factories: crate::model::Factories::default(),
             auth_problems: Vec::new(),
             config,
         })

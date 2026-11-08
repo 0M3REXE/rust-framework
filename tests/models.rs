@@ -1114,7 +1114,12 @@ async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> 
             .filter(User::name.eq("Abigail"))
             .get()
             .await?;
-        assert_eq!(posts, [post], "`users`.`id` doesn't replace the post's key");
+        let keys: Vec<(i64, i64)> = posts.iter().map(|post| (post.id, post.user_id)).collect();
+        assert_eq!(
+            keys,
+            [(post.id, abigail.id)],
+            "`users`.`id` doesn't replace the post's key"
+        );
 
         Ok(())
     })

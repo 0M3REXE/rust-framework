@@ -89,6 +89,7 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 
 - [Getting started](models.md)
 - [Relationships](model-relationships.md)
+- [Factories](factories.md)
 
 ## Security
 

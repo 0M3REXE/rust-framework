@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 
 use super::loaded::Slot;
 use super::query::__query;
-use super::{Column, CreateBuilder, Entries, ManyToMany, Model};
+use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent};
 use crate::Result;
 use crate::db::template::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
@@ -169,6 +169,48 @@ impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> 
     type Related = Q::Related;
 }
 
+/// Marks a model with a `#[belongs_to]` relation to `N`, which [`Factory::for_`](super::Factory::for_)
+/// requires. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `#[belongs_to]` relation to `{N}`",
+    label = "expected a `#[belongs_to]` relation",
+    note = "`for_` sets a `#[belongs_to]` parent; create other related models with `has`"
+)]
+pub trait __BelongsTo<N> {}
+
+/// A `#[belongs_to]` relation method of `M`, which [`Factory::for_`](super::Factory::for_) takes.
+#[doc(hidden)]
+pub trait __BelongsToRelation<M: Model>: Relation<M> {}
+
+impl<M, N, F> __BelongsToRelation<M> for F
+where
+    M: Model + __BelongsTo<N>,
+    N: Model,
+    F: Fn(&M) -> Builder<N> + Copy + Send + Sync + 'static,
+{
+}
+
+/// Marks a model with a `#[has_one]` or `#[has_many]` relation to `N`, which
+/// [`Factory::has`](super::Factory::has) requires for a factory of `N`. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `#[has_one]`, `#[has_many]`, or `#[belongs_to_many]` relation to `{N}`",
+    label = "expected a relation that creates related models",
+    note = "`has` creates the models of a `#[has_one]`, `#[has_many]`, or `#[belongs_to_many]` relation; give a `#[belongs_to]` parent with `for_`"
+)]
+pub trait __Has<N> {}
+
+/// Marks a model with a `#[has_many]` relation to `N`, which [`Factory::has`](super::Factory::has)
+/// requires for `count` of a factory of `N`. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `#[has_many]` relation to `{N}`",
+    label = "expected a `#[has_many]` relation",
+    note = "through a `#[has_one]` relation, `has` takes one factory, not `count(..)` of one"
+)]
+pub trait __HasMany<N> {}
+
 /// What a relation method returns: a model query, or a [`ManyToMany`] for `#[belongs_to_many]`.
 pub trait RelationQuery {
     /// The model the query returns.
@@ -201,7 +243,7 @@ impl<P: Model, N: Model> RelationQuery for ManyToMany<P, N> {
 /// When `with` or `load` names one relation more than once, one query loads it. That query loads
 /// the nested relations of every mention, and uses the clauses of the last mention that has them.
 #[must_use = "an eager load does nothing until a query takes it"]
-pub struct Eager<M: 'static, N: 'static> {
+pub struct Eager<M: Model, N: Model> {
     relation: &'static dyn AnyRelation<M, N>,
     query: Builder<N>,
     /// Whether `query` has clauses from [`Self::query`], which a later load of the relation keeps
@@ -378,7 +420,7 @@ impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
     }
 }
 
-struct Counted<M: 'static, N: 'static>(Eager<M, N>);
+struct Counted<M: Model, N: Model>(Eager<M, N>);
 
 impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
@@ -573,7 +615,7 @@ pub fn __method_id<F: 'static>(_: &F) -> TypeId {
 
 /// A relation of `P` to `N`, with the parent's and related model's types and nothing else.
 #[doc(hidden)]
-pub trait AnyRelation<P, N>: Send + Sync + 'static {
+pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
     /// The relation's name, such as `User::posts`.
     fn name(&self) -> &'static str;
 
@@ -618,24 +660,43 @@ pub trait AnyRelation<P, N>: Send + Sync + 'static {
 
     /// The join table of a `#[belongs_to_many]` relation.
     fn join_table(&self) -> Option<&JoinTable>;
+
+    /// Put `related`, the models that a create of `parent` wrote, into the relation's field.
+    ///
+    /// # Errors
+    /// Fails when a relation that always has a row got none.
+    fn put(&self, parent: &mut P, related: Vec<N>) -> Result<()>;
+
+    /// Whether [`Self::set_parent`] sets a parent: whether it's a `#[belongs_to]` relation.
+    fn sets_parent(&self) -> bool;
+
+    /// `create` with `parent` set, for a `#[belongs_to]` relation, or `None` for another kind.
+    fn set_parent(&self, create: CreateBuilder<P>, parent: Parent<N>) -> Option<CreateBuilder<P>>;
+
+    /// Whether the relation's field holds one model, as `#[belongs_to]` and `#[has_one]` do.
+    fn holds_one(&self) -> bool;
+
+    /// The related model's `#[belongs_to]` relation back to `P` through the same foreign key, for
+    /// a `#[has_one]` or `#[has_many]` relation, if the related model declares one.
+    fn inverse(&self) -> Option<&'static dyn AnyRelation<N, P>>;
 }
 
 /// How a relation's parent and related rows share a key.
-enum Kind<N, K> {
+enum Kind<P: Model, N: Model, K> {
     /// The related table's column holds the parent's key. The function puts the key into the
     /// values of a related row, as the column's type.
     Has(fn(&mut Entries<N>, &'static str, K)),
-    /// The parent's column holds the related row's key.
-    BelongsTo,
+    /// The parent's column holds the related row's key. The function sets the parent on a create.
+    BelongsTo(fn(CreateBuilder<P>, Parent<N>) -> CreateBuilder<P>),
     /// A join table's rows hold both keys.
     BelongsToMany(JoinTable),
 }
 
-impl<N, K> fmt::Debug for Kind<N, K> {
+impl<P: Model, N: Model, K> fmt::Debug for Kind<P, N, K> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Has(_) => formatter.write_str("Has"),
-            Self::BelongsTo => formatter.write_str("BelongsTo"),
+            Self::BelongsTo(_) => formatter.write_str("BelongsTo"),
             Self::BelongsToMany(table) => formatter.debug_tuple("BelongsToMany").field(table).finish(),
         }
     }
@@ -662,9 +723,9 @@ pub struct JoinTable {
 /// A relation field, as `#[model]` declares it. `K` is the type of the key the parent and related
 /// rows share, and `S` is the field's type.
 #[doc(hidden)]
-pub struct Definition<P, N, K, S> {
+pub struct Definition<P: Model, N: Model, K, S> {
     name: &'static str,
-    kind: Kind<N, K>,
+    kind: Kind<P, N, K>,
     /// The column of the parent's table that holds the shared key.
     parent_column: &'static str,
     parent_key: fn(&P) -> Option<&K>,
@@ -674,7 +735,7 @@ pub struct Definition<P, N, K, S> {
     related: PhantomData<fn() -> N>,
 }
 
-impl<P, N, K, S> fmt::Debug for Definition<P, N, K, S> {
+impl<P: Model, N: Model, K, S> fmt::Debug for Definition<P, N, K, S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Definition")
@@ -686,7 +747,7 @@ impl<P, N, K, S> fmt::Debug for Definition<P, N, K, S> {
     }
 }
 
-impl<M, N> fmt::Debug for Eager<M, N> {
+impl<M: Model, N: Model> fmt::Debug for Eager<M, N> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Eager")
@@ -696,7 +757,7 @@ impl<M, N> fmt::Debug for Eager<M, N> {
     }
 }
 
-impl<P, N, K, S> Definition<P, N, K, S> {
+impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
     /// `#[has_one]` and `#[has_many]`: `foreign`, a column of the related model, holds the key in
     /// the parent's `local` column.
     pub const fn has<F>(
@@ -721,17 +782,18 @@ impl<P, N, K, S> Definition<P, N, K, S> {
     }
 
     /// `#[belongs_to]`: the parent's `foreign` column holds the key in `owner`, a column of the
-    /// related model.
+    /// related model. `set` sets the related model on a create, as the create builder's setter does.
     pub const fn belongs_to(
         name: &'static str,
         foreign: &'static str,
         parent_key: fn(&P) -> Option<&K>,
         owner: Column<N, K>,
         field: fn(&mut P) -> &mut S,
+        set: fn(CreateBuilder<P>, Parent<N>) -> CreateBuilder<P>,
     ) -> Self {
         Self {
             name,
-            kind: Kind::BelongsTo,
+            kind: Kind::BelongsTo(set),
             parent_column: foreign,
             parent_key,
             related_column: owner.name(),
@@ -772,7 +834,7 @@ where
     /// The related-side column that holds the parent's key.
     fn through(&self) -> Expr {
         match self.kind {
-            Kind::Has(_) | Kind::BelongsTo => col(format!("{}.{}", N::META.table, self.related_column)),
+            Kind::Has(_) | Kind::BelongsTo(_) => col(format!("{}.{}", N::META.table, self.related_column)),
             Kind::BelongsToMany(JoinTable {
                 table, parent_column, ..
             }) => col(format!("{table}.{parent_column}")),
@@ -998,7 +1060,35 @@ where
     fn join_table(&self) -> Option<&JoinTable> {
         match &self.kind {
             Kind::BelongsToMany(table) => Some(table),
-            Kind::Has(_) | Kind::BelongsTo => None,
+            Kind::Has(_) | Kind::BelongsTo(_) => None,
+        }
+    }
+
+    fn put(&self, parent: &mut P, related: Vec<N>) -> Result<()> {
+        (self.field)(parent).fill(related, self.name)
+    }
+
+    fn sets_parent(&self) -> bool {
+        matches!(self.kind, Kind::BelongsTo(_))
+    }
+
+    fn set_parent(&self, create: CreateBuilder<P>, parent: Parent<N>) -> Option<CreateBuilder<P>> {
+        match self.kind {
+            Kind::BelongsTo(set) => Some(set(create, parent)),
+            Kind::Has(_) | Kind::BelongsToMany(_) => None,
+        }
+    }
+
+    fn holds_one(&self) -> bool {
+        S::HOLDS_ONE
+    }
+
+    fn inverse(&self) -> Option<&'static dyn AnyRelation<N, P>> {
+        match self.kind {
+            Kind::Has(_) => N::__inverse(TypeId::of::<P>(), self.related_column)?
+                .downcast_ref::<&'static dyn AnyRelation<N, P>>()
+                .copied(),
+            Kind::BelongsTo(_) | Kind::BelongsToMany(_) => None,
         }
     }
 }

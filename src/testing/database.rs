@@ -10,6 +10,7 @@ use crate::Application;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::template::{is_identifier_path, quote};
 use crate::db::{AnyConnection, DatabaseManager, Driver};
+use crate::model::Model;
 use crate::numeric::Decimal;
 
 const SHOWN_ROWS: usize = 5;
@@ -32,6 +33,24 @@ const SHOWN_ROWS: usize = 5;
 /// app.assert_database_empty("import_chunks").await;
 /// app.assert_database_count("audits", 1).connection("reporting").await;
 /// # }
+/// ```
+///
+/// `assert_model_exists` and `assert_model_missing` find a model's row by its key, on the model's
+/// connection:
+///
+/// ```no_run
+/// # use laravel::model::{Faker, IntoCreate, create, factory, model};
+/// # use laravel::testing::{InteractsWithDatabase, MakesHttpRequests};
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String }
+/// # #[factory(Post)] pub struct PostFactory;
+/// # impl PostFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<Post> { create!(Post { title: fake.sentence() }) } }
+/// # async fn test(app: laravel::Application) -> laravel::Result<()> {
+/// let post = Post::factory().create().await?;
+///
+/// app.delete(format!("/posts/{}", post.id)).await.assert_redirect();
+///
+/// app.assert_model_missing(&post).await;
+/// # Ok(()) }
 /// ```
 ///
 /// The columns are a JSON object, or anything that serializes as one. Each value is
@@ -65,6 +84,14 @@ pub trait InteractsWithDatabase {
     fn assert_database_empty(&self, table: &str) -> DatabaseAssertion {
         self.assert_database_count(table, 0)
     }
+
+    /// Assert that the model's table, on the model's connection, has a row with the model's key.
+    #[track_caller]
+    fn assert_model_exists<M: Model>(&self, model: &M) -> DatabaseAssertion;
+
+    /// Assert that the model's table, on the model's connection, has no row with the model's key.
+    #[track_caller]
+    fn assert_model_missing<M: Model>(&self, model: &M) -> DatabaseAssertion;
 }
 
 impl InteractsWithDatabase for Application {
@@ -81,6 +108,16 @@ impl InteractsWithDatabase for Application {
     #[track_caller]
     fn assert_database_count(&self, table: &str, count: u64) -> DatabaseAssertion {
         DatabaseAssertion::new(self, table, Expectation::Count(count))
+    }
+
+    #[track_caller]
+    fn assert_model_exists<M: Model>(&self, model: &M) -> DatabaseAssertion {
+        DatabaseAssertion::of_model(self, model, Expectation::Has)
+    }
+
+    #[track_caller]
+    fn assert_model_missing<M: Model>(&self, model: &M) -> DatabaseAssertion {
+        DatabaseAssertion::of_model(self, model, Expectation::Missing)
     }
 }
 
@@ -123,6 +160,22 @@ impl DatabaseAssertion {
             table: table.to_owned(),
             expectation,
             location: Location::caller(),
+        }
+    }
+
+    /// An assertion on the row of `model`, found by its key.
+    #[track_caller]
+    fn of_model<M: Model>(
+        application: &Application,
+        model: &M,
+        expectation: fn(Map<String, Value>) -> Expectation,
+    ) -> Self {
+        let key = serde_json::to_value(M::META.key.get(model)).expect("a model's key serializes");
+        let columns = Map::from_iter([(M::META.key.name().to_owned(), key)]);
+        let assertion = Self::new(application, M::META.table, expectation(columns));
+        match M::META.connection {
+            Some(connection) => assertion.connection(connection),
+            None => assertion,
         }
     }
 

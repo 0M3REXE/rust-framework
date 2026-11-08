@@ -1,0 +1,634 @@
+use laravel::config::database::ConnectionConfig;
+use laravel::db;
+use laravel::hash::PasswordHash;
+use laravel::model::{
+    BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, LoadRelations, create, factory, model,
+};
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use serde_json::json;
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub password: PasswordHash,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    #[has_many]
+    pub posts: HasMany<Post>,
+    #[has_one]
+    pub first_post: HasOne<Option<Post>>,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct Post {
+    pub id: i64,
+    pub user_id: i64,
+    pub editor_id: Option<i64>,
+    pub title: String,
+    pub published_at: Option<Timestamp>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+    // The full path names `User` too, as an app may, so the model's relations to it must compile...
+    #[belongs_to]
+    pub editor: BelongsTo<Option<crate::model_factories::User>>,
+    #[has_many]
+    pub comments: HasMany<Comment>,
+    #[belongs_to_many]
+    pub tags: BelongsToMany<Tag>,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct Comment {
+    pub id: i64,
+    pub post_id: i64,
+    pub user_id: i64,
+    pub body: String,
+    #[belongs_to]
+    pub post: BelongsTo<Post>,
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+}
+
+#[factory(User)]
+pub struct UserFactory;
+
+impl UserFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
+        create!(User {
+            name: fake.name(),
+            email: fake.unique().email(),
+            password: "password"
+        })
+    }
+
+    pub fn named(self, name: &'static str) -> Self {
+        self.state(move |user, _| user.name(name))
+    }
+}
+
+#[factory(Post)]
+pub struct PostFactory;
+
+impl PostFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Post> {
+        create!(Post {
+            title: fake.sentence(),
+            user: User::factory()
+        })
+    }
+
+    pub fn published(self) -> Self {
+        self.state(|post, fake| post.published_at(fake.past(30.days())))
+    }
+}
+
+#[factory(Comment)]
+pub struct CommentFactory;
+
+impl CommentFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Comment> {
+        create!(Comment {
+            body: fake.paragraph(),
+            post: Post::factory(),
+            user: User::factory()
+        })
+    }
+}
+
+#[factory(Tag)]
+pub struct TagFactory;
+
+impl TagFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Tag> {
+        create!(Tag {
+            name: fake.unique().word()
+        })
+    }
+}
+
+fn app() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(|config, _| {
+            let mut connection = ConnectionConfig::new("sqlite::memory:");
+            connection.max_connections = 1;
+            config.database.default = "app".into();
+            config.database.add_connection("app", connection);
+        })
+        .create()
+}
+
+async fn migrate() -> laravel::Result<()> {
+    let connection = db::default_connection()?;
+    connection
+        .schema()
+        .create("users", |table| {
+            table.id();
+            table.string("name");
+            table.string("email").unique();
+            table.string("password");
+            table.timestamps();
+        })
+        .await?;
+    connection
+        .schema()
+        .create("posts", |table| {
+            table.id();
+            table.big_integer("user_id");
+            table.big_integer("editor_id").nullable();
+            table.string("title");
+            table.timestamp("published_at").nullable();
+        })
+        .await?;
+    connection
+        .schema()
+        .create("comments", |table| {
+            table.id();
+            table.big_integer("post_id");
+            table.big_integer("user_id");
+            table.text("body");
+        })
+        .await?;
+    connection
+        .schema()
+        .create("tags", |table| {
+            table.id();
+            table.string("name").unique();
+        })
+        .await?;
+    connection
+        .schema()
+        .create("post_tag", |table| {
+            table.big_integer("post_id");
+            table.big_integer("tag_id");
+            table.boolean("pinned").default(false);
+        })
+        .await
+}
+
+async fn count(table: &str) -> laravel::Result<u64> {
+    db::table(table).count().await
+}
+
+#[tokio::test]
+async fn factories_create_rows_from_the_definition_states_and_overrides() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || {
+        migrate().await?;
+
+        let user = User::factory().create().await?;
+        let users = User::factory().named("Abigail").count(3).create().await?;
+        let taylor = create!(User::factory() { name: "Taylor", email: "taylor@laravel.com" }).await?;
+        let james = User::factory().named("Abigail").create().name("James").await?;
+
+        assert!(
+            user.email.ends_with("@example.com")
+                || user.email.ends_with("@example.org")
+                || user.email.ends_with("@example.net")
+        );
+        assert_eq!(
+            users.iter().map(|user| user.name.as_str()).collect::<Vec<_>>(),
+            ["Abigail"; 3]
+        );
+        assert_eq!(
+            (taylor.name.as_str(), taylor.email.as_str()),
+            ("Taylor", "taylor@laravel.com")
+        );
+        assert_eq!(james.name, "James");
+        assert_eq!(count("users").await?, 6);
+        app.assert_database_has("users", json!({ "id": taylor.id, "name": "Taylor" }))
+            .await;
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_sequence_varies_rows_by_their_position() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let posts = Post::factory()
+                .count(4)
+                .sequence(|post, _, index| post.title(format!("Post {index}")))
+                .create()
+                .await?;
+
+            let titles: Vec<&str> = posts.iter().map(|post| post.title.as_str()).collect();
+            assert_eq!(titles, ["Post 0", "Post 1", "Post 2", "Post 3"]);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn definition_parents_are_per_row_and_for_shares_one() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let posts = Post::factory().count(2).create().await?;
+            assert_ne!(posts[0].user_id, posts[1].user_id);
+            assert_eq!(posts[0].user.id, posts[0].user_id, "the created post holds its user");
+            assert_eq!(count("users").await?, 2);
+
+            let user = User::factory().create().await?;
+            let mine = Post::factory().count(3).for_(Post::user, &user).create().await?;
+            assert!(
+                mine.iter()
+                    .all(|post| post.user_id == user.id && post.user.id == user.id)
+            );
+            assert_eq!(
+                count("users").await?,
+                3,
+                "`for_` replaces the definition's parent, so it creates no user"
+            );
+
+            let shared = Post::factory()
+                .count(3)
+                .for_(Post::editor, User::factory().named("Editor"))
+                .create()
+                .await?;
+            let editors: Vec<Option<i64>> = shared.iter().map(|post| post.editor_id).collect();
+            assert!(editors[0].is_some() && editors.iter().all(|editor| *editor == editors[0]));
+            assert_eq!(
+                shared[0].editor.as_ref().map(|editor| editor.name.as_str()),
+                Some("Editor")
+            );
+            assert_eq!(count("users").await?, 7, "three authors and one shared editor");
+
+            let overridden = create!(Post::factory() { user: &user }).await?;
+            assert_eq!(overridden.user_id, user.id);
+            assert_eq!(count("users").await?, 7, "an override replaces the definition's parent");
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn has_creates_children_that_the_new_models_hold() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let users = User::factory()
+                .count(2)
+                .has(
+                    User::posts,
+                    Post::factory()
+                        .published()
+                        .count(3)
+                        .has(Post::comments, Comment::factory().count(2)),
+                )
+                .create()
+                .await?;
+
+            assert_eq!(users.iter().map(|user| user.posts.len()).collect::<Vec<_>>(), [3, 3]);
+            assert!(
+                users[0]
+                    .posts
+                    .iter()
+                    .all(|post| post.user_id == users[0].id && post.published_at.is_some())
+            );
+            assert!(users[1].posts.iter().all(|post| post.comments.len() == 2));
+            for user in &users {
+                assert!(
+                    user.posts
+                        .iter()
+                        .all(|post| post.user.id == user.id && post.user.name == user.name)
+                );
+            }
+            assert!(
+                users[0].posts[0]
+                    .comments
+                    .iter()
+                    .all(|comment| comment.post.id == users[0].posts[0].id)
+            );
+            assert_eq!(count("posts").await?, 6);
+            assert_eq!(count("comments").await?, 12);
+            // Two users, plus one author for each comment from the comment factory's definition. The
+            // posts' and comments' own parents give way to the relations' keys...
+            assert_eq!(count("users").await?, 2 + 12);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn has_attaches_through_a_join_table_with_values() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let post = Post::factory()
+                .has(Post::tags, Tag::factory().count(2))
+                .create()
+                .await?;
+            assert_eq!(post.tags.len(), 2);
+
+            let pinned = Post::factory()
+                .has(Post::tags, (Tag::factory().count(2), db::values! { pinned: true }))
+                .create()
+                .await?;
+            let tags = Tag::factory().count(3).create().await?;
+            let posts = Post::factory()
+                .count(2)
+                .has(Post::tags, (&tags, |index: usize| db::values! { pinned: index == 0 }))
+                .create()
+                .await?;
+
+            let pinned_rows = |post: i64| {
+                db::table("post_tag")
+                    .filter(db::col("post_id").eq(post) & db::col("pinned").eq(true))
+                    .count()
+            };
+            assert_eq!(pinned_rows(pinned.id).await?, 2);
+            assert_eq!(pinned_rows(post.id).await?, 0);
+            assert_eq!(
+                posts[1].tags.iter().map(|tag| tag.id).collect::<Vec<_>>(),
+                tags.iter().map(|tag| tag.id).collect::<Vec<_>>()
+            );
+            assert_eq!(pinned_rows(posts[1].id).await?, 1);
+            assert_eq!(count("tags").await?, 7);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn recycle_gives_every_factory_the_same_parent() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+            let taylor = User::factory().create().await?;
+
+            let comments = Comment::factory().count(3).recycle(&taylor).create().await?;
+
+            assert!(
+                comments
+                    .iter()
+                    .all(|comment| comment.user_id == taylor.id && comment.post.user_id == taylor.id)
+            );
+            let shared = Comment::factory()
+                .count(2)
+                .for_(Comment::post, Post::factory())
+                .recycle(&taylor)
+                .create()
+                .await?;
+            assert_eq!(shared[0].post_id, shared[1].post_id);
+            assert_eq!(
+                shared[0].post.user_id, taylor.id,
+                "the post that `for_` creates recycles too"
+            );
+            assert_eq!(count("users").await?, 1);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn after_creating_runs_with_the_loaded_model_and_can_roll_back() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let user = User::factory()
+                .has(
+                    User::posts,
+                    Post::factory().count(2).after_creating(|post| async move {
+                        assert_eq!(post.user.id, post.user_id, "a child's callback sees its parent");
+                        Ok(())
+                    }),
+                )
+                .after_creating(|user| async move {
+                    assert_eq!(user.posts.len(), 2);
+                    Ok(())
+                })
+                .create()
+                .await?;
+            assert_eq!(user.posts.len(), 2);
+
+            let failed = User::factory()
+                .has(User::posts, Post::factory())
+                .after_creating(|_| async { Err(laravel::Error::new(422, std::io::Error::other("no"))) })
+                .create()
+                .await;
+            assert!(failed.is_err());
+            assert_eq!(
+                count("users").await?,
+                1,
+                "the callback's error rolls back the user and its posts"
+            );
+            assert_eq!(count("posts").await?, 2);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn insert_writes_rows_in_bulk_without_reading_them_back() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+            let users = User::factory().count(2).create().await?;
+            let posts = Post::factory().count(2).recycle(&users).create().await?;
+
+            Comment::factory()
+                .count(500)
+                .recycle(&users)
+                .recycle(&posts)
+                .insert()
+                .await?;
+            User::factory().count(3).insert().await?;
+            Post::factory().count(2).for_(Post::user, &users[0]).insert().await?;
+            let author = users[1].id;
+            Post::factory()
+                .count(2)
+                .state(move |post, _| post.user_id(author))
+                .insert()
+                .await?;
+
+            assert_eq!(count("comments").await?, 500);
+            assert_eq!(count("posts").await?, 6);
+            assert_eq!(count("users").await?, 5);
+            let stamped = db::table("users")
+                .filter(!db::col("created_at").is_null())
+                .count()
+                .await?;
+            assert_eq!(stamped, 5);
+
+            let error = User::factory()
+                .count(1)
+                .after_creating(|_| async { Ok(()) })
+                .insert()
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("can't run the `after_creating` callbacks"),
+                "{error}"
+            );
+            let error = Comment::factory().count(1).insert().await.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("give the factory parents that exist with `for_` or `recycle`"),
+                "{error}"
+            );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn unique_values_dont_repeat_and_a_password_is_hashed_once() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let users = User::factory().count(40).create().await?;
+            let mut emails: Vec<&str> = users.iter().map(|user| user.email.as_str()).collect();
+            emails.sort_unstable();
+            emails.dedup();
+            assert_eq!(emails.len(), 40);
+            assert!(users.iter().all(|user| user.password == users[0].password));
+            assert!(laravel::hash::check("password", &users[0].password).await);
+
+            let tags = Tag::factory()
+                .count(3)
+                .state(|tag, fake| tag.name(fake.unique().number(1..=3_i64).to_string()))
+                .create()
+                .await?;
+            let mut names: Vec<&str> = tags.iter().map(|tag| tag.name.as_str()).collect();
+            names.sort_unstable();
+            assert_eq!(names, ["1", "2", "3"]);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn model_assertions_find_a_models_row_by_its_key() -> laravel::Result<()> {
+    let app = app();
+    app.scope(async || {
+        migrate().await?;
+        let post = Post::factory().create().await?;
+        let deleted = Post::factory().create().await?;
+        db::table("posts").filter(db::col("id").eq(deleted.id)).delete().await?;
+
+        app.assert_model_exists(&post).await;
+        app.assert_model_missing(&deleted).await;
+        app.assert_model_exists(&*post.user).await;
+
+        let missing = tokio::spawn({
+            let app = app.clone();
+            async move { app.assert_model_exists(&deleted).await }
+        });
+        let message = missing.await.unwrap_err().into_panic();
+        let message = message.downcast_ref::<String>().map(String::as_str).unwrap_or_default();
+        assert!(message.contains("to have a row matching {\"id\":2}"), "{message}");
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn has_one_creates_one_model_that_holds_its_parent() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let user = User::factory().has(User::first_post, Post::factory()).create().await?;
+
+            let post = user.first_post.as_ref().expect("the user holds its post");
+            assert_eq!((post.user_id, post.user.id), (user.id, user.id));
+            assert_eq!(count("posts").await?, 1);
+
+            // `User` has many posts too, so only the runtime check catches `count` here...
+            let counted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                User::factory().has(User::first_post, Post::factory().count(2))
+            }));
+            let message = counted.unwrap_err();
+            let message = message.downcast_ref::<String>().map(String::as_str).unwrap_or_default();
+            assert!(
+                message.contains("is a `#[has_one]` relation, so `has` takes one factory"),
+                "{message}"
+            );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn load_missing_keeps_the_relations_a_factory_wrote() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+            let held = User::factory()
+                .has(User::posts, Post::factory().count(2))
+                .create()
+                .await?;
+            let other = User::factory().create().await?;
+            create!(Post {
+                title: "Later",
+                user: &held
+            })
+            .await?;
+            create!(Post {
+                title: "Theirs",
+                user: &other
+            })
+            .await?;
+
+            let mut users = vec![held, User::find_or_fail(other.id).await?];
+            users.load_missing(User::posts).await?;
+
+            assert_eq!(
+                users[0].posts.len(),
+                2,
+                "the factory's posts stay, without the later post"
+            );
+            let titles: Vec<&str> = users[1].posts.iter().map(|post| post.title.as_str()).collect();
+            assert_eq!(titles, ["Theirs"]);
+
+            // Each post holds the user the factory gave it, so a rename in the table doesn't reach it...
+            db::table("users")
+                .filter(db::col("id").eq(users[0].id))
+                .update(db::values! { name: "Renamed" })
+                .await?;
+            let mut posts: Vec<Post> = users[0].posts.iter().cloned().collect();
+            posts.load_missing(Post::user).await?;
+            assert!(posts.iter().all(|post| post.user.name == users[0].name));
+
+            let mut post = posts.remove(0);
+            post.load(Post::user).await?;
+            assert_eq!(post.user.name, "Renamed", "`load` reads the table again");
+
+            Ok(())
+        })
+        .await
+}

@@ -1661,6 +1661,16 @@ impl Values {
         }
     }
 
+    /// Whether `other` sets the same columns, in the same order, so the two can be rows of one insert.
+    pub(crate) fn same_columns(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len() && self.0.iter().zip(&other.0).all(|((left, _), (right, _))| left == right)
+    }
+
+    /// How many columns these values set.
+    pub(crate) const fn len(&self) -> usize {
+        self.0.len()
+    }
+
     /// The value set for `column`, a plain column name.
     pub(crate) fn get(&self, column: &str) -> Option<&Expr> {
         let column = Target::parse(column);

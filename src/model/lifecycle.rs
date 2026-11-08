@@ -163,6 +163,11 @@ impl<M> Entries<M> {
         }
     }
 
+    /// Whether these entries set `column`.
+    pub(crate) fn has(&self, column: &str) -> bool {
+        self.find(column).is_some()
+    }
+
     fn find(&self, column: &str) -> Option<&Entry<M>> {
         self.0.iter().find(|entry| entry.column == column)
     }

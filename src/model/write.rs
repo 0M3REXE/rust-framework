@@ -164,7 +164,7 @@ macro_rules! password_values {
     ($($password:ty),*) => { $(
         impl FillValue<PasswordHash> for $password {
             fn fill(self) -> impl Future<Output = Result<PasswordHash>> + Send + 'static {
-                crate::hash::make(AsRef::<str>::as_ref(&self).to_owned())
+                super::factory::hash(AsRef::<str>::as_ref(&self).to_owned())
             }
         }
 
@@ -287,13 +287,21 @@ macro_rules! arithmetic_values {
 
 arithmetic_values!(i16, i32, i64, u16, u32, u64, f32, f64, Decimal);
 
+/// A column's value, before it resolves.
+struct Value<M> {
+    column: &'static str,
+    /// Whether resolving the value creates a row, such as a `#[belongs_to]` parent.
+    creates_row: bool,
+    value: BoxFuture<'static, Result<Box<dyn Assign<M>>>>,
+}
+
 /// The column values that a create or an update sets, in the order the code set them. A later
 /// value for a column replaces an earlier one.
 #[doc(hidden)]
 pub struct Assignments<M> {
-    pending: Vec<BoxFuture<'static, Result<Box<dyn Assign<M>>>>>,
-    /// Whether a value creates a row before it's known, such as a `#[belongs_to]` parent.
-    pub(super) creates_rows: bool,
+    /// Each column's value, which resolves when the write runs. A value that a later one replaces
+    /// is dropped unresolved, so it creates no parent and hashes no password.
+    pending: Vec<Value<M>>,
     /// The columns of the [`Sometimes`] fields that the request left out, which a create names when
     /// it lacks a required column.
     pub(super) left_out: Vec<&'static str>,
@@ -343,7 +351,7 @@ impl<M: Model> Assignments<M> {
         T: IntoExpr + Clone + Send + Sync + 'static,
         V: FillValue<T>,
     {
-        self.push(column, value.fill());
+        self.push(column, value.fill(), false);
     }
 
     /// Set `column` to the value of a present [`Sometimes`] field, and leave it alone when the request
@@ -359,22 +367,45 @@ impl<M: Model> Assignments<M> {
         }
     }
 
-    /// Set `column` to the value that `value` resolves to.
-    pub(super) fn push<T>(&mut self, column: Column<M, T>, value: impl Future<Output = Result<T>> + Send + 'static)
-    where
+    /// Set `column` to the value that `value` resolves to. `creates_row` says whether resolving it
+    /// creates a row, such as a `#[belongs_to]` parent.
+    pub(super) fn push<T>(
+        &mut self,
+        column: Column<M, T>,
+        value: impl Future<Output = Result<T>> + Send + 'static,
+        creates_row: bool,
+    ) where
         T: IntoExpr + Clone + Send + Sync + 'static,
     {
-        self.pending.push(Box::pin(async move {
-            let value = value.await?;
-            Ok(Box::new(Assigned { column, value }) as Box<dyn Assign<M>>)
-        }));
+        self.forget(|name| name == column.name());
+        self.pending.push(Value {
+            column: column.name(),
+            creates_row,
+            value: Box::pin(async move {
+                let value = value.await?;
+                Ok(Box::new(Assigned { column, value }) as Box<dyn Assign<M>>)
+            }),
+        });
+    }
+
+    /// Drop the values of the columns that `replaced` names, unresolved.
+    pub(super) fn forget(&mut self, replaced: impl Fn(&str) -> bool) {
+        self.pending.retain(|value| !replaced(value.column));
+    }
+
+    /// Whether resolving a value creates a row, other than the values of the columns that
+    /// `replaced` names.
+    pub(super) fn creates_rows(&self, replaced: impl Fn(&str) -> bool) -> bool {
+        self.pending
+            .iter()
+            .any(|value| value.creates_row && !replaced(value.column))
     }
 
     /// Resolve each value, in order.
     pub(super) async fn resolve(self) -> Result<Vec<Box<dyn Assign<M>>>> {
         let mut resolved = Vec::with_capacity(self.pending.len());
         for value in self.pending {
-            resolved.push(value.await?);
+            resolved.push(value.value.await?);
         }
 
         Ok(resolved)
@@ -385,9 +416,12 @@ impl<M: Model> Assignments<M> {
         Self {
             pending: values
                 .into_iter()
-                .map(|value| Box::pin(async { Ok(value) }) as _)
+                .map(|value| Value {
+                    column: value.column(),
+                    creates_row: false,
+                    value: Box::pin(async { Ok(value) }),
+                })
                 .collect(),
-            creates_rows: false,
             left_out: Vec::new(),
         }
     }
@@ -397,7 +431,6 @@ impl<M> Default for Assignments<M> {
     fn default() -> Self {
         Self {
             pending: Vec::new(),
-            creates_rows: false,
             left_out: Vec::new(),
         }
     }

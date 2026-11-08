@@ -6,7 +6,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token};
 
-use crate::relation::{Relation, Rename, Serde};
+use crate::relation::{Marker, Relation, Rename, Serde};
 use crate::syntax;
 
 /// `#[model(table = "..", connection = "..", route_key = "..", hooks)]`.
@@ -61,7 +61,8 @@ impl Parse for Options {
     }
 }
 
-/// The methods `#[model]` adds to the struct, and the methods of its builders besides the setters.
+/// The methods `#[model]` adds to the struct, the methods of its builders besides the setters, and
+/// the `factory` that `#[factory]` adds.
 /// A field can't share their names.
 const GENERATED: &[&str] = &[
     "query",
@@ -87,6 +88,7 @@ const GENERATED: &[&str] = &[
     "delete_quietly",
     "fill",
     "quietly",
+    "factory",
 ];
 
 /// A field that's a column of the model's table.
@@ -174,6 +176,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut definitions = Vec::new();
     let mut methods = Vec::new();
     let mut lookups = Vec::new();
+    let mut inverse_lookups = Vec::new();
+    let mut markers: Vec<Marker> = Vec::new();
     let mut create_setters = Vec::new();
     let mut update_setters = Vec::new();
     for relation in &relations {
@@ -182,6 +186,12 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         methods.push(method);
         methods.push(relation.serde(name));
         lookups.push(lookup);
+        inverse_lookups.extend(relation.inverse_lookup(name, &columns)?);
+        for marker in relation.markers(name) {
+            if !markers.iter().any(|known| known.repeats(&marker)) {
+                markers.push(marker);
+            }
+        }
         let (create, update) = relation.setters(name, &columns)?;
         create_setters.push(create);
         update_setters.extend(update);
@@ -221,6 +231,18 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
         }
     });
+    let inverse = (!inverse_lookups.is_empty()).then(|| {
+        quote! {
+            fn __inverse(
+                __laravel_parent: ::core::any::TypeId,
+                __laravel_column: &str,
+            ) -> ::core::option::Option<&'static dyn ::core::any::Any> {
+                #(#inverse_lookups)*
+                ::core::option::Option::None
+            }
+        }
+    });
+    let markers = markers.into_iter().map(|marker| marker.tokens);
 
     let relation_idents: Vec<&Ident> = relations.iter().map(Relation::ident).collect();
     let column_idents: Vec<&Ident> = columns.iter().map(|column| &column.ident).collect();
@@ -292,6 +314,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             #lookup
 
+            #inverse
+
             fn __without_relations(&self) -> Self {
                 Self::without_relations(self)
             }
@@ -299,26 +323,28 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         #hooks
 
+        #(#markers)*
+
         impl ::laravel::model::IntoKeys<#name> for #name {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for &#name {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for #key_ty {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(self);
             }
         }
 
         impl ::laravel::model::IntoKeys<#name> for &#key_ty {
-            fn __push_keys(self, __laravel_keys: &mut ::std::vec::Vec<#key_ty>) {
+            fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(self));
             }
         }
@@ -716,8 +742,8 @@ fn builders(
         }
 
         impl #model::IntoParent<#name> for #create {
-            fn __parent<K: ::core::clone::Clone>(self, _owner: #model::Column<#name, K>) -> #model::Parent<#name, K> {
-                #model::Parent::Create(self.0)
+            fn __parent(self) -> #model::Parent<#name> {
+                #model::Parent::__create(self.0)
             }
         }
 

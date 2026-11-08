@@ -466,7 +466,7 @@ To create several rows of one model, list them. The list returns a `Vec` of the 
 let posts = create!([Post { title: "One", user: &user }, Post { title: "Two", user: &user }]).await?;
 ```
 
-Both forms insert every row in one transaction, so an error rolls back all of them.
+Both forms insert every row in one transaction, so an error rolls back all of them. The created models hold the related models they wrote, so `post.user` above reads Abigail without a query.
 
 <a name="building-a-create-in-steps"></a>
 ### Building a create in steps
@@ -845,24 +845,22 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 <a name="testing"></a>
 ## Testing
 
-In a test, create the rows you need with `create!`, make your request, then check the database with the [database assertions](testing.md#testing-the-database). Use [`refresh_database`](testing.md#refreshing-the-database) so each test starts from your migrations and its rows disappear when it ends:
+In a test, create the rows you need with [factories](factories.md), make your request, then check the database with the [database assertions](testing.md#testing-the-database). Use [`refresh_database`](testing.md#refreshing-the-database) so each test starts from your migrations and its rows disappear when it ends:
 
 ```rust
 // tests/posts.rs
-use laravel::model::create;
 use laravel::testing::prelude::*;
-use serde_json::json;
 
 use app::models::{Post, User};
 
 #[laravel::test]
 async fn users_can_delete_their_posts(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "secret" }).await?;
-    let post = create!(Post { title: "Hello", user: &user }).await?;
+    let user = User::factory().create().await?;
+    let post = Post::factory().for_(Post::user, &user).create().await?;
 
-    app.delete(format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
+    app.delete(&format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
 
-    app.assert_database_missing("posts", json!({ "id": post.id })).await;
+    app.assert_model_missing(&post).await;
 
     Ok(())
 }

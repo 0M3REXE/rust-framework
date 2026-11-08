@@ -133,6 +133,22 @@ pub(crate) struct Relation {
     serde: Serde,
 }
 
+/// A marker trait's impl for a relation, such as `impl __BelongsTo<User> for Post {}`.
+pub(crate) struct Marker {
+    marker: &'static str,
+    /// The related model's path, as its segments.
+    path: Vec<String>,
+    pub(crate) tokens: TokenStream,
+}
+
+impl Marker {
+    /// Whether `other` implements the same trait for the same model, which may be written as a
+    /// longer path, such as `User` and `crate::models::User`. Two impls of one would conflict.
+    pub(crate) fn repeats(&self, other: &Self) -> bool {
+        self.marker == other.marker && (self.path.ends_with(&other.path) || other.path.ends_with(&self.path))
+    }
+}
+
 impl Relation {
     /// The relation that `field` declares, if it has a relation attribute, which this removes. When
     /// the model derives serde's traits, it marks the field to flatten into the model's map
@@ -246,7 +262,7 @@ impl Relation {
         } = self;
         let definition = self.definition(model, columns, key)?;
         let field = ident.unraw().to_string();
-        let static_name = format_ident!("__LARAVEL_{model}_{field}");
+        let static_name = self.static_name(model);
         let lint = static_name.to_string().chars().any(char::is_lowercase).then(|| {
             quote!(#[expect(
                 non_upper_case_globals,
@@ -304,17 +320,23 @@ impl Relation {
                     "Set `{}` to the key of the `{field}` model, or of the one that a create of it makes first.",
                     foreign.unraw()
                 );
+                let name = self.name(model);
                 let setter = quote! {
                     #[doc = #doc]
                     #vis fn #ident(self, #ident: impl ::laravel::model::IntoParent<#related>) -> Self {
-                        Self(self.0.belongs_to(#model::#foreign, #owner, #ident))
+                        Self(self.0.belongs_to(
+                            #model::#foreign,
+                            #owner,
+                            #ident,
+                            |__laravel_model| &mut __laravel_model.#ident,
+                            #name,
+                        ))
                     }
                 };
                 let doc = format!(
                     "Set `{}` to the key of the `{field}` model, and hold the model in `{field}`.",
                     foreign.unraw()
                 );
-                let name = self.name(model);
                 let update = quote! {
                     #[doc = #doc]
                     #vis fn #ident(self, #ident: impl ::core::borrow::Borrow<#related>) -> Self {
@@ -353,6 +375,58 @@ impl Relation {
     }
 
     /// The column that a `#[belongs_to]` relation's setter sets.
+    /// For a `#[belongs_to]` relation, the lookup that `Model::__inverse` runs to find it from its
+    /// related model and foreign key.
+    pub(crate) fn inverse_lookup(&self, model: &Ident, columns: &[Column]) -> syn::Result<Option<TokenStream>> {
+        if self.kind != Kind::BelongsTo {
+            return Ok(None);
+        }
+        let related = &self.related;
+        let foreign = &self.foreign_key(columns)?.name;
+        let static_name = self.static_name(model);
+        Ok(Some(quote! {
+            if __laravel_parent == ::core::any::TypeId::of::<#related>() && __laravel_column == #foreign {
+                return ::core::option::Option::Some(&#static_name);
+            }
+        }))
+    }
+
+    /// The traits that mark the model as having a relation of this kind to the related model, such
+    /// as `__BelongsTo<User>`, which factories' bounds check.
+    pub(crate) fn markers(&self, model: &Ident) -> Vec<Marker> {
+        let markers = match self.kind {
+            Kind::BelongsTo => vec!["__BelongsTo"],
+            Kind::HasOne => vec!["__Has"],
+            Kind::HasMany => vec!["__Has", "__HasMany"],
+            Kind::BelongsToMany => vec![],
+        };
+        let related = &self.related;
+        // The path's segments without its leading `crate`, `self`, and `super`, so `User` and
+        // `crate::models::User` compare alike...
+        let path: Vec<String> = related
+            .to_string()
+            .split("::")
+            .map(|segment| segment.trim().to_owned())
+            .filter(|segment| !matches!(segment.as_str(), "" | "crate" | "self" | "super"))
+            .map(|segment| if segment == "Self" { model.to_string() } else { segment })
+            .collect();
+        markers
+            .into_iter()
+            .map(|marker| {
+                let trait_name = format_ident!("{marker}");
+                Marker {
+                    marker,
+                    path: path.clone(),
+                    tokens: quote!(impl ::laravel::model::#trait_name<#related> for #model {}),
+                }
+            })
+            .collect()
+    }
+
+    fn static_name(&self, model: &Ident) -> Ident {
+        format_ident!("__LARAVEL_{model}_{}", self.ident.unraw().to_string())
+    }
+
     pub(crate) fn sets_column<'a>(&self, columns: &'a [Column]) -> Option<&'a Column> {
         match self.kind {
             Kind::BelongsTo => self.foreign_key(columns).ok(),
@@ -395,7 +469,25 @@ impl Relation {
                 let foreign_name = &foreign.name;
                 let parent_key = key_of(foreign);
                 let owner = self.owner()?;
-                quote!(#definition::belongs_to(#name, #foreign_name, #parent_key, #owner, #field))
+                let foreign = &foreign.ident;
+                quote! {
+                    #definition::belongs_to(
+                        #name,
+                        #foreign_name,
+                        #parent_key,
+                        #owner,
+                        #field,
+                        |__laravel_create, __laravel_parent| {
+                            __laravel_create.belongs_to(
+                                #model::#foreign,
+                                #owner,
+                                __laravel_parent,
+                                |__laravel_model| &mut __laravel_model.#ident,
+                                #name,
+                            )
+                        },
+                    )
+                }
             }
             Kind::HasOne | Kind::HasMany => {
                 let local = match self.option("local_key") {

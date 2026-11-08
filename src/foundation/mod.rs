@@ -965,6 +965,8 @@ fn assemble(
         broadcast_fakes: Arc::default(),
         feature_fakes: Arc::default(),
         lottery_draws: crate::lottery::Draws::default(),
+        #[cfg(feature = "database")]
+        factories: crate::model::Factories::default(),
         auth_problems,
     });
     if let Some(factories) = cache {
