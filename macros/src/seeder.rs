@@ -128,16 +128,6 @@ mod tests {
                 "{input}"
             );
         }
-        let args = Args {
-            default: false,
-            without_events: false,
-        };
-        assert!(
-            expand(
-                args,
-                syn::parse_str("async fn users() -> laravel::Result<()> { Ok(()) }").unwrap()
-            )
-            .is_ok()
-        );
+        assert!(expand_str("async fn users() -> laravel::Result<()> { Ok(()) }").is_ok());
     }
 }
