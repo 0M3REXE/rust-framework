@@ -6,7 +6,7 @@
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
-//! - `laravel::db::{query!, raw!, migrations!, FromRow, Json, Enum}`
+//! - `laravel::db::{query!, raw!, migrations!, seeder, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
@@ -51,6 +51,7 @@ mod relation;
 mod resource;
 mod schedule;
 mod section;
+mod seeder;
 mod service;
 mod slack;
 mod status;
@@ -179,6 +180,11 @@ pub fn validate(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
     attribute(args, input, command::expand)
+}
+
+#[proc_macro_attribute]
+pub fn seeder(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(args, input, seeder::expand)
 }
 
 #[proc_macro_attribute]

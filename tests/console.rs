@@ -432,6 +432,8 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "cache",
         "cache:clear",
         "cache:prune",
+        "db",
+        "db:seed",
         "feature",
         "feature:purge",
         "key",
@@ -469,6 +471,8 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
     expected.retain(|name| {
         cfg!(feature = "database")
             || ![
+                "db",
+                "db:seed",
                 "make",
                 "make:migration",
                 "migrate",

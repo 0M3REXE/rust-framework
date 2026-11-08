@@ -18,13 +18,14 @@
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, OnceLock, PoisonError};
 
 use super::database::drop_all;
 use super::{Migrations, Migrator};
 use crate::Result;
 use crate::config::database::Source;
 use crate::db::pools::Mode;
+use crate::db::seeders::{self, SeedOnce};
 use crate::db::{AnyConnection, Backend, DatabaseManager, Entry};
 
 /// Registered by [`ApplicationBuilder::refresh_database`], so the database provider refreshes the
@@ -37,6 +38,17 @@ pub(crate) struct RefreshDatabase;
 pub(in crate::db) struct Refresh {
     connection: String,
     slot: Option<Slot>,
+    /// The seeders that seeded the slot before the test, once the test has claimed it.
+    seeded: OnceLock<Vec<String>>,
+}
+
+impl DatabaseManager {
+    /// The seeders that seeded the test's database before the test, or `None` outside a test that
+    /// refreshes the database.
+    pub(crate) fn seeded(&self) -> Option<Vec<String>> {
+        let refresh = self.refresh.get()?;
+        Some(refresh.seeded.get().cloned().unwrap_or_default())
+    }
 }
 
 impl Refresh {
@@ -58,12 +70,21 @@ impl Refresh {
 }
 
 /// Refresh the default connection's database for a test: borrow a slot, switch every connection
-/// to the test's pools, and claim the slot, rebuilding it first when it needs that.
-pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migrations) -> Result<()> {
+/// to the test's pools, and claim the slot, rebuilding it first when it needs that. With a
+/// `seed_once` seeder, the slots are the seeder's own, and a rebuild seeds them.
+pub(in crate::db) async fn refresh(
+    manager: &DatabaseManager,
+    migrations: &Migrations,
+    seed: Option<&SeedOnce>,
+) -> Result<()> {
     let name = manager.default_connection_name();
     let entry = manager.entry(&name)?;
-    let slot = Slot::lease(&entry)?;
-    let refresh = manager.refresh.get_or_init(|| Refresh { connection: name, slot });
+    let slot = Slot::lease(&entry, seed.map(|seed| seed.name))?;
+    let refresh = manager.refresh.get_or_init(|| Refresh {
+        connection: name,
+        slot,
+        seeded: OnceLock::new(),
+    });
     let entries: Vec<_> = {
         let registry = manager.registry.lock().unwrap_or_else(PoisonError::into_inner);
         registry.connections.values().cloned().collect()
@@ -75,10 +96,14 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
     let connection = AnyConnection::new(Arc::clone(&entry))?;
     let Some(slot) = &refresh.slot else {
         let migrator = Migrator { connection, migrations };
-        return migrator.migrate(|_| {}).await.map(drop);
+        migrator.migrate(|_| {}).await?;
+        let seeded = run_seed(seed).await?;
+        refresh.seeded.get_or_init(|| seeded);
+        return Ok(());
     };
-    let fingerprint = fingerprint(migrations);
-    if claim(&connection, &fingerprint).await? {
+    let fingerprint = fingerprint(migrations, seed);
+    if let Some(seeded) = claim(&connection, &fingerprint).await? {
+        refresh.seeded.get_or_init(|| seeded);
         return Ok(());
     }
 
@@ -88,11 +113,12 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
         pinned: false,
     };
     entry.connect_with(unpinned).close().await;
-    let rebuilt = rebuild(manager, &connection, migrations, &fingerprint).await;
+    let rebuilt = Box::pin(rebuild(manager, &connection, migrations, &fingerprint, seed)).await;
     entry.connect_with(refresh.mode(&entry.name)).close().await;
     rebuilt?;
 
-    if claim(&connection, &fingerprint).await? {
+    if let Some(seeded) = claim(&connection, &fingerprint).await? {
+        refresh.seeded.get_or_init(|| seeded);
         return Ok(());
     }
     Err(crate::abort_with(
@@ -105,11 +131,21 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
 }
 
 /// A hash of the builds of the crates that registered migrations, which changes whenever one of
-/// them recompiles.
-fn fingerprint(migrations: &Migrations) -> String {
+/// them recompiles, and of the `seed_once` seeder's name.
+fn fingerprint(migrations: &Migrations, seed: Option<&SeedOnce>) -> String {
     let mut builds = migrations.builds.clone();
     builds.sort_unstable();
-    format!("{:016x}", fnv1a(builds.iter().flat_map(|build| build.to_le_bytes())))
+    let builds = builds.into_iter().flat_map(u64::to_le_bytes);
+    let seed = seed.map(|seed| seed.name).unwrap_or_default().bytes();
+    format!("{:016x}", fnv1a(builds.chain(seed)))
+}
+
+/// Run the `seed_once` seeder, if there is one, and return the seeders that ran.
+async fn run_seed(seed: Option<&SeedOnce>) -> Result<Vec<String>> {
+    match seed {
+        Some(seed) => seeders::run((seed.seed)(), Vec::new(), None).await,
+        None => Ok(Vec::new()),
+    }
 }
 
 /// The 64-bit FNV-1a hash.
@@ -119,27 +155,43 @@ fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
     })
 }
 
-/// Delete the slot's fingerprint row in the test's transaction. Without a matching row, or when
-/// the database reports that it or the table doesn't exist, the slot needs rebuilding. Errors
-/// reaching the server, such as a timeout, are the test's to report.
-async fn claim(connection: &AnyConnection, fingerprint: &str) -> Result<bool> {
-    let claimed = crate::db::query!(
+/// Claim the slot in the test's transaction: read which seeders seeded it, then delete its
+/// fingerprint row. Returns `None` without a matching row, or when the database reports that it or
+/// the table doesn't exist, so the slot needs rebuilding. Errors reaching the server, such as a
+/// timeout, are the test's to report.
+async fn claim(connection: &AnyConnection, fingerprint: &str) -> Result<Option<Vec<String>>> {
+    let seeded = crate::db::query!(
         connection,
-        "DELETE FROM refreshed_database WHERE fingerprint = {fingerprint}"
+        "SELECT seeded FROM refreshed_database WHERE fingerprint = {fingerprint}"
     )
-    .delete()
+    .scalar::<String>()
     .await;
-    match claimed {
-        Ok(rows) => Ok(rows == 1),
+    let seeded = match seeded {
+        Ok(Some(seeded)) => seeded,
+        Ok(None) => return Ok(None),
         Err(error)
             if error
                 .downcast_ref::<sqlx::Error>()
                 .is_some_and(|error| error.as_database_error().is_some()) =>
         {
-            Ok(false)
+            return Ok(None);
         }
-        Err(error) => Err(error),
-    }
+        Err(error) => return Err(error),
+    };
+    let deleted = crate::db::query!(
+        connection,
+        "DELETE FROM refreshed_database WHERE fingerprint = {fingerprint}"
+    )
+    .delete()
+    .await?;
+
+    Ok((deleted == 1).then(|| {
+        seeded
+            .split(',')
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }))
 }
 
 /// Rebuild the slot's database from the migrations, creating it if it doesn't exist.
@@ -152,6 +204,7 @@ async fn rebuild(
     connection: &AnyConnection,
     migrations: &Migrations,
     fingerprint: &str,
+    seed: Option<&SeedOnce>,
 ) -> Result<()> {
     let migrator = Migrator {
         connection: connection.clone(),
@@ -163,13 +216,14 @@ async fn rebuild(
     }
     drop_all(connection).await?;
     migrator.migrate(|_| {}).await?;
+    let seeded = run_seed(seed).await?.join(",");
     connection
-        .query("CREATE TABLE refreshed_database (fingerprint VARCHAR(16) NOT NULL)")
+        .query("CREATE TABLE refreshed_database (fingerprint VARCHAR(16) NOT NULL, seeded TEXT NOT NULL)")
         .statement()
         .await?;
     crate::db::query!(
         connection,
-        "INSERT INTO refreshed_database (fingerprint) VALUES ({fingerprint})"
+        "INSERT INTO refreshed_database (fingerprint, seeded) VALUES ({fingerprint}, {seeded})"
     )
     .insert()
     .await?;
@@ -184,8 +238,9 @@ struct Slot {
 
 impl Slot {
     /// Take the lowest-numbered slot no other test holds, which may be one that doesn't exist yet.
-    /// An in-memory database needs none.
-    fn lease(entry: &Entry) -> Result<Option<Self>> {
+    /// A `seed_once` seeder's slots are its own, so tests seeded differently don't share them. An
+    /// in-memory database needs none.
+    fn lease(entry: &Entry, seed: Option<&str>) -> Result<Option<Self>> {
         if is_in_memory(entry) {
             return Ok(None);
         }
@@ -194,7 +249,11 @@ impl Slot {
         std::fs::create_dir_all(&directory)?;
 
         for number in 1.. {
-            let path = directory.join(format!("{}-{number}.lock", database.key()));
+            let suffix = match seed {
+                Some(seed) => format!("{seed}_{number}"),
+                None => number.to_string(),
+            };
+            let path = directory.join(format!("{}-{suffix}.lock", database.key()));
             let file = OpenOptions::new()
                 .create(true)
                 .truncate(false)
@@ -203,7 +262,7 @@ impl Slot {
             match file.try_lock() {
                 Ok(()) => {
                     return Ok(Some(Self {
-                        source: Arc::new(database.slot(number)),
+                        source: Arc::new(database.slot(&suffix)),
                         _lock: file,
                     }));
                 }
@@ -271,19 +330,20 @@ impl Database {
         format!("{:016x}", fnv1a(identity.bytes()))
     }
 
-    /// Slot `number`: `laravel_test_1` for `laravel_test`, or `database_1.sqlite` for `database.sqlite`.
-    fn slot(&self, number: usize) -> Source {
+    /// The slot named by `suffix`, such as `1`: `laravel_test_1` for `laravel_test`, or
+    /// `database_1.sqlite` for `database.sqlite`.
+    fn slot(&self, suffix: &str) -> Source {
         match self {
             #[cfg(feature = "database-postgres")]
-            Self::Postgres(options, name) => Source::Postgres(options.clone().database(&format!("{name}_{number}"))),
+            Self::Postgres(options, name) => Source::Postgres(options.clone().database(&format!("{name}_{suffix}"))),
             #[cfg(feature = "database-mysql")]
-            Self::MySql(options, name) => Source::MySql(options.clone().database(&format!("{name}_{number}"))),
+            Self::MySql(options, name) => Source::MySql(options.clone().database(&format!("{name}_{suffix}"))),
             #[cfg(feature = "database-sqlite")]
             Self::Sqlite(options, path) => {
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
                 let file = match path.extension() {
-                    Some(extension) => format!("{stem}_{number}.{}", extension.to_string_lossy()),
-                    None => format!("{stem}_{number}"),
+                    Some(extension) => format!("{stem}_{suffix}.{}", extension.to_string_lossy()),
+                    None => format!("{stem}_{suffix}"),
                 };
                 Source::Sqlite(
                     options

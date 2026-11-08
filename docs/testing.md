@@ -18,6 +18,7 @@
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
     - [Refreshing the database](#refreshing-the-database)
+    - [Seeding the database](#seeding-the-database)
     - [Database assertions](#database-assertions)
 - [Faking events, processes, and HTTP requests](#testing-events)
 - [Swapping services](#swapping-services)
@@ -492,6 +493,55 @@ Each test runs in a transaction that's never committed, so its changes disappear
 - Rows that a test writes aren't visible to other processes, such as a queue worker you started yourself.
 
 To give a test the rows it needs, create them with [`create!`](models.md#creating-models), as the test in [Acting as a user](#acting-as-a-user) does.
+
+<a name="seeding-the-database"></a>
+### Seeding the database
+
+To give a test the rows that one of your [seeders](seeding.md) writes, call `seed` with the seeder. It runs in the test's transaction, so its rows disappear when the test ends:
+
+```rust
+use app::seeders;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn the_archive_lists_every_post(app: Application) -> laravel::Result<()> {
+    app.seed(seeders::posts).await;
+
+    app.get("/archive").await.assert_ok().assert_see("Archive");
+
+    Ok(())
+}
+```
+
+When most of your tests need the same rows, such as your roles, seed each test database once instead. Call `seed_once` in `src/testing.rs`:
+
+```rust
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .refresh_database()
+        .seed_once(crate::seeders::roles)
+}
+```
+
+The seeder runs right after the migrations, when a copy of the test database is built, and its rows stay in that copy. Each test rolls back only its own changes, so the next test starts with the seeded rows again. The copy is seeded again whenever it's rebuilt: after you change your application's code, or after you touch `src/app.rs`, such as when a seeder reads a file you edited.
+
+Each `seed_once` seeder gets copies of its own, named after it, such as `laravel_test_roles_1`. Tests that seed differently, in their own [test application](#configuring-your-tests), don't rebuild each other's copies. A seeder that the copy's seeder already ran doesn't run again when a test calls `seed`, so a test may seed the rows it adds on top of the base.
+
+To run a seeder before every test of a test application, without keeping its rows between tests, call `seed` on the builder:
+
+```rust
+fn app_with_posts() -> Application {
+    app::testing::configure().seed(app::seeders::posts).create()
+}
+
+#[laravel::test(app = app_with_posts)]
+async fn the_archive_paginates(app: Application) {
+    app.get("/archive?page=2").await.assert_ok();
+}
+```
+
+`seed` and `seed_once` need `refresh_database`, so a test can't write seed data to your development database.
 
 <a name="database-assertions"></a>
 ### Database assertions

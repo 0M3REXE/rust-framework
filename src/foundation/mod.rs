@@ -708,6 +708,86 @@ impl ApplicationBuilder {
         })
     }
 
+    /// Run a seeder in each test's transaction, when the application boots. Use it with
+    /// [`refresh_database`](Self::refresh_database), in a test application:
+    ///
+    /// ```no_run
+    /// # use laravel::Application;
+    /// # #[laravel::db::seeder] async fn roles() -> laravel::Result<()> { Ok(()) }
+    /// # fn configure() -> laravel::foundation::ApplicationBuilder {
+    /// #     Application::configure().for_testing(env!("CARGO_MANIFEST_DIR")).refresh_database()
+    /// # }
+    /// fn app_with_roles() -> Application {
+    ///     configure().seed(roles).create()
+    /// }
+    /// ```
+    ///
+    /// The seeder's rows roll back with the rest of the test. Any `async fn` that returns
+    /// [`laravel::Result<()>`](crate::Result) works, and a [`#[seeder]`](macro@crate::db::seeder)
+    /// that the database's [`seed_once`](Self::seed_once) seeder already ran doesn't run again.
+    /// Without `refresh_database`, the application fails to boot instead of seeding a database that
+    /// isn't a test's.
+    #[cfg(feature = "database")]
+    pub fn seed<S, F>(self, seeder: S) -> Self
+    where
+        S: FnOnce() -> F + Send + 'static,
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.booted(move |app| async move {
+            let manager = app.resolve::<crate::db::DatabaseManager>().await?;
+            crate::db::seeders::seed_test(&manager, seeder()).await
+        })
+    }
+
+    /// Seed each test database once, when [`refresh_database`](Self::refresh_database) builds it,
+    /// so every test starts with the seeder's rows in place:
+    ///
+    /// ```no_run
+    /// # use laravel::Application;
+    /// use laravel::foundation::ApplicationBuilder;
+    /// # #[laravel::db::seeder] async fn database() -> laravel::Result<()> { Ok(()) }
+    ///
+    /// pub fn configure() -> ApplicationBuilder {
+    ///     Application::configure()
+    ///         .for_testing(env!("CARGO_MANIFEST_DIR"))
+    ///         .refresh_database()
+    ///         .seed_once(database)
+    /// }
+    /// ```
+    ///
+    /// The seeder runs after the migrations and commits, and each test rolls back only its own
+    /// changes. A test database is rebuilt and seeded again when the application has recompiled,
+    /// as `refresh_database` describes. Each seeder seeds test databases of its own, named after
+    /// it, such as `laravel_test_database_1`, so tests seeded with different seeders run at the
+    /// same time without rebuilding each other's. A later `seed_once` replaces an earlier one.
+    ///
+    /// Without `refresh_database`, the application doesn't start.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `seeder` isn't a function marked [`#[seeder]`](macro@crate::db::seeder), which
+    /// names the test databases.
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn seed_once<S, F>(self, seeder: S) -> Self
+    where
+        S: Fn() -> F + Send + Sync + 'static,
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        let Some(name) = crate::db::seeders::name_of(&seeder) else {
+            panic!(
+                "`seed_once` takes a function marked `#[seeder]`, not `{}`",
+                std::any::type_name::<S>()
+            );
+        };
+        self.registration(move |app, _| {
+            app.instance(crate::db::seeders::SeedOnce {
+                name,
+                seed: Box::new(move || Box::pin(seeder())),
+            });
+        })
+    }
+
     fn registration(mut self, register: impl FnOnce(&mut Registrar, &Config) + 'static) -> Self {
         self.registrations.push(Box::new(register));
         self
@@ -839,6 +919,8 @@ fn register(
     registrar.auth.discover("app");
     registrar.commands.discover("app");
     registrar.schedule.discover("app", config);
+    #[cfg(feature = "database")]
+    registrar.seeders.discover("app");
     for register in registrations {
         register(&mut registrar, config);
     }
@@ -883,11 +965,16 @@ fn register(
         let migrations = std::mem::take(&mut registrar.migrations);
         migrations.validate().map_err(StartupError::Migrations)?;
         registrar.instance(migrations);
-        if registrar.is_bound::<crate::db::migrations::refresh::RefreshDatabase>()
-            && config.app.env != crate::config::app::Environment::Testing
-        {
+        let refreshes = registrar.is_bound::<crate::db::migrations::refresh::RefreshDatabase>();
+        if refreshes && config.app.env != crate::config::app::Environment::Testing {
             return Err(StartupError::RefreshDatabase(config.app.env.as_str().to_owned()));
         }
+        if !refreshes && registrar.is_bound::<crate::db::seeders::SeedOnce>() {
+            return Err(StartupError::SeedOnce);
+        }
+        let seeders = std::mem::take(&mut registrar.seeders);
+        seeders.validate().map_err(StartupError::Seeders)?;
+        registrar.instance(seeders);
     }
     registrar.register_events();
 
@@ -1058,6 +1145,12 @@ pub enum StartupError {
     /// drop the tables of a database that isn't a test's.
     #[error("`refresh_database` drops tables, so it only runs when `APP_ENV` is `testing`, not `{0}`")]
     RefreshDatabase(String),
+    /// Two seeders have the same name, or more than one is the default.
+    #[error("the application's seeders are invalid: {0}")]
+    Seeders(String),
+    /// The application calls `seed_once` without `refresh_database`.
+    #[error("`seed_once` seeds the databases that `refresh_database` builds, so it needs `refresh_database` too")]
+    SeedOnce,
     /// Broadcasting selects an undefined connection or invalid Reverb settings.
     #[error("the application's broadcasting is invalid: {0}")]
     Broadcast(String),

@@ -1,0 +1,309 @@
+//! Every seeder in this crate lives here, because an application that discovers the crate
+//! discovers them all, and only one may be the default.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::config::database::ConnectionConfig;
+use laravel::db::{self, DatabaseManager, seeder};
+use laravel::event::Event;
+use laravel::foundation::{ApplicationBuilder, StartupError};
+use laravel::model::{Created, create, model};
+use laravel::testing::{InteractsWithDatabase, MakesConsoleRequests};
+
+use crate::migrations::users;
+use crate::support::TempDir;
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+}
+
+async fn insert(email: &str) -> laravel::Result<()> {
+    db::query!("INSERT INTO users (email) VALUES ({email})")
+        .insert()
+        .await?;
+    Ok(())
+}
+
+#[seeder]
+pub async fn admins() -> laravel::Result<()> {
+    insert("admin@laravel.com").await
+}
+
+#[seeder]
+pub async fn authors() -> laravel::Result<()> {
+    admins().await?;
+    insert("author@laravel.com").await
+}
+
+/// Calls both seeders, and `authors` calls `admins` again.
+#[seeder(default, without_events)]
+pub async fn database() -> laravel::Result<()> {
+    admins().await?;
+    authors().await?;
+    create!(User {
+        email: "taylor@laravel.com"
+    })
+    .await?;
+    Ok(())
+}
+
+#[seeder]
+pub async fn broken() -> laravel::Result<()> {
+    admins().await?;
+    Err(laravel::abort_with(500, "the import file is missing"))
+}
+
+#[seeder]
+pub async fn noisy() -> laravel::Result<()> {
+    create!(User {
+        email: "noisy@laravel.com"
+    })
+    .await?;
+    Ok(())
+}
+
+static BASE_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+#[seeder]
+pub async fn base() -> laravel::Result<()> {
+    BASE_RUNS.fetch_add(1, Ordering::SeqCst);
+    insert("base@laravel.com").await
+}
+
+#[seeder]
+pub async fn extra() -> laravel::Result<()> {
+    base().await?;
+    insert("extra@laravel.com").await
+}
+
+fn configure(env: Env) -> ApplicationBuilder {
+    Application::configure()
+        .replace_env(env)
+        .with_migrations(users())
+        .with_services(|app| {
+            app.discover(env!("CARGO_CRATE_NAME"));
+        })
+}
+
+/// A console application on an in-memory database that every command shares.
+fn console(created: Arc<Mutex<Vec<String>>>) -> Application {
+    configure(Env::from_iter([("APP_ENV", "local")]))
+        .with_config(|config, _| {
+            let mut memory = ConnectionConfig::new("sqlite::memory:");
+            memory.max_connections = 1;
+            config.database.default = "primary".into();
+            config.database.connections.insert("primary".into(), memory);
+        })
+        .with_events(move |events, _| {
+            events.listen(move |event: Event<Created<User>>| {
+                let created = Arc::clone(&created);
+                async move { created.lock().unwrap().push(event.model.email.clone()) }
+            });
+        })
+        .create()
+}
+
+async fn emails(app: &Application) -> laravel::Result<Vec<String>> {
+    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+    let rows = connection.query("SELECT email FROM users ORDER BY id").select().await?;
+    rows.iter().map(|row| row.try_get("email")).collect()
+}
+
+#[tokio::test]
+async fn db_seed_runs_the_default_seeder_and_each_seeder_it_calls_once() -> laravel::Result<()> {
+    let created = Arc::default();
+    let app = console(Arc::clone(&created));
+    app.command("migrate").await.assert_successful();
+
+    let output = app.command("db:seed").await;
+
+    output
+        .assert_successful()
+        .assert_error_output_contains("Database seeded.");
+    assert_eq!(
+        emails(&app).await?,
+        ["admin@laravel.com", "author@laravel.com", "taylor@laravel.com"]
+    );
+    let messages = output.error_output();
+    let (admins, authors) = (messages.find("admins  "), messages.find("authors  "));
+    assert!(admins.is_some() && admins < authors, "{messages}");
+    assert!(
+        !messages.contains("database  "),
+        "the root seeder gets no line: {messages}"
+    );
+    assert!(
+        created.lock().unwrap().is_empty(),
+        "`without_events` mutes model events"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn db_seed_runs_a_seeder_by_name_with_its_model_events() -> laravel::Result<()> {
+    let created = Arc::default();
+    let app = console(Arc::clone(&created));
+    app.command("migrate").await.assert_successful();
+
+    app.command("db:seed noisy").await.assert_successful();
+
+    assert_eq!(emails(&app).await?, ["noisy@laravel.com"]);
+    assert_eq!(*created.lock().unwrap(), ["noisy@laravel.com"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_seeder_rolls_back_the_whole_run() -> laravel::Result<()> {
+    let app = console(Arc::default());
+    app.command("migrate").await.assert_successful();
+
+    app.command("db:seed broken")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("seeder `broken` failed, so nothing was seeded: the import file is missing");
+
+    assert!(emails(&app).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unknown_seeder_fails_before_seeding_and_lists_the_seeders() {
+    let app = console(Arc::default());
+
+    app.command("db:seed admin")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("seeder `admin` isn't defined; the seeders are `admins`, `authors`, `base`");
+    app.command("migrate:fresh --seeder=admin").await.assert_failed();
+}
+
+#[tokio::test]
+async fn migrate_fresh_seeds_after_migrating() -> laravel::Result<()> {
+    let app = console(Arc::default());
+    app.command("migrate").await.assert_successful();
+    app.command("db:seed authors").await.assert_successful();
+
+    app.command("migrate:fresh --seeder=admins").await.assert_successful();
+    assert_eq!(emails(&app).await?, ["admin@laravel.com"]);
+
+    app.command("migrate --seed").await.assert_successful();
+    assert_eq!(
+        emails(&app).await?.len(),
+        4,
+        "`migrate --seed` seeds with nothing to migrate"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn seeding_in_production_asks_first() -> laravel::Result<()> {
+    let app = configure(Env::from_iter([
+        ("APP_ENV", "production"),
+        ("DATABASE_URL", "sqlite::memory:"),
+    ]))
+    .create();
+
+    app.command("db:seed admins")
+        .expects_confirmation("Are you sure you want to run this command?", false)
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Command cancelled.");
+    Ok(())
+}
+
+/// Run one test's worth of work on a runtime of its own, as `#[laravel::test]` does, so the test's
+/// connections close and give its database back when it ends.
+fn test<T>(work: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async { tokio::time::timeout(Duration::from_secs(30), work()).await })
+        .expect("the test shouldn't wait for another")
+}
+
+fn testing(root: &TempDir) -> ApplicationBuilder {
+    let url = format!("sqlite://{}", root.join("database.sqlite").display());
+    configure(Env::from_iter([("APP_ENV", "testing"), ("DATABASE_URL", &url)])).refresh_database()
+}
+
+fn sqlite_files(root: &TempDir) -> Vec<String> {
+    let mut files: Vec<_> = std::fs::read_dir(&**root)
+        .expect("the directory should be readable")
+        .map(|entry| {
+            entry
+                .expect("the entry should be readable")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.ends_with(".sqlite"))
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn seed_once_seeds_each_test_database_once_and_tests_roll_back_only_their_own_rows() -> laravel::Result<()> {
+    let root = TempDir::new("seed-once");
+
+    test(async || {
+        let app = testing(&root).seed_once(base).create();
+        app.scope(async || insert("first@laravel.com").await).await?;
+        assert_eq!(emails(&app).await?, ["base@laravel.com", "first@laravel.com"]);
+        Ok(())
+    })?;
+    test(async || {
+        let app = testing(&root).seed_once(base).create();
+        app.seed(extra).await;
+        assert_eq!(emails(&app).await?, ["base@laravel.com", "extra@laravel.com"]);
+        Ok(())
+    })?;
+    test(async || {
+        let app = testing(&root).create();
+        assert!(
+            emails(&app).await?.is_empty(),
+            "an unseeded test gets databases of its own"
+        );
+        Ok(())
+    })?;
+
+    assert_eq!(BASE_RUNS.load(Ordering::SeqCst), 1);
+    assert_eq!(sqlite_files(&root), ["database_1.sqlite", "database_base_1.sqlite"]);
+    Ok(())
+}
+
+#[test]
+fn seed_runs_in_each_tests_transaction() -> laravel::Result<()> {
+    let root = TempDir::new("seed-each");
+
+    for _ in 0..2 {
+        test(async || {
+            let app = testing(&root).seed(authors).create();
+            assert_eq!(emails(&app).await?, ["admin@laravel.com", "author@laravel.com"]);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn seed_once_needs_refresh_database() {
+    let error = configure(Env::from_iter([("APP_ENV", "testing")]))
+        .seed_once(base)
+        .try_create()
+        .expect_err("`seed_once` without `refresh_database` should be a startup error");
+
+    assert_eq!(error, StartupError::SeedOnce);
+}
+
+#[test]
+#[should_panic(expected = "`seed_once` takes a function marked `#[seeder]`")]
+fn seed_once_takes_a_seeder() {
+    let _ = configure(Env::from_iter([("APP_ENV", "testing")])).seed_once(|| async { Ok(()) });
+}

@@ -19,7 +19,7 @@
 //! }
 //! ```
 
-mod commands;
+pub(in crate::db) mod commands;
 mod database;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 mod missing_database;
