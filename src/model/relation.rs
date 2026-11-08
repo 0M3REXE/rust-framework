@@ -535,7 +535,8 @@ pub fn __load<M: Model>(models: &mut [M], relations: impl IntoEager<M>) -> BoxFu
     Box::pin(async move { load_all(&loaders, models, location).await })
 }
 
-/// Load relations into models you already have.
+/// Methods on a list of models, such as the `Vec` that a query returns: their keys, and loading
+/// relations into them.
 ///
 /// ```no_run
 /// # use laravel::model::{HasMany, model};
@@ -543,13 +544,28 @@ pub fn __load<M: Model>(models: &mut [M], relations: impl IntoEager<M>) -> BoxFu
 /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
 /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub user_id: i64 }
 /// # async fn example() -> laravel::Result<()> {
-/// use laravel::model::LoadRelations;
+/// use laravel::model::ModelList;
 ///
 /// let mut users = User::all().await?;
 /// users.load((User::posts, User::roles)).await?;
 /// # Ok(()) }
 /// ```
-pub trait LoadRelations<M: Model> {
+pub trait ModelList<M: Model> {
+    /// The key of each model, in the list's order, whatever the key column is named.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub banned: bool }
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::model::ModelList;
+    ///
+    /// let banned = User::query().filter(User::banned.eq(true)).get().await?;
+    /// let posts = Post::query().filter(Post::user_id.is_in(banned.keys())).get().await?;
+    /// # Ok(()) }
+    /// ```
+    fn keys(&self) -> Vec<M::Key>;
+
     /// Load `relations` into every model: one relation, or a tuple of them. Each level of each
     /// relation runs one query.
     ///
@@ -572,7 +588,7 @@ pub trait LoadRelations<M: Model> {
     /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
     /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
-    /// use laravel::model::LoadRelations;
+    /// use laravel::model::ModelList;
     ///
     /// let mut users = User::query().with(User::posts).limit(10).get().await?;
     /// users.extend(User::query().filter(User::id.gt(100)).get().await?);
@@ -586,7 +602,11 @@ pub trait LoadRelations<M: Model> {
     fn load_missing(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>>;
 }
 
-impl<M: Model> LoadRelations<M> for [M] {
+impl<M: Model> ModelList<M> for [M] {
+    fn keys(&self) -> Vec<M::Key> {
+        self.iter().map(super::write::key_of).collect()
+    }
+
     #[track_caller]
     fn load(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>> {
         __load(self, relations)

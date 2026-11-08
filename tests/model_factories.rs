@@ -1,9 +1,7 @@
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{
-    BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, LoadRelations, create, factory, model,
-};
+use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, ModelList, create, factory, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;

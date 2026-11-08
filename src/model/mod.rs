@@ -85,7 +85,7 @@ pub(crate) use self::relation::Loader;
 pub use self::relation::{
     __BelongsTo, __BelongsToRelation, __Has, __HasMany, __load, __method_id, AnyRelation, Definition, JoinTable,
 };
-pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, RelationQuery};
+pub use self::relation::{Eager, ForeignKey, IntoEager, ModelList, Relation, RelationQuery};
 #[doc(hidden)]
 pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
 #[doc(hidden)]

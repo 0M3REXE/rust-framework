@@ -1021,6 +1021,31 @@ async fn uuid_keys_custom_tables_columns_and_connections() -> laravel::Result<()
 }
 
 #[tokio::test]
+async fn keys_lists_each_model_key_in_order() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let ada = create!(Person {
+            slug: "ada",
+            admin: true
+        })
+        .await?;
+        let grace = create!(Person {
+            slug: "grace",
+            admin: false
+        })
+        .await?;
+
+        let people = Person::query().order_by(Person::slug.desc()).get().await?;
+        assert_eq!(people.keys(), [grace.uuid, ada.uuid]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn first_or_create_update_or_create_and_upsert() -> laravel::Result<()> {
     let app = app();
 

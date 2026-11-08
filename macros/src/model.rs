@@ -544,13 +544,13 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
 
             /// Load `relations` into this model when it doesn't hold them yet, as
-            /// `LoadRelations::load_missing` does.
+            /// `ModelList::load_missing` does.
             #[track_caller]
             #vis fn load_missing(
                 &mut self,
                 relations: impl ::laravel::model::IntoEager<Self>,
             ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
-                ::laravel::model::LoadRelations::load_missing(::core::slice::from_mut(self), relations)
+                ::laravel::model::ModelList::load_missing(::core::slice::from_mut(self), relations)
             }
         }
 

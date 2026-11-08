@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
 use laravel::model::{
-    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, LoadRelations, Relation, SyncChanges, create, model, update,
+    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, ModelList, Relation, SyncChanges, create, model, update,
 };
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
