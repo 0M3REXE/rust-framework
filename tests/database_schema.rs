@@ -917,6 +917,34 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             .is_err(),
         "foreign key checks are on again"
     );
+    // Inside a transaction, such as a seeder's, the callback runs in a savepoint.
+    if driver != Driver::Postgres {
+        db.transaction(async |_| {
+            db.schema()
+                .without_foreign_key_constraints(async |_| {
+                    db.table("sb_posts")
+                        .insert(values! { user_id: 903, title: "Seeded", price: 1 })
+                        .await?;
+                    db.table("sb_users")
+                        .insert(values! { id: 903, name: "Seeder", email: "seeder@example.com" })
+                        .await?;
+                    Ok(())
+                })
+                .await?;
+            let orphan = posts()
+                .insert(values! { user_id: 904, title: "Orphan", price: 1 })
+                .await;
+            assert!(
+                orphan.is_err(),
+                "foreign key checks are on again inside the transaction"
+            );
+            Ok(())
+        })
+        .await?;
+        assert_eq!(posts().filter(col("user_id").eq(903)).count().await?, 1);
+        posts().filter(col("user_id").eq(903)).delete().await?;
+        db.table("sb_users").filter(col("id").eq(903)).delete().await?;
+    }
     if driver == Driver::Sqlite {
         let broken = db
             .schema()
