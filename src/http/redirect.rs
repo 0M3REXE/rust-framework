@@ -182,6 +182,28 @@ impl Redirect {
         self.with("_old_input", input)
     }
 
+    /// Add a fragment to the target URL, such as `comment-12` for `#comment-12`, replacing any
+    /// fragment it has.
+    ///
+    /// ```no_run
+    /// use laravel::http::Redirect;
+    ///
+    /// # mod posts { pub async fn show() {} }
+    /// async fn comment() -> Redirect {
+    ///     // Store the comment...
+    ///     Redirect::route(posts::show, 1).with_fragment("comment-12")
+    /// }
+    /// ```
+    pub fn with_fragment(mut self, fragment: impl AsRef<str>) -> Self {
+        let fragment = fragment.as_ref();
+        if let Ok(target) = &mut self.target {
+            target.truncate(target.find('#').unwrap_or(target.len()));
+            target.push('#');
+            target.push_str(fragment.strip_prefix('#').unwrap_or(fragment));
+        }
+        self
+    }
+
     /// Respond with `301 Moved Permanently`.
     pub fn permanent(self) -> Self {
         self.status(StatusCode::MOVED_PERMANENTLY)
