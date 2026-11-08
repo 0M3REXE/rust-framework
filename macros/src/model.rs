@@ -6,7 +6,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token};
 
-use crate::relation::{Relation, Rename, Serde};
+use crate::relation::{Marker, Relation, Rename, Serde};
 use crate::syntax;
 
 /// `#[model(table = "..", connection = "..", route_key = "..", hooks)]`.
@@ -176,7 +176,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut methods = Vec::new();
     let mut lookups = Vec::new();
     let mut inverse_lookups = Vec::new();
-    let mut markers = std::collections::BTreeMap::new();
+    let mut markers: Vec<Marker> = Vec::new();
     let mut create_setters = Vec::new();
     let mut update_setters = Vec::new();
     for relation in &relations {
@@ -186,7 +186,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         methods.push(relation.serde(name));
         lookups.push(lookup);
         inverse_lookups.extend(relation.inverse_lookup(name, &columns)?);
-        markers.extend(relation.markers(name));
+        for marker in relation.markers(name) {
+            if !markers.iter().any(|known| known.repeats(&marker)) {
+                markers.push(marker);
+            }
+        }
         let (create, update) = relation.setters(name, &columns)?;
         create_setters.push(create);
         update_setters.extend(update);
@@ -237,7 +241,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
         }
     });
-    let markers = markers.into_values();
+    let markers = markers.into_iter().map(|marker| marker.tokens);
 
     let relation_idents: Vec<&Ident> = relations.iter().map(Relation::ident).collect();
     let column_idents: Vec<&Ident> = columns.iter().map(|column| &column.ident).collect();

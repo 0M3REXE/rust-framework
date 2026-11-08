@@ -168,11 +168,23 @@ impl<M: Model> CreateBuilder<M> {
         R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
     {
         let collected = self.collected(relation);
+        let inverse = relation.__relation().inverse();
         self.after(move |parent| {
+            // Each child holds its parent, without the parent's own relations, which hold the
+            // child, before the child's callbacks run...
+            let parent_model = inverse.map(|_| parent.__without_relations());
             let children: Vec<CreateBuilder<N>> = children
                 .into_iter()
                 .enumerate()
-                .map(|(index, child)| through(relation(parent), child, index))
+                .map(|(index, child)| {
+                    let mut child = through(relation(parent), child, index);
+                    if let (Some(inverse), Some(parent)) = (inverse, parent_model.clone()) {
+                        child
+                            .holds
+                            .push(Box::new(move |model| inverse.put(model, vec![parent])));
+                    }
+                    child
+                })
                 .collect();
             Box::pin(async move {
                 for child in children {
@@ -204,18 +216,9 @@ impl<M: Model> CreateBuilder<M> {
         let list = Arc::new(Mutex::new(Vec::new()));
         self.collected.push((id, Box::new(Arc::clone(&list))));
         let definition = relation.__relation();
-        let inverse = definition.inverse();
         let held = Arc::clone(&list);
         self.holds.push(Box::new(move |model| {
-            let mut related = std::mem::take(&mut *lock(&held));
-            // Each child holds its parent, without the parent's own relations, which hold the child...
-            if let Some(inverse) = inverse {
-                let parent = model.__without_relations();
-                for child in &mut related {
-                    inverse.put(child, vec![parent.clone()])?;
-                }
-            }
-            definition.put(model, related)
+            definition.put(model, std::mem::take(&mut *lock(&held)))
         }));
         list
     }

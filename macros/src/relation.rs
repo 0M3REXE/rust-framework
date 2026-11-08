@@ -133,6 +133,22 @@ pub(crate) struct Relation {
     serde: Serde,
 }
 
+/// A marker trait's impl for a relation, such as `impl __BelongsTo<User> for Post {}`.
+pub(crate) struct Marker {
+    marker: &'static str,
+    /// The related model's path, as its segments.
+    path: Vec<String>,
+    pub(crate) tokens: TokenStream,
+}
+
+impl Marker {
+    /// Whether `other` implements the same trait for the same model, which may be written as a
+    /// longer path, such as `User` and `crate::models::User`. Two impls of one would conflict.
+    pub(crate) fn repeats(&self, other: &Self) -> bool {
+        self.marker == other.marker && (self.path.ends_with(&other.path) || other.path.ends_with(&self.path))
+    }
+}
+
 impl Relation {
     /// The relation that `field` declares, if it has a relation attribute, which this removes. When
     /// the model derives serde's traits, it marks the field to flatten into the model's map
@@ -376,21 +392,33 @@ impl Relation {
     }
 
     /// The traits that mark the model as having a relation of this kind to the related model, such
-    /// as `__BelongsTo<User>`, which factories' bounds check, each with the related model's tokens
-    /// to tell repeated markers apart.
-    pub(crate) fn markers(&self, model: &Ident) -> Vec<(String, TokenStream)> {
+    /// as `__BelongsTo<User>`, which factories' bounds check.
+    pub(crate) fn markers(&self, model: &Ident) -> Vec<Marker> {
         let markers = match self.kind {
-            Kind::BelongsTo => vec![quote!(__BelongsTo)],
-            Kind::HasOne => vec![quote!(__Has)],
-            Kind::HasMany => vec![quote!(__Has), quote!(__HasMany)],
+            Kind::BelongsTo => vec!["__BelongsTo"],
+            Kind::HasOne => vec!["__Has"],
+            Kind::HasMany => vec!["__Has", "__HasMany"],
             Kind::BelongsToMany => vec![],
         };
         let related = &self.related;
+        // The path's segments without its leading `crate`, `self`, and `super`, so `User` and
+        // `crate::models::User` compare alike...
+        let path: Vec<String> = related
+            .to_string()
+            .split("::")
+            .map(|segment| segment.trim().to_owned())
+            .filter(|segment| !matches!(segment.as_str(), "" | "crate" | "self" | "super"))
+            .map(|segment| if segment == "Self" { model.to_string() } else { segment })
+            .collect();
         markers
             .into_iter()
             .map(|marker| {
-                let key = format!("{marker} {related}");
-                (key, quote!(impl ::laravel::model::#marker<#related> for #model {}))
+                let trait_name = format_ident!("{marker}");
+                Marker {
+                    marker,
+                    path: path.clone(),
+                    tokens: quote!(impl ::laravel::model::#trait_name<#related> for #model {}),
+                }
             })
             .collect()
     }

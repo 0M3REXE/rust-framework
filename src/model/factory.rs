@@ -69,7 +69,8 @@ impl<M: Model> Factory<M> {
     /// `#[has_many]` or `#[belongs_to_many]` relation. Through a `#[belongs_to_many]` relation,
     /// `children` may also be models that exist, and a pair of either and the values of their join
     /// rows, such as `(&tags, db::values! { pinned: true })`. Each created child holds the new row
-    /// in its `#[belongs_to]` relation back to it, when its model declares one.
+    /// in its `#[belongs_to]` relation back to it, when its model declares one, before the child's
+    /// [`after_creating`](Self::after_creating) callbacks run.
     ///
     /// # Panics
     /// The compiler rejects a relation and children that don't fit, except when the model has

@@ -31,8 +31,9 @@ pub struct Post {
     pub published_at: Option<Timestamp>,
     #[belongs_to]
     pub user: BelongsTo<User>,
+    // The full path names `User` too, as an app may, so the model's relations to it must compile...
     #[belongs_to]
-    pub editor: BelongsTo<Option<User>>,
+    pub editor: BelongsTo<Option<crate::model_factories::User>>,
     #[has_many]
     pub comments: HasMany<Comment>,
     #[belongs_to_many]
@@ -410,7 +411,13 @@ async fn after_creating_runs_with_the_loaded_model_and_can_roll_back() -> larave
             migrate().await?;
 
             let user = User::factory()
-                .has(User::posts, Post::factory().count(2))
+                .has(
+                    User::posts,
+                    Post::factory().count(2).after_creating(|post| async move {
+                        assert_eq!(post.user.id, post.user_id, "a child's callback sees its parent");
+                        Ok(())
+                    }),
+                )
                 .after_creating(|user| async move {
                     assert_eq!(user.posts.len(), 2);
                     Ok(())
