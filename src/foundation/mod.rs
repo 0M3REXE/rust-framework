@@ -670,15 +670,18 @@ impl ApplicationBuilder {
     /// When the application boots, it borrows a numbered copy of the default connection's
     /// database, such as `laravel_test_1`, that no other running test uses. Laravel creates
     /// the copy if it doesn't exist. It rebuilds the copy as `migrate:fresh` does when the
-    /// migrations changed or a previous test committed to it. Each connection runs the test on one
+    /// application has recompiled since the copy was built, or a previous test committed to it.
+    /// Each connection runs the test on one
     /// physical connection, inside a transaction that's never committed. The application's own
     /// transactions are savepoints in it, and `db::after_commit` callbacks run when they commit.
     /// An in-memory SQLite database starts empty, so each test migrates its own.
     ///
     /// Lock files in the temporary directory mark the copies in use, so tests in other threads and
-    /// processes, under `cargo test` or `cargo nextest`, borrow other copies. A changed migration is
-    /// detected from its file alone. After changing code that a migration calls, drop the numbered
-    /// copies, or delete the numbered SQLite files, and the next tests rebuild them.
+    /// processes, under `cargo test` or `cargo nextest`, borrow other copies. Each
+    /// [`migrations!`](crate::db::migrations!) call records a number that's new each time its crate
+    /// compiles, so any change to the application's code, or to a dependency, rebuilds the copies
+    /// on the next run. Editing only the tests doesn't. To rebuild them anyway, such as after
+    /// changing a file that a migration reads, touch a source file such as `src/app.rs`.
     ///
     /// Inside the transaction:
     ///

@@ -138,7 +138,7 @@ fn a_database_that_a_test_committed_to_is_rebuilt_for_the_next_test() -> laravel
 }
 
 #[test]
-fn changed_migrations_rebuild_the_database() -> laravel::Result<()> {
+fn a_new_build_of_the_migrations_rebuilds_the_database() -> laravel::Result<()> {
     let root = TempDir::new("refresh-changed");
     let url = sqlite(&root);
     let tables = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('users', 'audits')";

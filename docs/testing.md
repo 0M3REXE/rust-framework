@@ -477,7 +477,13 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-Each test borrows a numbered copy of that database, such as `laravel_test_1`, that no other running test uses, so tests run in parallel. Laravel creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases. It runs your migrations again when they change.
+Each test borrows a numbered copy of that database, such as `laravel_test_1`, that no other running test uses, so tests run in parallel. Laravel creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases.
+
+The copies stay between test runs, so a run doesn't migrate them again unless something changed. When you change your application's code, including a migration, Laravel drops each copy's tables and runs your migrations again the first time a test borrows it. Changing only your tests doesn't rebuild them. To rebuild the copies anyway, such as after editing a file that a migration reads, touch a source file before you run your tests:
+
+```shell
+touch src/app.rs && cargo test
+```
 
 Each test runs in a transaction that's never committed, so its changes disappear when the test ends. Keep these differences in mind:
 

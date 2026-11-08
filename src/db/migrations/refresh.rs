@@ -6,9 +6,11 @@
 //! in a transaction that begins as it connects and never commits, so the slot is unchanged when
 //! the test gives it back.
 //!
-//! A slot holds one row: the fingerprint of the migrations that built it. A test deletes the row
-//! inside its transaction. When the delete finds no row, the migrations changed, or something
-//! committed a previous test's transaction, such as DDL on MySQL, and the test rebuilds the slot.
+//! A slot holds one row: the fingerprint of the build that built it. Each `migrations!` call writes
+//! a number that's new each time its crate compiles, so any change to the application's code, a
+//! migration included, changes the fingerprint. A test deletes the row inside its transaction.
+//! When the delete finds no row, the application has recompiled, or something committed a previous
+//! test's transaction, such as DDL on MySQL, and the test rebuilds the slot.
 //!
 //! Booting the application prepares the slot. From then on, test mode lives in the connection's
 //! pools, which [`Mode::Test`] builds. Queries and transactions don't know about it.
@@ -102,17 +104,15 @@ pub(in crate::db) async fn refresh(manager: &DatabaseManager, migrations: &Migra
     ))
 }
 
-/// A hash of every migration's name and contents, which changes when a migration is added,
-/// removed or edited.
+/// A hash of the builds of the crates that registered migrations, which changes whenever one of
+/// them recompiles.
 fn fingerprint(migrations: &Migrations) -> String {
-    let bytes = migrations.by_name().into_values().flat_map(|migration| {
-        let name = migration.name.bytes().chain([0]);
-        name.chain(migration.checksum.to_le_bytes())
-    });
-    format!("{:016x}", fnv1a(bytes))
+    let mut builds = migrations.builds.clone();
+    builds.sort_unstable();
+    format!("{:016x}", fnv1a(builds.iter().flat_map(|build| build.to_le_bytes())))
 }
 
-/// The 64-bit FNV-1a hash, which `migrations!` also computes for each file.
+/// The 64-bit FNV-1a hash.
 fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
     bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)

@@ -53,6 +53,8 @@ pub(crate) use commands::register as register_commands;
 #[derive(Clone, Debug, Default)]
 pub struct Migrations {
     migrations: Vec<Migration>,
+    /// One number for each `migrations!` call, new each time its crate compiles.
+    builds: Vec<u64>,
 }
 
 impl Migrations {
@@ -66,13 +68,17 @@ impl Migrations {
     /// ```
     pub fn add(&mut self, migrations: Self) -> &mut Self {
         self.migrations.extend(migrations.migrations);
+        self.builds.extend(migrations.builds);
         self
     }
 
     #[doc(hidden)]
     #[must_use]
-    pub fn __new(migrations: Vec<Migration>) -> Self {
-        Self { migrations }
+    pub fn __new(build: u64, migrations: Vec<Migration>) -> Self {
+        Self {
+            migrations,
+            builds: vec![build],
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -107,16 +113,14 @@ impl Migrations {
 #[derive(Clone, Copy, Debug)]
 pub struct Migration {
     name: &'static str,
-    /// The file's FNV-1a hash, which tells a test that refreshes the database that it changed.
-    checksum: u64,
     step: Step,
 }
 
 impl Migration {
     #[doc(hidden)]
     #[must_use]
-    pub const fn __new(name: &'static str, checksum: u64, step: Step) -> Self {
-        Self { name, checksum, step }
+    pub const fn __new(name: &'static str, step: Step) -> Self {
+        Self { name, step }
     }
 }
 
