@@ -1,7 +1,9 @@
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, create, factory, model};
+use laravel::model::{
+    BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, LoadRelations, create, factory, model,
+};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -575,6 +577,56 @@ async fn has_one_creates_one_model_that_holds_its_parent() -> laravel::Result<()
                 message.contains("is a `#[has_one]` relation, so `has` takes one factory"),
                 "{message}"
             );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn load_missing_keeps_the_relations_a_factory_wrote() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+            let held = User::factory()
+                .has(User::posts, Post::factory().count(2))
+                .create()
+                .await?;
+            let other = User::factory().create().await?;
+            create!(Post {
+                title: "Later",
+                user: &held
+            })
+            .await?;
+            create!(Post {
+                title: "Theirs",
+                user: &other
+            })
+            .await?;
+
+            let mut users = vec![held, User::find_or_fail(other.id).await?];
+            users.load_missing(User::posts).await?;
+
+            assert_eq!(
+                users[0].posts.len(),
+                2,
+                "the factory's posts stay, without the later post"
+            );
+            let titles: Vec<&str> = users[1].posts.iter().map(|post| post.title.as_str()).collect();
+            assert_eq!(titles, ["Theirs"]);
+
+            // Each post holds the user the factory gave it, so a rename in the table doesn't reach it...
+            db::table("users")
+                .filter(db::col("id").eq(users[0].id))
+                .update(db::values! { name: "Renamed" })
+                .await?;
+            let mut posts: Vec<Post> = users[0].posts.iter().cloned().collect();
+            posts.load_missing(Post::user).await?;
+            assert!(posts.iter().all(|post| post.user.name == users[0].name));
+
+            let mut post = posts.remove(0);
+            post.load(Post::user).await?;
+            assert_eq!(post.user.name, "Renamed", "`load` reads the table again");
 
             Ok(())
         })
