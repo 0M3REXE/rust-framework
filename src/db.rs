@@ -89,7 +89,7 @@ pub use self::neutral::{
 };
 pub use self::query::{Query, ResultSet};
 #[doc(hidden)]
-pub use self::seeders::{__Seeder, __seed};
+pub use self::seeders::{__Seeder, __seed, Seeders};
 pub use self::transaction::Transaction;
 pub use crate::__db_values as values;
 /// Derive binding and decoding for a fieldless enum, stored as text.
@@ -362,9 +362,12 @@ pub use laravel_rust_macros::raw;
 /// - `without_events` runs the seeder, and every seeder it calls, inside
 ///   [`model::without_events`](crate::model::without_events).
 ///
-/// A package's seeders are discovered when its provider calls
-/// [`Registrar::discover`](crate::container::Registrar::discover). Two discovered seeders with one
-/// name, or two defaults, stop the application from starting.
+/// A package's seeders aren't discovered, even when its provider calls
+/// [`Registrar::discover`](crate::container::Registrar::discover). Call them from the application's
+/// seeders, or pass them to the testing helpers. To discover another crate's seeders, such as an
+/// application's with another library name, use
+/// [`with_seeders`](crate::foundation::ApplicationBuilder::with_seeders). Two discovered seeders with
+/// one name, or two defaults, stop the application from starting.
 pub use laravel_rust_macros::seeder;
 #[doc(hidden)]
 pub use serde::Serialize as __Serialize;

@@ -612,6 +612,19 @@ impl ApplicationBuilder {
         self.registration(|app, config| configure(&mut app.commands, config))
     }
 
+    /// Add seeders that `db:seed` can run by name, with the final configuration. Applications
+    /// discover the seeders in their `app` crate. Package providers can't add seeders.
+    ///
+    /// ```
+    /// laravel::Application::configure().with_seeders(|seeders, _| {
+    ///     seeders.discover(env!("CARGO_CRATE_NAME"));
+    /// });
+    /// ```
+    #[cfg(feature = "database")]
+    pub fn with_seeders(self, configure: impl FnOnce(&mut crate::db::Seeders, &Config) + 'static) -> Self {
+        self.registration(|app, config| configure(&mut app.seeders, config))
+    }
+
     /// Append scheduled tasks after every provider's and the application's
     /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) function's, with final configuration.
     /// The application's `schedule:run` command runs due tasks concurrently, unless they're

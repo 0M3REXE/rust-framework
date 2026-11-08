@@ -521,9 +521,10 @@ impl Registrar {
 
     /// Discovers and registers a crate's [`#[singleton]`](macro@super::singleton) functions and [`#[derive(Service)]`](derive@super::Service)
     /// types, its [`#[listener]`](crate::event::listener) functions, its
-    /// [command functions](macro@crate::console::command), its
-    /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) functions, and its
-    /// [`#[seeder]`](macro@crate::db::seeder) functions.
+    /// [command functions](macro@crate::console::command), and its
+    /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) functions. It leaves out the crate's
+    /// [`#[seeder]`](macro@crate::db::seeder) functions, which only the application discovers, with
+    /// [`with_seeders`](crate::foundation::ApplicationBuilder::with_seeders).
     ///
     /// Applications discover the `app` crate automatically. They register its services after
     /// providers register theirs and before `with_services` callbacks, and its listeners as
@@ -546,8 +547,6 @@ impl Registrar {
         self.events.discover(crate_name);
         self.commands.discover(crate_name);
         self.schedule.discover(crate_name, &self.config);
-        #[cfg(feature = "database")]
-        self.seeders.discover(crate_name);
 
         self
     }

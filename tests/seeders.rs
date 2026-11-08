@@ -1,5 +1,5 @@
-//! Every seeder in this crate lives here, because an application that discovers the crate
-//! discovers them all, and only one may be the default.
+//! Every seeder in this crate lives here, because an application that discovers the crate's
+//! seeders discovers them all, and only one may be the default.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -111,6 +111,9 @@ fn configure(env: Env) -> ApplicationBuilder {
         .with_services(|app| {
             app.discover(env!("CARGO_CRATE_NAME"));
         })
+        .with_seeders(|seeders, _| {
+            seeders.discover(env!("CARGO_CRATE_NAME"));
+        })
 }
 
 /// A console application on an in-memory database that every command shares.
@@ -201,6 +204,21 @@ async fn an_unknown_seeder_fails_before_seeding_and_lists_the_seeders() {
         .assert_failed()
         .assert_error_output_contains("seeder `admin` isn't defined; the seeders are `admins`, `authors`, `base`");
     app.command("migrate:fresh --seeder=admin").await.assert_failed();
+}
+
+#[tokio::test]
+async fn a_crate_discovered_by_a_provider_adds_no_seeders() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_ENV", "local")]))
+        .with_services(|app| {
+            app.discover(env!("CARGO_CRATE_NAME"));
+        })
+        .create();
+
+    app.command("db:seed admins")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("there are no seeders");
 }
 
 #[tokio::test]

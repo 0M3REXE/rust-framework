@@ -31,19 +31,28 @@ pub struct __Seeder {
 }
 inventory::collect!(__Seeder);
 
-/// The seeders of the crates the application discovers, by name.
+/// The seeders that `db:seed` and `migrate --seed` can run by name. Applications discover the
+/// seeders in their `app` crate, and add others with
+/// [`with_seeders`](crate::foundation::ApplicationBuilder::with_seeders).
 #[derive(Debug, Default)]
-pub(crate) struct Seeders {
+pub struct Seeders {
     seeders: BTreeMap<&'static str, &'static __Seeder>,
     discovered: HashSet<String>,
     conflicts: Vec<String>,
 }
 
 impl Seeders {
-    /// Register a crate's seeders. Discovering a crate again does nothing.
-    pub(crate) fn discover(&mut self, crate_name: &str) {
+    /// Add the [`#[seeder]`](macro@crate::db::seeder) functions of the crate named `crate_name`.
+    /// Discovering a crate again does nothing. Returns `self` for more crates.
+    ///
+    /// ```
+    /// laravel::Application::configure().with_seeders(|seeders, _| {
+    ///     seeders.discover(env!("CARGO_CRATE_NAME"));
+    /// });
+    /// ```
+    pub fn discover(&mut self, crate_name: &str) -> &mut Self {
         if !self.discovered.insert(crate_name.to_owned()) {
-            return;
+            return self;
         }
 
         let mut seeders: Vec<_> = inventory::iter::<__Seeder>
@@ -61,6 +70,8 @@ impl Seeders {
                 ));
             }
         }
+
+        self
     }
 
     /// Fails when two seeders share a name, or more than one is the default.
