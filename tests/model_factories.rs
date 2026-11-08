@@ -604,7 +604,7 @@ async fn load_missing_keeps_the_relations_a_factory_wrote() -> laravel::Result<(
             })
             .await?;
 
-            let mut users = vec![held, User::find_or_fail(other.id).await?];
+            let mut users = [held, User::find_or_fail(other.id).await?];
             users.load_missing(User::posts).await?;
 
             assert_eq!(
