@@ -289,7 +289,7 @@ invalid!(name => "This name is already in use.");
 <a name="flash-data"></a>
 ### Flash data
 
-After a form saves, you'll often want to tell the user it worked, with a toast or a banner. Flash the message with `inertia::flash`. The next page receives it in its `flash` field rather than its props, so the message doesn't come back when the user returns to the page through their browser history:
+After a form saves, you'll often want to tell the user it worked, with a toast or a banner. Flash the message with `inertia::flash`, which works like [session flash data](session.md#flash-data). The next page receives it in its `flash` field rather than its props, so the message doesn't come back when the user returns to the page through their browser history:
 
 ```rust
 use laravel::inertia;
