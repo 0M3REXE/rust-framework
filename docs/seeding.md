@@ -103,8 +103,6 @@ pub use posts::posts;
 pub use roles::roles;
 ```
 
-Two seeders with the same name, or two marked `default`, stop your application from starting.
-
 <a name="using-model-factories"></a>
 ### Using model factories
 
@@ -129,12 +127,12 @@ pub async fn posts() -> laravel::Result<()> {
 }
 ```
 
-A factory hashes each password once, so seeding a thousand users costs one bcrypt hash. For thousands of rows that you don't need back as models, use the factory's [`insert`](factories.md#inserting-many-rows), which writes them in a few statements.
+When you seed thousands of rows and don't need them back as models, use the factory's [`insert`](factories.md#inserting-many-rows) instead of `create`. It writes the rows in a few statements instead of one per row.
 
 <a name="calling-additional-seeders"></a>
 ### Calling additional seeders
 
-To run one seeder from another, call it. Your `database` seeder can then run every other seeder in the order you choose:
+As your seed data grows, you may split it into several seeders, so that no single one gets too long. To run one seeder from another, call it. Your `database` seeder can then run every other seeder in the order you choose:
 
 ```rust
 /// Seed the application's database.
@@ -148,7 +146,7 @@ pub async fn database() -> laravel::Result<()> {
 }
 ```
 
-Each seeder runs at most once each time you seed. When it's called again, it returns without running. So a seeder may call the seeders it depends on, and the rows they write still appear once. Here, `comments` needs posts, and runs `posts` itself when you seed only the comments:
+Each seeder runs at most once each time you seed, even when two seeders call it. So a seeder may call the seeders it depends on, and their rows still appear once. Here, `comments` needs posts, so it runs `posts` itself when you seed only the comments:
 
 ```rust
 // database/seeders/comments.rs
@@ -182,7 +180,7 @@ Seeding fifty users shouldn't send fifty welcome emails. `#[seeder(without_event
 
 A seeder that inserts the same user twice fails on the `email` column's unique index. To make a seeder safe to run again, find or create its rows with [`first_or_create`](models.md#finding-or-creating-models), `update_or_create`, or `upsert`, as the skeleton's `database` seeder does. Do this for any seeder you run in production, such as one that adds new roles.
 
-When the create comes from a factory, as the skeleton's does, set the condition's columns in it too. The factory's values replace the condition's, so without `email: "test@example.com"`, each run would create a user with a new random email.
+When the new row comes from a factory, as the skeleton's does, set the columns you search by in the factory too. Without `email: "test@example.com"`, the factory would give each new user a random email, and every run would create another one.
 
 Data that your code needs before it can run, such as a row it reads on every request, belongs in a [migration](migrations.md), which runs once per database and runs in every deploy.
 
@@ -196,7 +194,7 @@ cargo run -- db:seed
 cargo run -- db:seed posts
 ```
 
-Each run is one transaction, so if a seeder fails, nothing it or any other seeder wrote is kept. Fix the seeder, and run it again. `db:seed` prints a line for each seeder as it finishes, with how long it took. The seeder you ran finishes last, after the seeders it calls:
+`db:seed` prints a line for each seeder as it finishes, with how long it took:
 
 ```text
 ◆ roles  2.1ms
@@ -206,13 +204,9 @@ Each run is one transaction, so if a seeder fails, nothing it or any other seede
 ◆ Database seeded.
 ```
 
-A misspelled name fails before anything is written, and the error lists your seeders.
+Each run is one transaction, so if a seeder fails, nothing it or any other seeder wrote is kept. Fix the seeder, and run it again. On MySQL, `TRUNCATE` and statements such as `CREATE TABLE` commit the transaction early, so the rows written before them stay.
 
-Every query on the seeded connection joins the transaction. A few things behave differently inside one:
-
-- On MySQL, a statement that changes a table, such as `CREATE TABLE` or `TRUNCATE`, commits the transaction, so a failure after it keeps the rows before it.
-- To insert rows before the rows they reference, wrap the work in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off). On PostgreSQL, this works only for foreign keys created with `.deferrable()`.
-- Jobs dispatched [after commit](database.md#transactions) are dispatched once every seeder finishes.
+When foreign keys get in the way of the order you want to insert rows, wrap the work in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off). On PostgreSQL, this works only for foreign keys created with `.deferrable()`.
 
 <a name="seeding-after-migrating"></a>
 ### Seeding after migrating
