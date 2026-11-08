@@ -447,7 +447,7 @@ Most applications should keep the queue, so a Reverb outage doesn't fail the req
 <a name="testing"></a>
 ## Testing
 
-`broadcast::fake()` records broadcasts instead of publishing them. It checks each broadcast as publishing does, so an invalid channel name or an undefined connection still fails the dispatch. The event's listeners still run:
+`broadcast::fake()` records broadcasts instead of publishing them. The event's listeners still run:
 
 ```rust
 use laravel::broadcast;

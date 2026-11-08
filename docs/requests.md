@@ -323,7 +323,7 @@ pub async fn import(request: Request) -> laravel::Result<String> {
 }
 ```
 
-A body that isn't JSON is a `400` error. JSON that doesn't fit the type is a `422` error that names the field, such as "The 1.sku field is required." The default middleware trim and convert a JSON object, as they do input, but leave a list or a single value as it was sent.
+A body that isn't JSON is a `400` error. JSON that doesn't fit the type is a `422` error that names the field, such as "The 1.sku field is required."
 
 When you need the exact bytes the client sent, such as to verify a webhook's signature, use `content`. It returns `None` for `multipart/form-data` bodies:
 

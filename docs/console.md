@@ -342,8 +342,6 @@ To show a titled message on stderr, such as the next steps after an install, use
 console.note("Next steps", "Review your configuration, then run the import.");
 ```
 
-When output is redirected, and in tests, the console writes plain text without colors or markers.
-
 <a name="styled-text"></a>
 ### Styled text
 

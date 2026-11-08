@@ -26,10 +26,8 @@ const SUMMARY_LENGTH: usize = 2000;
 
 /// The application's response to a [`TestRequest`](super::TestRequest), with assertions.
 ///
-/// Each assertion returns the response, so assertions chain. A failing assertion panics with a
-/// message that shows the response's status, the start of its body, the error it was rendered
-/// for, if any, and the validation errors it left in the session. Assertions borrow the response, so bind it to read its body or send
-/// its cookies afterward:
+/// Each assertion returns the response, so assertions chain. Assertions borrow the response, so
+/// bind it to read its body or send its cookies afterward:
 ///
 /// ```no_run
 /// use laravel::testing::MakesHttpRequests;
