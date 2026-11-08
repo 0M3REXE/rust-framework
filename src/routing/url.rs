@@ -7,10 +7,10 @@ use crate::error::Result;
 /// The absolute URL of the route a handler handles.
 ///
 /// Parameters fill domain placeholders first, then the path. Pass a single value, a tuple of
-/// values in order, or `[("name", value)]` pairs. Named parameters that
-/// aren't in the domain or URI are added to the query string. Trailing optional
-/// parameters may be omitted, and a `None` omits its parameter, but an optional segment in the
-/// middle can't be skipped. Values are percent-encoded.
+/// values in order, or `[("name", value)]` pairs. Named parameters that aren't in the domain or
+/// URI become the query string. You may leave out trailing optional parameters, and a `None`
+/// leaves out its parameter, but you can't skip an optional segment in the middle. Each value is
+/// percent-encoded.
 ///
 /// A route with a domain takes the URL's host from its domain. Its domain parameters are never
 /// taken from the current request, so always pass them, and each must be a single host label.
@@ -27,19 +27,19 @@ use crate::error::Result;
 /// # }
 /// ```
 ///
-/// Links follow a route when its URI changes, and renaming or removing
-/// the route's handler is a compile error.
+/// Links follow a route when its URI changes, and renaming or removing the route's handler is a
+/// compile error.
 ///
 /// # Errors
 ///
-/// Fails when the handler handles no route, or routes with different URIs or domains,
-/// or when a parameter is missing or empty, or when there are more positional parameters than
-/// placeholders.
+/// Fails with a `500` when the handler handles no route, or routes with different URIs or
+/// domains. It also fails when a required parameter is missing or empty, when an optional
+/// parameter has a value but one before it doesn't, or when positional parameters outnumber
+/// the placeholders.
 ///
 /// # Panics
 ///
 /// Panics outside of the application. See [`Context`](crate::context::Context).
-/// Outside of a request, URLs start with `APP_URL`.
 #[track_caller]
 pub fn route<H, T>(handler: H, parameters: impl RouteParams) -> Result<String>
 where
@@ -58,11 +58,12 @@ pub(crate) fn route_to(handler: HandlerId, parameters: impl RouteParams) -> Resu
     Ok(destination.url())
 }
 
-/// The absolute URL of a path: `url("/about")` is `http://localhost/about`.
-/// Outside of a request, it starts with `APP_URL`.
+/// The absolute URL of a path: `to("/about")` is `http://localhost/about`.
 ///
-/// A URL, such as `https://laravel.com` or `mailto:taylor@laravel.com`, is
-/// returned unchanged. Trailing slashes are trimmed: `url("/")` is `http://localhost`.
+/// The URL starts with the current request's scheme and host, or with `APP_URL` outside of a
+/// request. A query string is kept. A URL, such as `https://laravel.com` or
+/// `mailto:taylor@laravel.com`, comes back unchanged. The path's slashes at either end are
+/// trimmed, so `to("/")` is `http://localhost`.
 ///
 /// # Panics
 ///
@@ -115,8 +116,8 @@ fn is_url(path: &str) -> bool {
 /// `vendor_asset("inspire", "inspire.css")` is
 /// `http://localhost/vendor/inspire/inspire.css?id=3f9a…`.
 ///
-/// The `id` is a hash of the file, so the URL changes when the file does,
-/// and browsers may cache it for good. A missing asset's URL has no `id`.
+/// The `id` is a hash of the file, so the URL changes when the file does, and browsers may cache
+/// it indefinitely. The URL of an asset that isn't registered has no `id`.
 ///
 /// # Panics
 ///
@@ -170,7 +171,7 @@ impl<T: RouteParam> RouteParam for Option<T> {
     }
 }
 
-/// Route parameters, by position and by name.
+/// Route parameters by position and by name, built from a [`RouteParams`] value.
 #[derive(Debug, Default)]
 pub struct Params {
     pub(crate) positional: Vec<String>,
@@ -187,8 +188,8 @@ impl Params {
     }
 }
 
-/// Values for a route's parameters: `()`, a single [`RouteParam`], tuples of
-/// them, and arrays or vectors of `(name, value)` pairs.
+/// Values for a route's parameters: `()`, a single [`RouteParam`], a tuple of two to four of
+/// them in order, or an array or vector of `(name, value)` pairs.
 pub trait RouteParams {
     #[doc(hidden)]
     fn into_params(self) -> Params;

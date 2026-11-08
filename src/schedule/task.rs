@@ -22,11 +22,12 @@ use crate::event::{Event, Listener};
 use crate::exceptions::panic;
 use crate::{Application, Result};
 
-/// One scheduled callback, application command, or external process.
+/// One scheduled callback, application command, program, or shell command.
 ///
-/// Configure through [`Schedule`](super::Schedule). Invalid definitions fail
-/// application creation. Tasks run concurrently unless marked [`sequential`](Self::sequential).
-/// The scheduler waits for all admitted tasks and their hooks before exiting.
+/// [`Schedule`](super::Schedule)'s methods return a `&mut Task`, which you chain to set the
+/// task's frequency, constraints, locks, output, and hooks. An invalid task stops the application
+/// from starting. Tasks run alongside each other unless marked [`sequential`](Self::sequential),
+/// and `schedule:run` waits for every task it starts, and its hooks, before it exits.
 pub struct Task {
     pub(super) description: String,
     pub(super) name: Option<String>,
@@ -112,7 +113,10 @@ impl Task {
         }
     }
 
-    /// Give this task a readable name for listings, events and diagnostics.
+    /// Name the task for `schedule:list`, events, and error messages.
+    ///
+    /// [`on_one_runner`](Self::on_one_runner) and
+    /// [`without_overlapping`](Self::without_overlapping) need a name on a callback.
     pub fn name(&mut self, name: impl Into<String>) -> &mut Self {
         let name = name.into();
         self.description.clone_from(&name);
@@ -120,8 +124,9 @@ impl Task {
         self
     }
 
-    /// Wait for this task and its hooks before admitting subsequent tasks.
-    /// It doesn't wait for concurrent tasks admitted earlier.
+    /// Finish this task and its hooks before starting the tasks scheduled after it.
+    ///
+    /// It doesn't wait for tasks scheduled before it that are still running.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -133,9 +138,11 @@ impl Task {
         self
     }
 
-    /// Elect one scheduler invocation to run this definition and its repeats for a UTC minute.
-    /// This needs a shared cache store that supports atomic locks. Callbacks must have an explicit name.
-    /// The election doesn't prevent overlap with the next minute's execution.
+    /// Run the task, and its sub-minute repeats, on only one server each minute.
+    ///
+    /// Needs a shared [cache store](super::Schedule::use_cache) that supports atomic locks. A
+    /// callback needs a [name](Self::name). This doesn't stop a run from overlapping the next
+    /// minute's run. Use [`without_overlapping`](Self::without_overlapping) for that.
     ///
     /// The first invocation to reach the task claims the minute with a cache lock that lasts an
     /// hour and isn't released when the task finishes. The others skip the task and dispatch
@@ -160,8 +167,10 @@ impl Task {
         self
     }
 
-    /// Skip execution while another invocation holds this definition's overlap lock.
-    /// The lock expires after 24 hours if it cannot be released. Callbacks require an explicit name.
+    /// Skip a run while an earlier run of the task still holds its overlap lock.
+    ///
+    /// The lock expires after 24 hours if it's never released. A callback needs a
+    /// [name](Self::name).
     ///
     /// The lock uses the same store and task identity as [`on_one_runner`](Self::on_one_runner).
     /// A crash leaves it in place until it expires, or until `schedule:clear-cache` releases it.
@@ -177,9 +186,12 @@ impl Task {
         self.without_overlapping_for(Duration::from_hours(24))
     }
 
-    /// Prevent overlapping executions with an explicit positive lock duration.
-    /// The task holds the lock through completion hooks, then releases it. The lock isn't renewed.
-    /// If it expires while the work still runs, another invocation can execute the task.
+    /// Skip a run while an earlier run holds the overlap lock, with a lock that expires after
+    /// `duration`.
+    ///
+    /// Takes a span such as `10.minutes()` or a `std::time::Duration`. The task holds the lock
+    /// through its hooks, then releases it. The lock isn't renewed, so if it expires while the
+    /// task still runs, another run can start.
     ///
     /// ```
     /// use laravel::time::ToSpan;
@@ -192,8 +204,17 @@ impl Task {
         self
     }
 
-    /// Append exact process arguments, without quoting, expansion or shell parsing.
-    /// Callbacks and shell commands don't accept arguments.
+    /// Add arguments to an application command or a program, passed exactly as given.
+    ///
+    /// Nothing quotes, expands, or splits them, so they suit values the application computes.
+    /// Arguments on a callback or a shell command stop the application from starting.
+    ///
+    /// ```
+    /// laravel::Application::configure().with_schedule(|schedule, config| {
+    ///     let team = format!("--team={}", config.app.name);
+    ///     schedule.command("reports:send").args([team]).weekly();
+    /// });
+    /// ```
     pub fn args<I, S>(&mut self, arguments: I) -> &mut Self
     where
         I: IntoIterator<Item = S>,
@@ -203,7 +224,9 @@ impl Task {
         self
     }
 
-    /// Run only in the named application environments. An empty list allows all environments.
+    /// Run only in these application environments, such as `["production"]`.
+    ///
+    /// An empty list runs the task in every environment, the default.
     pub fn environments<I, S>(&mut self, environments: I) -> &mut Self
     where
         I: IntoIterator<Item = S>,
@@ -213,9 +236,11 @@ impl Task {
         self
     }
 
-    /// Run only within an inclusive UTC `HH:MM` window, including overnight windows.
-    /// Windows compare the invocation's minute, so `between("08:00", "17:00")` includes
-    /// the `17:00` run and its sub-minute repeats.
+    /// Run only between two UTC `HH:MM` times, inclusive.
+    ///
+    /// A window may cross midnight, such as `between("22:00", "02:00")`. The window compares the
+    /// minute `schedule:run` started in, so `between("08:00", "17:00")` includes the `17:00` run
+    /// and its sub-minute repeats. An invalid time stops the application from starting.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -226,7 +251,8 @@ impl Task {
         self.window(start.as_ref(), end.as_ref(), true)
     }
 
-    /// Skip an inclusive UTC `HH:MM` window, including overnight windows.
+    /// Skip runs between two UTC `HH:MM` times, inclusive, as [`between`](Self::between) reads
+    /// them.
     pub fn unless_between(&mut self, start: impl AsRef<str>, end: impl AsRef<str>) -> &mut Self {
         self.window(start.as_ref(), end.as_ref(), false)
     }
@@ -239,8 +265,11 @@ impl Task {
         self
     }
 
-    /// Add an async predicate returning `bool` or `laravel::Result<bool>`.
-    /// Every `when` predicate must pass. Service dependencies resolve when the scheduler checks the task.
+    /// Run the task only when an async predicate returns `true`.
+    ///
+    /// The predicate returns `bool` or `laravel::Result<bool>`, and may take `Inject<T>` services
+    /// and `Section<T>` config sections, resolved when the scheduler checks the task. Every
+    /// `when` predicate must pass. A predicate's error fails the task.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -257,7 +286,10 @@ impl Task {
         self
     }
 
-    /// Skip when this async predicate is true. All `when` predicates run before `skip` predicates.
+    /// Skip the task when an async predicate returns `true`.
+    ///
+    /// Takes the same predicates as [`when`](Self::when). Every `when` predicate runs before any
+    /// `skip` predicate.
     pub fn skip<H, Args>(&mut self, filter: H) -> &mut Self
     where
         H: Callback<Args>,
@@ -268,7 +300,7 @@ impl Task {
         self
     }
 
-    /// Run an async callback before execution. A failure prevents the task from starting.
+    /// Run an async callback before the task. Its error stops the task from running and fails it.
     pub fn before<H, Args>(&mut self, callback: H) -> &mut Self
     where
         H: Callback<Args>,
@@ -279,9 +311,11 @@ impl Task {
         self
     }
 
-    /// Run after an execution attempt, including failed before hooks and task errors.
-    /// Handlers take `Event<TaskResult>`, then optional `Inject<T>` services and `Section<T>` config
-    /// sections. Completion hooks run in order, and one hook's error doesn't stop the next.
+    /// Run a hook after the task runs, whether it succeeds or fails, including when a `before`
+    /// callback fails.
+    ///
+    /// The hook takes `Event<TaskResult>`, then any `Inject<T>` services and `Section<T>` config
+    /// sections. Hooks run in the order you add them, and one hook's error doesn't stop the next.
     ///
     /// ```
     /// use laravel::{event::Event, schedule::TaskResult};
@@ -298,7 +332,9 @@ impl Task {
         self.hook(HookOn::Completion, hook)
     }
 
-    /// Run when execution succeeds, regardless of failures in other completion hooks.
+    /// Run a hook after the task succeeds, as [`after`](Self::after) does.
+    ///
+    /// Another hook's error doesn't stop it.
     pub fn on_success<H, Args>(&mut self, hook: H) -> &mut Self
     where
         H: Listener<TaskResult, Args>,
@@ -306,7 +342,9 @@ impl Task {
         self.hook(HookOn::Success, hook)
     }
 
-    /// Run when execution fails. Completion-hook failures do not change which hooks are selected.
+    /// Run a hook after the task fails, as [`after`](Self::after) does.
+    ///
+    /// Only the task's own outcome decides it. Another hook's error doesn't trigger it.
     pub fn on_failure<H, Args>(&mut self, hook: H) -> &mut Self
     where
         H: Listener<TaskResult, Args>,
@@ -329,14 +367,18 @@ impl Task {
         self
     }
 
-    /// Overwrite a process output file, merging stdout and stderr. Relative paths use the base path.
-    /// The scheduler doesn't capture callback output, so callbacks should use application logging.
+    /// Write a process's standard output and standard error to a file, replacing its contents.
+    ///
+    /// A relative path resolves against the application's base path. Without it, the output is
+    /// discarded. A callback has no output to send, so an output file on one stops the application
+    /// from starting. Log from the callback instead.
     pub fn send_output_to(&mut self, path: impl Into<PathBuf>) -> &mut Self {
         self.output = Some((path.into(), OutputMode::Overwrite));
         self
     }
 
-    /// Append process stdout and stderr to a file rather than overwriting it.
+    /// Append a process's standard output and standard error to a file, as
+    /// [`send_output_to`](Self::send_output_to) does without replacing the contents.
     pub fn append_output_to(&mut self, path: impl Into<PathBuf>) -> &mut Self {
         self.output = Some((path.into(), OutputMode::Append));
         self
@@ -363,14 +405,9 @@ impl Task {
         }
         if let Action::Command(name) = &self.action {
             let definition = commands.definition();
-            let command = definition.find_subcommand(name).ok_or_else(|| {
-                let hint = if name.contains(char::is_whitespace) {
-                    "; pass its arguments separately with `args`"
-                } else {
-                    ""
-                };
-                format!("application command `{name}` isn't registered{hint}")
-            })?;
+            let command = definition
+                .find_subcommand(name)
+                .ok_or_else(|| format!("application command `{name}` isn't registered"))?;
             if matches!(
                 command.get_name(),
                 "schedule:run" | "schedule:work" | "schedule:list" | "schedule:clear-cache"

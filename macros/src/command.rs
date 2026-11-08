@@ -205,7 +205,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
                 let span = ty.span();
                 let ty = in_module(quote!(#ty));
                 resolve.push(quote_spanned! {span=>
-                    let #binding: #ty = <#ty as ::laravel::container::__Injectable>::resolve(::core::any::type_name::<Self>()).await?;
+                    let #binding: #ty = <#ty as ::laravel::container::__Injectable>::resolve(::core::any::type_name_of_val(&super::#name)).await?;
                 });
                 quote!(#binding)
             }
@@ -264,7 +264,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         ::laravel::__inventory::submit! {
             ::laravel::console::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
-                name: || ::std::any::type_name::<#path>(),
+                name: || ::core::any::type_name_of_val(&#name),
                 definition: || <#path as ::laravel::console::clap::CommandFactory>::command(),
                 register: |__laravel_commands| { __laravel_commands.add::<#path>(); },
             }

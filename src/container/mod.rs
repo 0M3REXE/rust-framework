@@ -1,19 +1,60 @@
-//! The service container: how providers share services, such as clients
-//! and connection pools, with the rest of the application.
+//! The service container, which builds the application's services and shares
+//! them with the code that needs them.
 //!
-//! Services go through two phases, each with its own type:
+//! Your application holds long-lived values, such as API clients and connection
+//! pools, that handlers shouldn't build on every request. Register each one once,
+//! and the container builds it the first time something asks for it:
 //!
-//! 1. **Register.** Providers declare services on a [`Registrar`]. Nothing
-//!    is built yet.
-//! 2. **Resolve.** A singleton is built once and shared from then on. A transient
-//!    binding is built on every resolution. A factory resolves the services it needs from its
-//!    [`Container`]. A missing service, a cycle or a failing factory fails that
-//!    resolution, and the next resolution tries a failed build again.
+//! - [`#[singleton]`](singleton) turns an async function into the factory of the
+//!   service it returns, and [`#[derive(Service)]`](derive@Service) builds a struct
+//!   from its fields. The application finds both without registration.
+//! - [`Registrar`] registers services from a provider or `with_services`, with
+//!   [`instance`](Registrar::instance), [`singleton`](Registrar::singleton) and
+//!   [`bind`](Registrar::bind).
+//! - Handlers take an [`Inject`] argument. Other code calls [`resolve`], and
+//!   factories and boot hooks use their [`Container`].
 //!
-//! When the application boots, providers' boot hooks receive a [`Container`]
-//! too, to validate services and initialize integrations. Handlers take an [`Inject`]
-//! argument. Middleware and anything else running in the application call
-//! [`resolve`].
+//! A singleton is built once and shared. A transient service is built on every
+//! resolution. A missing service, a cycle or a failing factory fails that
+//! resolution, and the next resolution builds a failed service again. A task that a factory
+//! spawns with [`task::spawn`](crate::task::spawn) fails with the cycle error when it resolves
+//! the factory's own service before the factory returns, since the factory may be waiting for
+//! the task.
+//!
+//! ```
+//! use laravel::config::Section;
+//! use laravel::container::{Inject, singleton};
+//!
+//! #[derive(Clone, Section)]
+//! pub struct StripeConfig {
+//!     #[env("STRIPE_KEY", required)]
+//!     pub key: String,
+//! }
+//!
+//! pub struct Stripe {
+//!     key: String,
+//! }
+//!
+//! impl Stripe {
+//!     pub async fn charge(&self, cents: u64) -> laravel::Result<()> {
+//!         // ...
+//!         Ok(())
+//!     }
+//! }
+//!
+//! #[singleton]
+//! async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
+//!     Ok(Stripe { key: config.key.clone() })
+//! }
+//!
+//! pub async fn store(stripe: Inject<Stripe>) -> laravel::Result<&'static str> {
+//!     stripe.charge(2_000).await?;
+//!
+//!     Ok("Paid")
+//! }
+//! ```
+//!
+//! See the [service container guide](https://github.com/laravel/rust-framework/blob/main/docs/container.md).
 
 mod callback;
 mod lazy;
@@ -45,17 +86,20 @@ use http::request::Parts;
 use crate::context::Context;
 use crate::error::{Error, Result};
 
-/// Register an async function as the factory of the service it returns.
+/// Registers an async function as the factory of the service it returns.
 ///
-/// The function's arguments are resolved as the service is built: [`Inject<T>`] and `Arc<T>`
-/// for other services, [`Section<T>`](struct@crate::config::Section) for a config section, and a
-/// [`Container`] for anything decided during the build. The function returns `laravel::Result<T>`,
-/// where `T` is the service. It runs the first time `T` is resolved, as a factory given to
-/// [`Registrar::singleton`] does.
+/// The function returns `laravel::Result<T>`, where `T` is the service. It runs the first time
+/// something resolves `T`, as a factory given to [`Registrar::singleton`] does, and the container
+/// shares the result. If it fails, the next resolution runs it again.
+///
+/// The container resolves the function's arguments as it builds the service: [`Inject<T>`] and
+/// `Arc<T>` for other services, [`Section<T>`](struct@crate::config::Section) for a config section,
+/// and a [`Container`] for services the factory decides to resolve as it runs.
 ///
 /// Applications discover these functions in their `app` library crate, and packages opt in
 /// with [`Registrar::discover`]. Discovered services register after providers' services and before the
-/// application's `with_services` callbacks, so the application can still replace them.
+/// application's `with_services` callbacks, so the application can still replace them. The module
+/// that holds the function must be declared, or Rust doesn't compile it and it isn't discovered.
 ///
 /// `#[singleton(as = dyn Trait)]` also registers the service under a trait contract, as the
 /// same instance. Repeat `as = ..` for several contracts.
@@ -83,13 +127,13 @@ use crate::error::{Error, Result};
 /// ```
 pub use laravel_rust_macros::singleton;
 
-/// Register a struct as a service, built from its resolved fields.
+/// Registers a struct as a service, built from its resolved fields.
 ///
-/// Each field is resolved the way a [`#[singleton]`](singleton) function's arguments are: `Arc<T>`
-/// and [`Inject<T>`] for other services, [`Section<T>`](struct@crate::config::Section) for a config
-/// section, or a [`Container`]. Mark a field `#[service(default)]` to start it from its type's
-/// [`Default`] instead. Mark the struct `#[service(as = dyn Trait)]` to also register it under a
-/// trait contract. The struct is discovered like `#[singleton]` functions.
+/// The container resolves each field the way it resolves a [`#[singleton]`](singleton) function's
+/// arguments: `Arc<T>` and [`Inject<T>`] for other services, [`Section<T>`](struct@crate::config::Section)
+/// for a config section, or a [`Container`]. Mark a field `#[service(default)]` to start it from its
+/// type's [`Default`] instead. Mark the struct `#[service(as = dyn Trait)]` to also register it under a
+/// trait contract. The application discovers the struct as it discovers `#[singleton]` functions.
 ///
 /// Services are singletons by default. Add `#[service(transient)]` to build a fresh
 /// instance on each resolution. Contracts inherit that lifetime:
@@ -203,9 +247,10 @@ pub(crate) fn boot_error(message: impl Into<String>) -> Error {
     crate::abort_with(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
 
-/// A service from the container, from anywhere the application runs.
-/// Handlers usually take an [`Inject`] argument instead. Middleware and helpers,
-/// such as the closures given to [`once`](crate::once()), have no such argument.
+/// Resolves a service from the container, from anywhere the application runs.
+///
+/// Handlers usually take an [`Inject`] argument instead. Use `resolve` in code that has no such
+/// argument, such as a scheduled task or the closure given to [`once`](crate::once()).
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct Plan;
@@ -217,16 +262,17 @@ pub(crate) fn boot_error(message: impl Into<String>) -> Error {
 /// }
 /// ```
 ///
-/// Singletons are built on first resolution, and transient bindings are built on every resolution.
+/// The container builds a singleton on its first resolution and a transient service on every
+/// resolution.
 ///
 /// # Errors
 ///
-/// Fails when no provider registered the service, when building it fails, or when
-/// the service depends on itself, such as when its own factory resolves it.
+/// Fails when no service is registered as `T`, when its factory fails or panics, or when the
+/// service depends on itself, such as when its own factory resolves it.
 ///
 /// # Panics
 ///
-/// Panics outside of the application. See [`Context`].
+/// Panics outside the application. See [`Context`].
 #[track_caller]
 pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Result<Inject<T>>> + Send {
     let caller = Location::caller();
@@ -242,7 +288,9 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
     }
 }
 
-/// A service from the container, as a handler argument.
+/// A service from the container, as a handler or middleware argument.
+///
+/// `Inject<T>` dereferences to `T`.
 ///
 /// ```
 /// use laravel::container::Inject;
@@ -258,10 +306,10 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
 ///
 /// `T` may be a trait object, such as `Inject<dyn CacheStore>`, registered
 /// with [`Registrar::instance_as`], [`Registrar::singleton_as`], or [`Registrar::bind_as`].
-/// Cloning an injection shares the same service and does not require `T: Clone`.
+/// Cloning an `Inject` shares the same service and doesn't require `T: Clone`.
 ///
-/// The service is built using its binding's lifetime. When no provider registered the service,
-/// or building it fails, `Inject` rejects the request with a server error, which is reported.
+/// When no service is registered as `T`, or building it fails, the request fails with a server
+/// error, and the framework reports the error.
 pub struct Inject<T: ?Sized>(Arc<T>);
 
 impl<T: ?Sized> Deref for Inject<T> {
@@ -278,8 +326,8 @@ impl<T: ?Sized> Clone for Inject<T> {
     }
 }
 
-/// The shared handle, for storing the service in something that keeps it, such as another
-/// value's `Arc<T>` field.
+/// Converts the injection into the shared handle, to keep the service in another value's
+/// `Arc<T>` field.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -298,7 +346,8 @@ impl<T: ?Sized> From<Inject<T>> for Arc<T> {
     }
 }
 
-/// A service handle as an injection, such as to call a service function or a handler yourself in a test.
+/// Wraps a shared handle as an injection, such as to call a service function or a handler yourself
+/// in a test.
 ///
 /// ```
 /// use std::sync::Arc;

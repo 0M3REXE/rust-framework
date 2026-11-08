@@ -3,6 +3,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col, sqlx::AssertSqlSafe};
 use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
+use laravel::model::model;
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
 use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
@@ -52,6 +53,49 @@ impl UserProvider for Users {
     }
 }
 
+#[model(route_key = "code")]
+#[derive(Clone, Debug)]
+struct Project {
+    id: i64,
+    code: String,
+}
+
+#[model(route_key = "slug")]
+#[derive(Clone, Debug)]
+struct Team {
+    id: i64,
+    name: Option<String>,
+    slug: String,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+struct Label {
+    id: i64,
+    project_id: i64,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct LabelIssue {
+    #[validate(each(exists("labels", "id", filter = col("project_id").eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct TagIssue {
+    #[validate(each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))))]
+    label_ids: Vec<i64>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct TeamSettings {
+    #[validate(required, unique(Team::name, ignore = route("team")))]
+    name: String,
+}
+
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
 struct Registration {
@@ -71,23 +115,16 @@ struct Registration {
 
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
+struct ForgotPassword {
+    #[validate(required, email, exists("users", "email"))]
+    email: String,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
-struct EditUser {
-    #[validate(required, unique("users", "email", ignore = route("user")))]
-    email: String,
-}
-
-#[derive(Deserialize, Validate)]
-#[validate(anyone)]
-struct EditTeam {
-    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
-    name: String,
 }
 
 #[derive(Deserialize, Validate)]
@@ -119,14 +156,6 @@ async fn update_profile(Valid(profile): Valid<Profile>) -> String {
     profile.email
 }
 
-async fn update_user(Params(user): Params<i64>, Valid(form): Valid<EditUser>) -> String {
-    format!("{user}: {}", form.email)
-}
-
-async fn update_team(Valid(form): Valid<EditTeam>) -> String {
-    form.name
-}
-
 async fn join_team(Valid(form): Valid<JoinTeam>) -> String {
     form.team_id.to_string()
 }
@@ -136,7 +165,7 @@ async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<
         .validate_with(|rules| {
             rules.field(
                 "email",
-                [Rule::unique::<String>("users", "email").filter(col("team_id").eq(team))],
+                [Rule::unique_in::<String>("users", "email").filter(col("team_id").eq(team))],
             )
         })
         .await?;
@@ -146,7 +175,7 @@ async fn invite(Params(team): Params<i64>, request: Request) -> laravel::Result<
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
-        .validate_with(|rules| rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+        .validate_with(|rules| rules.field("name", [Rule::unique_in::<String>("teams", "name").ignore(team)]))
         .await?;
 
     Ok(form.name)
@@ -169,11 +198,26 @@ fn application(connection: ConnectionConfig) -> Application {
             routing.web(|route| {
                 route.post("/register", register);
                 route.put("/profile", update_profile);
-                route.put("/users/{user}", update_user);
-                route.put("/teams/{team}", update_team);
+                route.post("/forgot-password", |Valid(form): Valid<ForgotPassword>| async move {
+                    form.email
+                });
                 route.put("/teams/{team}/name", rename_team);
                 route.post("/teams/join", join_team);
                 route.post("/teams/{team}/invitations", invite);
+                route.post(
+                    "/projects/{project}/labels",
+                    |_: Project, Valid(form): Valid<LabelIssue>| async move { Json(form.label_ids) },
+                );
+                route.post("/projects/{project}/tags", |Valid(form): Valid<TagIssue>| async move {
+                    Json(form.label_ids)
+                });
+                route.put(
+                    "/teams/{team}/settings",
+                    |team: Team, Valid(form): Valid<TeamSettings>| async move { format!("{}: {}", team.id, form.name) },
+                );
+                route.put("/teams/{team}/rename", |Valid(form): Valid<TeamSettings>| async move {
+                    form.name
+                });
             });
         })
         .create()
@@ -186,6 +230,12 @@ async fn seed(app: &Application) -> laravel::Result<()> {
             "DROP TABLE IF EXISTS users",
             "DROP TABLE IF EXISTS teams",
             "DROP TABLE IF EXISTS tags",
+            "DROP TABLE IF EXISTS projects",
+            "DROP TABLE IF EXISTS labels",
+            "CREATE TABLE projects (id BIGINT PRIMARY KEY, code VARCHAR(16) NOT NULL)",
+            "CREATE TABLE labels (id BIGINT PRIMARY KEY, project_id BIGINT NOT NULL)",
+            "INSERT INTO projects (id, code) VALUES (1, 'WEB'), (2, 'API')",
+            "INSERT INTO labels (id, project_id) VALUES (10, 1), (11, 1), (20, 2)",
             "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL, team_id BIGINT)",
             "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255), archived_at VARCHAR(32))",
             "CREATE TABLE tags (id BIGINT PRIMARY KEY)",
@@ -235,6 +285,14 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         "a value that doesn't decode as the field's type isn't looked up"
     );
 
+    let response = app.post("/forgot-password").json(json!({ "email": "taylor" })).await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "email": ["The email field must be a valid email address."] }),
+        "a field that already failed a rule isn't looked up"
+    );
+
     let register = |owner_id: u64, team_slug: &str| json!({ "email": "abigail@example.com", "team_id": 2, "tag_ids": [], "owner_id": owner_id, "team_slug": team_slug });
     app.post("/register").json(register(1, "omega")).await.assert_ok();
     // PostgreSQL can't bind NUL, and MySQL 8's default collation ignores it, so the rule follows the column's comparison...
@@ -274,33 +332,6 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .assert_status(422)
         .assert_invalid(&["email"]);
 
-    app.put("/users/1")
-        .json(json!({ "email": "taylor@example.com" }))
-        .await
-        .assert_ok()
-        .assert_see("1: taylor@example.com");
-    app.put("/users/2")
-        .json(json!({ "email": "taylor@example.com" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["email"]);
-
-    app.put("/teams/omega")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_ok();
-    app.put("/teams/classic")
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_status(422)
-        .assert_invalid(&["name"]);
-    let renamed = app.put("/teams/omega%00").json(json!({ "name": "Omega" })).await;
-    if nul_matches {
-        renamed.assert_ok();
-    } else {
-        renamed.assert_status(422).assert_invalid(&["name"]);
-    }
-
     app.post("/teams/join")
         .json(json!({ "team_id": 2 }))
         .await
@@ -322,6 +353,50 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid_messages(&[("email", "The email has already been taken.")]);
+
+    app.post("/projects/WEB/labels")
+        .json(json!({ "label_ids": [10, 11] }))
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([10, 11]));
+    app.post("/projects/WEB/labels")
+        .json(json!({ "label_ids": [10, 20] }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("label_ids.1", "The selected label_ids.1 is invalid.")]);
+    app.post("/projects/API/labels")
+        .json(json!({ "label_ids": [20] }))
+        .await
+        .assert_ok();
+    app.post("/projects/DOCS/labels")
+        .json(json!({ "label_ids": [10] }))
+        .await
+        .assert_not_found();
+    app.post("/projects/WEB/tags")
+        .json(json!({ "label_ids": [10, 20] }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("label_ids.1", "The selected label_ids.1 is invalid.")]);
+    app.post("/projects/API/tags")
+        .json(json!({ "label_ids": [20] }))
+        .await
+        .assert_ok();
+
+    app.put("/teams/omega/settings")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("2: Omega");
+    app.put("/teams/omega/rename")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("Omega");
+    app.put("/teams/classic/settings")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("name", "The name has already been taken.")]);
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))
@@ -363,7 +438,7 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
         "name",
         (
             Rule::required(),
-            Rule::unique::<String>("teams", "name").ignore(None::<i64>),
+            Rule::unique_in::<String>("teams", "name").ignore(None::<i64>),
         ),
     );
     assert!(
@@ -410,11 +485,11 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
 
     for (rule, expected) in [
         (
-            Rule::unique::<String>("users", "email").ignore_user(),
+            Rule::unique_in::<String>("users", "email").ignore_user(),
             "the `unique` rule needs the request: validate with `Valid` or `request.validate()`",
         ),
         (
-            Rule::unique::<String>("users; DROP TABLE users", "email"),
+            Rule::unique_in::<String>("users; DROP TABLE users", "email"),
             "`users; DROP TABLE users` isn't a table or column name for a database validation rule",
         ),
     ] {
@@ -426,7 +501,7 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
         assert_eq!(error.to_string(), expected);
     }
 
-    let (rule, built) = (Rule::exists::<String>("missing_table", "email"), line!());
+    let (rule, built) = (Rule::exists_in::<String>("missing_table", "email"), line!());
     for (rules, line) in [
         (Rules::new().field("email", [rule]), built),
         (<MissingTable as Validate>::declared_rules(), MISSING_TABLE_RULE),
@@ -448,4 +523,60 @@ const MISSING_TABLE_RULE: u32 = line!() + 4;
 struct MissingTable {
     #[validate(exists("missing_table", "email"))]
     email: String,
+}
+
+#[model(connection = "directory")]
+#[derive(Clone, Debug)]
+struct Region {
+    id: i64,
+}
+
+#[derive(Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Office {
+    #[validate(required, exists(Region::id))]
+    region_id: i64,
+}
+
+#[tokio::test]
+async fn typed_database_rules_look_on_the_models_connection() -> laravel::Result<()> {
+    let sqlite = || {
+        let mut connection = ConnectionConfig::new("sqlite::memory:");
+        connection.max_connections = 1;
+        connection.idle_timeout = None;
+        connection.max_lifetime = None;
+        connection
+    };
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.add_connection("primary", sqlite());
+            config.database.add_connection("directory", sqlite());
+        })
+        .create();
+    let rules = <Office as Validate>::declared_rules();
+    let known = serde_json::from_value(json!({ "region_id": 1 }))?;
+    let unknown = serde_json::from_value(json!({ "region_id": 2 }))?;
+
+    app.scope(async || {
+        let directory = db::connection("directory")?;
+        directory
+            .query(AssertSqlSafe("CREATE TABLE regions (id BIGINT PRIMARY KEY)"))
+            .statement()
+            .await?;
+        directory
+            .query(AssertSqlSafe("INSERT INTO regions (id) VALUES (1)"))
+            .statement()
+            .await
+    })
+    .await?;
+
+    assert!(app.scope(async || rules.validate(&known).await).await.is_ok());
+    assert!(matches!(
+        app.scope(async || rules.validate(&unknown).await).await,
+        Err(ValidationError::Invalid(_))
+    ));
+
+    Ok(())
 }

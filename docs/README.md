@@ -1,13 +1,13 @@
-# Laravel Rust documentation
+# Laravel for Rust documentation
 
-Welcome to Laravel Rust! It's a full-stack web framework for Rust, with expressive APIs, clear conventions, frontend tooling, typed configuration, and async handlers.
+Welcome to Laravel for Rust! It's a full-stack web framework, with async handlers, typed configuration, a database layer, queues, and frontend tooling.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
 <a name="the-prelude"></a>
 ### The prelude
 
-Most examples in these docs assume Laravel Rust's prelude:
+Most examples in these docs assume Laravel's prelude:
 
 ```rust
 use laravel::prelude::*;
@@ -22,7 +22,7 @@ Import everything else from its module, such as `laravel::foundation::ServicePro
 
 Tests use `laravel::testing::prelude` instead. It adds the test clients' traits to the prelude, as [Testing](testing.md) describes.
 
-Examples also assume your own application's models, such as `User` and `Post`, as [Models](models.md) describes, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
+Examples also assume your own application's models, such as `User` and `Post`, as [Models](models.md) describes, and import `serde::{Deserialize, Serialize}`, `serde_json::json`, and `tokio` items such as `tokio::fs` where needed. The skeleton depends on all three crates.
 
 ## Getting started
 

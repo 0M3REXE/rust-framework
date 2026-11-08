@@ -663,6 +663,7 @@ struct ChangePassword {
     vault: Vault,
     #[validate(each(required))]
     pins: Vec<laravel::hash::Password>,
+    codes: Vec<laravel::hash::Password>,
     #[validate]
     keys: Vec<Key>,
 }
@@ -680,11 +681,12 @@ struct Key {
     secret: laravel::hash::Password,
 }
 
-const SECRETS: [(&str, &str); 5] = [
+const SECRETS: [(&str, &str); 6] = [
     ("new_password", "hunter2-secret"),
     ("new_password_confirmation", "hunter2-secret"),
     ("vault[secret]", "vault-secret"),
     ("pins[0]", "pin-secret"),
+    ("codes[0]", "code-secret"),
     ("keys[0][secret]", "key-secret"),
 ];
 
@@ -726,7 +728,8 @@ fn password_form(name: &str) -> Vec<(&str, &str)> {
 #[tokio::test]
 async fn password_typed_fields_are_never_flashed_whatever_their_names() {
     let app = password_app();
-    let old_input = json!({ "name": "longer", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } });
+    let old_input =
+        json!({ "name": "longer", "vault": { "label": "Home" }, "pins": {}, "codes": {}, "keys": { "0": {} } });
 
     app.post("/password")
         .header("referer", "/form")
@@ -741,7 +744,7 @@ async fn password_typed_fields_are_never_flashed_whatever_their_names() {
         .assert_invalid(&["name"])
         .assert_session_has(
             "_old_input",
-            json!({ "name": "Ann", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } }),
+            json!({ "name": "Ann", "vault": { "label": "Home" }, "pins": {}, "codes": {}, "keys": { "0": {} } }),
         );
 }
 
@@ -839,6 +842,132 @@ async fn a_generic_field_applies_its_types_rules_only_when_the_struct_requires_v
         errors.errors()["value.name"],
         ["The value.name field must not be greater than 5 characters."]
     );
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Priority {
+    Low,
+    High,
+}
+
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone, lenient)]
+struct LenientFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+    #[validate(max_length = 10)]
+    q: Option<String>,
+    #[serde(skip_serializing)]
+    status: Sometimes<String>,
+    #[serde(default)]
+    labels: Vec<i64>,
+}
+
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone)]
+struct StrictFilters {
+    priority: Option<Priority>,
+    assignee: Option<i64>,
+}
+
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone, lenient)]
+struct TaggedFilters {
+    #[serde(default)]
+    #[validate(each(max_length = 1))]
+    tags: Vec<String>,
+    #[validate(max_length = 3)]
+    q: Option<String>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(lenient)]
+struct ForbiddenFilters {
+    #[expect(dead_code, reason = "only validated")]
+    priority: Option<Priority>,
+}
+
+impl ValidatesRequest for ForbiddenFilters {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(false)
+    }
+}
+
+fn filters_app() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+            config.session.driver = Driver::Memory;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/lenient", |Valid(filters): Valid<LenientFilters>| async move {
+                    Json(json!({ "filters": filters, "status": filters.status.present() }))
+                });
+                route.get("/strict", |Valid(filters): Valid<StrictFilters>| async move {
+                    Json(filters)
+                });
+                route.get("/tagged", |Valid(filters): Valid<TaggedFilters>| async move {
+                    Json(filters)
+                });
+                route.get("/forbidden", |Valid(_): Valid<ForbiddenFilters>| async { "shown" });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn a_lenient_input_leaves_out_the_fields_that_fail() {
+    let app = filters_app();
+
+    app.get("/lenient?priority=bogus&assignee=abc&q=a+long+search&status=&labels[]=1&labels[]=x")
+        .header("referer", "/projects")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({
+            "filters": { "priority": null, "assignee": null, "q": null, "labels": [] },
+            "status": null,
+        }));
+    app.get("/lenient?priority=high&assignee=7&q=crash&status=open&labels[]=3")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({
+            "filters": { "priority": "high", "assignee": 7, "q": "crash", "labels": [3] },
+            "status": "open",
+        }));
+    app.get("/lenient?priority=bogus&assignee=7")
+        .await
+        .assert_ok()
+        .assert_json_path("filters.assignee", 7);
+}
+
+#[tokio::test]
+async fn a_strict_input_still_redirects_and_a_lenient_one_still_authorizes() {
+    let app = filters_app();
+
+    app.get("/strict?priority=bogus&assignee=7")
+        .header("referer", "/projects")
+        .await
+        .assert_redirect_to("/projects")
+        .assert_invalid(&["priority"]);
+    app.get("/forbidden?priority=bogus").await.assert_status(403);
+}
+
+#[tokio::test]
+async fn a_lenient_input_fails_when_too_many_fields_fail_to_check_the_rest() {
+    let app = filters_app();
+    let tags = "tags[]=xx&".repeat(1_000);
+
+    app.get(format!("/tagged?{tags}q=far+too+long"))
+        .header("referer", "/projects")
+        .await
+        .assert_redirect_to("/projects");
+    app.get("/tagged?tags[]=xx&tags[]=a&q=far+too+long")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "tags": [], "q": null }));
 }
 
 /// The rules' errors for the input as JSON, or `{}` when it passes.

@@ -10,11 +10,10 @@ use crate::config::Config;
 use crate::error::Result;
 use crate::session::Session;
 
-/// Renders the templates with one file extension, such as `MiniJinja`'s
-/// `.html`.
+/// Renders the templates with one file extension, such as `MiniJinja`'s `.html`.
 ///
-/// Register an engine for its extension, through a service provider's registrar
-/// or with `with_views`, and views with that extension render through the engine:
+/// Register an engine for its extension with [`ViewConfig::engine`](super::ViewConfig::engine),
+/// and views with that extension render through it:
 ///
 /// ```
 /// use laravel::view::{Engine, Html, Template, ViewConfig};
@@ -35,18 +34,16 @@ use crate::session::Session;
 /// }
 /// ```
 ///
-/// Engines read templates with [`Template::source`] and
-/// [`ViewFile::contents`], never from their path, because a package's views
-/// are embedded in the binary.
+/// Engines read templates with [`Template::source`] and [`ViewFile::contents`], never from their
+/// path, because a package's views are embedded in the binary.
 ///
-/// The framework builds an engine once per registration. An engine may serve
-/// several applications, such as in tests, so it should key anything it caches
-/// by the application's [`ViewFinder`]. In debug mode, which [`Template::debug`]
-/// reports, edited templates should show on the next render, without a restart.
+/// The framework keeps one engine per registration. An engine may serve several applications,
+/// such as in tests, so it should key anything it caches by the application's [`ViewFinder`].
+/// In debug mode, which [`Template::debug`] reports, edited templates should show on the next
+/// render, without a restart.
 ///
-/// Errors in a template should be [`TemplateError`]s, so the debug page
-/// shows the file and line. Engines should offer templates Laravel Rust's
-/// helpers, in their own syntax: [`vite`](super::vite),
+/// Errors in a template should be [`TemplateError`]s, so the debug page shows the file and line.
+/// Engines should offer templates the framework's helpers, in their own syntax: [`vite`](super::vite),
 /// [`vite_react_refresh`](super::vite_react_refresh), [`js`](super::js),
 /// [`url::to`](crate::url::to),
 /// [`url::vendor_asset`](crate::url::vendor_asset),
@@ -55,13 +52,13 @@ use crate::session::Session;
 /// [`Template::session`], and [`Attributes`](super::Attributes) for
 /// components' attributes.
 pub trait Engine: Send + Sync + 'static {
-    /// Render the template, or only its [block](Template::block) when one is
-    /// requested. An engine without blocks should fail when a block is requested.
+    /// Render the template, or only its [block](Template::block) when one is requested. An
+    /// engine without blocks should fail when a block is requested.
     ///
     /// # Errors
     ///
-    /// Fails with a server error when the template can't be read, isn't valid,
-    /// or fails to render.
+    /// Fails when the template can't be read, isn't valid, or fails to render. The response is
+    /// a `500`.
     fn render(&self, template: &Template<'_>) -> Result<Html>;
 }
 
@@ -83,8 +80,7 @@ pub(crate) enum Format {
     TextVersion,
 }
 
-/// A view for an [`Engine`] to render: its file, its data, and the
-/// application's views.
+/// A view for an [`Engine`] to render: its file, its data, and the application's views.
 pub struct Template<'a> {
     pub(super) name: &'a str,
     pub(super) file: &'a ViewFile,
@@ -115,8 +111,8 @@ impl Template<'_> {
         &self.file.path
     }
 
-    /// The template's source: read from its file, or from the binary when
-    /// it's embedded, as a package's views are.
+    /// The template's source, read from its file, or from the binary when it's embedded, as a
+    /// package's views are.
     ///
     /// # Errors
     ///
@@ -131,13 +127,11 @@ impl Template<'_> {
         &self.file.extension
     }
 
-    /// The view's data, merged over the data shared with every view. The map
-    /// is a copy, built for engines that take one map. Engines that can
-    /// layer maps should use [`data_layers`](Self::data_layers) instead.
+    /// A copy of the view's data merged over the shared data, for engines that take one map.
+    /// Engines that can layer maps should use [`data_layers`](Self::data_layers) instead.
     ///
-    /// The map also holds the markup given with
-    /// [`View::with_html`](super::View::with_html) as strings. An engine that
-    /// escapes values must display those strings as they are.
+    /// The map also holds the markup given with [`View::with_html`](super::View::with_html) as
+    /// strings. An engine that escapes values must display those strings as they are.
     #[must_use]
     pub fn data(&self) -> Map<String, Value> {
         let mut data = self.shared.clone();
@@ -150,8 +144,8 @@ impl Template<'_> {
         data
     }
 
-    /// The view's data in its three layers, plus its markup. Each layer
-    /// replaces the ones before it where names collide.
+    /// The view's data in its three layers, plus its markup. Each layer replaces the ones
+    /// before it where names collide.
     #[must_use]
     pub const fn data_layers(&self) -> DataLayers<'_> {
         DataLayers {
@@ -163,7 +157,7 @@ impl Template<'_> {
     }
 
     /// The one block to render instead of the whole template, as with
-    /// [`View::fragment`](super::View::fragment).
+    /// [`View::fragment`](super::View::fragment), or `None` for the whole template.
     #[must_use]
     pub const fn block(&self) -> Option<&str> {
         self.block
@@ -187,16 +181,15 @@ impl Template<'_> {
         self.finder
     }
 
-    /// The request's session, for templates' helpers such as `session(..)`.
-    /// It is `None` outside routes that start a session, such as those in the
-    /// `web` group.
+    /// The request's session, for templates' helpers such as `session(..)`, or `None` outside
+    /// routes that start one. The `web` group's routes start one.
     #[must_use]
     pub const fn session(&self) -> Option<&Session> {
         self.session
     }
 
-    /// Whether the application is in debug mode. In debug mode, engines should
-    /// read templates again on every render.
+    /// Whether the application is in debug mode, in which engines should read templates again
+    /// on every render.
     #[must_use]
     pub const fn debug(&self) -> bool {
         self.config.app.debug
@@ -235,8 +228,8 @@ pub struct DataLayers<'a> {
     pub markup: &'a [(String, Html)],
 }
 
-/// An error in a template, at a file and line. Engines report these errors
-/// so the debug page can show the template's source around the line.
+/// An error in a template, at a file and line. Engines return these errors so the debug page
+/// can show the template's source around the line.
 #[derive(Debug)]
 pub struct TemplateError {
     message: String,
@@ -247,7 +240,7 @@ pub struct TemplateError {
 }
 
 impl TemplateError {
-    /// An error in the template at the path.
+    /// An error with `message` in the template at `path`, with no line yet.
     pub fn new(message: impl Into<String>, path: impl Into<PathBuf>) -> Self {
         Self {
             message: message.into(),
@@ -265,10 +258,9 @@ impl TemplateError {
         self
     }
 
-    /// The template's source, as [`Template::source`] or
-    /// [`ViewFile::contents`] read it, for the debug page to show around the
-    /// line. Without the source, the page reads the template's path, which may
-    /// not exist on disk for an embedded view.
+    /// The template's source, as [`Template::source`] or [`ViewFile::contents`] read it, for the
+    /// debug page to show around the line. Without it, the page reads the template's path,
+    /// which may not exist on disk for an embedded view.
     #[must_use]
     pub fn contents(mut self, contents: impl Into<Cow<'static, str>>) -> Self {
         self.contents = Some(contents.into());
@@ -288,7 +280,7 @@ impl TemplateError {
         &self.path
     }
 
-    /// The line, if it's known.
+    /// The line, counting from one, or `None` when it's unknown.
     #[must_use]
     pub const fn line_number(&self) -> Option<usize> {
         self.line

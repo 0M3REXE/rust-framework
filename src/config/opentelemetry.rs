@@ -1,8 +1,8 @@
-//! The `opentelemetry` configuration section.
+//! The `opentelemetry` configuration section. Needs the `opentelemetry` feature.
 //!
 //! # Spans
 //!
-//! With the `opentelemetry` feature, Laravel Rust exports these spans, with
+//! With the `opentelemetry` feature, Laravel exports these spans, with
 //! OpenTelemetry's semantic conventions:
 //!
 //! | Span | Name | Attributes |
@@ -50,7 +50,7 @@ use super::{Env, Section};
 
 /// Exporting traces to OpenTelemetry, read from the environment by [`OpenTelemetry::from_env`].
 ///
-/// Laravel Rust exports traces over OTLP, as HTTP with protobuf, once an endpoint is set:
+/// Laravel exports traces over OTLP, as HTTP with protobuf, once an endpoint is set:
 ///
 /// ```ini
 /// OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
@@ -70,8 +70,8 @@ pub struct OpenTelemetry {
     /// or `OTEL_TRACES_EXPORTER` is `none`.
     #[env(with = traces_endpoint)]
     pub endpoint: Option<String>,
-    /// The service name to export traces under. `None` uses the application's
-    /// [name](super::app::App::name).
+    /// The service name to export traces under, from `OTEL_SERVICE_NAME`. `None` uses the
+    /// application's [name](super::app::App::name).
     #[env("OTEL_SERVICE_NAME")]
     pub service_name: Option<String>,
 }

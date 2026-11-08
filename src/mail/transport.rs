@@ -12,7 +12,7 @@ use crate::foundation::logging::MAIL_TARGET;
 
 /// Sends rendered email through a provider: the contract behind every mailer.
 ///
-/// Laravel Rust has Resend, SES, log, and failover transports. A package adds another by
+/// Laravel has Resend, SES, log, and failover transports. A package adds another by
 /// implementing this trait and registering a named factory with
 /// [`Drivers::extend`](super::Drivers::extend):
 ///
@@ -31,11 +31,11 @@ use crate::foundation::logging::MAIL_TARGET;
 /// ```
 ///
 /// The email arrives rendered and checked, with its storage and local attachments already read.
-/// Laravel Rust wraps each call in a `mail.send` span, so a transport needs no tracing of its own.
+/// Laravel wraps each call in a `mail.send` span, so a transport needs no tracing of its own.
 /// An error with an HTTP client response of 4xx, other than 408, 409, and 429, fails a queued
 /// email without retrying it.
 pub trait Transport: Send + Sync + 'static {
-    /// Send the email.
+    /// Send the email, and report the provider's message ID if it returns one.
     ///
     /// # Errors
     ///

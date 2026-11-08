@@ -15,19 +15,19 @@ use crate::http::{Redirect, Request};
 // Otherwise a huge list of bad items makes the errors, and the response, many times larger than the input...
 const MAX_FAILED_FIELDS: usize = 1_000;
 
-/// Input validation failures, with messages by field, such as `user.email`.
-/// For HTTP requests, the JSON response has a `422 Unprocessable Content`
-/// status and the following shape:
+/// Field errors for invalid input, with messages keyed by field path, such as `user.email`.
+///
+/// As a response, it's a `422 Unprocessable Content`. A JSON request receives this body:
 ///
 /// ```json
 /// { "message": "The email field is required.", "errors": { "email": ["The email field is required."] } }
 /// ```
 ///
-/// [`Request::parse`](crate::http::Request::parse) fails with one, naming every
-/// field that didn't fit, and [`Request::validate`](crate::http::Request::validate)
-/// also evaluates declared rules. However an `InvalidInput` is created, it
-/// redirects a browser form that has a session back with errors and old input.
-/// Serialization includes only the field messages.
+/// A browser request with a session is redirected back with the errors and old input instead,
+/// whichever code created the `InvalidInput`. [`Request::parse`](crate::http::Request::parse)
+/// returns one naming each field that doesn't fit the type, and
+/// [`Request::validate`](crate::http::Request::validate) adds the errors from declared rules.
+/// Serializing it writes only the messages by field.
 ///
 /// ```
 /// use laravel::validation::InvalidInput;
@@ -62,32 +62,32 @@ fn default_form() -> String {
 }
 
 impl InvalidInput {
-    /// No errors yet.
+    /// Returns an empty set of errors for the `default` form.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add a message for a field.
+    /// Adds a message for a field and returns the errors. A field may have several messages.
     #[must_use]
     pub fn with(mut self, field: impl Into<String>, message: impl Into<String>) -> Self {
         self.add(field, message);
         self
     }
 
-    /// Add a message for a field.
+    /// Adds a message for a field, after any messages it already has.
     pub fn add(&mut self, field: impl Into<String>, message: impl Into<String>) -> &mut Self {
         self.errors.entry(field.into()).or_default().push(message.into());
         self
     }
 
-    /// The messages, by field, in the order they were added.
+    /// Returns the messages by field, in the order they were added.
     #[must_use]
     pub const fn errors(&self) -> &IndexMap<String, Vec<String>> {
         &self.errors
     }
 
-    /// Whether there are no errors.
+    /// Returns whether no field has a message.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.errors.is_empty()
@@ -98,9 +98,8 @@ impl InvalidInput {
         self.errors.len() >= MAX_FAILED_FIELDS
     }
 
-    /// Name the form the errors belong to, for a page with several forms.
-    /// Views read them with `error("email", form="login")`, and JSON responses
-    /// don't name the form.
+    /// Names the form the errors belong to, for a page with several forms.
+    /// Views read them with `error("email", form="login")`. JSON responses don't name the form.
     ///
     /// ```
     /// use laravel::validation::InvalidInput;
@@ -114,15 +113,16 @@ impl InvalidInput {
         self
     }
 
-    /// The form the errors belong to: `default` unless named with [`for_form`](Self::for_form).
+    /// Returns the form the errors belong to: `default`, unless named with [`for_form`](Self::for_form).
     #[must_use]
     pub fn form(&self) -> &str {
         &self.form
     }
 }
 
-/// The first message and the number of remaining messages:
-/// "The name field is required. (and 1 more error)".
+/// Writes the first message and the number of remaining messages, such as
+/// "The name field is required. (and 1 more error)", or "The given data was invalid." when there
+/// are no messages.
 impl fmt::Display for InvalidInput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut messages = self.errors.values().flatten();
@@ -168,8 +168,10 @@ pub(crate) fn render(error: &Error, request: &Request, status: StatusCode) -> Op
     Some(crate::http::IntoResponse::into_response(redirect).into_http())
 }
 
-/// Fail with an [`InvalidInput`] built from `field => message` pairs, by
-/// returning it from the current function, as `return Err(..)` would.
+/// Returns an [`InvalidInput`] error from the current function, built from `field => message` pairs.
+///
+/// It expands to `return Err(errors.into())`, so the function's error type must convert from
+/// `InvalidInput`, as [`laravel::Error`](crate::Error) does.
 ///
 /// A field is a name, or a quoted path such as `"items.0.quantity"`. A list
 /// of messages, or the same field more than once, gives a field several

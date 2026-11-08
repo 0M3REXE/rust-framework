@@ -1,8 +1,4 @@
 //! Input normalization.
-//!
-//! [`TrimStrings`] and [`ConvertEmptyStringsToNull`] are ordinary
-//! [`Request::transform_input`] middleware. They normalize input whenever
-//! it's read, and never read input only to normalize it.
 
 use std::sync::Arc;
 
@@ -13,16 +9,30 @@ use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 use crate::validation::PASSWORD_FIELDS;
 
-/// Trims whitespace from string input, except passwords and the given
-/// fields.
+/// Trims leading and trailing whitespace from string input, except passwords and the fields you
+/// name.
+///
+/// It's in the default global middleware. It trims input when the handler reads it, including
+/// strings inside arrays and nested objects, and never reads the body just to trim it.
+///
+/// ```
+/// use laravel::http::MiddlewareConfig;
+/// use laravel::http::middleware::TrimStrings;
+///
+/// fn configure(middleware: &mut MiddlewareConfig) {
+///     middleware.replace(TrimStrings::except(["signature"]));
+/// }
+/// ```
 #[derive(Debug, Clone)]
 pub struct TrimStrings {
     except: Arc<[String]>,
 }
 
 impl TrimStrings {
-    /// Trim every field except passwords and these, by dot-notation path.
-    /// These exceptions are added to the password fields, which are never trimmed.
+    /// Trim every field except these, named by dot-notation path, such as `address.line_1`.
+    ///
+    /// The top-level `password`, `password_confirmation`, and `current_password` fields are
+    /// always left untrimmed as well.
     pub fn except<I, S>(fields: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -56,7 +66,7 @@ impl TrimStrings {
 }
 
 impl Default for TrimStrings {
-    /// Passwords are never trimmed.
+    /// Trim every field except the top-level password fields.
     fn default() -> Self {
         Self::except(std::iter::empty::<String>())
     }
@@ -69,14 +79,17 @@ impl Middleware for TrimStrings {
     }
 }
 
-/// Turns empty string input into `null`, except the given fields.
+/// Turns empty string input into `null`, except the fields you name.
+///
+/// It's in the default global middleware, after [`TrimStrings`], so a field of only whitespace
+/// also becomes `null`. Like `TrimStrings`, it converts input when the handler reads it.
 #[derive(Debug, Clone)]
 pub struct ConvertEmptyStringsToNull {
     except: Arc<[String]>,
 }
 
 impl ConvertEmptyStringsToNull {
-    /// Convert every field except these, by dot-notation path.
+    /// Convert every field except these, named by dot-notation path, such as `address.line_2`.
     pub fn except<I, S>(fields: I) -> Self
     where
         I: IntoIterator<Item = S>,

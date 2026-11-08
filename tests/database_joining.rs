@@ -111,7 +111,7 @@ struct NewTeams {
 async fn store_team(Json(input): Json<NewTeams>) -> laravel::Result<Json<serde_json::Value>> {
     db::transaction(async |_| {
         for (id, name) in (1..).zip(&input.names) {
-            let rules = Rules::new().field("name", (Rule::required(), Rule::unique::<String>("teams", "name")));
+            let rules = Rules::new().field("name", (Rule::required(), Rule::unique_in::<String>("teams", "name")));
             let input = serde_json::from_value(json!({ "name": name }))?;
             rules.validate(&input).await?;
             create_team(id, name).await?;

@@ -350,12 +350,16 @@ pub(super) fn enclosing(connection: u64) -> Enclosing {
     }
 }
 
-/// A confirmed commit whose deferred callback failed. Database work must not be retried.
+/// The error a transaction returns when it committed, but work registered with [`after_commit`]
+/// failed afterward.
+///
+/// The data is committed, so don't run the transaction again. Its [`source`](std::error::Error::source)
+/// is the work's own error.
 ///
 /// ```no_run
 /// # fn example(error: laravel::Error) {
 /// if error.is::<laravel::db::AfterCommitError>() {
-///     tracing::error!("Data committed; deferred work needs separate recovery");
+///     tracing::error!("The order committed, but its confirmation email failed");
 /// }
 /// # }
 /// ```
@@ -366,29 +370,39 @@ pub struct AfterCommitError {
     source: Box<dyn std::error::Error + Send + Sync>,
 }
 
-/// Register async work with the active transaction context, or execute immediately when none exists.
+/// Run `callback` once the current transaction commits, or right away when no transaction is open.
 ///
-/// The active context is the innermost transaction whose closure or `scope` this task is running, or its
-/// open savepoint, whatever its connection. A savepoint's callbacks wait for the outermost commit of its physical transaction. A
-/// transaction begun on another connection inside that closure runs its callbacks at its own commit.
-/// Rollback and failed attempts discard their callbacks.
-/// After a confirmed commit, the callbacks run in a task of their own, so they finish even if the caller
-/// stops waiting, and graceful shutdown waits for them. A callback error or panic stops the remaining callbacks.
-/// A transaction's callbacks run in the order they were registered, after those of the transactions
-/// nested in it. Work started with `task::background` never belongs to a transaction, so its callbacks
-/// run immediately. Callbacks live in memory, so they're lost if the process exits before they run.
+/// The current transaction is the innermost one whose closure or [`scope`](super::Transaction::scope)
+/// this task is running, on any connection. Inside a savepoint, the work waits for the outermost
+/// transaction to commit. A rollback, or a failed attempt of
+/// [`transaction_with_attempts`](super::transaction_with_attempts), discards the work. Work started
+/// with `task::background` never belongs to a transaction, so it runs right away.
+///
+/// After the commit, the work runs in a task of its own, so it finishes even if the caller stops
+/// waiting, and graceful shutdown waits for it. A transaction's work runs in the order it was
+/// registered, after the work of transactions nested in it. An error or panic stops the work still
+/// to run, and the transaction returns an [`AfterCommitError`]. The work lives in memory, so it's lost
+/// if the process exits before it runs. Dispatch a job for work that must not be lost.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
-/// laravel::db::after_commit(|| async {
-///     tracing::info!("The transaction committed");
+/// use laravel::db;
+///
+/// let user_id = 42_i64;
+///
+/// db::after_commit(move || async move {
+///     tracing::info!(user_id, "Order placed");
+///
 ///     Ok(())
-/// }).await?;
+/// })
+/// .await?;
 /// # Ok(()) }
 /// ```
 ///
 /// # Errors
-/// Returns immediate callback failures or rejects registration through an aborted inherited context.
+///
+/// Returns `callback`'s error when it runs right away. Returns an error when the current
+/// transaction has already rolled back.
 pub async fn after_commit<F, Fut>(callback: F) -> Result<()>
 where
     F: FnOnce() -> Fut + Send + 'static,

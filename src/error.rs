@@ -17,7 +17,8 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// An error that can be returned from handlers and middleware.
 ///
 /// Any error converts into it with `?`, as a `500 Internal Server Error`,
-/// unless the application [maps its type to a status](crate::exceptions::Exceptions::status).
+/// unless the application [maps its type to a status](crate::exceptions::Exceptions::status)
+/// or the type [derives one](crate::exceptions::Status).
 /// That includes [`anyhow::Error`], so context added with anyhow's
 /// `Context` trait shows on the debug page and in the logs:
 ///
@@ -146,8 +147,10 @@ impl Error {
 
     /// The status the error was given, such as by [`abort`] or [`Error::new`],
     /// or else its type's [`#[status(..)]`](crate::exceptions::Status), or else a `500`.
-    /// If the application maps the error's type to a status, that status applies
-    /// when the error is rendered. The response then has the mapped status, not this one.
+    ///
+    /// When the error wasn't given a status and the application
+    /// [maps its type](crate::exceptions::Exceptions::status) to one, the response has the
+    /// mapped status instead of the one this returns.
     #[must_use]
     pub fn status(&self) -> StatusCode {
         self.status
@@ -274,8 +277,8 @@ impl Error {
         self
     }
 
-    /// Where the error was created, when backtraces are enabled with the
-    /// `RUST_BACKTRACE` or `RUST_LIB_BACKTRACE` environment variables.
+    /// The backtrace captured where the wrapped error was created, when the `RUST_BACKTRACE` or
+    /// `RUST_LIB_BACKTRACE` environment variable enables backtraces.
     #[must_use]
     pub fn backtrace(&self) -> Option<&Backtrace> {
         let backtrace = self.inner.backtrace();
@@ -441,8 +444,9 @@ macro_rules! abort {
     };
 }
 
-/// An HTTP error with the given status, as a number or a [`StatusCode`]. To return it right away, use
-/// the [`abort!`](crate::abort!) macro.
+/// An HTTP error with the given status, as a number or a [`StatusCode`]. Its message is the
+/// status's reason, such as `Not Found`. To return it right away, use the
+/// [`abort!`](crate::abort!) macro.
 ///
 /// ```
 /// # fn find(id: u64) -> Option<String> { None }
@@ -460,7 +464,17 @@ pub fn abort(status: impl IntoStatusCode) -> Error {
     http_error(status.into_status_code(), None)
 }
 
-/// An HTTP error with the given status and message.
+/// An HTTP error with the given status and message. A client error's response shows the message.
+///
+/// ```
+/// fn store(taken: bool) -> laravel::Result<()> {
+///     if taken {
+///         return Err(laravel::abort_with(409, "That name is taken."));
+///     }
+///
+///     Ok(())
+/// }
+/// ```
 ///
 /// # Panics
 ///
@@ -472,16 +486,16 @@ pub fn abort_with(status: impl IntoStatusCode, message: impl Into<String>) -> Er
 
 /// Fail with the given status when the condition holds.
 ///
-/// # Errors
-///
-/// An HTTP error with the status, when the condition holds.
-///
 /// ```
 /// # fn update(is_owner: bool) -> laravel::Result<()> {
 /// laravel::abort_if(!is_owner, 403)?;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # Errors
+///
+/// Returns an HTTP error with the status when the condition holds.
 ///
 /// # Panics
 ///
@@ -500,9 +514,16 @@ pub fn abort_if(condition: bool, status: impl IntoStatusCode) -> Result<()> {
 
 /// Fail with the given status unless the condition holds.
 ///
+/// ```
+/// # fn update(is_owner: bool) -> laravel::Result<()> {
+/// laravel::abort_unless(is_owner, 403)?;
+/// # Ok(())
+/// # }
+/// ```
+///
 /// # Errors
 ///
-/// An HTTP error with the status, unless the condition holds.
+/// Returns an HTTP error with the status unless the condition holds.
 ///
 /// # Panics
 ///
@@ -535,7 +556,7 @@ pub trait OrAbort<T> {
     ///
     /// # Errors
     ///
-    /// An HTTP error with the status, when there's no value.
+    /// Returns an HTTP error with the status when there's no value.
     ///
     /// # Panics
     ///

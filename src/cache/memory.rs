@@ -5,12 +5,13 @@ use std::time::{Duration, SystemTime};
 use super::store::{Store, add_to_integer};
 use crate::error::Result;
 
-/// Keeps values in memory for as long as the application runs. `MemoryStore` is the `memory` driver.
+/// A store that keeps values in this process's memory. `MemoryStore` is the `memory` driver.
 ///
-/// Each application has its own memory store, so tests never see each other's values. Clones
-/// share the values. The store removes expired values as it reads them, and sweeps them out now
-/// and then as it writes values, so memory doesn't grow with keys that are never read again. The
-/// store keeps locks separately from values, so flushing the store leaves the locks alone.
+/// Each application has its own memory store, so tests never see each other's values, and other
+/// processes never see this one's. Clones share the values. The store removes an expired value
+/// when it reads it, and removes every expired value after a batch of writes, so memory doesn't
+/// grow with keys that are never read again. Locks are kept apart from values, so flushing the
+/// store leaves the locks alone.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryStore {
     entries: Arc<Mutex<Entries>>,

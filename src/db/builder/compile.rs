@@ -20,13 +20,13 @@ pub struct Sql {
 }
 
 impl Sql {
-    /// The SQL text, with the connection's placeholders.
+    /// Return the SQL text, with the connection's placeholders, such as `$1` on PostgreSQL.
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    /// The bound values, in placeholder order.
+    /// Return the bound values, in placeholder order.
     #[must_use]
     pub fn bindings(&self) -> &[Value<'static>] {
         &self.bindings
@@ -637,6 +637,15 @@ impl Compiler<'_> {
                 Driver::Postgres | Driver::Sqlite => "random()",
                 Driver::MySql | Driver::MariaDb => "rand()",
             }),
+            ExprKind::Sequence(matches) => {
+                self.sql.push_str("case");
+                for (index, condition) in matches.iter().enumerate() {
+                    self.sql.push_str(" when ");
+                    self.condition(condition, Group::Top)?;
+                    let _ = write!(self.sql, " then {index}");
+                }
+                let _ = write!(self.sql, " else {} end", matches.len());
+            }
             ExprKind::RowNumber(partition, order) => {
                 self.sql.push_str("row_number() over (partition by ");
                 for (index, expr) in partition.iter().enumerate() {

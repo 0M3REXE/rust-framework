@@ -6,33 +6,38 @@ use crate::Result;
 use super::{Backend, Connection, DatabaseManager, Entry};
 use crate::time::ExactDuration;
 
-/// A binding's Rust type and its optionally disclosed diagnostic value. Values are redacted by default.
+/// One bound value as a query listener sees it: its Rust type, and its value only when the query
+/// bound it with `bind_visible`.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Binding {
-    /// The Rust type supplied to the native `SQLx` encoder.
+    /// The Rust type of the bound value, as `std::any::type_name` reports it.
     pub type_name: &'static str,
-    /// The Debug representation, present only for an explicit `bind_visible` call.
+    /// The value's `Debug` output, or `None` unless the query bound it with `bind_visible`.
     pub value: Option<String>,
 }
 
-/// Execution metadata for query listeners and query-error context.
+/// What a query listener receives about a query that ran.
+///
+/// A failed query's error carries it too, so [`Error::downcast_ref`](crate::Error::downcast_ref)
+/// finds the query's SQL and location.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct QueryInfo {
-    /// The logical connection name.
+    /// The name of the connection the query ran on.
     pub connection: String,
-    /// The native driver name.
+    /// `SQLx`'s name for the backend, such as `PostgreSQL`.
     pub driver: &'static str,
-    /// SQL with its original placeholders. It never includes interpolated values.
+    /// The SQL as sent, with placeholders and without bound values.
     pub sql: String,
-    /// Binding metadata in positional order.
+    /// The bound values, in placeholder order.
     pub bindings: Vec<Binding>,
-    /// Whether this is a read-routed operation. Writer overrides and transactions still take precedence.
+    /// Whether the method that ran the query reads, such as `select`. A read may still have run on
+    /// the writer, inside a transaction or after a sticky write.
     pub read: bool,
-    /// Whether the query joined the transaction open on its connection, rather than running through `tx`.
+    /// Whether the query joined a transaction open on its connection without going through `tx`.
     pub joined_transaction: bool,
-    /// The time spent executing SQL, excluding pool acquisition.
+    /// How long the database took to run the query, not counting the wait for a pooled connection.
     pub elapsed: ExactDuration,
     /// Where the application built the query, such as its `db::query!` call.
     pub location: &'static Location<'static>,
@@ -129,13 +134,16 @@ impl Entry {
 }
 
 impl DatabaseManager {
-    /// Guard each begin and savepoint on all connections.
-    /// The guard receives the connection name and the current physical nesting level.
+    /// Call `callback` before every connection begins a transaction or savepoint. Returning an error
+    /// stops the transaction from beginning and returns that error.
+    ///
+    /// The callback receives the connection name and the nesting level the transaction begins in:
+    /// 0 for a root transaction, and 1 or more for a savepoint.
     pub fn before_starting_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         self.diagnostics.before_transaction(callback);
     }
 
-    /// Observe successful managed queries on every connection, without exposing binding values by default.
+    /// Call `callback` after each successful query on every connection. See [`db::listen`](super::listen).
     ///
     /// ```no_run
     /// # fn example(manager: &laravel::db::DatabaseManager) {
@@ -148,32 +156,50 @@ impl DatabaseManager {
         self.diagnostics.listen(callback);
     }
 
-    /// Run a synchronous guard before acquisition and execution on every managed connection.
-    /// Returning an error prevents execution. Guards run outside framework locks.
+    /// Call `callback` before every query on every connection, before it acquires a pooled connection.
+    /// Returning an error stops the query and returns that error. Native `SQLx` queries skip it.
     pub fn before_executing(&self, callback: impl Fn(&QueryInfo) -> Result<()> + Send + Sync + 'static) {
         self.diagnostics.before(callback);
     }
 }
 
 impl<DB: Backend> Connection<DB> {
-    /// Guard each begin and savepoint before its SQL is sent.
-    /// The guard receives the connection name and the current physical nesting level.
+    /// Call `callback` before this connection begins a transaction or savepoint. See
+    /// [`DatabaseManager::before_starting_transaction`].
     pub fn before_starting_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         self.entry.diagnostics.before_transaction(callback);
     }
 
-    /// Observe successful managed queries on this logical connection.
+    /// Call `callback` after each successful query on this connection. See [`db::listen`](super::listen).
     pub fn listen(&self, callback: impl Fn(&QueryInfo) + Send + Sync + 'static) {
         self.entry.diagnostics.listen(callback);
     }
 
-    /// Guard managed queries on this logical connection before acquisition and execution.
+    /// Call `callback` before every query on this connection. See
+    /// [`DatabaseManager::before_executing`].
     pub fn before_executing(&self, callback: impl Fn(&QueryInfo) -> Result<()> + Send + Sync + 'static) {
         self.entry.diagnostics.before(callback);
     }
 }
 
-/// Whether a managed or native `SQLx` error represents a unique-constraint violation.
+/// Return whether `error` is a database's unique constraint violation, such as a duplicate email
+/// address.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// let email = "taylor@example.com";
+///
+/// match db::query!("INSERT INTO subscribers (email) VALUES ({email})").insert().await {
+///     Ok(_) => {}
+///     Err(error) if db::is_unique_violation(&error) => {
+///         // Already subscribed...
+///     }
+///     Err(error) => return Err(error),
+/// }
+/// # Ok(()) }
+/// ```
 #[must_use]
 pub fn is_unique_violation(error: &crate::Error) -> bool {
     matches!(error.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::Database(error)) if error.is_unique_violation())
@@ -202,8 +228,8 @@ const LOST_CONNECTION_MESSAGES: [&str; 14] = [
     "canceling statement due to conflict with recovery",
 ];
 
-/// Whether an error means the connection is broken or points at a server that can't serve it, such as a
-/// demoted primary. Authentication and SQL errors do not qualify.
+/// Return whether `error` means the connection broke, or reached a server that can't serve it, such
+/// as a primary demoted to a read-only replica. Authentication and SQL errors return `false`.
 #[must_use]
 pub fn is_lost_connection(error: &crate::Error) -> bool {
     match error.downcast_ref::<sqlx::Error>() {
@@ -218,7 +244,13 @@ pub fn is_lost_connection(error: &crate::Error) -> bool {
         Some(sqlx::Error::Database(error)) => {
             is_lost_mysql_connection(error.as_ref())
                 || error.code().is_some_and(|code| {
-                    code.starts_with("08") || matches!(code.as_ref(), "25006" | "57P01" | "57P02" | "57P03")
+                    code.starts_with("08")
+                        || matches!(
+                            code.as_ref(),
+                            // A read-only server, a shutdown, and PostgreSQL's idle timeouts, which end
+                            // the session...
+                            "25006" | "25P03" | "57P01" | "57P02" | "57P03" | "57P05"
+                        )
                 })
                 || LOST_CONNECTION_MESSAGES
                     .iter()

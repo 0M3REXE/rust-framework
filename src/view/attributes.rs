@@ -4,13 +4,12 @@ use super::Html;
 use crate::error::Result;
 use crate::html::escape_into;
 
-/// The attributes of an element, such as those a component is given. They
-/// display as HTML, with each value escaped unless it's [`Html`]. In templates,
-/// the function is `attributes(..)`.
+/// The attributes of an element, such as those a component is given. They display as HTML,
+/// with each value escaped unless it's [`Html`]. In templates, the function is
+/// `attributes(..)`.
 ///
-/// A component [merges](Self::merge) its defaults with the attributes it's
-/// given. Given classes and styles are added to the defaults, and other given
-/// attributes replace the defaults.
+/// A component [merges](Self::merge) its defaults with the attributes it's given. Given classes
+/// and styles are added to the defaults, and other given attributes replace the defaults.
 ///
 /// ```
 /// use laravel::view::Attributes;
@@ -38,11 +37,10 @@ pub struct Attributes(Vec<(String, AttributeValue)>);
 pub enum AttributeValue {
     /// Text, escaped when it's displayed.
     Text(String),
-    /// Markup, displayed as it is, except for `"`, which can't be in a
-    /// quoted attribute.
+    /// Markup, displayed as it is, except for `"`, which can't be in a quoted attribute.
     Html(Html),
-    /// `true` displays the attribute's bare name, as `disabled`, and
-    /// `false` leaves the attribute out.
+    /// `true` displays the attribute's bare name, as `disabled`, and `false` leaves the
+    /// attribute out.
     Flag(bool),
 }
 
@@ -57,9 +55,8 @@ impl Attributes {
     ///
     /// # Errors
     ///
-    /// Fails with a server error when the name isn't a valid attribute
-    /// name, such as one with a space or a quote. Names can't be escaped, so
-    /// such a name could add attributes of its own.
+    /// Fails with a `500` when the name isn't a valid attribute name, such as one with a space
+    /// or a quote. Names can't be escaped, so such a name could add attributes of its own.
     pub fn insert(&mut self, name: &str, value: impl Into<AttributeValue>) -> Result<()> {
         if !is_valid_name(name) {
             return Err(crate::abort_with(500, format!("`{name}` isn't a valid attribute name")));
@@ -72,7 +69,7 @@ impl Attributes {
         Ok(())
     }
 
-    /// An attribute's value.
+    /// The value of the attribute `name`, or `None` when there's none.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&AttributeValue> {
         self.position(name).map(|index| &self.0[index].1)
@@ -90,7 +87,7 @@ impl Attributes {
         self.0.is_empty()
     }
 
-    /// The attributes, in order.
+    /// The names and values, in order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &AttributeValue)> {
         self.0.iter().map(|(name, value)| (name.as_str(), value))
     }
@@ -109,10 +106,9 @@ impl Attributes {
 
     /// The attributes, with a component's defaults for any it wasn't given.
     ///
-    /// A given `class` or `style` is added to its default. Given classes
-    /// follow the default ones, without any that are already there. Given
-    /// styles follow the default ones, and each ends with `;`. Other
-    /// attributes replace their defaults. The defaults come first, in their
+    /// A given `class` or `style` is added to its default. Given classes follow the default
+    /// ones, without any that are already there. Given styles follow the default ones, and each
+    /// ends with `;`. Other attributes replace their defaults. The defaults come first, in their
     /// order, then the other attributes.
     #[must_use]
     pub fn merge(&self, defaults: Self) -> Self {

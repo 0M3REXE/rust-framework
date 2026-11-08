@@ -19,8 +19,7 @@ use crate::time::ExactDuration;
 /// | `senders` | | `telnyx` and `log` |
 ///
 /// The `telnyx` sender reads `TELNYX_KEY`, or `TELNYX_API_KEY` when `TELNYX_KEY` isn't set, and
-/// `TELNYX_MESSAGING_PROFILE_ID`. Reading
-/// configuration contacts no provider.
+/// `TELNYX_MESSAGING_PROFILE_ID`. Reading the configuration doesn't contact Telnyx.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -36,15 +35,16 @@ use crate::time::ExactDuration;
 /// ```
 #[derive(Debug, Clone)]
 pub struct Sms {
-    /// The name of the sender that `laravel::sms` uses unless a send names another.
+    /// The name of the sender that [`laravel::sms`](crate::sms) uses unless a send names another.
     pub default: String,
-    /// The number or sender ID that messages come from, unless a message sets its own.
+    /// The number or sender ID that messages come from, unless the sender or the message sets its
+    /// own.
     pub from: Option<String>,
     /// The queue connection for queued messages, or `None` for the queue's default connection.
     pub queue_connection: Option<String>,
     /// The queue for queued messages, or `None` for the connection's default queue.
     pub queue: Option<String>,
-    /// Sender definitions, keyed by application-defined names.
+    /// The senders, by name.
     pub senders: BTreeMap<String, SenderConfig>,
 }
 
@@ -65,7 +65,7 @@ impl Default for Sms {
 }
 
 impl Sms {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         let sms = Self::default();
         let mut sms = Self {
@@ -80,7 +80,7 @@ impl Sms {
         sms
     }
 
-    /// Add a named sender, replacing any sender with the same name.
+    /// Adds a named sender, replacing any sender with the same name.
     ///
     /// ```
     /// use laravel::config::sms::{Sms, Telnyx};
@@ -116,7 +116,8 @@ pub enum SenderConfig {
 /// A sender using Telnyx's `POST /v2/messages`.
 ///
 /// Telnyx needs a `from` number, a messaging profile, or both. A messaging profile alone sends
-/// from the profile's number pool. When both are set, each request sends both.
+/// from the profile's number pool. When both are set, each request sends both. The `from` number
+/// is the message's own, else the sender's [`from`](Self::from), else `SMS_FROM`.
 ///
 /// Each request sends the API key as a bearer token, and the message's ID as its
 /// `Idempotency-Key`. When a retry repeats a request that Telnyx already accepted, Telnyx returns
@@ -125,7 +126,9 @@ pub enum SenderConfig {
 /// ```
 /// use laravel::config::sms::Telnyx;
 ///
-/// let telnyx = Telnyx::new("KEY0123").messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61");
+/// let telnyx = Telnyx::new("KEY0123")
+///     .messaging_profile_id("40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61")
+///     .from("+15555550150");
 /// ```
 #[derive(Clone)]
 pub struct Telnyx {
@@ -133,6 +136,8 @@ pub struct Telnyx {
     pub key: String,
     /// The messaging profile that sends each message, or `None` to send with only `from`.
     pub messaging_profile_id: Option<String>,
+    /// The number or sender ID this sender's messages come from, in place of `SMS_FROM`.
+    pub from: Option<String>,
     /// The API's origin, `https://api.telnyx.com` unless a test or proxy needs another.
     pub endpoint: String,
     /// How long one request may take, ten seconds by default.
@@ -140,17 +145,19 @@ pub struct Telnyx {
 }
 
 impl Telnyx {
-    /// A sender using this API key.
+    /// Returns a sender using this API key, with no messaging profile, the endpoint
+    /// `https://api.telnyx.com`, and a ten-second timeout.
     pub fn new(key: impl Into<String>) -> Self {
         Self {
             key: key.into(),
             messaging_profile_id: None,
+            from: None,
             endpoint: "https://api.telnyx.com".into(),
             timeout: ExactDuration::new(Duration::from_secs(10)),
         }
     }
 
-    /// A sender using `TELNYX_KEY`, or `TELNYX_API_KEY` when `TELNYX_KEY` isn't set, and
+    /// Returns a sender using `TELNYX_KEY`, or `TELNYX_API_KEY` when `TELNYX_KEY` isn't set, and
     /// `TELNYX_MESSAGING_PROFILE_ID` when it's set.
     pub fn from_env(env: &Env) -> Self {
         Self {
@@ -163,14 +170,22 @@ impl Telnyx {
         }
     }
 
-    /// Send each message with this messaging profile.
+    /// Sends each message with this messaging profile.
     #[must_use]
     pub fn messaging_profile_id(mut self, id: impl Into<String>) -> Self {
         self.messaging_profile_id = Some(id.into());
         self
     }
 
-    /// Send requests to another origin, such as a proxy.
+    /// Sends each message from this number, short code, or sender ID, in place of `SMS_FROM`. A
+    /// message's own `from` still wins.
+    #[must_use]
+    pub fn from(mut self, from: impl Into<String>) -> Self {
+        self.from = Some(from.into());
+        self
+    }
+
+    /// Sends requests to another origin, such as a proxy.
     #[must_use]
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = endpoint.into();
@@ -183,6 +198,7 @@ impl fmt::Debug for Telnyx {
         f.debug_struct("Telnyx")
             .field("key", &"[redacted]")
             .field("messaging_profile_id", &self.messaging_profile_id)
+            .field("from", &self.from)
             .field("endpoint", &self.endpoint)
             .field("timeout", &self.timeout)
             .finish()

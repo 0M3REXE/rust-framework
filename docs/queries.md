@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The query builder lets you write database queries in Rust and get typed rows back. You describe what you want, and Laravel Rust writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so everything on this page works on a model query too.
+Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Rust method calls and get typed rows back. Laravel writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so everything on this page works on a model query too.
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it. This handler lists the ten most recent active users:
 
@@ -39,21 +39,17 @@ Start a query with `db::table`, add clauses, and finish with a method that runs 
 use laravel::db::{self, col};
 use laravel::prelude::*;
 
-#[derive(db::FromRow, Serialize)]
-pub struct Member {
-    id: i64,
-    name: String,
-}
+use crate::models::User;
 
-pub async fn index() -> laravel::Result<Json<Vec<Member>>> {
-    let members: Vec<Member> = db::table("users")
+pub async fn index() -> laravel::Result<Json<Vec<User>>> {
+    let users: Vec<User> = db::table("users")
         .filter(col("active").eq(true) & col("votes").gt(100))
         .order_by(col("created_at").desc())
         .limit(10)
         .get()
         .await?;
 
-    Ok(Json(members))
+    Ok(Json(users))
 }
 ```
 
@@ -63,10 +59,10 @@ A query is an ordinary Rust value. You may store it, return it from a function, 
 let active = db::table("users").filter(col("active").eq(true));
 
 let total = active.count().await?;
-let members: Vec<Member> = active.order_by("id").limit(20).get().await?;
+let users: Vec<User> = active.order_by("id").limit(20).get().await?;
 ```
 
-The examples on the rest of this page use the `Member` struct and the imports above.
+A query maps its rows with [`db::FromRow`](database.md#mapping-rows-to-structs), which every [model](models.md) implements, so a query that selects every column of `users` returns `User` values. When you select only some columns, map them into a struct of your own that derives `db::FromRow`. The examples on the rest of this page use `User` and the imports above.
 
 <a name="running-queries"></a>
 ## Running queries
@@ -86,10 +82,10 @@ The examples on the rest of this page use the `Member` struct and the imports ab
 | `pluck::<T>(column)` | One column of every row, as `Vec<T>` |
 | `exists()` | Whether any row matches |
 
-Give the row type with a type annotation or a turbofish, such as `first::<Member>()`:
+Give the row type with a type annotation or a turbofish, such as `first::<User>()`:
 
 ```rust
-let member: Option<Member> = db::table("users").find(42).await?;
+let user: Option<User> = db::table("users").find(42).await?;
 
 let email: Option<String> = db::table("users")
     .filter(col("name").eq("Taylor"))
@@ -105,10 +101,10 @@ let titles: Vec<String> = db::table("posts")
 To turn a missing row into a `404` response, use `or_abort` from the prelude:
 
 ```rust
-pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Member>> {
-    let member: Member = db::table("users").find(id).await?.or_abort(404)?;
+pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<User>> {
+    let user: User = db::table("users").find(id).await?.or_abort(404)?;
 
-    Ok(Json(member))
+    Ok(Json(user))
 }
 ```
 
@@ -155,10 +151,10 @@ use laravel::db::{self, col, values};
 use laravel::stream::TryStreamExt;
 
 let mut archived = 0;
-let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<Member>(100, "id");
+let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<User>(100, "id");
 
-while let Some(members) = pages.try_next().await? {
-    let ids: Vec<i64> = members.iter().map(|member| member.id).collect();
+while let Some(users) = pages.try_next().await? {
+    let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
 
     archived += db::table("users")
         .filter(col("id").is_in(&ids))
@@ -170,10 +166,10 @@ while let Some(members) = pages.try_next().await? {
 The query must select the key column. To walk the keys from highest to lowest, pass `col("id").desc()` instead of `"id"`. `lazy_by_id` takes the same arguments and hands you one row at a time, while still fetching a page per query:
 
 ```rust
-let mut newest_first = db::table("users").lazy_by_id::<Member>(500, col("id").desc());
+let mut newest_first = db::table("users").lazy_by_id::<User>(500, col("id").desc());
 
-while let Some(member) = newest_first.try_next().await? {
-    // ...
+while let Some(user) = newest_first.try_next().await? {
+    println!("{}: {}", user.id, user.name);
 }
 ```
 
@@ -182,7 +178,7 @@ while let Some(member) = newest_first.try_next().await? {
 <a name="select-statements"></a>
 ## Select statements
 
-Without `select`, a query selects every column. `select` takes column names, each with an optional alias, and `add_select` adds to the list:
+Without `select`, a query selects every column. `select` takes column names, each with an optional alias, and `add_select` adds to the list. `distinct` removes duplicate rows:
 
 ```rust
 let users = db::table("users")
@@ -199,7 +195,7 @@ let totals = db::table("orders")
     .group_by(["user_id"]);
 ```
 
-Laravel Rust quotes every table and column name, so a name can never run as SQL.
+Laravel quotes every table and column name, so a name can never run as SQL.
 
 > [!WARNING]
 > Quoting stops SQL injection, but a column name from a request can still read data it shouldn't. Ordering by `password`, for example, reveals the order of everyone's password hashes. Check request input against a list of allowed columns before you use it as a name.
@@ -252,7 +248,7 @@ let posts = db::table("posts")
 select * from "posts" where "published" = $1 and ("status" = $2 or ("votes" >= $3 and "created_at" > $4))
 ```
 
-Each `filter` call adds a condition that must also hold. An `or` inside one call never leaks into another, so a filter that a shared helper adds later always applies.
+Each `filter` call adds a condition that must also hold, in its own parentheses. An `or` in one call can't loosen a condition from another, so a filter that a shared function adds later always applies.
 
 A condition is a value, so you may name it, pass it to a function, and build it in a loop. `db::any` and `db::all` combine a list of conditions, and `filter` skips a `None`. Together they suit a search form whose fields are all optional:
 
@@ -269,7 +265,7 @@ pub struct UserSearch {
     email: Option<String>,
 }
 
-pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec<Member>>> {
+pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec<User>>> {
     let terms: Vec<Condition> = [
         search.name.as_deref().map(|name| col("name").like(format!("%{name}%"))),
         search.email.as_deref().map(|email| col("email").like(format!("%{email}%"))),
@@ -278,13 +274,13 @@ pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec
     .flatten()
     .collect();
 
-    let members = db::table("users")
+    let users = db::table("users")
         .filter(search.role.as_deref().map(|role| col("role").eq(role)))
         .when(!terms.is_empty(), |query| query.filter(db::any(terms)))
         .get()
         .await?;
 
-    Ok(Json(members))
+    Ok(Json(users))
 }
 ```
 
@@ -402,7 +398,7 @@ db::table("orders").filter(col("created_at").year().eq(2026));
 <a name="full-text-search"></a>
 ### Full-text search
 
-`db::search(columns, terms)` is a condition that matches rows whose columns contain the terms, the way a search engine does. It runs on PostgreSQL, MySQL, and MariaDB. A search filters rows but doesn't order them, so pass it to `order_by` too, to put the most relevant first:
+A `like` condition gets slow on large text columns and can't rank its matches. For a search box over articles or posts, use a full-text search instead. `db::search(columns, terms)` is a condition that matches rows whose columns contain the search terms as words, not as an exact substring. It runs on PostgreSQL, MySQL, and MariaDB. A search filters rows but doesn't order them, so pass it to `order_by` too, to put the most relevant first:
 
 ```rust
 let search = db::search(["title", "body"], "query builder");
@@ -422,7 +418,7 @@ A method on the search changes how the database reads the terms:
 | `boolean()` | MySQL | `+` before a required word, `-` before an excluded one, and `*` after a prefix |
 | `expanded()` | MySQL | The terms plus words from the best matches |
 
-A query with a method for the other database fails when it runs. PostgreSQL stems words, so "running" finds "run". MySQL doesn't, so search for `run*` with `boolean()` to match word beginnings. `relevance()` returns the score as an expression that you may select.
+A query that uses another database's method fails when it runs. PostgreSQL stems words, so "running" finds "run". MySQL doesn't, so search for `run*` with `boolean()` to match word beginnings. `relevance()` returns the score as an expression that you may select.
 
 > [!WARNING]
 > MySQL's `boolean()` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode on MySQL, or `websearch()` on PostgreSQL.
@@ -474,6 +470,18 @@ The embedding you search with must have as many dimensions as the column. For mo
 db::table("users").order_by(col("created_at").desc()).order_by("name");
 ```
 
+`latest` and `oldest` sort by a date column, newest or oldest first, which covers most feeds and activity logs:
+
+```rust
+db::table("logins").latest("created_at").limit(10);
+```
+
+To sort rows by a list of values in an order you choose, such as ticket statuses in the order your support team works through them, use `in_order_of`. Rows whose value isn't in the list come last. The values may be strings, numbers, or `db::Enum` enums:
+
+```rust
+db::table("tickets").in_order_of("status", ["escalated", "open", "pending"]).order_by("id");
+```
+
 `db::random()` sorts rows in random order. `unordered` removes every ordering, so `order_by` calls after it start a new one:
 
 ```rust
@@ -510,7 +518,7 @@ To read the page from the request and link to the other pages, use `paginate` in
 <a name="conditional-clauses"></a>
 ## Conditional clauses
 
-`when` applies clauses only when a condition is true. `when_some` applies them with the value of an `Option`:
+Sometimes a clause should apply only in some cases, such as a filter for a field the request may leave out. `when` applies clauses only when a condition is true. `when_some` applies them with the value of an `Option`:
 
 ```rust
 let only_verified = true;
@@ -519,6 +527,19 @@ let per_page: Option<u64> = Some(25);
 let users = db::table("users")
     .when(only_verified, |query| query.filter(!col("email_verified_at").is_null()))
     .when_some(per_page, |query, per_page| query.limit(per_page));
+```
+
+When several queries share the same clauses, move the clauses into a function that takes a `db::Builder` and returns it:
+
+```rust
+use laravel::db::{self, col};
+
+fn published(query: db::Builder) -> db::Builder {
+    query.filter(col("published").eq(true) & !col("published_at").is_null())
+}
+
+let posts = published(db::table("posts")).latest("published_at").limit(10);
+let count = published(db::table("posts")).filter(col("user_id").eq(42)).count().await?;
 ```
 
 <a name="joins"></a>
@@ -564,7 +585,7 @@ let users = db::table("users")
 <a name="raw-expressions"></a>
 ## Raw expressions
 
-Sometimes you need SQL the builder doesn't model, such as a window function. `db::raw!` drops it in. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
+Sometimes you need SQL the builder doesn't model, such as a window function. `db::raw!` writes your SQL into the query. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
 
 ```rust
 let (multiplier, minimum) = (1.5, 1000);

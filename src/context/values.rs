@@ -13,9 +13,10 @@ pub struct Values {
     hidden: Map<String, Value>,
 }
 
-/// Add a value to the current context, such as the user or tenant a
-/// request is for. Every log line written in the context from then on
-/// carries it, including the error reported if the request fails:
+/// Adds a value to the current context, such as the user or tenant a request
+/// is for. Every log line written in the context from then on carries it,
+/// including the report of an error that fails the request. Adding a key
+/// again replaces its value.
 ///
 /// ```no_run
 /// use laravel::http::{Middleware, Next, Request, Response};
@@ -32,56 +33,68 @@ pub struct Values {
 /// }
 /// ```
 ///
-/// If a value can't be serialized as JSON, `add` logs an error and doesn't
-/// add the value, as the session does.
+/// If the value can't be serialized as JSON, `add` logs an error and leaves
+/// the context unchanged.
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 pub fn add(key: &str, value: impl Serialize) {
     Context::expect("laravel::context::add()").add_value(key, value, false);
 }
 
-/// Add a value to the current context that log lines don't carry, such as
-/// one only the application's own code reads.
+/// Adds a value to the current context that log lines don't carry, such as a
+/// token only your own code reads. Read it with [`get_hidden`].
+///
+/// If the value can't be serialized as JSON, `add_hidden` logs an error and
+/// leaves the context unchanged.
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 pub fn add_hidden(key: &str, value: impl Serialize) {
     Context::expect("laravel::context::add_hidden()").add_value(key, value, true);
 }
 
-/// A value added to the current context, or `None` if the key has no
-/// value or the value isn't a `T`.
+/// Returns the value added to the current context with [`add`], or `None` if
+/// the key has no value or the value doesn't deserialize as a `T`.
+///
+/// ```no_run
+/// # fn example() {
+/// let tenant: Option<String> = laravel::context::get("tenant");
+/// # }
+/// ```
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 #[must_use]
 pub fn get<T: DeserializeOwned>(key: &str) -> Option<T> {
     Context::expect("laravel::context::get()").value(key, false)
 }
 
-/// A value added to the current context with [`add_hidden`].
+/// Returns the value added to the current context with [`add_hidden`], or
+/// `None` if the key has no hidden value or the value doesn't deserialize as
+/// a `T`.
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 #[must_use]
 pub fn get_hidden<T: DeserializeOwned>(key: &str) -> Option<T> {
     Context::expect("laravel::context::get_hidden()").value(key, true)
 }
 
-/// Whether a value was added to the current context with [`add`].
+/// Returns whether the current context has a value for `key`, added with
+/// [`add`]. Hidden values don't count.
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 #[must_use]
 pub fn has(key: &str) -> bool {
@@ -91,30 +104,32 @@ pub fn has(key: &str) -> bool {
         .contains_key(key)
 }
 
-/// Remove a value added with [`add`], so later log lines don't carry it.
+/// Removes the value added with [`add`] for `key`, so later log lines don't
+/// carry it.
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 pub fn forget(key: &str) {
     Context::expect("laravel::context::forget()").change_values(|values| values.logged.remove(key));
 }
 
-/// Remove a value added with [`add_hidden`].
+/// Removes the value added with [`add_hidden`] for `key`.
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 pub fn forget_hidden(key: &str) {
     Context::expect("laravel::context::forget_hidden()").change_values(|values| values.hidden.remove(key));
 }
 
-/// Every value added to the current context with [`add`].
+/// Returns every value added to the current context with [`add`], without
+/// the hidden ones.
 ///
 /// A `tracing` layer also receives events written outside the application,
-/// such as at startup, so it checks for a context first:
+/// such as at startup, so check for a context first:
 ///
 /// ```
 /// use laravel::context::{self, Context};
@@ -124,7 +139,7 @@ pub fn forget_hidden(key: &str) {
 ///
 /// # Panics
 ///
-/// Panics outside of the application.
+/// Panics outside the application.
 #[track_caller]
 #[must_use]
 pub fn all() -> Map<String, Value> {

@@ -2,11 +2,12 @@ use std::fmt;
 
 use super::InvalidInput;
 
-/// Invalid request input or a failure while checking it.
+/// The error from validating input: field errors, or a failure that stopped validation.
 ///
 /// [`Request::validate`](crate::http::Request::validate) and [`Rules::validate`](super::Rules::validate)
-/// return this error so handlers can render field errors without downcasting. Using `?`
-/// in a handler returning [`crate::Result`] preserves the normal validation and exception responses.
+/// return it, so a handler can match the field errors without downcasting. Propagating it with `?`
+/// from a handler that returns [`laravel::Result`](crate::Result) sends the usual validation or
+/// error response.
 ///
 /// ```no_run
 /// use laravel::prelude::*;
@@ -38,7 +39,8 @@ use super::InvalidInput;
 pub enum ValidationError {
     /// Field errors, including decoding failures.
     Invalid(InvalidInput),
-    /// An operational failure, such as an unavailable database.
+    /// Validation stopped: `authorize` returned `false`, which is a `403`, or a check couldn't run,
+    /// such as when the database is unavailable.
     Failed(crate::Error),
 }
 

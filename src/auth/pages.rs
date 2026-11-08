@@ -4,7 +4,7 @@ use super::AuthConfig;
 use crate::routing::HandlerId;
 use crate::routing::table::RouteTable;
 
-/// A page that authentication sends users to, which `#[auth::page(..)]` marks.
+/// A page that authentication sends users to, which `#[laravel::auth::page(..)]` marks.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum __PageKind {
@@ -24,11 +24,11 @@ pub enum __PageKind {
 impl __PageKind {
     const fn attribute(self) -> &'static str {
         match self {
-            Self::Login => "#[auth::page(login)]",
-            Self::ResetPassword => "#[auth::page(reset_password)]",
-            Self::Home => "#[auth::page(home)]",
-            Self::VerificationNotice => "#[auth::page(verification_notice)]",
-            Self::VerifyEmail => "#[auth::page(verify_email)]",
+            Self::Login => "#[laravel::auth::page(login)]",
+            Self::ResetPassword => "#[laravel::auth::page(reset_password)]",
+            Self::Home => "#[laravel::auth::page(home)]",
+            Self::VerificationNotice => "#[laravel::auth::page(verification_notice)]",
+            Self::VerifyEmail => "#[laravel::auth::page(verify_email)]",
         }
     }
 
@@ -42,7 +42,7 @@ impl __PageKind {
     }
 }
 
-/// A handler that `#[auth::page(..)]` marked, for discovery.
+/// A handler that `#[laravel::auth::page(..)]` marked, for discovery.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct __Page {
@@ -131,7 +131,8 @@ impl Pages {
                 Some(_) => Vec::new(),
                 None => vec![
                     "the session guard's user type derives `MustVerifyEmail`, so verification links need a page \
-                     to open: mark the handler of a route such as `/verify-email/{id}/{hash}` `#[auth::page(verify_email)]`"
+                     to open: mark the handler of a route such as `/verify-email/{id}/{hash}` \
+                     `#[laravel::auth::page(verify_email)]`"
                         .to_owned(),
                 ],
             };
@@ -250,7 +251,7 @@ mod tests {
         assert!(problems[0].contains("src/a.rs:1"), "{problems:?}");
         assert!(problems[0].contains("src/b.rs:2"), "{problems:?}");
         assert!(
-            problems[0].contains("are both marked `#[auth::page(login)]`"),
+            problems[0].contains("are both marked `#[laravel::auth::page(login)]`"),
             "{problems:?}"
         );
     }
@@ -262,7 +263,7 @@ mod tests {
         }));
 
         assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(problems[0].contains("`#[auth::page(login)]` at src/a.rs:1, but no route uses it"));
+        assert!(problems[0].contains("`#[laravel::auth::page(login)]` at src/a.rs:1, but no route uses it"));
         assert!(problems[1].contains("its route needs the `{token}` parameter"));
     }
 

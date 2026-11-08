@@ -19,9 +19,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Someone trying your application for the first time may not want to pick yet another password. A **Continue with Google** button lets them sign up with the account they already have, and come back later with one click. The `laravel::auth::social` module adds that button for Google, GitHub, and Microsoft. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have), as you would after any other login.
+Someone trying your application for the first time may not want to make up yet another password. A **Continue with Google** button lets them sign up with an account they already have, and log back in later with one click. The `laravel::auth::social` module lets your users log in with their Google, GitHub, or Microsoft accounts. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have), as you would after any other login.
 
-Social login needs the [session](session.md), so its routes go in the `web` group.
+Social login keeps each login's state in the [session](session.md), so put its routes in the `web` group.
 
 <a name="configuration"></a>
 ## Configuration
@@ -39,12 +39,12 @@ MICROSOFT_CLIENT_ID=
 MICROSOFT_CLIENT_SECRET=
 ```
 
-When you create the application, the console also asks for a callback URL. That's where the provider sends the user after they approve your application. Laravel Rust expects `/auth/{provider}/callback` on your application's URL, such as `https://example.com/auth/google/callback`. For local development, register `http://localhost:8000/auth/google/callback` too.
+When you create the application, the console also asks for a callback URL. That's where the provider sends the user after they approve your application. Laravel expects `/auth/{provider}/callback` on your application's URL, such as `https://example.com/auth/google/callback`. For local development, register `http://localhost:8000/auth/google/callback` too.
 
-To use another callback URL, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI`, or `MICROSOFT_REDIRECT_URI` to the URL you registered with the provider:
+To use another callback URL, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI`, or `MICROSOFT_REDIRECT_URI` to the URL you registered with the provider, and give your [callback route](#routing) the same path. A path on its own is relative to your application's URL:
 
 ```ini
-GOOGLE_REDIRECT_URI=https://example.com/login/google/done
+GOOGLE_REDIRECT_URI=/login/google/callback
 ```
 
 <a name="google"></a>
@@ -71,12 +71,12 @@ The **Supported account types** you pick must match `MICROSOFT_TENANT`:
 | `consumers` | Anyone with a personal Microsoft account |
 | A tenant ID | Only people in that one organization |
 
-Under **Token configuration**, add the `xms_edov` optional claim to the ID token. Without it, Laravel Rust can't tell whether a work or school account's email address belongs to that person, so it reports the address as unverified, and your application can't [link the account](#linking-existing-accounts) to an existing user. Personal Microsoft accounts don't need the claim.
+Under **Token configuration**, add the `xms_edov` optional claim to the ID token. The claim tells Laravel whether a work or school account's email address belongs to the person logging in. Without it, Laravel reports those addresses as unverified, and your application can't [link the accounts](#linking-existing-accounts) to existing users. Personal Microsoft accounts don't need the claim.
 
 <a name="preparing-your-users-table"></a>
 ## Preparing your users table
 
-Your users table needs to remember which provider account belongs to which user. Add a `provider` and a `provider_id` column. Users who sign up through a provider have no password, so make the `password` column nullable too. This migration changes the skeleton's `users` table:
+Your users table needs to record which provider account belongs to each user, so add `provider` and `provider_id` columns. Users who sign up through a provider have no password, so make the `password` column nullable too. This migration changes the skeleton's `users` table:
 
 ```rust
 // database/migrations/2026_11_06_120000_add_social_login_to_users_table.rs
@@ -123,7 +123,7 @@ pub struct User {
 }
 ```
 
-Your login form keeps working for users who have a password. A user without one can't log in through the form, so their only way in is the provider they signed up with.
+Your login form keeps working for users who have a password. A user who signed up through a provider can't log in through the form until they set a password with a [password reset](passwords.md).
 
 <a name="authentication"></a>
 ## Authentication
@@ -131,7 +131,7 @@ Your login form keeps working for users who have a password. A user without one 
 <a name="routing"></a>
 ### Routing
 
-To log users in with a provider, you need two routes: one that sends the user to the provider, and one that receives them when they come back. A `{provider}` parameter lets one pair of routes serve every provider. Put them with your other guest-only pages, in `src/routes/web.rs`:
+To log users in with a provider, you need two routes: one that sends the user to the provider, and one that receives them when they come back. A `{provider}` parameter lets one pair of routes serve every provider. Add them to `src/routes/web.rs` in a [`RedirectIfAuthenticated`](authentication.md#pages-for-guests-only) group, with your other guest-only pages:
 
 ```rust
 use laravel::auth::RedirectIfAuthenticated;
@@ -147,7 +147,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-The first handler only needs to call `social::redirect`:
+The redirect handler passes the provider to `social::redirect`, which sends the user to the provider's login page:
 
 ```rust
 // src/http/handlers/social.rs
@@ -159,19 +159,21 @@ pub async fn redirect(Params(provider): Params<Provider>) -> laravel::Result<Red
 }
 ```
 
-`Params<Provider>` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. So does a provider whose client ID and secret you haven't set, and your log then names the variables to set.
+`Params<Provider>` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. A provider whose client ID and secret you haven't set gets a `404` too, and a warning in your log names the variables to set.
 
-Link to the redirect route from your login page:
+Link to the redirect route from your login page. Inertia's `<Link>` works as well as a plain `<a>` tag. For a `<Link>` visit, `social::redirect` tells Inertia to leave your application with a full page load, since a background request can't follow the redirect to the provider:
 
-```html
-<a href="/auth/google/redirect">Continue with Google</a>
-<a href="/auth/microsoft/redirect">Continue with Microsoft</a>
+```tsx
+import { Link } from "@inertiajs/react";
+
+<Link href="/auth/google/redirect">Continue with Google</Link>
+<Link href="/auth/microsoft/redirect">Continue with Microsoft</Link>
 ```
 
 <a name="logging-the-user-in"></a>
 ### Logging the user in
 
-When the user approves your application, the provider sends them back to your callback route. `social::user` checks that the request answers the redirect this user's session started, then asks the provider who the user is. This handler logs the user in, and creates their account the first time they visit:
+When the user approves your application, the provider sends them back to your callback route. There, `social::user` checks that the callback belongs to a login this user's session started, then asks the provider who the user is. This callback handler, in the same file, creates the user's account on their first visit and logs them in:
 
 ```rust
 use laravel::auth::Auth;
@@ -230,16 +232,16 @@ async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<U
 }
 ```
 
-A returning user is found by their provider ID, which never changes, even when they change their email address at the provider. Always look users up by `profile.id`, and never by email alone.
+The handler finds a returning user by their ID at the provider, which stays the same when they change their email address there. Always look users up by `profile.provider` and `profile.id` first, and never by email alone.
 
-The provider confirmed the new user's email address, so the handler marks it verified. Users who sign up this way don't get a [verification email](verification.md).
+The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, the handler sends the user back to the login page with a message instead.
 
 <a name="linking-existing-accounts"></a>
 ### Linking existing accounts
 
 Someone who signed up with a password may later click **Continue with Google**. The handler above finds their account by email address, links it to their Google account, and logs them in.
 
-Before it links an account whose email address your application never verified, the handler removes the account's password. An attacker may sign up with someone else's address, then wait for its owner to log in with Google. Without this step, the attacker would still know the password to the account the owner now uses. Removing the password also logs out every session and remember cookie made with it. The provider just proved who owns the address, so the handler marks it verified. If the owner wants a password, they can set one with a [password reset](passwords.md).
+Before it links an account whose email address your application never verified, the handler removes the account's password. Without that step, an attacker could sign up with someone else's address and a password of their choosing, wait for the address's owner to log in with Google, and then log in to the owner's account with that password. Removing the password also logs out every session and remember cookie made with it. The provider just proved who owns the address, so the handler marks it verified. If the owner wants a password, they can set one with a [password reset](passwords.md).
 
 Only link accounts by an email address that `verified_email` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
 
@@ -248,7 +250,7 @@ When you need the address for something else, such as a contact address, read `p
 <a name="when-the-user-cancels"></a>
 ### When the user cancels
 
-When the user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`. Returned with `?`, it responds with a `403`. Most applications send the user back to the login page instead:
+When the user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`. Returned with `?`, it responds with a `403`. Most applications send the user back to the login page instead, by replacing the first line of the callback handler with a `match`:
 
 ```rust
 let profile = match social::user(provider).await {
@@ -258,12 +260,12 @@ let profile = match social::user(provider).await {
 };
 ```
 
-Two other errors are worth knowing about. `Error::InvalidState`, a `403`, means the callback doesn't answer a redirect from this session, such as when someone opens an old callback URL again. `Error::Provider`, a `502`, means the provider failed or sent a response that Laravel Rust doesn't trust. Laravel Rust reports it, so you'll find the reason in your logs.
+You may return the other errors with `?`. `Error::InvalidState`, a `403`, means the callback doesn't belong to a login from this session, such as when someone opens an old callback URL again. `Error::Provider`, a `502`, means the provider failed or sent a response that Laravel doesn't trust. Laravel reports it, so you'll find the reason in your logs.
 
 <a name="access-scopes-and-optional-parameters"></a>
 ### Access scopes and optional parameters
 
-Each provider asks for the user's profile and email address by default. To ask for more, such as access to the user's repositories, start with `social::provider` and add scopes before redirecting. The scopes add to the defaults:
+Each provider asks for the user's profile and email address by default. To ask for more, such as access to the user's GitHub repositories, start with `social::provider` and add scopes before redirecting. The scopes add to the defaults:
 
 ```rust
 use laravel::auth::social::{self, Provider};
@@ -279,6 +281,8 @@ Some providers accept other parameters on the redirect. For example, `prompt=sel
 ```rust
 social::provider(Provider::Google).with([("prompt", "select_account")]).redirect()
 ```
+
+Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters itself, and `with` panics if you pass one of them. Use `scopes` to ask for scopes.
 
 <a name="retrieving-user-details"></a>
 ## Retrieving user details
@@ -296,7 +300,7 @@ social::provider(Provider::Google).with([("prompt", "select_account")]).redirect
 | `token` | `Token` | The access token, for calling the provider's API on the user's behalf |
 | `raw` | `serde_json::Value` | Everything the provider said about the user |
 
-The token's `access` field is the token itself. `refresh` and `expires_at` are set when the provider sends them, and `scopes` lists the scopes the user granted. If you call the provider's API later, encrypt the tokens with [`crypt::encrypt_string`](encryption.md) before you store them.
+The token's `access` field is the token itself. `refresh` and `expires_at` are set when the provider sends them, and `scopes` lists the scopes the user granted. If you call the provider's API later, store the `Token` encrypted, as [Encrypting other types](encryption.md#encrypting-other-types) shows.
 
 For anything else the provider sends, read `raw` in your callback. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 
@@ -307,18 +311,20 @@ let company = profile.raw["company"].as_str();
 <a name="restricting-logins-to-your-organization"></a>
 ### Restricting logins to your organization
 
-To let only your own organization's Microsoft accounts log in, set `MICROSOFT_TENANT` to your tenant ID. Microsoft then refuses everyone else.
+To let only your own organization's Microsoft accounts log in, set [`MICROSOFT_TENANT`](#microsoft) to your tenant ID. Microsoft then refuses everyone else.
 
-Google needs a check in your callback, after `social::user` returns the profile. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
+Google needs a check in your callback handler, right after `social::user` returns the profile. Google Workspace accounts carry their domain in the `hd` claim, which personal accounts don't have:
 
 ```rust
 laravel::abort_if(provider == Provider::Google && profile.raw["hd"] != "example.com", 403)?;
 ```
 
+You may also pass `("hd", "example.com")` to [`with`](#access-scopes-and-optional-parameters), so Google's account chooser offers only your organization's accounts. Keep the check anyway, since anyone can remove the parameter from the URL.
+
 <a name="testing"></a>
 ## Testing
 
-Your tests shouldn't log in to Google. `social::fake()` stands in for every provider while you hold the handle it returns. `social::redirect` then sends the user to a fake URL, and `social::user` returns the user you give it, without asking the provider or checking the session.
+Your tests shouldn't log in to Google. `social::fake()` replaces every provider for as long as you hold the handle it returns. While it does, `social::redirect` sends the user to a fake URL, and `social::user` returns the user you give it, without asking the provider or checking the session.
 
 Build that user with `social::User::fake`, which takes the provider's ID for the user:
 
@@ -348,7 +354,7 @@ async fn people_can_sign_up_with_google(app: Application) {
 }
 ```
 
-A fake user's `raw` is `null`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), sees nothing there. Give the fake user what the provider would send with `raw`:
+A fake user's `raw` is `null`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), finds no claims and refuses the user. Give the fake user the claims the provider would send with `raw`:
 
 ```rust
 let _social = social::fake().with(

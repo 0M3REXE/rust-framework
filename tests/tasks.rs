@@ -316,3 +316,25 @@ fn invalid_ticks_stop_the_application_from_starting() {
         "{error}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn timeout_returns_the_output_in_time_and_a_504_after_the_limit() {
+    let finished = task::timeout(2.seconds(), async {
+        task::sleep(1.second()).await;
+        "rates"
+    })
+    .await
+    .unwrap();
+    assert_eq!(finished, "rates");
+
+    let error = task::timeout(2.seconds(), task::sleep(3.seconds())).await.unwrap_err();
+    assert_eq!(error.status(), 504);
+    assert_eq!(error.downcast_ref::<task::TimedOut>().unwrap().limit(), 2.seconds());
+    assert_eq!(error.to_string(), "the operation didn't finish within 2s");
+
+    let started = tokio::time::Instant::now();
+    let limited = task::timeout(2.seconds(), std::future::pending::<()>());
+    task::sleep(1.second()).await;
+    assert_eq!(limited.await.unwrap_err().status(), 504);
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+}

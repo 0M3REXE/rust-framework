@@ -1,5 +1,10 @@
 //! Queues: jobs that run later, outside the request that dispatched them.
 //!
+//! Some work, such as transcoding an uploaded podcast or sending a thousand emails, takes too long
+//! to do while a request waits. This module lets you push that work to a queue and run it in a
+//! worker process. The [queues guide](https://github.com/laravel/rust-framework/blob/main/docs/queues.md)
+//! walks through it.
+//!
 //! A job is a [`Queueable`](derive@Queueable) struct with [`#[job]`](macro@job) on its `impl`.
 //! Dispatching it pushes it to a connection, which keeps it until a worker runs it:
 //!
@@ -171,7 +176,8 @@ pub mod __queueable {
 /// | `max_wait = 2.minutes()` | How long a debounced job's dispatches may keep waiting, with `debounce_for` |
 /// | `delete_when_missing_models` | Delete the job, rather than fail it, when a model's row is gone |
 ///
-/// Durations are [`ToSpan`](crate::time::ToSpan) spans, or any other duration.
+/// Durations are spans such as `30.seconds()`, or any other value that converts into
+/// `jiff::ZonedArithmetic`. The attribute imports [`ToSpan`](crate::time::ToSpan) for them.
 ///
 /// ```no_run
 /// use laravel::container::Inject;
@@ -346,19 +352,24 @@ type LazyConnection = LazyDriver<ConnectionDefinition, Arc<dyn ErasedDriver>>;
 
 /// The application's queue connections, by name.
 ///
-/// Resolve it with [`manager`] or inject it with `Inject<QueueManager>`.
+/// Resolve it with [`manager`] or inject it with `Inject<QueueManager>`. Each connection's driver
+/// is created on first use and kept for the life of the application.
 pub struct QueueManager {
     config: QueueConfig,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
     created: Mutex<HashMap<String, Arc<LazyConnection>>>,
     services: Container,
+    /// Whether the application runs in the `testing` environment, where every job goes to the
+    /// default connection.
+    testing: bool,
 }
 
 impl QueueManager {
-    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
+    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container, testing: bool) -> Self {
         Self {
             config: config.clone(),
+            testing,
             fakes: Arc::default(),
             drivers,
             created: Mutex::default(),
@@ -409,7 +420,26 @@ impl QueueManager {
         }
     }
 
+    /// The connection a job sent to `connection` goes to. In the `testing` environment it's the
+    /// default connection, `sync` unless the test sets `QUEUE_CONNECTION`, so jobs, chains,
+    /// batches, and queued listeners, mail, and notifications that name their own connection
+    /// still run inline. The named connection must still be defined.
+    fn target<'a>(&'a self, connection: &'a str) -> Result<&'a str> {
+        self.connection(connection)?;
+
+        Ok(if self.testing { &self.config.default } else { connection })
+    }
+
+    /// Whether a job sent to `connection` runs as it's sent, on a `sync` connection.
+    pub(crate) fn runs_inline(&self, connection: &str) -> Result<bool> {
+        Ok(matches!(
+            self.connection(self.target(connection)?)?,
+            ConnectionConfig::Sync
+        ))
+    }
+
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
+        let connection = self.target(connection)?;
         match self.connection(connection)? {
             ConnectionConfig::Discard => Ok(()),
             ConnectionConfig::Sync => payload.run_once(connection, queue).await,
@@ -423,6 +453,7 @@ impl QueueManager {
     }
 
     pub(crate) async fn bulk(&self, connection: &str, queue: &str, payloads: &[Payload]) -> Result<()> {
+        let connection = self.target(connection)?;
         if matches!(self.connection(connection)?, ConnectionConfig::Discard) {
             return Ok(());
         }
@@ -448,7 +479,8 @@ impl QueueManager {
     ///
     /// # Errors
     ///
-    /// Fails when the connection isn't defined, or its queue can't be read.
+    /// Fails when the connection isn't defined, its driver can't be created, or its queue can't
+    /// be read.
     pub async fn sizes(&self, connection: &str, queue: &str) -> Result<Option<QueueSizes>> {
         if matches!(
             self.connection(connection)?,
@@ -703,8 +735,9 @@ pub fn chain<Kind>(jobs: impl IntoJobs<Kind>) -> PendingChain {
 /// types, or an iterable of jobs of one type. Iterables are consumed and encoded immediately.
 ///
 /// Awaiting returns the jobs' [`JobId`]s, in order. Unlike a [`batch`], the jobs aren't tracked
-/// together, so they need no batches tables. A debounced job is pushed on its own. Inside a database transaction, the jobs wait for the
-/// transaction to commit, and are discarded if it rolls back.
+/// together, so they need no batches tables. A debounced job is pushed on its own. Inside a
+/// database transaction, the jobs wait for the transaction to commit, and are discarded if it
+/// rolls back.
 ///
 /// # Errors
 ///
@@ -735,8 +768,8 @@ pub fn bulk<Kind>(jobs: impl IntoJobs<Kind>) -> PendingBulk {
 ///
 /// # Errors
 ///
-/// Awaiting fails when a job can't be encoded, the batches table can't be written, or a job
-/// can't be dispatched, which cancels the batch. On the `sync` connection, the jobs run as
+/// Awaiting fails when a job can't be encoded, a job's connection isn't defined, the batches
+/// tables can't be written, or a job can't be dispatched, which cancels the batch. On the `sync` connection, the jobs run as
 /// they're dispatched, and their errors are reported rather than returned.
 ///
 /// # Panics

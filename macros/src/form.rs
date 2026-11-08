@@ -3,9 +3,9 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
-use syn::{Attribute, Expr, Fields, ItemStruct, Meta, MetaNameValue, Path, Token};
+use syn::{Expr, Fields, ItemStruct, Meta, MetaNameValue, Path};
 
-use crate::syntax::sometimes_inner;
+use crate::syntax::{serde_default, sometimes_inner};
 
 /// The form's arguments: the model it fills, if any.
 pub(crate) struct Form {
@@ -57,14 +57,6 @@ pub(crate) fn expand(form: Form, mut item: ItemStruct) -> syn::Result<TokenStrea
         #[serde(crate = "::laravel::validation::__private::serde")]
         #fill
         #item
-    })
-}
-
-/// Whether the attributes include serde's `default`, as `#[serde(default)]` or `#[serde(default = "..")]`.
-fn serde_default(attrs: &[Attribute]) -> bool {
-    attrs.iter().filter(|attr| attr.path().is_ident("serde")).any(|attr| {
-        attr.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|metas| metas.iter().any(|meta| meta.path().is_ident("default")))
     })
 }
 

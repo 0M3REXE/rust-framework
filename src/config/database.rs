@@ -32,7 +32,7 @@ use crate::time::ExactDuration;
 pub struct Database {
     /// The name of the connection the `laravel::db` helpers use.
     pub default: String,
-    /// Connection definitions, keyed by arbitrary application-defined names.
+    /// The connections, by name.
     pub connections: BTreeMap<String, ConnectionConfig>,
 }
 
@@ -46,7 +46,7 @@ impl Default for Database {
 }
 
 impl Database {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     pub fn from_env(env: &Env) -> Self {
         let mut database = Self::default();
         database.default = env.get("DB_CONNECTION").unwrap_or(database.default);
@@ -55,7 +55,7 @@ impl Database {
         database
     }
 
-    /// Point the default connection at `DATABASE_URL`, when it's set, keeping the connection's other
+    /// Points the default connection at `DATABASE_URL`, when it's set, keeping the connection's other
     /// settings. Without a default connection, `DATABASE_URL` defines one.
     ///
     /// [`from_env`](Self::from_env) applies it to the connections it starts with. Apply it again
@@ -89,7 +89,7 @@ impl Database {
         self
     }
 
-    /// Add a named connection, replacing any connection with the same name.
+    /// Adds a named connection, replacing any connection with the same name.
     ///
     /// ```
     /// use laravel::config::database::{ConnectionConfig, Database};
@@ -139,7 +139,8 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// A connection to a URL. Laravel Rust parses the URL and creates a pool when the connection is used.
+    /// Returns a connection to a URL. The URL is parsed, and the pool created, when the connection is
+    /// first used.
     pub fn new(url: impl Into<String>) -> Self {
         Self::from_source(Source::Url(url.into()))
     }
@@ -222,7 +223,7 @@ impl ConnectionConfig {
         }
     }
 
-    /// Run trusted SQL on every new physical connection, after the SQL added before it.
+    /// Runs trusted SQL on every new physical connection, after the SQL added before it.
     ///
     /// The SQL runs when a connection opens, including one replacing a lost connection, not on each
     /// checkout. The pool discards a connection whose initialization fails and opens another within
@@ -296,7 +297,7 @@ pub enum Source {
 }
 
 impl Source {
-    /// Whether this source names a MariaDB server rather than a MySQL one.
+    /// Returns whether this source names a MariaDB server rather than a MySQL one.
     pub(crate) fn is_mariadb(&self) -> bool {
         #[cfg(feature = "database-mysql")]
         if matches!(self, Self::MariaDb(_)) {
@@ -347,7 +348,7 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// Connect to another URL, such as one with different credentials.
+    /// Returns an endpoint that connects to another URL, such as one with different credentials.
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             url: Some(url.into()),
@@ -355,7 +356,7 @@ impl Endpoint {
         }
     }
 
-    /// Connect to other hosts, keeping the source's credentials, database and options.
+    /// Returns an endpoint that connects to other hosts, keeping the source's credentials, database and options.
     pub fn hosts(hosts: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             url: None,

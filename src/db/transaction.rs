@@ -127,22 +127,32 @@ where
     unreachable!("positive attempt count returns on its final attempt")
 }
 
-/// A writer transaction, or a savepoint inside one. Unfinished transactions roll back on drop.
+/// A transaction on one writer connection of a `SQLx` backend, or a savepoint inside one.
 ///
-/// The transaction's connection is shared. Queries without `tx` on the same connection join the
-/// transaction while this task runs its closure or [`scope`](Self::scope), and they take turns with
-/// queries through `tx`. Use the transaction and savepoint methods for lifecycle control, not raw SQL
-/// transaction-control statements.
+/// Dropping a transaction you haven't committed or rolled back rolls it back. Queries on the same
+/// connection that don't go through the transaction join it while this task runs its closure or
+/// [`scope`](Self::scope), and they take turns with queries through it. Begin, commit, and roll back
+/// with these methods, not with SQL such as `COMMIT`.
 ///
 /// ```no_run
 /// # #[cfg(feature = "database-sqlite")]
 /// # async fn example(connection: laravel::db::Connection<laravel::db::sqlx::Sqlite>) -> laravel::Result<()> {
 /// let mut transaction = connection.begin().await?;
-/// transaction.query("INSERT INTO notes (body) VALUES (?)")
-///     .bind("Keep this note").insert().await?;
+///
+/// transaction
+///     .query("INSERT INTO notes (body) VALUES (?)")
+///     .bind("Keep this note")
+///     .insert()
+///     .await?;
+///
 /// let mut savepoint = transaction.begin().await?;
-/// savepoint.query("INSERT INTO notes (body) VALUES (?)")
-///     .bind("Discard this note").insert().await?;
+///
+/// savepoint
+///     .query("INSERT INTO notes (body) VALUES (?)")
+///     .bind("Discard this note")
+///     .insert()
+///     .await?;
+///
 /// savepoint.rollback().await?;
 /// transaction.commit().await?;
 /// # Ok(()) }
@@ -202,7 +212,8 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         })
     }
 
-    /// Prepare SQL on this transaction's connection, never on another pooled connection.
+    /// Start a raw SQL query on this transaction's connection, with the backend's own placeholders.
+    /// The query borrows the transaction until it runs or drops.
     #[track_caller]
     pub fn query(&mut self, sql: impl sqlx::SqlSafeStr) -> Query<'_, DB> {
         Query::new(
@@ -216,22 +227,28 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         )
     }
 
-    /// The transaction's dialect, which tells MySQL and MariaDB apart.
+    /// Return the transaction's SQL dialect, which tells MySQL and MariaDB apart.
     #[must_use]
     pub fn driver(&self) -> super::Driver {
         self.connection.driver()
     }
 
-    /// Current physical nesting level. A root is level one, and savepoints are level two or more.
+    /// Return the nesting level: 1 for a root transaction, and 2 or more for a savepoint.
     pub fn level(&self) -> usize {
         self.level.pinned.depth
     }
 
-    /// Create a nested savepoint on this writer. Its commit releases the savepoint, not the outer transaction.
-    /// Canceling the savepoint's creation invalidates the parent transaction. Discard the parent instead of continuing.
+    /// Begin a savepoint inside this transaction. Committing the savepoint releases it, and its writes
+    /// commit with the outer transaction. Rolling it back undoes only its own writes.
+    ///
+    /// Dropping the returned future before it resolves leaves this transaction unusable, so roll it
+    /// back instead of continuing.
     ///
     /// # Errors
-    /// Fails when the database cannot establish the savepoint.
+    ///
+    /// Returns an error when the transaction is no longer usable, the database can't create the
+    /// savepoint, or a [`before_starting_transaction`](super::DatabaseManager::before_starting_transaction)
+    /// guard rejects it.
     pub async fn begin(&mut self) -> Result<Transaction<'_, DB>> {
         self.connection.entry.before_transaction(self.level())?;
         Transaction::new(
@@ -242,9 +259,11 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         .await
     }
 
-    /// Lock the transaction's native `SQLx` connection, for features Laravel Rust doesn't wrap.
-    /// Native queries bypass modification bookkeeping and query listeners. A query that joins the
-    /// transaction while the guard is alive fails instead of waiting for it, so drop the guard first.
+    /// Lock the transaction's native `SQLx` connection, for features this module doesn't wrap.
+    ///
+    /// Queries on the native connection skip query listeners and sticky-read tracking. While the
+    /// returned guard lives, a query that joins the transaction fails instead of waiting for it, so
+    /// drop the guard first.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -258,8 +277,9 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// ```
     ///
     /// # Errors
-    /// Fails when the transaction is no longer usable, when a savepoint begun inside it is still open,
-    /// or when a cursor is reading from its connection.
+    ///
+    /// Returns an error when the transaction is no longer usable, a savepoint begun inside it is still
+    /// open, or a cursor is reading from its connection.
     pub async fn native(&mut self) -> Result<NativeConnection<'_, DB>> {
         let locked = erased(self.level.pinned.lock()).await?;
         Ok(NativeConnection {
@@ -269,8 +289,11 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         })
     }
 
-    /// Run business logic in this transaction's callback context without committing it.
-    /// Global `db::after_commit` registrations and queries without `tx` belong to this transaction during the closure.
+    /// Run `callback` inside this transaction without committing it, returning the callback's value.
+    ///
+    /// While the callback runs, [`db::after_commit`](super::after_commit) and queries on this
+    /// connection that don't go through `tx` belong to this transaction. You still commit or roll
+    /// back afterward.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -286,7 +309,8 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// ```
     ///
     /// # Errors
-    /// Returns the closure's error. The caller still owns commit or rollback.
+    ///
+    /// Returns the callback's error, without rolling back.
     pub async fn scope<T, F>(&mut self, callback: F) -> Result<T>
     where
         F: AsyncFnOnce(&mut Transaction<'_, DB>) -> Result<T>,
@@ -294,8 +318,8 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         callbacks::scope(Arc::clone(&self.level.frame), async move { callback(self).await }).await
     }
 
-    /// Register an owned async callback directly on this transaction, including outside its scope.
-    /// Callbacks wait for the outermost commit. A rollback discards them.
+    /// Run `callback` once the outermost transaction commits. A rollback discards it. Unlike
+    /// [`db::after_commit`](super::after_commit), this works outside [`scope`](Self::scope).
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -307,7 +331,9 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// ```
     ///
     /// # Errors
-    /// Rejects registration if the inherited parent context has been aborted.
+    ///
+    /// Returns an error when the transaction, or one enclosing it, has rolled back. When it has
+    /// already committed, `callback` runs right away and its error is returned.
     pub async fn after_commit<F, Fut>(&self, callback: F) -> Result<()>
     where
         F: FnOnce() -> Fut + Send + 'static,
@@ -316,12 +342,15 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         callbacks::register(Some(Arc::clone(&self.level.frame)), callback).await
     }
 
-    /// Commit the transaction or release a savepoint. Modification state remains set after completion.
+    /// Commit the transaction, or release the savepoint. A root commit then runs its after-commit work.
+    /// Writes still count as writes for sticky reads afterward.
     ///
     /// # Errors
-    /// Fails when the database cannot commit or release the savepoint, or when a savepoint begun inside
-    /// this transaction is still open, which leaves the physical transaction unusable. An `AfterCommitError`
-    /// means the commit succeeded but deferred work failed. Do not retry the transaction.
+    ///
+    /// Returns an error when the database can't commit or release the savepoint, or when a savepoint
+    /// begun inside this one is still open, which leaves the transaction unusable. An
+    /// [`AfterCommitError`](super::AfterCommitError) means the commit succeeded and after-commit work
+    /// failed, so don't run the transaction again.
     pub async fn commit(self) -> Result<()> {
         if self.level.pinned.depth > 1 {
             return self.finish_commit().await.map(drop);
@@ -392,13 +421,16 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         Ok(frame.commit())
     }
 
-    /// Roll back the transaction or savepoint. Rolling back does not clear the scope's modification state.
-    /// If a prior interrupted command or lost connection made the physical transaction unusable, the method
-    /// discards it without issuing a rollback. That discard does not confirm server-side rollback.
+    /// Roll back the transaction or savepoint and discard its after-commit work. Its writes still
+    /// count as writes for sticky reads.
+    ///
+    /// When an interrupted statement or a lost connection left the transaction unusable, this discards
+    /// the connection without sending a rollback, so the server's outcome is unconfirmed.
     ///
     /// # Errors
-    /// Fails when the database cannot roll back, or when a savepoint begun inside this transaction is
-    /// still open, which leaves the physical transaction unusable.
+    ///
+    /// Returns an error when the database can't roll back, or when a savepoint begun inside this one is
+    /// still open, which leaves the transaction unusable.
     pub async fn rollback(self) -> Result<()> {
         self.roll_back(None).await
     }
@@ -457,7 +489,8 @@ fn rejected_by_database(error: &Error) -> bool {
             .is_some_and(|error| error.as_database_error().is_some())
 }
 
-/// A transaction's native `SQLx` connection, locked until this guard drops. See [`Transaction::native`].
+/// A transaction's native `SQLx` connection, locked until this guard drops. It dereferences to the
+/// backend's connection. See [`Transaction::native`].
 pub struct NativeConnection<'t, DB: Backend> {
     guard: OwnedMutexGuard<Physical<DB>>,
     _hold: Hold<DB>,

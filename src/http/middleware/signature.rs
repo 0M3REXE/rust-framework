@@ -26,15 +26,15 @@ pub struct ValidateSignature {
 }
 
 impl ValidateSignature {
-    /// Validate the whole URL.
+    /// Validate the whole URL, including every query parameter.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Let these query parameters be added or changed, such as the
-    /// `utm_source` an email service adds to links. Your handler can't trust
-    /// them. The middleware always validates `expires`.
+    /// Let these query parameters be added or changed, such as the `utm_source` an email service
+    /// adds to links. Your handler can't trust their values. The middleware always validates
+    /// `expires`, even when you list it.
     #[must_use]
     pub fn ignore<I, S>(mut self, parameters: I) -> Self
     where

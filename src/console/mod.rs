@@ -1,4 +1,11 @@
-//! Typed console commands, registered with the application or a service provider.
+//! Write commands for jobs you run from a terminal or a scheduler, such as a nightly import or a
+//! one-off cleanup.
+//!
+//! [`macro@command`] turns an async function or a clap struct into a [`Command`], which you register
+//! in [`Commands`]. [`Console`] writes output, prompts for input, shows progress, and traps
+//! signals while the command runs. The
+//! [console guide](https://github.com/laravel/rust-framework/blob/main/docs/console.md) covers
+//! each of these.
 //!
 //! ```
 //! use laravel::console::{Console, clap};
@@ -91,7 +98,7 @@ pub use clap;
 /// options, such as `visible_alias = "mail"` or `hide = true`. The function's doc comment is the
 /// command's description. Its arguments are the command line, with their doc comments as help
 /// and clap's `#[arg(..)]` options. The exceptions are one `&mut Console`, one `&Application`, and
-/// any `Inject<T>` services and `Section<T>` config sections, which Laravel Rust resolves when the
+/// any `Inject<T>` services and `Section<T>` config sections, which Laravel resolves when the
 /// command runs. Command functions in the `app` crate are [discovered](Commands::discover).
 ///
 /// ```
@@ -130,6 +137,7 @@ pub use clap;
 /// Its `handle` method consumes `self` and takes the same dependencies in any order. Either form
 /// returns `()`, `u8`, `laravel::Result<()>` or `laravel::Result<u8>`. See the
 /// [module example](self). The attribute doesn't support generic functions, impls, or methods.
+/// Declare a command function at the top level of a module, not inside another function.
 ///
 /// ```compile_fail
 /// use laravel::console::clap;
@@ -163,25 +171,25 @@ pub struct __Registration {
 }
 inventory::collect!(__Registration);
 
-/// A typed command, usually implemented by [`macro@command`].
+/// A command that parses its arguments with clap, usually implemented by [`macro@command`].
 ///
-/// Its clap definition supplies the name, description, arguments and options.
-/// Every invocation boots the application and receives a fresh application context.
+/// Its clap definition supplies the name, description, arguments, and options. Every run boots
+/// the application and gets a fresh application context.
 pub trait Command: clap::Parser + Send + 'static {
-    /// Execute the command, returning a numeric exit status.
+    /// Run the command and return its exit status.
     ///
     /// # Errors
     ///
-    /// Laravel Rust reports a failure through the application's exception
-    /// handler and prints it to stderr. The command ends with exit status `1`.
+    /// An error fails the command. The console prints it to stderr, reports it through the
+    /// application's exception handler, and exits with status `1`.
     fn handle(self, app: &Application, console: &mut Console) -> impl Future<Output = Result<u8>> + Send;
 }
 
-/// The current application's complete console definition, including every command.
+/// The current application's console definition, with every registered command.
 ///
-/// Returns an owned copy of the metadata, so changing it doesn't change registered commands.
-/// The copy includes the global options and help, and CLI invocations keep their executable name.
-/// In HTTP handlers and application scopes, the executable name defaults to `app`.
+/// Returns a copy, so changing it doesn't change the registered commands. The copy includes the
+/// global options and help. During a command, its binary name is the one the command was run
+/// with. In HTTP handlers and application scopes, the binary name is `app`.
 ///
 /// ```
 /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
@@ -193,18 +201,18 @@ pub trait Command: clap::Parser + Send + 'static {
 ///
 /// # Panics
 ///
-/// Panics outside the application, like other application context helpers.
+/// Panics outside a request, a command, or [`Application::scope`].
 #[track_caller]
 #[must_use]
 pub fn commands() -> clap::Command {
     Context::expect("laravel::console::commands()").console_definition()
 }
 
-/// What a command's inherent `handle` method may return.
+/// What a command function or a command struct's `handle` method may return.
 ///
-/// Nothing, or `Ok(())`, means success. A `u8` supplies an explicit status.
-/// Only Laravel Rust's `Result` is supported, so `?` converts foreign errors
-/// into the application's error type.
+/// `()` and `Ok(())` exit with status `0`, and a `u8` exits with that status. Only
+/// [`laravel::Result`](crate::Result) is supported, so `?` converts other errors into
+/// [`laravel::Error`](crate::Error).
 ///
 /// ```compile_fail
 /// use laravel::console::clap;
@@ -265,10 +273,10 @@ struct Registered {
     run: Run,
 }
 
-/// Commands registered by providers and the application.
+/// The commands that service providers and the application register.
 ///
-/// Registration runs after configuration is final, before services boot.
-/// Registering the same name again replaces its previous definition and handler.
+/// Registration runs after configuration is final, before services boot. Registering a name
+/// again replaces the earlier command.
 #[derive(Default)]
 pub struct Commands {
     registered: IndexMap<String, Registered>,
@@ -313,11 +321,14 @@ impl Commands {
         self
     }
 
-    /// Register this crate's command functions, marked with [`macro@command`]. Register command
-    /// structs with [`add`](Self::add). Applications discover the `app` crate automatically, before
-    /// their `with_commands` callbacks, so the callbacks can still replace or add commands.
-    /// Packages opt in with [`Registrar::discover`](crate::container::Registrar::discover).
-    /// Two of a crate's command functions with the same name stop the application from starting.
+    /// Register every command function that [`macro@command`] marks in a crate.
+    ///
+    /// Register command structs with [`add`](Self::add). Applications discover the `app` crate
+    /// automatically, before their `with_commands` callbacks, so the callbacks can still replace
+    /// or add commands. Packages opt in with
+    /// [`Registrar::discover`](crate::container::Registrar::discover). Discovering a crate twice
+    /// does nothing. Two command functions in one crate with the same name stop the application
+    /// from starting.
     ///
     /// ```
     /// use laravel::console::Commands;
@@ -364,7 +375,7 @@ impl Commands {
             .error(Tone::Error.clap(colors));
 
         clap::Command::new("app")
-            .about("Laravel Rust")
+            .about("Laravel for Rust")
             .styles(styles)
             .help_template(format!(
                 "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"
@@ -442,8 +453,13 @@ impl Commands {
             }
         }
 
-        std::panic::catch_unwind(AssertUnwindSafe(|| self.definition().debug_assert()))
-            .map_err(|panic| crate::exceptions::panic::into_error(&*panic).to_string())
+        for command in self.registered.values() {
+            let name = command.definition.get_name();
+            definition_is_valid(|| command.definition.clone().debug_assert())
+                .map_err(|reason| format!("command `{name}` is invalid: {reason}"))?;
+        }
+
+        definition_is_valid(|| self.definition().debug_assert())
     }
 
     pub(crate) async fn run(
@@ -506,6 +522,17 @@ impl Commands {
 }
 
 const LONG_RUNNING: [&str; 3] = ["serve", "schedule:work", "queue:work"];
+
+/// Run clap's definition assertions, which panic, and return the panic's message.
+fn definition_is_valid(assert: impl FnOnce()) -> Result<(), String> {
+    std::panic::catch_unwind(AssertUnwindSafe(assert)).map_err(|panic| {
+        panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|message| (*message).to_owned()))
+            .unwrap_or_else(|| "the definition is invalid".to_owned())
+    })
+}
 
 #[cfg(test)]
 mod tests {

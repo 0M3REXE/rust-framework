@@ -1,5 +1,10 @@
-//! First-party [Inertia](https://inertiajs.com) support: single-page apps
-//! with React, Vue or Svelte, routed and rendered by Laravel Rust.
+//! [Inertia](https://inertiajs.com) lets you build a single-page app with React, Vue, or Svelte
+//! while your Rust handlers keep the routing, controllers, and data.
+//!
+//! This module provides the [`Middleware`] trait for sharing props and configuring pages,
+//! [`render`], [`flash`], and [`location`] for handlers, prop helpers such as [`lazy`] and
+//! [`defer`], and live props with [`on`]. See the
+//! [Inertia guide](https://github.com/laravel/rust-framework/blob/main/docs/inertia.md).
 //!
 //! Add a `HandleInertiaRequests` middleware to the `web` group:
 //!
@@ -32,14 +37,14 @@
 //! }
 //! ```
 //!
-//! [`flash`] and [`location`] work the same way. For everything else, take
-//! the request's [`Inertia`] as a handler argument.
+//! [`flash`] and [`location`] work the same way. For everything else, take the request's
+//! [`Inertia`] as a handler argument.
 //!
-//! By convention, first visits render the [view](mod@crate::view) `app`, at
-//! `resources/views/app.html`, as the root view. Assets come from Vite, and
-//! the asset version is a hash of Vite's build manifest. Pages are
-//! server-side rendered when [`config::inertia::Inertia::ssr`](crate::config::inertia::Inertia::ssr)
-//! is on, as with `INERTIA_SSR=true`.
+//! By default, first visits render the [view](mod@crate::view) `app`, at
+//! `resources/views/app.html`, as the root view. Assets come from Vite, and the asset version is
+//! a hash of Vite's build manifest. Pages are server-side rendered when
+//! [`config::inertia::Inertia::ssr`](crate::config::inertia::Inertia::ssr) is on, as with
+//! `INERTIA_SSR=true`.
 
 use std::any::{TypeId, type_name};
 use std::convert::Infallible;
@@ -66,18 +71,18 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::exceptions::{ErrorPages, RenderRequest};
 use crate::http::{IntoMiddleware, MiddlewareGroup, Next, Request};
+use crate::session::Flash;
 use crate::view::{Html, View, ViewData};
 
-/// Handles Inertia requests. Override its methods to share data with every
-/// page and customize how pages are rendered.
+/// Handles Inertia requests. Every method has a default, so override only the ones you need,
+/// such as [`share`](Self::share) to share props with every page.
 ///
 /// Append it to the `web` group with [`middleware`]:
 /// `web.append(inertia::middleware(HandleInertiaRequests))`.
 pub trait Middleware: Send + Sync + 'static {
-    /// Render the root view, the HTML document that a first visit's page
-    /// renders in. By default, the root view is the view `app`, rendered
-    /// with [`RootPage::view`]. With the default engine, that view is
-    /// `resources/views/app.html`.
+    /// Render the root view, the HTML document that a first visit's page renders in. By
+    /// default, the root view is the view `app`, rendered with [`RootPage::view`]. With the
+    /// default engine, that view is `resources/views/app.html`.
     ///
     /// Override this method to render another view or HTML of your own.
     ///
@@ -100,14 +105,13 @@ pub trait Middleware: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Fails with a server error when the root view can't be rendered, as
-    /// with any view.
+    /// Fails with a `500` when the root view can't be rendered, as with any view.
     fn root_view(&self, page: &RootPage<'_>) -> Result<Html> {
         page.view("app").render()
     }
 
-    /// The asset version. When a client runs another version, its next
-    /// visit is a full page load. Defaults to a hash of Vite's build manifest.
+    /// The asset version. When a client runs another version, its next visit is a full page
+    /// load. The default, `None`, uses a hash of Vite's build manifest.
     fn version(&self) -> Option<String> {
         None
     }
@@ -115,14 +119,13 @@ pub trait Middleware: Send + Sync + 'static {
     /// Props shared with every page, such as the application's name or the
     /// signed-in user.
     ///
-    /// This method runs on every request through this middleware, before the
-    /// handler and before middleware that run after this one. Make values
-    /// that depend on the handler's work, or that are expensive, [`lazy`].
-    /// Lazy values are computed when a page renders.
+    /// This method runs on every request through this middleware, before the handler and
+    /// before middleware that run after this one. Make values that depend on the handler's
+    /// work, or that are expensive, [`lazy`]. Lazy values are computed when a page renders.
     ///
-    /// When a prop fails to resolve and [`error_page`](Self::error_page) is
-    /// set, this method runs again, so the error page has the shared props too.
-    /// A shared prop that fails on the error page is left out of it.
+    /// When a prop fails to resolve and [`error_page`](Self::error_page) is set, this method
+    /// runs again, so the error page has the shared props too. A shared prop that fails on the
+    /// error page is left out of it.
     ///
     /// ```
     /// use laravel::http::Request;
@@ -146,40 +149,38 @@ pub trait Middleware: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// A failure fails the request. The error renders as errors outside
-    /// Inertia do, with the application's error views or the built-in page.
-    /// It does not render as [`error_page`](Self::error_page), because that
-    /// page would share the same props.
+    /// A failure fails the request. The error renders as errors outside Inertia do, with the
+    /// application's error views or the built-in page. It doesn't render as
+    /// [`error_page`](Self::error_page), because that page would share the same props.
     fn share(&self, request: &Request) -> impl Future<Output = Result<Props>> + Send {
         let _ = request;
         async { Ok(Props::new()) }
     }
 
-    /// Adjust anything else about how pages render, such as encrypting
-    /// the history of every page.
+    /// Adjust anything else about how pages render, such as encrypting the history of every
+    /// page. Return the changed `config`. The default returns it unchanged.
     ///
     /// Render the root view with [`root_view`](Self::root_view) rather than
-    /// [`Config::root_view`], which `root_view` replaces. Only `root_view`'s
-    /// failures reach the application's error handling.
+    /// [`Config::root_view`], which `root_view` replaces. Only `root_view`'s failures reach the
+    /// application's error handling.
     fn configure(&self, config: Config) -> Config {
         config
     }
 
-    /// The page component that renders errors, such as `Error`, with
-    /// `status` and `message` props and the shared props. A shared prop that
-    /// fails to resolve is left out of the error page, so read shared props
-    /// there as optional. `None`, the
-    /// default, renders errors as they render outside Inertia, with the
-    /// application's error views or the built-in page. Requests that expect
-    /// JSON still get JSON, and server errors in debug mode still get the
-    /// debug page.
+    /// The page component that renders errors, such as `Error`, with `status` and `message`
+    /// props and the shared props. A shared prop that fails to resolve is left out of the error
+    /// page, so read shared props there as optional.
+    ///
+    /// `None`, the default, renders errors as they render outside Inertia, with the
+    /// application's error views or the built-in page. Requests that expect JSON still get
+    /// JSON, and server errors in debug mode still get the debug page.
     fn error_page(&self) -> Option<&str> {
         None
     }
 }
 
-/// Use an Inertia [`Middleware`] as middleware, as tower layers are used
-/// with [`layer`](crate::http::layer):
+/// Adapt an Inertia [`Middleware`] into middleware for a group, as [`layer`](crate::http::layer)
+/// adapts a tower layer:
 ///
 /// ```
 /// # use laravel::http::MiddlewareGroup;
@@ -191,13 +192,13 @@ pub trait Middleware: Send + Sync + 'static {
 /// # }
 /// ```
 ///
-/// It's still known by its own type, so `web.remove::<HandleInertiaRequests>()`
-/// finds it, and `route:list` lists it as `HandleInertiaRequests`.
+/// The group still knows it by its own type, so `web.remove::<HandleInertiaRequests>()` finds
+/// it, and `route:list` lists it as `HandleInertiaRequests`.
 pub const fn middleware<M: Middleware>(middleware: M) -> Adapter<M> {
     Adapter(middleware)
 }
 
-/// Render a page component with its props, as the current request's page.
+/// The current request's page: a page component with its props, to return from a handler.
 ///
 /// ```no_run
 /// use laravel::inertia::{self, Response, props};
@@ -209,8 +210,7 @@ pub const fn middleware<M: Middleware>(middleware: M) -> Adapter<M> {
 ///
 /// # Errors
 ///
-/// Fails with a server error on routes without Inertia's middleware, such
-/// as those of the `api` group.
+/// Fails with a `500` on routes without Inertia's middleware, such as those of the `api` group.
 ///
 /// # Panics
 ///
@@ -220,8 +220,8 @@ pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Res
     Ok(current("laravel::inertia::render()")?.render(component, props))
 }
 
-/// Flash data to the next page, in its `flash` field rather than its props,
-/// so the browser's history doesn't keep it. Use it for notifications:
+/// Flash data to the next page, in its `flash` field rather than its props, so the browser's
+/// history doesn't keep it. Use it for notifications:
 ///
 /// ```no_run
 /// use laravel::http::Redirect;
@@ -236,7 +236,7 @@ pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Res
 ///
 /// # Errors
 ///
-/// Fails as [`render`] does, or when the value can't be serialized to JSON.
+/// Fails as [`render`] does, or with a `500` when the value can't be serialized as JSON.
 ///
 /// # Panics
 ///
@@ -256,8 +256,8 @@ pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()>
     Ok(())
 }
 
-/// Send the browser to a URL with a full page load, such as an external
-/// payment page, rather than an Inertia visit.
+/// A response that sends the browser to a URL with a full page load, such as an external
+/// payment page, rather than an Inertia visit. Return it from the handler.
 ///
 /// # Errors
 ///
@@ -271,18 +271,19 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
     Ok(current("laravel::inertia::location()")?.location(url))
 }
 
-/// Listen for a broadcast event, for a [live](Prop::live) prop: one
-/// listener on each of the event's channels, for its broadcast name. It
-/// doesn't dispatch the event or call `broadcast_when`.
+/// The listeners for a broadcast event, for a [live](Prop::live) prop: one listener on each of
+/// the event's channels, for its broadcast name. It doesn't dispatch the event or call
+/// `broadcast_when`.
 ///
-/// Props that listen for the same event refresh together, in one request.
-/// A live prop may also be deferred, optional, once or always. The page
-/// lists its listeners even when the response leaves the prop out, and the
-/// client refreshes an optional live prop only after the page has loaded it.
+/// Props that listen for the same event refresh together, in one request. A live prop may also
+/// be deferred, optional, once, or always. The page lists its listeners even when the response
+/// leaves the prop out, and the client refreshes an optional live prop only after the page has
+/// loaded it.
 ///
 /// ```no_run
 /// use laravel::event::Event;
 /// use laravel::inertia::{self, Response, props};
+/// use laravel::routing::Params;
 ///
 /// #[derive(Event)]
 /// #[event(broadcast(private = "orders.{order_id}", name = "order.updated"))]
@@ -290,7 +291,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 ///     pub order_id: u64,
 /// }
 ///
-/// pub async fn show(order_id: u64) -> laravel::Result<Response> {
+/// pub async fn show(Params(order_id): Params<u64>) -> laravel::Result<Response> {
 ///     inertia::render(
 ///         "Orders/Show",
 ///         props! {
@@ -298,12 +299,13 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 ///         },
 ///     )
 /// }
+/// # fn web(route: &mut laravel::routing::Router) { route.get("/orders/{order}", show); }
 /// ```
 ///
 /// # Errors
 ///
-/// Fails with the event's error constructing its channels, or when it
-/// broadcasts on no channels.
+/// Fails with the event's error constructing its channels, or when it broadcasts on no
+/// channels.
 pub fn on<E: Broadcast>(event: &E) -> Result<Vec<LiveListener>> {
     let channels = event.broadcast_on()?;
 
@@ -325,10 +327,11 @@ pub fn on<E: Broadcast>(event: &E) -> Result<Vec<LiveListener>> {
         .collect())
 }
 
-/// Listen for a broadcast event on a channel, for a [live](Prop::live)
-/// prop, without an instance of the event. The listener uses the event's
-/// derived name: the struct name, or the derive's `name`. An event that
-/// implements `broadcast_as` itself must use [`on`].
+/// The listener for a broadcast event on `channel`, for a [live](Prop::live) prop, without an
+/// instance of the event.
+///
+/// The listener uses the event's derived name: the struct name, or the derive's `name`. An
+/// event that implements `broadcast_as` itself must use [`on`].
 ///
 /// ```
 /// use laravel::broadcast::Channel;
@@ -369,8 +372,7 @@ fn current(helper: &str) -> Result<Inertia> {
     })
 }
 
-/// An Inertia [`Middleware`], adapted into middleware. Create one with
-/// [`middleware()`].
+/// An Inertia [`Middleware`], adapted into middleware. Create one with [`middleware()`].
 #[derive(Debug, Clone)]
 pub struct Adapter<M>(M);
 
@@ -398,6 +400,8 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
         let handled = OnceLock::new();
         let handled = &handled;
+        let flashed = OnceLock::new();
+        let flashed = &flashed;
 
         let response = layer
             .handle_with(
@@ -425,6 +429,11 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
                     if let Some(RenderRequest(parts)) = response.extensions_mut().remove::<RenderRequest>() {
                         let _ = handled.set(parts);
                     }
+                    // Inertia replaces some responses, such as a redirect to a fragment, so the session flashes the
+                    // redirect's data from the response Inertia sends...
+                    if let Some(flash) = response.extensions_mut().remove::<Flash>() {
+                        let _ = flashed.set(flash);
+                    }
 
                     Ok::<_, Infallible>(response.into_http())
                 },
@@ -445,7 +454,10 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
             return Err(error);
         }
 
-        let response = crate::http::Response::from_http(response.unwrap_or_else(|never| match never {}));
+        let mut response = crate::http::Response::from_http(response.unwrap_or_else(|never| match never {}));
+        if let Some(flash) = flashed.get().cloned() {
+            response.extensions_mut().insert(flash);
+        }
 
         crate::http::middleware::cache::tag_rendered(response).await
     }
@@ -486,7 +498,7 @@ fn guard_head_prop<'a>(name: &str, kind: &str, mut keys: impl Iterator<Item = &'
     };
 
     Err(PropError::new(anyhow::anyhow!(
-        "the {kind} prop `{key}` would replace the head that Laravel Rust shares as the Inertia prop `{name}`: \
+        "the {kind} prop `{key}` would replace the head that Laravel shares as the Inertia prop `{name}`: \
          rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
     )))
 }
@@ -556,28 +568,28 @@ fn root_head(view: &::inertia::View<'_>) -> Result<String> {
     Ok(crate::head::inertia_head(&crate::head::keyed(&context)?, view.head))
 }
 
-/// A first visit's page: its body, head elements and data for the root view.
+/// A first visit's page, for [`Middleware::root_view`]: its body, head elements, and data for
+/// the root view.
 pub struct RootPage<'a> {
     view: &'a ::inertia::View<'a>,
     head: &'a str,
 }
 
 impl RootPage<'_> {
-    /// The page: its component, props, URL and asset version.
+    /// The page: its component, props, URL, and asset version.
     #[must_use]
     pub const fn page(&self) -> &Page {
         self.view.page
     }
 
-    /// The page's `<head>` elements: the [head](crate::head)'s tags with
-    /// their `data-inertia` keys, then the elements SSR rendered that the
-    /// head doesn't own.
+    /// The page's `<head>` elements: the [head](crate::head)'s tags with their `data-inertia`
+    /// keys, then the elements SSR rendered that the head doesn't own.
     pub fn head(&self) -> Html {
         Html::raw(self.head)
     }
 
-    /// The page itself, with its data and the element the app mounts in.
-    /// The element is server-side rendered when SSR is on.
+    /// The page itself, with its data and the element the app mounts in. The element is
+    /// server-side rendered when SSR is on.
     pub fn body(&self) -> Html {
         Html::raw(self.view.body)
     }
@@ -588,8 +600,7 @@ impl RootPage<'_> {
         self.view.ssr
     }
 
-    /// The data for the root view only, from
-    /// [`Response::with_view_data`].
+    /// The data for the root view only, from [`Response::with_view_data`].
     #[must_use]
     pub const fn view_data(&self) -> &serde_json::Map<String, serde_json::Value> {
         self.view.data
@@ -668,7 +679,7 @@ fn config<T: Middleware>(middleware: &Arc<T>, failure: &Arc<Mutex<Option<Error>>
     }
 }
 
-/// Inertia keeps its flash data and validation errors in Laravel Rust's session.
+/// Inertia keeps its flash data and validation errors in the request's [`Session`](crate::session::Session).
 impl ::inertia::Session for crate::session::Session {
     async fn get(&self, key: &str) -> Option<serde_json::Value> {
         Self::get(self, key)
@@ -698,6 +709,10 @@ impl ::inertia::Session for crate::session::Session {
         }
 
         serde_json::to_value(bags).ok()
+    }
+
+    async fn forget(&self, key: &str) {
+        Self::forget(self, key);
     }
 }
 

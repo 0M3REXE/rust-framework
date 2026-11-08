@@ -1,4 +1,6 @@
-//! Lifecycle events dispatched as scheduled tasks start, finish, fail or are skipped.
+//! Events the scheduler dispatches as tasks start, finish, fail, or are skipped.
+//!
+//! Listen for them to report a failed task or record how long tasks take.
 //!
 //! A failed task dispatches [`ScheduledTaskFinished`] and then [`ScheduledTaskFailed`]. A failed
 //! constraint or election dispatches only `ScheduledTaskFailed`. A task that its environment or
@@ -19,34 +21,36 @@
 
 use super::{TaskInfo, TaskResult};
 
-/// Dispatched immediately before a task's before hooks and execution.
+/// Dispatched just before a task's `before` callbacks and the task run.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ScheduledTaskStarting {
-    /// The task about to execute.
+    /// The task about to run.
     pub task: TaskInfo,
 }
 
-/// Dispatched after task execution and completion hooks, including unsuccessful tasks.
+/// Dispatched after a task and its hooks finish, whether the task succeeded or failed.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ScheduledTaskFinished {
-    /// The task's completion information.
+    /// How the task ended, including its hooks' errors.
     pub result: TaskResult,
 }
 
-/// Dispatched when an otherwise due task is filtered, loses an election or has an occupied overlap lock.
+/// Dispatched when a due task doesn't run because a `when` or `skip` predicate excluded it,
+/// another server claimed it with [`on_one_runner`](super::Task::on_one_runner), or an earlier
+/// run holds its overlap lock.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ScheduledTaskSkipped {
-    /// The task that was skipped.
+    /// The task that didn't run.
     pub task: TaskInfo,
 }
 
-/// Dispatched when task execution, a filter, a cache lock operation or a hook fails.
+/// Dispatched when a task, one of its predicates or hooks, or a cache lock fails.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ScheduledTaskFailed {
-    /// The task's completion information, including the failure.
+    /// How the task ended, including the error.
     pub result: TaskResult,
 }

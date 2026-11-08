@@ -6,8 +6,8 @@ use jiff::ZonedArithmetic;
 use super::Error;
 use crate::clock::exact_duration;
 
-/// How long to wait between a request's attempts: the same delay each time, from a span such
-/// as `100.milliseconds()` or a `std::time::Duration`, or a growing one.
+/// How long to wait between a request's attempts: the same wait each time, from a span such as
+/// `100.milliseconds()`, or one that doubles with [`exponential`](Self::exponential).
 ///
 /// ```
 /// use laravel::http::client::Backoff;

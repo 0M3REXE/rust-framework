@@ -90,6 +90,14 @@ const COUNT: &str = "laravel_count";
 /// let query = User::query().has(Post::comments);
 /// ```
 ///
+/// ```compile_fail
+/// # use laravel::model::{HasMany, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
+/// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+/// let query = User::query().with((User::posts, Post::comments));
+/// ```
+///
 /// A nested relation must be a relation of the related model:
 ///
 /// ```compile_fail
@@ -109,13 +117,14 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     /// The model the relation returns.
     type Related: Model;
 
-    /// Load this relation and, into each related model, `relation`.
+    /// Load this relation and, into each related model, `relations`: one relation, or a tuple of
+    /// them, such as `Post::comments.with((Comment::author, Comment::likes))`.
     ///
     /// # Panics
-    /// Panics when `self` isn't a relation method that `#[model]` generated.
+    /// Panics when `self`, or one of `relations`, isn't a relation method that `#[model]` generated.
     #[track_caller]
-    fn with(self, relation: impl IntoEager<Self::Related>) -> Eager<M, Self::Related> {
-        Eager::new(self.__relation(), __query::<Self::Related>()).with(relation)
+    fn with(self, relations: impl IntoEager<Self::Related>) -> Eager<M, Self::Related> {
+        Eager::new(self.__relation(), __query::<Self::Related>()).with(relations)
     }
 
     /// Load this relation with the related query's clauses, such as filters, an ordering, and a
@@ -143,16 +152,16 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     #[doc(hidden)]
     #[track_caller]
     fn __relation(self) -> &'static dyn AnyRelation<M, Self::Related> {
-        M::__relation(TypeId::of::<Self>())
-            .and_then(|relation| relation.downcast_ref::<&'static dyn AnyRelation<M, Self::Related>>())
-            .copied()
-            .unwrap_or_else(|| {
-                panic!(
-                    "`{}` isn't a relation of `{}`; pass a method that `#[model]` generates for a relation field",
-                    type_name::<Self>(),
-                    M::META.name,
-                )
-            })
+        let relation = M::__relation(TypeId::of::<Self>())
+            .and_then(|relation| relation.downcast_ref::<&'static dyn AnyRelation<M, Self::Related>>());
+        let Some(relation) = relation else {
+            panic!(
+                "`{}` isn't a relation of `{}`; pass a method that `#[model]` generates for a relation field",
+                type_name::<Self>(),
+                M::META.name,
+            );
+        };
+        *relation
     }
 }
 
@@ -251,9 +260,13 @@ impl<M: Model, N: Model> Eager<M, N> {
         }
     }
 
-    /// Also load `relation` into each related model.
-    pub fn with(mut self, relation: impl IntoEager<N>) -> Self {
-        self.query = self.query.with(relation);
+    /// Also load `relations` into each related model: one relation, or a tuple of them.
+    ///
+    /// # Panics
+    /// Panics when one of `relations` isn't a relation method that `#[model]` generated.
+    #[track_caller]
+    pub fn with(mut self, relations: impl IntoEager<N>) -> Self {
+        self.query = self.query.with(relations);
         self
     }
 
@@ -263,47 +276,88 @@ impl<M: Model, N: Model> Eager<M, N> {
         self.has_clauses = true;
         self
     }
-
-    fn counted(self) -> Counted<M, N> {
-        Counted(self)
-    }
 }
 
-/// A relation that [`Builder::with`] and `load` take: a relation method such as `User::posts`, or
-/// an [`Eager`] built from one.
+/// The relations that [`Builder::with`], [`Builder::with_count`], and `load` take: a relation
+/// method such as `User::posts`, an [`Eager`] built from one, or a tuple of up to eight of them,
+/// such as `(Post::user, Post::comments)`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a relation of `{M}`",
     label = "expected a relation of `{M}`",
-    note = "pass a relation method of `{M}`, such as `{M}::posts`, or one with `.with(..)` or `.query(..)`"
+    note = "pass a relation method of `{M}`, such as `{M}::posts`, one with `.with(..)` or `.query(..)`, or a tuple of them"
 )]
 pub trait IntoEager<M: Model> {
-    /// The model the relation returns.
-    type Related: Model;
+    /// `query`, loading these relations too.
+    #[doc(hidden)]
+    fn __with(self, query: Builder<M>) -> Builder<M>;
 
-    /// The relation with its query.
-    fn into_eager(self) -> Eager<M, Self::Related>;
+    /// `query`, counting the related rows of these relations too.
+    #[doc(hidden)]
+    fn __with_count(self, query: Builder<M>) -> Builder<M>;
 }
 
 impl<M: Model, N: Model> IntoEager<M> for Eager<M, N> {
-    type Related = N;
+    fn __with(self, mut query: Builder<M>) -> Builder<M> {
+        add(&mut query.eager, Arc::new(self));
+        query
+    }
 
-    fn into_eager(self) -> Self {
-        self
+    fn __with_count(self, mut query: Builder<M>) -> Builder<M> {
+        query.eager.push(Arc::new(Counted(self)));
+        query
     }
 }
 
-impl<M: Model, R: Relation<M>> IntoEager<M> for R {
-    type Related = R::Related;
+impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoEager<M> for F {
+    #[track_caller]
+    fn __with(self, query: Builder<M>) -> Builder<M> {
+        Eager::new(self.__relation(), __query::<Q::Related>()).__with(query)
+    }
 
     #[track_caller]
-    fn into_eager(self) -> Eager<M, R::Related> {
-        Eager::new(self.__relation(), __query::<R::Related>())
+    fn __with_count(self, query: Builder<M>) -> Builder<M> {
+        Eager::new(self.__relation(), __query::<Q::Related>()).__with_count(query)
     }
 }
+
+macro_rules! tuple_eager {
+    ($($relation:ident $value:ident),+) => {
+        impl<M: Model, $($relation: IntoEager<M>),+> IntoEager<M> for ($($relation,)+) {
+            #[track_caller]
+            fn __with(self, query: Builder<M>) -> Builder<M> {
+                let ($($value,)+) = self;
+                $(let query = $value.__with(query);)+
+                query
+            }
+
+            #[track_caller]
+            fn __with_count(self, query: Builder<M>) -> Builder<M> {
+                let ($($value,)+) = self;
+                $(let query = $value.__with_count(query);)+
+                query
+            }
+        }
+    };
+}
+
+tuple_eager!(A a, B b);
+tuple_eager!(A a, B b, C c);
+tuple_eager!(A a, B b, C c, D d);
+tuple_eager!(A a, B b, C c, D d, E e);
+tuple_eager!(A a, B b, C c, D d, E e, F f);
+tuple_eager!(A a, B b, C c, D d, E e, F f, G g);
+tuple_eager!(A a, B b, C c, D d, E e, F f, G g, H h);
 
 /// Puts what one `with` or `with_count` asked for into the models a query returned.
 pub(crate) trait Loader<M>: Send + Sync {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>>;
+
+    /// What `load` puts into the models, put only into the models that don't hold it yet.
+    fn load_missing<'a>(
+        &'a self,
+        models: &'a mut [&mut M],
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>>;
 
     /// One loader that does what this loader and `later` do, when both load the same relation.
     fn merge(&self, later: &dyn Loader<M>) -> Option<Arc<dyn Loader<M>>>;
@@ -325,6 +379,14 @@ fn add<M>(loaders: &mut Vec<Arc<dyn Loader<M>>>, loader: Arc<dyn Loader<M>>) {
 impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.relation.load(models, self.query.clone(), location)
+    }
+
+    fn load_missing<'a>(
+        &'a self,
+        models: &'a mut [&mut M],
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.relation.load_missing(models, self.query.clone(), location)
     }
 
     /// The relation loaded once, with the nested loads of both, and the later clauses when both
@@ -365,6 +427,14 @@ impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
         self.0.relation.count(models, self.0.query.clone(), location)
     }
 
+    fn load_missing<'a>(
+        &'a self,
+        models: &'a mut [&mut M],
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.relation.count_missing(models, self.0.query.clone(), location)
+    }
+
     fn merge(&self, _: &dyn Loader<M>) -> Option<Arc<dyn Loader<M>>> {
         None
     }
@@ -376,25 +446,28 @@ impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
 
 /// Methods that load and filter by a model's relations.
 impl<M: Model> Builder<M> {
-    /// Load `relation` into the models the query returns, with one query per level of the
-    /// relation. Pass a relation method, such as `User::posts`, or an [`Eager`] built from one.
+    /// Load `relations` into the models the query returns, with one query per level of each
+    /// relation. Pass a relation method, such as `User::posts`, an [`Eager`] built from one, or a
+    /// tuple of them, such as `(User::posts, User::roles)`.
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post>, #[has_many] pub roles: HasMany<Role> }
     /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
+    /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub user_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
-    /// let users = User::query().with(User::posts).get().await?;
+    /// let users = User::query().with((User::posts, User::roles)).get().await?;
     /// let titles: Vec<&str> = users[0].posts.iter().map(|post| post.title.as_str()).collect();
     /// # Ok(()) }
     /// ```
-    pub fn with(mut self, relation: impl IntoEager<M>) -> Self {
-        add(&mut self.eager, Arc::new(relation.into_eager()));
-        self
+    #[track_caller]
+    pub fn with(self, relations: impl IntoEager<M>) -> Self {
+        relations.__with(self)
     }
 
-    /// Count the related rows of a relation, without loading them. The relation field's
-    /// `count()` returns the number, which is 0 or 1 for `BelongsTo` and `HasOne`.
+    /// Count the related rows of a relation, or of each relation in a tuple, without loading them.
+    /// The relation field's `count()` returns the number, which is 0 or 1 for `BelongsTo` and
+    /// `HasOne`.
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
@@ -406,9 +479,8 @@ impl<M: Model> Builder<M> {
     /// # Ok(()) }
     /// ```
     #[track_caller]
-    pub fn with_count(mut self, relation: impl IntoEager<M>) -> Self {
-        self.eager.push(Arc::new(relation.into_eager().counted()));
-        self
+    pub fn with_count(self, relations: impl IntoEager<M>) -> Self {
+        relations.__with_count(self)
     }
 
     /// Keep the models that have at least one related row.
@@ -457,40 +529,81 @@ pub(super) async fn load_all<M>(
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __load<'a, M: Model>(
-    models: &'a mut [M],
-    relation: impl IntoEager<M> + 'a,
-) -> impl Future<Output = Result<()>> + Send + 'a {
+pub fn __load<M: Model>(models: &mut [M], relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>> {
     let location = Location::caller();
-    let eager = relation.into_eager();
-    async move { eager.load(models, location).await }
+    let loaders = relations.__with(__query::<M>()).eager;
+    Box::pin(async move { load_all(&loaders, models, location).await })
 }
 
 /// Load relations into models you already have.
 ///
 /// ```no_run
 /// # use laravel::model::{HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post>, #[has_many] pub roles: HasMany<Role> }
 /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
+/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub user_id: i64 }
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::model::LoadRelations;
 ///
 /// let mut users = User::all().await?;
-/// users.load(User::posts).await?;
+/// users.load((User::posts, User::roles)).await?;
 /// # Ok(()) }
 /// ```
 pub trait LoadRelations<M: Model> {
-    /// Load `relation` into every model, with one query per level of the relation.
+    /// Load `relations` into every model: one relation, or a tuple of them. Each level of each
+    /// relation runs one query.
     ///
     /// # Errors
-    /// Fails on query or mapping errors, and when a relation that always has a row finds none.
-    fn load<'a>(&'a mut self, relation: impl IntoEager<M> + 'a) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Fails on query or mapping errors, and when a relation that isn't an `Option` finds no row,
+    /// such as a `BelongsTo<User>` whose user was deleted.
+    fn load(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>>;
+
+    /// Load `relations` into the models that don't hold them yet, as `load` does, and leave the
+    /// models that hold them as they are. A model that holds only a count from `with_count`
+    /// doesn't hold its relation.
+    ///
+    /// A nested relation loads the same way into every related model, including the related
+    /// models that were already loaded. The clauses of [`Relation::query`] apply only to the
+    /// models it loads into. A level where every model holds the relation runs no query.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, Relation, model};
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
+    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::model::LoadRelations;
+    ///
+    /// let mut users = User::query().with(User::posts).limit(10).get().await?;
+    /// users.extend(User::query().filter(User::id.gt(100)).get().await?);
+    ///
+    /// users.load_missing(User::posts.with(Post::comments)).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails as `load` does.
+    fn load_missing(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>>;
 }
 
 impl<M: Model> LoadRelations<M> for [M] {
     #[track_caller]
-    fn load<'a>(&'a mut self, relation: impl IntoEager<M> + 'a) -> impl Future<Output = Result<()>> + Send + 'a {
-        __load(self, relation)
+    fn load(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>> {
+        __load(self, relations)
+    }
+
+    #[track_caller]
+    fn load_missing(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>> {
+        let location = Location::caller();
+        let loaders = relations.__with(__query::<M>()).eager;
+        Box::pin(async move {
+            let mut models: Vec<&mut M> = self.iter_mut().collect();
+            for loader in &loaders {
+                loader.load_missing(&mut models, location).await?;
+            }
+
+            Ok(())
+        })
     }
 }
 
@@ -521,6 +634,23 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
     fn count<'a>(
         &'a self,
         parents: &'a mut [P],
+        query: Builder<N>,
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// `load` into the parents that don't hold the relation, then the query's own relations into
+    /// every related model that doesn't hold them.
+    fn load_missing<'a>(
+        &'a self,
+        parents: &'a mut [&mut P],
+        query: Builder<N>,
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// `count` for the parents that hold no count of the relation.
+    fn count_missing<'a>(
+        &'a self,
+        parents: &'a mut [&mut P],
         query: Builder<N>,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>>;
@@ -724,24 +854,32 @@ where
     }
 
     /// The distinct keys of `parents`, in order.
-    fn keys(&self, parents: &[P]) -> Vec<K> {
+    fn keys(&self, parents: &[&mut P]) -> Vec<K> {
         let mut seen = HashSet::new();
         parents
             .iter()
-            .filter_map(self.parent_key)
+            .filter_map(|parent| (self.parent_key)(parent))
             .filter(|key| seen.insert(*key))
             .cloned()
             .collect()
     }
 
+    /// The parents whose field doesn't meet `holds`.
+    fn lacking<'p>(&self, parents: &'p mut [&mut P], holds: impl Fn(&mut S) -> bool) -> Vec<&'p mut P> {
+        parents
+            .iter_mut()
+            .filter_map(|parent| (!holds((self.field)(parent))).then_some(&mut **parent))
+            .collect()
+    }
+
     /// Put each parent's related models into its field. Parents that share a key get copies.
-    fn distribute(&self, parents: &mut [P], rows: Vec<(K, N)>) -> Result<()> {
+    fn distribute(&self, parents: &mut [&mut P], rows: Vec<(K, N)>) -> Result<()> {
         let mut related: HashMap<K, Vec<N>> = HashMap::new();
         for (key, model) in rows {
             related.entry(key).or_default().push(model);
         }
         let mut sharing: HashMap<K, usize> = HashMap::new();
-        for key in parents.iter().filter_map(self.parent_key) {
+        for key in parents.iter().filter_map(|parent| (self.parent_key)(parent)) {
             *sharing.entry(key.clone()).or_default() += 1;
         }
 
@@ -759,6 +897,48 @@ where
                 None => Vec::new(),
             };
             (self.field)(parent).fill(models, self.name)?;
+        }
+
+        Ok(())
+    }
+
+    /// Load the relation into `parents`.
+    async fn load_into(
+        &self,
+        parents: &mut [&mut P],
+        query: Builder<N>,
+        location: &'static Location<'static>,
+    ) -> Result<()> {
+        let keys = self.keys(parents);
+        let rows = related_rows(self.related(query), self.through(), keys, location).await?;
+        self.distribute(parents, rows).map_err(|error| error.at(location))
+    }
+
+    /// Count the related rows of `parents`.
+    async fn count_into(
+        &self,
+        parents: &mut [&mut P],
+        query: Builder<N>,
+        location: &'static Location<'static>,
+    ) -> Result<()> {
+        let through = self.through();
+        let mut counting = self.related(query).retyped::<()>().called_at(location);
+        counting.select.columns = vec![through.clone().alias(THROUGH), col("*").count().alias(COUNT)];
+        counting.select.group_by = vec![through.clone()];
+        counting.select.order_by.clear();
+        counting.select.limit = None;
+        counting.select.offset = None;
+
+        let mut counts = HashMap::new();
+        for keys in self.keys(parents).chunks(CHUNK) {
+            let chunk = counting.clone().filter(through.clone().is_in(keys.iter().cloned()));
+            for Count(key, count) in chunk.get::<Count<K>>().await? {
+                counts.insert(key, count);
+            }
+        }
+        for parent in parents {
+            let count = (self.parent_key)(parent).and_then(|key| counts.get(key)).copied();
+            (self.field)(parent).set_count(count.unwrap_or(0));
         }
 
         Ok(())
@@ -800,9 +980,8 @@ where
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let keys = self.keys(parents);
-            let rows = related_rows(self.related(query), self.through(), keys, location).await?;
-            self.distribute(parents, rows).map_err(|error| error.at(location))
+            let mut parents: Vec<&mut P> = parents.iter_mut().collect();
+            self.load_into(&mut parents, query, location).await
         })
     }
 
@@ -813,27 +992,46 @@ where
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let through = self.through();
-            let mut counting = self.related(query).retyped::<()>().called_at(location);
-            counting.select.columns = vec![through.clone().alias(THROUGH), col("*").count().alias(COUNT)];
-            counting.select.group_by = vec![through.clone()];
-            counting.select.order_by.clear();
-            counting.select.limit = None;
-            counting.select.offset = None;
+            let mut parents: Vec<&mut P> = parents.iter_mut().collect();
+            self.count_into(&mut parents, query, location).await
+        })
+    }
 
-            let mut counts = HashMap::new();
-            for keys in self.keys(parents).chunks(CHUNK) {
-                let chunk = counting.clone().filter(through.clone().is_in(keys.iter().cloned()));
-                for Count(key, count) in chunk.get::<Count<K>>().await? {
-                    counts.insert(key, count);
-                }
-            }
-            for parent in parents {
-                let count = (self.parent_key)(parent).and_then(|key| counts.get(key)).copied();
-                (self.field)(parent).set_count(count.unwrap_or(0));
+    fn load_missing<'a>(
+        &'a self,
+        parents: &'a mut [&mut P],
+        mut query: Builder<N>,
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            // The nested relations load into the related models that were already loaded too, so
+            // they load after this relation, into every related model.
+            let nested = std::mem::take(&mut query.eager);
+            let mut missing = self.lacking(parents, |field| field.loaded_mut().is_some());
+            self.load_into(&mut missing, query, location).await?;
+
+            let mut related: Vec<&mut N> = parents
+                .iter_mut()
+                .filter_map(|parent| (self.field)(parent).loaded_mut())
+                .flatten()
+                .collect();
+            for loader in &nested {
+                loader.load_missing(&mut related, location).await?;
             }
 
             Ok(())
+        })
+    }
+
+    fn count_missing<'a>(
+        &'a self,
+        parents: &'a mut [&mut P],
+        query: Builder<N>,
+        location: &'static Location<'static>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut uncounted = self.lacking(parents, |field| field.is_counted());
+            self.count_into(&mut uncounted, query, location).await
         })
     }
 

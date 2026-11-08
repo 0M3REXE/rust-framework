@@ -62,13 +62,13 @@ impl Access {
         Self::deny_with_status(StatusCode::NOT_FOUND)
     }
 
-    /// Whether the action is allowed.
+    /// Returns whether the action is allowed.
     pub fn allowed(&self) -> bool {
         self.0.is_none()
     }
 
-    /// `Ok` when the action is allowed, or else the error that renders the denial: a `403` with
-    /// \"This action is unauthorized.\" unless the denial gives another status or message.
+    /// Returns `Ok` when the action is allowed, or else the error that renders the denial: a `403`
+    /// with "This action is unauthorized." unless the denial gives another status or message.
     ///
     /// # Errors
     ///
@@ -141,7 +141,7 @@ impl<T: Decision> Decision for Result<T> {
 /// A policy method that [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize)
 /// check for a `U`, given the method's other arguments as `Args`.
 ///
-/// Laravel Rust implements it for every method whose first parameter is `&U` or `Option<&U>`,
+/// Laravel implements it for every method whose first parameter is `&U` or `Option<&U>`,
 /// followed by up to three more, that returns a [`Decision`] or a `Send` future of one. `Args` is
 /// `()` for no more arguments, the argument for one, and a tuple for two or three. `M` tells the
 /// implementations apart, so you never name it.

@@ -70,7 +70,7 @@ fn id_token(claims: Value) -> String {
 
 /// Visit the redirect route, and return its response with the authorization URL's query.
 async fn start(app: &Application, provider: Provider) -> (TestResponse, HashMap<String, String>) {
-    let response = app.get(&format!("/auth/{provider}/redirect")).await;
+    let response = app.get(format!("/auth/{provider}/redirect")).await;
     let location = Url::parse(response.header("location").expect("the redirect has a location")).unwrap();
     let query = location.query_pairs().into_owned().collect();
 
@@ -78,7 +78,7 @@ async fn start(app: &Application, provider: Provider) -> (TestResponse, HashMap<
 }
 
 async fn finish(app: &Application, provider: Provider, started: &TestResponse, query: &str) -> TestResponse {
-    app.get(&format!("/auth/{provider}/callback?{query}"))
+    app.get(format!("/auth/{provider}/callback?{query}"))
         .with_cookies_from(started)
         .await
 }
@@ -161,6 +161,41 @@ async fn google_logins_exchange_the_code_with_pkce_and_read_the_id_token() {
         finish(&app, Provider::Google, &started, &callback)
             .await
             .assert_forbidden();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn inertia_visits_leave_for_the_provider_with_a_full_page_load() {
+    let app = configure().create();
+    app.scope(async || {
+        let _http = client::fake().with(
+            "oauth2.googleapis.com/token",
+            json!({
+                "access_token": "ya29.token",
+                "id_token": id_token(json!({
+                    "iss": "https://accounts.google.com",
+                    "aud": "google-id",
+                    "sub": "110169484474386276334",
+                })),
+            }),
+        );
+
+        let started = app.get("/auth/google/redirect").header("x-inertia", "true").await;
+
+        started.assert_status(409);
+        let location = Url::parse(started.header("x-inertia-location").unwrap()).unwrap();
+        assert_eq!(location.host_str(), Some("accounts.google.com"));
+        let state = location
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .unwrap()
+            .1
+            .into_owned();
+
+        finish(&app, Provider::Google, &started, &format!("state={state}&code=4%2F0Ab"))
+            .await
+            .assert_ok();
     })
     .await;
 }

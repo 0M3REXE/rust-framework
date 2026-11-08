@@ -22,14 +22,15 @@ use crate::http::request::BodyKind;
 use crate::http::{IntoMiddleware, MiddlewareGroup};
 use crate::time::ExactDuration;
 
-/// How large a body read into memory may be: JSON, a URL-encoded form, or
-/// a raw body. The limit is 2 MB unless a `LimitBody` says otherwise, since
-/// parsed JSON takes many times its size in memory. A larger body is a `413 Payload Too
-/// Large`, whether it's read as input or by an extractor such as `Json`.
+/// The most bytes a request body read into memory may have: JSON, a URL-encoded form, or a raw
+/// body.
 ///
-/// Multipart forms, whose files stream to disk, have a [`LimitUploads`]
-/// instead. A multipart form's text fields are read into memory, so together they're held to
-/// `LimitBody` as well.
+/// The default is 2 MB, because parsed JSON takes several times its size in memory. A larger body
+/// fails with `413 Payload Too Large`, whether input, an extractor such as `Json`, or middleware
+/// reads it.
+///
+/// Multipart forms, whose files stream to disk, are held to [`LimitUploads`] instead. Their text
+/// fields are read into memory, so together those fields are also held to `LimitBody`.
 ///
 /// A limit's position among the middleware doesn't matter. A route's limit, or its group's,
 /// applies to everything that reads the body, including group middleware such as
@@ -57,13 +58,13 @@ impl LimitBody {
         Self(Some(bytes))
     }
 
-    /// Bodies up to this many megabytes.
+    /// Bodies up to this many megabytes, of 1,048,576 bytes each.
     #[must_use]
     pub const fn megabytes(megabytes: usize) -> Self {
         Self::bytes(megabytes * 1024 * 1024)
     }
 
-    /// Bodies of any size, such as for a route that streams a body itself.
+    /// Bodies of any size, such as for a route that reads its body as a stream.
     #[must_use]
     pub const fn none() -> Self {
         Self(None)
@@ -79,9 +80,10 @@ impl IntoMiddleware for LimitBody {
     }
 }
 
-/// How large a multipart form, whose files stream to disk, may be. The limit
-/// is 16 MB unless a `LimitUploads` says otherwise. A larger form is a `413 Payload
-/// Too Large`.
+/// The most bytes a multipart form may have, counting its files, which stream to disk.
+///
+/// The default is 16 MB. A larger form fails with `413 Payload Too Large`. Like [`LimitBody`], the
+/// limit closest to the route wins.
 ///
 /// ```
 /// # use laravel::routing::Router;
@@ -104,7 +106,7 @@ impl LimitUploads {
         Self(Some(bytes))
     }
 
-    /// Forms up to this many megabytes.
+    /// Forms up to this many megabytes, of 1,048,576 bytes each.
     #[must_use]
     pub const fn megabytes(megabytes: usize) -> Self {
         Self::bytes(megabytes * 1024 * 1024)
@@ -198,12 +200,12 @@ pub(crate) fn max_in_memory(extensions: &http::Extensions) -> Option<usize> {
 #[derive(Debug, Clone, Copy)]
 pub struct RouteLimits(pub(crate) Limits);
 
-/// How long handling a request may take. The limit is 30 seconds unless a
-/// `Timeout` says otherwise. A slower request gets a `503 Service Unavailable`
-/// and is reported as [`TimedOut`].
+/// How long a route's handler may take to return its response.
 ///
-/// The timeout covers the handler until it returns its response. A streamed
-/// response keeps streaming after that.
+/// The default is 30 seconds. When time runs out, the framework drops the handler's future,
+/// responds with `503 Service Unavailable`, and reports a [`TimedOut`] error. The timeout stops
+/// once the handler returns, so a streamed response may keep streaming after it. Like
+/// [`LimitBody`], the timeout closest to the route wins.
 ///
 /// ```
 /// # use laravel::routing::Router;
@@ -221,8 +223,7 @@ pub struct Timeout(Option<Duration>);
 impl Timeout {
     pub(crate) const DEFAULT: Self = Self::exactly(Duration::from_secs(30));
 
-    /// Time out after the given duration: a span, such as `2.minutes()`, or a
-    /// `std::time::Duration`.
+    /// Time out after the given length of time, such as `2.minutes()`.
     #[must_use]
     pub fn after(duration: impl Into<ZonedArithmetic>) -> Self {
         Self::exactly(crate::clock::exact_duration(duration))
@@ -248,7 +249,8 @@ impl IntoMiddleware for Timeout {
     }
 }
 
-/// A request took longer than its [`Timeout`].
+/// The error reported when a request takes longer than its [`Timeout`].
+
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 pub struct TimedOut {
     after: Duration,

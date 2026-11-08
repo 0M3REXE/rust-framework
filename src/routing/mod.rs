@@ -1,5 +1,22 @@
-//! Routing: registering routes, matching requests to them, and generating
-//! URLs to them from their handlers.
+//! Every request your application answers starts with a route that maps its method and URI to a
+//! handler.
+//!
+//! This module provides the [`Router`] that route files receive, groups and resources, route
+//! model binding with [`RouteModel`] and [`Bound`], and typed parameters with [`Params`]. The
+//! [`url`](crate::url) module generates URLs to routes from their handlers. See the
+//! [routing guide](https://github.com/laravel/rust-framework/blob/main/docs/routing.md).
+//!
+//! ```
+//! use laravel::routing::{Params, Router};
+//!
+//! async fn show(Params(id): Params<u64>) -> String {
+//!     format!("User {id}")
+//! }
+//!
+//! pub fn routes(route: &mut Router) {
+//!     route.get("/users/{user}", show);
+//! }
+//! ```
 
 pub(crate) mod assets;
 mod dispatch;
@@ -33,8 +50,10 @@ pub use self::router::{Route, RouteGroup, Router};
 pub(crate) use self::table::Group;
 pub use self::table::{CurrentRoute, RouteInfo, RouteTable};
 
-/// Register a module of handlers as a resource: `resource!(photos)`. The macro registers the
-/// routes on the variable named `route`, such as the routes function's argument.
+/// Register a module of handlers as a resource: `resource!(photos)`.
+///
+/// The macro registers the routes on the variable named `route`, such as the routes function's
+/// argument.
 ///
 /// Each public function in the module that has an action's name gets that action's route.
 /// The actions are `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy`. The macro
@@ -76,9 +95,10 @@ pub use self::table::{CurrentRoute, RouteInfo, RouteTable};
 /// ```
 pub use laravel_rust_macros::resource;
 
-/// Check a handler's arguments, return type and future one at a time, so that when a function
-/// can't handle requests, the compiler points at the part that's wrong. The checks are only
-/// compiled, never run, so the attribute costs nothing at runtime.
+/// Check a handler's arguments, return type, and future one at a time, so that when a function
+/// can't handle requests, the compiler points at the part that's wrong.
+///
+/// The checks compile but never run, so the attribute adds no runtime cost.
 ///
 /// ```
 /// use laravel::routing::debug_handler;

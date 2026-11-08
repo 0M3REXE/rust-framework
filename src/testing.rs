@@ -1,16 +1,24 @@
-//! Application tests and an HTTP client.
+//! Most application tests send a request and check the response, without starting a server.
 //!
-//! Use [`crate::test`] to run tests with an optional application context.
+//! Write tests with [`#[laravel::test]`](crate::test). A test that takes an [`Application`]
+//! gets a fresh application of its own and runs inside it. Import [`prelude`] for the traits
+//! that give the application its test methods:
 //!
-//! Requests go through the whole application, including middleware, routing and
-//! error handling, without opening a socket. Import [`prelude`], which includes
-//! [`MakesHttpRequests`], to send them:
+//! - [`MakesHttpRequests`] sends requests through middleware, routing, and error handling,
+//!   without opening a socket, and returns a [`TestResponse`] with assertions.
+//! - [`MakesConsoleRequests`] runs console commands and captures their output.
+//! - [`RunsJobs`] runs one attempt of a queued job, or one method of a batch callback.
+//! - [`InteractsWithDatabase`] asserts what a test left in the database.
+//!
+//! [`Application`] also gets [`travel`](Application::travel) and the other time-travel
+//! methods, [`swap`](Application::swap) for fakes, and [`listener`](Application::listener)
+//! for running one event listener.
 //!
 //! ```no_run
 //! use laravel::testing::prelude::*;
 //!
 //! # mod users { pub async fn show() {} }
-//! # async fn test(app: laravel::Application) {
+//! # async fn test(app: Application) {
 //! app.get("/").await.assert_ok().assert_see("Welcome");
 //!
 //! app.post("/users")
@@ -19,6 +27,9 @@
 //!     .assert_redirect_to_route(users::show, 1);
 //! # }
 //! ```
+//!
+//! The [testing guide](https://github.com/laravel/rust-framework/blob/main/docs/testing.md)
+//! covers configuration, database refreshing, and fakes.
 
 mod console;
 #[cfg(feature = "database")]
@@ -62,8 +73,8 @@ pub fn __run<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
-/// Time travel, for testing what happens later, such as a signed URL or a
-/// session expiring, without waiting.
+/// Time travel, for testing what happens later, such as a signed URL or a session expiring,
+/// without waiting.
 ///
 /// ```no_run
 /// use laravel::testing::MakesHttpRequests;
@@ -76,15 +87,15 @@ pub fn __run<F: Future>(future: F) -> F::Output {
 /// # }
 /// ```
 ///
-/// The application's time, as [`laravel::now`](crate::now) returns it,
-/// then stays where it traveled to, until [`travel_back`](Application::travel_back).
-/// Each application has its own clock, so tests running at the same time don't
-/// move each other's clocks.
+/// After any of these methods, the application's time, as [`laravel::now`](crate::now)
+/// returns it, stays where it stopped until [`travel_back`](Application::travel_back).
+/// Each application has its own clock, so tests running at the same time don't move each
+/// other's clocks.
 impl Application {
     /// Move the application's time forward, and stop it there: `app.travel(5.minutes())`.
-    /// The amount is a [`Span`](crate::time::Span), with
-    /// [`ToSpan`](crate::time::ToSpan) in scope, or a `std::time::Duration`.
-    /// A span may use calendar units such as `1.month()`, counted in UTC.
+    /// The amount is a [`Span`](crate::time::Span), with [`ToSpan`](crate::time::ToSpan) in
+    /// scope, or a `std::time::Duration`. A span may use calendar units such as `1.month()`,
+    /// counted in UTC.
     ///
     /// # Panics
     ///
@@ -98,15 +109,14 @@ impl Application {
         self.travel_to(time)
     }
 
-    /// Move the application's time to the given time, and stop it there. The
-    /// time is a [`Zoned`](crate::time::Zoned), such as one from
-    /// [`laravel::now`](crate::now), or a [`Timestamp`](crate::time::Timestamp).
-    /// A `Zoned` keeps its instant but not its time zone, so `laravel::now()`
-    /// stays in UTC.
+    /// Move the application's time to the given time, and stop it there. The time is a
+    /// [`Zoned`](crate::time::Zoned), such as one from [`laravel::now`](crate::now), or a
+    /// [`Timestamp`](crate::time::Timestamp). The clock keeps a `Zoned`'s instant but not its
+    /// time zone, so `laravel::now()` stays in UTC.
     ///
     /// # Panics
     ///
-    /// Panics for a time before 1970, or after 2554.
+    /// Panics for a time before 1970 or after 2554.
     #[track_caller]
     pub fn travel_to(&self, time: impl Into<jiff::Timestamp>) -> &Self {
         self.clock().stop_at(Some(time.into()));
@@ -127,8 +137,8 @@ impl Application {
     }
 }
 
-/// Swapping services, for testing with a fake in place of a real one, such as a
-/// payment client.
+/// Swapping services, for testing with a fake in place of a real one, such as a payment
+/// client.
 ///
 /// ```no_run
 /// use std::sync::Arc;
@@ -147,13 +157,12 @@ impl Application {
 /// # }
 /// ```
 ///
-/// Everything that resolves the service from then on receives the
-/// replacement, including handlers, middleware, commands and factories.
-/// Services built with the original keep the original. Swap a service before
-/// making the requests that use it.
+/// Everything that resolves the service from then on receives the replacement, including
+/// handlers, middleware, commands, and factories. Services already built with the original
+/// keep the original, so swap a service before you make the requests that use it.
 impl Application {
-    /// Register `service` in place of the application's `T`, and return
-    /// its shared handle, for assertions: `let stripe = app.swap(Stripe::fake())`.
+    /// Register `service` in place of the application's `T`, and return a shared handle to it
+    /// for your assertions: `let stripe = app.swap(Stripe::fake())`.
     pub fn swap<T: Send + Sync + 'static>(&self, service: T) -> Arc<T> {
         let service = Arc::new(service);
         self.services().insert(Arc::clone(&service));
@@ -161,8 +170,9 @@ impl Application {
         service
     }
 
-    /// Register a shared service in place of the application's `T`, including a
-    /// trait object: `app.swap_as(fake as Arc<dyn Billing>)`.
+    /// Register a shared service in place of the application's `T`, which may be a trait
+    /// object: `app.swap_as(fake as Arc<dyn Billing>)`. Keep your own clone of the `Arc` for
+    /// assertions.
     pub fn swap_as<T: ?Sized + Send + Sync + 'static>(&self, service: Arc<T>) -> &Self {
         self.services().insert(service);
 
@@ -198,11 +208,12 @@ impl Application {
 /// });
 /// ```
 impl Application {
-    /// Run `listener` with `event`, resolving its services as a dispatch would, in a fresh
-    /// context of the application. The event's other listeners don't run.
+    /// Run `listener` with `event` in a fresh context of the application, resolving its services
+    /// as a dispatch would. The event's other listeners don't run.
     ///
-    /// A queued listener pushes its job as a dispatch would. On the `sync` connection,
-    /// which tests use, the job runs before this returns.
+    /// A queued listener pushes its job as a dispatch would. The `testing` environment sends every
+    /// job to the default connection, `sync` unless the test sets `QUEUE_CONNECTION`, even when the
+    /// listener names its own, so the job runs before this returns.
     ///
     /// # Errors
     ///

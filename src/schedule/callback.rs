@@ -4,7 +4,8 @@ use super::Filter;
 use crate::Result;
 use crate::container::Callback;
 
-/// Return values accepted by scheduled task predicates.
+/// What a [`Task::when`](super::Task::when) or [`Task::skip`](super::Task::skip) predicate may
+/// return: `bool` or `laravel::Result<bool>`.
 pub trait FilterResult: sealed::Filter {
     /// Normalize a predicate's result.
     #[doc(hidden)]

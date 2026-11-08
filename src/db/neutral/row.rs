@@ -16,15 +16,18 @@ use super::super::Json;
 use super::temporal;
 use super::value::Value;
 
-/// Map a driver-neutral row to an owned value without an ORM or Serde requirement.
+/// A type that a driver-neutral row maps into, for `select_as`, `cursor_as`, and the query builder's
+/// `get`.
 ///
 /// Deriving this trait maps named fields by column name, and `#[db(rename = "column")]`
-/// overrides a field's name. Extra columns are ignored. Missing columns still fail for `Option` fields.
+/// reads a field from a column with another name. Extra columns are ignored. A missing column fails,
+/// even for an `Option` field.
 /// `#[db(json)]` deserializes a JSON column into a field implementing
 /// `serde::de::DeserializeOwned`. On an `Option<T>` field, SQL NULL and JSON null both read as `None`.
 ///
 /// ```
 /// use laravel::db;
+///
 /// #[derive(db::FromRow)]
 /// struct User {
 ///     id: i64,
@@ -54,10 +57,11 @@ use super::value::Value;
 /// # Ok(()) }
 /// ```
 pub trait FromRow: Sized {
-    /// Decode this value from a row, returning missing-column or decoding errors.
+    /// Build the value from `row`.
     ///
     /// # Errors
-    /// Returns an error when a required column is missing or cannot be decoded.
+    ///
+    /// Returns an error when a column is missing, or a column's value can't be decoded.
     fn from_row(row: &AnyRow) -> Result<Self>;
 }
 
@@ -109,8 +113,11 @@ tuple_from_row!(
     (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11)
 );
 
-/// A native row decoded only when a column is requested.
-/// Unsupported native columns remain accessible by matching the driver's variant.
+/// A row from a driver-neutral query. Each column decodes when you read it with
+/// [`try_get`](Self::try_get).
+///
+/// For a column type [`Decode`] doesn't support, match the backend's variant and read the native
+/// `SQLx` row.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum AnyRow {
@@ -137,7 +144,7 @@ native_from!(
 pub enum ColumnIndex<'a> {
     /// A zero-based position.
     Position(usize),
-    /// A column name, resolved using the native driver's lookup rules.
+    /// A column name, matched as the backend's `SQLx` driver matches it.
     Name(Cow<'a, str>),
 }
 
@@ -160,11 +167,13 @@ impl From<String> for ColumnIndex<'_> {
 }
 
 impl AnyRow {
-    /// Decode a supported column by name or zero-based position, using checked integer conversions.
+    /// Read a column by name or zero-based position, decoded as `T`. Integers convert between widths
+    /// only when the value fits.
     ///
     /// # Errors
-    /// Fails for missing columns, SQL NULL without `Option`, incompatible types or integer overflow.
-    /// Decoding errors identify the column as requested, by name or position.
+    ///
+    /// Returns an error when the column is missing, it's NULL and `T` isn't an `Option`, its type
+    /// doesn't decode as `T`, or an integer doesn't fit. The error names the column as you passed it.
     pub fn try_get<'a, T: Decode>(&self, index: impl Into<ColumnIndex<'a>>) -> Result<T> {
         let (index, label) = match index.into() {
             ColumnIndex::Position(index) => (
@@ -193,17 +202,17 @@ impl AnyRow {
         })
     }
 
-    /// The number of columns, without decoding their values.
+    /// Return the number of columns.
     pub fn len(&self) -> usize {
         dispatch!(self, AnyRow, row => row.len())
     }
 
-    /// Whether this row contains no columns.
+    /// Return whether the row has no columns.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// The names of columns in their native result order, without decoding values.
+    /// Return the column names in the order the query returned them.
     pub fn column_names(&self) -> Vec<&str> {
         dispatch!(self, AnyRow, row => row.columns().iter().map(sqlx::Column::name).collect())
     }
@@ -263,8 +272,10 @@ impl AnyRow {
     }
 }
 
-/// A value supported by the driver-neutral row interface.
-/// The trait is implemented for primitives, temporal types, decimals, JSON, identifiers and nullable forms.
+/// A type that [`AnyRow::try_get`] can read a column as.
+///
+/// Primitives, strings, bytes, dates and times, decimals, JSON, UUIDs, ULIDs, IP addresses, and
+/// `Option` of each implement it.
 ///
 /// Implement it for your own column types, usually by decoding a supported type and converting it.
 /// `AnyRow::try_get` rejects SQL NULL before calling `decode`, and `Option<T>` decodes NULL as `None`
@@ -298,9 +309,10 @@ pub trait Decode: Sized {
     /// When `false`, `AnyRow::try_get` fails on NULL without calling [`Decode::decode`].
     const NULLABLE: bool = false;
 
-    /// Decode the column at a zero-based position.
+    /// Decode the column at the zero-based position `index`.
     ///
     /// # Errors
+    ///
     /// Returns an error when the column's value can't be converted into this type.
     fn decode(row: &AnyRow, index: usize) -> Result<Self>;
 }

@@ -105,6 +105,9 @@ fn app() -> Application {
                 route.post("/profile", || async {
                     laravel::http::Redirect::to("/status").with("status", "Profile saved!")
                 });
+                route.post("/comments", || async {
+                    laravel::http::Redirect::to("/status#comments").with("status", "Comment added!")
+                });
                 route.get("/status", |inertia: Inertia, request: Request| async move {
                     let status = request.session()?.get::<String>("status");
                     Ok::<_, laravel::Error>(inertia.render("Status", props! { "status" => status }))
@@ -133,6 +136,14 @@ fn app() -> Application {
                 route.get("/helpers/location", || async {
                     inertia::location("https://example.com/pay")
                 });
+                route.post("/drafts", |inertia: Inertia| async move {
+                    inertia
+                        .flash("toast", "Draft not saved.")
+                        .with_errors(ValidationErrors::new().with("title", "Required."))
+                        .clear_history();
+                    laravel::http::Json(serde_json::json!({ "saved": false }))
+                });
+                route.get("/home", || async { laravel::http::Redirect::to("/") });
             });
             routing.api(|route: &mut Router| {
                 route.get("/helpers/render", || async { inertia::render("Home", Props::new()) });
@@ -228,6 +239,23 @@ async fn session_flash_data_survives_an_outdated_assets_reload() {
 }
 
 #[tokio::test]
+async fn session_flash_data_survives_a_redirect_to_a_fragment() {
+    let app = app();
+    let saved = app.post("/comments").header("x-inertia", "true").await;
+    saved
+        .assert_status(409)
+        .assert_header("x-inertia-redirect", "/status#comments");
+
+    app.get("/status")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .with_cookies_from(&saved)
+        .await
+        .assert_inertia()
+        .equals("status", "Comment added!");
+}
+
+#[tokio::test]
 async fn session_flash_data_is_not_kept_by_a_redirect_away_from_the_app() {
     let app = app();
     let saved = app.post("/profile").header("x-inertia", "true").await;
@@ -246,6 +274,78 @@ async fn session_flash_data_is_not_kept_by_a_redirect_away_from_the_app() {
         .await
         .assert_inertia()
         .equals("status", serde_json::Value::Null);
+}
+
+async fn visit(app: &Application, path: &str, after: &laravel::testing::TestResponse) -> inertia::AssertablePage {
+    app.get(path)
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .with_cookies_from(after)
+        .await
+        .assert_inertia()
+}
+
+#[tokio::test]
+async fn data_for_the_next_page_reaches_it_after_a_response_without_a_page() {
+    let app = app();
+    let saved = app.post("/drafts").await;
+    saved.assert_ok();
+
+    let page = visit(&app, "/", &saved).await;
+    page.flash("toast", "Draft not saved.")
+        .equals("errors", serde_json::json!({ "title": "Required." }));
+    assert!(page.page().clear_history);
+}
+
+#[tokio::test]
+async fn flash_data_and_errors_without_a_page_last_one_more_request() {
+    let app = app();
+    let saved = app.post("/drafts").await;
+    let unrelated = app.get("/theme").with_cookies_from(&saved).await;
+    unrelated.assert_ok();
+
+    let page = visit(&app, "/", &unrelated).await;
+    page.missing_flash("toast").equals("errors", serde_json::json!({}));
+    assert!(
+        page.page().clear_history,
+        "history flags wait for the next page, as in Laravel Classic"
+    );
+}
+
+#[tokio::test]
+async fn redirects_keep_flash_data_but_not_errors_for_the_page_they_lead_to() {
+    let app = app();
+    let saved = app.post("/drafts").await;
+    let redirected = app
+        .get("/home")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .with_cookies_from(&saved)
+        .await;
+    redirected.assert_redirect_to("/");
+
+    visit(&app, "/", &redirected)
+        .await
+        .flash("toast", "Draft not saved.")
+        .equals("errors", serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn flash_data_and_errors_survive_an_outdated_assets_reload() {
+    let app = app();
+    let saved = app.post("/drafts").await;
+    let reload = app
+        .get("/")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "old")
+        .with_cookies_from(&saved)
+        .await;
+    reload.assert_status(409);
+
+    visit(&app, "/", &reload)
+        .await
+        .flash("toast", "Draft not saved.")
+        .equals("errors", serde_json::json!({ "title": "Required." }));
 }
 
 #[tokio::test]

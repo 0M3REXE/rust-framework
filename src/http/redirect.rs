@@ -35,7 +35,8 @@ pub struct Redirect {
 impl Redirect {
     super::response_headers::header_methods!(headers);
 
-    /// Redirect to a path or URL.
+    /// Redirect to a path or URL. A target that isn't a valid header value responds with a
+    /// `500` instead.
     pub fn to(uri: impl Into<String>) -> Self {
         Self {
             target: Ok(uri.into()),
@@ -53,7 +54,7 @@ impl Redirect {
     ///
     /// # Panics
     ///
-    /// Panics outside of the application: see [`Context`].
+    /// Panics outside an application context.
     #[track_caller]
     pub fn route<H, T>(handler: H, parameters: impl RouteParams) -> Self
     where
@@ -81,7 +82,7 @@ impl Redirect {
     ///
     /// # Panics
     ///
-    /// Panics outside of the application: see [`Context`].
+    /// Panics outside an application context.
     #[track_caller]
     pub fn intended<H, T>(fallback: H, parameters: impl RouteParams) -> Self
     where
@@ -97,12 +98,12 @@ impl Redirect {
         }
     }
 
-    /// Redirect back to the previous page: the request's `Referer`, or else
-    /// the last page the session saw, or else the home page.
+    /// Redirect back to the previous page: the request's `Referer`, or else the last page the
+    /// session saw, or else the application's root URL.
     ///
     /// # Panics
     ///
-    /// Panics outside of the application: see [`Context`].
+    /// Panics outside an application context.
     #[track_caller]
     pub fn back() -> Self {
         let context = Context::expect("Redirect::back()");
@@ -148,8 +149,8 @@ impl Redirect {
         self
     }
 
-    /// Flash validation messages for the next page, shared by views and Inertia.
-    /// Requires a session, as [`with`](Self::with) does.
+    /// Flash validation messages for the next page, which views and Inertia pages read as
+    /// `errors`. Requires a session, as [`with`](Self::with) does.
     ///
     /// The messages are kept by their [form](InvalidInput::for_form). Errors for
     /// different forms are flashed together, and errors for the same form replace
@@ -165,8 +166,9 @@ impl Redirect {
         self.with("errors", serde_json::json!({ errors.form(): messages }))
     }
 
-    /// Flash old form input, excluding password fields and the fields given to
-    /// [`Exceptions::dont_flash`](crate::exceptions::Exceptions::dont_flash).
+    /// Flash old form input for the next page's [`old`](crate::http::Request::old), without the
+    /// top-level `password`, `password_confirmation`, and `current_password` fields or the fields
+    /// given to [`Exceptions::dont_flash`](crate::exceptions::Exceptions::dont_flash).
     pub fn with_input(self, input: &serde_json::Map<String, Value>) -> Self {
         let mut input = input.clone();
         for name in crate::validation::PASSWORD_FIELDS {
@@ -178,6 +180,28 @@ impl Redirect {
             }
         }
         self.with("_old_input", input)
+    }
+
+    /// Add a fragment to the target URL, such as `comment-12` for `#comment-12`, replacing any
+    /// fragment it has.
+    ///
+    /// ```no_run
+    /// use laravel::http::Redirect;
+    ///
+    /// # mod posts { pub async fn show() {} }
+    /// async fn comment() -> Redirect {
+    ///     // Store the comment...
+    ///     Redirect::route(posts::show, 1).with_fragment("comment-12")
+    /// }
+    /// ```
+    pub fn with_fragment(mut self, fragment: impl AsRef<str>) -> Self {
+        let fragment = fragment.as_ref();
+        if let Ok(target) = &mut self.target {
+            target.truncate(target.find('#').unwrap_or(target.len()));
+            target.push('#');
+            target.push_str(fragment.strip_prefix('#').unwrap_or(fragment));
+        }
+        self
     }
 
     /// Respond with `301 Moved Permanently`.

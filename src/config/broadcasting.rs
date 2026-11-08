@@ -1,4 +1,5 @@
-//! Named broadcasting connections and the queue used to deliver events.
+//! The `broadcasting` configuration section: named connections and the queue that delivers
+//! broadcast events.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -7,16 +8,24 @@ use std::time::Duration;
 use super::Env;
 use crate::time::ExactDuration;
 
-/// Broadcasting connections, using the discard connection by default.
+/// Broadcasting: named connections, and the queue that delivers broadcast events.
+///
+/// The defaults define `reverb`, `log`, and `discard` connections, and select `discard`, which
+/// delivers nothing. The application refuses to start when the default connection isn't defined,
+/// when it's a Reverb connection with invalid settings, or when `queue_connection` names a queue
+/// connection that isn't defined.
 #[derive(Clone, Debug)]
 pub struct Broadcasting {
-    /// The connection used for broadcasts. Select `discard` to disable delivery.
+    /// The name of the connection that broadcasts use, from `BROADCAST_CONNECTION`. `discard` by
+    /// default, which delivers nothing.
     pub default: String,
     /// Connection definitions, keyed by application-defined names.
     pub connections: BTreeMap<String, ConnectionConfig>,
-    /// The queue connection for broadcast jobs. `None` uses the queue's default.
+    /// The queue connection for broadcast jobs, from `BROADCAST_QUEUE_CONNECTION`. `None` uses the
+    /// default queue connection.
     pub queue_connection: Option<String>,
-    /// The queue for broadcast jobs. `None` uses the connection's default queue.
+    /// The queue for broadcast jobs, from `BROADCAST_QUEUE`. `None` uses the connection's default
+    /// queue.
     pub queue: Option<String>,
 }
 
@@ -36,9 +45,9 @@ impl Default for Broadcasting {
 }
 
 impl Broadcasting {
-    /// Read `BROADCAST_CONNECTION`, `BROADCAST_QUEUE_CONNECTION`, `BROADCAST_QUEUE`,
-    /// and the default Reverb connection's environment variables.
-    /// A missing or empty connection value selects the discard connection.
+    /// Reads the section from `BROADCAST_CONNECTION`, `BROADCAST_QUEUE_CONNECTION`,
+    /// `BROADCAST_QUEUE`, and the `reverb` connection's variables, which [`Reverb::from_env`]
+    /// lists. A missing or empty `BROADCAST_CONNECTION` selects `discard`.
     pub fn from_env(env: &Env) -> Self {
         let mut config = Self {
             default: env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "discard".into()),
@@ -51,7 +60,7 @@ impl Broadcasting {
         config
     }
 
-    /// Add a named connection, replacing an existing connection with that name.
+    /// Adds a named connection, replacing any connection with that name.
     ///
     /// ```
     /// use laravel::config::broadcasting::{Broadcasting, Reverb};
@@ -86,9 +95,9 @@ impl Broadcasting {
 pub enum ConnectionConfig {
     /// Publish events to a Reverb server.
     Reverb(Reverb),
-    /// Log the event name, channels, payload, and excluded socket at info level.
+    /// Log the event name, channels, payload, and excluded socket at `info`, without publishing.
     Log,
-    /// Discard delivery without logging or publishing.
+    /// Deliver nothing, without logging or publishing.
     Discard,
 }
 
@@ -98,21 +107,23 @@ impl From<Reverb> for ConnectionConfig {
     }
 }
 
-/// Credentials and HTTP endpoint for a Reverb server.
+/// The credentials and HTTP endpoint of a Reverb server.
 ///
-/// Defaults do not read the environment. Credentials default to empty strings;
-/// an enabled connection requires nonempty credentials at application startup.
+/// [`Reverb::default`] and [`Reverb::new`] don't read the environment, and the default
+/// credentials are empty. When the default connection is a Reverb connection, the application
+/// refuses to start unless its app ID, key, and secret are set, its endpoint is an HTTP or HTTPS
+/// origin, and its timeout is nonzero. Debug output never includes the credentials or endpoint.
 #[derive(Clone)]
 pub struct Reverb {
-    /// The application ID: ASCII letters, digits, underscores, and hyphens.
+    /// The application ID, which may contain only ASCII letters, digits, underscores, and hyphens.
     pub app_id: String,
     /// The application key used to authenticate requests.
     pub key: String,
-    /// The secret used to sign requests. Debug output never includes credentials.
+    /// The secret used to sign requests.
     pub secret: String,
-    /// The server's HTTP or HTTPS origin, without a path, query, or credentials.
+    /// The server's HTTP or HTTPS origin, without a path, query, fragment, or credentials.
     pub endpoint: String,
-    /// The nonzero deadline for each outgoing request, ten seconds by default.
+    /// How long each request to the server may take, ten seconds by default. It must be nonzero.
     pub timeout: ExactDuration,
 }
 
@@ -135,7 +146,8 @@ impl fmt::Debug for Reverb {
 }
 
 impl Reverb {
-    /// Create a connection using `http://localhost:8080` and a ten-second timeout.
+    /// Returns a connection with these credentials, the endpoint `http://localhost:8080`, and a
+    /// ten-second timeout.
     pub fn new(app_id: impl Into<String>, key: impl Into<String>, secret: impl Into<String>) -> Self {
         Self {
             app_id: app_id.into(),
@@ -146,9 +158,9 @@ impl Reverb {
         }
     }
 
-    /// Read `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`, `REVERB_HOST`,
-    /// `REVERB_PORT`, and `REVERB_SCHEME`. The host, port, and scheme default to
-    /// `localhost`, `8080`, and `http` respectively.
+    /// Reads the connection from `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`,
+    /// `REVERB_HOST`, `REVERB_PORT`, and `REVERB_SCHEME`. The host, port, and scheme default to
+    /// `localhost`, `8080`, and `http`. An IPv6 host may be written without brackets.
     pub fn from_env(env: &Env) -> Self {
         let host = env.get::<String>("REVERB_HOST").unwrap_or_else(|| "localhost".into());
         let host = if host.parse::<std::net::Ipv6Addr>().is_ok() {
@@ -167,7 +179,7 @@ impl Reverb {
         .endpoint(format!("{scheme}://{host}:{port}"))
     }
 
-    /// Set the HTTP or HTTPS origin used to publish events.
+    /// Sets the HTTP or HTTPS origin that events are published to.
     #[must_use]
     pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
         self.endpoint = endpoint.into();

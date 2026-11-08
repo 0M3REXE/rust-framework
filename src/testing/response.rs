@@ -24,8 +24,27 @@ use crate::view::RenderedView;
 
 const SUMMARY_LENGTH: usize = 2000;
 
-/// The application's response to a [`TestRequest`](super::TestRequest), with assertions that
-/// panic with a descriptive message when they fail.
+/// The application's response to a [`TestRequest`](super::TestRequest), with assertions.
+///
+/// Each assertion returns the response, so assertions chain. Assertions borrow the response, so
+/// bind it to read its body or send its cookies afterward:
+///
+/// ```no_run
+/// use laravel::testing::MakesHttpRequests;
+///
+/// # async fn test(app: laravel::Application) {
+/// let response = app.post("/cart").form([("item", "1")]).await;
+///
+/// response.assert_redirect_to("/cart").assert_session_has("cart.0", 1);
+///
+/// app.get("/cart").with_cookies_from(&response).await.assert_see("1 item");
+/// # }
+/// ```
+///
+/// # Panics
+///
+/// Dropping a response whose body failed part way, as an erroring stream does, panics unless
+/// the test asserted the failure with [`assert_body_failed`](Self::assert_body_failed).
 #[derive(Debug)]
 pub struct TestResponse {
     pub(super) application: Application,
@@ -59,14 +78,14 @@ impl TestResponse {
         &self.headers
     }
 
-    /// A header.
+    /// A header's value, or `None` when the header is missing or its value isn't visible ASCII.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|value| value.to_str().ok())
     }
 
-    /// The value the application gave a cookie the response sets, decrypted
-    /// if it's encrypted, so you can send it back with
-    /// [`TestRequest::cookie`](super::TestRequest::cookie).
+    /// The value the application gave a cookie the response sets, decrypted if it's encrypted,
+    /// so you can send it back with [`TestRequest::cookie`](super::TestRequest::cookie). `None`
+    /// when the response doesn't set the cookie.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -178,7 +197,7 @@ impl TestResponse {
         decrypted.unwrap_or_else(|| cookie.value().to_owned())
     }
 
-    /// The body, as text.
+    /// The body, as text, with invalid UTF-8 replaced by `�`.
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
@@ -304,7 +323,7 @@ impl TestResponse {
         self.assert_status(500)
     }
 
-    /// Assert a redirect.
+    /// Assert a redirect, meaning a `3xx` status with a `location` header.
     ///
     /// # Panics
     ///
@@ -346,12 +365,13 @@ impl TestResponse {
         self
     }
 
-    /// Assert a redirect to the route a handler handles.
+    /// Assert a redirect to the URL of the route a handler handles, filled in with `parameters`.
+    /// The URLs compare as in [`assert_redirect_to`](Self::assert_redirect_to).
     ///
     /// # Panics
     ///
-    /// Panics when the assertion fails, or the handler doesn't handle
-    /// exactly one route.
+    /// Panics when the assertion fails, or the route's URL can't be built, such as when the
+    /// handler doesn't handle exactly one route.
     #[track_caller]
     pub fn assert_redirect_to_route<H, T>(&self, handler: H, parameters: impl RouteParams) -> &Self
     where
@@ -509,7 +529,7 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when the assertion fails.
+    /// Panics when the assertion fails, or the body isn't JSON.
     #[track_caller]
     pub fn assert_json(&self, expected: impl Serialize) -> &Self {
         self.assert_json_matches(expected, Match::Contains)
@@ -520,7 +540,7 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when the assertion fails.
+    /// Panics when the assertion fails, or the body isn't JSON.
     #[track_caller]
     pub fn assert_exact_json(&self, expected: impl Serialize) -> &Self {
         self.assert_json_matches(expected, Match::Exact)
@@ -531,7 +551,7 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when the assertion fails.
+    /// Panics when the assertion fails, or the body isn't JSON.
     #[track_caller]
     pub fn assert_similar_json(&self, expected: impl Serialize) -> &Self {
         self.assert_json_matches(expected, Match::Similar)
@@ -569,7 +589,7 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when the body isn't an array or object, or has another number of items.
+    /// Panics when the body isn't JSON, isn't an array or object, or has another number of items.
     #[track_caller]
     pub fn assert_json_count(&self, count: usize) -> &Self {
         self.assert_json_count_at("", count)
@@ -586,7 +606,8 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when the value at the path isn't an array or object, or has another number of items.
+    /// Panics when the body isn't JSON, or the value at the path is missing, isn't an array or
+    /// object, or has another number of items.
     #[track_caller]
     pub fn assert_json_count_at(&self, path: &str, count: usize) -> &Self {
         let actual = self.json();
@@ -620,7 +641,7 @@ impl TestResponse {
     ///
     /// # Panics
     ///
-    /// Panics when the assertion fails.
+    /// Panics when the assertion fails, or the body isn't JSON.
     #[track_caller]
     pub fn assert_json_path(&self, path: &str, expected: impl Serialize) -> &Self {
         let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
@@ -840,10 +861,22 @@ impl TestResponse {
         self
     }
 
-    /// Assert validation errors in JSON or the session's `default` form.
-    /// An empty list asserts that at least one field failed. Names are literal
-    /// dotted paths. For a [named form](crate::validation::InvalidInput::for_form),
-    /// use [`assert_invalid_in`](Self::assert_invalid_in).
+    /// Assert that each field has a validation error, in the JSON body's `errors` or the
+    /// session's `default` form. An empty list asserts that some field has one. Field names are
+    /// error keys as written, such as `items.0.name`, not patterns. For a
+    /// [named form](crate::validation::InvalidInput::for_form), use
+    /// [`assert_invalid_in`](Self::assert_invalid_in).
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.post("/users")
+    ///     .form([("email", "not-an-email")])
+    ///     .await
+    ///     .assert_invalid(&["email", "name"])
+    ///     .assert_valid(&["password_confirmation"]);
+    /// # }
+    /// ```
     ///
     /// # Panics
     ///
@@ -895,16 +928,15 @@ impl TestResponse {
         for field in fields {
             assert!(
                 errors.contains_key(*field),
-                "expected validation errors for `{field}`{in_form}, but the errors are:\n{}\n\n{}",
-                pretty(errors),
+                "expected validation errors for `{field}`{in_form}\n\n{}",
                 self.summary()
             );
         }
         self
     }
 
-    /// Assert validation errors in JSON or the session by their messages. Each
-    /// field must have an error containing the text, so part of the message is enough.
+    /// Assert that each field has a validation error containing its text, in the JSON body or
+    /// the session's `default` form. Part of the message is enough.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -932,19 +964,19 @@ impl TestResponse {
 
             assert!(
                 found,
-                "expected a validation error for `{field}` containing `{text}`, but the errors are:\n{}\n\n{}",
-                pretty(&errors),
+                "expected a validation error for `{field}` containing `{text}`\n\n{}",
                 self.summary()
             );
         }
         self
     }
 
-    /// Assert there are no validation errors, or none for the given fields.
+    /// Assert that none of the fields has a validation error, in the JSON body or the session's
+    /// `default` form. An empty list asserts that no field has one.
     ///
     /// # Panics
     ///
-    /// Panics when validation errors are present for a checked field.
+    /// Panics when a checked field has a validation error.
     #[track_caller]
     pub fn assert_valid(&self, fields: &[&str]) -> &Self {
         let errors = self.validation_errors();
@@ -954,11 +986,7 @@ impl TestResponse {
             fields.iter().find(|field| errors.contains_key(**field)).copied()
         };
         if let Some(field) = failed {
-            panic!(
-                "unexpected validation errors for `{field}`:\n{}\n\n{}",
-                pretty(&errors),
-                self.summary()
-            );
+            panic!("unexpected validation errors for `{field}`\n\n{}", self.summary());
         }
         self
     }
@@ -990,17 +1018,17 @@ impl TestResponse {
         errors
     }
 
-    /// A session value, by dot-notation key, as the request left the session,
-    /// including values it flashed for the next request.
+    /// A session value, by dot-notation key, as the request left the session, including values
+    /// it flashed for the next request. `None` when the key is missing or the route has no
+    /// session.
     pub fn session(&self, key: &str) -> Option<&Value> {
         let (first, rest) = key.split_once('.').unwrap_or((key, ""));
 
         descend(self.session.as_ref()?.get(first)?, rest)
     }
 
-    /// Assert a session value, by dot-notation key, as the request left the
-    /// session. Values flashed for the
-    /// next request, such as a redirect's status message, also match.
+    /// Assert a session value, by dot-notation key, as the request left the session. Values
+    /// flashed for the next request, such as a redirect's status message, also match.
     ///
     /// # Panics
     ///
@@ -1278,6 +1306,10 @@ impl TestResponse {
         for error in &self.reports {
             let _ = write!(summary, "\n\nReported: {error} ({})", error.type_name());
         }
+
+        if let Some(errors) = self.session("errors").filter(|forms| has_errors(forms)) {
+            let _ = write!(summary, "\n\nThe session's validation errors:\n{}", pretty(errors));
+        }
     }
 }
 
@@ -1294,6 +1326,14 @@ impl Drop for TestResponse {
             );
         }
     }
+}
+
+fn has_errors(forms: &Value) -> bool {
+    forms.as_object().is_some_and(|forms| {
+        forms
+            .values()
+            .any(|errors| errors.as_object().is_some_and(|errors| !errors.is_empty()))
+    })
 }
 
 fn find(body: &str, text: &str) -> Option<(usize, usize)> {

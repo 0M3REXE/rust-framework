@@ -529,3 +529,97 @@ async fn remember_tokens_stored_with_update_log_users_back_in() -> laravel::Resu
 
     Ok(())
 }
+
+#[model(table = "accounts")]
+#[derive(Clone, Debug, Authenticatable)]
+pub struct Account {
+    #[column("account_id")]
+    pub id: i64,
+    pub email: String,
+    pub password: PasswordHash,
+    pub remember_token: Option<RememberToken>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+struct AccountEmail {
+    #[validate(required, unique("accounts", "email", ignore = user))]
+    email: String,
+}
+
+async fn account_login(auth: Auth<Account>, Valid(form): Valid<Login>) -> laravel::Result<&'static str> {
+    auth.attempt(&form.email, &form.password).await?;
+
+    Ok("Logged in")
+}
+
+#[tokio::test]
+async fn unique_skips_the_users_row_by_the_models_key_column() -> laravel::Result<()> {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(|config, _| {
+            let mut connection = ConnectionConfig::new("sqlite::memory:");
+            connection.max_connections = 1;
+            config.database.default = "app".into();
+            config.database.add_connection("app", connection);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<model::Users<Account>>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/login", account_login);
+                route.put("/email", |Valid(form): Valid<AccountEmail>| async move { form.email });
+            });
+        })
+        .create();
+    let taylor = app
+        .scope(async || {
+            laravel::db::default_connection()?
+                .schema()
+                .create("accounts", |table| {
+                    table.big_increments("account_id");
+                    table.string("email").unique();
+                    table.string("password");
+                    table.remember_token();
+                })
+                .await?;
+            create!(Account {
+                email: "jess@laravel.com",
+                password: "secret-password",
+            })
+            .await?;
+
+            create!(Account {
+                email: "taylor@laravel.com",
+                password: "secret-password",
+            })
+            .await
+        })
+        .await?;
+
+    let session = app
+        .post("/login")
+        .form(json!({ "email": "taylor@laravel.com", "password": "secret-password" }))
+        .await;
+    session.assert_ok();
+    app.put("/email")
+        .with_cookies_from(&session)
+        .json(json!({ "email": "taylor@laravel.com" }))
+        .await
+        .assert_ok()
+        .assert_see("taylor@laravel.com");
+    app.put("/email")
+        .with_cookies_from(&session)
+        .json(json!({ "email": "jess@laravel.com" }))
+        .await
+        .assert_invalid_messages(&[("email", "The email has already been taken.")]);
+
+    app.put("/email")
+        .acting_as(&taylor)
+        .json(json!({ "email": "taylor@laravel.com" }))
+        .await
+        .assert_ok();
+
+    Ok(())
+}

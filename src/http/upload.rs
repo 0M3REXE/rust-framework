@@ -17,8 +17,8 @@ use super::input;
 use super::request::is_over_limit;
 use crate::error::{Error, Result};
 
-/// A file uploaded with a request, from a `multipart/form-data` form.
-/// Get one with [`Request::file`](crate::http::Request::file).
+/// A file uploaded with a `multipart/form-data` form. Get one with
+/// [`Request::file`](crate::http::Request::file), or as a field of a validated struct.
 ///
 /// ```no_run
 /// use laravel::http::Request;
@@ -33,15 +33,14 @@ use crate::error::{Error, Result};
 /// }
 /// ```
 ///
-/// The upload is written to a temporary file as it arrives, rather than
-/// kept in memory. Cloning one shares that file, which is deleted when the
-/// request and every clone are done with it. To keep it, use
-/// [`store`](UploadedFile::store) to copy it to a storage disk.
+/// The upload is written to a temporary file as it arrives, rather than kept in memory. Cloning
+/// one shares that file, which is deleted when the request and every clone are done with it. To
+/// keep it, copy it to a storage disk with [`store`](UploadedFile::store).
 ///
 /// Temporary files go in the system's temporary directory, which `TMPDIR` changes. Some
 /// containers keep that directory in memory, so make sure it has room for the largest uploads.
 ///
-/// A [validated struct](crate::validation) can hold one, with the file's rules on the field.
+/// A [validated struct](crate::validation) may hold one, with the file's rules on the field.
 #[derive(Clone)]
 pub struct UploadedFile(Arc<Stored>);
 
@@ -54,10 +53,31 @@ struct Stored {
 }
 
 impl UploadedFile {
-    /// Persist this upload under a generated filename on the default disk.
-    /// Use `.disk("s3")` before awaiting to select another disk. The filename gets an extension
-    /// when the file's contents are a recognized format. Awaiting returns the path relative to
-    /// the disk's root.
+    /// Copy this upload into a directory of the default disk, under a random name. The name gets
+    /// an [`extension`](Self::extension) when the file's contents are a recognized format.
+    ///
+    /// Call `.disk("s3")` before awaiting to use another disk. Awaiting returns the file's path
+    /// relative to the disk's root, such as `avatars/7kQ2...x9.png`.
+    ///
+    /// ```no_run
+    /// use laravel::http::Request;
+    /// use laravel::OrAbort;
+    ///
+    /// async fn update_avatar(request: Request) -> laravel::Result<String> {
+    ///     let avatar = request.file("avatar").or_abort(422)?;
+    ///
+    ///     avatar.store("avatars").disk("public").await
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when the disk isn't configured, the path is invalid, the upload can't be
+    /// read, or the disk can't be written.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     pub fn store(&self, directory: impl Into<String>) -> PendingStore<'_> {
         PendingStore {
             file: self,
@@ -67,8 +87,16 @@ impl UploadedFile {
         }
     }
 
-    /// Persist this upload under an explicit filename on the default disk.
-    /// Use `.disk("s3")` before awaiting to select another disk.
+    /// Copy this upload into a directory of the default disk, under the name you give. Call
+    /// `.disk("s3")` before awaiting to use another disk.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`store`](Self::store) does.
+    ///
+    /// # Panics
+    ///
+    /// Panics as [`store`](Self::store) does.
     pub fn store_as(&self, directory: impl Into<String>, name: impl Into<String>) -> PendingStore<'_> {
         PendingStore {
             name: Some(name.into()),
@@ -76,10 +104,9 @@ impl UploadedFile {
         }
     }
 
-    /// The file's name on the user's computer: the part of what the browser
-    /// sent after its last `/` or `\`, so it's never a path to somewhere
-    /// else. It's still the user's choice, such as `..`, so never use it as
-    /// a file name as it is.
+    /// The file's name on the user's computer: the part of what the browser sent after its last
+    /// `/` or `\`, so it's never a path to somewhere else. The user still chooses it, and it may
+    /// be `..`, so never use it as a file name as it is.
     #[must_use]
     pub fn client_name(&self) -> &str {
         &self.0.client_name
@@ -93,23 +120,23 @@ impl UploadedFile {
             .and_then(|extension| extension.to_str())
     }
 
-    /// The content type the browser sent, which is the user's claim, not
-    /// a fact about the file.
+    /// The content type the browser sent, which the user controls. For the type the file's bytes
+    /// show, use [`content_type`](Self::content_type).
     #[must_use]
     pub fn client_content_type(&self) -> Option<&str> {
         self.0.client_content_type.as_deref()
     }
 
-    /// The file's content type, as its bytes show it, such as `image/png`,
-    /// when they're a recognized format, such as an image, audio, video,
-    /// archive or document. Plain text isn't recognized.
+    /// The file's content type, as its bytes show it, such as `image/png`. `None` unless the
+    /// bytes are a recognized format, such as an image, audio, video, archive, or document. Plain
+    /// text isn't recognized.
     #[must_use]
     pub fn content_type(&self) -> Option<&str> {
         self.0.detected.map(|detected| detected.mime_type())
     }
 
-    /// The extension for the file's content, as its bytes show it, such as
-    /// `png`, whatever the user named it.
+    /// The extension for the file's content, as its bytes show it, such as `png`, whatever the
+    /// user named it. `None` when [`content_type`](Self::content_type) is.
     #[must_use]
     pub fn extension(&self) -> Option<&str> {
         self.0.detected.map(|detected| detected.extension())
@@ -121,7 +148,8 @@ impl UploadedFile {
         self.0.size
     }
 
-    /// Where the uploaded file is, until the request and every clone are done with it.
+    /// The temporary file's path. The file is deleted once the request and every clone are done
+    /// with it.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.0.path
@@ -137,7 +165,8 @@ impl UploadedFile {
     }
 }
 
-/// A borrowed upload waiting to be copied into durable storage. Awaiting returns its disk-relative key.
+/// An upload waiting to be copied to a storage disk, from [`UploadedFile::store`] or
+/// [`UploadedFile::store_as`]. Awaiting it copies the file and returns its path on the disk.
 #[derive(Debug)]
 #[must_use = "an upload is not persisted until awaited"]
 pub struct PendingStore<'a> {
@@ -148,7 +177,7 @@ pub struct PendingStore<'a> {
 }
 
 impl PendingStore<'_> {
-    /// Select a configured disk instead of the default.
+    /// Copy to this configured disk, such as `"s3"`, instead of the default.
     pub fn disk(mut self, name: impl Into<String>) -> Self {
         self.disk = Some(name.into());
         self

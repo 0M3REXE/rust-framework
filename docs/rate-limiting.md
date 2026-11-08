@@ -24,7 +24,7 @@ The `Throttle` middleware limits the requests to a route, and the functions in `
 <a name="cache-configuration"></a>
 ### Cache configuration
 
-Laravel Rust counts attempts in your default [cache store](cache.md). The memory, database, and Redis stores support rate limiting. The memory store keeps counts in one process, so when you run more than one server, use the database or Redis store so that every server shares the counts.
+Laravel counts attempts in your default [cache store](cache.md). The memory, database, and Redis stores support rate limiting. The memory store keeps counts in one process, so when you run more than one server, use the database or Redis store so that every server shares the counts.
 
 <a name="defining-limits"></a>
 ## Defining limits
@@ -161,7 +161,7 @@ X-RateLimit-Remaining: 42
 
 A request over the limit doesn't reach the handler. It gets a `429 Too Many Requests` instead, with a `Retry-After` header that gives the number of seconds until the client may try again.
 
-The `429` is a `TooManyAttempts` [error](errors.md), so it renders as JSON for requests that expect JSON, and as an error page otherwise. To show your own page, register a renderer in `src/app.rs`. Laravel Rust adds the rate limit headers to your renderer's response:
+The `429` is a `TooManyAttempts` [error](errors.md), so it renders as JSON for requests that expect JSON, and as an error page otherwise. To show your own page, register a renderer in `src/app.rs`. Laravel adds the rate limit headers to your renderer's response:
 
 ```rust
 use laravel::inertia::props;

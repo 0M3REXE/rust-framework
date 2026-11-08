@@ -77,7 +77,7 @@ pub struct Passwords<U: Authenticatable> {
     cache: Repository,
     encrypter: Encrypter,
     session: Option<Session>,
-    /// The handler marked `#[auth::page(reset_password)]`, which reset links open.
+    /// The handler marked `#[laravel::auth::page(reset_password)]`, which reset links open.
     reset_page: Option<HandlerId>,
 }
 
@@ -120,7 +120,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
 impl<U: Authenticatable> Passwords<U> {
     /// Email a reset link to the user who logs in as `email`, if there is one.
     ///
-    /// The link opens the handler marked [`#[auth::page(reset_password)]`](macro@super::page),
+    /// The link opens the handler marked [`#[laravel::auth::page(reset_password)]`](macro@super::page),
     /// with the token as the route's `{token}` parameter and `email` in the query string. It
     /// queues a [`ResetPasswordEmail`] to `mail::to(&user)`, so `&U` must convert into an
     /// [`Address`]. The queue keeps the email encrypted, and the response doesn't wait for the
@@ -135,7 +135,7 @@ impl<U: Authenticatable> Passwords<U> {
     ///
     /// # Errors
     ///
-    /// Fails when no handler is marked `#[auth::page(reset_password)]`, when the provider or the
+    /// Fails when no handler is marked `#[laravel::auth::page(reset_password)]`, when the provider or the
     /// cache fails, or when rendering or queueing the email fails. If the email fails, this method
     /// deletes the token, so the user can ask for a link again right away.
     pub async fn send_reset_link(&self, email: &str) -> Result<()>
@@ -145,7 +145,7 @@ impl<U: Authenticatable> Passwords<U> {
         let page = self.reset_page.ok_or_else(|| {
             crate::abort_with(
                 500,
-                "reset links need a page to open: mark the reset page's handler `#[auth::page(reset_password)]`",
+                "reset links need a page to open: mark the reset page's handler `#[laravel::auth::page(reset_password)]`",
             )
         })?;
 
@@ -248,7 +248,8 @@ impl<U: Authenticatable> Passwords<U> {
     /// doesn't cancel the user's link. A browser form goes back with the error and its
     /// input, and a JSON client gets a `422`. Fails when the password can't be hashed, such as one
     /// over [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), or the provider or the cache
-    /// fails.
+    /// fails. The token is deleted before the provider stores the hash, so if storing fails, the
+    /// user needs a new link.
     pub async fn reset(&self, email: &str, token: &str, password: &Password) -> Result<U> {
         let Some(user) = self.validate(email, token).await? else {
             return Err(invalid());

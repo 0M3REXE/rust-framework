@@ -111,6 +111,16 @@ fn app() -> Application {
                         });
                     Ok::<_, laravel::Error>(Json(books))
                 });
+                route.get("/books/appended", async || {
+                    let books = db::table("books")
+                        .select(["title"])
+                        .order_by("id")
+                        .paginate::<Row>(3)
+                        .await?
+                        .appends([("view", "grid")])
+                        .with_query_string();
+                    Ok::<_, laravel::Error>(Json(books))
+                });
                 route.get("/books/models", async || {
                     let books = Book::query()
                         .with(Book::author)
@@ -238,10 +248,10 @@ async fn a_page_that_isnt_a_whole_number_of_at_least_one_is_the_first_page() {
     seed(&app).await;
 
     for page in ["0", "-2", "two", "2.5", ""] {
-        let response = app.get(&format!("/books?page={page}")).await.assert_ok().json();
+        let response = app.get(format!("/books?page={page}")).await.assert_ok().json();
         assert_eq!(response["current_page"], 1, "page={page}");
         assert_eq!(titles(&response), ["A", "B", "C"], "page={page}");
-        let manual = app.get(&format!("/books/manual?page={page}")).await.assert_ok().json();
+        let manual = app.get(format!("/books/manual?page={page}")).await.assert_ok().json();
         assert_eq!(manual["data"], json!([1]), "page={page}");
     }
     let manual = app.get("/books/manual?page=3").await.assert_ok().json();
@@ -286,6 +296,16 @@ async fn page_urls_keep_the_query_string_when_asked() {
     assert_eq!(
         page["next_page_url"],
         "http://localhost/books/filtered?filter%5Bauthor%5D=Ursula%20K&view=grid%20list&page=3"
+    );
+
+    let page = app
+        .get("/books/appended?view=table&tags%5B%5D=a&tags%5B%5D=b&page=2")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        page["next_page_url"], "http://localhost/books/appended?view=table&tags%5B%5D=a&tags%5B%5D=b&page=3",
+        "the request's value replaces the appended one, as a later `appends` would"
     );
 }
 
@@ -665,7 +685,7 @@ async fn a_cursor_page_reads_its_cursor_from_the_request_and_ignores_rows_added_
         "eyJpZCI6MX0",
         "eyJwdWJsaXNoZWRfYXQiOm51bGwsImlkIjozLCJfcG9pbnRzVG9OZXh0SXRlbXMiOnRydWV9",
     ] {
-        let page = app.get(&format!("/articles?cursor={cursor}")).await.assert_ok().json();
+        let page = app.get(format!("/articles?cursor={cursor}")).await.assert_ok().json();
         assert_eq!(titles(&page), ["F", "E"], "cursor={cursor}");
     }
 }

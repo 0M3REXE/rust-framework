@@ -16,8 +16,9 @@ pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
 pub use self::expr::{
-    Condition, Direction, Expr, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order, Raw, Search,
-    Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search, vector,
+    Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order,
+    OrderColumn, Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search,
+    vector,
 };
 
 pub(crate) use self::expr::{ColumnName, ExprKind, Requalify, SourceKind, row_number};
@@ -62,7 +63,7 @@ pub fn sub<M>(query: Builder<M>, alias: impl Into<String>) -> Source {
 }
 
 impl AnyConnection {
-    /// Start a query on a table of this connection.
+    /// Start a [query builder](Builder) on a table of this connection.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -76,10 +77,13 @@ impl AnyConnection {
     }
 }
 
-/// A query as a value. Clause methods take and return it, and running it borrows it, so one query
-/// can both count and fetch. A query owns its values, so it's `Send` and `'static`: store it, clone
-/// it to build on it in several directions, or return it from a function. The future that runs a
-/// query doesn't borrow it.
+/// A query you build clause by clause and run with a method such as [`get`](Self::get),
+/// [`first`](Self::first), or [`update`](Self::update).
+///
+/// Clause methods take the query and return it. Running it borrows it, so one query can both
+/// count and fetch. A query owns its values, so it's `Send` and `'static`, and you may store it,
+/// clone it to build on it in several directions, or return it from a function. The future that
+/// runs a query doesn't borrow it.
 ///
 /// `M` is the model a query returns, such as `User` for `User::query()`. A query from
 /// [`db::table`](table) has no model, so it maps rows into the type each terminal method names.
@@ -384,6 +388,50 @@ impl<M> Builder<M> {
     /// `col("created_at").desc()`. Calls add to the ordering.
     pub fn order_by(mut self, order: impl Into<Order>) -> Self {
         self.select.order_by.push(order.into());
+        self
+    }
+
+    /// Order by `column`, newest first: a name on a [`db::table`](super::table) query, or a column
+    /// of the query's model, such as `Post::created_at`. Calls add to the ordering, as
+    /// [`order_by`](Self::order_by) does.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+    /// use laravel::db;
+    ///
+    /// let logins = db::table("logins").latest("created_at").limit(10);
+    /// let posts = Post::query().latest(Post::created_at);
+    /// ```
+    pub fn latest(self, column: impl OrderColumn<M>) -> Self {
+        self.order_by(column.__order(Direction::Desc))
+    }
+
+    /// Order by `column`, oldest first, as [`latest`](Self::latest) takes it.
+    pub fn oldest(self, column: impl OrderColumn<M>) -> Self {
+        self.order_by(column.__order(Direction::Asc))
+    }
+
+    /// Order by the position of each row's `column` value in `values`, with the rows whose value
+    /// isn't listed last. Values bind as parameters, and a model column takes only values of its
+    /// type, as [`InOrderOfColumn`] describes. A `None` value matches NULL. An empty list adds no
+    /// ordering. `cursor_paginate` and union queries can't order by the list.
+    ///
+    /// ```
+    /// use laravel::db;
+    ///
+    /// let orders = db::table("orders").in_order_of("status", ["shipped", "delivered", "cancelled"]);
+    /// ```
+    pub fn in_order_of<V: IntoExpr>(
+        mut self,
+        column: impl InOrderOfColumn<V>,
+        values: impl IntoIterator<Item = V>,
+    ) -> Self {
+        let column = column.__into_column();
+        let matches: Vec<Condition> = values.into_iter().map(|value| column.clone().eq(value)).collect();
+        if !matches.is_empty() {
+            self.select.order_by.push(Expr(ExprKind::Sequence(matches)).asc());
+        }
         self
     }
 

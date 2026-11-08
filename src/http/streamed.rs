@@ -51,7 +51,8 @@ pub struct Streamed {
 impl Streamed {
     super::response_headers::header_methods!(headers);
 
-    /// Send a stream's chunks as they come.
+    /// Send a stream's chunks as they come. For a producer that can fail or that needs to know
+    /// when the client goes, use [`channel`](Self::channel).
     pub fn new<S>(chunks: S) -> Self
     where
         S: Stream + Send + 'static,
@@ -61,9 +62,9 @@ impl Streamed {
         Self::with_body(Body::from_stream(chunks))
     }
 
-    /// Send what a producer sends, as it sends it. The producer runs in
-    /// the request's context, so helpers such as `view()` work in it.
-    /// It starts once the response is returned.
+    /// Send what a producer sends, as it sends it. The producer runs as its own task in the
+    /// request's context, so helpers such as `view()` work in it. It starts when the response is
+    /// built from this value.
     ///
     /// [`Sender::send`] fails once the client has gone, so `?` stops the
     /// producer without reporting anything. Any other error the
@@ -101,8 +102,8 @@ impl Streamed {
         }
     }
 
-    /// The response's content type, such as `text/markdown`, rather than
-    /// `text/plain`. A content type that isn't a valid header value fails the response.
+    /// The response's content type, such as `text/markdown`, rather than `text/plain;
+    /// charset=utf-8`. A content type that isn't a valid header value fails the response.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
         self.headers.content_type(&content_type.into());
         self
@@ -149,11 +150,12 @@ impl fmt::Debug for Streamed {
 pub struct Sender(mpsc::Sender<std::result::Result<Bytes, StreamFailed>>);
 
 impl Sender {
-    /// Send a chunk, once the client has room for it.
+    /// Send a chunk. While 16 earlier chunks are still waiting for the client, it waits.
     ///
     /// # Errors
     ///
-    /// Fails once the client has gone, so the producer can stop.
+    /// Fails with [`ClientGone`], a `499`, once the client has gone, so `?` stops the producer.
+    /// [`Streamed::channel`] doesn't report that error.
     pub async fn send(&self, chunk: impl Into<Bytes>) -> Result<()> {
         self.0
             .send(Ok(chunk.into()))
@@ -162,17 +164,25 @@ impl Sender {
     }
 }
 
-/// The client of a streamed response has gone.
+/// The error [`Sender::send`] returns once the client of a streamed response has gone.
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("the client is no longer receiving the response")]
 pub struct ClientGone;
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("the response failed part way")]
-struct StreamFailed;
+pub(super) struct StreamFailed;
 
-/// A JSON array sent as its items are made, such as the rows of a large
-/// query, so they needn't all be in memory at once.
+/// Report an error a stream produced part way through a response, and end the response.
+pub(super) fn failed(error: impl Into<Error>) -> StreamFailed {
+    if let Some(context) = Context::current() {
+        context.report(error.into());
+    }
+    StreamFailed
+}
+
+/// A JSON array sent as its items are made, such as the rows of a large query, so they don't all
+/// have to be in memory at once.
 ///
 /// ```no_run
 /// use laravel::http::JsonStream;
@@ -185,9 +195,10 @@ struct StreamFailed;
 /// }
 /// ```
 ///
-/// An item that can't be serialized is reported, and the response ends
-/// abruptly, so the client sees broken JSON rather than a list that looks
-/// complete.
+/// For a stream that can fail, such as a model's [`cursor`](crate::db::Builder::cursor), use
+/// [`try_new`](Self::try_new). An error from the stream, or an item that can't be serialized, is
+/// reported, and the response ends abruptly, so the client sees broken JSON rather than a list
+/// that looks complete.
 #[must_use = "a JSON stream does nothing unless it's returned"]
 pub struct JsonStream {
     items: stream::BoxStream<'static, std::result::Result<Bytes, StreamFailed>>,
@@ -204,17 +215,38 @@ impl JsonStream {
         S: Stream + Send + 'static,
         S::Item: Serialize,
     {
+        Self::try_new(items.map(Ok::<_, Error>))
+    }
+
+    /// Send the items of a stream that can fail as a JSON array, such as a model's rows:
+    ///
+    /// ```no_run
+    /// use laravel::http::JsonStream;
+    /// # use laravel::stream::{self, Stream};
+    /// # #[derive(serde::Serialize)] struct User { name: String }
+    /// # fn cursor() -> impl Stream<Item = laravel::Result<User>> + Send + 'static { stream::empty() }
+    ///
+    /// async fn users() -> JsonStream {
+    ///     JsonStream::try_new(cursor()) // User::query().cursor()...
+    /// }
+    /// ```
+    ///
+    /// The first error is reported, and the response ends abruptly.
+    pub fn try_new<S, T, E>(items: S) -> Self
+    where
+        S: Stream<Item = std::result::Result<T, E>> + Send + 'static,
+        T: Serialize,
+        E: Into<Error>,
+    {
         let items = items
             .enumerate()
             .map(|(index, item)| {
+                let item = item.map_err(failed)?;
                 let json = serde_json::to_vec(&item).map_err(|error| {
-                    if let Some(context) = Context::current() {
-                        context.report(crate::abort_with(
-                            500,
-                            format!("a streamed JSON item can't be serialized: {error}"),
-                        ));
-                    }
-                    StreamFailed
+                    failed(crate::abort_with(
+                        500,
+                        format!("a streamed JSON item can't be serialized: {error}"),
+                    ))
                 })?;
 
                 let mut chunk = Vec::with_capacity(json.len() + 1);
@@ -233,8 +265,7 @@ impl JsonStream {
         }
     }
 
-    /// Send the array as the value of a key in an object:
-    /// `{"users":[...]}`, as APIs often do.
+    /// Send the array as the value of a key in an object, such as `{"users":[...]}`.
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self

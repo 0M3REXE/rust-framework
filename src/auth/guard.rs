@@ -32,12 +32,25 @@ const COOKIE: &str = "remember_web";
 /// when the type derives `MustVerifyEmail`.
 pub(crate) struct Definition<U: Authenticatable> {
     pub(super) provider: ResolveProvider<U>,
+    #[cfg_attr(
+        not(feature = "database"),
+        expect(dead_code, reason = "only the `unique` rule reads it")
+    )]
+    id_column: &'static str,
     verified: Option<fn(&dyn std::any::Any) -> bool>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(provider: ResolveProvider<U>, verified: Option<fn(&dyn std::any::Any) -> bool>) -> Self {
-        Self { provider, verified }
+    pub(crate) fn new(
+        provider: ResolveProvider<U>,
+        id_column: &'static str,
+        verified: Option<fn(&dyn std::any::Any) -> bool>,
+    ) -> Self {
+        Self {
+            provider,
+            id_column,
+            verified,
+        }
     }
 }
 
@@ -52,6 +65,10 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn verifies_emails(&self) -> bool {
         self.verified.is_some()
+    }
+
+    fn id_column(&self) -> &'static str {
+        self.id_column
     }
 
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
@@ -355,8 +372,9 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// # Errors
     ///
-    /// Fails when the [`UserProvider`](super::UserProvider) can't find the user, or the session
-    /// can't be regenerated after a remember cookie logs the user in.
+    /// Fails when the [`UserProvider`](super::UserProvider) fails, or when the session can't be
+    /// regenerated after a remember cookie logs the user in, or invalidated after a password change
+    /// logs them out.
     pub async fn user(&self) -> Result<Option<U>> {
         // Clone the user after the lock, since the user type's `Clone` is application code...
         let loaded = self.current().user.clone();
@@ -425,7 +443,9 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// # Errors
     ///
-    /// Fails when the provider fails, or the new hash can't be made or stored.
+    /// Fails when the provider fails, or the new hash can't be made or stored. Fails with a `500`
+    /// when the request has no session guard for `U`, such as on a route without a session or one
+    /// whose user came from a [`RequestGuard`](super::RequestGuard).
     pub async fn validate(&self, login: &str, password: &Password) -> Result<Option<U>> {
         let provider = &self.stateful("validate")?.provider;
         let user = provider.find_for_login(login).await?;
@@ -457,7 +477,8 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// Fails when the session can't be regenerated, or a remember token can't be stored. A
-    /// remember cookie needs the `EncryptCookies` middleware, as in the `web` group.
+    /// remember cookie needs the `EncryptCookies` middleware, as in the `web` group. Fails with a
+    /// `500` when the request has no session guard for `U`, as [`validate`](Self::validate) does.
     pub fn login<'a>(&'a self, user: &'a U) -> PendingLogin<'a, U> {
         PendingLogin {
             auth: self,
@@ -500,7 +521,8 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// Fails when the provider can't store the new remember token, or the session can't be
-    /// invalidated.
+    /// invalidated. Fails with a `500` when the request has no session guard for `U`, as
+    /// [`validate`](Self::validate) does.
     pub async fn logout(&self) -> Result<()> {
         let state = self.stateful("logout")?;
 
@@ -559,7 +581,8 @@ impl<U: Authenticatable> Auth<U> {
     /// # Errors
     ///
     /// A guest gets what [`Authenticate`](super::Authenticate) gives them. Fails when the password
-    /// can't be hashed, such as one over [`MAX_PASSWORD_BYTES`], or the provider fails.
+    /// can't be hashed, such as one over [`MAX_PASSWORD_BYTES`], or the provider fails. Fails with a
+    /// `500` when the request has no session guard for `U`, as [`validate`](Self::validate) does.
     pub async fn update_password(&self, password: &Password) -> Result<()> {
         let state = self.stateful("update_password")?;
         let Some(user) = self.user().await? else {
@@ -753,8 +776,9 @@ impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
 }
 
 impl<U: Authenticatable> PendingLogin<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends. The
-    /// encrypted `remember_web` cookie lasts 400 days, and holds the user's remember token.
+    /// Sets whether to also remember the user with a cookie, so they stay logged in after the
+    /// session ends. With `true`, the encrypted `remember_web` cookie lasts 400 days and holds the
+    /// user's remember token. `false` is the default.
     pub fn remember(mut self, remember: bool) -> Self {
         self.remember = remember;
         self
@@ -789,8 +813,9 @@ impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
 }
 
 impl<U: Authenticatable> PendingAttempt<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends. The
-    /// encrypted `remember_web` cookie lasts 400 days, and holds the user's remember token.
+    /// Sets whether to also remember the user with a cookie, so they stay logged in after the
+    /// session ends. With `true`, the encrypted `remember_web` cookie lasts 400 days and holds the
+    /// user's remember token. `false` is the default.
     pub fn remember(mut self, remember: bool) -> Self {
         self.remember = remember;
         self

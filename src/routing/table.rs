@@ -56,7 +56,9 @@ struct RouteIdentity {
 }
 
 impl CurrentRoute {
-    /// The path of the route's handler, such as `app::http::handlers::users::show`.
+    /// The path of the route's handler, such as `app::http::handlers::users::show`. A route
+    /// without a handler describes its target instead, such as `view about` or
+    /// `redirect 302 Found → /posts`.
     #[must_use]
     pub fn handler(&self) -> &str {
         &self.route.handler_name
@@ -77,7 +79,7 @@ impl CurrentRoute {
         &self.route.uri
     }
 
-    /// The domain pattern, if this route is restricted to a host.
+    /// The domain pattern, such as `{account}.example.com`, or `None` for a route on any host.
     ///
     /// ```
     /// use laravel::http::Request;
@@ -91,7 +93,8 @@ impl CurrentRoute {
         self.route.domain.as_deref()
     }
 
-    /// A parameter value.
+    /// The value of the parameter `name`, as it appeared in the request, or `None` when the
+    /// route has no such parameter or the request left an optional one out.
     #[must_use]
     pub fn param(&self, name: &str) -> Option<&str> {
         self.params
@@ -100,7 +103,8 @@ impl CurrentRoute {
             .map(|(_, value)| value.as_str())
     }
 
-    /// All parameters, in order.
+    /// The request's parameter names and values, domain parameters first, then path parameters
+    /// in URI order.
     #[must_use]
     pub fn params(&self) -> &[(String, String)] {
         &self.params
@@ -121,23 +125,26 @@ impl CurrentRoute {
     }
 }
 
-/// A route, as listed by `route:list`.
+/// A route as `route:list` lists it, from [`RouteTable`].
 #[derive(Debug, Clone, Serialize)]
 #[non_exhaustive]
 pub struct RouteInfo {
-    /// The HTTP methods, or `ANY`.
+    /// The HTTP methods, with `HEAD` for a `GET` route, or `["ANY"]` for a route that accepts
+    /// every method [`Router::any`](super::Router::any) does.
     pub methods: Vec<String>,
     /// The URI pattern.
     pub uri: String,
     /// The domain pattern, or `None` for routes on any host.
     pub domain: Option<String>,
-    /// The path of the handler, such as `app::http::handlers::users::show`.
+    /// The path of the handler, such as `app::http::handlers::users::show`, or a description of
+    /// a route without one, such as `view about`.
     pub handler: String,
     /// The type names of the route's middleware, outermost first.
     pub middleware: Vec<String>,
 }
 
-/// All of the application's routes.
+/// The application's routes, including fallbacks, from
+/// [`Application::routes`](crate::foundation::Application::routes).
 #[derive(Debug, Default)]
 pub struct RouteTable {
     routes: Vec<RouteInfo>,
@@ -145,7 +152,7 @@ pub struct RouteTable {
 }
 
 impl RouteTable {
-    /// The routes, in registration order.
+    /// The routes in registration order, then the fallbacks.
     pub fn iter(&self) -> impl Iterator<Item = &RouteInfo> {
         self.routes.iter()
     }

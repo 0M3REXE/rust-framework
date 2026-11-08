@@ -32,6 +32,26 @@ pub trait Fill<M: Model>: Send {
     fn __fill(self, values: &mut Assignments<M>);
 }
 
+/// Column values for a model `M` from a reference to a struct, which fills them with clones of its
+/// fields and leaves the struct usable. `#[derive(Fill)]` implements it when every filled field is
+/// `Clone`, and a reference to such a struct implements [`Fill`].
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a reference to `{Self}` can't fill a `{M}`",
+    label = "expected a struct that derives `Fill` and whose filled fields are `Clone`",
+    note = "filling from a reference clones each filled field, so each field's type must implement `Clone`"
+)]
+pub trait FillRef<M: Model> {
+    /// Set a clone of each field's value on its column.
+    fn __fill_ref(&self, values: &mut Assignments<M>);
+}
+
+impl<M: Model, T: FillRef<M> + Sync> Fill<M> for &T {
+    fn __fill(self, values: &mut Assignments<M>) {
+        self.__fill_ref(values);
+    }
+}
+
 /// A value for a column of type `T`, which a create's setters and [`Fill`] fields take. A column
 /// takes a `T` or a reference to one, or:
 ///
@@ -425,8 +445,8 @@ impl<M> std::fmt::Debug for Assignments<M> {
     }
 }
 
-/// Columns of model `M` for [`upsert`](super::model): an array of columns of one type, or a
-/// tuple, such as `(User::email, User::votes)`.
+/// Columns of model `M`, which a model's `upsert` takes for `unique_by` and `updates`: an array
+/// of columns of one type, or a tuple of up to six columns, such as `(User::email, User::votes)`.
 pub trait Columns<M> {
     /// The columns' names.
     fn names(self) -> Vec<&'static str>;
@@ -588,7 +608,9 @@ async fn insert_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) 
     match created {
         Ok(model) => Ok(Row::Created(model)),
         Err(error) if crate::db::is_unique_violation(&error) => {
-            let existing = query.use_write_connection().first().await?;
+            // A MySQL transaction reads from its snapshot, which predates the row that won the
+            // race. A locking read sees the latest committed row...
+            let existing = query.shared_lock().first().await?;
             existing.map(Row::Existing).ok_or(error)
         }
         Err(error) => Err(error),

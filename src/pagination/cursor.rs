@@ -23,6 +23,9 @@ const CURSOR: GeneralPurpose = GeneralPurpose::new(
 /// item of the next one. A query's [`cursor_paginate`](crate::db::Builder::cursor_paginate)
 /// returns one.
 ///
+/// A cursor is URL-safe base64 text that holds the ordered columns' values of one row. A
+/// missing cursor, or text that isn't a cursor of the query's ordering, fetches the first page.
+///
 /// It serializes with the items under `data`, and with `path`, `per_page`, `next_cursor`,
 /// `next_page_url`, `prev_cursor`, and `prev_page_url`.
 #[derive(Clone, Debug)]
@@ -331,14 +334,15 @@ where
 
 impl<T> Paginate<CursorPaginator<T>> {
     /// Fetch the page after or before `cursor`, such as one from a JSON body, instead of the
-    /// request's cursor. `None` reads the request's cursor.
+    /// request's cursor. `None` reads the request's cursor. Text that isn't a cursor of the
+    /// query's ordering fetches the first page.
     pub fn cursor(mut self, cursor: impl Into<Option<String>>) -> Self {
         self.requested = cursor.into();
         self
     }
 
     /// Read the cursor from the query parameter `name` instead of `cursor`, and put it there in
-    /// page URLs.
+    /// page URLs, so one page can show two paginated lists.
     pub fn cursor_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self

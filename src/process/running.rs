@@ -16,10 +16,9 @@ use crate::Result;
 
 /// A process [started](super::Process::start) in the background.
 ///
-/// A background task reads the output as the process runs, so the process
-/// never waits on a full pipe. Dropping the handle kills the process and
-/// everything it started.
-/// [`wait`](Self::wait) for it to finish, or [`stop`](Self::stop) it gracefully.
+/// A background task reads the output as the process runs, so the process never waits on a full
+/// pipe. [`wait`](Self::wait) for it to finish, or [`stop`](Self::stop) it gracefully. Dropping
+/// the handle kills the process and, on Unix, everything it started.
 ///
 /// ```no_run
 /// use laravel::process::Process;
@@ -110,16 +109,17 @@ impl RunningProcess {
 
     /// The process's output, a chunk at a time, as it's read.
     ///
-    /// The stream includes every chunk since the process started, exactly as the
-    /// process wrote it. A chunk may hold part of a line, or several lines.
-    /// Chunks stay queued until read. If you won't read a long-running process's
-    /// output, start it [quietly](super::Process::quietly) and drop its chunks
-    /// with `drop(process.chunks())`. The stream ends when the process closes its
-    /// output.
+    /// The stream holds every chunk since the process started, exactly as the process wrote it,
+    /// except chunks [`wait_until`](Self::wait_until) already read. A chunk may hold part of a
+    /// line, or several lines. The stream ends when the process closes its output.
+    ///
+    /// Chunks stay queued in memory until read. If you won't read a long-running process's
+    /// output, start it [quietly](super::Process::quietly) and drop its chunks with
+    /// `drop(process.chunks())`.
     ///
     /// # Panics
     ///
-    /// Panics when the chunks were already taken.
+    /// Panics when the chunks were already taken by an earlier call.
     #[track_caller]
     pub fn chunks(&mut self) -> Chunks {
         let Some(chunks) = self.chunks.take() else {
@@ -129,13 +129,12 @@ impl RunningProcess {
         chunks
     }
 
-    /// Wait until a chunk of output satisfies the predicate, such as a server
-    /// saying it's ready, then return `true`. Returns `false` if the output ends
-    /// first.
+    /// Wait until a chunk of output satisfies the predicate, such as a server saying it's ready.
     ///
-    /// The predicate sees each chunk as it was read, which may hold part of a
-    /// line or several lines. [`chunks`](Self::chunks) doesn't return the chunks
-    /// read here afterwards.
+    /// Returns `true` once a chunk matches, or `false` if the output ends first. The predicate
+    /// sees each chunk as it was read, which may hold part of a line or several lines, so text
+    /// split across two chunks doesn't match. [`chunks`](Self::chunks) doesn't return the chunks
+    /// read here.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -149,7 +148,7 @@ impl RunningProcess {
     ///
     /// # Panics
     ///
-    /// Panics when the chunks were already taken.
+    /// Panics when [`chunks`](Self::chunks) already took the output.
     pub async fn wait_until(&mut self, mut predicate: impl FnMut(&Output) -> bool) -> bool {
         let Some(chunks) = self.chunks.as_mut() else {
             panic!("the output of `{}` was already taken", self.command)
@@ -181,7 +180,8 @@ impl RunningProcess {
     ///
     /// # Errors
     ///
-    /// Fails when the signal number isn't a valid signal, or the process has already finished.
+    /// Fails when [`Signal::Unix`] holds a number that isn't a signal, or the process has already
+    /// finished.
     #[cfg(unix)]
     pub fn signal(&self, signal: Signal) -> Result<()> {
         let Outcome::Running(driver) = &self.outcome else {

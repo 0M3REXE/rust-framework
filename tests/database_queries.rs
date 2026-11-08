@@ -890,6 +890,39 @@ async fn postgres_queries_waiting_for_a_connection_survive_another_querys_lost_c
     Ok(())
 }
 
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_reports_the_idle_timeout_that_ended_a_transaction() -> laravel::Result<()> {
+    use sqlx::Postgres;
+    let mut config = ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    config.max_connections = 1;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<Postgres>()?;
+
+    let error = connection
+        .transaction(async |tx| {
+            tx.query("SET LOCAL idle_in_transaction_session_timeout = '50ms'")
+                .statement()
+                .await?;
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            tx.query("SELECT 1").select().await?;
+            Ok(())
+        })
+        .await
+        .unwrap_err();
+
+    assert!(db::is_lost_connection(&error), "{error:?}");
+    assert!(
+        format!("{error:#}").contains("idle-in-transaction timeout"),
+        "the error names the server's reason, not the rollback's broken socket: {error:#}"
+    );
+    assert_eq!(connection.query("SELECT 1").scalar::<i32>().await?, Some(1));
+    connection.close().await;
+    Ok(())
+}
+
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]

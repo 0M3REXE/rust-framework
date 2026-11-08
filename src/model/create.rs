@@ -83,7 +83,7 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
-    /// Insert the values of `input`.
+    /// Insert the values of `input`. Pass `&input` to keep `input`, which clones the filled fields.
     pub fn fill(mut self, input: impl Fill<M>) -> Self {
         input.__fill(&mut self.values);
         self
@@ -501,7 +501,8 @@ const PASS_PARENTS: &str = "create a parent first and pass it by reference, such
                             foreign key, and create children on their own";
 
 /// Several creates of a model `M` in one transaction, which returns the models in order. Inside a
-/// transaction, they run in a savepoint. Build one with `create!([..])` or `create_many`.
+/// transaction, they run in a savepoint. Build one with `create!([..])` or a query's
+/// [`create_many`](crate::db::Builder::create_many).
 ///
 /// ```no_run
 /// # use laravel::model::{HasMany, model};

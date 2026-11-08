@@ -344,7 +344,8 @@ impl PendingRequest {
         self
     }
 
-    /// Send a JSON body.
+    /// Send a JSON body, with a `Content-Type` of `application/json`. A value that can't be
+    /// serialized fails the request with [`Error::Invalid`].
     pub fn json(mut self, body: impl Serialize) -> Self {
         match serde_json::to_vec(&body) {
             Ok(json) => self.body(json, "application/json"),
@@ -420,8 +421,8 @@ impl PendingRequest {
     }
 
     /// Wait this long for the whole response, including its body, instead of the
-    /// [client's](Client::timeout) default of 30 seconds. Pass a span such as `3.seconds()`, or
-    /// a `std::time::Duration`. Zero means no limit.
+    /// [client's](Client::timeout) default of 30 seconds, such as `3.seconds()`. Zero means no
+    /// limit.
     ///
     /// ```no_run
     /// use laravel::time::ToSpan;

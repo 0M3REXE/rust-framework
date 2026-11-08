@@ -58,6 +58,22 @@ pub struct Node {
     pub children: HasMany<Node>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, db::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Urgent,
+    High,
+    Medium,
+    Low,
+}
+
+#[model]
+#[derive(Clone, Debug)]
+pub struct Ticket {
+    pub id: i64,
+    pub priority: Priority,
+}
+
 #[model]
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -144,6 +160,13 @@ async fn create_tables() -> laravel::Result<()> {
             table.id();
             table.big_integer("parent_id").nullable();
             table.string("name");
+        })
+        .await?;
+    connection
+        .schema()
+        .create("tickets", |table| {
+            table.id();
+            table.string("priority");
         })
         .await?;
     connection
@@ -306,6 +329,24 @@ async fn contract(app: Application) -> laravel::Result<()> {
 
         assert_eq!(Team::destroy([blue.uuid]).await?, 1);
         assert_eq!(Team::query().count().await?, 2);
+
+        use Priority::{High, Low, Medium, Urgent};
+        for priority in [Low, Urgent, Medium, High, Urgent] {
+            db::table("tickets").insert(db::values! { priority: priority }).await?;
+        }
+        let tickets = Ticket::query()
+            .in_order_of(Ticket::priority, [Urgent, High])
+            .order_by(Ticket::id)
+            .get()
+            .await?;
+        let ordered: Vec<(i64, Priority)> = tickets.iter().map(|ticket| (ticket.id, ticket.priority)).collect();
+        assert_eq!(ordered, [(2, Urgent), (5, Urgent), (4, High), (1, Low), (3, Medium)]);
+        let ids: Vec<i64> = db::table("tickets")
+            .in_order_of("priority", [Medium])
+            .order_by("id")
+            .pluck("id")
+            .await?;
+        assert_eq!(ids, [3, 1, 2, 4, 5]);
 
         Ok(())
     })

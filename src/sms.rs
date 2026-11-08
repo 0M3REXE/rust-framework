@@ -1,6 +1,7 @@
 //! Send text messages through Telnyx, or into the log.
 //!
-//! `sms::to` names the recipient, and `send` or `queue` sends a message:
+//! A text message reaches a user who isn't reading their email, as a sign-in code or an urgent
+//! alert does. `sms::to` names the recipient, and `send` or `queue` sends a message:
 //!
 //! ```no_run
 //! use laravel::sms;
@@ -14,14 +15,17 @@
 //! ```
 //!
 //! Each send checks the message before it returns, so an invalid number, an empty text, or a
-//! `from` value with control characters fails the send. Laravel Rust doesn't count or split the
+//! `from` value with control characters fails the send. Laravel doesn't count or split the
 //! text. Named senders choose the provider. The `SMS_SENDER` variable selects the default, which
 //! must exist when the application boots. A missing Telnyx key fails when you send, not at
 //! startup.
 //!
 //! Each send runs in an `sms.send` span with the sender's name, its driver, the message's ID, and
 //! the provider's message ID. A successful send logs `SMS sent` at `debug`. Both use the
-//! `laravel::sms` target.
+//! `laravel::sms` target. The [SMS guide] covers configuration, phone numbers, and testing with
+//! [`fake`].
+//!
+//! [SMS guide]: https://github.com/laravel/rust-framework/blob/main/docs/sms.md
 
 mod fake;
 mod message;
@@ -41,7 +45,8 @@ pub use self::message::{Message, PhoneNumber, SentSms, Sms};
 pub use self::pending::{PendingQueue, PendingSend, PendingSms};
 pub(crate) use self::pending::{Rendered, queue_placement};
 
-/// Start a text message to this number, then `send` or `queue` it.
+/// Start a text message to this number, then [`send`](PendingSms::send) or
+/// [`queue`](PendingSms::queue) it.
 ///
 /// ```no_run
 /// use laravel::sms;

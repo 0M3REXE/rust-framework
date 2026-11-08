@@ -9,13 +9,14 @@ use http::request::Parts;
 /// The header a request ID arrives in, and is returned in.
 pub const HEADER: &str = "x-request-id";
 
-/// The ID of a request. Every log line written while handling the request
-/// carries it, and the response returns it in `X-Request-Id`, so a user's
-/// report of a failed request leads straight to its logs.
+/// The ID of a request. Every log line written while handling the request carries it, and the
+/// response returns it in `X-Request-Id`, so a user who reports a failed request can give you the
+/// ID to find its logs.
 ///
-/// A request that arrives with an `X-Request-Id`, such as from a load
-/// balancer, keeps it, so the same ID follows the request through every
-/// service. Take it as a handler argument, or with [`Request::id`](crate::http::Request::id).
+/// A request that arrives with an `X-Request-Id`, such as from a load balancer, keeps it, so the
+/// same ID follows the request through every service. The ID must be 1 to 128 ASCII letters,
+/// digits, `-`, `_`, `.`, or `:`. Otherwise the request gets a new ID of 32 hex digits. Take it as
+/// a handler argument, or with [`Request::id`](crate::http::Request::id).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RequestId(Arc<str>);
 
@@ -42,7 +43,7 @@ impl RequestId {
         Self(hex::encode(bytes).into())
     }
 
-    /// The ID.
+    /// The ID as a string.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0

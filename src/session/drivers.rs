@@ -13,10 +13,10 @@ use crate::error::Result;
 
 type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Backend>> + Send + Sync>;
 
-/// Session driver factories, configured before the application's middleware.
+/// The session drivers that `SESSION_DRIVER` selects from, so you can add a store of your own.
 ///
-/// Only the selected factory runs, when a request first uses the session. Later
-/// registrations replace earlier ones, including the built-in drivers.
+/// Only the selected driver's factory runs, when a request first uses the session. A later
+/// registration under the same name replaces an earlier one, including a built-in driver.
 ///
 /// ```
 /// use laravel::{Application, session::MemoryStore};
@@ -41,9 +41,10 @@ impl fmt::Debug for Drivers {
 
 impl Drivers {
     /// Register a store factory under a case-insensitive driver name.
-    /// The factory receives the container, with final configuration
-    /// and asynchronous service resolution. A failure fails the request, and
-    /// the next request calls the factory again.
+    ///
+    /// The factory receives the container, with the final configuration, and may resolve
+    /// services. When it fails, the request fails, and the next request calls the factory
+    /// again.
     pub fn extend<S, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where
         S: SessionStore,

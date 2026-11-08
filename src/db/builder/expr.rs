@@ -123,8 +123,9 @@ pub fn random() -> Expr {
 }
 
 /// A full-text search of `columns` for `terms`, as a condition for `filter`. The columns need a
-/// full-text index. PostgreSQL and MySQL run it, each with its own index and matching rules.
-/// Without the index, PostgreSQL reads every row, and MySQL fails with error 1191.
+/// full-text index. PostgreSQL, MySQL, and MariaDB run it, each with its own index and matching
+/// rules, and a query with a search fails on SQLite. Without the index, PostgreSQL reads every row,
+/// and MySQL fails with error 1191.
 /// Filtering doesn't order the rows. Pass the search to `order_by` for the most relevant first.
 ///
 /// ```
@@ -174,23 +175,25 @@ impl Search {
     }
 
     /// On PostgreSQL, match the terms as a phrase, with the words next to each other and in order.
+    /// The query fails on MySQL.
     pub fn phrase(self) -> Self {
         self.mode(SearchMode::Phrase)
     }
 
     /// On PostgreSQL, read the terms as a search engine does: quotes for a phrase, `or` between
-    /// alternatives, and `-` before a word to exclude.
+    /// alternatives, and `-` before a word to exclude. The query fails on MySQL.
     pub fn websearch(self) -> Self {
         self.mode(SearchMode::Websearch)
     }
 
     /// On MySQL, read the terms in boolean mode: `+` before a required word, `-` before an excluded
-    /// one, and `*` after a prefix.
+    /// one, and `*` after a prefix. The query fails on PostgreSQL.
     pub fn boolean(self) -> Self {
         self.mode(SearchMode::Boolean)
     }
 
-    /// On MySQL, search again with words from the best matches added, which finds related rows.
+    /// On MySQL, search again with words from the best matches added, which finds related rows. The
+    /// query fails on PostgreSQL.
     pub fn expanded(self) -> Self {
         self.mode(SearchMode::Expanded)
     }
@@ -455,6 +458,7 @@ impl Requalify<'_> {
                 partition.iter_mut().for_each(|expr| self.expr(expr));
                 order.iter_mut().for_each(|order| self.expr(&mut order.expr));
             }
+            ExprKind::Sequence(matches) => matches.iter_mut().for_each(|condition| self.condition(condition)),
             ExprKind::Value(_)
             | ExprKind::Excluded(_)
             | ExprKind::Null
@@ -525,8 +529,9 @@ fn parse_json_segment(segment: &str) -> Vec<JsonKey> {
 
 /// A column, a bound value, arithmetic, a function, an aggregate, a subquery, or raw SQL.
 ///
-/// Build one with [`col`], [`db::raw!`](crate::db::raw), or arithmetic on another expression, such as `col("votes") + 1`.
-/// Compare it with methods such as [`Expr::eq`] to get a [`Condition`].
+/// Build one with [`col`], [`expr`], [`db::raw!`](crate::db::raw), or arithmetic on another
+/// expression, such as `col("votes") + 1`. Compare it with methods such as [`Expr::eq`] to get a
+/// [`Condition`].
 #[derive(Clone, Debug)]
 pub struct Expr(pub(crate) ExprKind);
 
@@ -548,6 +553,9 @@ pub(crate) enum ExprKind {
     Vector(Arc<[f32]>),
     CosineDistance(Box<Expr>, Box<Expr>),
     Random,
+    /// `case when matches[0] then 0 when .. else matches.len() end`, the position of the first
+    /// condition a row meets.
+    Sequence(Vec<Condition>),
     /// `row_number() over (partition by .. order by ..)`.
     RowNumber(Vec<Expr>, Vec<Order>),
     Raw(Raw),
@@ -754,7 +762,7 @@ impl Expr {
     }
 
     /// The cosine distance between this vector column and `embedding`: 0 when they point the same
-    /// way, 1 when they're unrelated, and up to 2 when they're opposite. It runs on PostgreSQL with
+    /// way, 1 when they're perpendicular, and up to 2 when they're opposite. It runs on PostgreSQL with
     /// the pgvector extension and on MariaDB 11.7 or later. A NULL vector has no distance, and
     /// ordering by the distance puts those rows last in both directions.
     ///
@@ -1271,7 +1279,7 @@ impl<M> IntoExpr for Builder<M> {
     note = "pass a name such as `\"users.email\"`, or an expression such as `col(..)` or `db::raw!(..)`"
 )]
 pub trait IntoColumn {
-    /// Convert into an expression.
+    /// Convert into a column expression.
     fn into_column(self) -> Expr;
 }
 
@@ -1302,6 +1310,87 @@ impl IntoColumn for Expr {
 impl IntoColumn for Raw {
     fn into_column(self) -> Expr {
         self.into()
+    }
+}
+
+/// The column that [`Builder::in_order_of`] orders by, for values of type `V`. A column name or an
+/// expression takes values of any type, and a model column takes values of its own type, as its
+/// comparisons do.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Issue { pub id: i64, pub status: String }
+/// let issues = Issue::query().in_order_of(Issue::status, ["open", "closed"]);
+/// ```
+///
+/// A value of another type doesn't compile:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Issue { pub id: i64, pub status: String }
+/// let issues = Issue::query().in_order_of(Issue::id, ["open", "closed"]);
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't name a column",
+    label = "expected a column name, an expression, or a model column",
+    note = "pass a name such as `\"status\"`, an expression such as `col(..)`, or a model column"
+)]
+pub trait InOrderOfColumn<V> {
+    #[doc(hidden)]
+    fn __into_column(self) -> Expr;
+}
+
+macro_rules! untyped_in_order_of_columns {
+    ($($column:ty),*) => { $(
+        impl<V> InOrderOfColumn<V> for $column {
+            fn __into_column(self) -> Expr {
+                self.into_column()
+            }
+        }
+    )* };
+}
+
+untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
+
+/// The column [`latest`](Builder::latest) and [`oldest`](Builder::oldest) order by: a name on a
+/// [`db::table`](super::table) query, or a column of the query's model on a model query, such as
+/// `Post::created_at`.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+/// use laravel::db;
+///
+/// let events = db::table("events").latest("created_at");
+/// let posts = Post::query().latest(Post::created_at);
+/// ```
+///
+/// A model query doesn't take a column name:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+/// let posts = Post::query().latest("created_at");
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't order this query by recency",
+    label = "expected a column of the query's model, or a column name on a `db::table` query",
+    note = "on a model query, pass the model's column, such as `Post::created_at`"
+)]
+pub trait OrderColumn<M> {
+    #[doc(hidden)]
+    fn __order(self, direction: Direction) -> Order;
+}
+
+impl OrderColumn<()> for &str {
+    fn __order(self, direction: Direction) -> Order {
+        col(self).order(direction)
+    }
+}
+
+impl OrderColumn<()> for String {
+    fn __order(self, direction: Direction) -> Order {
+        col(self).order(direction)
     }
 }
 
@@ -1433,7 +1522,8 @@ selection_tuples!(
     (A, B, C, D, E, F, G, H, I, J, K, L)
 );
 
-/// A sort direction. Parse one from a request with `"desc".parse()`, which ignores case.
+/// A sort direction. Parse one from a request with `"desc".parse()`, which ignores case. Any text
+/// other than `asc` or `desc` fails with an error that responds with a 400.
 ///
 /// ```
 /// use laravel::db::{Direction, col};
@@ -1543,7 +1633,7 @@ impl From<Raw> for Source {
 pub struct Values(pub(crate) Vec<(Target, Expr)>);
 
 impl Values {
-    /// No values.
+    /// Return an empty set of values.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

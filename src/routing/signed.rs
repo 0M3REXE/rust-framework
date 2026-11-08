@@ -18,10 +18,13 @@ type HmacSha256 = Hmac<Sha256>;
 const SIGNATURE: &str = "signature";
 const EXPIRES: &str = "expires";
 
-/// The signed absolute URL of the route a handler handles. Changing any
-/// part of it, such as a parameter, invalidates the signature. The signature covers the scheme,
-/// host, path, and query string, so a request is checked against the scheme and host it arrived
-/// with, as [trusted proxies](crate::http::MiddlewareConfig::trust_proxies) report them.
+/// The signed absolute URL of the route a handler handles, built as
+/// [`url::route`](crate::url::route) builds it with a `signature` query parameter added.
+///
+/// The signature covers the scheme, host, path, and query string, so changing any part of the
+/// URL, such as a parameter, invalidates it. A request is checked against the scheme and host it
+/// arrived with, as [trusted proxies](crate::http::MiddlewareConfig::trust_proxies) report
+/// them.
 ///
 /// Protect the route with [`ValidateSignature`](crate::http::middleware::ValidateSignature):
 ///
@@ -55,8 +58,10 @@ where
     )
 }
 
-/// A signed URL that stops working after a while, given as a [`Moment`]: a span from now, such
-/// as `30.minutes()`, or the time it expires at.
+/// A signed URL, as [`signed_route`] makes it, that stops working at `expiration`: a span from
+/// now, such as `30.minutes()`, or the [`Moment`] it expires at.
+///
+/// The URL carries the expiry in an `expires` query parameter that the signature covers.
 ///
 /// ```no_run
 /// # mod invoices { pub async fn download() {} }
@@ -88,7 +93,7 @@ where
 }
 
 /// A [temporary signed URL](temporary_signed_route) for the handler with this ID, for framework
-/// code that finds the handler at runtime, such as a page marked `#[auth::page(..)]`.
+/// code that finds the handler at runtime, such as a page marked `#[laravel::auth::page(..)]`.
 #[track_caller]
 pub(crate) fn temporary_signed_route_to(
     handler: HandlerId,

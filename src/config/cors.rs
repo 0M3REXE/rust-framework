@@ -1,4 +1,5 @@
-//! The `cors` configuration section.
+//! The `cors` configuration section. It reads no environment variables, so change it in a config
+//! file.
 
 use std::fmt;
 
@@ -32,7 +33,8 @@ use crate::time::ExactDuration;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cors {
-    /// The paths that answer cross-origin requests, where `*` is a wildcard.
+    /// The paths that answer cross-origin requests, such as `api/*`, where `*` is a wildcard.
+    /// Leading and trailing slashes don't matter.
     pub paths: Vec<String>,
     /// The origins allowed to call the application, where `*` is a
     /// wildcard: `https://*.example.com`.
@@ -46,7 +48,8 @@ pub struct Cors {
     pub headers: Allowed<HeaderName>,
     /// The response headers that allowed origins' JavaScript may read.
     pub exposed_headers: Vec<HeaderName>,
-    /// How long browsers may cache the answer to a preflight request.
+    /// How long browsers may cache the answer to a preflight request. `None` sends no
+    /// `Access-Control-Max-Age`.
     pub max_age: Option<ExactDuration>,
     /// Whether requests may carry cookies and credentials.
     pub credentials: bool,
@@ -79,7 +82,8 @@ pub enum Allowed<T> {
 }
 
 impl<T> Allowed<T> {
-    /// Only these values: `Allowed::only(["https://app.example.com"])`.
+    /// Returns an [`Allowed::Only`] of these values, converted to `T`:
+    /// `Allowed::only(["https://app.example.com"])`.
     ///
     /// # Panics
     ///
@@ -104,7 +108,7 @@ impl<T> Allowed<T> {
     }
 }
 
-/// A regular expression for the origins allowed to call the application:
+/// A regular expression that matches the origins allowed to call the application:
 /// `OriginPattern::new(r"https://(.+\.)?example\.com")`.
 ///
 /// It matches the whole origin, as if it began with `^` and ended with `$`.
@@ -116,7 +120,7 @@ pub struct OriginPattern {
 }
 
 impl OriginPattern {
-    /// A pattern, in the [`regex`](https://docs.rs/regex) crate's syntax.
+    /// Compiles a pattern in the [`regex`](https://docs.rs/regex) crate's syntax.
     ///
     /// # Panics
     ///
@@ -140,13 +144,13 @@ impl OriginPattern {
         Self::new(&pattern)
     }
 
-    /// Whether an origin matches.
+    /// Returns whether the whole origin matches the pattern.
     #[must_use]
     pub fn matches(&self, origin: &str) -> bool {
         self.regex.is_match(origin)
     }
 
-    /// The pattern, as it was given.
+    /// Returns the pattern as it was given, without the anchors `new` adds.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.pattern

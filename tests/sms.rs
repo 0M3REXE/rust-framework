@@ -80,6 +80,41 @@ async fn telnyx_messaging_profiles_send_without_a_from_number() {
 }
 
 #[tokio::test]
+async fn a_senders_from_number_wins_over_sms_from_but_not_the_messages() {
+    configure()
+        .with_config(|config, _| {
+            config
+                .sms
+                .add_sender("alerts", Telnyx::new("KEY_ALERTS").from("+15555550150"));
+        })
+        .create()
+        .scope(async || {
+            let sms = sms::fake();
+
+            sms::to("+15555550123").sender("alerts").send("Sender's").await.unwrap();
+            sms::to("+15555550123")
+                .sender("alerts")
+                .send(Message::new("Message's").from("+15555550199"))
+                .await
+                .unwrap();
+            sms::to("+15555550123").send("Default").await.unwrap();
+
+            let from = |text: &str| {
+                sms.sent()
+                    .into_iter()
+                    .find(|sms| sms.text() == text)
+                    .unwrap()
+                    .from()
+                    .map(str::to_owned)
+            };
+            assert_eq!(from("Sender's").as_deref(), Some("+15555550150"));
+            assert_eq!(from("Message's").as_deref(), Some("+15555550199"));
+            assert_eq!(from("Default").as_deref(), Some("+15555550100"));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn telnyx_rejections_report_the_providers_detail() {
     configure()
         .create()

@@ -1,9 +1,9 @@
-//! Feature flags: roll features out to some users, teams, or the whole application, and keep
-//! each one's first value until you change it.
+//! Feature flags let you ship code before everyone sees it, such as a new API that staff get
+//! first, then one customer in a hundred.
 //!
 //! A feature is a function marked [`#[flag]`](macro@flag). It decides the feature's first value
-//! for a scope, such as a user. The store keeps that value, so later checks read it back instead
-//! of running the function again:
+//! for a scope, such as a user, a team, or the whole application. The store keeps that value, so
+//! later checks read it back instead of running the function again:
 //!
 //! ```no_run,standalone_crate
 //! use laravel::auth::Authenticated;
@@ -32,27 +32,26 @@
 //! Every [`Authenticatable`] user has features through [`HasFeatures`], and other scopes, such
 //! as teams, implement it. The free functions, such as [`active`], check application-wide
 //! features, and [`guest`] checks features for a visitor who isn't logged in.
+//! [`EnsureFeatureIsActive`] guards a route, and [`ShareFeatures`] shares a user's features
+//! with templates. In tests, [`fake`] and [`fake_using`] pin a feature's value.
 //!
 //! The store files a user's values under the type's name and the user's ID, as `User|42`, so
 //! renaming the user type loses its stored values. Within one request, command, or
 //! [`Application::scope`](crate::Application::scope), every check of a feature for one scope sees
 //! the same value: the first check reads the store, and later checks reuse it. When two requests
 //! check a feature for the same scope for the first time at once, both run the function, and both
-//! use the value the first one stored. [`load`] skips scopes the context already checked, so it
-//! never changes a value the request has seen. A `before` hook doesn't run for a guest when the
-//! feature takes `&User`.
+//! use the value the first one stored.
 //!
 //! The `database` store's table must exist before the first check, which otherwise fails with the
 //! database's error. When `FEATURE_STORE` names a store no one registered, the application doesn't
-//! boot. [`ShareFeatures`] loads its features on every request through it, whether or not the view
-//! checks them, and `user.features().all()` and [`all`] in an Inertia `share` reuse what it
-//! loaded. `feature(..)` in a view whose request skipped `ShareFeatures` fails the render, and
-//! for a name that differs from a defined one only by `-` or `_`, the error and `feature:purge`'s
-//! warning suggest the defined name.
+//! boot.
 //!
-//! [`Lottery::fix`](crate::lottery::Lottery::fix) gives its results to every draw in the
-//! application, in order, so in an HTTP test through `ShareFeatures`, other features without a
-//! stored value may take the fixed results first.
+//! [`ShareFeatures`] checks every feature of the user's type on each request. In an HTTP test,
+//! those checks may take the results of [`Lottery::fix`](crate::lottery::Lottery::fix) before
+//! the feature you're testing, so prefer [`fake`] when one feature's value matters.
+//!
+//! The [feature flags guide](https://github.com/laravel/rust-framework/blob/main/docs/feature-flags.md)
+//! covers setup, the features table, and rollouts.
 
 mod any;
 mod check;
@@ -134,8 +133,8 @@ pub use self::store::{Drivers, FeatureStore, StoredValues};
 ///
 /// The first parameter decides the feature's scope:
 ///
-/// - `&User` checks the feature for a user. A guest has it inactive, and the function doesn't
-///   run for guests.
+/// - `&User` checks the feature for a user. A guest has it inactive, and neither the function
+///   nor its `before` hook runs for guests.
 /// - `Option<&User>` runs for guests too, with `None`. Every guest shares one value.
 /// - Without a scope parameter, the feature has one value for the whole application.
 ///
@@ -473,7 +472,7 @@ where
 /// }
 /// ```
 ///
-/// Laravel Rust also implements it for `()`, the scope of application-wide features. The
+/// Laravel also implements it for `()`, the scope of application-wide features. The
 /// prelude imports it, for `features`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't have features",
@@ -781,13 +780,15 @@ pub async fn load<'s, F: Feature>(feature: F, scopes: impl IntoIterator<Item = &
     check::load::<F>(scopes).await
 }
 
-/// Change a feature for every scope that has a stored value.
+/// Change a feature's stored values for every scope at once, as
+/// `feature::everyone().forget(new_api)`. See [`Everyone`].
 pub fn everyone() -> Everyone {
     Everyone(())
 }
 
 /// Make every check of the feature return this value, for every scope, for the rest of the
-/// application's life. Meant for tests, where each test gets an application of its own.
+/// application's life, without reading or writing the store. Meant for tests, where each test
+/// gets an application of its own.
 ///
 /// ```no_run,standalone_crate
 /// # use laravel::feature::{self, flag};

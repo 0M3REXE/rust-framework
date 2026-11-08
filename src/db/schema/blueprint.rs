@@ -150,7 +150,7 @@ impl Blueprint {
         self.integer_column(name, IntegerSize::Small)
     }
 
-    /// An 8-bit integer on MySQL and MariaDB, and a 16-bit one on PostgreSQL.
+    /// An 8-bit integer on MySQL and MariaDB, a 16-bit one on PostgreSQL, and `integer` on SQLite.
     pub fn tiny_integer(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.integer_column(name, IntegerSize::Tiny)
     }
@@ -214,7 +214,7 @@ impl Blueprint {
         self.column(name, Type::Enum(values.into_columns()))
     }
 
-    /// A MySQL and MariaDB `set`, which holds any combination of `values`.
+    /// A MySQL and MariaDB `set`, which holds any combination of `values`. Other databases fail.
     pub fn set(&mut self, name: impl Into<String>, values: impl IntoColumns) -> &mut ColumnDefinition {
         self.column(name, Type::Set(values.into_columns()))
     }
@@ -360,12 +360,12 @@ impl Blueprint {
         )
     }
 
-    /// A UUID: `uuid` on PostgreSQL and MariaDB, and `char(36)` on MySQL.
+    /// A UUID: `uuid` on PostgreSQL and MariaDB, `char(36)` on MySQL, and text on SQLite.
     pub fn uuid(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.column(name, Type::Uuid)
     }
 
-    /// A ULID, as `char(26)`.
+    /// A ULID, as `char(26)`, or text on SQLite.
     pub fn ulid(&mut self, name: impl Into<String>) -> &mut ColumnDefinition {
         self.column(name, Type::Ulid)
     }
@@ -921,7 +921,7 @@ impl ColumnDefinition {
         self
     }
 
-    /// The collation of a text column.
+    /// The collation of a text column, such as `utf8mb4_bin` on MySQL or `C` on PostgreSQL.
     pub fn collation(&mut self, collation: impl Into<String>) -> &mut Self {
         self.collation = Some(collation.into());
         self
@@ -1038,7 +1038,7 @@ impl ColumnDefinition {
     /// ```no_run
     /// # async fn example(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
     /// tx.schema().create("posts", |table| {
-    ///     table.foreign_id("author_id").references("users").null_on_delete();
+    ///     table.foreign_id("author_id").nullable().references("users").null_on_delete();
     /// }).await?;
     /// # Ok(()) }
     /// ```
@@ -1543,7 +1543,7 @@ impl ForeignKeyDefinition {
     note = "pass a name such as `\"email\"`, or a list such as `[\"user_id\", \"created_at\"]`"
 )]
 pub trait IntoColumns {
-    /// The column names.
+    /// Return the column names.
     fn into_columns(self) -> Vec<String>;
 }
 

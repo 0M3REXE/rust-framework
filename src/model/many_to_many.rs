@@ -126,11 +126,11 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     /// # use laravel::model::{BelongsToMany, model};
     /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
     /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
-    /// # async fn example(post: Post, rust: Tag, php: Tag) -> laravel::Result<()> {
+    /// # async fn example(post: Post, rust: Tag, laravel: Tag) -> laravel::Result<()> {
     /// use laravel::db;
     ///
     /// post.tags().attach((&rust, db::values! { pinned: true })).await?;
-    /// post.tags().attach([(&rust, db::values! { pinned: true }), (&php, db::values! { pinned: false })]).await?;
+    /// post.tags().attach([(&rust, db::values! { pinned: true }), (&laravel, db::values! { pinned: false })]).await?;
     /// # Ok(()) }
     /// ```
     ///
@@ -178,7 +178,8 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     }
 
     /// Link exactly `related`: attach the ones that aren't linked, and detach the linked ones that
-    /// aren't in `related`. Two syncs of one parent at the same time can both attach a key.
+    /// aren't in `related`. Returns the keys it attached and detached. Two syncs of one parent at
+    /// the same time can both attach a key.
     ///
     /// A pair of related models and [`Values`] sets the values on their join rows: on the rows it
     /// attaches, and on the rows that were already linked, which it lists in `updated`.
@@ -208,8 +209,8 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         })
     }
 
-    /// Detach the linked models of `related`, and attach the others. A pair of related models and
-    /// [`Values`] sets the values on the join rows it attaches.
+    /// Detach the linked models of `related`, attach the others, and return the keys of each. A
+    /// pair of related models and [`Values`] sets the values on the join rows it attaches.
     ///
     /// # Errors
     /// Fails on query errors. Writes made before the error stay.
@@ -368,15 +369,15 @@ impl<P: Model, N: Model> Deref for ManyToMany<P, N> {
 /// # use laravel::model::{BelongsToMany, model};
 /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
 /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
-/// # async fn example(post: Post, php: Tag, rust: Tag, tags: Vec<Tag>) -> laravel::Result<()> {
+/// # async fn example(post: Post, laravel: Tag, rust: Tag, tags: Vec<Tag>) -> laravel::Result<()> {
 /// use laravel::db;
 ///
-/// post.tags().attach([&php, &rust]).await?;
+/// post.tags().attach([&laravel, &rust]).await?;
 /// post.tags().attach([1, 2]).await?;
-/// post.tags().detach(php.id).await?;
+/// post.tags().detach(laravel.id).await?;
 /// post.tags().sync(&tags).await?;
 /// post.tags().sync((&tags, db::values! { pinned: false })).await?;
-/// post.tags().attach([(&rust, db::values! { pinned: true }), (&php, db::values! { pinned: false })]).await?;
+/// post.tags().attach([(&rust, db::values! { pinned: true }), (&laravel, db::values! { pinned: false })]).await?;
 /// # Ok(()) }
 /// ```
 ///

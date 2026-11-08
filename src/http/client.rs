@@ -1,4 +1,5 @@
-//! Outgoing HTTP requests: call other applications' APIs, and fake them in tests.
+//! Outgoing HTTP requests, for when your application calls another service's API, such as
+//! GitHub's or a payment provider's, and fakes of those requests for tests.
 //!
 //! Start a request with a verb, chain its options, and await it:
 //!
@@ -29,7 +30,7 @@
 //! Module helpers send each request with the application's [`Client`], looked up at send time.
 //! An explicitly constructed client can start requests too, using its own settings and shared
 //! connections. Both work wherever the application's other helpers do, and [`fake`] answers both
-//! in tests.
+//! in tests. See the [HTTP client guide](https://github.com/laravel/rust-framework/blob/main/docs/http-client.md).
 
 mod attachment;
 mod body;
@@ -60,8 +61,8 @@ pub use self::stream::{ServerSentEvent, StreamedResponse};
 /// The [reqwest](https://docs.rs/reqwest) crate the client is built on, for naming its types in
 /// [`configure_transport`](Client::configure_transport) callbacks.
 ///
-/// TLS uses rustls with its `ring` crypto provider, which Laravel Rust installs for the whole
-/// process unless the application installed one first. To use a reqwest feature that Laravel Rust
+/// TLS uses rustls with its `ring` crypto provider, which Laravel installs for the whole
+/// process unless the application installed one first. To use a reqwest feature that Laravel
 /// doesn't enable, add `reqwest = { version = "0.13", default-features = false, features =
 /// ["rustls-no-provider"] }` and that feature to the application's dependencies. Avoid reqwest's
 /// `rustls` feature, which adds the `aws-lc-rs` provider and its C library.

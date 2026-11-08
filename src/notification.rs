@@ -1,6 +1,7 @@
 //! Notify users by email, text message, Slack, and package [channels](Channel).
 //!
-//! A notification is a struct with [`#[notification]`](macro@crate::notification) on the impl
+//! When something happens that a user should hear about, such as a paid invoice, a notification
+//! tells them on each channel they use. A notification is a struct with [`#[notification]`](macro@crate::notification) on the impl
 //! holding its `mail`, `sms`, `slack`, and `#[via(Channel)]` methods. The attribute implements
 //! [`Notification`], [`ToMail`], [`ToSms`], and [`ToChannel`] from them. `notification::to`
 //! names the notifiables, and `send` or `queue` delivers the notification to each of them:
@@ -50,7 +51,10 @@
 //!
 //! A method that can fail to build its message, such as one that links to a route, returns a
 //! `laravel::Result` of it instead. The traits always return a `Result`, and the attribute wraps
-//! the message of a method that doesn't.
+//! the message of a method that doesn't. The [notifications guide] covers notifiables, choosing
+//! channels for each notifiable, package channels, and testing with [`fake`].
+//!
+//! [notifications guide]: https://github.com/laravel/rust-framework/blob/main/docs/notifications.md
 
 mod fake;
 
@@ -270,7 +274,7 @@ pub trait Channel: Copy + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Returns the error that kept the message from being sent. A queued delivery retries it,
+    /// Return the error that kept the message from being sent. A queued delivery retries it,
     /// unless an HTTP client error carries a 4xx response other than 408, 409, or 429.
     fn send(route: Self::Route, message: Self::Message) -> impl Future<Output = Result<()>> + Send;
 
@@ -281,7 +285,7 @@ pub trait Channel: Copy + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Returns what's wrong with the message. The send fails with it, before any message is sent.
+    /// Return what's wrong with the message. The send fails with it, before any message is sent.
     fn check(message: &Self::Message) -> Result<()> {
         let _ = message;
         Ok(())
@@ -556,7 +560,8 @@ impl<'a, N> Notifiables<'a, N> for &'a Authenticated<N> {
     }
 }
 
-/// Start a notification to these notifiables, then `send` or `queue` it.
+/// Start a notification to these notifiables, then [`send`](PendingNotification::send) or
+/// [`queue`](PendingNotification::queue) it.
 ///
 /// ```no_run
 /// use laravel::mail::{Address, Message};
@@ -597,6 +602,15 @@ impl<'a, N: Sync> PendingNotification<'a, N> {
     /// through the default SMS sender, one after another. If a provider rejects a message, the
     /// send stops and returns its error, and the messages before it are already sent. The send
     /// doesn't wait for a database transaction to commit. Dropping it unawaited sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when a message can't be built or rendered, a channel's
+    /// [`check`](Channel::check) rejects a message, or a provider fails or refuses a message.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     #[track_caller]
     pub fn send<T: Notification<N>>(self, notification: T) -> PendingSend<'a, N, T> {
         PendingSend {
@@ -636,6 +650,17 @@ impl<'a, N: Sync> PendingNotification<'a, N> {
     /// each notifiable and channel, as [`mail::PendingMail::queue`](crate::mail::PendingMail::queue)
     /// and [`sms::PendingSms::queue`](crate::sms::PendingSms::queue) do. Each job waits for the
     /// current database transaction to commit.
+    ///
+    /// # Errors
+    ///
+    /// Awaiting fails when a message can't be built or rendered, a channel's
+    /// [`check`](Channel::check) rejects a message, a queue connection isn't defined, the
+    /// application has no key, or a job can't be dispatched. Jobs dispatched before the failure
+    /// stay queued.
+    ///
+    /// # Panics
+    ///
+    /// Awaiting panics outside an application context.
     #[track_caller]
     pub fn queue<T: Notification<N>>(self, notification: T) -> PendingQueue<'a, N, T> {
         PendingQueue {
@@ -707,20 +732,20 @@ pub struct PendingQueue<'a, N, T> {
 
 impl<N, T> PendingQueue<'_, N, T> {
     /// Dispatch the delivery jobs to this queue connection, rather than `MAIL_QUEUE_CONNECTION`,
-    /// `SMS_QUEUE_CONNECTION`, and the default connection for package channels.
+    /// `SMS_QUEUE_CONNECTION`, and the default connection for Slack and package channels.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
         self.placement.connection = Some(connection.into());
         self
     }
 
     /// Dispatch the delivery jobs to this queue, rather than `MAIL_QUEUE`, `SMS_QUEUE`, and the
-    /// connection's default queue for package channels.
+    /// connection's default queue for Slack and package channels.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
         self.placement.queue = Some(queue.into());
         self
     }
 
-    /// Wait before sending: a span or duration, or a timestamp to wait until.
+    /// Wait before sending, for a span such as `5.minutes()` or until a timestamp.
     pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.placement.delay = Some(delay.into());
         self

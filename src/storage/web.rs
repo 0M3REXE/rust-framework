@@ -16,19 +16,32 @@ use crate::http::file::content_disposition;
 use crate::routing::{signed, url::encode_segment};
 use crate::time::Moment;
 
-/// A temporary upload's URL and the method and headers the client must send unchanged.
+/// A temporary upload URL, which [`Disk::temporary_upload_url`] returns, with the method and
+/// headers the client must send with it unchanged.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SignedRequest {
-    /// The signed, externally reachable URL.
+    /// The signed URL to upload to. An S3 URL sends the client to the S3 endpoint.
     pub url: String,
-    /// The HTTP method covered by the upload capability.
+    /// The method to send, which is `PUT`.
     pub method: Method,
-    /// Headers required by the signature.
+    /// The headers to send, which the signature covers.
     pub headers: HeaderMap,
 }
 
-/// A disk file served through the request's response boundary, without reopening an unchecked host path.
+/// A response that sends a file from a disk, which [`Disk::download`] and [`Disk::response`] return.
+///
+/// Return it from a handler. The file is read after the handler returns, and a missing file is a
+/// `404`. The response supports `HEAD` requests and a single byte range, and streams the file
+/// without reading it into memory.
+///
+/// ```no_run
+/// use laravel::storage::{self, FileResponse};
+///
+/// pub async fn show() -> laravel::Result<FileResponse> {
+///     Ok(storage::download("invoices/1042.pdf")?.name("invoice.pdf"))
+/// }
+/// ```
 #[derive(Clone, Debug)]
 #[must_use]
 pub struct FileResponse {
@@ -40,13 +53,15 @@ pub struct FileResponse {
 }
 
 impl FileResponse {
-    /// Set the filename shown by the browser.
+    /// Set the filename the browser shows and saves the file as. Defaults to the last segment of
+    /// the file's path.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
     }
 
-    /// Override the stored content type.
+    /// Set the `Content-Type`, instead of the type the disk reports. Without either, the response
+    /// sends `application/octet-stream`.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
         self.content_type = Some(content_type.into());
         self
@@ -138,10 +153,24 @@ impl IntoResponse for FileResponse {
 }
 
 impl Disk {
-    /// Generate a public URL. Read-through disks select the existing reader without promoting it.
+    /// A public URL for a file. A public local disk's URL is under its mount, and an S3 disk's is
+    /// under its public URL or bucket URL. A read-through disk uses the disk that has the file,
+    /// without copying it.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// let url = laravel::storage::disk("public")?.url("avatars/1.png").await?;
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
-    /// Fails when the disk has no public URL, the path is invalid, or selecting a read-through reader fails.
+    ///
+    /// Fails when the disk has no public URL, such as a local disk that isn't public or has no
+    /// mount, or one from [`storage::build`](super::build), when the path is invalid, or when a read-through disk can't check its primary.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
     pub async fn url(&self, path: &str) -> crate::Result<String> {
         let path = normalize(path, false)?;
         let store = self.read_store(&path).await?;
@@ -160,20 +189,36 @@ impl Disk {
         Ok(url)
     }
 
-    /// Generate a temporary download URL for a mounted local disk or an S3 object.
+    /// A URL that downloads a file until `expiration`, a time or a span from now, such as
+    /// `5.minutes()`. A local disk needs a mount, and the application signs the URL with its key.
+    /// An S3 disk returns a presigned S3 URL.
     ///
     /// # Errors
-    /// Fails when signing, configuration, path validation, or read-through selection fails.
+    ///
+    /// Fails when the path is invalid, when a local disk has no mount, or when the URL can't be
+    /// signed.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
     pub async fn temporary_url(&self, path: &str, expiration: impl Into<Moment>) -> crate::Result<String> {
         let path = normalize(path, false)?;
         let store = self.read_store(&path).await?;
         Ok(signed_request(store, &path, expiration.into().time(), false).await?.url)
     }
 
-    /// Generate a temporary PUT capability. A read-through disk always uploads to its primary.
+    /// A signed request that uploads a file to `path` until `expiration`, a time or a span from
+    /// now. Send its URL, method, and headers from the client unchanged. A read-through disk
+    /// uploads to its primary.
     ///
     /// # Errors
-    /// Fails when signing, configuration, or path validation fails.
+    ///
+    /// Fails when the path is invalid, when a local disk has no mount, or when the request can't be
+    /// signed.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
     pub async fn temporary_upload_url(
         &self,
         path: &str,
@@ -183,20 +228,26 @@ impl Disk {
         signed_request(self.write_store(), &path, expiration.into().time(), true).await
     }
 
-    /// Send a stored file as a download, with a filename derived from its key.
+    /// A response that sends a file as a download, named after the last segment of its path. The
+    /// response reads the file after the handler returns. See [`FileResponse`].
     ///
     /// # Errors
-    /// Fails for an invalid key. Read errors are finished by the HTTP response boundary.
+    ///
+    /// Fails with [`InvalidPath`](super::InvalidPath) for an invalid path. A file that can't be
+    /// read fails the response instead.
     pub fn download(&self, path: &str) -> crate::Result<FileResponse> {
         let mut response = self.response(path)?;
         response.attachment = true;
         Ok(response)
     }
 
-    /// Send a stored file inline. The response owns its disk and streams with backpressure.
+    /// A response that shows a file in the browser, rather than downloading it. See
+    /// [`download`](Self::download).
     ///
     /// # Errors
-    /// Fails for an invalid key. Read errors are finished by the HTTP response boundary.
+    ///
+    /// Fails with [`InvalidPath`](super::InvalidPath) for an invalid path. A file that can't be
+    /// read fails the response instead.
     pub fn response(&self, path: &str) -> crate::Result<FileResponse> {
         let path = normalize(path, false)?;
         Ok(FileResponse {

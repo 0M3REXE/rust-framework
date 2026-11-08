@@ -1,12 +1,19 @@
-//! Concurrent task scheduling, with calendar frequencies and sub-minute repeats.
+//! Define your recurring tasks, such as a nightly report or an hourly cleanup, in Rust instead
+//! of one cron entry per task.
+//!
+//! A [`Schedule`] holds the tasks: callbacks, application commands, programs, and shell
+//! commands. Each [`Task`] sets its frequency, constraints, overlap and single-runner locks,
+//! output, and hooks. The
+//! [scheduling guide](https://github.com/laravel/rust-framework/blob/main/docs/scheduling.md)
+//! walks through each of these.
 //!
 //! Define tasks in a [`#[schedule::tasks]`](macro@tasks) function,
-//! [`ApplicationBuilder::with_schedule`](crate::foundation::ApplicationBuilder::with_schedule)
-//! or [`Registrar::schedule`](crate::container::Registrar::schedule). Run the
-//! application's `schedule:run` command every minute in production, or use
-//! `schedule:work` locally. Tasks run concurrently unless marked [`Task::sequential`].
-//! The scheduler awaits every admitted task, and doesn't replay missed minutes.
-//! Due sub-minute tasks keep the runner alive for the remainder of that minute.
+//! [`ApplicationBuilder::with_schedule`](crate::foundation::ApplicationBuilder::with_schedule),
+//! or [`Registrar::schedule`](crate::container::Registrar::schedule). Run the application's
+//! `schedule:run` command every minute in production, or `schedule:work` locally. Tasks run
+//! concurrently unless marked [`Task::sequential`]. `schedule:run` waits for every task it
+//! starts, and doesn't make up missed minutes. A due sub-minute task keeps it running for the
+//! rest of that minute.
 //!
 //! ```
 //! use laravel::Application;
@@ -54,7 +61,6 @@ use serde::Serialize;
 
 use crate::Result;
 use crate::config::Config;
-use crate::console::Commands;
 use crate::container::{self, Callback, CallbackResult};
 use crate::context::App;
 use crate::event::Event;
@@ -71,10 +77,11 @@ enum Action {
     Shell(String),
 }
 
-/// Tasks registered by providers and the application, in admission order.
+/// The tasks that service providers and the application register, in the order they register
+/// them.
 ///
-/// Registration appends tasks, including repeated commands with different options.
-/// Each task defaults to every minute and concurrent execution. All schedules use UTC.
+/// Each call adds a task, so you may schedule the same command twice with different options. A
+/// task runs every minute, alongside other tasks, unless you set otherwise. All times are UTC.
 #[derive(Default)]
 pub struct Schedule {
     pub(super) tasks: Vec<Task>,
@@ -94,7 +101,7 @@ pub struct Schedule {
 /// }
 /// ```
 ///
-/// Laravel Rust discovers these functions in the application's `app` library crate, so the
+/// Laravel discovers these functions in the application's `app` library crate, so the
 /// application registers nothing. They run after every provider's tasks and before
 /// [`with_schedule`](crate::foundation::ApplicationBuilder::with_schedule) callbacks. Packages opt
 /// in with [`Registrar::discover`](crate::container::Registrar::discover).
@@ -132,8 +139,11 @@ impl Schedule {
         }
     }
 
-    /// Choose the cache store used for scheduler locks and elections. The default is the application's default store.
-    /// All scheduler hosts must use the same shared store and cache prefix.
+    /// Choose the cache store that holds the overlap locks of [`Task::without_overlapping`] and
+    /// the claims of [`Task::on_one_runner`].
+    ///
+    /// Defaults to the application's default cache store. Every server that runs the scheduler
+    /// must use the same shared store and cache prefix.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -146,8 +156,11 @@ impl Schedule {
         self
     }
 
-    /// Schedule a reusable async callback, optionally taking `Inject<T>` services and `Section<T>` config sections.
-    /// The callback returns `()` or `laravel::Result<()>`.
+    /// Schedule an async callback.
+    ///
+    /// The callback may take `Inject<T>` services and `Section<T>` config sections, and returns
+    /// `()` or `laravel::Result<()>`. It runs in the scheduler's process, so it can't write to a
+    /// task's output file.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -169,20 +182,45 @@ impl Schedule {
         task
     }
 
-    /// Schedule a registered application command in a fresh application process.
-    /// Supply its arguments separately with [`Task::args`].
+    /// Schedule one of the application's registered commands.
+    ///
+    /// `schedule:run` runs the command in a new process of the application's binary, with
+    /// `--no-interaction`, in the base path. Tests run it in-process instead.
+    /// The command line splits into words as a POSIX shell would split them, without
+    /// environment expansion or command substitution. The first word names the command and
+    /// the rest are its arguments, ahead of any [`Task::args`]. A word that starts with `#`
+    /// starts a comment, so quote it, as in `"slack:post '#deploys'"`. The task's description
+    /// is the command line as written, without surrounding whitespace.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
-    ///     schedule.command("emails:send").args(["Taylor", "--force"]).daily();
+    ///     schedule.command("emails:send Taylor --force").daily();
     /// });
     /// ```
-    pub fn command(&mut self, name: impl Into<String>) -> &mut Task {
-        let name = name.into();
-        self.push(name.clone(), Action::Command(name))
+    ///
+    /// An empty command line, one with an unmatched quote or escape, an unregistered command, or
+    /// a `schedule:*` command stops the application from starting.
+    pub fn command(&mut self, command: impl Into<String>) -> &mut Task {
+        let command = command.into().trim().to_owned();
+        let words = shlex::split(&command);
+        let invalid = match &words {
+            None => Some("the command line has an unmatched quote or escape"),
+            Some(words) if words.is_empty() => Some("the command line is empty"),
+            Some(_) => None,
+        };
+        let mut arguments = words.unwrap_or_default().into_iter();
+        let name = arguments.next().unwrap_or_default();
+
+        let task = self.push(command, Action::Command(name));
+        task.args(arguments);
+        task.invalid = invalid.map(str::to_owned);
+        task
     }
 
-    /// Schedule an external program without shell expansion or interpolation.
+    /// Schedule another program, run without a shell, with arguments from [`Task::args`].
+    ///
+    /// It runs in the base path with empty standard input. Its output is discarded unless you
+    /// send it to a file with [`Task::send_output_to`].
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -194,8 +232,10 @@ impl Schedule {
         self.push(program.to_string_lossy().into_owned(), Action::Exec(program))
     }
 
-    /// Schedule a shell command using `sh -c` on Unix or `cmd /C` on Windows.
-    /// Pass only trusted application code, never unescaped user input.
+    /// Schedule a command line run by the system's shell: `sh -c` on Unix, `cmd /C` on Windows.
+    ///
+    /// Use it for pipes, redirects, and globs. Never interpolate untrusted input into the script.
+    /// It runs in the base path, and its output is discarded unless you send it to a file.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -212,25 +252,14 @@ impl Schedule {
         self.tasks.last_mut().expect("the task was just registered")
     }
 
-    pub(crate) fn check_dependencies(app: &App) -> Result<(), String> {
-        let schedule = app
-            .services
-            .built::<Self>()
-            .expect("the application registers its schedule");
-
-        for task in &schedule.tasks {
+    pub(crate) fn check(&self, app: &App) -> Result<(), String> {
+        for task in &self.tasks {
+            task.validate(&app.commands)
+                .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
             app.services.require(
                 &task.dependencies,
                 &format!("the scheduled task `{}`", task.description),
             )?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn validate(&self, commands: &Commands) -> Result<(), String> {
-        for task in &self.tasks {
-            task.validate(commands)
-                .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
         }
         Ok(())
     }
@@ -244,43 +273,48 @@ impl fmt::Debug for Schedule {
     }
 }
 
-/// A scheduled task's definition, included in lifecycle events.
+/// What a scheduled task runs, as [`events`] and [`TaskResult`] report it.
 #[derive(Clone, Debug, Serialize)]
 #[non_exhaustive]
 pub struct TaskInfo {
-    /// The explicit name, or the callback's or command's description.
+    /// The name given with [`Task::name`], or else the callback's path or the command line.
     pub name: String,
-    /// The application command, external program or shell script, or `None` for callbacks.
+    /// The application command's name, the program, or the shell script, or `None` for a
+    /// callback.
     pub command: Option<String>,
-    /// Process arguments for display. This field alone decodes non-UTF-8 arguments lossily.
+    /// The arguments after the command or program, with invalid UTF-8 replaced.
     pub arguments: Vec<String>,
     /// The five-field cron expression.
     pub expression: String,
 }
 
-/// Completion information supplied to after, success and failure hooks.
+/// How a scheduled task ended, for its `after`, `on_success`, and `on_failure` hooks.
 ///
-/// Hook handlers take `Event<TaskResult>`, followed by optional `Inject<T>` services and `Section<T>` config sections.
+/// A hook takes `Event<TaskResult>`, then any `Inject<T>` services and `Section<T>` config
+/// sections.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct TaskResult {
     /// The task that ran.
     pub task: TaskInfo,
-    /// The process status, or zero for a successful callback. Signals have no numeric status.
+    /// The process's exit code, or `0` for a callback that succeeded. `None` for a process killed
+    /// by a signal, or a callback that failed.
     pub exit_code: Option<i32>,
-    /// The execution or completion-hook error, if one occurred.
+    /// The error from running the task or, in a finished event, from its hooks.
     ///
     /// Check what failed with [`Error::is`](crate::Error::is).
     pub error: Option<crate::Error>,
-    /// The time spent in before hooks and task execution, excluding completion hooks.
+    /// How long the `before` hooks and the task took, not counting the hooks that run after.
     pub duration: ExactDuration,
-    /// The output file, resolved against the application base path.
+    /// The task's output file, resolved against the application's base path.
     pub output: Option<PathBuf>,
 }
 
 impl TaskResult {
-    /// Whether this result is successful. The result that hooks receive describes the execution.
-    /// The result in a finished event also includes completion-hook failures.
+    /// Whether the task ran without an error and exited with code `0`.
+    ///
+    /// The result a hook receives describes only the task. The result in a finished event also
+    /// counts failed hooks.
     #[must_use]
     pub fn succeeded(&self) -> bool {
         self.error.is_none() && self.exit_code == Some(0)

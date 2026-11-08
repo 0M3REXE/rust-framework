@@ -13,8 +13,8 @@ use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Sets `Cache-Control` on the responses of the routes it's on, and with
-/// [`etag`](CacheHeaders::etag), lets browsers and CDNs revalidate them
-/// cheaply.
+/// [`etag`](CacheHeaders::etag), tags responses so browsers and CDNs can revalidate them with a
+/// `304 Not Modified`.
 ///
 /// ```
 /// # use laravel::routing::Router;
@@ -29,17 +29,17 @@ use crate::http::{Request, Response};
 /// # }
 /// ```
 ///
-/// The middleware changes only successful responses to `GET` and `HEAD`
-/// requests, so an error page is never cached. A `Cache-Control` the handler
-/// set itself wins. With `etag`, a `200` response whose body is already in
-/// memory, and is up to 1 MB, gets an `ETag` of its contents. A request that already has those
-/// contents, by `If-None-Match`, gets a `304 Not Modified` without the body.
-/// An Inertia page gets its tag once it's rendered. The middleware leaves
-/// streamed responses and files alone.
+/// The middleware changes only successful responses to `GET` and `HEAD` requests, so error pages
+/// are never cached. A `Cache-Control` header the handler set itself wins.
 ///
-/// The `web` group sets cookies on its responses, such as the session's.
-/// Shared caches shouldn't keep a response that sets cookies, so use `public`
-/// only on routes outside the `web` group.
+/// With `etag`, a `200` response whose body is in memory and at most 1 MB gets an `ETag` of its
+/// contents, unless it has one already. A request whose `If-None-Match` lists that tag gets a
+/// `304 Not Modified` with no body. An Inertia page gets its tag once it's rendered. Streamed
+/// responses and files get no tag.
+///
+/// The `web` group sets cookies on its responses, such as the session's, and shared caches
+/// shouldn't keep a response that sets cookies. Use `public` only on routes outside the `web`
+/// group.
 #[derive(Debug, Clone, Default)]
 #[must_use = "cache headers do nothing unless they're added as middleware"]
 pub struct CacheHeaders {
@@ -60,63 +60,66 @@ enum Visibility {
 }
 
 impl CacheHeaders {
-    /// No directives yet.
+    /// Cache headers with no directives. Without any, the middleware sets no `Cache-Control`.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Shared caches, such as CDNs, may keep the response. Replaces [`private`](Self::private).
+    /// Add `public`, so shared caches such as CDNs may keep the response. Replaces
+    /// [`private`](Self::private).
     pub fn public(mut self) -> Self {
         self.visibility = Some(Visibility::Public);
         self
     }
 
-    /// Only the user's own browser may keep the response. Replaces [`public`](Self::public).
+    /// Add `private`, so only the user's own browser may keep the response. Replaces
+    /// [`public`](Self::public).
     pub fn private(mut self) -> Self {
         self.visibility = Some(Visibility::Private);
         self
     }
 
-    /// Caches must check with the server before using a kept response.
+    /// Add `no-cache`, so caches must check with the server before using a kept response.
     pub fn no_cache(mut self) -> Self {
         self.no_cache = true;
         self
     }
 
-    /// Caches must not keep the response at all.
+    /// Add `no-store`, so caches must not keep the response at all.
     pub fn no_store(mut self) -> Self {
         self.no_store = true;
         self
     }
 
-    /// Caches must check with the server once the response is stale.
+    /// Add `must-revalidate`, so caches must check with the server once the response is stale.
     pub fn must_revalidate(mut self) -> Self {
         self.must_revalidate = true;
         self
     }
 
-    /// The response never changes while it's fresh, such as a versioned asset.
+    /// Add `immutable`, for a response that never changes while it's fresh, such as a versioned
+    /// asset.
     pub fn immutable(mut self) -> Self {
         self.immutable = true;
         self
     }
 
-    /// How long the response stays fresh, as a span, such as `5.minutes()`, or a
-    /// `std::time::Duration`. The last age given wins.
+    /// Set `max-age`, how long the response stays fresh, such as `5.minutes()`. The header
+    /// holds whole seconds, rounded down. The last age given wins.
     pub fn max_age(mut self, age: impl Into<ZonedArithmetic>) -> Self {
         self.max_age = Some(crate::clock::exact_duration(age));
         self
     }
 
-    /// How long the response stays fresh in shared caches, such as CDNs, as a span or a
-    /// `std::time::Duration`. The last age given wins.
+    /// Set `s-maxage`, how long the response stays fresh in shared caches such as CDNs. The header
+    /// holds whole seconds, rounded down. The last age given wins.
     pub fn s_maxage(mut self, age: impl Into<ZonedArithmetic>) -> Self {
         self.s_maxage = Some(crate::clock::exact_duration(age));
         self
     }
 
-    /// Give responses an `ETag` of their contents, and answer requests
-    /// that already have them with a `304 Not Modified`.
+    /// Give responses an `ETag` of their contents, and answer a request whose `If-None-Match`
+    /// lists that tag with a `304 Not Modified`.
     pub const fn etag(mut self) -> Self {
         self.etag = true;
         self

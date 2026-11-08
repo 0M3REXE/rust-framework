@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 /// An exact length of time that the framework reports back, such as a queued job's delay or a
 /// process's timeout, or holds in config, such as a session's lifetime. It compares and orders
 /// with spans, such as `5.minutes()`, counting calendar units from `laravel::now()` in UTC, and
-/// with `std::time::Duration`s. It dereferences to a `Duration`, and converts from either.
+/// with `std::time::Duration`s. It dereferences to a `Duration`, and converts from either. A
+/// negative span or `SignedDuration` converts to zero.
 ///
 /// It adds and subtracts like a `Duration`, with another `ExactDuration` or a `Duration`, and
-/// panics the same way on overflow. It serializes as a `Duration` does.
+/// panics the same way on overflow. It serializes as a `Duration` does, and displays in jiff's
+/// friendly format, such as `5m` or `1h 30m`, so you may log it with `%`.
 ///
 /// ```
 /// use std::time::Duration;
@@ -35,6 +37,9 @@ use serde::{Deserialize, Serialize};
 /// let json = serde_json::to_string(&timeout).unwrap();
 /// assert_eq!(json, serde_json::to_string(&Duration::from_secs(300)).unwrap());
 /// assert_eq!(serde_json::from_str::<ExactDuration>(&json).unwrap(), timeout);
+///
+/// assert_eq!(timeout.to_string(), "5m");
+/// assert_eq!(ExactDuration::from(Duration::from_millis(5_400_250)).to_string(), "1h 30m 250ms");
 /// ```
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -57,6 +62,12 @@ impl Deref for ExactDuration {
 impl fmt::Debug for ExactDuration {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl fmt::Display for ExactDuration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&jiff::fmt::friendly::SpanPrinter::new().unsigned_duration_to_string(&self.0))
     }
 }
 

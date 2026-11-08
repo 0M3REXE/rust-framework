@@ -19,10 +19,11 @@ pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// available to other workers once its reservation lapses.
 pub const LEASE: Duration = Duration::from_secs(60);
 
-/// Keeps a connection's queued jobs, and hands them to workers: the contract behind every queue driver.
+/// A queue backend: it stores a connection's jobs and hands each one to a worker.
 ///
-/// Laravel Rust has `database`, `redis`, `sqs` and `cloud` drivers. A package adds another by implementing
-/// this trait and [`ReservedJob`], and registering a named factory with [`Drivers::extend`]:
+/// The framework has `database`, `redis`, `sqs` and `cloud` drivers. A package adds another by
+/// implementing this trait and [`ReservedJob`], and registering a named factory with
+/// [`Drivers::extend`]:
 ///
 /// ```
 /// use std::time::Duration;
@@ -89,7 +90,8 @@ pub trait Driver: Send + Sync + 'static {
     /// Fails when the job can't be stored.
     fn push(&self, queue: &str, payload: String, delay: Duration) -> impl Future<Output = Result<()>> + Send;
 
-    /// Reserve the next available job for [`LEASE`], from the first of `queues`, in order, that has one.
+    /// Reserve the next available job for [`LEASE`], from the first of `queues`, in order, that
+    /// has one. Returns `None` when none of them has a job.
     ///
     /// It may wait for a job to arrive, as a long poll does. When the worker is told to stop, it
     /// drops a pending `reserve`, so a job reserved at that moment is never run, and becomes
@@ -100,7 +102,8 @@ pub trait Driver: Send + Sync + 'static {
     /// Fails when the queues can't be read.
     fn reserve(&self, queues: &[String]) -> impl Future<Output = Result<Option<Self::Job>>> + Send;
 
-    /// Delete every job on `queue`, and say how many there were, as nearly as the backend knows.
+    /// Delete every job on `queue`, and return how many there were, as nearly as the backend
+    /// knows.
     ///
     /// # Errors
     ///
@@ -139,7 +142,8 @@ pub trait Driver: Send + Sync + 'static {
     }
 }
 
-/// How many jobs a queue holds in each state, as [`QueueManager::sizes`](super::QueueManager::sizes) reports them.
+/// How many jobs a queue holds in each state, as
+/// [`QueueManager::sizes`](super::QueueManager::sizes) reports them.
 ///
 /// A driver builds it from its defaults, so fields added later don't break it:
 ///
@@ -192,14 +196,15 @@ pub trait ReservedJob: Send + Sync + 'static {
     /// starting at 1. Releases, retries and reservations that lapsed all count.
     fn attempts(&self) -> u32;
 
-    /// Extend the reservation to [`LEASE`] from now, and say whether the job is still this worker's.
+    /// Extend the reservation to [`LEASE`] from now, and return whether the job is still this
+    /// worker's.
     ///
     /// # Errors
     ///
     /// Fails when the backend can't be reached.
     fn renew(&self) -> impl Future<Output = Result<Reservation>> + Send;
 
-    /// Remove the job, and say whether it was still this worker's.
+    /// Remove the job, and return whether it was still this worker's.
     ///
     /// # Errors
     ///
@@ -207,14 +212,14 @@ pub trait ReservedJob: Send + Sync + 'static {
     fn delete(&self) -> impl Future<Output = Result<Reservation>> + Send;
 
     /// Put the job back on its queue, available after `delay`, as the same job with its attempts,
-    /// and say whether it was still this worker's.
+    /// and return whether it was still this worker's.
     ///
     /// # Errors
     ///
     /// Fails when the backend can't be reached.
     fn release(&self, delay: Duration) -> impl Future<Output = Result<Reservation>> + Send;
 
-    /// Remove a job that failed for good with `error`, and say what became of it.
+    /// Remove a job that failed for good with `error`, and return what became of it.
     ///
     /// By default, the job is [deleted](Self::delete), and the worker keeps it with the
     /// application's failed jobs. A driver whose backend keeps failed jobs itself, such as
@@ -397,10 +402,11 @@ impl fmt::Debug for Drivers {
 }
 
 impl Drivers {
-    /// Register a driver factory under a case-insensitive name.
+    /// Register a driver factory under a case-insensitive name, replacing any factory already
+    /// registered under it. Returns `self` for more registrations.
     ///
-    /// The factory receives the container, with final configuration and asynchronous
-    /// service resolution, and the definition of the connection it creates a driver for. It runs
+    /// The factory receives the container, with final configuration and asynchronous service
+    /// resolution, and the definition of the connection it creates a driver for. It runs
     /// in a context of its own, as a service's factory does. If it fails or panics, the push or
     /// worker that needed the connection fails, and the next one calls the factory again.
     pub fn extend<D, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
@@ -457,13 +463,15 @@ impl ConnectionDefinition {
         &self.name
     }
 
-    /// The connection's configuration, such as a built-in driver's settings when its factory was replaced.
+    /// The connection's configuration, such as a built-in driver's settings when its factory was
+    /// replaced.
     #[must_use]
     pub const fn config(&self) -> &ConnectionConfig {
         &self.config
     }
 
-    /// The connection's own settings, given with [`CustomConnection::settings`], as the driver's own type.
+    /// The connection's own settings, given with [`CustomConnection::settings`], as the driver's
+    /// own type.
     ///
     /// # Errors
     ///

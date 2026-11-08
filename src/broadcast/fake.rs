@@ -8,29 +8,52 @@ use super::Broadcast;
 use crate::context::Context;
 use crate::testing::{FakeGuard, FakeStack};
 
-/// A recorded broadcast's public payload and delivery metadata.
+/// A broadcast that a [`BroadcastFake`] recorded.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Broadcasted {
-    /// The exact event name sent to subscribers.
+    /// The event name subscribers listen for.
     pub name: String,
-    /// Wire channel names, including private and presence prefixes.
+    /// The channels, with their `private-` or `presence-` prefixes, such as `private-orders.42`.
     pub channels: Vec<String>,
-    /// The browser-visible JSON object, without socket metadata.
+    /// The JSON object subscribers receive.
     pub payload: Value,
-    /// The excluded socket, if any.
+    /// The socket left out, if any.
     pub socket: Option<String>,
-    /// The selected broadcast connection.
+    /// The broadcast connection's name.
     pub connection: String,
-    /// Whether delivery uses the queue rather than immediate broadcasting.
+    /// Whether the broadcast would go through the queue, rather than publish at once.
     pub queued: bool,
 }
 
-/// Record broadcasts without enqueueing delivery jobs or contacting Reverb.
+/// Record broadcasts in a test instead of queueing them or publishing to Reverb.
 ///
-/// Local event listeners still run. Queued broadcasts are recorded at transaction commit;
-/// immediate broadcasts are recorded in place. Dropping the handle restores the enclosing fake.
-/// All requests and scopes in this application share the fake; other applications do not.
+/// The event's listeners still run. A queued broadcast is recorded when it would be queued, so
+/// inside a database transaction, at the commit. A broadcast that publishes at once is recorded at
+/// once. Every request and scope of this application shares the fake, and other applications
+/// don't see it. Dropping the returned [`BroadcastFake`] stops recording and restores any fake
+/// that was active before.
+///
+/// ```no_run
+/// use laravel::broadcast;
+/// use laravel::event::Event;
+///
+/// #[derive(Event)]
+/// #[event(broadcast(private = "orders.{order_id}"))]
+/// pub struct OrderShipped {
+///     pub order_id: i64,
+/// }
+///
+/// # async fn example() -> laravel::Result<()> {
+/// let broadcasts = broadcast::fake();
+///
+/// OrderShipped { order_id: 42 }.dispatch().await?;
+///
+/// broadcasts.assert_broadcasted_where::<OrderShipped>(|broadcast| {
+///     broadcast.channels == ["private-orders.42"]
+/// });
+/// # Ok(()) }
+/// ```
 ///
 /// # Panics
 ///
@@ -42,14 +65,14 @@ pub fn fake() -> BroadcastFake {
     }
 }
 
-/// An active broadcast recording with assertions by event type or exact wire name.
+/// The broadcasts recorded since [`fake`] returned it, with assertions by event type or name.
 #[must_use = "bind the broadcast fake to a name, as in `let broadcasts = broadcast::fake();`, because dropping it restores broadcasting, and `let _ = ..` drops it straight away"]
 pub struct BroadcastFake {
     recording: FakeGuard<Recording>,
 }
 
 impl BroadcastFake {
-    /// Broadcasts of this event type, in recording order.
+    /// The recorded broadcasts of event `E`, oldest first.
     pub fn broadcasted<E: Broadcast>(&self) -> Vec<Broadcasted> {
         self.recording
             .records()
@@ -59,7 +82,8 @@ impl BroadcastFake {
             .collect()
     }
 
-    /// Broadcasts with this exact wire name, including typed events and one-off messages.
+    /// The recorded broadcasts with this event name, oldest first, from events and from messages
+    /// sent with [`send`](super::PendingChannel::send).
     pub fn broadcast_named(&self, name: &str) -> Vec<Broadcasted> {
         self.recording
             .records()
@@ -69,7 +93,7 @@ impl BroadcastFake {
             .collect()
     }
 
-    /// Assert this event was broadcast at least once.
+    /// Assert that event `E` was broadcast at least once.
     ///
     /// # Panics
     ///
@@ -85,7 +109,7 @@ impl BroadcastFake {
         self
     }
 
-    /// Assert a broadcast of this type matches the predicate.
+    /// Assert that a broadcast of event `E` matches the predicate.
     ///
     /// # Panics
     ///
@@ -102,7 +126,7 @@ impl BroadcastFake {
         self
     }
 
-    /// Assert this event was broadcast exactly this many times.
+    /// Assert that event `E` was broadcast exactly `expected` times.
     ///
     /// # Panics
     ///
@@ -119,7 +143,7 @@ impl BroadcastFake {
         self
     }
 
-    /// Assert no broadcast of this type was recorded.
+    /// Assert that event `E` wasn't broadcast.
     ///
     /// # Panics
     ///
@@ -129,7 +153,7 @@ impl BroadcastFake {
         self.assert_broadcasted_times::<E>(0)
     }
 
-    /// Assert no events were broadcast.
+    /// Assert that nothing was broadcast, neither events nor messages.
     ///
     /// # Panics
     ///

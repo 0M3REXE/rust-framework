@@ -64,7 +64,7 @@ impl Parse for Options {
 /// The methods `#[model]` adds to the struct, the methods of its builders besides the setters, and
 /// the `factory` that `#[factory]` adds.
 /// A field can't share their names.
-const GENERATED: [&str; 23] = [
+const GENERATED: &[&str] = &[
     "query",
     "all",
     "find",
@@ -83,6 +83,7 @@ const GENERATED: [&str; 23] = [
     "fresh",
     "refresh",
     "load",
+    "load_missing",
     "without_relations",
     "delete_quietly",
     "fill",
@@ -408,7 +409,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 #create_builder(::laravel::model::CreateBuilder::new())
             }
 
-            /// Delete the rows whose keys are in `keys`, one model at a time, and return how many were deleted.
+            /// Find the models whose keys are in `keys`, then delete each one as `delete` does, with
+            /// its `deleting` hook and `Deleted` event. Returns how many rows were deleted.
             #[track_caller]
             #vis fn destroy(
                 keys: impl ::core::iter::IntoIterator<Item = #key_ty>,
@@ -532,13 +534,23 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 }
             }
 
-            /// Load `relation` into this model.
+            /// Load `relations` into this model: one relation, or a tuple of them.
             #[track_caller]
-            #vis fn load<'a>(
-                &'a mut self,
-                relation: impl ::laravel::model::IntoEager<Self> + 'a,
-            ) -> #future<Output = #result<()>> + #send + 'a {
-                ::laravel::model::__load(::core::slice::from_mut(self), relation)
+            #vis fn load(
+                &mut self,
+                relations: impl ::laravel::model::IntoEager<Self>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
+                ::laravel::model::__load(::core::slice::from_mut(self), relations)
+            }
+
+            /// Load `relations` into this model when it doesn't hold them yet, as
+            /// `LoadRelations::load_missing` does.
+            #[track_caller]
+            #vis fn load_missing(
+                &mut self,
+                relations: impl ::laravel::model::IntoEager<Self>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
+                ::laravel::model::LoadRelations::load_missing(::core::slice::from_mut(self), relations)
             }
         }
 

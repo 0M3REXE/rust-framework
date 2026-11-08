@@ -196,7 +196,7 @@ fn name(payload: &str) -> String {
     let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
     match payload["job"].as_str().unwrap() {
         "redis.flaky" => format!("flaky {}", payload["data"]["id"]),
-        "redis.note" => payload["data"].as_str().unwrap().to_owned(),
+        "redis.note" => payload["data"][0].as_str().unwrap().to_owned(),
         "redis.release_once" => "release".to_owned(),
         "redis.hold" => "hold".to_owned(),
         other => other.to_owned(),

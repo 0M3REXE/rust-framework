@@ -9,35 +9,37 @@ use super::{Env, Section};
 use crate::crypt::Cipher;
 use crate::str::Str;
 
-/// The application: its name, environment, URL and encryption key, read from the environment
-/// by [`App::from_env`].
+/// The application: its name, environment, URL, and encryption key, read from the environment
+/// by [`App::from_env`]. Read it as `laravel::config().app`.
 #[derive(Clone, PartialEq, Eq, Section)]
 pub struct App {
     /// The application name.
     #[env("APP_NAME", default = "Laravel")]
     pub name: String,
-    /// The environment it runs in, such as local or production.
+    /// The environment the application runs in, such as local or production.
     #[env("APP_ENV", default = Environment::Production)]
     pub env: Environment,
-    /// Whether to show detailed error pages. Never enable this in production.
+    /// Whether server errors render a detailed page with the error, its causes, and the request.
+    /// Never enable this in production.
     #[env("APP_DEBUG", default = false)]
     pub debug: bool,
-    /// The URL the application is served at, for URLs built outside of a request,
-    /// without a trailing slash.
+    /// The URL the application is served at, from `APP_URL` without its trailing slash. URLs
+    /// built outside a request start with it.
     #[env(with = url_from_env, default = "http://localhost")]
     pub url: String,
-    /// The encryption key, such as `base64:...`. Run `key:generate` to set it.
+    /// The encryption key, such as `base64:...`. Run `cargo run -- key:generate` to set it.
     #[env("APP_KEY")]
     pub key: Option<String>,
-    /// Keys that encrypted values may still be decrypted with, after rotating `key`.
+    /// Keys that encrypted values may still be decrypted with after you rotate `key`, separated
+    /// by commas.
     #[env("APP_PREVIOUS_KEYS", separator = ",")]
     pub previous_keys: Vec<String>,
     /// The encryption cipher.
     #[env("APP_CIPHER", default = Cipher::Aes256Cbc)]
     pub cipher: Cipher,
-    /// Query parameters every [signed URL](crate::url::signed_route) may have
-    /// added or changed, such as the `utm_source` an email service adds to
-    /// links.
+    /// Query parameters that may be added to or changed on any
+    /// [signed URL](crate::url::signed_route) without invalidating it, such as
+    /// the `utm_source` an email service adds to links. Separated by commas.
     #[env("APP_SIGNED_URL_IGNORE", separator = ",")]
     pub signed_url_ignore: Vec<String>,
     /// The application's root directory. The `public`, `storage`, and
@@ -55,17 +57,20 @@ pub struct App {
 }
 
 impl App {
-    /// A path in the `storage` directory: `storage_path("app/invoices")`.
+    /// Returns a path in the `storage` directory of the [base path](App::base_path), such as
+    /// `storage_path("app/invoices")`.
     pub fn storage_path(&self, path: impl AsRef<Path>) -> PathBuf {
         self.base_path.join("storage").join(path)
     }
 
-    /// A path in the `public` directory, whose files are served as-is.
+    /// Returns a path in the `public` directory of the [base path](App::base_path), whose files
+    /// are served as they are.
     pub fn public_path(&self, path: impl AsRef<Path>) -> PathBuf {
         self.base_path.join("public").join(path)
     }
 
-    /// A path in the `resources` directory, such as a view.
+    /// Returns a path in the `resources` directory of the [base path](App::base_path), such as a
+    /// view's.
     pub fn resource_path(&self, path: impl AsRef<Path>) -> PathBuf {
         self.base_path.join("resources").join(path)
     }
@@ -103,7 +108,7 @@ pub enum Environment {
 }
 
 impl Environment {
-    /// The environment's name, as `APP_ENV` spells it.
+    /// Returns the environment's name, as `APP_ENV` spells it.
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
@@ -115,20 +120,21 @@ impl Environment {
         }
     }
 
-    /// Whether this is the local environment.
+    /// Returns whether this is [`Environment::Local`].
     #[must_use]
     pub fn is_local(&self) -> bool {
         *self == Self::Local
     }
 
-    /// Whether this is production.
+    /// Returns whether this is [`Environment::Production`].
     #[must_use]
     pub fn is_production(&self) -> bool {
         *self == Self::Production
     }
 }
 
-/// Parse known environment names, preserving other names as [`Environment::Other`].
+/// Parses the known environment names, and keeps any other name as [`Environment::Other`].
+/// Parsing never fails, and names are case-sensitive.
 impl FromStr for Environment {
     type Err = Infallible;
 

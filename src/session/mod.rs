@@ -1,7 +1,12 @@
-//! Request sessions and flash data.
+//! HTTP is stateless, so a session is how your application remembers a user from one request
+//! to the next, such as who is signed in or which message to show after a redirect.
 //!
-//! The `web` middleware group starts a session for every request with
-//! [`StartSession`]. Take it as a handler argument:
+//! This module provides the request's [`Session`], its flash data, CSRF helpers, and the
+//! [`SessionStore`] trait for drivers of your own. See the
+//! [session guide](https://github.com/laravel/rust-framework/blob/main/docs/session.md).
+//!
+//! The `web` middleware group starts a session for every request with [`StartSession`]. Take
+//! it as a handler argument:
 //!
 //! ```no_run
 //! use laravel::http::Redirect;
@@ -72,12 +77,11 @@ const ID_LENGTH: usize = 40;
 
 /// The current request's session. Clones share it.
 ///
-/// The session keeps changes in memory, and `StartSession` saves them when
-/// the response is sent.
+/// The session keeps changes in memory, and [`StartSession`] saves them when the response is
+/// sent.
 ///
-/// As a handler or middleware argument, it's the request's session. On a
-/// route without one, outside the `web` group, the request fails with a
-/// server error.
+/// As a handler or middleware argument, it's the request's session. On a route without one,
+/// outside the `web` group, the request fails with a `500`.
 #[derive(Clone)]
 pub struct Session {
     store: Arc<Mutex<Store>>,
@@ -134,14 +138,15 @@ impl Session {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The session ID, which lasts across requests until the session is
-    /// regenerated or invalidated, whatever the driver.
+    /// The session ID, which lasts across requests until [`regenerate`](Self::regenerate) or
+    /// [`invalidate`](Self::invalidate) replaces it, whatever the driver.
     #[must_use]
     pub fn id(&self) -> String {
         self.store().id.clone()
     }
 
-    /// A value, by dot-notation key: `get::<String>("user.name")`.
+    /// The value at a dot-notation key, such as `get::<String>("user.name")`, or `None` when
+    /// the key is missing or its value isn't a `T`.
     #[must_use]
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         // Clone the value and release the lock before Deserialize can reenter the session...
@@ -150,9 +155,9 @@ impl Session {
         T::deserialize(value).ok()
     }
 
-    /// Input flashed after a previous form submission, such as one that
-    /// failed validation, by dotted path. Reading it doesn't consume it.
-    /// Returns `None` when the field wasn't submitted.
+    /// The input flashed by a previous form submission, such as one that failed validation, at
+    /// a dot-notation path, or `None` when the field wasn't submitted. Reading it doesn't
+    /// consume it.
     ///
     /// ```
     /// # fn form(session: &laravel::session::Session) {
@@ -179,17 +184,18 @@ impl Session {
         self.store().get(key).is_some()
     }
 
-    /// Store a value, by dot-notation key.
+    /// Store a value at a dot-notation key.
     ///
-    /// A value that can't be serialized as JSON, such as a map with
-    /// non-string keys, isn't stored, and `put` logs an error.
+    /// A value that can't be serialized as JSON, such as a map with non-string keys, isn't
+    /// stored, and `put` logs an error.
     pub fn put(&self, key: &str, value: impl Serialize) {
         if let Some(value) = to_json(key, value) {
             self.store().put(key, value);
         }
     }
 
-    /// Get a value and remove it. A value that isn't a `T` stays in the session.
+    /// Remove the value at a key and return it, or `None` when it's missing. A value that isn't
+    /// a `T` stays in the session.
     pub fn pull<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
         let value = self.get(key)?;
         self.forget(key);
@@ -197,13 +203,13 @@ impl Session {
         Some(value)
     }
 
-    /// Remove a value.
+    /// Remove the value at a dot-notation key.
     pub fn forget(&self, key: &str) {
         self.store().remove(key);
     }
 
-    /// Remove every value except the CSRF token, which forms and the
-    /// `XSRF-TOKEN` cookie keep sending until the session is invalidated.
+    /// Remove every value except the CSRF token, which forms and the `XSRF-TOKEN` cookie keep
+    /// sending until the session is invalidated.
     pub fn flush(&self) {
         let mut store = self.store();
         let token = store.attributes.remove("_token");
@@ -213,14 +219,16 @@ impl Session {
         }
     }
 
-    /// All values.
+    /// A copy of every value in the session, including the framework's own keys, such as
+    /// `_token` and `_flash`.
     #[must_use]
     pub fn all(&self) -> Map<String, Value> {
         self.store().attributes.clone()
     }
 
-    /// Store a value for the next request only, such as a status message.
-    /// Values that can't be serialized are handled like [`Session::put`]'s.
+    /// Store a value for the current and next requests only, such as a status message after a
+    /// redirect. A value that can't be serialized is logged and dropped, as with
+    /// [`put`](Self::put).
     pub fn flash(&self, key: &str, value: impl Serialize) {
         let Some(value) = to_json(key, value) else {
             return;
@@ -232,7 +240,8 @@ impl Session {
         store.update_flash("old", |keys| keys.retain(|old| old != key));
     }
 
-    /// Store a value for the current request only.
+    /// Store a value for the current request only. A value that can't be serialized is logged
+    /// and dropped, as with [`put`](Self::put).
     pub fn now(&self, key: &str, value: impl Serialize) {
         let Some(value) = to_json(key, value) else {
             return;
@@ -259,7 +268,7 @@ impl Session {
         store.update_flash("old", |keys| keys.retain(|key| !keep.contains(key)));
     }
 
-    /// The CSRF token.
+    /// The session's CSRF token, or an empty string when it has none.
     #[must_use]
     pub fn token(&self) -> String {
         self.get("_token").unwrap_or_default()
@@ -276,11 +285,11 @@ impl Session {
         Ok(())
     }
 
-    /// Give the session a new ID and CSRF token, keeping its data. Do this
-    /// when a user logs in, to prevent session fixation. `StartSession`
-    /// destroys the old ID's stored data, so a cookie holding the old ID
-    /// starts an empty session.
-    /// The `cookie` driver stores nothing on the server, so a copy of an
+    /// Give the session a new ID and CSRF token, keeping its data. Call it when a user logs in,
+    /// to prevent session fixation.
+    ///
+    /// [`StartSession`] destroys the old ID's stored data, so a cookie holding the old ID starts
+    /// an empty session. The `cookie` driver stores nothing on the server, so a copy of an
     /// earlier cookie still works until it expires.
     ///
     /// # Errors
@@ -293,9 +302,9 @@ impl Session {
         Ok(())
     }
 
-    /// Remove all data and give the session a new ID, as when a user logs
-    /// out. `StartSession` destroys the old ID's stored data, except with the
-    /// `cookie` driver, which stores nothing on the server.
+    /// Remove all data and give the session a new ID and CSRF token, as when a user logs out.
+    /// [`StartSession`] destroys the old ID's stored data, except with the `cookie` driver,
+    /// which stores nothing on the server.
     ///
     /// # Errors
     ///
@@ -309,7 +318,9 @@ impl Session {
         Ok(())
     }
 
-    /// The URL of the previous page.
+    /// The full URL of the last `GET` page this session visited, or `None` before the first.
+    /// [`StartSession`] records it after each routed `GET` request that isn't AJAX or a
+    /// prefetch.
     #[must_use]
     pub fn previous_url(&self) -> Option<String> {
         self.get("_previous.url")
@@ -460,13 +471,13 @@ fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
     map.remove(last)
 }
 
-/// The current session's CSRF token, for a form's `_token` field or the
-/// `X-CSRF-TOKEN` header of JavaScript requests.
+/// The current session's CSRF token, for a form's `_token` field or the `X-CSRF-TOKEN` header
+/// of JavaScript requests.
 ///
 /// # Errors
 ///
-/// Fails with a server error when the request has no session. Only the
-/// `web` group's routes start one.
+/// Fails with a `500` when the request has no session. Only the `web` group's routes start
+/// one.
 ///
 /// # Panics
 ///
@@ -482,7 +493,7 @@ pub fn csrf_token() -> Result<String> {
     })
 }
 
-/// A hidden form field with the session's CSRF token.
+/// A hidden `_token` input holding the session's CSRF token, for a form in a view.
 ///
 /// # Errors
 ///

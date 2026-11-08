@@ -11,6 +11,17 @@ use super::{Field, Number, RuleError, ValidationRule};
 ///
 /// Build rules with the constructors, such as [`Rule::required`] and [`Rule::max_length`].
 ///
+/// Each `#[validate(..)]` attribute has a constructor of the same name, and an attribute's list
+/// of values is an array in the constructor. These constructors differ from their attributes:
+///
+/// - `decimal(2, 4)` is [`Rule::decimal_between`].
+/// - Bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`.
+/// - [`Rule::regex`], [`Rule::not_regex`], and [`Rule::date_format`] return a `Result`, because a
+///   pattern can be invalid. The attributes check patterns at compile time.
+/// - With a table name, `exists("categories", "id")` is `Rule::exists_in::<i64>("categories", "id")`,
+///   which names the field's type, and `unique("posts", "slug")` is
+///   `Rule::unique_in::<String>("posts", "slug")`.
+///
 /// ```
 /// use laravel::validation::{Rule, Rules};
 /// let rules = Rules::new()
@@ -230,7 +241,8 @@ impl Rule {
         Self(Kind::Declined)
     }
 
-    /// Require the same submitted value in `<name>_confirmation`.
+    /// Require the same submitted value in `<name>_confirmation`, such as `password_confirmation`
+    /// for `password`. Values compare without converting types.
     #[must_use]
     pub const fn confirmed() -> Self {
         Self(Kind::Confirmed)
@@ -281,13 +293,13 @@ impl Rule {
         Self(Kind::Alpha)
     }
 
-    /// Require Unicode letters, marks, numbers, dashes, or underscores.
+    /// Require a string or number made of Unicode letters, marks, numbers, dashes, or underscores.
     #[must_use]
     pub const fn alpha_dash() -> Self {
         Self(Kind::AlphaDash)
     }
 
-    /// Require Unicode letters, marks, or numbers.
+    /// Require a string or number made of Unicode letters, marks, or numbers.
     #[must_use]
     pub const fn alpha_num() -> Self {
         Self(Kind::AlphaNum)
@@ -461,7 +473,9 @@ impl Rule {
     /// Require this field when another field matches a value.
     ///
     /// String values match exactly. Boolean and numeric expectations also
-    /// accept input that the request decoder can read as that scalar type.
+    /// accept input that the request decoder can read as that scalar type, such as `"1"` for `1`.
+    /// The rule passes when the other field is missing. The other `_if` and `_unless` rules treat a
+    /// missing field as null.
     ///
     /// ```
     /// # async fn example() -> laravel::Result<()> {
@@ -619,7 +633,8 @@ impl Rule {
         Self(Kind::DoesntEndWith(values.into_iter().map(Into::into).collect()))
     }
 
-    /// Require a number greater than or equal to the bound.
+    /// Require a number greater than or equal to the bound. The value may be a JSON number or a
+    /// numeric string. Anything else fails with the `numeric` message.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -629,7 +644,8 @@ impl Rule {
         Self(Kind::MinValue(min.into()))
     }
 
-    /// Require a number less than or equal to the bound.
+    /// Require a number less than or equal to the bound. The value may be a JSON number or a numeric
+    /// string. Anything else fails with the `numeric` message.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -641,7 +657,8 @@ impl Rule {
 
     /// Require a number within an inclusive interval.
     ///
-    /// Reversed intervals and nonfinite bounds fail validation without panicking.
+    /// The value follows [`Rule::min_value`]. Reversed intervals and nonfinite bounds fail validation
+    /// without panicking.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -656,8 +673,9 @@ impl Rule {
 
     /// Require exactly this many written decimal places in a numeric value.
     ///
-    /// Numeric strings retain trailing zeroes. Scientific notation is rejected.
-    /// JSON numbers use their decoded representation. The rule does not change the input.
+    /// Numeric strings keep their trailing zeros, so `"1.50"` has two places. A leading sign is
+    /// allowed, and scientific notation fails. JSON numbers count the places of their decoded value.
+    /// The rule doesn't change the input.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules, Validate};
@@ -701,8 +719,9 @@ impl Rule {
 
     /// Require a number greater than another submitted field.
     ///
-    /// References are relative to the current object. Missing, null or nonnumeric
-    /// references fail the comparison. Both values use their submitted decimal digits.
+    /// References are relative to the current object. Missing, null, or nonnumeric
+    /// references fail the comparison. A nonnumeric value fails with the `numeric` message. Both
+    /// values compare by their submitted decimal digits, without rounding.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -802,8 +821,8 @@ impl Rule {
     ///
     /// Both values must be calendar dates accepted by [`Rule::date`] or timestamps
     /// accepted by [`Rule::datetime`]. Timestamps compare instants at nanosecond precision.
-    /// Calendar dates and timestamps cannot be mixed.
-    /// References are relative to the current object. Missing, null or malformed
+    /// A calendar date compared with a timestamp fails. A value that's neither fails with the `date`
+    /// message. References are relative to the current object. Missing, null, or malformed
     /// references fail the comparison. Arguments always name fields, never literal dates.
     ///
     /// ```
@@ -907,7 +926,8 @@ impl Rule {
         Self(Kind::UrlSchemes(schemes.into_iter().map(Into::into).collect()))
     }
 
-    /// Require at least this many entries in an array or object.
+    /// Require at least this many entries in an array or object. Other values fail with the `array`
+    /// message.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -918,7 +938,8 @@ impl Rule {
         Self(Kind::MinItems(min))
     }
 
-    /// Allow at most this many entries in an array or object.
+    /// Allow at most this many entries in an array or object. Other values fail with the `array`
+    /// message.
     #[must_use]
     pub const fn max_items(max: usize) -> Self {
         Self(Kind::MaxItems(max))
@@ -941,8 +962,9 @@ impl Rule {
         Self(Kind::List)
     }
 
-    /// Require strictly distinct submitted values in a collection.
-    /// Comparison is case-sensitive and does not coerce strings or numbers.
+    /// Require distinct values in a submitted array, or distinct values of an object. Comparison is
+    /// case-sensitive and keeps JSON types, so `1`, `1.0`, and `"1"` are all different. Other values
+    /// fail with the `array` message.
     #[must_use]
     pub const fn distinct() -> Self {
         Self(Kind::Distinct)
@@ -969,7 +991,7 @@ impl Rule {
     }
 
     /// Require an uploaded file whose content is one of these formats, named by extension, such as
-    /// `pdf` or `zip`. The rule reads the file's content, not its name, so it can't recognize formats
+    /// `pdf` or `zip`, ignoring case. `jpg` and `jpeg` name the same format. The rule reads the file's content, not its name, so it can't recognize formats
     /// without a signature, such as plain text or CSV. Use [`Rule::extensions`] for those.
     ///
     /// ```
@@ -998,13 +1020,15 @@ impl Rule {
         Self(Kind::Extensions(extensions.into_iter().map(Into::into).collect()))
     }
 
-    /// Require an uploaded file of at least this many kilobytes, of 1,024 bytes each.
+    /// Require an uploaded file of at least this many kilobytes, of 1,024 bytes each. Every file of a list
+    /// must pass.
     #[must_use]
     pub const fn min_kilobytes(min: usize) -> Self {
         Self(Kind::MinKilobytes(min))
     }
 
-    /// Allow an uploaded file of at most this many kilobytes, of 1,024 bytes each.
+    /// Allow an uploaded file of at most this many kilobytes, of 1,024 bytes each. Every file of a list
+    /// must pass.
     #[must_use]
     pub const fn max_kilobytes(max: usize) -> Self {
         Self(Kind::MaxKilobytes(max))
@@ -1096,17 +1120,19 @@ impl Rule {
         Self(Kind::ProhibitedIfDeclined(field.into()))
     }
 
-    /// Require the same submitted value as another field.
+    /// Require the same submitted value as another field, compared without converting types, so
+    /// `1` and `"1"` differ. A missing field counts as null.
     pub fn same(field: impl Into<String>) -> Self {
         Self(Kind::Same(field.into()))
     }
 
-    /// Require a different submitted value from another field.
+    /// Require a different submitted value from another field. Passes when the other field is
+    /// missing.
     pub fn different(field: impl Into<String>) -> Self {
         Self(Kind::Different(field.into()))
     }
 
-    /// Wrap an application or package rule for use in a [`super::Rules`] builder.
+    /// Wrap an application or package rule for use in a [`Rules`](super::Rules) builder.
     ///
     /// ```
     /// use laravel::validation::{Field, Rule, RuleError, Rules, ValidationRule};
@@ -1123,7 +1149,7 @@ impl Rule {
         }))
     }
 
-    /// Name a custom rule so [`super::Rules::message`] can override its template.
+    /// Name a custom rule so [`Rules::message`](super::Rules::message) can override its template.
     ///
     /// The rule must reject input with [`Field::reject`] to use the override.
     /// In a derive attribute, write `phone = PhoneNumberRule` to name a rule.
@@ -1148,55 +1174,144 @@ impl Rule {
         }))
     }
 
-    /// Require a value that no row of `table` has in `column`, such as an email address that no
-    /// other user has. Either name may include a schema, as in `"app.users"`.
+    /// Require a value that no row of the model's table has in `column`, such as an email address
+    /// that no other user has. The rule queries the model's connection.
     ///
-    /// `T` is the field's Rust type. The rule decodes the submitted value as `T` and binds it, so
-    /// form text like `"42"` matches an integer column. If the value doesn't decode, the rule
-    /// passes, and the field reports its type error. A value the database can't store, such as a `u64`
-    /// above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails without a
-    /// query. Text comparisons follow the column's collation.
+    /// The rule decodes the submitted value as the column's type and binds it, so form text like
+    /// `"42"` matches an integer column. In a derive attribute, the rule decodes the value as the
+    /// field's type instead, and a field whose type doesn't compare with the column's type doesn't
+    /// compile. If the value doesn't decode, the rule passes, and the field reports its type error. A value the database can't store, such as
+    /// a `u64` above `i64::MAX` on PostgreSQL, matches no row, so `unique` passes and `exists` fails
+    /// without a query. Text comparisons follow the column's collation.
     ///
-    /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
-    /// Rust name. A serde rename changes only the input name.
+    /// In a derive attribute, `unique(User::email, ignore = user)` calls
+    /// [`ignore_user`](super::Unique::ignore_user), and `unique(Team::name, ignore = route("team"))`
+    /// calls [`ignore_route`](super::Unique::ignore_route) for the column's model. `ignore = user("uuid")`
+    /// also calls [`ignore_column`](super::Unique::ignore_column).
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
     /// skip and filter the rows it checks. To list it with other rules, pass the rules as a tuple.
     ///
-    /// ```
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
     /// use laravel::validation::{Rule, Rules};
+    ///
     /// let rules = Rules::new().field(
     ///     "email",
-    ///     (Rule::required(), Rule::email(), Rule::unique::<String>("users", "email").ignore_user()),
+    ///     (Rule::required(), Rule::email(), Rule::unique(User::email).ignore_user()),
     /// );
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn unique<T>(table: impl Into<String>, column: impl Into<String>) -> super::Unique
+    pub fn unique<M, C>(column: crate::model::Column<M, C>) -> super::Unique
+    where
+        M: crate::model::Model,
+        C: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Unique::new::<C>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::unique`] for a field of type `T`, which `#[validate(unique(Model::column))]` writes, so
+    /// a field of another type than the column doesn't compile.
+    #[doc(hidden)]
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn __unique_field<T, M, C>(column: crate::model::Column<M, C>) -> super::Unique
+    where
+        M: crate::model::Model,
+        T: crate::model::ComparableTo<C> + serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Unique::new::<T>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::unique`] for a table without a model. Either name may include a schema, as in
+    /// `"app.users"`. The rule queries the default connection. `T` is the field's Rust type, which the
+    /// rule decodes the submitted value as. It isn't checked against the column's type. A table or
+    /// column name that isn't a plain identifier fails validation with a `500`.
+    ///
+    /// In a derive attribute without a column, as in `unique("posts")`, the column is the field's
+    /// Rust name. A serde rename changes only the input name. With a table name, `ignore` names the
+    /// route's model, as in `ignore = route::<Team>("team")`.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("email", [Rule::unique_in::<String>("users", "email").ignore_user()]);
+    /// ```
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn unique_in<T>(table: impl Into<String>, column: impl Into<String>) -> super::Unique
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        super::Unique::new::<T>(table.into(), column.into())
+        super::Unique::new::<T>(table.into(), column.into(), None)
     }
 
-    /// Require a value that a row of `table` has in `column`, such as the ID of a category that
-    /// exists. Either name may include a schema, as in `"app.categories"`. `T` is the field's Rust
-    /// type, as for [`Rule::unique`].
+    /// Require a value that a row of the model's table has in `column`, such as the ID of a
+    /// category that exists. The rule queries the model's connection and decodes the value as the
+    /// column's type, as for [`Rule::unique`].
     ///
     /// The constructor returns the [`Exists`](super::Exists) builder, so you can filter the rows it
     /// accepts. To list it with other rules, pass the rules as a tuple.
     ///
-    /// ```
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
     /// use laravel::validation::{Rule, Rules};
-    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists::<i64>("categories", "id")));
+    ///
+    /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists(Category::id)));
+    /// ```
+    ///
+    /// In a derive attribute, a field of another type than the column doesn't compile:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::model;
+    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
+    /// #[derive(serde::Deserialize, laravel::validation::Validate)]
+    /// struct StorePost {
+    ///     #[validate(exists(Category::id))]
+    ///     category_id: String,
+    /// }
     /// ```
     #[cfg(feature = "database")]
     #[track_caller]
-    pub fn exists<T>(table: impl Into<String>, column: impl Into<String>) -> super::Exists
+    pub fn exists<M, C>(column: crate::model::Column<M, C>) -> super::Exists
+    where
+        M: crate::model::Model,
+        C: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Exists::new::<C>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::exists`] for a field of type `T`, which `#[validate(exists(Model::column))]` writes, so
+    /// a field of another type than the column doesn't compile.
+    #[doc(hidden)]
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn __exists_field<T, M, C>(column: crate::model::Column<M, C>) -> super::Exists
+    where
+        M: crate::model::Model,
+        T: crate::model::ComparableTo<C> + serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Exists::new::<T>(M::META.table.to_owned(), column.name().to_owned(), M::META.connection)
+    }
+
+    /// [`Rule::exists`] for a table without a model. Either name may include a schema, as in
+    /// `"app.categories"`. The rule queries the default connection, as for [`Rule::unique_in`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    ///
+    /// let rules = Rules::new().field("category_id", [Rule::exists_in::<i64>("categories", "id")]);
+    /// ```
+    #[cfg(feature = "database")]
+    #[track_caller]
+    pub fn exists_in<T>(table: impl Into<String>, column: impl Into<String>) -> super::Exists
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
     {
-        super::Exists::new::<T>(table.into(), column.into())
+        super::Exists::new::<T>(table.into(), column.into(), None)
     }
 
     /// The type check the derive gives a `String` field without a `string` rule. It leaves null to
@@ -1224,6 +1339,14 @@ impl Rule {
     /// which marks the field's input as a password.
     pub(super) const fn is_password(&self) -> bool {
         matches!(self.0, Kind::Password)
+    }
+
+    pub(super) const fn queries_database(&self) -> bool {
+        match self.0 {
+            #[cfg(feature = "database")]
+            Kind::Unique(_) | Kind::Exists(_) => true,
+            _ => false,
+        }
     }
 
     pub(super) fn stops_on_failure(&self) -> bool {

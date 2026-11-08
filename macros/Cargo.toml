@@ -3,7 +3,7 @@ name = "laravel-rust-macros"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "Laravel Rust's procedural macros, re-exported by `laravel-rust`"
+description = "Laravel for Rust's procedural macros, re-exported by `laravel-rust`"
 license = "MIT"
 repository = "https://github.com/laravel/rust-framework"
 publish = ["pilot"]
@@ -17,7 +17,7 @@ pluralizer = "0.6"
 proc-macro2 = "1"
 quote = "1"
 regex = "1"
-syn = { version = "2", default-features = false, features = ["derive", "full", "parsing", "proc-macro", "printing"] }
+syn = { version = "2", default-features = false, features = ["derive", "full", "parsing", "proc-macro", "printing", "visit-mut"] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

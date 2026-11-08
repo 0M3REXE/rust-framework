@@ -153,7 +153,7 @@ async fn a_prop_named_like_the_head_prop_fails_the_page() {
                 response.error().map(ToString::to_string).as_deref(),
                 Some(
                     format!(
-                        "{prop} would replace the head that Laravel Rust shares as the Inertia prop `head`: \
+                        "{prop} would replace the head that Laravel shares as the Inertia prop `head`: \
                          rename it, or give the head another prop name with `HeadConfig::inertia_prop`"
                     )
                     .as_str()

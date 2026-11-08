@@ -7,7 +7,7 @@
 //! called only where `StreamExt` is imported. [`TryStreamExt`] adds methods
 //! for streams of `Result`s, such as `try_collect`. These traits come from the
 //! `futures-util` crate, re-exported so an application can stream with
-//! nothing but Laravel Rust.
+//! nothing but Laravel.
 //!
 //! ```
 //! use laravel::stream::{self, StreamExt};

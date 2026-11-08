@@ -80,7 +80,7 @@ async fn signed_urls_to_the_root_route_are_shaped_like_its_url() {
     let signed = signed.unwrap();
 
     assert!(signed.starts_with(&format!("{}?signature=", url.unwrap())), "{signed}");
-    app.get(&format!("/{}", path(&signed))).await.assert_ok();
+    app.get(format!("/{}", path(&signed))).await.assert_ok();
 }
 
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn changed_urls_are_forbidden() {
         .await
         .unwrap();
 
-    app.get(&path(&url).replace("/1?", "/2?"))
+    app.get(path(&url).replace("/1?", "/2?"))
         .await
         .assert_forbidden()
         .assert_see("Invalid signature.");
@@ -180,10 +180,10 @@ async fn ignored_parameters_may_be_added() {
         .await
         .unwrap();
 
-    app.get(&format!("{}&utm_source=newsletter", path(&url)))
+    app.get(format!("{}&utm_source=newsletter", path(&url)))
         .await
         .assert_ok();
-    app.get(&format!("{}&utm_medium=email", path(&url)))
+    app.get(format!("{}&utm_medium=email", path(&url)))
         .await
         .assert_forbidden();
 }
@@ -197,7 +197,7 @@ async fn named_parameters_are_signed_too() {
         .unwrap();
 
     app.get(path(&url)).await.assert_ok();
-    app.get(&path(&url).replace("list=news", "list=offers"))
+    app.get(path(&url).replace("list=news", "list=offers"))
         .await
         .assert_forbidden();
 }

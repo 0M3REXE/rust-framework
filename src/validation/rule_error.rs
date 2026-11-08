@@ -1,9 +1,9 @@
-/// A custom rule's field failure or an error while performing its check.
+/// The error a custom rule returns: a rejected field, or a check that couldn't run.
 ///
-/// Use [`RuleError::invalid`] for invalid input. Service and I/O errors use
-/// `?`, including [`laravel::Result`](crate::Result) failures from the database
-/// or cache. Those errors abort validation and reach the application's exception
-/// handler with their original status, headers and location.
+/// Return [`RuleError::invalid`] or [`Field::reject`](super::Field::reject) for invalid input.
+/// Propagate service and I/O errors with `?`, including [`laravel::Result`](crate::Result) failures
+/// from the database or cache. Those errors abort validation and reach the application's exception
+/// handler with their original status, headers, and location.
 ///
 /// ```
 /// use laravel::validation::{Field, RuleError, ValidationRule};
@@ -20,14 +20,15 @@
 /// ```
 #[derive(Debug)]
 pub enum RuleError {
-    /// A literal message attached to the submitted field.
+    /// The field is invalid, with the message to show for it.
     Invalid(String),
-    /// An operational failure, such as an unavailable database.
+    /// The check couldn't run, such as when the database is unavailable.
     Failed(crate::Error),
 }
 
 impl RuleError {
-    /// Reject the field with a literal message.
+    /// Returns an error that rejects the field with `message` as written. Placeholders such as
+    /// `:attribute` stay as they are, so use [`Field::reject`](super::Field::reject) to fill them in.
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::Invalid(message.into())
     }

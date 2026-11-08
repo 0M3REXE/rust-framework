@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use jiff::ZonedArithmetic;
+
 use super::Env;
 use crate::time::ExactDuration;
 
@@ -33,7 +35,7 @@ use crate::time::ExactDuration;
 pub struct Redis {
     /// The name of the connection `laravel::redis::default_connection()` uses.
     pub default: String,
-    /// Connection definitions, keyed by arbitrary application-defined names.
+    /// The connections, by name.
     pub connections: BTreeMap<String, ConnectionConfig>,
 }
 
@@ -46,7 +48,7 @@ impl Default for Redis {
 }
 
 impl Redis {
-    /// Read the section from the environment, over its defaults.
+    /// Reads the section from the environment, over its defaults.
     ///
     /// A database in `REDIS_URL`, such as the `2` in `redis://redis.internal:6379/2`, applies to both connections,
     /// instead of `REDIS_DB` and `REDIS_CACHE_DB`.
@@ -77,7 +79,7 @@ impl Redis {
         redis
     }
 
-    /// Add a named connection, replacing any connection with the same name.
+    /// Adds a named connection, replacing any connection with the same name.
     ///
     /// ```
     /// use laravel::config::redis::{ConnectionConfig, Redis};
@@ -131,8 +133,8 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// A connection to one server, such as `redis://127.0.0.1:6379/0`. Laravel Rust parses the URL when the
-    /// connection is looked up.
+    /// Returns a connection to one server, such as `redis://127.0.0.1:6379/0`. The URL is parsed
+    /// when the connection is looked up.
     ///
     /// `redis://` connects over TCP, `rediss://` over TLS, and `redis+unix:///path/to/redis.sock` over a Unix
     /// socket. The URL's path selects the database, unless [`database`](Self::database) sets it.
@@ -160,10 +162,36 @@ impl ConnectionConfig {
         }
     }
 
-    /// Select a database, instead of the URL's.
+    /// Selects a database, instead of the URL's.
     #[must_use]
     pub const fn database(mut self, database: u32) -> Self {
         self.database = Some(database);
+
+        self
+    }
+
+    /// Sets how long opening a connection may take, such as `3.seconds()`, instead of 1 second.
+    #[must_use]
+    pub fn connect_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+        self.connect_timeout = crate::clock::exact_duration(timeout).into();
+
+        self
+    }
+
+    /// Sets how long a command may wait for its response, such as `10.seconds()`, instead of
+    /// 5 seconds.
+    ///
+    /// ```
+    /// use laravel::config::redis::ConnectionConfig;
+    /// use laravel::time::ToSpan;
+    ///
+    /// let connection = ConnectionConfig::new("redis://127.0.0.1:6379")
+    ///     .connect_timeout(3.seconds())
+    ///     .response_timeout(10.seconds());
+    /// ```
+    #[must_use]
+    pub fn response_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+        self.response_timeout = Some(crate::clock::exact_duration(timeout).into());
 
         self
     }

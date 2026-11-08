@@ -85,7 +85,7 @@ async fn one_session_survives_many_requests_at_once(#[case] driver: Driver) {
     let before = app.get("/whoami").with_cookies_from(&login).await;
 
     let responses = all_at_once(|index| {
-        let request = app.get(&format!("/touch/{index}")).with_cookies_from(&login);
+        let request = app.get(format!("/touch/{index}")).with_cookies_from(&login);
         async move { request.await }
     })
     .await;
@@ -191,7 +191,7 @@ async fn requests_at_once_each_see_their_own_context() {
         .create();
 
     let responses = all_at_once(|index| {
-        let request = app.get(&format!("/echo/{index}"));
+        let request = app.get(format!("/echo/{index}"));
         async move { request.await }
     })
     .await;

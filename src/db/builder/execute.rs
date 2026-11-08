@@ -17,13 +17,15 @@ use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
-/// No row matched a query that needed one, such as [`Builder::sole`]. It responds with a 404.
+/// The error when no row matched a query that needed one, such as [`Builder::sole`]. It responds
+/// with a 404.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
 #[error("no record matches the query")]
 #[status(404)]
 pub struct RecordNotFound;
 
-/// Several rows matched a query that needed exactly one, such as [`Builder::sole`].
+/// The error when several rows matched a query that needed exactly one, such as [`Builder::sole`].
+/// It responds with a 500.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
 #[error("several records match the query")]
 #[status(500)]
@@ -151,7 +153,7 @@ impl Builder {
         )
     }
 
-    /// The first row, or `None` when no row matches.
+    /// Run the query and return the first row, or `None` when no row matches.
     ///
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or mapping errors.
@@ -161,7 +163,7 @@ impl Builder {
         async move { query.select_one_as::<T>().await }
     }
 
-    /// The row whose `id` column equals `id`, or `None`.
+    /// Run the query and return the row whose `id` column equals `id`, or `None`.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -186,7 +188,7 @@ impl Builder {
         Box::pin(async move { query.select_one_as::<T>().await })
     }
 
-    /// The only matching row.
+    /// Run the query and return the only matching row.
     ///
     /// # Errors
     /// Fails with [`RecordNotFound`], a 404, when no row matches, and with [`MultipleRecordsFound`], a
@@ -206,8 +208,9 @@ impl Builder {
         }
     }
 
-    /// The first row's value of one column, or `None` when no row matches or the value is NULL. When
-    /// the query's select returns the column, such as an alias, the query keeps its select.
+    /// Run the query and return one column of the first row, or `None` when no row matches or the
+    /// value is NULL. When the query's select returns the column, such as an alias, the query keeps
+    /// its select.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -225,7 +228,7 @@ impl Builder {
         Box::pin(async move { Ok(values.await?.into_iter().next().flatten()) })
     }
 
-    /// One column of every row. Use `Option<T>` when the column can be NULL. When the query's select
+    /// Run the query and return one column of every row. Use `Option<T>` when the column can be NULL. When the query's select
     /// returns the column, such as an alias, the query keeps its select.
     ///
     /// ```no_run
@@ -265,7 +268,7 @@ impl Builder {
 }
 
 impl<M> Builder<M> {
-    /// Whether any row matches.
+    /// Return whether any row matches.
     ///
     /// # Errors
     /// Fails when the connection can't be resolved, or on query errors.
@@ -277,7 +280,7 @@ impl<M> Builder<M> {
         async move { Ok(query.scalar::<bool>().await?.unwrap_or(false)) }
     }
 
-    /// The number of matching rows. With `distinct`, grouping, unions, a limit, or an offset, it
+    /// Return the number of matching rows. With `distinct`, grouping, unions, a limit, or an offset, it
     /// counts the rows the query returns.
     ///
     /// # Errors
@@ -288,7 +291,7 @@ impl<M> Builder<M> {
         async move { Ok(query.scalar::<u64>().await?.unwrap_or(0)) }
     }
 
-    /// The smallest value of a column, or `None` when no row matches.
+    /// Return the smallest value of a column, or `None` when no row matches.
     ///
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or decoding errors.
@@ -297,7 +300,7 @@ impl<M> Builder<M> {
         self.aggregate_value(Aggregate::Min, column.into_column())
     }
 
-    /// The largest value of a column, or `None` when no row matches.
+    /// Return the largest value of a column, or `None` when no row matches.
     ///
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or decoding errors.
@@ -306,7 +309,7 @@ impl<M> Builder<M> {
         self.aggregate_value(Aggregate::Max, column.into_column())
     }
 
-    /// The sum of a column, or `None` when no row matches. A sum of integers decodes into `i64` or
+    /// Return the sum of a column, or `None` when no row matches. A sum of integers decodes into `i64` or
     /// [`Decimal`](crate::numeric::Decimal) on every driver, though PostgreSQL and MySQL return it
     /// as a decimal.
     ///
@@ -325,7 +328,7 @@ impl<M> Builder<M> {
         self.aggregate_value(Aggregate::Sum, column.into_column())
     }
 
-    /// The average of a column as a float, or `None` when no row matches.
+    /// Return the average of a column as a float, or `None` when no row matches.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -380,8 +383,8 @@ impl Builder {
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
-    /// use futures_util::TryStreamExt;
     /// use laravel::db;
+    /// use laravel::stream::TryStreamExt;
     ///
     /// let mut emails = db::table("users").select(["email"]).cursor::<String>();
     /// while let Some(email) = emails.try_next().await? {
@@ -725,7 +728,8 @@ impl<M> Builder<M> {
     }
 
     /// Insert one row and return the value of its integer key column, `column`. PostgreSQL and
-    /// SQLite return it with `returning`, and MySQL reports the row's auto-increment value.
+    /// SQLite return it with `returning`, and MySQL and MariaDB report the row's auto-increment
+    /// value.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -932,7 +936,8 @@ impl<M> Builder<M> {
         }
     }
 
-    /// The SQL and bindings this query runs as a select on its connection, for debugging and tests.
+    /// Return the SQL and bindings this query runs as a select on its connection, for debugging and
+    /// tests.
     ///
     /// ```
     /// # #[cfg(feature = "database-sqlite")]
@@ -959,7 +964,9 @@ impl<M> Builder<M> {
         compile(execution.connection.driver(), Statement::Select(&self.select)).map_err(|error| error.at(location))
     }
 
-    /// The compiled select as a raw query, for reading [`AnyRow`]s or setting [`AnyQuery`] options.
+    /// Return the compiled select as a raw query, for reading [`AnyRow`]s or setting [`AnyQuery`]
+    /// options. When the connection can't be resolved or the query can't compile, the returned
+    /// query returns that error when it runs.
     #[track_caller]
     pub fn into_query(self) -> AnyQuery<'static> {
         self.prepare(Statement::Select(&self.select))
@@ -1044,7 +1051,7 @@ impl<M> Builder<M> {
     note = "pass `db::values! {{ .. }}` for one row, or an array or `Vec` of them for several"
 )]
 pub trait IntoRows {
-    /// Convert into rows.
+    /// Return the rows to insert.
     fn into_rows(self) -> Vec<Values>;
 }
 
@@ -1074,7 +1081,7 @@ impl IntoRows for Vec<Values> {
     note = "pass names such as `[\"price\"]`, or `db::values! {{ .. }}` that can use `db::excluded(..)`"
 )]
 pub trait IntoUpdates {
-    /// Convert into the values to set.
+    /// Return the values to set.
     fn into_updates(self) -> Values;
 }
 

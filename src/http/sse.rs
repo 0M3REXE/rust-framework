@@ -1,5 +1,10 @@
-//! Server-sent events: a response that pushes events to the browser over one
-//! long-lived connection, for its `EventSource` API.
+//! Server-sent events, for pushing updates to a page as they happen, such as tasks added by
+//! other users or a job's progress.
+//!
+//! An [`EventStream`] is a response that sends [`Event`]s over one long-lived connection, which
+//! the browser reads with its `EventSource` API or the `@laravel/stream` hooks. See
+//! [event streams](https://github.com/laravel/rust-framework/blob/main/docs/responses.md#event-streams)
+//! in the responses guide.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -44,9 +49,9 @@ use crate::view::{Html, View};
 /// }
 /// ```
 ///
-/// Views are rendered as their events are sent. A view that fails to render
-/// is reported, like any failure, and skipped. By then the response has
-/// begun, so it can't become an error page.
+/// Views are rendered as their events are sent. An event whose view fails to render, or whose
+/// JSON can't be serialized, is reported and skipped. By then the response has begun, so it
+/// can't become an error page.
 ///
 /// On a quiet stream, a comment is sent every 15 seconds so proxies don't
 /// close the connection. The stream ends when the server begins to stop, so
@@ -88,9 +93,8 @@ impl EventStream {
         self
     }
 
-    /// Send a comment this often on a quiet stream, so proxies don't close
-    /// the connection. The default is every 15 seconds. The interval is a span, such as
-    /// `30.seconds()`, or a `std::time::Duration`.
+    /// Send a comment this often on a quiet stream, such as `30.seconds()`, so proxies don't
+    /// close the connection. The default is every 15 seconds.
     pub fn keep_alive(mut self, every: impl Into<ZonedArithmetic>) -> Self {
         self.keep_alive = crate::clock::exact_duration(every);
         self
@@ -140,6 +144,7 @@ pub struct Event {
 
 impl Event {
     /// An event with a name, which the page listens for with `EventSource::addEventListener`.
+    /// An event whose name contains a line break is reported and skipped.
     pub fn new(name: impl Into<String>, data: impl Into<EventData>) -> Self {
         Self {
             name: Some(name.into()),
@@ -158,8 +163,9 @@ impl Event {
         }
     }
 
-    /// Give the event an ID. A browser that reconnects sends the last one it
-    /// received as `Last-Event-ID`, so the stream can resume after it.
+    /// Give the event an ID. A browser that reconnects sends the last one it received as
+    /// `Last-Event-ID`, so the stream can resume after it. An event whose ID contains a line
+    /// break is reported and skipped.
     pub fn id(mut self, id: impl Into<String>) -> Self {
         self.id = Some(id.into());
         self

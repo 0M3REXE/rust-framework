@@ -273,6 +273,44 @@ async fn fakes_record_jobs_with_where_they_were_sent() {
 }
 
 #[tokio::test]
+async fn tests_run_jobs_on_the_default_connection_even_when_they_name_their_own() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|services| {
+            services.instance(Records::default());
+        })
+        .create();
+    app.scope(async || {
+        ProcessPodcast::new(7).dispatch().on_connection("redis").await.unwrap();
+        queue::bulk([ProcessPodcast::new(8)])
+            .on_connection("database")
+            .await
+            .unwrap();
+        queue::chain(ProcessPodcast::new(9)).on_connection("sqs").await.unwrap();
+        let undefined = Ping.dispatch().on_connection("beanstalkd").await.unwrap_err();
+        assert_eq!(undefined.to_string(), "queue connection `beanstalkd` isn't defined");
+
+        let queue = queue::fake();
+        ProcessPodcast::new(10).dispatch().on_connection("redis").await.unwrap();
+        assert_eq!(
+            queue.pushed::<ProcessPodcast>()[0].connection(),
+            "redis",
+            "fakes record the connection the job names"
+        );
+    })
+    .await;
+
+    assert_eq!(
+        records(&app).await,
+        [
+            "processed 7 for \"\" on sync/podcasts as attempt 1",
+            "processed 8 for \"\" on sync/podcasts as attempt 1",
+            "processed 9 for \"\" on sync/podcasts as attempt 1",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn bulk_dispatches_push_each_job_where_it_goes_in_order() {
     let app = configure("sync").create();
     app.scope(async || {

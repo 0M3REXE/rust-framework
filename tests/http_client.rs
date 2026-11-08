@@ -104,6 +104,7 @@ async fn echo(method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Json
         "path": uri.path(),
         "query": uri.query(),
         "content_type": header("content-type"),
+        "content_length": header("content-length"),
         "accept": header("accept"),
         "authorization": header("authorization"),
         "user_agent": header("user-agent"),
@@ -172,6 +173,25 @@ async fn requests_send_forms_raw_bodies_and_basic_credentials() {
             .unwrap();
         assert_eq!(raw["content_type"], "image/jpeg");
         assert_eq!(raw["body"], "raw bytes");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn requests_without_a_body_send_a_zero_length_when_their_method_expects_one() {
+    let (url, _) = server().await;
+    let app = application();
+    app.scope(async || {
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::GET, Method::DELETE] {
+            let echoed: Value = client::request(method.clone(), format!("{url}/action"))
+                .await
+                .unwrap()
+                .json()
+                .unwrap();
+
+            let expected = matches!(method, Method::POST | Method::PUT | Method::PATCH).then_some("0");
+            assert_eq!(echoed["content_length"].as_str(), expected, "{method}");
+        }
     })
     .await;
 }
@@ -515,6 +535,37 @@ async fn transport_configuration_controls_redirects_without_bypassing_fakes() {
             assert_eq!(response.text(), "arrived");
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_transport_that_cant_be_built_fails_requests_as_invalid_with_its_cause() {
+    let app = application();
+    app.scope(async || {
+        let request = Client::new()
+            .configure_transport(|transport| {
+                transport.add_root_certificate(reqwest::Certificate::from_der(b"not a certificate").unwrap())
+            })
+            .get("http://127.0.0.1:9/unreachable")
+            .retry(3, 10.seconds());
+
+        let error = tokio::time::timeout(Duration::from_secs(1), request)
+            .await
+            .expect("a transport that can't be built isn't retried")
+            .unwrap_err();
+
+        let Error::Invalid(error) = error else {
+            panic!("expected an invalid request, got {error:?}");
+        };
+        let mut causes = vec![error.to_string()];
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            causes.push(cause.to_string());
+            source = cause.source();
+        }
+        assert_eq!(causes[0], "the HTTP client couldn't be created");
+        assert!(causes.iter().any(|cause| cause.contains("certificate")), "{causes:?}");
+    })
+    .await;
 }
 
 #[tokio::test]

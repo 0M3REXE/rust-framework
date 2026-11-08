@@ -1,4 +1,13 @@
-//! The application: configuring, building and running it.
+//! The application: configuring, building, and running it.
+//!
+//! Every Laravel application starts in `src/app.rs` with
+//! [`Application::configure`]. The [`ApplicationBuilder`] it returns collects your providers,
+//! routes, middleware, and other settings, then [`run`](ApplicationBuilder::run) serves the
+//! application or runs a console command, and [`create`](ApplicationBuilder::create) builds it
+//! for tests. [`ServiceProvider`] lets a package register services and routes of its own.
+//!
+//! See [Request lifecycle](https://github.com/laravel/rust-framework/blob/main/docs/lifecycle.md)
+//! and [Service providers](https://github.com/laravel/rust-framework/blob/main/docs/providers.md).
 
 mod boot;
 mod commands;
@@ -45,7 +54,7 @@ use crate::schedule::Schedule;
 use crate::task::Ticks;
 use crate::view::ViewConfig;
 
-/// A Laravel Rust application.
+/// A built application: its configuration, services, routes, and providers. Clones share them.
 ///
 /// ```no_run
 /// use std::process::ExitCode;
@@ -54,7 +63,7 @@ use crate::view::ViewConfig;
 /// use laravel::routing::Router;
 ///
 /// fn web(route: &mut Router) {
-///     route.get("/", || async { "Hello from Laravel Rust" });
+///     route.get("/", || async { "Hello from Laravel for Rust" });
 /// }
 ///
 /// fn main() -> ExitCode {
@@ -259,16 +268,17 @@ impl Application {
         self.shared.shutdown.cut_off();
     }
 
-    /// The application's encrypter.
+    /// The application's encrypter, built from `APP_KEY`, `APP_CIPHER`, and `APP_PREVIOUS_KEYS`.
     ///
     /// # Errors
     ///
-    /// Fails when the application has no encryption key.
+    /// Fails when the application has no encryption key, or a key isn't valid for the cipher.
     pub fn encrypter(&self) -> Result<&Encrypter, KeyError> {
         self.shared.encrypter.as_ref().map_err(Clone::clone)
     }
 
-    /// The underlying Axum router, to serve the application yourself.
+    /// The underlying Axum router, to serve the application yourself. Call
+    /// [`boot`](Self::boot) before serving it.
     pub fn into_router(self) -> axum::Router {
         self.router
     }
@@ -277,7 +287,7 @@ impl Application {
         &self.router
     }
 
-    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from serving
+    /// The problems with the `#[laravel::auth::page(..)]` handlers, which stop the application from serving
     /// requests. Console commands run without checking them, so `migrate` works before the pages
     /// exist.
     pub(crate) fn check_auth_pages(&self) -> Result<(), StartupError> {
@@ -346,6 +356,9 @@ impl ApplicationBuilder {
     /// | `FEATURE_STORE` | `memory` |
     /// | `BCRYPT_ROUNDS` | `4` |
     /// | `QUEUE_CONNECTION` | `sync` |
+    ///
+    /// The `testing` environment also sends every queued job to the default connection, even a
+    /// job that names its own, so queued work runs during the test.
     ///
     /// To set other variables, or replace these, use
     /// [`with_env`](Self::with_env) or [`with_envs`](Self::with_envs).
@@ -655,7 +668,7 @@ impl ApplicationBuilder {
     /// ```
     ///
     /// When the application boots, it borrows a numbered copy of the default connection's
-    /// database, such as `laravel_test_1`, that no other running test uses. Laravel Rust creates
+    /// database, such as `laravel_test_1`, that no other running test uses. Laravel creates
     /// the copy if it doesn't exist. It rebuilds the copy as `migrate:fresh` does when the
     /// migrations changed or a previous test committed to it. Each connection runs the test on one
     /// physical connection, inside a transaction that's never committed. The application's own
@@ -758,8 +771,9 @@ impl ApplicationBuilder {
     /// Fails when environment variables are invalid for their settings,
     /// such as `APP_DEBUG=maybe`, or when routes are invalid, such as two
     /// routes for the same method and URI. Each error lists every problem of
-    /// its kind. Building also checks console commands, scheduled tasks, log
-    /// channels, the session driver, and cache stores. See [`StartupError`].
+    /// its kind. Building also checks console commands, scheduled tasks, ticks,
+    /// log channels, drivers, queue and mail settings, and more. Each
+    /// [`StartupError`] variant names one check.
     pub fn try_create(self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
         crate::tls::install_crypto_provider();
@@ -856,10 +870,6 @@ fn register(
     crate::hash::valid_rounds(config.hashing.rounds).map_err(StartupError::Hashing)?;
 
     registrar.commands.validate().map_err(StartupError::Commands)?;
-    registrar
-        .schedule
-        .validate(&registrar.commands)
-        .map_err(StartupError::Schedule)?;
     let schedule = std::mem::take(&mut registrar.schedule);
     registrar.instance(schedule);
     registrar.ticks.validate().map_err(StartupError::Ticks)?;
@@ -969,11 +979,21 @@ fn assemble(
     shared.services.insert(Arc::new(crate::auth::social::Fakes::default()));
     shared.services.insert(Arc::new(crate::notification::Fakes::default()));
     if !queue_bound {
-        let manager = crate::queue::QueueManager::new(&shared.config.queue, queue, shared.services.container());
+        let manager = crate::queue::QueueManager::new(
+            &shared.config.queue,
+            queue,
+            shared.services.container(),
+            shared.config.app.env == crate::config::app::Environment::Testing,
+        );
         shared.services.insert(Arc::new(manager));
     }
     crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
-    Schedule::check_dependencies(&shared).map_err(StartupError::Schedule)?;
+    shared
+        .services
+        .built::<Schedule>()
+        .expect("the application registers its schedule")
+        .check(&shared)
+        .map_err(StartupError::Schedule)?;
     let router = middleware.global.apply_to_router(router);
     let kernel = Kernel {
         app: Arc::clone(&shared),
@@ -1051,7 +1071,7 @@ pub enum StartupError {
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
-    /// Two handlers are marked as the same `#[auth::page(..)]`. Serving requests also fails when no
+    /// Two handlers are marked as the same `#[laravel::auth::page(..)]`. Serving requests also fails when no
     /// route uses a marked handler, a page's route lacks a parameter its links fill, or the
     /// verification pages and `MustVerifyEmail` don't come together.
     #[error("the application's authentication pages are invalid:\n  - {}", .0.join("\n  - "))]

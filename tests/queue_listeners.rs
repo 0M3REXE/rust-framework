@@ -452,3 +452,34 @@ async fn background_dispatch_queues_listeners_once_the_transaction_commits() {
     assert_eq!(during, Vec::<i64>::new(), "the job waits for the commit");
     assert_eq!(queued, [2], "the rolled-back order queues nothing");
 }
+
+#[tokio::test]
+async fn tests_run_queued_listeners_inline_even_on_their_own_connection() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|services| {
+            services.instance(Records::default());
+        })
+        .create();
+
+    let error = app
+        .listener(
+            RewardGiftCard,
+            OrderPlaced {
+                order_id: 7,
+                total: 5000,
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.to_string(), "the gift card service is down");
+    assert_eq!(
+        app.resolve::<Records>().await.all(),
+        [
+            "middleware for 7",
+            "gift card for 7",
+            "gift card for 7 failed: the gift card service is down",
+        ]
+    );
+}

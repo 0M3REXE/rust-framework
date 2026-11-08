@@ -40,7 +40,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         }
 
         impl #name {
-            /// Read the section from the environment, over its defaults.
+            /// Reads the section from the environment, over its defaults.
             ///
             /// | Field | Variable | Default |
             /// | --- | --- | --- |

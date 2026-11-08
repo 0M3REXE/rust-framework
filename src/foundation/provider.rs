@@ -140,6 +140,22 @@ pub struct Provider {
 
 /// The application's service providers, in the order they run. Packages'
 /// providers usually come first, then any of the application's own.
+///
+/// ```
+/// use laravel::foundation::ServiceProvider;
+///
+/// pub struct StripeServiceProvider;
+///
+/// impl ServiceProvider for StripeServiceProvider {}
+///
+/// let app = laravel::Application::configure()
+///     .with_providers(|providers| {
+///         providers.add(StripeServiceProvider);
+///     })
+///     .create();
+///
+/// assert_eq!(app.providers().names().len(), 1);
+/// ```
 #[derive(Default, Clone)]
 pub struct Providers(Vec<Provider>);
 

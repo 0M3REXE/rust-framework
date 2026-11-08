@@ -8,15 +8,14 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::embed::Embedded;
 
-/// Finds view files by name.
+/// Finds view files by name, for engines that resolve the templates a template refers to, from
+/// [`Template::finder`](super::Template::finder).
 ///
-/// Names use dots for directories, and leave out the extension:
-/// `users.index` is `resources/views/users/index.html`, or the file with
-/// another registered extension, tried in order. A name may also be a path
-/// with its extension, such as `users/index.html`. Views of a namespace,
-/// such as a package's, are named like `billing::invoice`. An
-/// application overrides them with its own files in
-/// `resources/views/vendor/billing`.
+/// Names use dots for directories, and leave out the extension: `users.index` is
+/// `resources/views/users/index.html`, or the file with another registered extension, tried in
+/// order. A name may also be a path with its extension, such as `users/index.html`. Views of a
+/// namespace, such as a package's, are named like `billing::invoice`. An application overrides
+/// them with its own files in `resources/views/vendor/billing`.
 pub struct ViewFinder {
     directory: PathBuf,
     namespaces: BTreeMap<String, ViewSource>,
@@ -25,8 +24,8 @@ pub struct ViewFinder {
     found: Option<RwLock<HashMap<String, Arc<ViewFile>>>>,
 }
 
-/// Where a namespace's views are: a directory, or files embedded in the
-/// binary with [`embed!`](crate::embed!), as a package's are.
+/// Where a namespace's views are: a directory, or files embedded in the binary with
+/// [`embed!`](crate::embed!), as a package's are.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ViewSource {
@@ -72,8 +71,8 @@ pub struct ViewFile {
 }
 
 impl ViewFile {
-    /// The file's contents: from the binary when it's embedded, and
-    /// otherwise read from its path.
+    /// The file's contents, from the binary when it's embedded, and otherwise read from its
+    /// path.
     ///
     /// # Errors
     ///
@@ -123,8 +122,8 @@ pub enum ViewError {
         /// The files the finder looked for.
         tried: Vec<PathBuf>,
     },
-    /// The name is empty, has an empty part, as in `users..index`, or could
-    /// reach outside its views directory.
+    /// The name is empty, has an empty part, as in `users..index`, or could reach outside its
+    /// views directory.
     #[error("`{name}` isn't a view name: names are like `users.index`")]
     InvalidName {
         /// The name.
@@ -140,7 +139,7 @@ pub enum ViewError {
     },
     /// No engine is registered, so no view can be rendered.
     #[error(
-        "the view `{name}` can't be rendered: no view engine is registered; turn on Laravel Rust's `minijinja` \
+        "the view `{name}` can't be rendered: no view engine is registered; turn on Laravel's `minijinja` \
          feature, or register an engine with `views.engine(..)`"
     )]
     NoEngines {
@@ -174,12 +173,12 @@ impl ViewFinder {
         }
     }
 
-    /// Find a view's file, with any registered extension. Outside debug mode,
-    /// the finder finds each file once and then shares it, rather than copying it.
+    /// Find a view's file, with any registered extension. Outside debug mode, the finder looks
+    /// each name up once and then returns the same file.
     ///
     /// # Errors
     ///
-    /// Fails when the name isn't valid, or no file has it.
+    /// Fails when the name isn't valid, its namespace isn't registered, or no file has it.
     pub fn find(&self, name: &str) -> Result<Arc<ViewFile>, ViewError> {
         if let Some(found) = self.cached(name) {
             return Ok(found);
@@ -197,13 +196,12 @@ impl ViewFinder {
         Ok(found)
     }
 
-    /// Find a view's file with one of the given extensions. An engine uses this
-    /// to find the templates a template refers to, which must have the engine's
-    /// own extensions.
+    /// Find a view's file with one of the given extensions. An engine uses this to find the
+    /// templates a template refers to, which must have the engine's own extensions.
     ///
     /// # Errors
     ///
-    /// Fails when the name isn't valid, or no file has it.
+    /// Fails when the name isn't valid, its namespace isn't registered, or no file has it.
     pub fn find_with(&self, name: &str, extensions: &[&str]) -> Result<ViewFile, ViewError> {
         self.search(name, extensions)
     }

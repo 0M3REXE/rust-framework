@@ -1,6 +1,9 @@
-//! The cache: named stores of typed values, each kept by a driver.
+//! Store slow results, such as a report or an API response, and read them back on later requests.
 //!
-//! The helpers use the default store, which `CACHE_STORE` names. [`store`] picks another store by name:
+//! The cache keeps typed values in named stores, each backed by a driver: `memory`, `database`,
+//! `redis`, `failover`, `discard`, or one you register with [`Drivers::extend`]. The functions in
+//! this module use the default store, which `CACHE_STORE` names, and [`store`] picks another store
+//! by name. [`lock`] gives you an atomic lock that every process using the store shares.
 //!
 //! ```no_run
 //! # #[derive(serde::Serialize, serde::Deserialize)] struct User;
@@ -22,6 +25,9 @@
 //! The cache manager creates each store on first use. A store connects to its backend only when
 //! it first reads or writes a value, so an unreachable database never stops the application from
 //! booting.
+//!
+//! The [cache guide](https://github.com/laravel/rust-framework/blob/main/docs/cache.md) covers
+//! configuration, locks, and testing.
 
 #[cfg(feature = "database")]
 mod database;
@@ -117,7 +123,9 @@ impl CacheManager {
     ///
     /// # Errors
     ///
-    /// Fails when no store has the name, or its configuration is invalid.
+    /// Fails when no store has the name, or when its configuration is invalid, such as a database
+    /// store whose table name isn't an identifier. A store whose driver needs a Cargo feature that
+    /// isn't enabled fails on its first operation instead.
     pub fn store(&self, name: &str) -> Result<Repository> {
         let (id, store) = self.resolve(name)?;
 
@@ -191,8 +199,8 @@ impl CacheManager {
         Err(crate::abort_with(500, message))
     }
 
-    /// Add or replace a store of your own, such as one a package provides. Repositories
-    /// already handed out keep the store they had.
+    /// Adds a store under `name`, or replaces the store with that name. Repositories already
+    /// handed out keep the store they had.
     ///
     /// ```
     /// use laravel::{Application, cache::{MemoryStore, CacheManager}};

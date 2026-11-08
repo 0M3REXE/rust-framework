@@ -7,7 +7,7 @@ use super::{Address, Attachment, Email, Recipients, TransportOption};
 use crate::view::{Format, Html, View};
 use crate::{Error, Result};
 
-/// An email the application sends: a struct that builds a [`Message`].
+/// A kind of email the application sends, as a struct that builds a [`Message`].
 ///
 /// ```
 /// use laravel::mail::{Mailable, Message};
@@ -34,7 +34,7 @@ use crate::{Error, Result};
 /// [`Message`] implements `Mailable` too, for email that needs no struct of its own. To pass a
 /// struct's fields to a view without writing `build`, derive [`Mailable`](macro@super::Mailable).
 pub trait Mailable: Send + 'static {
-    /// The message to send.
+    /// Build the message to send.
     ///
     /// # Errors
     ///
@@ -49,12 +49,14 @@ impl Mailable for Message {
     }
 }
 
-/// An email's sender, recipients, subject, bodies, and attachments, before Laravel Rust renders
+/// An email's sender, recipients, subject, bodies, and attachments, before Laravel renders
 /// and checks it.
 ///
-/// Every method is infallible. Rendering checks the addresses and headers, and renders the views,
-/// when the email is sent or queued. Each inline image needs a content ID of its own. A send needs
-/// at least one recipient, but no body, because a Resend template can supply one.
+/// The builder methods don't fail. When the email is sent or queued, rendering renders the views
+/// and checks the addresses, headers, tags, and attachments, and the send fails on the first
+/// problem. Each inline image needs a content ID of its own. A send needs at least one recipient,
+/// but no body, because a Resend template can supply one. Without a sender, the email comes from
+/// `MAIL_FROM_ADDRESS`. Without a subject, its subject is empty.
 ///
 /// ```
 /// use laravel::mail::{Attachment, Message};
@@ -94,12 +96,12 @@ pub(super) struct Envelope {
 }
 
 impl Message {
-    /// An empty message.
+    /// Create an empty message.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The sender. Replaces the configured `MAIL_FROM_ADDRESS` for this email.
+    /// Set the sender, in place of `MAIL_FROM_ADDRESS`.
     pub fn from(mut self, address: impl Into<Address>) -> Self {
         self.from = Some(address.into());
         self
@@ -129,19 +131,20 @@ impl Message {
         self
     }
 
-    /// The subject.
+    /// Set the subject.
     pub fn subject(mut self, subject: impl Into<String>) -> Self {
         self.subject = Some(subject.into());
         self
     }
 
-    /// The HTML body: a [`View`], or markup as a string.
+    /// Set the HTML body to a [`View`], or to markup as a string. It replaces the HTML body that
+    /// [`view`](Self::view) sets.
     pub fn html(mut self, body: impl Into<Body>) -> Self {
         self.html = Some(body.into());
         self
     }
 
-    /// The plain text body: a string, or a [`View`]. Replaces the text body that
+    /// Set the plain text body to a string or a [`View`]. It replaces the text body that
     /// [`view`](Self::view) generates. A view passed here displays its data as it is, without
     /// escaping HTML, so `Q&A` stays `Q&A`.
     pub fn text(mut self, body: impl Into<Body>) -> Self {
@@ -149,7 +152,7 @@ impl Message {
         self
     }
 
-    /// The HTML body, and a plain text body generated from the same view.
+    /// Set the HTML body to a view, and generate the plain text body from the same view.
     ///
     /// The view renders twice. The first render is the HTML body. In the second, the template
     /// global `mail_text` is true, so the components in `laravel::mail.components` give simpler
@@ -199,15 +202,16 @@ impl Message {
         self
     }
 
-    /// Add a header, such as `List-Unsubscribe`. Headers that the message sets itself, such as
-    /// `From` and `Subject`, are rejected when the email renders.
+    /// Add a header, such as `List-Unsubscribe`. The name must be printable ASCII without spaces or
+    /// colons. A header that comes from the message's own fields, such as `From` or `Subject`,
+    /// fails the send.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
         self
     }
 
     /// Add a tag that the provider stores with the email, for filtering and webhooks. Names and
-    /// values may contain ASCII letters, digits, `_`, and `-`, up to 256 bytes each.
+    /// values are each 1 to 256 ASCII letters, digits, `_`, or `-`.
     pub fn tag(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.tags.push((name.into(), value.into()));
         self

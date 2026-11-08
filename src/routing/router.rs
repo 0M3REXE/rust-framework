@@ -14,9 +14,7 @@ use crate::head::Head;
 use crate::http::redirect::Redirect;
 use crate::http::{IntoMiddleware, MiddlewareGroup};
 
-/// Registers routes.
-///
-/// Route files are functions that receive a `Router`:
+/// Registers routes. Route files are functions that receive a `Router`:
 ///
 /// ```
 /// use laravel::routing::Router;
@@ -37,12 +35,16 @@ use crate::http::{IntoMiddleware, MiddlewareGroup};
 ///
 /// Handlers are async functions whose arguments are extractors, such as
 /// [`Request`](crate::http::Request), and whose return value is a response.
-/// Each route is identified by its handler. [`route(show_user, 1)`](crate::url::route)
+/// A route's handler identifies it: [`route(show_user, 1)`](crate::url::route)
 /// is the URL of the route that `show_user` handles.
 ///
 /// Write URIs as readable text. The router percent-encodes their static text the way browsers
 /// do, so `/café` matches `/caf%C3%A9`, and links use the encoded form. To match literal braces,
 /// write `{{` and `}}`, so `/{{draft}}` matches `/%7Bdraft%7D`.
+///
+/// A parameter ends its segment, though text may come before it, so `/users/user-{id}` is a
+/// valid URI and `/posts/{post}.html` isn't. Routing ignores a request's trailing slash, so
+/// `/users/` reaches the `/users` route.
 ///
 /// Optional parameters, such as `{page?}`, must be whole segments at the end of the URI. A route
 /// with optional parameters is one route for URL generation and `route:list`, so registering
@@ -133,7 +135,7 @@ impl Router {
         self.on(&[Method::OPTIONS], uri, handler)
     }
 
-    /// Register a route for `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS` requests.
+    /// Register a route for `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, and `OPTIONS` requests.
     #[track_caller]
     pub fn any<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
@@ -145,9 +147,9 @@ impl Router {
 
     /// Register a route for the given methods.
     ///
-    /// The methods must be ones the router supports: `GET`, `HEAD`, `POST`,
-    /// `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE` and `CONNECT`. Other
-    /// methods, or none, are reported when the application is created.
+    /// The router supports `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE`,
+    /// and `CONNECT`. The application fails to start if `methods` is empty or holds another
+    /// method.
     #[track_caller]
     pub fn on<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> &mut Route
     where
@@ -158,10 +160,11 @@ impl Router {
         self.push(route)
     }
 
-    /// Register a [resource](Resource)'s routes, from its name, such as `photos`, or
-    /// `photos.comments` for comments on a photo. Each action the resource handles gets its
-    /// conventional route. The [`resource!`](crate::routing::resource) macro calls this with a
-    /// module's handlers:
+    /// Register a [resource](Resource)'s routes under its name, such as `photos`, or
+    /// `photos.comments` for comments on a photo.
+    ///
+    /// Each action the resource handles gets its conventional route. The
+    /// [`resource!`](crate::routing::resource) macro calls this with a module's handlers:
     ///
     /// ```
     /// use laravel::routing::{Resource, Router};
@@ -200,11 +203,12 @@ impl Router {
         &self.attributes.prefix
     }
 
-    /// Redirect one URI to another with a `302 Found`. Parameters that the
-    /// destination names are filled in from the request's parameters, wherever
-    /// they appear, and each value is percent-encoded. A wildcard such as `{*slug}` keeps its
-    /// slashes. In an absolute destination, only the path, query string, and fragment take
-    /// parameters.
+    /// Redirect one URI to another with a `302 Found`, for any method.
+    ///
+    /// The redirect fills each parameter that the destination names from the request's
+    /// parameters, wherever it appears, and percent-encodes each value. A wildcard such as
+    /// `{*slug}` keeps its slashes. In an absolute destination, only the path, query string, and
+    /// fragment take parameters.
     ///
     /// ```
     /// use laravel::routing::Router;
@@ -217,8 +221,8 @@ impl Router {
     /// ```
     ///
     /// Write a parameter that's optional in the route as `{name?}` in the destination too. When the
-    /// request leaves it out, a placeholder that is a whole segment is dropped with its slash, so
-    /// `/old` redirects to `/posts`. A placeholder within a segment or in the query string becomes
+    /// request leaves it out, the redirect drops a placeholder that is a whole segment with its
+    /// slash, so `/old` redirects to `/posts`. A placeholder within a segment or in the query string becomes
     /// empty.
     ///
     /// The application fails to start if the destination names a parameter the route doesn't
@@ -229,7 +233,8 @@ impl Router {
         self.redirect_with(from, to, StatusCode::FOUND)
     }
 
-    /// Redirect one URI to another with a `301 Moved Permanently`.
+    /// Redirect one URI to another with a `301 Moved Permanently`, as [`redirect`](Self::redirect)
+    /// does.
     #[track_caller]
     pub fn permanent_redirect(&mut self, from: &str, to: &str) -> &mut Route {
         self.redirect_with(from, to, StatusCode::MOVED_PERMANENTLY)
@@ -252,7 +257,7 @@ impl Router {
     }
 
     /// Render a [view](crate::view::view) for `GET` and `HEAD` requests, for a page that needs no
-    /// handler of its own. The view receives no data of its own, only the data shared with every view.
+    /// handler of its own. The view receives only the data shared with every view.
     ///
     /// ```
     /// use laravel::routing::Router;
@@ -276,7 +281,7 @@ impl Router {
     }
 
     /// Render an [Inertia](crate::inertia) page for `GET` and `HEAD` requests, for a page that
-    /// needs no handler of its own. The page receives no props of its own, only the shared ones.
+    /// needs no handler of its own. The page receives only the shared props.
     ///
     /// ```
     /// use laravel::routing::Router;
@@ -300,14 +305,15 @@ impl Router {
         self.push(route)
     }
 
-    /// Handle requests that match no route and no file in `public/`,
-    /// instead of responding with a `404`. In a group with a prefix, the
-    /// fallback handles the URIs under that prefix. For example, a fallback in
-    /// the API's routes handles `/api/..`. The closest prefix wins. A fallback
-    /// accepts the same methods as [`any`](Self::any).
+    /// Handle requests that match no route and no file in `public/`, instead of responding with a
+    /// `404`.
     ///
-    /// Like other routes, a fallback can add or opt out of middleware. It has
-    /// no URL of its own, so [`url::route`](crate::url::route) doesn't link to it.
+    /// In a group with a prefix, the fallback handles the URIs under that prefix, so a fallback in
+    /// the API's routes handles `/api/...`. The longest matching prefix wins. A fallback accepts
+    /// the same methods as [`any`](Self::any).
+    ///
+    /// Like other routes, a fallback can add or opt out of middleware. It has no URL of its own,
+    /// so [`url::route`](crate::url::route) doesn't link to it.
     ///
     /// ```
     /// use laravel::http::middleware::PreventRequestForgery;
@@ -338,16 +344,17 @@ impl Router {
         RouteGroup::new(self).prefix(prefix)
     }
 
-    /// Group routes on a host, optionally capturing labels such as `{account}`.
+    /// Start a group of routes on a host, optionally capturing labels such as `{account}`.
     ///
-    /// A pattern is a host without a scheme or port. Matching is case-insensitive, ignores the
-    /// port, and uses the host that [trusted proxies](crate::http::MiddlewareConfig::trust_proxies)
-    /// report. Each parameter matches exactly one nonempty label, so `{account}.example.com`
-    /// doesn't match `example.com` or `a.b.example.com`, and captured labels are lowercase.
-    /// Parameter names must be distinct across the domain and the path.
+    /// A pattern is a host without a scheme or port. Matching ignores case and the port, and uses
+    /// the host that [trusted proxies](crate::http::MiddlewareConfig::trust_proxies) report. Each
+    /// parameter matches exactly one nonempty label, so `{account}.example.com` doesn't match
+    /// `example.com` or `a.b.example.com`. Captured labels are lowercase. Parameter names must be
+    /// distinct across the domain and the path.
     ///
     /// Routes with a domain take precedence over routes without one, which answer on every
     /// trusted host. Among routes with a domain, the first registered wins.
+    ///
     /// ```
     /// use laravel::routing::Router;
     ///
@@ -383,11 +390,13 @@ impl Router {
         RouteGroup::new(self).without_scoped_bindings()
     }
 
-    /// Group routes, sharing the attributes of the group they're in. Start a
-    /// group with [`prefix`](Self::prefix), [`domain`](Self::domain),
-    /// [`middleware`](Self::middleware), [`without_middleware`](Self::without_middleware),
-    /// [`without_scoped_bindings`](Self::without_scoped_bindings) or
-    /// [`with_head`](Self::with_head) to add attributes.
+    /// Group routes that share only the attributes of the enclosing group.
+    ///
+    /// To add attributes, start the group with [`prefix`](Self::prefix),
+    /// [`domain`](Self::domain), [`middleware`](Self::middleware),
+    /// [`without_middleware`](Self::without_middleware),
+    /// [`without_scoped_bindings`](Self::without_scoped_bindings), or
+    /// [`with_head`](Self::with_head) instead.
     pub fn group(&mut self, routes: impl FnOnce(&mut Self)) {
         RouteGroup::new(self).group(routes);
     }
@@ -422,7 +431,8 @@ impl Router {
     }
 }
 
-/// A group of routes being configured. Finish it with [`RouteGroup::group`].
+/// A group of routes being configured, from [`Router::prefix`] and the other group methods.
+/// Finish it with [`RouteGroup::group`].
 #[derive(Debug)]
 #[must_use = "a route group does nothing until `.group(..)` is called"]
 pub struct RouteGroup<'a> {
@@ -495,9 +505,8 @@ impl<'a> RouteGroup<'a> {
         self
     }
 
-    /// Opt the group's routes out of middleware of the given type, even if it
-    /// comes from an enclosing group or the `web` and `api` groups. Nested
-    /// groups inherit the exclusion.
+    /// Opt the group's routes out of middleware of type `M`, even if it comes from an enclosing
+    /// group or the `web` and `api` groups. Nested groups inherit the exclusion.
     ///
     /// ```
     /// use laravel::http::middleware::PreventRequestForgery;
@@ -539,7 +548,8 @@ impl<'a> RouteGroup<'a> {
     }
 }
 
-/// A registered route.
+/// A registered route, returned by the [`Router`] methods that register one, so you can chain
+/// route-specific settings onto it.
 #[derive(Debug)]
 pub struct Route {
     pub(crate) methods: Vec<Method>,
@@ -602,8 +612,7 @@ impl Route {
         self
     }
 
-    /// Merge head metadata into the route's, over its groups' metadata. It's named `with_head`
-    /// because `head` reads as the HTTP `HEAD` method.
+    /// Merge head metadata into the route's, over its groups' metadata.
     ///
     /// ```
     /// use laravel::head::Head;
@@ -616,15 +625,14 @@ impl Route {
     /// }
     /// ```
     ///
-    /// Handlers and middleware add to it with [`head::merge`](crate::head::merge), and their
-    /// metadata wins.
+    /// Handlers and middleware merge over it with [`head::merge`](crate::head::merge).
     pub fn with_head(&mut self, head: Head) -> &mut Self {
         self.head = std::mem::take(&mut self.head).overlay(head);
         self
     }
 
-    /// Opt the route out of middleware of the given type, even if it comes
-    /// from a group, such as `PreventRequestForgery` for a webhook.
+    /// Opt the route out of middleware of type `M`, even if it comes from a group, such as
+    /// `PreventRequestForgery` for a webhook.
     pub fn without_middleware<M: 'static>(&mut self) -> &mut Self {
         self.middleware.remove::<M>();
         self.excluded.push(TypeId::of::<M>());

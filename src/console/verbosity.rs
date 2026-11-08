@@ -1,7 +1,7 @@
-/// A command's output detail, selected by the global quiet and verbose flags.
+/// How much a command writes, selected by the global `-q` and `-v` flags.
 ///
-/// Levels are ordered, so a higher level includes messages from lower levels.
-/// Quiet suppresses ordinary output and progress, while errors remain visible.
+/// Levels are ordered from `Quiet` to `Debug`, and each level writes everything the levels below
+/// it write. `Quiet` writes only errors.
 ///
 /// ```no_run
 /// # fn example(console: &laravel::console::Console) {
@@ -11,16 +11,16 @@
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Verbosity {
-    /// Suppress ordinary output, with `-q` or `--quiet`.
+    /// Only errors, with `-q` or `--quiet`.
     Quiet,
-    /// Display ordinary output. This level is the default.
+    /// Ordinary output, the default.
     #[default]
     Normal,
-    /// Include additional details, with `-v`.
+    /// Also [`Console::verbose`](super::Console::verbose) lines, with `-v`.
     Verbose,
-    /// Include highly detailed output, with `-vv`.
+    /// Also [`Console::very_verbose`](super::Console::very_verbose) lines, with `-vv`.
     VeryVerbose,
-    /// Include debugging output, with `-vvv`.
+    /// Also [`Console::debug`](super::Console::debug) lines, with `-vvv` or more.
     Debug,
 }
 

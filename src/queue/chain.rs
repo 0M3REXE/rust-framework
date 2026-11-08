@@ -14,7 +14,6 @@ use super::fake::Dispatched;
 use super::payload::Payload;
 use super::queueable::ModelRows;
 use super::{Job, JobId, QueueManager};
-use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
 use crate::time::Moment;
 use crate::{Error, Result};
@@ -225,7 +224,7 @@ impl Chain {
             }
         };
         let (connection, _) = self.route(manager, &job.job)?;
-        if matches!(manager.connection(&connection)?, ConnectionConfig::Sync) {
+        if manager.runs_inline(&connection)? {
             self.jobs.insert(0, Link::Job(job));
             return Ok(Err(self));
         }
@@ -284,11 +283,14 @@ pub enum ChainDispatched {
 
 /// A chain of jobs on its way to the queue. Await it to dispatch its first step.
 ///
+/// Awaiting returns a [`ChainDispatched`] for the first step. See [`queue::chain`](super::chain)
+/// for when it fails or panics.
+///
 /// The queue dispatches each job once the job before it succeeds or deletes itself. A job that
 /// releases itself runs again before the chain continues. A job that fails for good stops the
-/// chain, and its worker calls the chain's [`catch`](Self::catch) callbacks with the error. Inside a database
-/// transaction, the chain waits for the transaction to commit, as a [`dispatch`](super::dispatch)
-/// does.
+/// chain, and its worker calls the chain's [`catch`](Self::catch) callbacks with the error.
+/// Inside a database transaction, the chain waits for the transaction to commit, as a
+/// [`dispatch`](super::dispatch) does.
 ///
 /// ```no_run
 /// # #[derive(laravel::queue::Queueable)] pub struct ProcessPodcast { pub podcast_id: i64 }
@@ -357,8 +359,10 @@ impl PendingChain {
     }
 
     /// Keep the chain's first job from running for a while, as `10.minutes()`, or until a time.
-    /// A chain starting with a batch can't have a delay.
     /// The jobs after it run as soon as the job before them finishes.
+    ///
+    /// Awaiting fails when the chain starts with a batch, and a batch fails when one of its jobs
+    /// is a chain with a delay.
     pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
         self

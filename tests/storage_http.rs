@@ -184,7 +184,7 @@ async fn mounts_serve_public_files_and_protect_nested_private_files() {
         .assert_ok()
         .assert_header("cache-control", "private, no-store")
         .assert_see("private contents");
-    app.get(&private.replace("invoice.txt", "other.txt"))
+    app.get(private.replace("invoice.txt", "other.txt"))
         .await
         .assert_not_found();
     app.travel(Duration::from_secs(61));
@@ -245,7 +245,7 @@ async fn signed_uploads_are_operation_bound_and_persist_before_success() {
         .json(serde_json::json!({"bad": true}))
         .await
         .assert_not_found();
-    app.put(&upload.url.replace("operation=upload", "operation=download"))
+    app.put(upload.url.replace("operation=upload", "operation=download"))
         .json(serde_json::json!({"bad": true}))
         .await
         .assert_not_found();

@@ -1,5 +1,11 @@
-//! Rate limiting: a number of attempts allowed within a span of time, counted in the default cache
-//! store.
+//! Rate limits for your own code, such as how many messages a user may send a minute or how many
+//! times someone may guess a password.
+//!
+//! [`attempt`] counts an attempt for a key and says whether it was within a [`Limit`]. [`check`],
+//! [`hit`], and [`clear`] split that into steps, for counting only some attempts. Counts live in
+//! the default cache store. To limit requests to a route, use the
+//! [`Throttle`](crate::http::middleware::Throttle) middleware. See the
+//! [rate limiting guide](https://github.com/laravel/rust-framework/blob/main/docs/rate-limiting.md).
 //!
 //! ```no_run
 //! use laravel::rate_limit::{self, Limit};
@@ -10,11 +16,10 @@
 //! ```
 //!
 //! A limit allows its attempts all at once, then gives them back one at a time: a limit of 60 a
-//! minute allows a burst of 60, then one more each second. A key never gets more attempts than the
-//! limit within any span of the limit's length, so a key that uses up `Limit::per_hour(1)` gets its
-//! next attempt exactly an hour later. An attempt over the limit doesn't count, so retrying doesn't
-//! make the wait longer. To limit requests to a route, use the
-//! [`Throttle`](crate::http::middleware::Throttle) middleware.
+//! minute allows a burst of 60, then one more each second. Over time, a key averages the limit,
+//! but within one span it may use the burst and the attempts it gets back meanwhile, almost twice
+//! the limit. A key that uses up `Limit::per_hour(1)` gets its next attempt exactly an hour later.
+//! An attempt over the limit doesn't count, so retrying doesn't make the wait longer.
 //!
 //! A key may be any string. The same key with different limits has separate counts.
 //!
@@ -144,7 +149,7 @@ impl Quota {
     }
 }
 
-/// An attempt over a [`Limit`]. As an error, it responds with a `429 Too Many Requests` and the
+/// The error for an attempt over a [`Limit`]. It responds with a `429 Too Many Requests` and the
 /// `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers.
 /// `Retry-After` is the number of seconds until the next attempt is allowed, and
 /// `X-RateLimit-Reset` is that time as a Unix timestamp.
@@ -189,9 +194,10 @@ impl TooManyAttempts {
     }
 }
 
-/// Count an attempt for the key, and say whether it was within the limit. An attempt over the
-/// limit doesn't count, so retrying doesn't make the wait longer. In a handler, `??` turns an
-/// attempt over the limit into a `429`:
+/// Count an attempt for the key if it's within the limit.
+///
+/// Returns the [`Quota`] left after the attempt, or [`TooManyAttempts`] without counting it. In a
+/// handler, `??` turns an attempt over the limit into a `429` response:
 ///
 /// ```no_run
 /// use laravel::rate_limit::{self, Limit};
@@ -203,7 +209,8 @@ impl TooManyAttempts {
 ///
 /// # Errors
 ///
-/// Fails when the cache store can't be read or written.
+/// Fails when the cache store can't be read or written, when it can't compare and swap, or with
+/// a `500` when other attempts for the key keep changing the count after 100 tries.
 ///
 /// # Panics
 ///
@@ -212,8 +219,10 @@ pub async fn attempt(key: &str, limit: Limit) -> Result<Result<Quota, TooManyAtt
     Bucket::new(key, limit).take(Take::IfAllowed).await
 }
 
-/// Say whether an attempt for the key would be within the limit, without counting one. Count the
-/// attempt later with [`hit`], such as only when a login fails.
+/// Say whether an attempt for the key would be within the limit, without counting one.
+///
+/// Returns the [`Quota`] left now, or [`TooManyAttempts`]. Count the attempt later with [`hit`],
+/// such as only when a login fails.
 ///
 /// # Errors
 ///
@@ -230,7 +239,8 @@ pub async fn check(key: &str, limit: Limit) -> Result<Result<Quota, TooManyAttem
 ///
 /// # Errors
 ///
-/// Fails when the cache store can't be written.
+/// Fails when the cache store can't be read or written, when it can't compare and swap, or with
+/// a `500` when other attempts for the key keep changing the count after 100 tries.
 ///
 /// # Panics
 ///
@@ -241,7 +251,8 @@ pub async fn hit(key: &str, limit: Limit) -> Result<()> {
     Ok(())
 }
 
-/// Forget the key's attempts, such as after a successful login.
+/// Forget the key's attempts against this limit, such as after a successful login. The key's
+/// counts for other limits stay.
 ///
 /// # Errors
 ///
