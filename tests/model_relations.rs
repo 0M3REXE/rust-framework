@@ -574,6 +574,126 @@ async fn a_tuple_of_relations_loads_each_with_one_query_per_level() -> laravel::
 }
 
 #[tokio::test]
+async fn load_missing_queries_only_the_models_that_dont_hold_the_relation() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let mut users = User::query().with_count(User::posts).order_by(User::id).get().await?;
+            users[0].load(User::posts).await?;
+
+            let ((), sql) = statements(async || {
+                users
+                    .load_missing(User::posts.query(|posts| posts.filter(Post::votes.lt(10))))
+                    .await
+            })
+            .await?;
+            assert_eq!(
+                sql,
+                [
+                    "select `posts`.*, `posts`.`user_id` as `laravel_through_key` from `posts` where `posts`.`votes` < \
+                     ? and `posts`.`user_id` in (?, ?)"
+                ]
+            );
+            let loaded: Vec<(&str, Vec<&str>, u64)> = users
+                .iter()
+                .map(|user| (user.name.as_str(), titles(&user.posts), user.posts.count()))
+                .collect();
+            assert_eq!(
+                loaded,
+                [
+                    ("Taylor", vec!["One", "Two", "Three"], 3),
+                    ("Abigail", vec!["Four"], 1),
+                    ("James", vec![], 0),
+                ]
+            );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn load_missing_loads_each_nested_level_into_the_models_that_dont_hold_it() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let only_a = User::posts.with(Post::comments.query(|comments| comments.filter(Comment::body.eq("a"))));
+            let mut users = User::query().with(only_a).filter(User::id.eq(1)).get().await?;
+            users.extend(User::query().with(User::posts).filter(User::id.eq(1)).get().await?);
+            users.extend(User::query().filter(User::id.eq(2)).get().await?);
+            users.extend(User::query().with(User::posts).filter(User::id.eq(3)).get().await?);
+
+            let ((), sql) = statements(async || users.load_missing(User::posts.with(Post::comments)).await).await?;
+            assert_eq!(
+                sql,
+                [
+                    "select `posts`.*, `posts`.`user_id` as `laravel_through_key` from `posts` where `posts`.`user_id` \
+                     in (?)",
+                    "select `comments`.*, `comments`.`post_id` as `laravel_through_key` from `comments` where \
+                     `comments`.`post_id` in (?, ?, ?, ?)",
+                ]
+            );
+            let comments: Vec<(&str, Vec<Vec<&str>>)> = users
+                .iter()
+                .map(|user| {
+                    let bodies = user
+                        .posts
+                        .iter()
+                        .map(|post| post.comments.iter().map(|comment| comment.body.as_str()).collect())
+                        .collect();
+                    (user.name.as_str(), bodies)
+                })
+                .collect();
+            assert_eq!(
+                comments,
+                [
+                    ("Taylor", vec![vec!["a"], vec![], vec![]]),
+                    ("Taylor", vec![vec!["a", "b", "c"], vec!["d"], vec![]]),
+                    ("Abigail", vec![vec![]]),
+                    ("James", vec![]),
+                ]
+            );
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn load_missing_runs_no_query_when_every_model_holds_the_relation() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            seed().await?;
+            let counted_tags = || {
+                User::posts
+                    .with(Post::comments)
+                    .query(|posts| posts.with_count(Post::tags))
+            };
+            let mut users = User::query().with(counted_tags()).get().await?;
+            let ((), sql) = statements(async || users.load_missing(counted_tags()).await).await?;
+            assert_eq!(sql, Vec::<String>::new());
+
+            let mut posts = Post::query()
+                .with((Post::user, Post::editor))
+                .order_by(Post::id)
+                .limit(2)
+                .get()
+                .await?;
+            let ((), sql) = statements(async || posts[1].load_missing((Post::user, Post::editor)).await).await?;
+            assert_eq!(sql, Vec::<String>::new());
+            assert!(posts[1].editor.is_none());
+
+            let mut post = Post::find_or_fail(1).await?;
+            let ((), sql) = statements(async || post.load_missing(Post::editor).await).await?;
+            assert_eq!(sql.len(), 1);
+            assert_eq!(post.editor.as_ref().map(|editor| editor.name.as_str()), Some("Abigail"));
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn chunked_reads_load_relations_into_each_page() -> laravel::Result<()> {
     app()
         .scope(async || {

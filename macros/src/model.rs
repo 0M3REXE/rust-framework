@@ -63,7 +63,7 @@ impl Parse for Options {
 
 /// The methods `#[model]` adds to the struct, and the methods of its builders besides the setters.
 /// A field can't share their names.
-const GENERATED: [&str; 22] = [
+const GENERATED: &[&str] = &[
     "query",
     "all",
     "find",
@@ -82,6 +82,7 @@ const GENERATED: [&str; 22] = [
     "fresh",
     "refresh",
     "load",
+    "load_missing",
     "without_relations",
     "delete_quietly",
     "fill",
@@ -514,6 +515,16 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 relations: impl ::laravel::model::IntoEager<Self>,
             ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
                 ::laravel::model::__load(::core::slice::from_mut(self), relations)
+            }
+
+            /// Load `relations` into this model when it doesn't hold them yet, as
+            /// `LoadRelations::load_missing` does.
+            #[track_caller]
+            #vis fn load_missing(
+                &mut self,
+                relations: impl ::laravel::model::IntoEager<Self>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
+                ::laravel::model::LoadRelations::load_missing(::core::slice::from_mut(self), relations)
             }
         }
 

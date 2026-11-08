@@ -412,6 +412,28 @@ let mut users = User::all().await?;
 users.load((User::posts, User::profile)).await?;
 ```
 
+`load` runs its query every time, and replaces what a model already holds. When some of your models may already hold a relationship, use `load_missing` instead. Say a helper renders posts with their authors, and some of its callers loaded the authors with `with`. `load_missing` loads the authors only into the posts that don't hold them yet, and runs no query when every post holds its author:
+
+```rust
+use laravel::inertia::{self, props};
+
+use crate::models::Post;
+
+pub async fn render_feed(mut posts: Vec<Post>) -> laravel::Result<inertia::Response> {
+    posts.load_missing(Post::user).await?;
+
+    inertia::render("Posts/Feed", props! { posts })
+}
+```
+
+A nested relationship loads the same way at each level. This loads the posts of the users that don't hold them yet, then the comments of every post that doesn't hold them yet, including the posts the users already held:
+
+```rust
+users.load_missing(User::posts.with(Post::comments)).await?;
+```
+
+A model that holds only a relationship's count from [`with_count`](#counting-related-rows) doesn't hold the relationship, so `load_missing` loads it. A constrained relationship's clauses apply only to the models that `load_missing` loads into. A model that already holds the relationship keeps it as it is, even when another query loaded it. To replace it, use `load`.
+
 <a name="reading-loaded-relationships"></a>
 ### Reading loaded relationships
 

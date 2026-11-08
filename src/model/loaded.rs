@@ -22,6 +22,12 @@ pub trait Slot<N>: Send + Sync + 'static {
 
     /// Hold the number of related rows.
     fn set_count(&mut self, _count: u64) {}
+
+    /// The related models the field holds, or `None` when the relation isn't loaded.
+    fn loaded_mut(&mut self) -> Option<&mut [N]>;
+
+    /// Whether the field holds a number of related rows.
+    fn is_counted(&self) -> bool;
 }
 
 #[track_caller]
@@ -227,6 +233,14 @@ macro_rules! single {
             fn set_count(&mut self, count: u64) {
                 self.count = Some(count);
             }
+
+            fn loaded_mut(&mut self) -> Option<&mut [N]> {
+                self.value.as_deref_mut().map(std::slice::from_mut)
+            }
+
+            fn is_counted(&self) -> bool {
+                self.count.is_some()
+            }
         }
 
         impl<N: Model> Slot<N> for $name<Option<N>> {
@@ -237,6 +251,14 @@ macro_rules! single {
 
             fn set_count(&mut self, count: u64) {
                 self.count = Some(count);
+            }
+
+            fn loaded_mut(&mut self) -> Option<&mut [N]> {
+                self.value.as_deref_mut().map(Option::as_mut_slice)
+            }
+
+            fn is_counted(&self) -> bool {
+                self.count.is_some()
             }
         }
     };
@@ -376,6 +398,14 @@ macro_rules! list {
 
             fn set_count(&mut self, count: u64) {
                 self.count = Some(count);
+            }
+
+            fn loaded_mut(&mut self) -> Option<&mut [N]> {
+                self.models.as_deref_mut()
+            }
+
+            fn is_counted(&self) -> bool {
+                self.count.is_some()
             }
         }
     };
