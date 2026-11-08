@@ -17,6 +17,7 @@
 //!
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -38,21 +39,21 @@ pub(crate) struct RefreshDatabase;
 pub(in crate::db) struct Refresh {
     connection: String,
     slot: Option<Slot>,
-    /// The seeders that have seeded the test's database: the slot's `seed_once` seeders, then the
+    /// The seeders that have seeded the test's database: the slot's `seed_once` seeders, and the
     /// ones the test ran.
-    seeded: Mutex<Vec<String>>,
+    seeded: Mutex<BTreeSet<String>>,
 }
 
 impl DatabaseManager {
-    /// The seeders that seeded the test's database before the test, or `None` outside a test that
-    /// refreshes the database.
-    pub(crate) fn seeded(&self) -> Option<Vec<String>> {
+    /// The seeders that have seeded the test's database, or `None` outside a test that refreshes
+    /// the database.
+    pub(crate) fn seeded(&self) -> Option<BTreeSet<String>> {
         let refresh = self.refresh.get()?;
         Some(refresh.seeded.lock().unwrap_or_else(PoisonError::into_inner).clone())
     }
 
-    /// Record seeders that a test ran, so later seeding in the test skips them.
-    pub(crate) fn add_seeded(&self, seeders: Vec<String>) {
+    /// Record seeders that seeded the test's database, so later seeding in the test skips them.
+    pub(crate) fn add_seeded(&self, seeders: BTreeSet<String>) {
         if let Some(refresh) = self.refresh.get() {
             refresh
                 .seeded
@@ -152,10 +153,10 @@ fn fingerprint(migrations: &Migrations, seed: Option<&__Seeder>) -> String {
 }
 
 /// Run the `seed_once` seeder, if there is one, and return the seeders that ran.
-async fn run_seed(seed: Option<&__Seeder>) -> Result<Vec<String>> {
+async fn run_seed(seed: Option<&__Seeder>) -> Result<BTreeSet<String>> {
     match seed {
-        Some(seed) => seeders::run((seed.run)(), Vec::new(), None).await,
-        None => Ok(Vec::new()),
+        Some(seed) => seeders::run((seed.run)(), BTreeSet::new(), None).await,
+        None => Ok(BTreeSet::new()),
     }
 }
 
@@ -170,7 +171,7 @@ fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
 /// fingerprint row. Returns `None` without a matching row, or when the database reports that it or
 /// the table doesn't exist, so the slot needs rebuilding. Errors reaching the server, such as a
 /// timeout, are the test's to report.
-async fn claim(connection: &AnyConnection, fingerprint: &str) -> Result<Option<Vec<String>>> {
+async fn claim(connection: &AnyConnection, fingerprint: &str) -> Result<Option<BTreeSet<String>>> {
     let seeded = crate::db::query!(
         connection,
         "SELECT seeded FROM refreshed_database WHERE fingerprint = {fingerprint}"
@@ -227,7 +228,7 @@ async fn rebuild(
     }
     drop_all(connection).await?;
     migrator.migrate(|_| {}).await?;
-    let seeded = run_seed(seed).await?.join(",");
+    let seeded = Vec::from_iter(run_seed(seed).await?).join(",");
     connection
         .query("CREATE TABLE refreshed_database (fingerprint VARCHAR(16) NOT NULL, seeded TEXT NOT NULL)")
         .statement()

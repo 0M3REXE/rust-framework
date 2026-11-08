@@ -160,25 +160,24 @@ pub async fn __seed(name: &'static str, without_events: bool, body: impl Future<
 }
 
 /// Run a seeder, and the seeders it calls, in one transaction on the default connection. The seeders
-/// in `ran` count as already run. Returns every seeder that ran, in name order.
+/// in `ran` count as already run. Returns them with every seeder that ran.
 ///
 /// The seeder's future is boxed, because seeders' futures are large in debug builds, and a run nests
 /// inside the boot, command, and test futures, which a test thread's 2 MiB stack can't hold.
 pub(crate) async fn run(
     seeder: BoxFuture<'static, Result<()>>,
-    ran: Vec<String>,
+    ran: BTreeSet<String>,
     finished: Option<UnboundedSender<Finished>>,
-) -> Result<Vec<String>> {
-    let base: BTreeSet<_> = ran.into_iter().collect();
+) -> Result<BTreeSet<String>> {
     let run = Arc::new(Run {
-        ran: Mutex::new(base.clone()),
+        ran: Mutex::new(ran),
         failed: AtomicBool::new(false),
         finished,
     });
     Box::pin(super::transaction(async |_| RUN.scope(Arc::clone(&run), seeder).await)).await?;
 
-    let ran = std::mem::take(&mut *run.ran.lock().unwrap_or_else(PoisonError::into_inner));
-    Ok(ran.difference(&base).cloned().collect())
+    let mut ran = run.ran.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok(std::mem::take(&mut *ran))
 }
 
 /// Seed a test's database, inside its transaction. The seeders that seeded the database before, with
@@ -189,14 +188,13 @@ pub(crate) async fn run(
 /// Fails without [`refresh_database`](crate::foundation::ApplicationBuilder::refresh_database), so a
 /// test never seeds a development database, or when the seeder fails.
 pub(crate) async fn seed_test(manager: &DatabaseManager, seeder: BoxFuture<'static, Result<()>>) -> Result<()> {
-    let Some(base) = manager.seeded() else {
+    let Some(seeded) = manager.seeded() else {
         return Err(crate::abort_with(
             500,
             "seeding a test needs `refresh_database`, so it can't write to your development database",
         ));
     };
-    let ran = run(seeder, base, None).await?;
-    manager.add_seeded(ran);
+    manager.add_seeded(run(seeder, seeded, None).await?);
     Ok(())
 }
 
@@ -255,7 +253,7 @@ impl Seed {
 /// Run a seeder for a console command, with a line for it and each seeder it calls as each finishes.
 pub(crate) async fn seed(seeder: &'static __Seeder, console: &mut Console) -> Result<()> {
     let (sender, mut receiver) = unbounded_channel();
-    let seeding = run((seeder.run)(), Vec::new(), Some(sender));
+    let seeding = run((seeder.run)(), BTreeSet::new(), Some(sender));
     let showing = async {
         while let Some(finished) = receiver.recv().await {
             let duration = console.muted(&elapsed(finished.duration));
