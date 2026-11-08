@@ -225,7 +225,7 @@ let posts = Post::factory().count(3).for_(Post::user, User::factory().unverified
 
 The first call gives all three posts to `user`. The second creates one unverified user and gives it all three posts. In both, the definition's `user: User::factory()` doesn't run, so no other user is created.
 
-`Post::user` is the relationship's typed method, as in `with(Post::user)`. A relationship of another model, or one that isn't a `#[belongs_to]`, fails to compile or panics with the fix.
+`Post::user` is the relationship's typed method, as in `with(Post::user)`. A relationship that isn't a `#[belongs_to]` of `Post` fails to compile, and so does a create such as `create!(User { .. })` in place of the model or factory. A create makes one user, while a factory makes a new one for each `create`.
 
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
@@ -238,7 +238,7 @@ let user = User::factory().has(User::posts, Post::factory().published().count(3)
 assert_eq!(user.posts.len(), 3);
 ```
 
-Each post's `user_id` is the new user's key. The models a factory creates come back holding the relationships it wrote, so `user.posts` reads the three posts without a `load` query. `has` nests, and it works after `count`:
+Each post's `user_id` is the new user's key. The models a factory creates come back holding the relationships it wrote, so `user.posts` reads the three posts without a `load` query, and each post's `user` reads the new user. `has` nests, and it works after `count`:
 
 ```rust
 let users = User::factory()
@@ -249,6 +249,12 @@ let users = User::factory()
 ```
 
 This creates 5 users, 15 posts, and 30 comments in one transaction. `has` takes only a factory of the relationship's model, so `has(User::posts, Comment::factory())` fails to compile.
+
+A `#[has_one]` relationship holds one model, so `has` takes one factory through it, not `count` of one:
+
+```rust
+let user = User::factory().has(User::profile, Profile::factory()).create().await?;
+```
 
 <a name="belongs-to-many"></a>
 ### Belongs to many

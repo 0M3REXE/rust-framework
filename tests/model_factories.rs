@@ -1,7 +1,7 @@
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, create, factory, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -17,6 +17,8 @@ pub struct User {
     pub updated_at: Timestamp,
     #[has_many]
     pub posts: HasMany<Post>,
+    #[has_one]
+    pub first_post: HasOne<Option<Post>>,
 }
 
 #[model]
@@ -303,6 +305,19 @@ async fn has_creates_children_that_the_new_models_hold() -> laravel::Result<()> 
                     .all(|post| post.user_id == users[0].id && post.published_at.is_some())
             );
             assert!(users[1].posts.iter().all(|post| post.comments.len() == 2));
+            for user in &users {
+                assert!(
+                    user.posts
+                        .iter()
+                        .all(|post| post.user.id == user.id && post.user.name == user.name)
+                );
+            }
+            assert!(
+                users[0].posts[0]
+                    .comments
+                    .iter()
+                    .all(|comment| comment.post.id == users[0].posts[0].id)
+            );
             assert_eq!(count("posts").await?, 6);
             assert_eq!(count("comments").await?, 12);
             // Two users, plus one author for each comment from the comment factory's definition. The
@@ -529,4 +544,32 @@ async fn model_assertions_find_a_models_row_by_its_key() -> laravel::Result<()> 
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn has_one_creates_one_model_that_holds_its_parent() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+
+            let user = User::factory().has(User::first_post, Post::factory()).create().await?;
+
+            let post = user.first_post.as_ref().expect("the user holds its post");
+            assert_eq!((post.user_id, post.user.id), (user.id, user.id));
+            assert_eq!(count("posts").await?, 1);
+
+            // `User` has many posts too, so only the runtime check catches `count` here...
+            let counted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                User::factory().has(User::first_post, Post::factory().count(2))
+            }));
+            let message = counted.unwrap_err();
+            let message = message.downcast_ref::<String>().map(String::as_str).unwrap_or_default();
+            assert!(
+                message.contains("is a `#[has_one]` relation, so `has` takes one factory"),
+                "{message}"
+            );
+
+            Ok(())
+        })
+        .await
 }

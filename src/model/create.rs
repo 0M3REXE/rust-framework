@@ -204,9 +204,18 @@ impl<M: Model> CreateBuilder<M> {
         let list = Arc::new(Mutex::new(Vec::new()));
         self.collected.push((id, Box::new(Arc::clone(&list))));
         let definition = relation.__relation();
+        let inverse = definition.inverse();
         let held = Arc::clone(&list);
         self.holds.push(Box::new(move |model| {
-            definition.put(model, std::mem::take(&mut *lock(&held)))
+            let mut related = std::mem::take(&mut *lock(&held));
+            // Each child holds its parent, without the parent's own relations, which hold the child...
+            if let Some(inverse) = inverse {
+                let parent = model.__without_relations();
+                for child in &mut related {
+                    inverse.put(child, vec![parent.clone()])?;
+                }
+            }
+            definition.put(model, related)
         }));
         list
     }

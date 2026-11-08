@@ -17,7 +17,7 @@ use super::faker::{Faker, UniqueValues};
 use super::many_to_many::runs;
 use super::query::__query;
 use super::relation::{Relation, RelationQuery};
-use super::{ManyToMany, Model};
+use super::{__BelongsToRelation, __Has, __HasMany, ManyToMany, Model};
 use crate::Result;
 use crate::context::Context;
 use crate::db::{Builder, Values};
@@ -65,16 +65,36 @@ impl<M: Model> Factory<M> {
         self.step(move |create, fake, _, _| state(create.into(), fake).into())
     }
 
-    /// Create `children` with each row, through `relation`: a factory, or `count` of one. Through a
-    /// `#[belongs_to_many]` relation, `children` may also be models that exist, and a pair of
-    /// either and the values of their join rows, such as `(&tags, db::values! { pinned: true })`.
+    /// Create `children` with each row, through `relation`: a factory, or `count` of one through a
+    /// `#[has_many]` or `#[belongs_to_many]` relation. Through a `#[belongs_to_many]` relation,
+    /// `children` may also be models that exist, and a pair of either and the values of their join
+    /// rows, such as `(&tags, db::values! { pinned: true })`. Each created child holds the new row
+    /// in its `#[belongs_to]` relation back to it, when its model declares one.
+    ///
+    /// # Panics
+    /// The compiler rejects a relation and children that don't fit, except when the model has
+    /// relations of several kinds to the same model. Then this panics when `relation` is a
+    /// `#[belongs_to]` relation, or a `#[has_one]` relation and `children` is `count` of a factory.
+    #[track_caller]
     pub fn has<R, Q, C>(self, relation: R, children: C) -> Self
     where
         R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
         Q: ChildrenQuery<M>,
-        C: IntoChildren<Q>,
+        C: IntoChildren<M, Q>,
     {
+        let definition = relation.__relation();
+        assert!(
+            !definition.sets_parent(),
+            "`{}` is a `#[belongs_to]` relation, so `has` can't create its model; give the parent with `for_`",
+            definition.name()
+        );
         let children = children.__children();
+        assert!(
+            !definition.holds_one() || children.count == 1,
+            "`{}` is a `#[has_one]` relation, so `has` takes one factory, not `count({})` of one",
+            definition.name(),
+            children.count
+        );
         self.step(move |create, _, scope, _| Q::__create(create, relation, &children, scope))
     }
 
@@ -82,13 +102,10 @@ impl<M: Model> Factory<M> {
     /// reference to one, or a factory, which creates one model for every row of a `create`.
     ///
     /// # Panics
-    /// Panics when `relation` isn't a `#[belongs_to]` relation.
+    /// The compiler rejects a relation that isn't `#[belongs_to]`, except when the model also has
+    /// a `#[belongs_to]` relation to the same model. Then this panics.
     #[track_caller]
-    pub fn for_<R, N>(self, relation: R, parent: impl IntoParent<N>) -> Self
-    where
-        R: Relation<M, Related = N>,
-        N: Model,
-    {
+    pub fn for_<R: __BelongsToRelation<M>>(self, relation: R, parent: impl ForParent<R::Related>) -> Self {
         let definition = relation.__relation();
         assert!(
             definition.sets_parent(),
@@ -97,7 +114,7 @@ impl<M: Model> Factory<M> {
         );
         static SHARED: AtomicU64 = AtomicU64::new(0);
         let id = SHARED.fetch_add(1, Ordering::Relaxed);
-        let parent = Arc::new(Shared::new(parent.__parent()));
+        let parent = Arc::new(parent.__for_parent());
         self.step(move |create, _, scope, _| {
             definition
                 .set_parent(create, parent.get(scope, id))
@@ -157,10 +174,18 @@ impl<M: Model> Factory<M> {
 
     #[doc(hidden)]
     pub fn __parent(self) -> Parent<M> {
-        if let Some(model) = Scope::current().recycled.pick::<M>() {
-            return Parent::Model(model);
+        match self.recycled_or_make() {
+            Ok(model) => Parent::Model(model),
+            Err(make) => Parent::Factory(make),
         }
-        Parent::Factory(Arc::new(move |scope| self.build(scope, 0).run()))
+    }
+
+    /// A recycled model of the scope that's building, or the create of a model.
+    fn recycled_or_make(self) -> std::result::Result<M, MakeFactory<M>> {
+        match Scope::current().recycled.pick::<M>() {
+            Some(model) => Ok(model),
+            None => Err(Arc::new(move |scope| self.build(scope, 0).run())),
+        }
     }
 
     fn step(
@@ -242,26 +267,27 @@ impl<M: Model> Many<M> {
     }
 
     /// Create `children` with each row, as [`Factory::has`] does.
+    ///
+    /// # Panics
+    /// Panics as [`Factory::has`] does.
+    #[track_caller]
     pub fn has<R, Q, C>(self, relation: R, children: C) -> Self
     where
         R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
         Q: ChildrenQuery<M>,
-        C: IntoChildren<Q>,
+        C: IntoChildren<M, Q>,
     {
-        self.map(|factory| factory.has(relation, children))
+        let factory = self.factory.has(relation, children);
+        Self { factory, ..self }
     }
 
     /// Give each row `parent`, as [`Factory::for_`] does. A factory creates one model, which every
     /// row belongs to.
     ///
     /// # Panics
-    /// Panics when `relation` isn't a `#[belongs_to]` relation.
+    /// Panics as [`Factory::for_`] does.
     #[track_caller]
-    pub fn for_<R, N>(self, relation: R, parent: impl IntoParent<N>) -> Self
-    where
-        R: Relation<M, Related = N>,
-        N: Model,
-    {
+    pub fn for_<R: __BelongsToRelation<M>>(self, relation: R, parent: impl ForParent<R::Related>) -> Self {
         let factory = self.factory.for_(relation, parent);
         Self { factory, ..self }
     }
@@ -402,47 +428,68 @@ impl Scope {
 }
 
 /// The parent that `for_` gives each row.
-enum Shared<N: Model> {
+#[doc(hidden)]
+pub enum Shared<N: Model> {
     Model(N),
     /// A factory, which creates one parent for the rows of each create, with that create's scope.
     Factory(MakeFactory<N>),
-    /// A create, which creates one parent the first time.
-    Once(Arc<OnceCell<N>>, Arc<Mutex<Option<BoxFuture<'static, Result<N>>>>>),
 }
 
-/// The create of a shared parent, which runs at most once.
-type MakeParent<N> = Box<dyn FnOnce() -> BoxFuture<'static, Result<N>> + Send>;
-
-impl<N: Model> Shared<N> {
-    fn new(parent: Parent<N>) -> Self {
-        match parent {
-            Parent::Model(model) => Self::Model(model),
-            Parent::Factory(make) => Self::Factory(make),
-            Parent::Later(create) => Self::Once(Arc::new(OnceCell::new()), Arc::new(Mutex::new(Some(create)))),
+impl<N: Model> fmt::Debug for Shared<N> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Model(_) => formatter.write_str("Model"),
+            Self::Factory(_) => formatter.write_str("Factory"),
         }
     }
+}
 
+impl<N: Model> Shared<N> {
     fn get(&self, scope: &Scope, id: u64) -> Parent<N> {
-        let (cell, make): (Arc<OnceCell<N>>, MakeParent<N>) = match self {
-            Self::Model(model) => return Parent::Model(model.clone()),
+        match self {
+            Self::Model(model) => Parent::Model(model.clone()),
             Self::Factory(make) => {
                 let make = Arc::clone(make);
                 let scope = scope.clone();
-                (scope.shared(id), Box::new(move || make(&scope)))
+                let cell = scope.shared(id);
+                Parent::Later(Box::pin(
+                    async move { cell.get_or_try_init(|| make(&scope)).await.cloned() },
+                ))
             }
-            Self::Once(cell, create) => {
-                let create = Arc::clone(create);
-                (
-                    Arc::clone(cell),
-                    Box::new(move || {
-                        create.lock().unwrap_or_else(PoisonError::into_inner).take().expect(
-                            "a create passed to `for_` makes its model once; pass a factory to create one per `create`",
-                        )
-                    }),
-                )
-            }
-        };
-        Parent::Later(Box::pin(async move { cell.get_or_try_init(make).await.cloned() }))
+        }
+    }
+}
+
+/// A parent that [`Factory::for_`] gives every row: a model, a reference to one, or a factory,
+/// which creates one model for the rows of each `create`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be the parent of every row",
+    label = "expected a model, a reference to one, or a factory",
+    note = "a create makes its model once; pass the factory, which `for_` runs for each `create`"
+)]
+pub trait ForParent<N: Model> {
+    #[doc(hidden)]
+    fn __for_parent(self) -> Shared<N>;
+}
+
+impl<N: Model> ForParent<N> for N {
+    fn __for_parent(self) -> Shared<N> {
+        Shared::Model(self)
+    }
+}
+
+impl<N: Model> ForParent<N> for &N {
+    fn __for_parent(self) -> Shared<N> {
+        Shared::Model(self.clone())
+    }
+}
+
+impl<N: Model> ForParent<N> for Factory<N> {
+    fn __for_parent(self) -> Shared<N> {
+        match self.recycled_or_make() {
+            Ok(model) => Shared::Model(model),
+            Err(make) => Shared::Factory(make),
+        }
     }
 }
 
@@ -571,6 +618,8 @@ type ChildCreates<N> = Arc<dyn Fn(&Scope) -> Vec<CreateBuilder<N>> + Send + Sync
 /// The related models that [`Factory::has`] creates or attaches for each row.
 #[doc(hidden)]
 pub struct Children<N: Model> {
+    /// How many related models there are for each row.
+    count: usize,
     /// The creates of the related models, for one row.
     creates: Option<ChildCreates<N>>,
     /// Models that exist, to attach.
@@ -591,6 +640,7 @@ impl<N: Model> fmt::Debug for Children<N> {
 impl<N: Model> Children<N> {
     fn created(count: usize, factory: Factory<N>) -> Self {
         Self {
+            count,
             creates: Some(Arc::new(move |scope| {
                 (0..count).map(|index| factory.build(scope, index)).collect()
             })),
@@ -601,6 +651,7 @@ impl<N: Model> Children<N> {
 
     fn existing(models: Vec<N>) -> Self {
         Self {
+            count: models.len(),
             creates: None,
             existing: Arc::new(models),
             values: None,
@@ -608,69 +659,75 @@ impl<N: Model> Children<N> {
     }
 }
 
-/// The related models that [`Factory::has`] takes through a relation whose method returns `Q`: a
-/// factory, or `count` of one. Through a `#[belongs_to_many]` relation, also models that exist,
-/// and a pair of either and the values of their join rows.
+/// The related models that [`Factory::has`] takes through a relation of `P` whose method returns
+/// `Q`: a factory, or `count` of one through a `#[has_many]` relation. Through a
+/// `#[belongs_to_many]` relation, also models that exist, and a pair of either and the values of
+/// their join rows.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be the related models of this relation",
     label = "expected a factory of the related model, or `count` of one",
     note = "through a `#[belongs_to_many]` relation, `has` also takes models that exist, and a pair of either and `db::values!`"
 )]
-pub trait IntoChildren<Q: RelationQuery> {
+pub trait IntoChildren<P: Model, Q: RelationQuery> {
     #[doc(hidden)]
     fn __children(self) -> Children<Q::Related>;
 }
 
-impl<N: Model> IntoChildren<Builder<N>> for Factory<N> {
+impl<P: Model + __Has<N>, N: Model> IntoChildren<P, Builder<N>> for Factory<N> {
     fn __children(self) -> Children<N> {
         Children::created(1, self)
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<ManyToMany<P, N>> for Factory<N> {
+impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for Factory<N> {
     fn __children(self) -> Children<N> {
         Children::created(1, self)
     }
 }
 
-impl<N: Model> IntoChildren<Builder<N>> for Many<N> {
+impl<P: Model + __HasMany<N>, N: Model> IntoChildren<P, Builder<N>> for Many<N> {
     fn __children(self) -> Children<N> {
         Children::created(self.count, self.factory)
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<ManyToMany<P, N>> for Many<N> {
+impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for Many<N> {
     fn __children(self) -> Children<N> {
         Children::created(self.count, self.factory)
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<ManyToMany<P, N>> for &N {
+impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for &N {
     fn __children(self) -> Children<N> {
         Children::existing(vec![self.clone()])
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<ManyToMany<P, N>> for &[N] {
+impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for &[N] {
     fn __children(self) -> Children<N> {
         Children::existing(self.to_vec())
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<ManyToMany<P, N>> for &Vec<N> {
+impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for &Vec<N> {
     fn __children(self) -> Children<N> {
         Children::existing(self.clone())
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<ManyToMany<P, N>> for Vec<N> {
+impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for Vec<N> {
     fn __children(self) -> Children<N> {
         Children::existing(self)
     }
 }
 
 /// Related models with the same values for each of their join rows.
-impl<P: Model, N: Model, C: IntoChildren<ManyToMany<P, N>>> IntoChildren<ManyToMany<P, N>> for (C, Values) {
+impl<P, N, C> IntoChildren<P, ManyToMany<P, N>> for (C, Values)
+where
+    P: Model,
+    N: Model,
+    C: IntoChildren<P, ManyToMany<P, N>>,
+{
     fn __children(self) -> Children<N> {
         let (children, values) = self;
         Children {
@@ -681,11 +738,11 @@ impl<P: Model, N: Model, C: IntoChildren<ManyToMany<P, N>>> IntoChildren<ManyToM
 }
 
 /// Related models with the values of each join row by the related model's position.
-impl<P, N, C, F> IntoChildren<ManyToMany<P, N>> for (C, F)
+impl<P, N, C, F> IntoChildren<P, ManyToMany<P, N>> for (C, F)
 where
     P: Model,
     N: Model,
-    C: IntoChildren<ManyToMany<P, N>>,
+    C: IntoChildren<P, ManyToMany<P, N>>,
     F: Fn(usize) -> Values + Send + Sync + 'static,
 {
     fn __children(self) -> Children<N> {

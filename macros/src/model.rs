@@ -175,6 +175,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut definitions = Vec::new();
     let mut methods = Vec::new();
     let mut lookups = Vec::new();
+    let mut inverse_lookups = Vec::new();
+    let mut markers = std::collections::BTreeMap::new();
     let mut create_setters = Vec::new();
     let mut update_setters = Vec::new();
     for relation in &relations {
@@ -183,6 +185,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         methods.push(method);
         methods.push(relation.serde(name));
         lookups.push(lookup);
+        inverse_lookups.extend(relation.inverse_lookup(name, &columns)?);
+        markers.extend(relation.markers(name));
         let (create, update) = relation.setters(name, &columns)?;
         create_setters.push(create);
         update_setters.extend(update);
@@ -222,6 +226,18 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
         }
     });
+    let inverse = (!inverse_lookups.is_empty()).then(|| {
+        quote! {
+            fn __inverse(
+                __laravel_parent: ::core::any::TypeId,
+                __laravel_column: &str,
+            ) -> ::core::option::Option<&'static dyn ::core::any::Any> {
+                #(#inverse_lookups)*
+                ::core::option::Option::None
+            }
+        }
+    });
+    let markers = markers.into_values();
 
     let relation_idents: Vec<&Ident> = relations.iter().map(Relation::ident).collect();
     let column_idents: Vec<&Ident> = columns.iter().map(|column| &column.ident).collect();
@@ -293,12 +309,16 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             #lookup
 
+            #inverse
+
             fn __without_relations(&self) -> Self {
                 Self::without_relations(self)
             }
         }
 
         #hooks
+
+        #(#markers)*
 
         impl ::laravel::model::IntoKeys<#name> for #name {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {

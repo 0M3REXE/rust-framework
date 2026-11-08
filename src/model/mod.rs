@@ -58,8 +58,8 @@ pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
 pub use self::create::{CreateMany, IntoCreate, IntoParent};
 pub(crate) use self::factory::Factories;
 #[doc(hidden)]
-pub use self::factory::{Children, Scope};
-pub use self::factory::{ChildrenQuery, Factory, IntoChildren, IntoModels, Many};
+pub use self::factory::{Children, Scope, Shared};
+pub use self::factory::{ChildrenQuery, Factory, ForParent, IntoChildren, IntoModels, Many};
 pub use self::faker::{FakeInteger, Faker, Unique};
 pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
@@ -75,7 +75,9 @@ pub use self::query::__query;
 pub use self::queued::__RowIsGone;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
-pub use self::relation::{__load, __method_id, AnyRelation, Definition, JoinTable};
+pub use self::relation::{
+    __BelongsTo, __BelongsToRelation, __Has, __HasMany, __load, __method_id, AnyRelation, Definition, JoinTable,
+};
 pub use self::relation::{Eager, ForeignKey, IntoEager, LoadRelations, Relation, RelationQuery};
 #[doc(hidden)]
 pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
@@ -216,8 +218,8 @@ pub use laravel_rust_macros::create;
 ///
 /// The macro gives the struct [`Factory`]'s methods: `state`, `has`, `for_`, `recycle`,
 /// `after_creating`, `count`, and `create`. It implements [`IntoParent`], so a definition may give
-/// a `#[belongs_to]` field another factory, as in `user: User::factory()`, and [`IntoChildren`],
-/// so `has` takes it.
+/// a `#[belongs_to]` field another factory, as in `user: User::factory()`, [`ForParent`], so
+/// `for_` takes it, and [`IntoChildren`], so `has` takes it.
 ///
 /// The compiler checks a factory's relations. `has` takes only factories of the relation's model:
 ///
@@ -231,6 +233,45 @@ pub use laravel_rust_macros::create;
 /// # #[factory(Tag)] pub struct TagFactory;
 /// # impl TagFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<Tag> { create!(Tag { name: fake.word() }) } }
 /// User::factory().has(User::posts, Tag::factory());
+/// ```
+///
+/// `for_` takes only a `#[belongs_to]` relation:
+///
+/// ```compile_fail
+/// # use laravel::model::{Faker, BelongsTo, HasMany, IntoCreate, create, factory, model};
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, #[has_many] pub comments: HasMany<Comment> }
+/// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, #[belongs_to] pub post: BelongsTo<Post> }
+/// # #[factory(Post)] pub struct PostFactory;
+/// # impl PostFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<Post> { create!(Post { title: fake.sentence() }) } }
+/// # #[factory(Comment)] pub struct CommentFactory;
+/// # impl CommentFactory { fn definition(_: &mut Faker) -> impl IntoCreate<Comment> { create!(Comment { post: Post::factory() }) } }
+/// Post::factory().for_(Post::comments, Comment::factory());
+/// ```
+///
+/// It takes a model or a factory, not a create, which would make one model for every `create`:
+///
+/// ```compile_fail
+/// # use laravel::model::{Faker, BelongsTo, IntoCreate, create, factory, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[belongs_to] pub user: BelongsTo<User> }
+/// # #[factory(User)] pub struct UserFactory;
+/// # impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }) } }
+/// # #[factory(Post)] pub struct PostFactory;
+/// # impl PostFactory { fn definition(_: &mut Faker) -> impl IntoCreate<Post> { create!(Post { user: User::factory() }) } }
+/// Post::factory().for_(Post::user, create!(User { name: "Taylor" }));
+/// ```
+///
+/// Through a `#[has_one]` relation, `has` takes one factory, not `count` of one:
+///
+/// ```compile_fail
+/// # use laravel::model::{Faker, BelongsTo, HasOne, IntoCreate, create, factory, model};
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, #[has_one] pub profile: HasOne<Option<Profile>> }
+/// # #[model] #[derive(Clone)] pub struct Profile { pub id: i64, pub user_id: i64, pub bio: String }
+/// # #[factory(User)] pub struct UserFactory;
+/// # impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }) } }
+/// # #[factory(Profile)] pub struct ProfileFactory;
+/// # impl ProfileFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<Profile> { create!(Profile { bio: fake.sentence(), user_id: 1 }) } }
+/// User::factory().has(User::profile, Profile::factory().count(2));
 /// ```
 ///
 /// A definition sets every column without a default, as any [`create!`] does:
@@ -379,6 +420,13 @@ pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
     /// The relation whose method has the type `method`, as a `&'static dyn AnyRelation<Self, N>`.
     #[doc(hidden)]
     fn __relation(_method: TypeId) -> Option<&'static dyn Any> {
+        None
+    }
+
+    /// The `#[belongs_to]` relation to the model whose type is `parent`, through the foreign key
+    /// `column`, as a `&'static dyn AnyRelation<Self, P>`.
+    #[doc(hidden)]
+    fn __inverse(_parent: TypeId, _column: &str) -> Option<&'static dyn Any> {
         None
     }
 

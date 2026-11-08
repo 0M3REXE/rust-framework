@@ -160,6 +160,48 @@ impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> 
     type Related = Q::Related;
 }
 
+/// Marks a model with a `#[belongs_to]` relation to `N`, which [`Factory::for_`](super::Factory::for_)
+/// requires. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `#[belongs_to]` relation to `{N}`",
+    label = "expected a `#[belongs_to]` relation",
+    note = "`for_` sets a `#[belongs_to]` parent; create other related models with `has`"
+)]
+pub trait __BelongsTo<N> {}
+
+/// A `#[belongs_to]` relation method of `M`, which [`Factory::for_`](super::Factory::for_) takes.
+#[doc(hidden)]
+pub trait __BelongsToRelation<M: Model>: Relation<M> {}
+
+impl<M, N, F> __BelongsToRelation<M> for F
+where
+    M: Model + __BelongsTo<N>,
+    N: Model,
+    F: Fn(&M) -> Builder<N> + Copy + Send + Sync + 'static,
+{
+}
+
+/// Marks a model with a `#[has_one]` or `#[has_many]` relation to `N`, which
+/// [`Factory::has`](super::Factory::has) requires for a factory of `N`. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `#[has_one]`, `#[has_many]`, or `#[belongs_to_many]` relation to `{N}`",
+    label = "expected a relation that creates related models",
+    note = "`has` creates the models of a `#[has_one]`, `#[has_many]`, or `#[belongs_to_many]` relation; give a `#[belongs_to]` parent with `for_`"
+)]
+pub trait __Has<N> {}
+
+/// Marks a model with a `#[has_many]` relation to `N`, which [`Factory::has`](super::Factory::has)
+/// requires for `count` of a factory of `N`. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `#[has_many]` relation to `{N}`",
+    label = "expected a `#[has_many]` relation",
+    note = "through a `#[has_one]` relation, `has` takes one factory, not `count(..)` of one"
+)]
+pub trait __HasMany<N> {}
+
 /// What a relation method returns: a model query, or a [`ManyToMany`] for `#[belongs_to_many]`.
 pub trait RelationQuery {
     /// The model the query returns.
@@ -500,6 +542,13 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
 
     /// `create` with `parent` set, for a `#[belongs_to]` relation, or `None` for another kind.
     fn set_parent(&self, create: CreateBuilder<P>, parent: Parent<N>) -> Option<CreateBuilder<P>>;
+
+    /// Whether the relation's field holds one model, as `#[belongs_to]` and `#[has_one]` do.
+    fn holds_one(&self) -> bool;
+
+    /// The related model's `#[belongs_to]` relation back to `P` through the same foreign key, for
+    /// a `#[has_one]` or `#[has_many]` relation, if the related model declares one.
+    fn inverse(&self) -> Option<&'static dyn AnyRelation<N, P>>;
 }
 
 /// How a relation's parent and related rows share a key.
@@ -829,6 +878,19 @@ where
         match self.kind {
             Kind::BelongsTo(set) => Some(set(create, parent)),
             Kind::Has(_) | Kind::BelongsToMany(_) => None,
+        }
+    }
+
+    fn holds_one(&self) -> bool {
+        S::HOLDS_ONE
+    }
+
+    fn inverse(&self) -> Option<&'static dyn AnyRelation<N, P>> {
+        match self.kind {
+            Kind::Has(_) => N::__inverse(TypeId::of::<P>(), self.related_column)?
+                .downcast_ref::<&'static dyn AnyRelation<N, P>>()
+                .copied(),
+            Kind::BelongsTo(_) | Kind::BelongsToMany(_) => None,
         }
     }
 }

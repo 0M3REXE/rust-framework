@@ -58,11 +58,15 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
             }
 
             /// Create `children` with each row, through `relation`.
+            ///
+            /// # Panics
+            /// Panics as `Factory::has` does.
+            #[track_caller]
             #vis fn has<R, Q, C>(self, relation: R, children: C) -> Self
             where
                 R: ::core::ops::Fn(&#model) -> Q + ::core::marker::Copy + ::core::marker::Send + ::core::marker::Sync + 'static,
                 Q: #laravel::ChildrenQuery<#model>,
-                C: #laravel::IntoChildren<Q>,
+                C: #laravel::IntoChildren<#model, Q>,
             {
                 Self(self.0.has(relation, children))
             }
@@ -70,13 +74,13 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
             /// Give each row `parent` through `relation`, a `#[belongs_to]` relation.
             ///
             /// # Panics
-            /// Panics when `relation` isn't a `#[belongs_to]` relation.
+            /// Panics as `Factory::for_` does.
             #[track_caller]
-            #vis fn for_<R, N>(self, relation: R, parent: impl #laravel::IntoParent<N>) -> Self
-            where
-                R: #laravel::Relation<#model, Related = N>,
-                N: #laravel::Model,
-            {
+            #vis fn for_<R: #laravel::__BelongsToRelation<#model>>(
+                self,
+                relation: R,
+                parent: impl #laravel::ForParent<<R as #laravel::Relation<#model>>::Related>,
+            ) -> Self {
                 Self(self.0.for_(relation, parent))
             }
 
@@ -112,15 +116,23 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
             }
         }
 
-        impl #laravel::IntoChildren<::laravel::db::Builder<#model>> for #ident {
-            fn __children(self) -> #laravel::Children<#model> {
-                #laravel::IntoChildren::<::laravel::db::Builder<#model>>::__children(self.0)
+        impl #laravel::ForParent<#model> for #ident {
+            fn __for_parent(self) -> #laravel::Shared<#model> {
+                #laravel::ForParent::__for_parent(self.0)
             }
         }
 
-        impl<P: #laravel::Model> #laravel::IntoChildren<#laravel::ManyToMany<P, #model>> for #ident {
+        impl<P: #laravel::Model + #laravel::__Has<#model>> #laravel::IntoChildren<P, ::laravel::db::Builder<#model>>
+            for #ident
+        {
             fn __children(self) -> #laravel::Children<#model> {
-                #laravel::IntoChildren::<#laravel::ManyToMany<P, #model>>::__children(self.0)
+                #laravel::IntoChildren::<P, ::laravel::db::Builder<#model>>::__children(self.0)
+            }
+        }
+
+        impl<P: #laravel::Model> #laravel::IntoChildren<P, #laravel::ManyToMany<P, #model>> for #ident {
+            fn __children(self) -> #laravel::Children<#model> {
+                #laravel::IntoChildren::<P, #laravel::ManyToMany<P, #model>>::__children(self.0)
             }
         }
     })

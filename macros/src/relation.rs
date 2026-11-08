@@ -246,7 +246,7 @@ impl Relation {
         } = self;
         let definition = self.definition(model, columns, key)?;
         let field = ident.unraw().to_string();
-        let static_name = format_ident!("__LARAVEL_{model}_{field}");
+        let static_name = self.static_name(model);
         let lint = static_name.to_string().chars().any(char::is_lowercase).then(|| {
             quote!(#[expect(
                 non_upper_case_globals,
@@ -359,6 +359,46 @@ impl Relation {
     }
 
     /// The column that a `#[belongs_to]` relation's setter sets.
+    /// For a `#[belongs_to]` relation, the lookup that `Model::__inverse` runs to find it from its
+    /// related model and foreign key.
+    pub(crate) fn inverse_lookup(&self, model: &Ident, columns: &[Column]) -> syn::Result<Option<TokenStream>> {
+        if self.kind != Kind::BelongsTo {
+            return Ok(None);
+        }
+        let related = &self.related;
+        let foreign = &self.foreign_key(columns)?.name;
+        let static_name = self.static_name(model);
+        Ok(Some(quote! {
+            if __laravel_parent == ::core::any::TypeId::of::<#related>() && __laravel_column == #foreign {
+                return ::core::option::Option::Some(&#static_name);
+            }
+        }))
+    }
+
+    /// The traits that mark the model as having a relation of this kind to the related model, such
+    /// as `__BelongsTo<User>`, which factories' bounds check, each with the related model's tokens
+    /// to tell repeated markers apart.
+    pub(crate) fn markers(&self, model: &Ident) -> Vec<(String, TokenStream)> {
+        let markers = match self.kind {
+            Kind::BelongsTo => vec![quote!(__BelongsTo)],
+            Kind::HasOne => vec![quote!(__Has)],
+            Kind::HasMany => vec![quote!(__Has), quote!(__HasMany)],
+            Kind::BelongsToMany => vec![],
+        };
+        let related = &self.related;
+        markers
+            .into_iter()
+            .map(|marker| {
+                let key = format!("{marker} {related}");
+                (key, quote!(impl ::laravel::model::#marker<#related> for #model {}))
+            })
+            .collect()
+    }
+
+    fn static_name(&self, model: &Ident) -> Ident {
+        format_ident!("__LARAVEL_{model}_{}", self.ident.unraw().to_string())
+    }
+
     pub(crate) fn sets_column<'a>(&self, columns: &'a [Column]) -> Option<&'a Column> {
         match self.kind {
             Kind::BelongsTo => self.foreign_key(columns).ok(),
