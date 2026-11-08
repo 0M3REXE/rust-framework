@@ -307,3 +307,57 @@ fn seed_once_needs_refresh_database() {
 fn seed_once_takes_a_seeder() {
     let _ = configure(Env::from_iter([("APP_ENV", "testing")])).seed_once(|| async { Ok(()) });
 }
+
+#[cfg(feature = "database-postgres")]
+#[test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let (server, _) = url.rsplit_once('/').expect("the URL should name a database");
+    let name = format!("omega_seed_once_{}", std::process::id());
+    let configured = format!("{server}/{name}");
+    let application = || {
+        configure(Env::from_iter([
+            ("APP_ENV", "testing"),
+            ("DATABASE_URL", configured.as_str()),
+        ]))
+        .refresh_database()
+        .seed_once(admins)
+        .create()
+    };
+
+    let ran = test(async || {
+        let app = application();
+        let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+        let database = connection.query("SELECT current_database()").scalar::<String>().await?;
+        assert_eq!(database.as_deref(), Some(format!("{name}_admins_1").as_str()));
+        app.scope(async || insert("first@laravel.com").await).await?;
+        assert_eq!(emails(&app).await?, ["admin@laravel.com", "first@laravel.com"]);
+        Ok(())
+    })
+    .and_then(|()| {
+        test(async || {
+            let app = application();
+            assert_eq!(emails(&app).await?, ["admin@laravel.com"]);
+            Ok(())
+        })
+    });
+
+    test(async || {
+        let admin = configure(Env::from_iter([
+            ("APP_ENV", "local"),
+            ("DATABASE_URL", &format!("{server}/postgres")),
+        ]))
+        .create();
+        let sql = format!("DROP DATABASE IF EXISTS {name}_admins_1 WITH (FORCE)");
+        admin
+            .resolve::<DatabaseManager>()
+            .await
+            .default_connection()?
+            .query(laravel::db::sqlx::AssertSqlSafe(sql))
+            .statement()
+            .await?;
+        Ok(())
+    })?;
+    ran
+}
