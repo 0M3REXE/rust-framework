@@ -32,14 +32,30 @@ let user = User::factory().create().await?;
 let posts = Post::factory().count(3).for_(Post::user, &user).create().await?;
 ```
 
-The new skeleton ships a factory for its `User` model:
+The new skeleton defines a factory for its `User` model, below the model:
 
 ```rust
-// database/factories/user.rs
-use laravel::model::{Faker, IntoCreate, create, factory};
+// src/models/user.rs
+use laravel::auth::{Authenticatable, RememberToken};
+use laravel::hash::PasswordHash;
+use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
+use serde::Serialize;
 
-use crate::models::User;
+#[model]
+#[derive(Clone, Debug, Serialize, Authenticatable)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub email_verified_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub password: PasswordHash,
+    #[serde(skip)]
+    pub remember_token: Option<RememberToken>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
 
 #[factory(User)]
 pub struct UserFactory;
@@ -71,37 +87,31 @@ A factory is a create builder with defaults. `User::factory().create()` returns 
 <a name="where-factories-live"></a>
 ### Where factories live
 
-Put each factory in its own file in `database/factories`, and list the files in `database/factories/mod.rs`:
+Define each model's factory in the model's file, below the model, as the skeleton does for `User`. Export the factory from `src/models/mod.rs` next to its model:
 
 ```rust
-// database/factories/mod.rs
+// src/models/mod.rs
 mod post;
 mod user;
 
-pub use post::PostFactory;
-pub use user::UserFactory;
+pub use post::{Post, PostFactory};
+pub use user::{User, UserFactory};
 ```
 
-The skeleton's `src/lib.rs` mounts the directory as `app::factories`, so your tests and seeders can use the factories:
+The definition then sits next to the columns it fills, so when you add a required column, the error that the factory doesn't set it points at the same file.
 
-```rust
-// src/lib.rs
-#[path = "../database/factories/mod.rs"]
-pub mod factories;
-```
-
-`User::factory()` is a method on the model, so code that calls it imports `User`, not `UserFactory`.
+`User::factory()` is a method on the model, so code that calls it imports `User`, not `UserFactory`. The export lets code name the factory's type, such as a seeder helper that takes one.
 
 <a name="parents-in-a-definition"></a>
 ### Parents in a definition
 
-A definition sets every column that has no default, as any `create!` does. Leaving one out fails to compile, so a factory can't fall behind your schema. A `#[belongs_to]` relationship takes another factory, so each post gets a user of its own:
+A definition sets every column that has no default, as any `create!` does. Leaving one out fails to compile, so a factory can't fall behind your schema. A `#[belongs_to]` relationship takes another factory, so each post gets a user of its own. This factory goes below the `Post` model:
 
 ```rust
-// database/factories/post.rs
+// src/models/post.rs
 use laravel::model::{Faker, IntoCreate, create, factory};
 
-use crate::models::{Post, User};
+use crate::models::User;
 
 #[factory(Post)]
 pub struct PostFactory;
@@ -121,7 +131,7 @@ The user is created with the post, in its transaction. When an override, [`for_`
 A state is a change to the default row that tests may combine, such as a post that's published or a user who's suspended. Write each state as a method that returns `Self` and calls `state`. The closure gets the row's create and the `Faker`, and returns the create with the columns it changes:
 
 ```rust
-// database/factories/post.rs
+// src/models/post.rs
 use laravel::time::ToSpan;
 
 impl PostFactory {
@@ -304,7 +314,7 @@ Every comment and every post belong to `user`. `recycle` also reaches the factor
 Some rows need work that isn't a column or a related model of this factory, such as linking a role that other users share. `after_creating` runs a closure with each model the factory creates, inside the create's transaction:
 
 ```rust
-// database/factories/user.rs
+// src/models/user.rs
 use crate::models::Role;
 
 impl UserFactory {
