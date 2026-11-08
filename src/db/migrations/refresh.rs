@@ -25,7 +25,7 @@ use super::{Migrations, Migrator};
 use crate::Result;
 use crate::config::database::Source;
 use crate::db::pools::Mode;
-use crate::db::seeders::{self, SeedOnce};
+use crate::db::seeders::{self, __Seeder};
 use crate::db::{AnyConnection, Backend, DatabaseManager, Entry};
 
 /// Registered by [`ApplicationBuilder::refresh_database`], so the database provider refreshes the
@@ -87,7 +87,7 @@ impl Refresh {
 pub(in crate::db) async fn refresh(
     manager: &DatabaseManager,
     migrations: &Migrations,
-    seed: Option<&SeedOnce>,
+    seed: Option<&__Seeder>,
 ) -> Result<()> {
     let name = manager.default_connection_name();
     let entry = manager.entry(&name)?;
@@ -143,7 +143,7 @@ pub(in crate::db) async fn refresh(
 
 /// A hash of the builds of the crates that registered migrations, which changes whenever one of
 /// them recompiles, and of the `seed_once` seeder's name.
-fn fingerprint(migrations: &Migrations, seed: Option<&SeedOnce>) -> String {
+fn fingerprint(migrations: &Migrations, seed: Option<&__Seeder>) -> String {
     let mut builds = migrations.builds.clone();
     builds.sort_unstable();
     let builds = builds.into_iter().flat_map(u64::to_le_bytes);
@@ -152,9 +152,9 @@ fn fingerprint(migrations: &Migrations, seed: Option<&SeedOnce>) -> String {
 }
 
 /// Run the `seed_once` seeder, if there is one, and return the seeders that ran.
-async fn run_seed(seed: Option<&SeedOnce>) -> Result<Vec<String>> {
+async fn run_seed(seed: Option<&__Seeder>) -> Result<Vec<String>> {
     match seed {
-        Some(seed) => seeders::run((seed.seed)(), Vec::new(), None).await,
+        Some(seed) => seeders::run((seed.run)(), Vec::new(), None).await,
         None => Ok(Vec::new()),
     }
 }
@@ -215,7 +215,7 @@ async fn rebuild(
     connection: &AnyConnection,
     migrations: &Migrations,
     fingerprint: &str,
-    seed: Option<&SeedOnce>,
+    seed: Option<&__Seeder>,
 ) -> Result<()> {
     let migrator = Migrator {
         connection: connection.clone(),

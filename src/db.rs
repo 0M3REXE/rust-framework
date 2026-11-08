@@ -1060,7 +1060,7 @@ impl ServiceProvider for DatabaseServiceProvider {
         }
         let manager = app.resolve::<DatabaseManager>().await?;
         let migrations = app.resolve::<Migrations>().await?;
-        let seed = app.built::<seeders::SeedOnce>();
-        migrations::refresh::refresh(&manager, &migrations, seed.as_deref()).await
+        let seed = app.built::<seeders::SeedOnce>().map(|seed| seed.0);
+        migrations::refresh::refresh(&manager, &migrations, seed).await
     }
 }

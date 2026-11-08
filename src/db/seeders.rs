@@ -200,22 +200,17 @@ pub(crate) async fn seed_test(manager: &DatabaseManager, seeder: BoxFuture<'stat
     Ok(())
 }
 
-/// The name of a [`#[seeder]`](crate::db::seeder) function, found by its type.
-pub(crate) fn name_of<S>(_: &S) -> Option<&'static str> {
+/// The registration of a [`#[seeder]`](crate::db::seeder) function, found by its type.
+pub(crate) fn registered<S>(_: &S) -> Option<&'static __Seeder> {
     let path = std::any::type_name::<S>();
     inventory::iter::<__Seeder>
         .into_iter()
         .find(|seeder| (seeder.path)() == path)
-        .map(|seeder| seeder.name)
 }
 
 /// The seeder that seeds each test database once, set by
 /// [`ApplicationBuilder::seed_once`](crate::foundation::ApplicationBuilder::seed_once).
-pub(crate) struct SeedOnce {
-    /// The seeder's name, which names the test databases it seeds.
-    pub(crate) name: &'static str,
-    pub(crate) seed: Box<dyn Fn() -> BoxFuture<'static, Result<()>> + Send + Sync>,
-}
+pub(crate) struct SeedOnce(pub(crate) &'static __Seeder);
 
 pub(crate) fn register(commands: &mut Commands) {
     commands.add::<Seed>();

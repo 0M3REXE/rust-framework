@@ -771,20 +771,17 @@ impl ApplicationBuilder {
     #[track_caller]
     pub fn seed_once<S, F>(self, seeder: S) -> Self
     where
-        S: Fn() -> F + Send + Sync + 'static,
-        F: Future<Output = Result<()>> + Send + 'static,
+        S: Fn() -> F,
+        F: Future<Output = Result<()>>,
     {
-        let Some(name) = crate::db::seeders::name_of(&seeder) else {
+        let Some(seeder) = crate::db::seeders::registered(&seeder) else {
             panic!(
                 "`seed_once` takes a function marked `#[seeder]`, not `{}`",
                 std::any::type_name::<S>()
             );
         };
         self.registration(move |app, _| {
-            app.instance(crate::db::seeders::SeedOnce {
-                name,
-                seed: Box::new(move || Box::pin(seeder())),
-            });
+            app.instance(crate::db::seeders::SeedOnce(seeder));
         })
     }
 
