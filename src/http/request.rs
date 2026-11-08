@@ -992,8 +992,11 @@ impl Request {
             }
         };
 
-        let value: Value = serde_json::from_slice(bytes)
+        let mut value: Value = serde_json::from_slice(bytes)
             .map_err(|error| crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {error}")))?;
+        if let (Value::Object(body), Some(transforms)) = (&mut value, Transforms::of(&self.parts.extensions)) {
+            transforms.apply(body);
+        }
 
         super::typed::deserialize(&value, &[]).map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
-use http::HeaderValue;
 use http::header::{self, HeaderMap};
+use http::{HeaderValue, Method};
 use reqwest::multipart::{self, Form};
 
 use super::attachment::{Attachment, Source};
@@ -91,9 +91,21 @@ impl Outgoing {
         Ok(Self::Multipart { fields, parts })
     }
 
-    pub(super) async fn apply(&self, builder: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder, Error> {
+    pub(super) async fn apply(
+        &self,
+        head: &Request,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<reqwest::RequestBuilder, Error> {
         Ok(match self {
-            Self::Bytes(body) if body.is_empty() => builder,
+            Self::Bytes(body) if body.is_empty() => {
+                // The transport leaves an empty body's length out, which some servers refuse with a 411...
+                let expects_body = matches!(head.method, Method::POST | Method::PUT | Method::PATCH);
+                if expects_body && !head.headers.contains_key(header::CONTENT_LENGTH) {
+                    builder.header(header::CONTENT_LENGTH, 0)
+                } else {
+                    builder
+                }
+            }
             Self::Bytes(body) => builder.body(body.clone()),
             Self::File(path) => {
                 let (file, length) = open(path).await?;

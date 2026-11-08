@@ -26,10 +26,8 @@ const SUMMARY_LENGTH: usize = 2000;
 
 /// The application's response to a [`TestRequest`](super::TestRequest), with assertions.
 ///
-/// Each assertion returns the response, so assertions chain. A failing assertion panics with a
-/// message that shows the response's status, the start of its body, and the error it was
-/// rendered for, if any. Assertions borrow the response, so bind it to read its body or send
-/// its cookies afterward:
+/// Each assertion returns the response, so assertions chain. Assertions borrow the response, so
+/// bind it to read its body or send its cookies afterward:
 ///
 /// ```no_run
 /// use laravel::testing::MakesHttpRequests;
@@ -930,8 +928,7 @@ impl TestResponse {
         for field in fields {
             assert!(
                 errors.contains_key(*field),
-                "expected validation errors for `{field}`{in_form}, but the errors are:\n{}\n\n{}",
-                pretty(errors),
+                "expected validation errors for `{field}`{in_form}\n\n{}",
                 self.summary()
             );
         }
@@ -967,8 +964,7 @@ impl TestResponse {
 
             assert!(
                 found,
-                "expected a validation error for `{field}` containing `{text}`, but the errors are:\n{}\n\n{}",
-                pretty(&errors),
+                "expected a validation error for `{field}` containing `{text}`\n\n{}",
                 self.summary()
             );
         }
@@ -990,11 +986,7 @@ impl TestResponse {
             fields.iter().find(|field| errors.contains_key(**field)).copied()
         };
         if let Some(field) = failed {
-            panic!(
-                "unexpected validation errors for `{field}`:\n{}\n\n{}",
-                pretty(&errors),
-                self.summary()
-            );
+            panic!("unexpected validation errors for `{field}`\n\n{}", self.summary());
         }
         self
     }
@@ -1314,6 +1306,10 @@ impl TestResponse {
         for error in &self.reports {
             let _ = write!(summary, "\n\nReported: {error} ({})", error.type_name());
         }
+
+        if let Some(errors) = self.session("errors").filter(|forms| has_errors(forms)) {
+            let _ = write!(summary, "\n\nThe session's validation errors:\n{}", pretty(errors));
+        }
     }
 }
 
@@ -1330,6 +1326,14 @@ impl Drop for TestResponse {
             );
         }
     }
+}
+
+fn has_errors(forms: &Value) -> bool {
+    forms.as_object().is_some_and(|forms| {
+        forms
+            .values()
+            .any(|errors| errors.as_object().is_some_and(|errors| !errors.is_empty()))
+    })
 }
 
 fn find(body: &str, text: &str) -> Option<(usize, usize)> {

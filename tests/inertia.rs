@@ -105,6 +105,9 @@ fn app() -> Application {
                 route.post("/profile", || async {
                     laravel::http::Redirect::to("/status").with("status", "Profile saved!")
                 });
+                route.post("/comments", || async {
+                    laravel::http::Redirect::to("/status#comments").with("status", "Comment added!")
+                });
                 route.get("/status", |inertia: Inertia, request: Request| async move {
                     let status = request.session()?.get::<String>("status");
                     Ok::<_, laravel::Error>(inertia.render("Status", props! { "status" => status }))
@@ -225,6 +228,23 @@ async fn session_flash_data_survives_an_outdated_assets_reload() {
         .await
         .assert_inertia()
         .equals("status", "Profile saved!");
+}
+
+#[tokio::test]
+async fn session_flash_data_survives_a_redirect_to_a_fragment() {
+    let app = app();
+    let saved = app.post("/comments").header("x-inertia", "true").await;
+    saved
+        .assert_status(409)
+        .assert_header("x-inertia-redirect", "/status#comments");
+
+    app.get("/status")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .with_cookies_from(&saved)
+        .await
+        .assert_inertia()
+        .equals("status", "Comment added!");
 }
 
 #[tokio::test]

@@ -953,6 +953,38 @@ fn conflicting_command_aliases_are_startup_errors() {
     assert!(error.to_string().contains("email:send"));
 }
 
+#[test]
+fn an_invalid_command_definition_is_a_startup_error_naming_the_command() {
+    #[derive(clap::Parser)]
+    #[command(name = "posts:publish")]
+    struct Publish {
+        force: bool,
+    }
+
+    #[laravel::console::command]
+    impl Publish {
+        async fn handle(self) {}
+    }
+
+    let error = Application::configure()
+        .replace_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<SendEmails>().add::<Publish>();
+        })
+        .try_create()
+        .unwrap_err();
+
+    let message = error.to_string();
+    assert!(
+        message.starts_with("the application's console commands are invalid: command `posts:publish` is invalid: "),
+        "{message}"
+    );
+    assert!(
+        message.contains("'force`") && !message.contains("debug_asserts.rs"),
+        "{message}"
+    );
+}
+
 #[derive(clap::Parser)]
 #[command(name = "outcome")]
 struct Outcome {

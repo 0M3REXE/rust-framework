@@ -67,12 +67,9 @@ pub use tokio::{join, select, try_join};
 /// the limit.
 pub fn timeout<F: IntoFuture>(limit: impl Into<ZonedArithmetic>, future: F) -> impl Future<Output = Result<F::Output>> {
     let limit = crate::clock::exact_duration(limit);
+    let limited = tokio::time::timeout(limit, future);
 
-    async move {
-        tokio::time::timeout(limit, future)
-            .await
-            .map_err(|_| Error::new(504, TimedOut { limit }))
-    }
+    async move { limited.await.map_err(|_| Error::new(504, TimedOut { limit })) }
 }
 
 /// Waits for `span`, such as `500.milliseconds()`, without blocking the thread, so other requests

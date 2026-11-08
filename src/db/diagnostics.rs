@@ -244,7 +244,13 @@ pub fn is_lost_connection(error: &crate::Error) -> bool {
         Some(sqlx::Error::Database(error)) => {
             is_lost_mysql_connection(error.as_ref())
                 || error.code().is_some_and(|code| {
-                    code.starts_with("08") || matches!(code.as_ref(), "25006" | "57P01" | "57P02" | "57P03")
+                    code.starts_with("08")
+                        || matches!(
+                            code.as_ref(),
+                            // A read-only server, a shutdown, and PostgreSQL's idle timeouts, which end
+                            // the session...
+                            "25006" | "25P03" | "57P01" | "57P02" | "57P03" | "57P05"
+                        )
                 })
                 || LOST_CONNECTION_MESSAGES
                     .iter()

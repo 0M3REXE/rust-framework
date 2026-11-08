@@ -331,4 +331,10 @@ async fn timeout_returns_the_output_in_time_and_a_504_after_the_limit() {
     assert_eq!(error.status(), 504);
     assert_eq!(error.downcast_ref::<task::TimedOut>().unwrap().limit(), 2.seconds());
     assert_eq!(error.to_string(), "the operation didn't finish within 2s");
+
+    let started = tokio::time::Instant::now();
+    let limited = task::timeout(2.seconds(), std::future::pending::<()>());
+    task::sleep(1.second()).await;
+    assert_eq!(limited.await.unwrap_err().status(), 504);
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
 }

@@ -198,20 +198,21 @@ impl Urls {
             .unwrap_or_else(|error| panic!("`appends` takes key-value pairs or a struct of single values: {error}"));
         let pairs: Vec<(String, String)> =
             serde_urlencoded::from_str(&encoded).expect("`serde_urlencoded` reads what it writes");
-        for (key, value) in pairs {
-            if key != self.name {
-                self.query.retain(|(existing, _)| *existing != key);
-                self.query.push((key, value));
-            }
-        }
+        self.replace(pairs);
     }
 
     fn with_query_string(&mut self) {
-        for (key, value) in std::mem::take(&mut self.request_query) {
-            if key != self.name {
-                self.query.push((key, value));
-            }
-        }
+        let pairs = std::mem::take(&mut self.request_query);
+        self.replace(pairs);
+    }
+
+    /// Add `pairs` to page URLs, replacing the values that an earlier call set for their keys. A
+    /// key may repeat within `pairs`, as in `tags[]=a&tags[]=b`.
+    fn replace(&mut self, mut pairs: Vec<(String, String)>) {
+        pairs.retain(|(key, _)| *key != self.name);
+        self.query
+            .retain(|(existing, _)| pairs.iter().all(|(key, _)| key != existing));
+        self.query.extend(pairs);
     }
 }
 

@@ -16,7 +16,7 @@ use super::fake::{Answer, Fakes, Recording};
 use super::request::SentBody;
 use super::retry::{Retry, RetryWhen};
 use super::stream::{Body, StreamedResponse, within};
-use super::{ConnectionError, Error, InvalidRequest, PendingRequest, Request, Response};
+use super::{Error, InvalidRequest, PendingRequest, Request, Response};
 use crate::clock::exact_duration;
 use crate::container::Registrar;
 use crate::context::Context;
@@ -70,7 +70,7 @@ pub struct Client {
     before_sending: Vec<BeforeSending>,
     after_response: Vec<AfterResponse>,
     configure_transport: Vec<ConfigureTransport>,
-    transport: Arc<OnceLock<Result<reqwest::Client, String>>>,
+    transport: Arc<OnceLock<Result<reqwest::Client, InvalidRequest>>>,
 }
 
 impl Client {
@@ -395,12 +395,12 @@ impl Client {
         let (url, timeout) = (&request.head.url, request.timeout);
         let transport = self
             .transport(request)
-            .map_err(|reason| Error::Connection(ConnectionError::unavailable(url, reason)))?;
+            .map_err(|invalid| Error::Invalid(invalid.clone()))?;
 
         let builder = transport
             .request(request.head.method.clone(), url.clone())
             .headers(request.head.headers.clone());
-        let builder = request.body.apply(builder).await?;
+        let builder = request.body.apply(&request.head, builder).await?;
 
         // A stream's body is handed over unread, and its timeout limits each wait for more...
         within(timeout, url, async {
@@ -422,14 +422,14 @@ impl Client {
         .await
     }
 
-    fn transport<'a>(&'a self, request: &'a Prepared) -> Result<&'a reqwest::Client, String> {
+    fn transport<'a>(&'a self, request: &'a Prepared) -> Result<&'a reqwest::Client, &'a InvalidRequest> {
         let cache = if request.configure_transport.is_empty() {
             &*self.transport
         } else {
             &request.transport
         };
         if let Some(transport) = cache.get() {
-            return transport.as_ref().map_err(Clone::clone);
+            return transport.as_ref();
         }
 
         let mut builder = reqwest::Client::builder();
@@ -441,9 +441,9 @@ impl Client {
         }
         let transport = builder
             .build()
-            .map_err(|error| format!("the HTTP client couldn't be created: {error}"));
+            .map_err(|error| InvalidRequest::new("the HTTP client couldn't be created").with_source(error));
 
-        cache.get_or_init(|| transport).as_ref().map_err(Clone::clone)
+        cache.get_or_init(|| transport).as_ref()
     }
 }
 
@@ -490,7 +490,7 @@ struct Prepared {
     retry: Option<Retry>,
     retry_when: Option<RetryWhen>,
     configure_transport: Vec<ConfigureTransport>,
-    transport: OnceLock<Result<reqwest::Client, String>>,
+    transport: OnceLock<Result<reqwest::Client, InvalidRequest>>,
 }
 
 impl Prepared {

@@ -111,6 +111,16 @@ fn app() -> Application {
                         });
                     Ok::<_, laravel::Error>(Json(books))
                 });
+                route.get("/books/appended", async || {
+                    let books = db::table("books")
+                        .select(["title"])
+                        .order_by("id")
+                        .paginate::<Row>(3)
+                        .await?
+                        .appends([("view", "grid")])
+                        .with_query_string();
+                    Ok::<_, laravel::Error>(Json(books))
+                });
                 route.get("/books/models", async || {
                     let books = Book::query()
                         .with(Book::author)
@@ -286,6 +296,16 @@ async fn page_urls_keep_the_query_string_when_asked() {
     assert_eq!(
         page["next_page_url"],
         "http://localhost/books/filtered?filter%5Bauthor%5D=Ursula%20K&view=grid%20list&page=3"
+    );
+
+    let page = app
+        .get("/books/appended?view=table&tags%5B%5D=a&tags%5B%5D=b&page=2")
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        page["next_page_url"], "http://localhost/books/appended?view=table&tags%5B%5D=a&tags%5B%5D=b&page=3",
+        "the request's value replaces the appended one, as a later `appends` would"
     );
 }
 

@@ -41,8 +41,9 @@ pub enum Error {
     /// The response's body isn't JSON of the expected type.
     #[error(transparent)]
     Decode(DecodeError),
-    /// The request couldn't be sent: its URL, a header or its body is invalid, or, while
-    /// requests are [faked](super::fake), no fake answers it.
+    /// The request couldn't be sent: its URL, a header or its body is invalid, the client's
+    /// [transport](super::Client::configure_transport) can't be built, or, while requests are
+    /// [faked](super::fake), no fake answers it.
     #[error(transparent)]
     Invalid(InvalidRequest),
 }
@@ -126,15 +127,6 @@ impl ConnectionError {
             url: redact(url),
             reason: "operation timed out".to_owned(),
             timeout: true,
-            source: None,
-        }
-    }
-
-    pub(super) fn unavailable(url: &Url, reason: String) -> Self {
-        Self {
-            url: redact(url),
-            reason,
-            timeout: false,
             source: None,
         }
     }
