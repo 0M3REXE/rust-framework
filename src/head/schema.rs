@@ -47,6 +47,12 @@ pub trait Schema: Serialize {
     fn schema_type(&self) -> &str;
 }
 
+impl<T: Schema + ?Sized> Schema for &T {
+    fn schema_type(&self) -> &str {
+        (**self).schema_type()
+    }
+}
+
 /// Any schema.org type, built property by property:
 ///
 /// ```

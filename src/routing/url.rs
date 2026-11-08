@@ -238,6 +238,24 @@ impl<K: AsRef<str>, V: RouteParam> RouteParams for Vec<(K, V)> {
     }
 }
 
+impl<K: AsRef<str>, V: RouteParam, const N: usize> RouteParams for &[(K, V); N] {
+    fn into_params(self) -> Params {
+        self.as_slice().into_params()
+    }
+}
+
+impl<K: AsRef<str>, V: RouteParam> RouteParams for &Vec<(K, V)> {
+    fn into_params(self) -> Params {
+        self.as_slice().into_params()
+    }
+}
+
+impl<K: AsRef<str>, V: RouteParam> RouteParams for &[(K, V)] {
+    fn into_params(self) -> Params {
+        named(self.iter().map(|(key, value)| (key, value)))
+    }
+}
+
 fn named<K: AsRef<str>, V: RouteParam>(pairs: impl IntoIterator<Item = (K, V)>) -> Params {
     Params {
         positional: Vec::new(),

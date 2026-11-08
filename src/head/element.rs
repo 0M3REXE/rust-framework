@@ -465,6 +465,12 @@ impl From<String> for Media {
     }
 }
 
+impl From<&String> for Media {
+    fn from(query: &String) -> Self {
+        Self::from(query.as_str())
+    }
+}
+
 /// An image's MIME type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageType {
@@ -758,6 +764,12 @@ impl From<String> for Icon {
     }
 }
 
+impl From<&String> for Icon {
+    fn from(href: &String) -> Self {
+        Self::from(href.as_str())
+    }
+}
+
 /// An RSS or Atom feed, for [`Head::feed`](super::Head::feed).
 ///
 /// ```
@@ -934,6 +946,12 @@ impl From<String> for OgImage {
     }
 }
 
+impl From<&String> for OgImage {
+    fn from(url: &String) -> Self {
+        Self::from(url.as_str())
+    }
+}
+
 /// An Open Graph video: `og:video` and its properties. A URL converts into one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
@@ -976,6 +994,12 @@ impl From<String> for OgVideo {
     }
 }
 
+impl From<&String> for OgVideo {
+    fn from(url: &String) -> Self {
+        Self::from(url.as_str())
+    }
+}
+
 /// An Open Graph audio file: `og:audio` and its properties. A URL converts into one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
@@ -1009,6 +1033,12 @@ impl From<&str> for OgAudio {
 impl From<String> for OgAudio {
     fn from(url: String) -> Self {
         Self::new(url)
+    }
+}
+
+impl From<&String> for OgAudio {
+    fn from(url: &String) -> Self {
+        Self::from(url.as_str())
     }
 }
 
@@ -1047,5 +1077,11 @@ impl From<&str> for TwitterImage {
 impl From<String> for TwitterImage {
     fn from(url: String) -> Self {
         Self::new(url)
+    }
+}
+
+impl From<&String> for TwitterImage {
+    fn from(url: &String) -> Self {
+        Self::from(url.as_str())
     }
 }

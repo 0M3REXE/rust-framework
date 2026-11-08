@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value as Json;
 
-use super::{__Activate, __ActivateWith, __Flag, __For, __Global, __Registration, HasFeatures, check, erase};
+use super::{__Activate, __ActivateWith, __Flag, __For, __Global, __Registration, HasFeatures, Input, check, erase};
 use crate::error::Result;
 
 /// A flag found by its stored name when the application runs, for admin pages and APIs that
@@ -237,8 +237,10 @@ impl __Activate for AnyFlag {
     }
 }
 
-impl __ActivateWith<Json> for AnyFlag {
-    fn __with(self, value: Json) -> Result<Json> {
+impl<I: Into<Input<Json>>> __ActivateWith<I> for AnyFlag {
+    fn __with(self, value: I) -> Result<Json> {
+        let value = value.into().0;
+
         if !self.is_rich() && !self.is_external() {
             return Err(crate::abort_with(
                 500,

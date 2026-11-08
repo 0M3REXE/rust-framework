@@ -336,8 +336,8 @@ impl<T> Paginate<CursorPaginator<T>> {
     /// Fetch the page after or before `cursor`, such as one from a JSON body, instead of the
     /// request's cursor. `None` reads the request's cursor. Text that isn't a cursor of the
     /// query's ordering fetches the first page.
-    pub fn cursor(mut self, cursor: impl Into<Option<String>>) -> Self {
-        self.requested = cursor.into();
+    pub fn cursor(mut self, cursor: impl IntoCursor) -> Self {
+        self.requested = cursor.into_cursor();
         self
     }
 
@@ -346,6 +346,42 @@ impl<T> Paginate<CursorPaginator<T>> {
     pub fn cursor_name(mut self, name: impl Into<String>) -> Self {
         self.name = name.into();
         self
+    }
+}
+
+/// Owned or borrowed cursor text for [`Paginate::cursor`].
+pub trait IntoCursor {
+    /// Convert the text into an owned cursor, or `None` to use the request's cursor.
+    fn into_cursor(self) -> Option<String>;
+}
+
+impl IntoCursor for String {
+    fn into_cursor(self) -> Option<String> {
+        Some(self)
+    }
+}
+
+impl IntoCursor for &str {
+    fn into_cursor(self) -> Option<String> {
+        Some(self.to_owned())
+    }
+}
+
+impl IntoCursor for &String {
+    fn into_cursor(self) -> Option<String> {
+        self.as_str().into_cursor()
+    }
+}
+
+impl<T: Into<String>> IntoCursor for Option<T> {
+    fn into_cursor(self) -> Option<String> {
+        self.map(Into::into)
+    }
+}
+
+impl<T: AsRef<str>> IntoCursor for &Option<T> {
+    fn into_cursor(self) -> Option<String> {
+        self.as_ref().map(|cursor| cursor.as_ref().to_owned())
     }
 }
 

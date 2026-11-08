@@ -131,8 +131,8 @@ impl Unique {
     /// let rule = Rule::unique_in::<String>("teams", "name").ignore(team_id);
     /// ```
     #[must_use]
-    pub fn ignore(mut self, id: impl Into<db::Value<'static>>) -> Self {
-        self.ignore = Some(Ignore::Id(id.into()));
+    pub fn ignore<'a>(mut self, id: impl Into<db::Value<'a>>) -> Self {
+        self.ignore = Some(Ignore::Id(id.into().into_owned()));
         self
     }
 

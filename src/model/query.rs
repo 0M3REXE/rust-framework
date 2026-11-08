@@ -1,5 +1,6 @@
 //! Queries that return models: the terminal methods of `Builder<M>`.
 
+use std::borrow::Borrow;
 use std::panic::Location;
 use std::sync::Arc;
 
@@ -175,7 +176,10 @@ impl<M: Model> Builder<M> {
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
-    pub fn find(&self, key: M::Key) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
+    pub fn find<K: Borrow<M::Key> + IntoExpr>(
+        &self,
+        key: K,
+    ) -> impl Future<Output = Result<Option<M>>> + Send + use<M, K> {
         self.clone().filter(key_is::<M>(key)).first()
     }
 
@@ -185,9 +189,12 @@ impl<M: Model> Builder<M> {
     /// Fails with [`ModelNotFound`], a 404, when no row has the key. Also fails when the
     /// connection can't be resolved, or on query or mapping errors.
     #[track_caller]
-    pub fn find_or_fail(&self, key: M::Key) -> impl Future<Output = Result<M>> + Send + use<M> {
+    pub fn find_or_fail<K: Borrow<M::Key> + IntoExpr>(
+        &self,
+        key: K,
+    ) -> impl Future<Output = Result<M>> + Send + use<M, K> {
         let location = Location::caller();
-        let missing = ModelNotFound::new::<M>(&key);
+        let missing = ModelNotFound::new::<M>(key.borrow());
         let found = self.find(key);
         async move { found.await?.ok_or_else(|| crate::Error::from(missing).at(location)) }
     }
@@ -197,7 +204,7 @@ impl<M: Model> Builder<M> {
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or mapping errors.
     #[track_caller]
-    pub fn find_many<K: IntoIterator<Item = M::Key>>(
+    pub fn find_many<K: IntoIterator<Item: Borrow<M::Key> + IntoExpr>>(
         &self,
         keys: K,
     ) -> impl Future<Output = Result<Vec<M>>> + Send + use<M, K> {

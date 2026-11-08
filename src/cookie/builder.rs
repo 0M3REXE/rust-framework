@@ -131,6 +131,12 @@ impl From<String> for Removal {
     }
 }
 
+impl From<&String> for Removal {
+    fn from(name: &String) -> Self {
+        Self::from(name.as_str())
+    }
+}
+
 impl From<Cookie> for Removal {
     fn from(mut cookie: Cookie) -> Self {
         cookie.0.make_removal();

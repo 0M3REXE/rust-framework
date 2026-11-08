@@ -439,9 +439,23 @@ impl<F: Feature<Value = bool>> __Activate for F {
     }
 }
 
-impl<T: Send + Sync, F: Feature<Value = Option<T>>> __ActivateWith<T> for F {
-    fn __with(self, value: T) -> Result<Option<T>> {
-        Ok(Some(value))
+pub(crate) struct Input<T>(T);
+
+impl<T> From<T> for Input<T> {
+    fn from(value: T) -> Self {
+        Self(value)
+    }
+}
+
+impl<T: Clone> From<&T> for Input<T> {
+    fn from(value: &T) -> Self {
+        Self(value.clone())
+    }
+}
+
+impl<T: Send + Sync, I: Into<Input<T>>, F: Feature<Value = Option<T>>> __ActivateWith<I> for F {
+    fn __with(self, value: I) -> Result<Option<T>> {
+        Ok(Some(value.into().0))
     }
 }
 
