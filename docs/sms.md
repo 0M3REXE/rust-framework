@@ -155,7 +155,7 @@ async fn customers_hear_when_their_order_ships(app: Application) -> laravel::Res
     let order = create!(Order { user_id: user.id, total: 2500 }).await?;
     let sms = sms::fake();
 
-    app.post(&format!("/orders/{}/ship", order.id)).await.assert_redirect();
+    app.post(format!("/orders/{}/ship", order.id)).await.assert_redirect();
 
     sms.assert_sent_where(|message| message.to() == "+15555550123" && message.text().contains("has shipped"));
 

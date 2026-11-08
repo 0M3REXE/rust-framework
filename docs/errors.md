@@ -457,7 +457,7 @@ async fn products_show_without_recommendations(app: Application) -> laravel::Res
     let product = create!(Product { name: "Desk lamp" }).await?;
     let _http = client::fake().with("recommendations.example.com/*", client::failed_connection());
 
-    app.get(&format!("/products/{}", product.id))
+    app.get(format!("/products/{}", product.id))
         .await
         .assert_ok()
         .assert_reported::<client::Error>();

@@ -449,7 +449,7 @@ async fn deploying_notifies_the_team(app: Application) -> laravel::Result<()> {
     let team = create!(Team { name: "Forge", slack_channel_id: "C0123ABCDEF" }).await?;
     let notifications = notification::fake();
 
-    app.post(&format!("/teams/{}/deployments", team.id)).await.assert_ok();
+    app.post(format!("/teams/{}/deployments", team.id)).await.assert_ok();
 
     notifications.assert_sent_to_where::<Deployed>(&team, |sent| {
         sent.message::<Slack>().is_some_and(|message| message.text().contains("was deployed"))

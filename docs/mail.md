@@ -700,7 +700,7 @@ async fn shipping_an_order_emails_the_customer(app: Application) -> laravel::Res
     let order = create!(Order { user_id: user.id, total: 2500 }).await?;
     let mail = mail::fake();
 
-    app.post(&format!("/orders/{}/ship", order.id)).await.assert_redirect();
+    app.post(format!("/orders/{}/ship", order.id)).await.assert_redirect();
 
     mail.assert_queued_where::<OrderShipped>(|email| {
         email.has_to("taylor@laravel.com") && email.html().unwrap().contains("Track your order")

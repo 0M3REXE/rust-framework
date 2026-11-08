@@ -404,14 +404,14 @@ async fn only_the_author_may_update_a_post(app: Application) -> laravel::Result<
     let other = create!(User { name: "Abigail", email: "abigail@laravel.com", password: "password" }).await?;
     let post = create!(Post { user_id: author.id, title: "Hello", published: true }).await?;
 
-    app.put(&format!("/posts/{}", post.id))
+    app.put(format!("/posts/{}", post.id))
         .acting_as(&other)
         .json(json!({ "title": "Goodbye" }))
         .await
         .assert_forbidden()
         .assert_json_path("message", "You do not own this post.");
 
-    app.put(&format!("/posts/{}", post.id))
+    app.put(format!("/posts/{}", post.id))
         .acting_as(&author)
         .json(json!({ "title": "Goodbye" }))
         .await

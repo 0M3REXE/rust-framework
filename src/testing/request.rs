@@ -49,43 +49,43 @@ use crate::view::RenderedView;
 pub trait MakesHttpRequests {
     /// Send a request with any method to the application.
     #[track_caller]
-    fn request(&self, method: Method, uri: &str) -> TestRequest;
+    fn request(&self, method: Method, uri: impl AsRef<str>) -> TestRequest;
 
     /// Send a `GET` request to the application.
     #[track_caller]
-    fn get(&self, uri: &str) -> TestRequest {
+    fn get(&self, uri: impl AsRef<str>) -> TestRequest {
         self.request(Method::GET, uri)
     }
 
     /// Send a `POST` request to the application.
     #[track_caller]
-    fn post(&self, uri: &str) -> TestRequest {
+    fn post(&self, uri: impl AsRef<str>) -> TestRequest {
         self.request(Method::POST, uri)
     }
 
     /// Send a `PUT` request to the application.
     #[track_caller]
-    fn put(&self, uri: &str) -> TestRequest {
+    fn put(&self, uri: impl AsRef<str>) -> TestRequest {
         self.request(Method::PUT, uri)
     }
 
     /// Send a `PATCH` request to the application.
     #[track_caller]
-    fn patch(&self, uri: &str) -> TestRequest {
+    fn patch(&self, uri: impl AsRef<str>) -> TestRequest {
         self.request(Method::PATCH, uri)
     }
 
     /// Send a `DELETE` request to the application.
     #[track_caller]
-    fn delete(&self, uri: &str) -> TestRequest {
+    fn delete(&self, uri: impl AsRef<str>) -> TestRequest {
         self.request(Method::DELETE, uri)
     }
 }
 
 impl MakesHttpRequests for Application {
     #[track_caller]
-    fn request(&self, method: Method, uri: &str) -> TestRequest {
-        TestRequest::new(self.clone(), method, uri)
+    fn request(&self, method: Method, uri: impl AsRef<str>) -> TestRequest {
+        TestRequest::new(self.clone(), method, uri.as_ref())
     }
 }
 
