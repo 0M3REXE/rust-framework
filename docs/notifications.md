@@ -328,7 +328,7 @@ async fn paying_an_invoice_notifies_the_customer(app: Application) -> laravel::R
     let invoice = create!(Invoice { user_id: user.id, total: 120_000 }).await?;
     let notifications = notification::fake();
 
-    app.post(&format!("/invoices/{}/pay", invoice.id)).await.assert_redirect();
+    app.post(format!("/invoices/{}/pay", invoice.id)).await.assert_redirect();
 
     notifications.assert_sent_to::<InvoicePaid>(&user);
     notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| sent.sms().is_none());

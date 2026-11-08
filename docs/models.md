@@ -860,7 +860,7 @@ async fn users_can_delete_their_posts(app: Application) -> laravel::Result<()> {
     let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "secret" }).await?;
     let post = create!(Post { title: "Hello", user: &user }).await?;
 
-    app.delete(&format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
+    app.delete(format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
 
     app.assert_database_missing("posts", json!({ "id": post.id })).await;
 

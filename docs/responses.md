@@ -248,6 +248,12 @@ pub async fn store(
 }
 ```
 
+To send the user to a section of the page, such as the comment they just posted, add a fragment with `with_fragment`:
+
+```rust
+Redirect::route(posts::show, &post).with_fragment(format!("comment-{}", comment.id))
+```
+
 <a name="redirecting-with-flashed-session-data"></a>
 ### Redirecting with flashed session data
 

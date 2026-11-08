@@ -960,7 +960,7 @@ async fn a_lenient_input_fails_when_too_many_fields_fail_to_check_the_rest() {
     let app = filters_app();
     let tags = "tags[]=xx&".repeat(1_000);
 
-    app.get(&format!("/tagged?{tags}q=far+too+long"))
+    app.get(format!("/tagged?{tags}q=far+too+long"))
         .header("referer", "/projects")
         .await
         .assert_redirect_to("/projects");

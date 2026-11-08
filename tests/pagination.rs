@@ -248,10 +248,10 @@ async fn a_page_that_isnt_a_whole_number_of_at_least_one_is_the_first_page() {
     seed(&app).await;
 
     for page in ["0", "-2", "two", "2.5", ""] {
-        let response = app.get(&format!("/books?page={page}")).await.assert_ok().json();
+        let response = app.get(format!("/books?page={page}")).await.assert_ok().json();
         assert_eq!(response["current_page"], 1, "page={page}");
         assert_eq!(titles(&response), ["A", "B", "C"], "page={page}");
-        let manual = app.get(&format!("/books/manual?page={page}")).await.assert_ok().json();
+        let manual = app.get(format!("/books/manual?page={page}")).await.assert_ok().json();
         assert_eq!(manual["data"], json!([1]), "page={page}");
     }
     let manual = app.get("/books/manual?page=3").await.assert_ok().json();
@@ -685,7 +685,7 @@ async fn a_cursor_page_reads_its_cursor_from_the_request_and_ignores_rows_added_
         "eyJpZCI6MX0",
         "eyJwdWJsaXNoZWRfYXQiOm51bGwsImlkIjozLCJfcG9pbnRzVG9OZXh0SXRlbXMiOnRydWV9",
     ] {
-        let page = app.get(&format!("/articles?cursor={cursor}")).await.assert_ok().json();
+        let page = app.get(format!("/articles?cursor={cursor}")).await.assert_ok().json();
         assert_eq!(titles(&page), ["F", "E"], "cursor={cursor}");
     }
 }

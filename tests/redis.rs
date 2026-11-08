@@ -345,11 +345,8 @@ async fn handlers_run_commands_on_the_default_and_named_connections() {
         .create();
     let key = key("handlers");
 
-    app.post(&format!("/names/{key}"))
-        .await
-        .assert_ok()
-        .assert_see("stored");
-    app.get(&format!("/names/{key}"))
+    app.post(format!("/names/{key}")).await.assert_ok().assert_see("stored");
+    app.get(format!("/names/{key}"))
         .await
         .assert_ok()
         .assert_see(r#"Some("Taylor") None"#);

@@ -70,7 +70,7 @@ fn id_token(claims: Value) -> String {
 
 /// Visit the redirect route, and return its response with the authorization URL's query.
 async fn start(app: &Application, provider: Provider) -> (TestResponse, HashMap<String, String>) {
-    let response = app.get(&format!("/auth/{provider}/redirect")).await;
+    let response = app.get(format!("/auth/{provider}/redirect")).await;
     let location = Url::parse(response.header("location").expect("the redirect has a location")).unwrap();
     let query = location.query_pairs().into_owned().collect();
 
@@ -78,7 +78,7 @@ async fn start(app: &Application, provider: Provider) -> (TestResponse, HashMap<
 }
 
 async fn finish(app: &Application, provider: Provider, started: &TestResponse, query: &str) -> TestResponse {
-    app.get(&format!("/auth/{provider}/callback?{query}"))
+    app.get(format!("/auth/{provider}/callback?{query}"))
         .with_cookies_from(started)
         .await
 }
