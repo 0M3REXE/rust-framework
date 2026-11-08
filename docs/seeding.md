@@ -58,18 +58,22 @@ A seeder takes no parameters and returns `laravel::Result<()>`. Inside it, write
 
 ```rust
 // database/seeders/roles.rs
-use laravel::db::{self, seeder};
+use laravel::db::seeder;
+use laravel::model::create;
+
+use crate::models::Role;
 
 /// The roles every user is given one of.
 #[seeder]
 pub async fn roles() -> laravel::Result<()> {
-    db::query!("INSERT INTO roles (name) VALUES ('admin'), ('editor'), ('viewer')")
-        .insert()
-        .await?;
+    let roles = ["admin", "editor", "viewer"].map(|name| create!(Role { name }));
+    Role::upsert(roles, [Role::name], [Role::name]).await?;
 
     Ok(())
 }
 ```
+
+`upsert` matches roles by `name`, which needs a unique index, so running the seeder again adds no duplicates.
 
 A seeder runs inside your application, like a [console command](console.md), so `config()`, `laravel::resolve`, and your models all work. To use a service, resolve it in the body:
 
@@ -192,12 +196,13 @@ cargo run -- db:seed
 cargo run -- db:seed posts
 ```
 
-Each run is one transaction, so if a seeder fails, nothing it or any other seeder wrote is kept. Fix the seeder, and run it again. `db:seed` prints a line for each seeder it calls as it finishes, with how long it took:
+Each run is one transaction, so if a seeder fails, nothing it or any other seeder wrote is kept. Fix the seeder, and run it again. `db:seed` prints a line for each seeder as it finishes, with how long it took. The seeder you ran finishes last, after the seeders it calls:
 
 ```text
 ◆ roles  2.1ms
 ◆ posts  118.0ms
 ◆ comments  41.6ms
+◆ database  163.2ms
 ◆ Database seeded.
 ```
 
@@ -206,7 +211,7 @@ A misspelled name fails before anything is written, and the error lists your see
 Every query on the seeded connection joins the transaction. A few things behave differently inside one:
 
 - On MySQL, a statement that changes a table, such as `CREATE TABLE` or `TRUNCATE`, commits the transaction, so a failure after it keeps the rows before it.
-- To insert rows before the rows they reference, wrap the work in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off).
+- To insert rows before the rows they reference, wrap the work in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off). On PostgreSQL, this works only for foreign keys created with `.deferrable()`.
 - Jobs dispatched [after commit](database.md#transactions) are dispatched once every seeder finishes.
 
 <a name="seeding-after-migrating"></a>

@@ -78,8 +78,9 @@ pub trait InteractsWithDatabase {
     /// ```
     ///
     /// The seeder runs as a seeding run of its own, so each [`#[seeder]`](macro@crate::db::seeder)
-    /// it calls runs once, and those that seeded the test's database with
-    /// [`seed_once`](crate::foundation::ApplicationBuilder::seed_once) don't run again.
+    /// it calls runs once. Those that seeded the test's database with
+    /// [`seed_once`](crate::foundation::ApplicationBuilder::seed_once), or that ran earlier in the
+    /// test, don't run again.
     ///
     /// # Panics
     ///
@@ -129,10 +130,10 @@ impl InteractsWithDatabase for Application {
         let location = Location::caller();
         async move {
             let seeded = application
-                .scope(async move || crate::db::seeders::seed_test(&crate::db::manager(), seeder()).await)
+                .scope(async move || crate::db::seeders::seed_test(&crate::db::manager(), Box::pin(seeder())).await)
                 .await;
             if let Err(error) = seeded {
-                panic!("seeding the test's database failed: {error}\n\nat {location}");
+                panic!("seeding the test's database failed: {error:#}\n\nat {location}");
             }
         }
     }

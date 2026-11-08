@@ -53,7 +53,7 @@ pub(crate) fn expand(literal: LitStr) -> syn::Result<TokenStream> {
     let build = build();
     Ok(quote! {{
         #(#modules)*
-        ::laravel::db::Migrations::__new(#build, ::std::vec![#(#migrations),*])
+        ::laravel::db::Migrations::__new(#build, ::core::cfg!(test), ::std::vec![#(#migrations),*])
     }})
 }
 

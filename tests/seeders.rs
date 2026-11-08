@@ -60,6 +60,27 @@ pub async fn broken() -> laravel::Result<()> {
     Err(laravel::abort_with(500, "the import file is missing"))
 }
 
+/// A seeder whose future is large, as one that awaits many queries is in a debug build.
+#[seeder]
+pub async fn large() -> laravel::Result<()> {
+    let rows = std::hint::black_box([0_u8; 512 * 1024]);
+    insert("large@laravel.com").await?;
+    assert_eq!(rows.len(), 512 * 1024);
+    Ok(())
+}
+
+#[seeder]
+pub async fn null_email() -> laravel::Result<()> {
+    db::query!("INSERT INTO users (email) VALUES (NULL)").insert().await?;
+    Ok(())
+}
+
+/// A name long enough to pass PostgreSQL's identifier limit in a copy's name.
+#[seeder]
+pub async fn catalog_with_posts_comments_and_their_authors() -> laravel::Result<()> {
+    admins().await
+}
+
 #[seeder]
 pub async fn noisy() -> laravel::Result<()> {
     create!(User {
@@ -132,11 +153,10 @@ async fn db_seed_runs_the_default_seeder_and_each_seeder_it_calls_once() -> lara
         ["admin@laravel.com", "author@laravel.com", "taylor@laravel.com"]
     );
     let messages = output.error_output();
-    let (admins, authors) = (messages.find("admins  "), messages.find("authors  "));
-    assert!(admins.is_some() && admins < authors, "{messages}");
+    let lines = ["admins  ", "authors  ", "database  "].map(|line| messages.find(line));
     assert!(
-        !messages.contains("database  "),
-        "the root seeder gets no line: {messages}"
+        lines[0].is_some() && lines.is_sorted(),
+        "each seeder's line as it finishes: {messages}"
     );
     assert!(
         created.lock().unwrap().is_empty(),
@@ -166,7 +186,7 @@ async fn a_failed_seeder_rolls_back_the_whole_run() -> laravel::Result<()> {
     app.command("db:seed broken")
         .await
         .assert_failed()
-        .assert_error_output_contains("seeder `broken` failed, so nothing was seeded: the import file is missing");
+        .assert_error_output_contains("seeder `broken` failed: the import file is missing");
 
     assert!(emails(&app).await?.is_empty());
     Ok(())
@@ -274,7 +294,11 @@ fn seed_once_seeds_each_test_database_once_and_tests_roll_back_only_their_own_ro
     })?;
 
     assert_eq!(BASE_RUNS.load(Ordering::SeqCst), 1);
-    assert_eq!(sqlite_files(&root), ["database_1.sqlite", "database_base_1.sqlite"]);
+    // This crate's tests compile with `cfg(test)`, as an application's unit tests do.
+    assert_eq!(
+        sqlite_files(&root),
+        ["database_unit_1.sqlite", "database_unit_base_1.sqlite"]
+    );
     Ok(())
 }
 
@@ -290,6 +314,55 @@ fn seed_runs_in_each_tests_transaction() -> laravel::Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[test]
+fn seeding_a_test_keeps_a_large_seeder_off_the_stack() -> laravel::Result<()> {
+    let root = TempDir::new("seed-large");
+
+    // A test thread's stack is 2 MiB, unless `RUST_MIN_STACK` raises it.
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            test(async || {
+                let app = testing(&root).seed(large).create();
+                assert_eq!(emails(&app).await?, ["large@laravel.com"]);
+                Ok(())
+            })?;
+            test(async || {
+                let app = testing(&root).create();
+                app.seed(large).await;
+                assert_eq!(emails(&app).await?, ["large@laravel.com"]);
+                Ok(())
+            })
+        })?
+        .join()
+        .expect("seeding shouldn't overflow the stack")
+}
+
+#[test]
+fn seeders_that_ran_earlier_in_a_test_dont_run_again() -> laravel::Result<()> {
+    let root = TempDir::new("seed-again");
+
+    test(async || {
+        let app = testing(&root).seed(admins).create();
+        app.seed(authors).await;
+        app.seed(admins).await;
+        assert_eq!(emails(&app).await?, ["admin@laravel.com", "author@laravel.com"]);
+        Ok(())
+    })
+}
+
+#[test]
+#[should_panic(expected = "NOT NULL constraint failed: users.email")]
+fn a_failed_seed_in_a_test_shows_the_databases_reason() {
+    let root = TempDir::new("seed-failed");
+
+    let _ = test(async || {
+        let app = testing(&root).create();
+        app.seed(null_email).await;
+        Ok(())
+    });
 }
 
 #[test]
@@ -312,25 +385,49 @@ fn seed_once_takes_a_seeder() {
 #[test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Result<()> {
+    let (name, copy) = postgres_seed_once(|app| app.seed_once(admins))?;
+    assert_eq!(copy, format!("{name}_unit_admins_1"));
+    Ok(())
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+fn postgres_seed_once_shortens_long_seeder_names() -> laravel::Result<()> {
+    let (name, copy) = postgres_seed_once(|app| app.seed_once(catalog_with_posts_comments_and_their_authors))?;
+    assert!(copy.len() <= 63, "PostgreSQL would truncate `{copy}`");
+    assert!(
+        copy.starts_with(&format!("{name}_unit_catalog_")) && copy.ends_with("_1"),
+        "{copy}"
+    );
+    Ok(())
+}
+
+/// Run two tests on a fresh PostgreSQL database seeded by `seed`, check that the second doesn't see
+/// the first's rows, and drop the copy. Returns the configured database's name and the copy's.
+#[cfg(feature = "database-postgres")]
+fn postgres_seed_once(seed: impl Fn(ApplicationBuilder) -> ApplicationBuilder) -> laravel::Result<(String, String)> {
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
     let (server, _) = url.rsplit_once('/').expect("the URL should name a database");
     let name = format!("omega_seed_once_{}", std::process::id());
     let configured = format!("{server}/{name}");
     let application = || {
-        configure(Env::from_iter([
-            ("APP_ENV", "testing"),
-            ("DATABASE_URL", configured.as_str()),
-        ]))
-        .refresh_database()
-        .seed_once(admins)
+        seed(
+            configure(Env::from_iter([
+                ("APP_ENV", "testing"),
+                ("DATABASE_URL", configured.as_str()),
+            ]))
+            .refresh_database(),
+        )
         .create()
     };
 
+    let copy = Mutex::new(String::new());
     let ran = test(async || {
         let app = application();
         let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
         let database = connection.query("SELECT current_database()").scalar::<String>().await?;
-        assert_eq!(database.as_deref(), Some(format!("{name}_admins_1").as_str()));
+        *copy.lock().unwrap() = database.expect("PostgreSQL names the current database");
         app.scope(async || insert("first@laravel.com").await).await?;
         assert_eq!(emails(&app).await?, ["admin@laravel.com", "first@laravel.com"]);
         Ok(())
@@ -342,6 +439,7 @@ fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Resul
             Ok(())
         })
     });
+    let copy = copy.into_inner().unwrap();
 
     test(async || {
         let admin = configure(Env::from_iter([
@@ -349,7 +447,7 @@ fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Resul
             ("DATABASE_URL", &format!("{server}/postgres")),
         ]))
         .create();
-        let sql = format!("DROP DATABASE IF EXISTS {name}_admins_1 WITH (FORCE)");
+        let sql = format!("DROP DATABASE IF EXISTS \"{copy}\" WITH (FORCE)");
         admin
             .resolve::<DatabaseManager>()
             .await
@@ -359,5 +457,5 @@ fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Resul
             .await?;
         Ok(())
     })?;
-    ran
+    ran.map(|()| (name, copy))
 }

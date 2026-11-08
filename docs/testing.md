@@ -480,7 +480,7 @@ pub fn configure() -> ApplicationBuilder {
 
 Each test borrows a numbered copy of that database, such as `laravel_test_1`, that no other running test uses, so tests run in parallel. Laravel creates the copies on PostgreSQL and MySQL, so the database user needs permission to create databases.
 
-The copies stay between test runs, so a run doesn't migrate them again unless something changed. When you change your application's code, including a migration, Laravel drops each copy's tables and runs your migrations again the first time a test borrows it. Changing only your tests doesn't rebuild them. To rebuild the copies anyway, such as after editing a file that a migration reads, touch a source file before you run your tests:
+The copies stay between test runs, so a run doesn't migrate them again unless something changed. When you change your application's code, including a migration, Laravel drops each copy's tables and runs your migrations again the first time a test borrows it. Changing only your tests doesn't rebuild them. Tests inside `src/` compile your application a second time, with `cfg(test)`, so they borrow copies of their own, such as `laravel_test_unit_1`. To rebuild the copies anyway, such as after editing a file that a migration reads, touch a source file before you run your tests:
 
 ```shell
 touch src/app.rs && cargo test
@@ -524,9 +524,9 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-The seeder runs right after the migrations, when a copy of the test database is built, and its rows stay in that copy. Each test rolls back only its own changes, so the next test starts with the seeded rows again. The copy is seeded again whenever it's rebuilt: after you change your application's code, or after you touch `src/app.rs`, such as when a seeder reads a file you edited.
+Every test that uses `app::testing::create` now starts with those rows, so a test that counts or lists rows sees them too. The seeder runs right after the migrations, when a copy of the test database is built, and its rows stay in that copy. Each test rolls back only its own changes, so the next test starts with the seeded rows again. The copy is seeded again whenever it's rebuilt: after you change your application's code, or after you touch `src/app.rs`, such as when a seeder reads a file you edited.
 
-Each `seed_once` seeder gets copies of its own, named after it, such as `laravel_test_roles_1`. Tests that seed differently, in their own [test application](#configuring-your-tests), don't rebuild each other's copies. A seeder that the copy's seeder already ran doesn't run again when a test calls `seed`, so a test may seed the rows it adds on top of the base.
+Each `seed_once` seeder gets copies of its own, named after it, such as `laravel_test_roles_1`. Tests that seed differently, in their own [test application](#configuring-your-tests), don't rebuild each other's copies. Within a test, each seeder runs at most once. A seeder that the copy's seeder, or an earlier `seed`, already ran doesn't run again, so a test may seed the rows it adds on top of the base. An in-memory SQLite database has no copies, so `seed_once` seeds it before every test.
 
 To run a seeder before every test of a test application, without keeping its rows between tests, call `seed` on the builder:
 

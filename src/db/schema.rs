@@ -199,8 +199,8 @@ impl<'a> Schema<'a> {
     /// created `deferrable`. There, `truncate` removes the referencing rows itself.
     ///
     /// Inside a transaction on the connection, such as a seeder's, the callback runs in a
-    /// savepoint, and the checks are off until it ends. On PostgreSQL, the deferred checks run when
-    /// the outer transaction commits.
+    /// savepoint, and the checks are off until it ends. Then they're on again, and on PostgreSQL the
+    /// deferred references are checked.
     ///
     /// ```no_run
     /// # async fn example(db: &laravel::db::AnyConnection) -> laravel::Result<()> {
@@ -233,6 +233,11 @@ impl<'a> Schema<'a> {
             ));
         };
         match any {
+            #[cfg(feature = "database-postgres")]
+            AnyConnection::Postgres(connection) if connection.joined(None)?.is_some() => {
+                let checks = ("SET CONSTRAINTS ALL DEFERRED", "SET CONSTRAINTS ALL IMMEDIATE");
+                in_transaction(any, checks, Verify::Nothing, callback).await
+            }
             #[cfg(feature = "database-postgres")]
             AnyConnection::Postgres(connection) => {
                 let mut tx = AnyTransaction::from(connection.begin().await?);
@@ -426,8 +431,8 @@ where
 }
 
 /// Run `callback` in a savepoint of the transaction open on `connection`, with the checks off
-/// between the `(off, on)` statements, which change only the transaction's connection.
-#[cfg(any(feature = "database-mysql", feature = "database-sqlite"))]
+/// between the `(off, on)` statements, which change only the transaction's connection. Turning
+/// PostgreSQL's checks back on checks the references the callback deferred.
 async fn in_transaction<T>(
     connection: &AnyConnection,
     (off, on): (&'static str, &'static str),

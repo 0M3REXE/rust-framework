@@ -147,7 +147,7 @@ impl Application {
     /// first to handle the error instead.
     pub async fn scope<T>(&self, callback: impl AsyncFnOnce() -> T) -> T {
         if let Err(error) = self.boot().await {
-            panic!("the application failed to boot: {error}");
+            panic!("the application failed to boot: {error:#}");
         }
 
         Context::new(Arc::clone(&self.shared), None).scope(callback()).await
@@ -735,7 +735,7 @@ impl ApplicationBuilder {
     {
         self.booted(move |app| async move {
             let manager = app.resolve::<crate::db::DatabaseManager>().await?;
-            crate::db::seeders::seed_test(&manager, seeder()).await
+            crate::db::seeders::seed_test(&manager, Box::pin(seeder())).await
         })
     }
 

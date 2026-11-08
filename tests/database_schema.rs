@@ -917,8 +917,9 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
             .is_err(),
         "foreign key checks are on again"
     );
-    // Inside a transaction, such as a seeder's, the callback runs in a savepoint.
-    if driver != Driver::Postgres {
+    // Inside a transaction, such as a seeder's, the callback runs in a savepoint, and PostgreSQL
+    // checks the references it deferred when it ends.
+    {
         db.transaction(async |_| {
             db.schema()
                 .without_foreign_key_constraints(async |_| {
@@ -931,8 +932,12 @@ async fn execution_contract(db: AnyConnection) -> laravel::Result<()> {
                     Ok(())
                 })
                 .await?;
-            let orphan = posts()
-                .insert(values! { user_id: 904, title: "Orphan", price: 1 })
+            let orphan = db
+                .transaction(async |_| {
+                    posts()
+                        .insert(values! { user_id: 904, title: "Orphan", price: 1 })
+                        .await
+                })
                 .await;
             assert!(
                 orphan.is_err(),

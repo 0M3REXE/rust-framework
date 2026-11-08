@@ -155,14 +155,17 @@ pub async fn __seed(name: &'static str, without_events: bool, body: impl Future<
     }
     result.map_err(|error| match run.failed.swap(true, Ordering::Relaxed) {
         true => error,
-        false => error.context(format!("seeder `{name}` failed, so nothing was seeded")),
+        false => error.context(format!("seeder `{name}` failed")),
     })
 }
 
 /// Run a seeder, and the seeders it calls, in one transaction on the default connection. The seeders
 /// in `ran` count as already run. Returns every seeder that ran, in name order.
+///
+/// The seeder's future is boxed, because seeders' futures are large in debug builds, and a run nests
+/// inside the boot, command, and test futures, which a test thread's 2 MiB stack can't hold.
 pub(crate) async fn run(
-    seeder: impl Future<Output = Result<()>>,
+    seeder: BoxFuture<'static, Result<()>>,
     ran: Vec<String>,
     finished: Option<UnboundedSender<Finished>>,
 ) -> Result<Vec<String>> {
@@ -172,28 +175,29 @@ pub(crate) async fn run(
         failed: AtomicBool::new(false),
         finished,
     });
-    // Boxed, because a run nests inside the boot and command futures, and its seeders' futures are large.
     Box::pin(super::transaction(async |_| RUN.scope(Arc::clone(&run), seeder).await)).await?;
 
     let ran = std::mem::take(&mut *run.ran.lock().unwrap_or_else(PoisonError::into_inner));
     Ok(ran.difference(&base).cloned().collect())
 }
 
-/// Seed a test's database, inside its transaction. The seeders that seeded the database before the
-/// test count as already run.
+/// Seed a test's database, inside its transaction. The seeders that seeded the database before, with
+/// `seed_once` or earlier in the test, count as already run.
 ///
 /// # Errors
 ///
 /// Fails without [`refresh_database`](crate::foundation::ApplicationBuilder::refresh_database), so a
 /// test never seeds a development database, or when the seeder fails.
-pub(crate) async fn seed_test<F: Future<Output = Result<()>>>(manager: &DatabaseManager, seeder: F) -> Result<()> {
+pub(crate) async fn seed_test(manager: &DatabaseManager, seeder: BoxFuture<'static, Result<()>>) -> Result<()> {
     let Some(base) = manager.seeded() else {
         return Err(crate::abort_with(
             500,
             "seeding a test needs `refresh_database`, so it can't write to your development database",
         ));
     };
-    run(seeder, base, None).await.map(drop)
+    let ran = run(seeder, base, None).await?;
+    manager.add_seeded(ran);
+    Ok(())
 }
 
 /// The name of a [`#[seeder]`](crate::db::seeder) function, found by its type.
@@ -253,15 +257,12 @@ impl Seed {
     }
 }
 
-/// Run a seeder for a console command, with a line for each seeder it calls as that one finishes.
+/// Run a seeder for a console command, with a line for it and each seeder it calls as each finishes.
 pub(crate) async fn seed(seeder: &'static __Seeder, console: &mut Console) -> Result<()> {
     let (sender, mut receiver) = unbounded_channel();
     let seeding = run((seeder.run)(), Vec::new(), Some(sender));
     let showing = async {
         while let Some(finished) = receiver.recv().await {
-            if finished.name == seeder.name {
-                continue;
-            }
             let duration = console.muted(&elapsed(finished.duration));
             match finished.failed {
                 false => console.success(format!("{}  {duration}", finished.name)),

@@ -18,7 +18,7 @@
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::sync::{Arc, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::database::drop_all;
 use super::{Migrations, Migrator};
@@ -38,8 +38,9 @@ pub(crate) struct RefreshDatabase;
 pub(in crate::db) struct Refresh {
     connection: String,
     slot: Option<Slot>,
-    /// The seeders that seeded the slot before the test, once the test has claimed it.
-    seeded: OnceLock<Vec<String>>,
+    /// The seeders that have seeded the test's database: the slot's `seed_once` seeders, then the
+    /// ones the test ran.
+    seeded: Mutex<Vec<String>>,
 }
 
 impl DatabaseManager {
@@ -47,7 +48,18 @@ impl DatabaseManager {
     /// refreshes the database.
     pub(crate) fn seeded(&self) -> Option<Vec<String>> {
         let refresh = self.refresh.get()?;
-        Some(refresh.seeded.get().cloned().unwrap_or_default())
+        Some(refresh.seeded.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
+
+    /// Record seeders that a test ran, so later seeding in the test skips them.
+    pub(crate) fn add_seeded(&self, seeders: Vec<String>) {
+        if let Some(refresh) = self.refresh.get() {
+            refresh
+                .seeded
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(seeders);
+        }
     }
 }
 
@@ -79,11 +91,11 @@ pub(in crate::db) async fn refresh(
 ) -> Result<()> {
     let name = manager.default_connection_name();
     let entry = manager.entry(&name)?;
-    let slot = Slot::lease(&entry, seed.map(|seed| seed.name))?;
+    let slot = Slot::lease(&entry, migrations.unit_tests, seed.map(|seed| seed.name))?;
     let refresh = manager.refresh.get_or_init(|| Refresh {
         connection: name,
         slot,
-        seeded: OnceLock::new(),
+        seeded: Mutex::default(),
     });
     let entries: Vec<_> = {
         let registry = manager.registry.lock().unwrap_or_else(PoisonError::into_inner);
@@ -97,13 +109,12 @@ pub(in crate::db) async fn refresh(
     let Some(slot) = &refresh.slot else {
         let migrator = Migrator { connection, migrations };
         migrator.migrate(|_| {}).await?;
-        let seeded = run_seed(seed).await?;
-        refresh.seeded.get_or_init(|| seeded);
+        manager.add_seeded(run_seed(seed).await?);
         return Ok(());
     };
     let fingerprint = fingerprint(migrations, seed);
     if let Some(seeded) = claim(&connection, &fingerprint).await? {
-        refresh.seeded.get_or_init(|| seeded);
+        manager.add_seeded(seeded);
         return Ok(());
     }
 
@@ -118,7 +129,7 @@ pub(in crate::db) async fn refresh(
     rebuilt?;
 
     if let Some(seeded) = claim(&connection, &fingerprint).await? {
-        refresh.seeded.get_or_init(|| seeded);
+        manager.add_seeded(seeded);
         return Ok(());
     }
     Err(crate::abort_with(
@@ -238,21 +249,19 @@ struct Slot {
 
 impl Slot {
     /// Take the lowest-numbered slot no other test holds, which may be one that doesn't exist yet.
-    /// A `seed_once` seeder's slots are its own, so tests seeded differently don't share them. An
-    /// in-memory database needs none.
-    fn lease(entry: &Entry, seed: Option<&str>) -> Result<Option<Self>> {
+    /// A crate's unit tests, and each `seed_once` seeder, have slots of their own, so tests built or
+    /// seeded differently don't rebuild each other's. An in-memory database needs none.
+    fn lease(entry: &Entry, unit_tests: bool, seed: Option<&str>) -> Result<Option<Self>> {
         if is_in_memory(entry) {
             return Ok(None);
         }
         let database = Database::of(entry)?;
         let directory = std::env::temp_dir().join("laravel-rust-test-databases");
         std::fs::create_dir_all(&directory)?;
+        let prefix = database.slot_prefix(unit_tests, seed);
 
         for number in 1.. {
-            let suffix = match seed {
-                Some(seed) => format!("{seed}_{number}"),
-                None => number.to_string(),
-            };
+            let suffix = format!("{prefix}{number}");
             let path = directory.join(format!("{}-{suffix}.lock", database.key()));
             let file = OpenOptions::new()
                 .create(true)
@@ -328,6 +337,41 @@ impl Database {
             Self::Sqlite(_, path) => format!("sqlite:{}", path.display()),
         };
         format!("{:016x}", fnv1a(identity.bytes()))
+    }
+
+    /// The part of a slot's name between the database's name and the slot's number, such as
+    /// `unit_roles_`. When the name could pass PostgreSQL's 63-byte limit for identifiers, which
+    /// would truncate every slot to one name, the part ends at the limit with a hash of all of it.
+    fn slot_prefix(&self, unit_tests: bool, seed: Option<&str>) -> String {
+        let unit = if unit_tests { "unit_" } else { "" };
+        let prefix = match seed {
+            Some(seed) => format!("{unit}{seed}_"),
+            None => unit.to_owned(),
+        };
+        // A file name has no such limit.
+        let name = match self {
+            #[cfg(feature = "database-postgres")]
+            Self::Postgres(_, name) => Some(name.len()),
+            #[cfg(feature = "database-mysql")]
+            Self::MySql(_, name) => Some(name.len()),
+            #[cfg(feature = "database-sqlite")]
+            Self::Sqlite(..) => None,
+        };
+        // PostgreSQL truncates longer names, and MySQL refuses them. Leave room for an underscore and
+        // up to four digits of the slot's number.
+        let Some(room) = name.map(|name| 63_usize.saturating_sub(name + 1 + 4)) else {
+            return prefix;
+        };
+        if prefix.len() <= room {
+            return prefix;
+        }
+        // Keep what fits of the seeder's name for people looking for its copies, then a hash.
+        let hash = format!("{:016x}_", fnv1a(prefix.bytes()));
+        let mut kept = room.saturating_sub(hash.len());
+        while !prefix.is_char_boundary(kept) {
+            kept -= 1;
+        }
+        format!("{}{hash}", &prefix[..kept])
     }
 
     /// The slot named by `suffix`, such as `1`: `laravel_test_1` for `laravel_test`, or

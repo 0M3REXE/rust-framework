@@ -3,8 +3,9 @@ use quote::quote;
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{Ident, ItemFn, Token};
+use syn::{GenericArgument, Ident, ItemFn, PathArguments, ReturnType, Token, Type};
 
+#[derive(Default)]
 pub(crate) struct Args {
     default: bool,
     without_events: bool,
@@ -12,10 +13,7 @@ pub(crate) struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut args = Self {
-            default: false,
-            without_events: false,
-        };
+        let mut args = Self::default();
         for option in Punctuated::<Ident, Token![,]>::parse_terminated(input)? {
             let given = match option.to_string().as_str() {
                 "default" => std::mem::replace(&mut args.default, true),
@@ -52,6 +50,14 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
         ));
     }
 
+    if !returns_unit_result(&signature.output) {
+        let message = "a seeder returns `laravel::Result<()>`";
+        return Err(match &signature.output {
+            ReturnType::Default => syn::Error::new_spanned(&signature.ident, message),
+            ReturnType::Type(_, ty) => syn::Error::new_spanned(ty, message),
+        });
+    }
+
     let ItemFn { attrs, vis, sig, block } = function;
     let name = &sig.ident;
     let seeder = name.unraw().to_string();
@@ -66,7 +72,8 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
         #vis #sig {
             async fn __laravel_seeder() #output #block
 
-            ::laravel::db::__seed(#seeder, #without_events, __laravel_seeder()).await
+            // Boxed, so a seeder's future stays small however much its body awaits.
+            ::laravel::db::__seed(#seeder, #without_events, ::std::boxed::Box::pin(__laravel_seeder())).await
         }
 
         ::laravel::__inventory::submit! {
@@ -79,4 +86,58 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
             }
         }
     })
+}
+
+/// Whether the return type is a `Result<()>`, such as `laravel::Result<()>`.
+fn returns_unit_result(output: &ReturnType) -> bool {
+    let ReturnType::Type(_, ty) = output else {
+        return false;
+    };
+    let Type::Path(path) = &**ty else {
+        return false;
+    };
+    let Some(last) = path.path.segments.last() else {
+        return false;
+    };
+    let PathArguments::AngleBracketed(arguments) = &last.arguments else {
+        return false;
+    };
+    last.ident == "Result"
+        && arguments.args.len() == 1
+        && matches!(arguments.args.first(), Some(GenericArgument::Type(Type::Tuple(tuple))) if tuple.elems.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expand_str(input: &str) -> syn::Result<TokenStream> {
+        expand(Args::default(), syn::parse_str(input).unwrap())
+    }
+
+    #[test]
+    fn seeders_return_a_unit_result() {
+        for input in [
+            "async fn users() {}",
+            "async fn users() -> laravel::Result<u64> { Ok(1) }",
+            "async fn users() -> Result<(), MyError> { Ok(()) }",
+        ] {
+            assert_eq!(
+                expand_str(input).unwrap_err().to_string(),
+                "a seeder returns `laravel::Result<()>`",
+                "{input}"
+            );
+        }
+        let args = Args {
+            default: false,
+            without_events: false,
+        };
+        assert!(
+            expand(
+                args,
+                syn::parse_str("async fn users() -> laravel::Result<()> { Ok(()) }").unwrap()
+            )
+            .is_ok()
+        );
+    }
 }
