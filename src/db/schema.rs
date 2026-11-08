@@ -234,15 +234,15 @@ impl<'a> Schema<'a> {
         };
         match any {
             #[cfg(feature = "database-postgres")]
-            AnyConnection::Postgres(connection) if connection.joined(None)?.is_some() => {
-                let checks = ("SET CONSTRAINTS ALL DEFERRED", "SET CONSTRAINTS ALL IMMEDIATE");
-                in_transaction(any, checks, Verify::Nothing, callback).await
-            }
-            #[cfg(feature = "database-postgres")]
-            AnyConnection::Postgres(connection) => {
+            AnyConnection::Postgres(connection) if connection.joined(None)?.is_none() => {
                 let mut tx = AnyTransaction::from(connection.begin().await?);
                 tx.query("set constraints all deferred").statement().await?;
                 finish(tx, Verify::Nothing, callback).await
+            }
+            #[cfg(feature = "database-postgres")]
+            AnyConnection::Postgres(_) => {
+                let checks = ("SET CONSTRAINTS ALL DEFERRED", "SET CONSTRAINTS ALL IMMEDIATE");
+                in_transaction(any, checks, Verify::Nothing, callback).await
             }
             #[cfg(feature = "database-mysql")]
             AnyConnection::MySql(connection) if connection.joined(None)?.is_none() => {
