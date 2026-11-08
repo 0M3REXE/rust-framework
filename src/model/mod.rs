@@ -289,6 +289,12 @@ pub use laravel_rust_macros::create;
 /// User::factory().has(User::profile, Profile::factory().count(2));
 /// ```
 ///
+/// These checks read the related model's path as written. `#[model]` treats two paths as one
+/// model when one ends with the other, so `User` and `crate::models::User` are the same. When a
+/// model relates to two different models with one name, such as `Account` and
+/// `billing::Account`, write both paths in full, as `auth::Account` and `billing::Account`.
+/// Otherwise `for_` and `has` through the second relation fail to compile.
+///
 /// A definition sets every column without a default, as any [`create!`] does:
 ///
 /// ```compile_fail
