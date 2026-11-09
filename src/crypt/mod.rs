@@ -167,7 +167,13 @@ impl Cipher {
         }
     }
 
-    const fn validate_key(self, key: &[u8]) -> Result<(), KeyError> {
+    /// The key's bytes, decoded when the key is `base64:...`, once they're the cipher's key size.
+    fn parse_key(self, key: &[u8]) -> Result<Vec<u8>, KeyError> {
+        let key = match key.strip_prefix(b"base64:") {
+            Some(encoded) => BASE64.decode(encoded).map_err(|_| KeyError::InvalidEncoding)?,
+            None => key.to_vec(),
+        };
+
         if key.len() != self.key_size() {
             return Err(KeyError::InvalidLength {
                 cipher: self,
@@ -175,7 +181,7 @@ impl Cipher {
             });
         }
 
-        Ok(())
+        Ok(key)
     }
 
     const fn iv_size(self) -> usize {
@@ -231,11 +237,8 @@ impl Encrypter {
     ///
     /// Fails when a `base64:` key isn't valid base64, or the key isn't the cipher's key size.
     pub fn new(key: impl AsRef<[u8]>, cipher: Cipher) -> Result<Self, KeyError> {
-        let key = parse_key(key.as_ref())?;
-        cipher.validate_key(&key)?;
-
         Ok(Self {
-            keys: Arc::from([key]),
+            keys: Arc::from([cipher.parse_key(key.as_ref())?]),
             cipher,
         })
     }
@@ -246,22 +249,20 @@ impl Encrypter {
     ///
     /// Fails when there's no key, or the key or a previous key isn't valid for the cipher.
     pub fn from_config(app: &App) -> Result<Self, KeyError> {
-        let key = parse_key(app.key.as_deref().ok_or(KeyError::Missing)?.as_bytes())?;
-        app.cipher.validate_key(&key)?;
-
+        let cipher = app.cipher;
+        let key = cipher.parse_key(app.key.as_deref().ok_or(KeyError::Missing)?.as_bytes());
         let previous = app.previous_keys.iter().enumerate().map(|(index, previous)| {
-            parse_key(previous.as_bytes())
-                .ok()
-                .filter(|previous| app.cipher.validate_key(previous).is_ok())
-                .ok_or(KeyError::InvalidPreviousKey {
-                    cipher: app.cipher,
+            cipher
+                .parse_key(previous.as_bytes())
+                .map_err(|_| KeyError::InvalidPreviousKey {
+                    cipher,
                     position: index + 1,
                 })
         });
 
         Ok(Self {
-            keys: std::iter::once(Ok(key)).chain(previous).collect::<Result<_, _>>()?,
-            cipher: app.cipher,
+            keys: std::iter::once(key).chain(previous).collect::<Result<_, _>>()?,
+            cipher,
         })
     }
 
@@ -470,13 +471,6 @@ impl Payload {
 
         serde_json::from_slice(&json).map_err(|_| DecryptError::InvalidPayload)
     }
-}
-
-fn parse_key(key: &[u8]) -> Result<Vec<u8>, KeyError> {
-    key.strip_prefix(b"base64:").map_or_else(
-        || Ok(key.to_vec()),
-        |encoded| BASE64.decode(encoded).map_err(|_| KeyError::InvalidEncoding),
-    )
 }
 
 fn random_bytes(length: usize) -> Result<Vec<u8>, EncryptError> {
