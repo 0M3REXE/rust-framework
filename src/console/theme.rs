@@ -1,6 +1,7 @@
 //! The console's palette. Every styled surface, from messages and prompts to help, listings,
 //! and request logs, takes its colors from these soft Tailwind shades.
 
+use std::borrow::Cow;
 use std::fmt::{Display, Write};
 
 use super::color::{Code, Colors};
@@ -167,6 +168,11 @@ fn template_style(tone: Tone) -> String {
             Code::Indexed(index) | Code::Ansi(index) => format!(".{index}"),
         },
     }
+}
+
+/// Escape braces so indicatif prints the text as written instead of reading template fields.
+pub(super) fn template_literal(text: &str) -> String {
+    text.replace('{', "{{").replace('}', "}}")
 }
 
 fn indented(text: &str, style: &console::Style) -> String {
@@ -381,13 +387,9 @@ impl cliclack::Theme for ConsoleTheme {
         text.replace('\n', "\n  ")
     }
 
-    fn format_progress_start(&self, template: &str, grouped: bool, last: bool) -> String {
-        self.format_progress_with_state(
-            &format!("{{spinner:{}}} {template}", template_style(Tone::Accent)),
-            grouped,
-            last,
-            &cliclack::ThemeState::Active,
-        )
+    fn format_progress_start(&self, template: &str, grouped: bool, _last: bool) -> String {
+        let indent = if grouped { "  " } else { "" };
+        format!("{indent}{{spinner:{}}} {template}", template_style(Tone::Accent))
     }
 
     fn format_progress_with_state(
@@ -399,6 +401,11 @@ impl cliclack::Theme for ConsoleTheme {
     ) -> String {
         use cliclack::ThemeState;
 
+        // Until its group ends, a finished child is redrawn with this line as its indicatif template...
+        let message = match state {
+            ThemeState::Active => Cow::Owned(template_literal(message)),
+            _ => Cow::Borrowed(message),
+        };
         let marker = match state {
             ThemeState::Active => String::new(),
             ThemeState::Submit => format!("{} ", self.active_symbol()),
@@ -442,5 +449,20 @@ mod tests {
 
         let plain = Tone::Accent.style(Colors::Plain).apply_to("›").to_string();
         assert_eq!(plain, "›");
+    }
+
+    #[test]
+    fn a_finished_group_child_keeps_the_braces_in_its_message() {
+        use cliclack::{Theme, ThemeState};
+
+        let running = ConsoleTheme.format_progress_start("{msg}", true, false);
+        assert!(running.starts_with("  {spinner"), "{running}");
+        assert!(running.ends_with("} {msg}"), "{running}");
+
+        let waiting = ConsoleTheme.format_progress_with_state("Saved {name}.", true, false, &ThemeState::Active);
+        assert_eq!(waiting, "  Saved {{name}}.");
+
+        let closed = ConsoleTheme.format_progress_with_state("Saved {name}.", true, false, &ThemeState::Cancel);
+        assert_eq!(closed, "  Saved {name}.");
     }
 }
