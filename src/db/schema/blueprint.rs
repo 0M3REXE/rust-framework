@@ -1,9 +1,9 @@
 //! A table's definition or alteration, built by the closure that [`Schema::create`] and
 //! [`Schema::alter`] pass a [`Blueprint`] to.
 
+use crate::db::identifier::TableName;
 #[cfg(doc)]
 use crate::db::schema::Schema;
-use crate::db::template::TableName;
 use crate::db::{Condition, Expr, IntoExpr};
 use crate::str::Str as _;
 

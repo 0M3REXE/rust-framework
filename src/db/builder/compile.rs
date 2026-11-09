@@ -9,7 +9,7 @@ use super::expr::{
 };
 use super::{Direction, JoinKind, Lock, Select, Strength, Wait};
 use crate::Result;
-use crate::db::template::push_quoted;
+use crate::db::identifier::push_quoted;
 use crate::db::{Driver, Value};
 
 /// SQL text and its bindings in placeholder order, from [`Builder::to_sql`](crate::db::Builder::to_sql).
