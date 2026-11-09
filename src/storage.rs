@@ -251,12 +251,10 @@ impl StorageManager {
         if registry.resolved {
             return Err(error::unsupported("install storage fakes before resolving disks"));
         }
-        if !self.config.disks.contains_key(name) {
-            return Err(error::unknown_disk(name));
-        }
         let config = match self.config.disks.get(name) {
             Some(DiskConfig::Local(config)) => Some(config),
-            _ => None,
+            Some(_) => None,
+            None => return Err(error::unknown_disk(name)),
         };
         let local = Local::fake(Fake::new(name)?, config);
         let disk = Disk(Arc::new(Backend::Store(Store::Local(Arc::new(local)))));
