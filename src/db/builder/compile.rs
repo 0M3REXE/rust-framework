@@ -1518,15 +1518,24 @@ fn search_mode_error(mode: &str, driver: &str) -> crate::Error {
     crate::abort_with(500, format!("`{mode}` full-text search runs only on {driver}"))
 }
 
-/// Updates and deletes change one table's filtered rows.
+/// Updates and deletes change one table's filtered rows, so they reject every clause that would
+/// choose other rows.
 fn single_table(statement: &str, query: &Select) -> Result<()> {
-    if query.joins.is_empty() && query.order_by.is_empty() && query.limit.is_none() && query.offset.is_none() {
+    if query.joins.is_empty()
+        && query.having.is_empty()
+        && query.unions.is_empty()
+        && query.order_by.is_empty()
+        && query.limit.is_none()
+        && query.offset.is_none()
+    {
         return Ok(());
     }
 
     Err(crate::abort_with(
         500,
-        format!("`{statement}` can't use joins, `order_by`, `limit`, or `offset`; filter with a subquery instead"),
+        format!(
+            "`{statement}` can't use joins, `having`, `union`, `order_by`, `limit`, or `offset`; filter with a subquery instead"
+        ),
     ))
 }
 

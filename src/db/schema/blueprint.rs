@@ -86,8 +86,7 @@ impl Blueprint {
     }
 
     fn column(&mut self, name: impl Into<String>, kind: Type) -> &mut ColumnDefinition {
-        self.columns.push(ColumnDefinition::new(name.into(), kind));
-        self.columns.last_mut().expect("a column was just added")
+        self.columns.push_mut(ColumnDefinition::new(name.into(), kind))
     }
 
     fn integer_column(&mut self, name: impl Into<String>, size: IntegerSize) -> &mut ColumnDefinition {
