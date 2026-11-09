@@ -82,7 +82,8 @@ impl PendingRequest {
     ///
     /// # Errors
     ///
-    /// Fails when no URL was given, it isn't absolute, or its parameters can't be expanded.
+    /// Fails when no URL was given, it isn't an absolute `http` or `https` URL, or its parameters
+    /// can't be expanded.
     ///
     /// ```
     /// use laravel::http::client;
@@ -105,16 +106,20 @@ impl PendingRequest {
         };
         let expanded = template::expand(&joined, self.url_parameters.as_deref())
             .map_err(|message| Error::Invalid(InvalidRequest::new(message)))?;
-        let mut url = Url::parse(&expanded).map_err(|error| match error {
-            url::ParseError::RelativeUrlWithoutBase => Error::Invalid(InvalidRequest::new(format!(
-                "the HTTP request's URL `{}` isn't absolute, and the request has no base URL",
-                redact(&expanded)
-            ))),
-            error => Error::Invalid(
-                InvalidRequest::new(format!("the HTTP request's URL `{}` isn't valid", redact(&expanded)))
-                    .with_source(error),
-            ),
-        })?;
+        let invalid =
+            |problem: &str| InvalidRequest::new(format!("the HTTP request's URL `{}` {problem}", redact(&expanded)));
+        let mut url = match Url::parse(&expanded) {
+            Ok(url) if matches!(url.scheme(), "http" | "https") => Ok(url),
+            Err(url::ParseError::RelativeUrlWithoutBase) if self.base_url.is_none() => {
+                Err(invalid("isn't absolute, and the request has no base URL"))
+            }
+            // A URL such as `localhost:8000` parses with `localhost` as its scheme...
+            Ok(_) | Err(url::ParseError::RelativeUrlWithoutBase) => {
+                Err(invalid("must start with `http://` or `https://`"))
+            }
+            Err(error) => Err(invalid("isn't valid").with_source(error)),
+        }
+        .map_err(Error::Invalid)?;
         if !self.query.is_empty() {
             let query: Vec<&str> = url
                 .query()

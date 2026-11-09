@@ -886,6 +886,30 @@ async fn invalid_requests_fail_when_sent_without_panicking() {
     .await;
 }
 
+#[tokio::test]
+async fn urls_without_an_http_scheme_are_invalid_even_when_faked() {
+    let app = application();
+    app.scope(async || {
+        for request in [
+            client::get("localhost:8000/health"),
+            client::get("ftp://example.com/file"),
+            client::base_url("api.example.com").get("/users"),
+        ] {
+            let error = request.clone().retry(3, 5.seconds()).await.unwrap_err();
+            assert!(
+                matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("must start with `http://` or `https://`")),
+                "{error}"
+            );
+
+            let http = client::fake();
+            let error = request.await.unwrap_err();
+            assert!(matches!(error, Error::Invalid(_)), "{error}");
+            http.assert_nothing_sent();
+        }
+    })
+    .await;
+}
+
 #[test]
 fn debug_output_hides_credentials() {
     let request = client::get("https://example.com")
