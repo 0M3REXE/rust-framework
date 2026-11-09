@@ -210,10 +210,7 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
         }
     });
 
-    let name = options.name.map_or_else(
-        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
-        |name| quote!(#name),
-    );
+    let name = crate::syntax::registered_name(options.name.as_ref(), ident);
 
     Ok(quote! {
         #implementation

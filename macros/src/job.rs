@@ -124,10 +124,7 @@ impl Options {
 
     /// The `NAME` and `options` items of a job, or of a queued listener's job.
     pub(crate) fn items(&self, ident: &syn::Ident) -> TokenStream {
-        let name = self.name.as_ref().map_or_else(
-            || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
-            |name| quote!(#name),
-        );
+        let name = syntax::registered_name(self.name(), ident);
         let setters = &self.setters;
 
         quote! {

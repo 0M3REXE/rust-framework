@@ -250,10 +250,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         registrations.push(quote!(.finally::<#ty>()));
     }
 
-    let name = options.name.map_or_else(
-        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
-        |name| quote!(#name),
-    );
+    let name = syntax::registered_name(options.name.as_ref(), ident);
 
     Ok(quote! {
         #implementation

@@ -2,8 +2,8 @@
 
 use std::fmt::Display;
 
-use proc_macro2::Span;
-use quote::ToTokens;
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
 use syn::spanned::Spanned;
 use syn::{
     Attribute, Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemFn, ItemImpl, Lit, LitStr,
@@ -146,6 +146,14 @@ pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<LitStr> {
     }
 }
 
+/// The stable name a type is registered under: its `name = ".."` option, or else its path.
+pub(crate) fn registered_name(name: Option<&LitStr>, ident: &Ident) -> TokenStream {
+    name.map_or_else(
+        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
+        ToTokens::to_token_stream,
+    )
+}
+
 /// The impl's method or associated function `name`.
 pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> Option<&'a ImplItemFn> {
     implementation.items.iter().find_map(|item| match item {
@@ -195,7 +203,7 @@ pub(crate) fn field_ident(name: &LitStr) -> syn::Result<Ident> {
 /// The column each `ident` in the expansion is spanned at, which is where the compiler points when
 /// the code around it doesn't type-check. An ident the macro spans at its own call site is at `0`.
 #[cfg(test)]
-pub(crate) fn columns(expansion: proc_macro2::TokenStream, ident: &str) -> Vec<usize> {
+pub(crate) fn columns(expansion: TokenStream, ident: &str) -> Vec<usize> {
     expansion
         .into_iter()
         .flat_map(|token| match token {
