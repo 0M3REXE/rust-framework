@@ -186,3 +186,17 @@ pub(crate) fn field_ident(name: &LitStr) -> syn::Result<Ident> {
         "name a field of the model, such as `\"author_id\"`",
     ))
 }
+
+/// The column each `ident` in the expansion is spanned at, which is where the compiler points when
+/// the code around it doesn't type-check. An ident the macro spans at its own call site is at `0`.
+#[cfg(test)]
+pub(crate) fn columns(expansion: proc_macro2::TokenStream, ident: &str) -> Vec<usize> {
+    expansion
+        .into_iter()
+        .flat_map(|token| match token {
+            proc_macro2::TokenTree::Group(group) => columns(group.stream(), ident),
+            proc_macro2::TokenTree::Ident(found) if found == ident => vec![found.span().start().column],
+            _ => Vec::new(),
+        })
+        .collect()
+}

@@ -41,7 +41,7 @@ fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
             arguments.push(binding);
         } else {
             let name = format_ident!("__laravel_dependency_{index}");
-            resolve.push(quote! {
+            resolve.push(quote_spanned! {ty.span()=>
                 let #name: #ty = <#ty as ::laravel::container::__Injectable>::resolve(::core::any::type_name::<Self>()).await?;
             });
             arguments.push(quote! { #name });
@@ -368,6 +368,14 @@ mod tests {
             let error = expand_impl(syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn a_dependency_that_cant_be_injected_is_reported_at_its_type() {
+        let input = "impl Prune { async fn handle(self, id: i64) {} }";
+        let output = expand_impl(syn::parse_str(input).unwrap()).unwrap();
+
+        assert_eq!(syntax::columns(output, "__Injectable"), [input.find("i64").unwrap()]);
     }
 
     #[test]
