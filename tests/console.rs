@@ -1066,15 +1066,34 @@ impl Panicking {
     }
 }
 
+#[laravel::console::command("feeds:watch", long_running)]
+async fn watch_feeds() {}
+
+#[derive(clap::Parser)]
+#[command(name = "webhooks:work")]
+struct WorkWebhooks;
+
+#[laravel::console::command(long_running)]
+impl WorkWebhooks {
+    async fn handle(self) {}
+}
+
 #[tokio::test]
 async fn long_running_commands_have_no_span_of_their_own() {
     let (lines, _guard) = crate::logging::Lines::capture();
-    let app = Application::configure().replace_env(Env::default()).create();
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<watch_feeds>().add::<WorkWebhooks>();
+        })
+        .create();
 
     app.command("route:list").await.assert_successful();
     app.command("serve").await.assert_exit_code(1);
     app.command("schedule:work").await.assert_exit_code(1);
     app.command("queue:work sync").await.assert_exit_code(1);
+    app.command("feeds:watch").await.assert_successful();
+    app.command("webhooks:work").await.assert_successful();
 
     let spans: serde_json::Value = lines
         .json()
@@ -1082,7 +1101,7 @@ async fn long_running_commands_have_no_span_of_their_own() {
         .filter(|line| line["fields"]["message"] == "Command finished")
         .map(|line| line["spans"][0]["command"].clone())
         .collect();
-    assert_eq!(spans, serde_json::json!(["route:list", null, null, null]));
+    assert_eq!(spans, serde_json::json!(["route:list", null, null, null, null, null]));
 }
 
 #[tokio::test]

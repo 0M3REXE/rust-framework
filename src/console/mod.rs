@@ -139,6 +139,21 @@ pub use clap;
 /// [module example](self). The attribute doesn't support generic functions, impls, or methods.
 /// Declare a command function at the top level of a module, not inside another function.
 ///
+/// `long_running` marks a command that runs until something stops it, as a server or a worker
+/// does. The command then runs without a `command` span, so no span stays open for the life of
+/// the process. On an impl, `long_running` is the only argument the attribute takes.
+///
+/// ```
+/// use laravel::console::command;
+///
+/// /// Fetch new posts from every feed until stopped.
+/// #[command("feeds:watch", long_running)]
+/// async fn watch_feeds() {
+///     std::future::pending::<()>().await;
+/// }
+/// # fn main() {}
+/// ```
+///
 /// ```compile_fail
 /// use laravel::console::clap;
 /// #[derive(clap::Parser)]
@@ -176,6 +191,12 @@ inventory::collect!(__Registration);
 /// Its clap definition supplies the name, description, arguments, and options. Every run boots
 /// the application and gets a fresh application context.
 pub trait Command: clap::Parser + Send + 'static {
+    /// Whether the command runs until something stops it, as a server or a worker does.
+    ///
+    /// A long-running command has no `command` span, so no span stays open for the life of the
+    /// process. [`macro@command`] sets this constant from its `long_running` option.
+    const LONG_RUNNING: bool = false;
+
     /// Run the command and return its exit status.
     ///
     /// # Errors
@@ -270,6 +291,7 @@ type Run = for<'a> fn(clap::ArgMatches, &'a Application, &'a mut Console) -> Box
 
 struct Registered {
     definition: clap::Command,
+    long_running: bool,
     run: Run,
 }
 
@@ -309,6 +331,7 @@ impl Commands {
             definition.get_name().to_owned(),
             Registered {
                 definition,
+                long_running: C::LONG_RUNNING,
                 run: |matches, app, console| {
                     Box::pin(async move {
                         let command = C::from_arg_matches(&matches)?;
@@ -503,7 +526,7 @@ impl Commands {
         let context = Context::expect("console command execution");
         context.set_console_definition(definition);
 
-        if !LONG_RUNNING.contains(&name.as_str()) {
+        if !registered.long_running {
             context.set_command_span(tracing::info_span!(
                 target: crate::foundation::logging::COMMAND_TARGET,
                 "command",
@@ -520,8 +543,6 @@ impl Commands {
             .await?
     }
 }
-
-const LONG_RUNNING: [&str; 3] = ["serve", "schedule:work", "queue:work"];
 
 /// Run clap's definition assertions, which panic, and return the panic's message.
 fn definition_is_valid(assert: impl FnOnce()) -> Result<(), String> {
