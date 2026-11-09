@@ -1067,6 +1067,25 @@ impl Panicking {
 }
 
 #[tokio::test]
+async fn long_running_commands_have_no_span_of_their_own() {
+    let (lines, _guard) = crate::logging::Lines::capture();
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    app.command("route:list").await.assert_successful();
+    app.command("serve").await.assert_exit_code(1);
+    app.command("schedule:work").await.assert_exit_code(1);
+    app.command("queue:work sync").await.assert_exit_code(1);
+
+    let spans: serde_json::Value = lines
+        .json()
+        .into_iter()
+        .filter(|line| line["fields"]["message"] == "Command finished")
+        .map(|line| line["spans"][0]["command"].clone())
+        .collect();
+    assert_eq!(spans, serde_json::json!(["route:list", null, null, null]));
+}
+
+#[tokio::test]
 async fn panics_become_reported_command_failures() {
     let reports = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&reports);
