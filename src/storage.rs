@@ -68,7 +68,7 @@
 //! single byte range. On S3, a request whose object changes between the size check and the read
 //! fails rather than sending bytes with wrong range headers.
 //!
-//! A [fake] disk without a mount, such as a faked S3 disk, still generates URLs: `url`
+//! A [fake](fake()) disk without a mount, such as a faked S3 disk, still generates URLs: `url`
 //! returns an application URL under the disk's name, such as `https://example.com/s3/avatar.png`,
 //! and temporary URLs add `expires` and `operation` parameters without a signature. The
 //! application doesn't serve them.
