@@ -799,8 +799,8 @@ impl<M> Builder<M> {
     /// ```
     ///
     /// # Errors
-    /// Fails when `values` is empty, when the query has joins, an ordering, a limit, or an offset,
-    /// or on query errors.
+    /// Fails when `values` is empty, when the query has joins, a `having`, a union, an ordering, a
+    /// limit, or an offset, or on query errors.
     #[track_caller]
     pub fn update(&self, mut values: Values) -> impl Future<Output = Result<u64>> + use<M> {
         self.timestamps.updating(&mut values);
@@ -886,7 +886,8 @@ impl<M> Builder<M> {
     /// Delete matching rows and return how many were deleted.
     ///
     /// # Errors
-    /// Fails when the query has joins, an ordering, a limit, or an offset, or on query errors.
+    /// Fails when the query has joins, a `having`, a union, an ordering, a limit, or an offset, or on
+    /// query errors.
     #[track_caller]
     pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<M> {
         let query = self.prepare(Statement::Delete(&self.select));
