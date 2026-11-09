@@ -26,10 +26,11 @@ use crate::time::ExactDuration;
 /// keys, so two stores that use one table share their values.
 ///
 /// ```
-/// use laravel::config::Env;
 /// use laravel::config::cache::{Cache, DatabaseStore};
+/// use laravel::config::{self, Env};
 ///
-/// pub fn config(env: &Env) -> Cache {
+/// #[config::section]
+/// fn cache(env: &Env) -> Cache {
 ///     let mut cache = Cache::from_env(env);
 ///
 ///     cache.add_store("reports", DatabaseStore::new().connection("reporting").table("report_cache"));
