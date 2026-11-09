@@ -284,6 +284,21 @@ async fn a_page_past_the_last_page_is_empty() {
 }
 
 #[tokio::test]
+async fn a_manual_paginator_holds_the_largest_page_a_request_can_ask_for() {
+    let app = app();
+
+    for page in ["9223372036854775807", "18446744073709551615", "4294967296"] {
+        let manual = app.get(format!("/books/manual?page={page}")).await.assert_ok().json();
+
+        assert_eq!(
+            (manual["current_page"].clone(), manual["from"].clone()),
+            (json!(4_294_967_295_u64), json!(12_884_901_883_u64)),
+            "page={page}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn page_urls_keep_the_query_string_when_asked() {
     let app = app();
     seed(&app).await;
