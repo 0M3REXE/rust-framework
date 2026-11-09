@@ -928,6 +928,21 @@ fn debug_output_hides_credentials() {
 
     let debug = format!("{request:?}");
     assert!(!debug.contains("secret"), "{debug}");
+
+    let request = client::base_url("https://user:base-secret@example.com/v1")
+        .get("https://user:url-secret@example.com/teams/{team}?api_key=inline-secret")
+        .query([("token", "query-secret")])
+        .url_parameters([("team", "parameter-secret")]);
+
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("secret"), "{debug}");
+    assert!(debug.contains(r#"base_url: Some("https://example.com/v1")"#), "{debug}");
+    assert!(
+        debug.contains(r#"url: Some("https://example.com/teams/{team}")"#),
+        "{debug}"
+    );
+    assert!(debug.contains(r#"query: ["token"]"#), "{debug}");
+    assert!(debug.contains(r#"url_parameters: Some(["team"])"#), "{debug}");
 }
 
 #[tokio::test]

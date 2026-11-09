@@ -29,8 +29,11 @@ use crate::clock::exact_duration;
 /// with a verb, such as [`get`](Self::get), to start each request from the same options.
 ///
 /// Invalid options, such as a header name with a space, don't panic. Sending the request
-/// returns [`Error::Invalid`]. The request's debug output leaves out its `Authorization`,
-/// `Proxy-Authorization` and `Cookie` headers.
+/// returns [`Error::Invalid`].
+///
+/// The request's debug output leaves out what may hold secrets: its `Authorization`,
+/// `Proxy-Authorization` and `Cookie` headers, the credentials and query string of its URLs,
+/// and the values of its query and URL parameters.
 #[derive(Clone)]
 #[must_use = "a pending request does nothing unless it's awaited"]
 pub struct PendingRequest {
@@ -626,12 +629,23 @@ impl IntoFuture for PendingRequest {
 
 impl fmt::Debug for PendingRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let query = self
+            .query
+            .iter()
+            .flat_map(|pairs| pairs.split('&'))
+            .map(|pair| pair.split_once('=').map_or(pair, |(name, _)| name))
+            .collect::<Vec<_>>();
+        let url_parameters = self
+            .url_parameters
+            .as_ref()
+            .map(|parameters| parameters.iter().map(|(name, _)| name).collect::<Vec<_>>());
+
         f.debug_struct("PendingRequest")
             .field("method", &self.method)
-            .field("base_url", &self.base_url)
-            .field("url", &self.url)
-            .field("query", &self.query)
-            .field("url_parameters", &self.url_parameters)
+            .field("base_url", &self.base_url.as_ref().map(redact))
+            .field("url", &self.url.as_ref().map(redact))
+            .field("query", &query)
+            .field("url_parameters", &url_parameters)
             .field("headers", &self.headers)
             .field("payload", &self.payload)
             .field("attachments", &self.attachments.len())
