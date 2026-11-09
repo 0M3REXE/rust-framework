@@ -564,13 +564,12 @@ impl<M: Model> std::fmt::Debug for CreateMany<M> {
 #[track_caller]
 pub fn __create_many<M: Model, V: IntoCreate<M>>(creates: impl IntoIterator<Item = V>) -> CreateMany<M> {
     let location = Location::caller();
-    CreateMany {
-        creates: creates
+    CreateMany::new(
+        creates
             .into_iter()
             .map(|create| create.__into_create(location))
             .collect(),
-        quietly: false,
-    }
+    )
 }
 
 /// Methods that create through a model query, such as the query of a relation.
