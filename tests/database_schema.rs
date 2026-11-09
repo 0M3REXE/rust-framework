@@ -1149,6 +1149,29 @@ async fn schema_builder_runs_on_sqlite() -> laravel::Result<()> {
     transaction_contract(connect(&url)).await
 }
 
+/// A virtual table is one table to an application. SQLite keeps its data in shadow tables.
+#[tokio::test]
+async fn sqlite_lists_a_virtual_table_without_its_shadow_tables() -> laravel::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let db = connect(&format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("schema.sqlite").display()
+    ));
+    db.query("create table users (id integer primary key); create virtual table users_search using fts5(email)")
+        .unprepared()
+        .await?;
+
+    let tables: Vec<String> = db
+        .schema()
+        .tables()
+        .await?
+        .into_iter()
+        .map(|table| table.name)
+        .collect();
+    assert_eq!(tables, ["users", "users_search"]);
+    Ok(())
+}
+
 /// A rebuild keeps what the table had besides its definition: the views that select from it, the
 /// keys its `autoincrement` sequence handed out, and a primary key on the column it changes.
 #[tokio::test]
