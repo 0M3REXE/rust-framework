@@ -141,9 +141,7 @@ macro_rules! header_methods {
         pub fn with_header<K, V>(mut self, name: K, value: V) -> Self
         where
             K: TryInto<::http::HeaderName>,
-            K::Error: ::std::fmt::Debug,
             V: TryInto<::http::HeaderValue>,
-            V::Error: ::std::fmt::Debug,
         {
             $crate::http::response_headers::insert(&mut self$(.$field)?, name, value);
             self
@@ -159,9 +157,7 @@ macro_rules! header_methods {
         pub fn with_headers<K, V>(mut self, headers: impl IntoIterator<Item = (K, V)>) -> Self
         where
             K: TryInto<::http::HeaderName>,
-            K::Error: ::std::fmt::Debug,
             V: TryInto<::http::HeaderValue>,
-            V::Error: ::std::fmt::Debug,
         {
             for (name, value) in headers {
                 $crate::http::response_headers::insert(&mut self$(.$field)?, name, value);
