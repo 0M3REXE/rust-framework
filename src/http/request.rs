@@ -1267,7 +1267,7 @@ impl Request {
                 })
             };
             let decoded = if T::lenient() {
-                validation.without_failed_fields(input, decode)
+                validation.without_failed_fields(&rules, input, decode)
             } else {
                 let decoded = decode(input);
                 validation.finish(decoded)

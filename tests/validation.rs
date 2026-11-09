@@ -881,6 +881,14 @@ struct TaggedFilters {
     q: Option<String>,
 }
 
+#[derive(Deserialize, Serialize, Validate)]
+#[validate(anyone, lenient)]
+struct SortedFilters {
+    #[serde(alias = "order")]
+    #[validate(one_of("name", "created_at"))]
+    sort: Option<String>,
+}
+
 #[derive(Deserialize, Validate)]
 #[validate(lenient)]
 struct ForbiddenFilters {
@@ -912,6 +920,9 @@ fn filters_app() -> Application {
                 route.get("/tagged", |Valid(filters): Valid<TaggedFilters>| async move {
                     Json(filters)
                 });
+                route.get("/sorted", |Valid(filters): Valid<SortedFilters>| async move {
+                    Json(filters)
+                });
                 route.get("/forbidden", |Valid(_): Valid<ForbiddenFilters>| async { "shown" });
             });
         })
@@ -941,6 +952,20 @@ async fn a_lenient_input_leaves_out_the_fields_that_fail() {
         .await
         .assert_ok()
         .assert_json_path("filters.assignee", 7);
+}
+
+#[tokio::test]
+async fn a_lenient_input_leaves_out_a_failed_field_under_every_name() {
+    let app = filters_app();
+
+    app.get("/sorted?order=name")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "sort": "name" }));
+    app.get("/sorted?sort=bogus&order=password")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "sort": null }));
 }
 
 #[tokio::test]
