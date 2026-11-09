@@ -312,6 +312,13 @@ mod tests {
     }
 
     #[test]
+    fn signs_as_laravel_does() {
+        let url = sign_path(&app(), "http://localhost", "/invoices/1?expires=2000000000").unwrap();
+
+        assert_eq!(url, LARAVEL);
+    }
+
+    #[test]
     fn signatures_expire() {
         assert_eq!(check(LARAVEL, &[], 2_000_000_000), Ok(()));
         assert_eq!(check(LARAVEL, &[], 2_000_000_001), Err(InvalidSignature::Expired));
