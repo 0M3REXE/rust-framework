@@ -985,6 +985,21 @@ fn an_invalid_command_definition_is_a_startup_error_naming_the_command() {
     );
 }
 
+#[test]
+fn an_invalid_command_definition_prints_no_panic_report() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "console::an_invalid_command_definition_is_a_startup_error_naming_the_command",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}
+
 #[derive(clap::Parser)]
 #[command(name = "outcome")]
 struct Outcome {

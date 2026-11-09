@@ -55,7 +55,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt::Write;
-use std::panic::AssertUnwindSafe;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
@@ -64,6 +63,7 @@ use tracing::Instrument;
 use crate::Application;
 use crate::context::Context;
 use crate::error::Result;
+use crate::exceptions::panic::catch_quietly;
 
 mod arguments;
 pub(crate) mod color;
@@ -476,13 +476,14 @@ impl Commands {
             }
         }
 
+        // Clap reports an invalid definition by panicking.
         for command in self.registered.values() {
             let name = command.definition.get_name();
-            definition_is_valid(|| command.definition.clone().debug_assert())
+            catch_quietly(|| command.definition.clone().debug_assert())
                 .map_err(|reason| format!("command `{name}` is invalid: {reason}"))?;
         }
 
-        definition_is_valid(|| self.definition().debug_assert())
+        catch_quietly(|| self.definition().debug_assert())
     }
 
     pub(crate) async fn run(
@@ -542,17 +543,6 @@ impl Commands {
             .instrument(context.command_span())
             .await?
     }
-}
-
-/// Run clap's definition assertions, which panic, and return the panic's message.
-fn definition_is_valid(assert: impl FnOnce()) -> Result<(), String> {
-    std::panic::catch_unwind(AssertUnwindSafe(assert)).map_err(|panic| {
-        panic
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| panic.downcast_ref::<&str>().map(|message| (*message).to_owned()))
-            .unwrap_or_else(|| "the definition is invalid".to_owned())
-    })
 }
 
 #[cfg(test)]
