@@ -343,12 +343,7 @@ impl Process {
         let caller = Location::caller();
 
         async move {
-            let Some(context) = Context::current() else {
-                panic!(
-                    "`laravel::process::Process::run()` can only be used inside the application: while it handles \
-                     a request, or in `Application::scope` (called at {caller})"
-                )
-            };
+            let context = Context::expect_for("laravel::process::Process::run()", caller);
             let (invocation, sink) = self.prepare(&context, None);
 
             if let Some(faked) = context.process_fakes().intercept(&invocation) {
