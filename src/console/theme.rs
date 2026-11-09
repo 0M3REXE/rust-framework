@@ -1,7 +1,6 @@
 //! The console's palette. Every styled surface, from messages and prompts to help, listings,
 //! and request logs, takes its colors from these soft Tailwind shades.
 
-use std::borrow::Cow;
 use std::fmt::{Display, Write};
 
 use super::color::{Code, Colors};
@@ -401,11 +400,6 @@ impl cliclack::Theme for ConsoleTheme {
     ) -> String {
         use cliclack::ThemeState;
 
-        // Until its group ends, a finished child is redrawn with this line as its indicatif template...
-        let message = match state {
-            ThemeState::Active => Cow::Owned(template_literal(message)),
-            _ => Cow::Borrowed(message),
-        };
         let marker = match state {
             ThemeState::Active => String::new(),
             ThemeState::Submit => format!("{} ", self.active_symbol()),
@@ -414,6 +408,13 @@ impl cliclack::Theme for ConsoleTheme {
             ThemeState::Cancel | ThemeState::Error(_) => String::new(),
         };
         let indent = if grouped { "  " } else { "" };
+        let hanging = if marker.is_empty() { "" } else { "  " };
+        let message = message.replace('\n', &format!("\n{indent}{hanging}"));
+        // Until its group ends, a finished child is redrawn with this line as its indicatif template...
+        let message = match state {
+            ThemeState::Active => template_literal(&message),
+            _ => message,
+        };
         let footer = if grouped && last {
             self.format_footer(state)
         } else {
@@ -464,5 +465,26 @@ mod tests {
 
         let closed = ConsoleTheme.format_progress_with_state("Saved {name}.", true, false, &ThemeState::Cancel);
         assert_eq!(closed, "  Saved {name}.");
+    }
+
+    #[test]
+    fn a_finish_message_indents_its_later_lines_under_the_first() {
+        use cliclack::{Theme, ThemeState};
+
+        let marked = ConsoleTheme.format_progress_with_state(
+            "Deployed.\nhttps://example.com",
+            false,
+            false,
+            &ThemeState::Submit,
+        );
+        assert!(marked.ends_with(" Deployed.\n  https://example.com"), "{marked:?}");
+
+        let grouped =
+            ConsoleTheme.format_progress_with_state("Deployed.\nhttps://example.com", true, false, &ThemeState::Submit);
+        assert!(grouped.ends_with(" Deployed.\n    https://example.com"), "{grouped:?}");
+
+        let unmarked =
+            ConsoleTheme.format_progress_with_state("Stopped.\nTry again.", true, false, &ThemeState::Cancel);
+        assert_eq!(unmarked, "  Stopped.\n  Try again.");
     }
 }
