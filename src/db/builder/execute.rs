@@ -140,8 +140,8 @@ impl Builder {
     /// # Errors
     /// Fails when the query has no `order_by`, orders by an expression that isn't a column or an
     /// alias, doesn't select an ordered column, or has a `union`, and when a fetched row holds NULL
-    /// in an ordered column. Also fails when the connection can't be
-    /// resolved, or on query or mapping errors.
+    /// in an ordered column. Also fails when the connection can't be resolved, or on query or
+    /// mapping errors.
     #[track_caller]
     pub fn cursor_paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<CursorPaginator<T>> {
         let query = self.clone().called_at(self.call_site());
@@ -228,8 +228,9 @@ impl Builder {
         Box::pin(async move { Ok(values.await?.into_iter().next().flatten()) })
     }
 
-    /// Run the query and return one column of every row. Use `Option<T>` when the column can be NULL. When the query's select
-    /// returns the column, such as an alias, the query keeps its select.
+    /// Run the query and return one column of every row. Use `Option<T>` when the column can be
+    /// NULL. When the query's select returns the column, such as an alias, the query keeps its
+    /// select.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
