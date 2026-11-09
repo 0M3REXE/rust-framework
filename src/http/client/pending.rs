@@ -318,9 +318,9 @@ impl PendingRequest {
     /// # Ok(()) }
     /// ```
     pub fn query(mut self, query: impl Serialize) -> Self {
-        match url_encode(query) {
-            Ok(query) if query.is_empty() => {}
-            Ok(query) => self.query.push(query),
+        match text_pairs(query) {
+            Ok(pairs) if pairs.is_empty() => {}
+            Ok(pairs) => self.query.push(encode(&pairs)),
             Err(error) => self.invalidate(InvalidRequest::new(format!("the query can't be encoded: {error}"))),
         }
         self
@@ -562,10 +562,6 @@ impl PendingRequest {
     fn invalidate(&mut self, error: InvalidRequest) {
         self.invalid.get_or_insert(error);
     }
-}
-
-fn url_encode(value: impl Serialize) -> Result<String, String> {
-    Ok(encode(&text_pairs(value)?))
 }
 
 fn text_pairs(value: impl Serialize) -> Result<Vec<(String, String)>, String> {
