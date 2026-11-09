@@ -1,5 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, ExprPath, Fields, Ident, Index, LitStr, Token, Type};
 
@@ -113,11 +114,9 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 let ident = field.ident.as_ref().expect("a named field");
                 let ty = &field.ty;
                 let attributes = FieldAttributes::parse(&field.attrs)?;
-                let key = attributes
-                    .rename
-                    .unwrap_or_else(|| ident.to_string().trim_start_matches("r#").to_owned());
+                let key = attributes.rename.unwrap_or_else(|| ident.unraw().to_string());
                 let names = std::iter::once(&key).chain(&attributes.aliases);
-                let pending = format_ident!("__laravel_field_{}", ident.to_string().trim_start_matches("r#"));
+                let pending = format_ident!("__laravel_field_{}", ident.unraw());
                 let field = quote!((&#queueable::Field::<#ty>::new()));
                 let [store, collect, kind] = ["store", "collect", "kind"].map(|method| at_type(method, ty));
                 let missing = match attributes.default {
