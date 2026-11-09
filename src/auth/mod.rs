@@ -198,17 +198,12 @@ pub use laravel_rust_macros::auth_page as page;
 /// The session key of the page a guest tried to visit before logging in.
 pub(crate) const INTENDED: &str = "url.intended";
 
-/// A keyed hash of `value`, in hex.
-fn sign(key: &[u8], value: &[u8]) -> String {
-    hmac::sign(key, [value])
-}
-
-/// Whether `signature` is [`sign`]'s hash of `value` with the application's current key or a
-/// previous one, compared in constant time.
+/// Whether `signature` is the keyed hash of `value`, in hex, with the application's current key or
+/// a previous one, compared in constant time.
 fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
     encrypter
         .keys()
-        .any(|key| bool::from(sign(key, value).as_bytes().ct_eq(signature.as_bytes())))
+        .any(|key| bool::from(hmac::sign(key, [value]).as_bytes().ct_eq(signature.as_bytes())))
 }
 
 /// A user that can log in.
@@ -968,19 +963,5 @@ pub mod __private {
         fn verify(&mut self) {
             *self = Some(crate::now());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signs_with_hmac_sha256_in_hex() {
-        // RFC 4231, test case 2...
-        assert_eq!(
-            sign(b"Jefe", b"what do ya want for nothing?"),
-            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
-        );
     }
 }
