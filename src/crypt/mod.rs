@@ -358,7 +358,7 @@ impl Encrypter {
         let mac = if self.cipher.is_aead() {
             String::new()
         } else {
-            mac(self.key(), &iv, &value)
+            hex::encode(mac(self.key(), &iv, &value).finalize().into_bytes())
         };
 
         Ok(Payload {
@@ -406,10 +406,10 @@ impl Encrypter {
             return Err(DecryptError::Failed);
         }
 
-        let mac = hex::decode(&payload.mac).map_err(|_| DecryptError::InvalidMac)?;
+        let expected = hex::decode(&payload.mac).map_err(|_| DecryptError::InvalidMac)?;
         let key = self
             .keys()
-            .find(|key| verify_mac(key, &payload.iv, &payload.value, &mac))
+            .find(|key| mac(key, &payload.iv, &payload.value).verify_slice(&expected).is_ok())
             .ok_or(DecryptError::InvalidMac)?;
 
         cbc_decrypt::<C>(key, iv, ciphertext).ok_or(DecryptError::Failed)
@@ -482,21 +482,13 @@ fn random_bytes(length: usize) -> Result<Vec<u8>, EncryptError> {
 
 type HmacSha256 = Hmac<Sha256>;
 
-fn mac(key: &[u8], iv: &str, value: &str) -> String {
+/// The MAC of a CBC payload's base64 IV and ciphertext.
+fn mac(key: &[u8], iv: &str, value: &str) -> HmacSha256 {
     let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any length");
     mac.update(iv.as_bytes());
     mac.update(value.as_bytes());
 
-    hex::encode(mac.finalize().into_bytes())
-}
-
-/// Verify a MAC in constant time.
-fn verify_mac(key: &[u8], iv: &str, value: &str, expected: &[u8]) -> bool {
-    let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any length");
-    mac.update(iv.as_bytes());
-    mac.update(value.as_bytes());
-
-    mac.verify_slice(expected).is_ok()
+    mac
 }
 
 fn cbc_encrypt<C>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Vec<u8>
