@@ -146,12 +146,17 @@ pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<LitStr> {
     }
 }
 
-/// The impl's async method `name`, which must consume `self`.
-pub(crate) fn consuming_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
-    let Some(method) = implementation.items.iter().find_map(|item| match item {
+/// The impl's method or associated function `name`.
+pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> Option<&'a ImplItemFn> {
+    implementation.items.iter().find_map(|item| match item {
         ImplItem::Fn(method) if method.sig.ident == name => Some(method),
         _ => None,
-    }) else {
+    })
+}
+
+/// The impl's async method `name`, which must consume `self`.
+pub(crate) fn consuming_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
+    let Some(method) = method(implementation, name) else {
         return Ok(None);
     };
 
