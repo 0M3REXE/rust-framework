@@ -8,6 +8,7 @@ use super::Model;
 use crate::db::{
     Condition, Decode, Direction, Expr, InOrderOfColumn, IntoColumn, IntoExpr, Order, OrderColumn, Selection, col,
 };
+use crate::time::{Timestamp, Zoned};
 
 /// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
 /// per field.
@@ -283,7 +284,8 @@ impl<M, T> From<Column<M, T>> for Selection {
 
 /// A value that a column of type `T` compares with: a `T`, a reference to one, or another column
 /// of type `T`. A column of `Option<T>` also compares with a `T` and with `None`. Text columns
-/// take `&str`, and integer columns take any integer type.
+/// take `&str`, integer columns take any integer type, and `Timestamp` columns take a `Zoned`,
+/// such as `laravel::now()`.
 #[diagnostic::on_unimplemented(
     message = "a `{T}` column can't be compared with `{Self}`",
     label = "expected a value of the column's type",
@@ -338,6 +340,25 @@ impl ComparableTo<Option<String>> for &str {
         Some(Some((*self).to_owned()))
     }
 }
+
+/// A `Zoned`, such as `laravel::now()`, compares with a `Timestamp` column as its instant.
+macro_rules! comparable_zoned {
+    ($($zoned:ty),*) => { $(
+        impl ComparableTo<Timestamp> for $zoned {
+            fn __typed(&self) -> Option<Timestamp> {
+                Some(self.timestamp())
+            }
+        }
+
+        impl ComparableTo<Option<Timestamp>> for $zoned {
+            fn __typed(&self) -> Option<Option<Timestamp>> {
+                Some(Some(self.timestamp()))
+            }
+        }
+    )* };
+}
+
+comparable_zoned!(Zoned, &Zoned);
 
 impl<N, T> ComparableTo<T> for Column<N, T> {}
 

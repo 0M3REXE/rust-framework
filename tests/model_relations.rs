@@ -1612,43 +1612,51 @@ async fn a_loaded_relation_holds_each_related_model_with_its_join_row() -> larav
 
 #[tokio::test]
 async fn join_row_columns_filter_and_order_queries_that_join_the_table() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            seed().await?;
-            seed_roles().await?;
+    let app = app();
+    app.travel_to(at("2026-07-01T00:00:00Z"));
 
-            let permanent: Vec<String> = User::query()
-                .has_where(User::roles, Membership::expires_at.is_null())
-                .pluck(User::name)
-                .await?;
-            assert_eq!(permanent, ["Taylor"]);
+    app.scope(async || {
+        seed().await?;
+        seed_roles().await?;
 
-            let users = User::query()
-                .with_count(User::roles.query(|roles| roles.filter(Membership::level.eq("member"))))
-                .order_by(User::id)
-                .get()
-                .await?;
-            let counts: Vec<u64> = users.iter().map(|user| user.roles.count()).collect();
-            assert_eq!(counts, [1, 1, 0]);
+        let current: Vec<String> = User::query()
+            .has_where(User::roles, Membership::expires_at.gt(laravel::now()))
+            .pluck(User::name)
+            .await?;
+        assert_eq!(current, ["Taylor"], "Abigail's role expired in June");
 
-            let taylor = User::query()
-                .with(User::roles.query(|roles| roles.filter(Membership::level.eq("owner"))))
-                .find_or_fail(1)
-                .await?;
-            let names: Vec<&str> = taylor.roles.iter().map(|role| role.name.as_str()).collect();
-            assert_eq!(names, ["admin"]);
+        let permanent: Vec<String> = User::query()
+            .has_where(User::roles, Membership::expires_at.is_null())
+            .pluck(User::name)
+            .await?;
+        assert_eq!(permanent, ["Taylor"]);
 
-            let newest: Vec<String> = taylor
-                .roles()
-                .query()
-                .order_by(Membership::created_at.desc())
-                .pluck(Role::name)
-                .await?;
-            assert_eq!(newest, ["editor", "admin"]);
+        let users = User::query()
+            .with_count(User::roles.query(|roles| roles.filter(Membership::level.eq("member"))))
+            .order_by(User::id)
+            .get()
+            .await?;
+        let counts: Vec<u64> = users.iter().map(|user| user.roles.count()).collect();
+        assert_eq!(counts, [1, 1, 0]);
 
-            Ok(())
-        })
-        .await
+        let taylor = User::query()
+            .with(User::roles.query(|roles| roles.filter(Membership::level.eq("owner"))))
+            .find_or_fail(1)
+            .await?;
+        let names: Vec<&str> = taylor.roles.iter().map(|role| role.name.as_str()).collect();
+        assert_eq!(names, ["admin"]);
+
+        let newest: Vec<String> = taylor
+            .roles()
+            .query()
+            .order_by(Membership::created_at.desc())
+            .pluck(Role::name)
+            .await?;
+        assert_eq!(newest, ["editor", "admin"]);
+
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

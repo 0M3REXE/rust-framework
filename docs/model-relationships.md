@@ -671,7 +671,7 @@ use laravel::db::Condition;
 impl Membership {
     /// Memberships that haven't expired.
     pub fn current() -> Condition {
-        Membership::expires_at.is_null() | Membership::expires_at.gt(laravel::now().timestamp())
+        Membership::expires_at.is_null() | Membership::expires_at.gt(laravel::now())
     }
 }
 

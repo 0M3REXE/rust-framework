@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
-use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
+use jiff::{Timestamp, Zoned};
 use ulid::Ulid;
 use uuid::Uuid;
 
@@ -246,6 +246,31 @@ primitive!(DateTime, DateTime);
 primitive!(Timestamp, Timestamp);
 primitive!(Uuid, Uuid);
 primitive!(Ulid, Ulid);
+
+/// A `Zoned`, such as `laravel::now()`, binds as its instant.
+impl Nullable for Zoned {
+    fn null() -> Value<'static> {
+        Value::Timestamp(None)
+    }
+}
+
+impl From<Zoned> for Value<'_> {
+    fn from(value: Zoned) -> Self {
+        Self::Timestamp(Some(value.timestamp()))
+    }
+}
+
+impl From<&Zoned> for Value<'_> {
+    fn from(value: &Zoned) -> Self {
+        Self::Timestamp(Some(value.timestamp()))
+    }
+}
+
+impl From<&&Zoned> for Value<'_> {
+    fn from(value: &&Zoned) -> Self {
+        (*value).into()
+    }
+}
 
 macro_rules! unsigned {
     ($($type:ty),+ => $convert:expr) => { $(
