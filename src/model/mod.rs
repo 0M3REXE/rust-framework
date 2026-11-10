@@ -38,6 +38,7 @@ mod column;
 mod create;
 mod factory;
 mod faker;
+mod join_row;
 mod lifecycle;
 mod loaded;
 mod many_to_many;
@@ -59,6 +60,8 @@ use serde::de::DeserializeOwned;
 use crate::db::{Decode, FromRow, IntoExpr, Value, Values};
 use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
+#[doc(hidden)]
+pub use self::column::QueryTable;
 pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
 pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
@@ -68,6 +71,9 @@ pub(crate) use self::factory::Factories;
 pub use self::factory::{Children, Scope, Shared};
 pub use self::factory::{ChildrenQuery, Factory, ForParent, IntoChildren, IntoModels, Many};
 pub use self::faker::{FakeInteger, Faker, Unique};
+pub use self::join_row::{IntoJoinValue, JoinRow, JoinValues, Joined, JoinedQuery};
+#[doc(hidden)]
+pub use self::join_row::{JoinColumn, JoinItem};
 pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
@@ -92,17 +98,19 @@ pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query
 pub use self::update::UpdateBuilder;
 pub use self::users::Users;
 #[doc(hidden)]
-pub use self::write::FillRef;
-#[doc(hidden)]
 pub use self::write::{
     __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
     Increment, Null,
 };
 pub use self::write::{Columns, Fill, FillValue, UpdateValue};
+#[doc(hidden)]
+pub use self::write::{FillRef, FillTarget};
+pub use crate::__model_joined as joined;
 /// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
 /// `fill`, and `..input` in [`create!`] and [`update!`].
 ///
-/// `#[fills(User)]` names the model. Each field fills the model's column of the same name, or the
+/// `#[fills(User)]` names the model. It may also name a [`JoinRow`], such as `#[fills(Membership)]`,
+/// whose values `..input` fills in [`joined!`] and `fill` fills on its values builder. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
 /// `String` or [`Password`](crate::hash::Password) field fills a
@@ -141,6 +149,8 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// }
 /// ```
 pub use laravel_rust_macros::Fill;
+/// Derive [`JoinRow`](trait@JoinRow) for a struct of a join table's columns.
+pub use laravel_rust_macros::JoinRow;
 /// Create models with struct syntax. It returns the model's create builder, so `.quietly()`
 /// chains, and awaiting it inserts the row and returns the model.
 ///
@@ -429,7 +439,9 @@ pub use laravel_rust_macros::update;
 pub use serde as __serde;
 
 /// A struct whose values are rows of a table. [`#[model]`](model) implements it.
-pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
+pub trait Model:
+    Hooks + FromRow + FillTarget<Values = Assignments<Self>> + Clone + Send + Sync + Sized + 'static
+{
     /// The key's type.
     type Key: ModelKey;
 

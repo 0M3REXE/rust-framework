@@ -277,7 +277,7 @@ let tags = Tag::factory().count(3).create().await?;
 let posts = Post::factory().count(5).has(Post::tags, &tags).create().await?;
 ```
 
-The second call attaches the same three tags to each of the five posts. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
+The second call attaches the same three tags to each of the five posts, and the created posts hold their tags. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
 
 ```rust
 use laravel::db;
@@ -293,6 +293,19 @@ let post = Post::factory()
     .create()
     .await?;
 ```
+
+When the relationship has a [join row](model-relationships.md#reading-join-row-columns), such as `BelongsToMany<Role, Membership>`, pass its values with `joined!` instead:
+
+```rust
+use laravel::model::joined;
+
+let user = User::factory()
+    .has(User::roles, (Role::factory(), joined!(Membership { level: "owner" })))
+    .create()
+    .await?;
+```
+
+The factory doesn't read the join rows back, so `load(User::roles)` before you read them.
 
 <a name="recycling-models"></a>
 ### Recycling models

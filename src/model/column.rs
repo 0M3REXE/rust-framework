@@ -8,6 +8,7 @@ use super::Model;
 use crate::db::{
     Condition, Decode, Direction, Expr, InOrderOfColumn, IntoColumn, IntoExpr, Order, OrderColumn, Selection, col,
 };
+use crate::time::{Timestamp, Zoned};
 
 /// A column of model `M` whose values have type `T`, such as `User::email`. `#[model]` adds one
 /// per field.
@@ -64,6 +65,7 @@ use crate::db::{
 /// let condition = User::votes.contains("1");
 /// ```
 pub struct Column<M, T> {
+    table: &'static str,
     name: &'static str,
     get: fn(&M) -> &T,
     get_mut: fn(&mut M) -> &mut T,
@@ -86,8 +88,14 @@ impl<M, T> fmt::Debug for Column<M, T> {
 
 impl<M, T> Column<M, T> {
     #[doc(hidden)]
-    pub const fn __new(name: &'static str, get: fn(&M) -> &T, get_mut: fn(&mut M) -> &mut T) -> Self {
+    pub const fn __new(
+        table: &'static str,
+        name: &'static str,
+        get: fn(&M) -> &T,
+        get_mut: fn(&mut M) -> &mut T,
+    ) -> Self {
         Self {
+            table,
             name,
             get,
             get_mut,
@@ -112,7 +120,7 @@ impl<M, T> Column<M, T> {
     }
 }
 
-impl<M: Model, T> Column<M, T> {
+impl<M, T> Column<M, T> {
     /// `=`. On a column of an `Option` type, `eq(None)` matches rows where the column is NULL.
     pub fn eq(self, value: impl ComparableTo<T>) -> Condition
     where
@@ -188,13 +196,13 @@ impl<M: Model, T> Column<M, T> {
         }
     }
 
-    /// The column as an expression, qualified with the model's table, such as `"users"."email"`.
+    /// The column as an expression, qualified with its table, such as `"users"."email"`.
     pub fn expr(self) -> Expr {
-        col(format!("{}.{}", M::META.table, self.name))
+        col(format!("{}.{}", self.table, self.name))
     }
 }
 
-impl<M: Model, T> Column<M, Option<T>> {
+impl<M, T> Column<M, Option<T>> {
     /// `is null`. Negate it with `!` for `is not null`.
     pub fn is_null(self) -> Condition {
         self.expr().is_null()
@@ -203,7 +211,7 @@ impl<M: Model, T> Column<M, Option<T>> {
 
 macro_rules! text_matches {
     ($($column:ty),*) => { $(
-        impl<M: Model> Column<M, $column> {
+        impl<M> Column<M, $column> {
             /// A `like` match with a pattern in which `%` matches any text and `_` matches one
             /// character. PostgreSQL ignores case. MySQL and SQLite ignore case with their default
             /// collations, and SQLite only for ASCII letters.
@@ -232,43 +240,55 @@ macro_rules! text_matches {
 
 text_matches!(String, Option<String>);
 
-impl<M: Model, T> IntoExpr for Column<M, T> {
+impl<M, T> IntoExpr for Column<M, T> {
     fn into_expr(self) -> Expr {
         self.expr()
     }
 }
 
-impl<M: Model, T> IntoColumn for Column<M, T> {
+impl<M, T> IntoColumn for Column<M, T> {
     fn into_column(self) -> Expr {
         self.expr()
     }
 }
 
-impl<M: Model, T, V: ComparableTo<T>> InOrderOfColumn<V> for Column<M, T> {
+impl<M, T, V: ComparableTo<T>> InOrderOfColumn<V> for Column<M, T> {
     fn __into_column(self) -> Expr {
         self.expr()
     }
 }
 
-impl<M: Model, T: Decode> OrderColumn<M> for Column<M, T> {
+/// A type whose columns a query of model `M` can name: `M` itself, or a
+/// [`JoinRow`](super::JoinRow), whose table the query of a relation's related models joins.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a column of `{Self}` isn't a column of a `{M}` query",
+    label = "expected a column of `{M}`, or of a join row",
+    note = "pass a column of the query's model, or of the join row of the relation whose related models it queries"
+)]
+pub trait QueryTable<M> {}
+
+impl<M: Model> QueryTable<M> for M {}
+
+impl<M: Model, C: QueryTable<M>, T: Decode> OrderColumn<M> for Column<C, T> {
     fn __order(self, direction: Direction) -> Order {
         self.order(direction)
     }
 }
 
-impl<M: Model, T> From<Column<M, T>> for Expr {
+impl<M, T> From<Column<M, T>> for Expr {
     fn from(column: Column<M, T>) -> Self {
         column.expr()
     }
 }
 
-impl<M: Model, T: Decode> From<Column<M, T>> for Order {
+impl<M, T: Decode> From<Column<M, T>> for Order {
     fn from(column: Column<M, T>) -> Self {
         column.asc()
     }
 }
 
-impl<M: Model, T> From<Column<M, T>> for Selection {
+impl<M, T> From<Column<M, T>> for Selection {
     fn from(column: Column<M, T>) -> Self {
         column.expr().into()
     }
@@ -276,7 +296,8 @@ impl<M: Model, T> From<Column<M, T>> for Selection {
 
 /// A value that a column of type `T` compares with: a `T`, a reference to one, or another column
 /// of type `T`. A column of `Option<T>` also compares with a `T` and with `None`. Text columns
-/// take `&str`, and integer columns take any integer type.
+/// take `&str`, integer columns take any integer type, and `Timestamp` columns take a `Zoned`,
+/// such as `laravel::now()`.
 #[diagnostic::on_unimplemented(
     message = "a `{T}` column can't be compared with `{Self}`",
     label = "expected a value of the column's type",
@@ -332,11 +353,30 @@ impl ComparableTo<Option<String>> for &str {
     }
 }
 
-impl<N: Model, T> ComparableTo<T> for Column<N, T> {}
+/// A `Zoned`, such as `laravel::now()`, compares with a `Timestamp` column as its instant.
+macro_rules! comparable_zoned {
+    ($($zoned:ty),*) => { $(
+        impl ComparableTo<Timestamp> for $zoned {
+            fn __typed(&self) -> Option<Timestamp> {
+                Some(self.timestamp())
+            }
+        }
 
-impl<N: Model, T> ComparableTo<Option<T>> for Column<N, T> {}
+        impl ComparableTo<Option<Timestamp>> for $zoned {
+            fn __typed(&self) -> Option<Option<Timestamp>> {
+                Some(Some(self.timestamp()))
+            }
+        }
+    )* };
+}
 
-impl<N: Model, T> ComparableTo<T> for Column<N, Option<T>> {}
+comparable_zoned!(Zoned, &Zoned);
+
+impl<N, T> ComparableTo<T> for Column<N, T> {}
+
+impl<N, T> ComparableTo<Option<T>> for Column<N, T> {}
+
+impl<N, T> ComparableTo<T> for Column<N, Option<T>> {}
 
 macro_rules! comparable_integers {
     ($($column:ty: $($value:ty),*;)*) => { $( $(

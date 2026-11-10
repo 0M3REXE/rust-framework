@@ -98,9 +98,9 @@ pub(crate) struct Column {
     pub(crate) name: LitStr,
     /// Whether the field's type is an `Option`.
     pub(crate) optional: bool,
-    is_key: bool,
+    pub(crate) is_key: bool,
     /// Whether the field is marked `#[default]`, so the database has a value for it.
-    default: bool,
+    pub(crate) default: bool,
 }
 
 pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<TokenStream> {
@@ -283,6 +283,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             #lint
             #vis const #ident: ::laravel::model::Column<Self, #ty> =
                 ::laravel::model::Column::__new(
+                    #table,
                     #name,
                     |__laravel_model| &__laravel_model.#ident,
                     |__laravel_model| &mut __laravel_model.#ident,
@@ -296,6 +297,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         #(#definitions)*
 
         #builders
+
+        impl ::laravel::model::FillTarget for #name {
+            type Values = ::laravel::model::Assignments<Self>;
+        }
 
         impl ::laravel::model::Model for #name {
             type Key = #key_ty;
@@ -325,25 +330,25 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         #(#markers)*
 
-        impl ::laravel::model::IntoKeys<#name> for #name {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for #name {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
-        impl ::laravel::model::IntoKeys<#name> for &#name {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for &#name {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
-        impl ::laravel::model::IntoKeys<#name> for #key_ty {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for #key_ty {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(self);
             }
         }
 
-        impl ::laravel::model::IntoKeys<#name> for &#key_ty {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for &#key_ty {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(self));
             }
@@ -590,7 +595,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
 impl Column {
     /// Read and remove the field's `#[key]`, `#[column("..")]`, and `#[default]` attributes.
-    fn of(field: &mut Field) -> syn::Result<Self> {
+    pub(crate) fn of(field: &mut Field) -> syn::Result<Self> {
         let ident = field.ident.clone().expect("named fields have names");
         let mut is_key = false;
         let mut default = false;
@@ -1042,6 +1047,16 @@ mod tests {
                 "",
                 "struct User { id: i64, #[belongs_to_many(related_column = \"user_id\")] friends: BelongsToMany<User> }",
                 "`friends` gives both of its join table's columns the name `user_id`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[belongs_to_many(table = \"role_user\")] roles: BelongsToMany<Role, Membership> }",
+                "`roles` reads its join table from `#[join_row(table)]` on its join row; remove `table`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many] posts: HasMany<Post, Membership> }",
+                "only a `#[belongs_to_many]` field takes a second type parameter",
             ),
             (
                 "",

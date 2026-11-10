@@ -14,6 +14,7 @@ use tokio::sync::OnceCell;
 
 use super::create::{CreateBuilder, CreateMany, IntoParent, Parent};
 use super::faker::{Faker, UniqueValues};
+use super::join_row::{JoinItem, JoinRow, JoinValues};
 use super::many_to_many::runs;
 use super::query::__query;
 use super::relation::{Relation, RelationQuery};
@@ -650,6 +651,14 @@ impl<N: Model> Children<N> {
         }
     }
 
+    /// These children with `values` for the join row of each, by its position.
+    fn with_values(self, values: impl Fn(usize) -> Values + Send + Sync + 'static) -> Self {
+        Self {
+            values: Some(Arc::new(values)),
+            ..self
+        }
+    }
+
     fn existing(models: Vec<N>) -> Self {
         Self {
             count: models.len(),
@@ -680,7 +689,7 @@ impl<P: Model + __Has<N>, N: Model> IntoChildren<P, Builder<N>> for Factory<N> {
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for Factory<N> {
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for Factory<N> {
     fn __children(self) -> Children<N> {
         Children::created(1, self)
     }
@@ -692,37 +701,38 @@ impl<P: Model + __HasMany<N>, N: Model> IntoChildren<P, Builder<N>> for Many<N> 
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for Many<N> {
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for Many<N> {
     fn __children(self) -> Children<N> {
         Children::created(self.count, self.factory)
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for &N {
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for &N {
     fn __children(self) -> Children<N> {
         Children::existing(vec![self.clone()])
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for &[N] {
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for &[N] {
     fn __children(self) -> Children<N> {
         Children::existing(self.to_vec())
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for &Vec<N> {
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for &Vec<N> {
     fn __children(self) -> Children<N> {
         Children::existing(self.clone())
     }
 }
 
-impl<P: Model, N: Model> IntoChildren<P, ManyToMany<P, N>> for Vec<N> {
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for Vec<N> {
     fn __children(self) -> Children<N> {
         Children::existing(self)
     }
 }
 
-/// Related models with the same values for each of their join rows.
+/// Related models with the same values for each of their join rows, through a relation without
+/// a join row.
 impl<P, N, C> IntoChildren<P, ManyToMany<P, N>> for (C, Values)
 where
     P: Model,
@@ -731,27 +741,40 @@ where
 {
     fn __children(self) -> Children<N> {
         let (children, values) = self;
-        Children {
-            values: Some(Arc::new(move |_| values.clone())),
-            ..children.__children()
-        }
+        children.__children().with_values(move |_| values.clone())
+    }
+}
+
+/// Related models with the same values for each of their join rows, through a relation with the
+/// join row `J`.
+impl<P, N, J, C> IntoChildren<P, ManyToMany<P, N, J>> for (C, JoinValues<J>)
+where
+    P: Model,
+    N: Model,
+    J: JoinRow,
+    C: IntoChildren<P, ManyToMany<P, N, J>>,
+{
+    fn __children(self) -> Children<N> {
+        let (children, values) = self;
+        let values = values.into_values();
+        children.__children().with_values(move |_| values.clone())
     }
 }
 
 /// Related models with the values of each join row by the related model's position.
-impl<P, N, C, F> IntoChildren<P, ManyToMany<P, N>> for (C, F)
+impl<P, N, J, C, F> IntoChildren<P, ManyToMany<P, N, J>> for (C, F)
 where
     P: Model,
     N: Model,
-    C: IntoChildren<P, ManyToMany<P, N>>,
-    F: Fn(usize) -> Values + Send + Sync + 'static,
+    J: JoinItem<N>,
+    C: IntoChildren<P, ManyToMany<P, N, J>>,
+    F: Fn(usize) -> J::Values + Send + Sync + 'static,
 {
     fn __children(self) -> Children<N> {
         let (children, values) = self;
-        Children {
-            values: Some(Arc::new(values)),
-            ..children.__children()
-        }
+        children
+            .__children()
+            .with_values(move |index| J::__values(values(index)))
     }
 }
 
@@ -782,7 +805,7 @@ impl<P: Model, N: Model> ChildrenQuery<P> for Builder<N> {
     }
 }
 
-impl<P: Model, N: Model> ChildrenQuery<P> for ManyToMany<P, N> {
+impl<P: Model, N: Model, J: JoinItem<N>> ChildrenQuery<P> for ManyToMany<P, N, J> {
     fn __create<R>(create: CreateBuilder<P>, relation: R, children: &Children<N>, scope: &Scope) -> CreateBuilder<P>
     where
         R: Fn(&P) -> Self + Copy + Send + Sync + 'static,

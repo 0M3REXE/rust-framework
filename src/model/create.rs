@@ -102,7 +102,7 @@ impl<M: Model> CreateBuilder<M> {
         N: Model,
         K: Clone + PartialEq + Send + Sync + 'static,
         F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
-        S: Slot<N>,
+        S: Slot<N, Join = ()>,
     {
         let held = Arc::new(Mutex::new(None));
         match parent.__parent() {
@@ -124,7 +124,7 @@ impl<M: Model> CreateBuilder<M> {
         // A later value for the column replaces this parent, so hold it only when the row has its key...
         self.holds.push(Box::new(move |model| match lock(&held).take() {
             Some(parent) if foreign.get(model).key() == Some(owner.get(&parent)) => {
-                field(model).fill(vec![parent], relation)
+                field(model).fill(vec![(parent, ())], relation)
             }
             _ => Ok(()),
         }));

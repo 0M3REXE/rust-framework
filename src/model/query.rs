@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
 use super::relation::{Loader, load_all};
-use super::{Column, Model, ModelNotFound, Timestamps};
+use super::{Column, Model, ModelNotFound, QueryTable, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Condition, Decode, IntoExpr, col};
 use crate::db::{On, Source};
@@ -213,7 +213,8 @@ impl<M: Model> Builder<M> {
     }
 
     /// One column of every matching row, as the column's type. An `Option` column returns a `None`
-    /// for each NULL.
+    /// for each NULL. The query of a `#[belongs_to_many]` relation's related models also plucks a
+    /// column of its [`JoinRow`](super::JoinRow), such as `Membership::expires_at`.
     ///
     /// ```no_run
     /// # use laravel::model::model;
@@ -226,12 +227,16 @@ impl<M: Model> Builder<M> {
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or decoding errors.
     #[track_caller]
-    pub fn pluck<T: Decode + Send + 'static>(&self, column: Column<M, T>) -> BoxFuture<'static, Result<Vec<T>>> {
+    pub fn pluck<C: QueryTable<M>, T: Decode + Send + 'static>(
+        &self,
+        column: Column<C, T>,
+    ) -> BoxFuture<'static, Result<Vec<T>>> {
         self.retyped::<()>().pluck(column)
     }
 
     /// The first row's value of one column, as the column's type, or `None` when no row matches.
-    /// An `Option` column returns `Some(None)` when the value is NULL.
+    /// An `Option` column returns `Some(None)` when the value is NULL. It takes a join row's column
+    /// as [`pluck`](Self::pluck) does.
     ///
     /// ```no_run
     /// # use laravel::model::model;
@@ -244,7 +249,10 @@ impl<M: Model> Builder<M> {
     /// # Errors
     /// Fails when the connection can't be resolved, or on query or decoding errors.
     #[track_caller]
-    pub fn value<T: Decode + Send + 'static>(&self, column: Column<M, T>) -> BoxFuture<'static, Result<Option<T>>> {
+    pub fn value<C: QueryTable<M>, T: Decode + Send + 'static>(
+        &self,
+        column: Column<C, T>,
+    ) -> BoxFuture<'static, Result<Option<T>>> {
         let values = self.retyped::<()>().limit(1).pluck(column);
         Box::pin(async move { Ok(values.await?.into_iter().next()) })
     }

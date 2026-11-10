@@ -392,8 +392,8 @@ impl<M> Builder<M> {
     }
 
     /// Order by `column`, newest first: a name on a [`db::table`](super::table) query, or a column
-    /// of the query's model, such as `Post::created_at`. Calls add to the ordering, as
-    /// [`order_by`](Self::order_by) does.
+    /// of the query's model or of a join row, as [`OrderColumn`] describes, such as
+    /// `Post::created_at`. Calls add to the ordering, as [`order_by`](Self::order_by) does.
     ///
     /// ```no_run
     /// # use laravel::model::model;
