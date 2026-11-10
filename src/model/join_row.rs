@@ -106,7 +106,10 @@ pub struct JoinColumn {
 /// `BelongsToMany<Role, Membership>` holds them. It derefs to the model, and `join` holds the
 /// row.
 ///
-/// It serializes as the model's fields with the row under `join`.
+/// It serializes as the model's fields with the row under `join`. A model that the join table
+/// links to the parent twice appears twice, each time with its own row, and the relation's
+/// writes that take it, such as `detach` and `update_join_row`, change both rows, because they
+/// find rows by the model's key.
 ///
 /// ```no_run
 /// # use laravel::model::{BelongsToMany, JoinRow, Joined, model};

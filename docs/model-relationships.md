@@ -575,7 +575,7 @@ post.tags().attach((&rust, db::values! { pinned: true })).await?;
 post.tags().sync([(&release, db::values! { pinned: true }), (&rust, db::values! { pinned: false })]).await?;
 ```
 
-The database checks these values only when the query runs, so a misspelled column fails at run time. To have the compiler check each column's name and type, and to read the columns back with the tags, describe them in a [join row](#reading-join-row-columns).
+To read these columns back with the tags, and to have the compiler check their names and types, describe them in a [join row](#reading-join-row-columns).
 
 `sync` and `toggle` return a `model::SyncChanges`, with the keys they `attached` and `detached`, and the keys whose values `sync` `updated`:
 
@@ -642,7 +642,7 @@ pub struct Role {
 }
 ```
 
-The relationship takes its table from the join row, so `#[belongs_to_many]` doesn't take `table` here. `parent_column` and `related_column` still work.
+The relationship takes its table from the join row.
 
 Eager loading reads the join row of each related model. Each item of `user.roles` is a `model::Joined<Role, Membership>`, which reads like a `Role` and holds its row in `join`:
 
@@ -660,9 +660,7 @@ pub async fn show(mut user: User) -> laravel::Result<Response> {
 }
 ```
 
-A role's methods work through it, and a `&Joined<Role, Membership>` passes where a function takes a `&Role`. The list holds `Joined` items, though, so a function that takes `&[Role]` doesn't take `&user.roles`. Have the function take an iterator of roles instead, and pass it `user.roles.iter().map(|role| &role.model)`.
-
-The writes of `user.roles()` take a loaded role as they take a `Role`, so `user.roles().detach(&user.roles[0])` unlinks that role. Without a unique index on `role_user`, a user may be linked to one role twice. The role then appears twice, each time with its own row, and `detach` and `update_join_row` change both rows, because they find rows by the role's key.
+A role's methods work through it, and a `&Joined<Role, Membership>` passes where a function takes a `&Role`. The writes of `user.roles()` take a loaded role as they take a `Role`, so `user.roles().detach(&user.roles[0])` unlinks that role.
 
 To query one user's roles with their join rows without loading them into the user, such as to show them a page at a time, call `joined` on the relationship. Add clauses with `query`, then call `get`, `first`, `paginate`, `simple_paginate`, or `cursor`:
 
@@ -750,12 +748,10 @@ let newest: Vec<String> = user
     .await?;
 ```
 
-A query that doesn't join the table, such as `Role::query().filter(Membership::current())`, compiles but fails in the database, because the table isn't in the query.
-
 <a name="writing-join-row-columns"></a>
 ### Writing join-row columns
 
-To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, pair the related model with `joined!`, followed by the join row's name and its columns. The compiler checks each column's name and the type of its value, and a relationship takes only the values of its own join row. As in a struct literal, a variable with the column's name may stand alone, as `level` does here:
+To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, pair the related model with `joined!`, followed by the join row's name and its columns. The compiler checks each column's name and the type of its value. As in a struct literal, a variable with the column's name may stand alone, as `level` does here:
 
 ```rust
 use laravel::model::joined;
@@ -789,7 +785,7 @@ user.roles()
 user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
 ```
 
-An edit form that sends only the fields that changed, such as a `PATCH` request, needs a [fill struct](models.md#fill-structs) for the join row, with [`Sometimes`](models.md#updating-only-the-fields-a-request-sends) fields. Put `..input` at the end of `joined!`. A field the request leaves out keeps its column, and when the request leaves out every field, `update_join_row` runs no query and leaves `updated_at` alone:
+An edit form that sends only the fields that changed, such as a `PATCH` request, needs a [fill struct](models.md#fill-structs) for the join row, with [`Sometimes`](models.md#updating-only-the-fields-a-request-sends) fields. Put `..input` at the end of `joined!`, and a field the request leaves out keeps its column:
 
 ```rust
 use laravel::validation::{Sometimes, Valid};
@@ -820,9 +816,7 @@ if role.name == "admin" {
 user.roles().update_join_row(&role, values).await?;
 ```
 
-A write that inserts join rows, such as `attach`, `sync`, `toggle`, or a [factory's `has`](factories.md#belongs-to-many), fails before its query when a row would lack a column that isn't an `Option`, `#[default]`, a timestamp, or `id`, such as `level` above. The error names the column.
-
-A create through the relationship, such as `create!(user.roles() { name: "Billing" })`, can't give the join row values, so it fails the same way when the join row has a required column. Create the role, then attach it, in a [transaction](database.md#transactions), so a failed attach doesn't leave the role behind:
+To create a role and link it with its join row's columns, create the role, then attach it, in a [transaction](database.md#transactions):
 
 ```rust
 use laravel::db;

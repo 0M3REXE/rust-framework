@@ -277,7 +277,7 @@ let tags = Tag::factory().count(3).create().await?;
 let posts = Post::factory().count(5).has(Post::tags, &tags).create().await?;
 ```
 
-The second call attaches the same three tags to each of the five posts. The created posts hold their tags, as they hold the posts of `has_many`. A relationship with a [join row](model-relationships.md#reading-join-row-columns), such as `BelongsToMany<Role, Membership>`, is the exception: the factory doesn't read back the rows it wrote, so the relationship stays unloaded until you `load` it. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
+The second call attaches the same three tags to each of the five posts, and the created posts hold their tags. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
 
 ```rust
 use laravel::db;
@@ -294,7 +294,7 @@ let post = Post::factory()
     .await?;
 ```
 
-When the relationship has a [join row](model-relationships.md#reading-join-row-columns), such as `BelongsToMany<Role, Membership>`, pass its values with `joined!` instead. The join row's required columns, such as `level`, need a value here, as they do in `attach`:
+When the relationship has a [join row](model-relationships.md#reading-join-row-columns), such as `BelongsToMany<Role, Membership>`, pass its values with `joined!` instead:
 
 ```rust
 use laravel::model::joined;
@@ -304,6 +304,8 @@ let user = User::factory()
     .create()
     .await?;
 ```
+
+The factory doesn't read the join rows back, so `load(User::roles)` before you read them.
 
 <a name="recycling-models"></a>
 ### Recycling models
