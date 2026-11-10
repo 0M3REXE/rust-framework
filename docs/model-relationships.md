@@ -820,7 +820,7 @@ if role.name == "admin" {
 user.roles().update_join_row(&role, values).await?;
 ```
 
-A write that inserts join rows, such as `attach`, `sync`, `toggle`, or a [factory's `has`](factories.md#belongs-to-many), fails before its query when a row would lack a column that isn't an `Option`, `#[default]`, or a timestamp, such as `level` above. The error names the column.
+A write that inserts join rows, such as `attach`, `sync`, `toggle`, or a [factory's `has`](factories.md#belongs-to-many), fails before its query when a row would lack a column that isn't an `Option`, `#[default]`, a timestamp, or `id`, such as `level` above. The error names the column.
 
 A create through the relationship, such as `create!(user.roles() { name: "Billing" })`, can't give the join row values, so it fails the same way when the join row has a required column. Create the role, then attach it, in a [transaction](database.md#transactions), so a failed attach doesn't leave the role behind:
 

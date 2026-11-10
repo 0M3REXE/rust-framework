@@ -583,7 +583,10 @@ impl<N: Model, T: IntoKeys<N, Values>> IntoKeys<N, Values> for (T, Values) {
 }
 
 /// Related models with the values of their join rows, through a relation with the join row `J`:
-/// the values of `joined!`, or the builder that the join row's `values()` starts.
+/// the values of `joined!`, or the builder that the join row's `values()` starts. When `W` is
+/// neither, the error names `IntoKeys` instead of `From`, whose implementations point at the
+/// join row's derive.
+#[diagnostic::do_not_recommend]
 impl<N, J, T, W> IntoKeys<N, JoinValues<J>> for (T, W)
 where
     N: Model,

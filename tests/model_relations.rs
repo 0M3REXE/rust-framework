@@ -36,10 +36,12 @@ pub struct Role {
     pub users: BelongsToMany<User, Membership>,
 }
 
-/// A row of `role_user`, whose `created_at` shares its name with a column of `roles`.
+/// A row of `role_user`, whose `created_at` shares its name with a column of `roles`, and whose
+/// `id` the database generates.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JoinRow)]
 #[join_row(table = "role_user")]
 pub struct Membership {
+    pub id: i64,
     pub level: String,
     pub expires_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -1493,6 +1495,7 @@ async fn seed_roles() -> laravel::Result<()> {
     connection
         .schema()
         .create("role_user", |table| {
+            table.id();
             table.big_integer("user_id");
             table.big_integer("role_id");
             table.string("level");
@@ -1715,6 +1718,7 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
             [(
                 1,
                 Membership {
+                    id: 4,
                     level: "member".into(),
                     expires_at: Some(nine),
                     created_at: nine,

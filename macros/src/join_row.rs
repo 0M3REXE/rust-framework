@@ -48,7 +48,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let entries = columns.iter().map(|column| {
         let column_name = &column.name;
         let selected = selected(column_name);
-        let required = !column.optional && !column.default && !is_timestamp(column);
+        let required = !column.optional && !column.default && !is_timestamp(column) && column.name.value() != "id";
         quote!(#laravel::JoinColumn { name: #column_name, selected: #selected, required: #required })
     });
     let decoded = columns.iter().map(|Column { ident, ty, name, .. }| {

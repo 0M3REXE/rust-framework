@@ -72,7 +72,7 @@ use crate::validation::Sometimes;
 /// `updated_at` field gets `laravel::now()` when `attach` and `sync` insert a
 /// join row, and `updated_at` gets a new value when `update_join_row` and `sync` change one,
 /// unless the values set it. `attach` fails before the query when a join row lacks a column
-/// that isn't an `Option`, `#[default]`, or a timestamp.
+/// that isn't an `Option`, `#[default]`, a timestamp, or an `id` that the database generates.
 pub trait JoinRow: Clone + Send + Sync + 'static {
     /// The join table.
     const TABLE: &'static str;

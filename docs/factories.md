@@ -277,7 +277,7 @@ let tags = Tag::factory().count(3).create().await?;
 let posts = Post::factory().count(5).has(Post::tags, &tags).create().await?;
 ```
 
-The second call attaches the same three tags to each of the five posts. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
+The second call attaches the same three tags to each of the five posts. The created posts hold their tags, as they hold the posts of `has_many`. A relationship with a [join row](model-relationships.md#reading-join-row-columns), such as `BelongsToMany<Role, Membership>`, is the exception: the factory doesn't read back the rows it wrote, so the relationship stays unloaded until you `load` it. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
 
 ```rust
 use laravel::db;
