@@ -326,25 +326,25 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         #(#markers)*
 
-        impl ::laravel::model::IntoKeys<#name> for #name {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for #name {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
-        impl ::laravel::model::IntoKeys<#name> for &#name {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for &#name {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(&self.#key_ident));
             }
         }
 
-        impl ::laravel::model::IntoKeys<#name> for #key_ty {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for #key_ty {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(self);
             }
         }
 
-        impl ::laravel::model::IntoKeys<#name> for &#key_ty {
+        impl<__LaravelValues> ::laravel::model::IntoKeys<#name, __LaravelValues> for &#key_ty {
             fn __push_keys(self, __laravel_keys: &mut ::laravel::model::JoinRows<#name>) {
                 __laravel_keys.push(::core::clone::Clone::clone(self));
             }

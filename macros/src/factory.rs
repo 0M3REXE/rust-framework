@@ -130,7 +130,7 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
             }
         }
 
-        impl<P: #laravel::Model, J: 'static> #laravel::IntoChildren<P, #laravel::ManyToMany<P, #model, J>> for #ident {
+        impl<P: #laravel::Model, J: #laravel::JoinItem<#model>> #laravel::IntoChildren<P, #laravel::ManyToMany<P, #model, J>> for #ident {
             fn __children(self) -> #laravel::Children<#model> {
                 #laravel::IntoChildren::<P, #laravel::ManyToMany<P, #model, J>>::__children(self.0)
             }

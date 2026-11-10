@@ -230,7 +230,7 @@ impl<N: Model> RelationQuery for Builder<N> {
     }
 }
 
-impl<P: Model, N: Model, J: 'static> RelationQuery for ManyToMany<P, N, J> {
+impl<P: Model, N: Model, J: JoinItem<N>> RelationQuery for ManyToMany<P, N, J> {
     type Related = N;
 
     fn __through(self, create: CreateBuilder<N>) -> CreateBuilder<N> {

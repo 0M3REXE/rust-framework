@@ -84,8 +84,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let doc = format!("Set `{}`.", name.value());
         quote_spanned! {ty.span()=>
             #[doc = #doc]
-            #vis fn #ident(self, value: impl #laravel::JoinValue<#ty>) -> Self {
-                Self(self.0.set(#name, #laravel::JoinValue::<#ty>::__value(value)))
+            #vis fn #ident(self, value: impl #laravel::IntoJoinValue<#ty>) -> Self {
+                Self(self.0.__set(#name, #laravel::IntoJoinValue::<#ty>::__value(value)))
             }
         }
     });
@@ -107,19 +107,19 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 
             #[doc(hidden)]
             #vis fn __join_values() -> #values {
-                #values(::laravel::db::Values::new())
+                #values(#laravel::JoinValues::__new())
             }
         }
 
-        /// The values of a join row's columns, which `db::values!` builds.
+        /// The values of a join row's columns, which `joined!` builds.
         #[doc(hidden)]
-        #vis struct #values(::laravel::db::Values);
+        #vis struct #values(#laravel::JoinValues<#name>);
 
         impl #values {
             #(#setters)*
         }
 
-        impl ::core::convert::From<#values> for ::laravel::db::Values {
+        impl ::core::convert::From<#values> for #laravel::JoinValues<#name> {
             fn from(values: #values) -> Self {
                 values.0
             }

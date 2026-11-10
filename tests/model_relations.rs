@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
 use laravel::model::{
-    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, JoinRow, Joined, ModelList, Relation, SyncChanges, create, model,
-    update,
+    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, JoinRow, Joined, ModelList, Relation, SyncChanges, create, joined,
+    model, update,
 };
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
@@ -1682,7 +1682,7 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
             .roles()
             .attach((
                 1,
-                db::values!(Membership {
+                joined!(Membership {
                     level: "member",
                     expires_at: laravel::now()
                 }),
@@ -1705,7 +1705,7 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
         app.travel_to(at("2026-11-03T10:00:00Z"));
         james
             .roles()
-            .update_join_row(1, db::values!(Membership { expires_at: None }))
+            .update_join_row(1, joined!(Membership { expires_at: None }))
             .await?;
         let (_, row) = &rows().await?[0];
         assert_eq!((row.expires_at, row.created_at), (None, nine));
@@ -1715,10 +1715,10 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
         let changes = james
             .roles()
             .sync([
-                (1, db::values!(Membership { level: "owner" })),
+                (1, joined!(Membership { level: "owner" })),
                 (
                     2,
-                    db::values!(Membership {
+                    joined!(Membership {
                         level: "member",
                         created_at: at("2025-01-01T00:00:00Z")
                     }),
@@ -1756,8 +1756,8 @@ async fn attach_fails_before_the_query_when_a_join_row_lacks_a_required_column()
             let error = james
                 .roles()
                 .attach([
-                    (1, db::values!(Membership { level: "member" })),
-                    (2, db::values!(Membership { expires_at: None })),
+                    (1, joined!(Membership { level: "member" })),
+                    (2, joined!(Membership { expires_at: None })),
                 ])
                 .await
                 .unwrap_err();

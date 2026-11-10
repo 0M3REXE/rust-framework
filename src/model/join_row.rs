@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::Model;
 use super::relation::{Loader, load_all};
 use crate::Result;
-use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, col};
+use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, Values, col};
 use crate::pagination::{Paginate, Paginator, SimplePaginator};
 use crate::time::{Timestamp, Zoned};
 
@@ -64,7 +64,8 @@ use crate::time::{Timestamp, Zoned};
 /// and orders the queries that join the table: the relation's own query, the clauses of an eager
 /// load, `has_where`, and `with_count`.
 ///
-/// A `created_at` or `updated_at` field gets `laravel::now()` when `attach` and `sync` insert a
+/// Writes take the row's values from [`joined!`](crate::model::joined). A `created_at` or
+/// `updated_at` field gets `laravel::now()` when `attach` and `sync` insert a
 /// join row, and `updated_at` gets a new value when `update_join_row` and `sync` change one,
 /// unless the values set it. `attach` fails before the query when a join row lacks a column
 /// that isn't an `Option`, `#[default]`, or a timestamp.
@@ -146,6 +147,10 @@ pub trait JoinItem<N>: Clone + Send + Sync + 'static {
     /// What the field holds for each related model.
     type Item: Send + Sync + 'static;
 
+    /// The values that the relation's writes take for a join row: [`Values`] without a join
+    /// row, or the [`JoinValues`] of the join row.
+    type Values: Into<Values> + Clone + Send + Sync + 'static;
+
     /// Add the join row's columns to a query of the related models.
     fn __select(columns: &mut Vec<Selection>);
 
@@ -161,6 +166,7 @@ pub trait JoinItem<N>: Clone + Send + Sync + 'static {
 
 impl<N: Send + Sync + 'static> JoinItem<N> for () {
     type Item = N;
+    type Values = Values;
 
     fn __select(_: &mut Vec<Selection>) {}
 
@@ -183,6 +189,7 @@ impl<N: Send + Sync + 'static> JoinItem<N> for () {
 
 impl<N: Send + Sync + 'static, J: JoinRow> JoinItem<N> for J {
     type Item = Joined<N, J>;
+    type Values = JoinValues<J>;
 
     fn __select(columns: &mut Vec<Selection>) {
         columns.extend(
@@ -209,7 +216,124 @@ impl<N: Send + Sync + 'static, J: JoinRow> JoinItem<N> for J {
     }
 }
 
-/// A value for a join row's column of type `T`, which `db::values!(Membership { .. })` takes: a
+/// Values for the columns of a join row `J`, which [`joined!`](crate::model::joined) builds, for
+/// the writes of a relation whose join row is `J`.
+#[must_use = "join-row values do nothing until a write takes them"]
+pub struct JoinValues<J> {
+    values: Values,
+    row: PhantomData<fn() -> J>,
+}
+
+impl<J> JoinValues<J> {
+    #[doc(hidden)]
+    pub fn __new() -> Self {
+        Self {
+            values: Values::new(),
+            row: PhantomData,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn __set(self, column: &'static str, value: Expr) -> Self {
+        Self {
+            values: self.values.set(column, value),
+            row: PhantomData,
+        }
+    }
+}
+
+impl<J> Clone for JoinValues<J> {
+    fn clone(&self) -> Self {
+        Self {
+            values: self.values.clone(),
+            row: PhantomData,
+        }
+    }
+}
+
+impl<J> fmt::Debug for JoinValues<J> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("JoinValues").field(&self.values).finish()
+    }
+}
+
+impl<J> From<JoinValues<J>> for Values {
+    fn from(values: JoinValues<J>) -> Self {
+        values.values
+    }
+}
+
+/// Build the [`JoinValues`] of a join row from `column: value` pairs, for the writes of a
+/// `#[belongs_to_many]` relation with that join row: `attach`, `sync`, `toggle`,
+/// `update_join_row`, and a factory's `has`. The compiler checks each column's name and the type
+/// of its value, and a relation takes only the values of its own join row.
+///
+/// ```no_run
+/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # async fn example(user: User, role: Role) -> laravel::Result<()> {
+/// use laravel::model::joined;
+///
+/// user.roles().attach((&role, joined!(Membership { level: "member", expires_at: laravel::now() }))).await?;
+/// user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
+/// # Ok(()) }
+/// ```
+///
+/// A column the join row doesn't have fails to compile:
+///
+/// ```compile_fail
+/// # use laravel::model::{JoinRow, joined};
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// let values = joined!(Membership { expires_on: None });
+/// ```
+///
+/// So does a value of another type:
+///
+/// ```compile_fail
+/// # use laravel::model::{JoinRow, joined};
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// let values = joined!(Membership { expires_at: "tomorrow" });
+/// ```
+///
+/// A relation with a join row doesn't take untyped values:
+///
+/// ```compile_fail
+/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # async fn example(user: User, role: Role) -> laravel::Result<()> {
+/// user.roles().attach((&role, laravel::db::values! { level: "member" })).await?;
+/// # Ok(()) }
+/// ```
+///
+/// Nor the values of another join row:
+///
+/// ```compile_fail
+/// # use laravel::model::{BelongsToMany, JoinRow, joined, model};
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String }
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "post_tag")] pub struct PostTag { pub pinned: bool }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # async fn example(user: User, role: Role) -> laravel::Result<()> {
+/// user.roles().attach((&role, joined!(PostTag { pinned: true }))).await?;
+/// # Ok(()) }
+/// ```
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __model_joined {
+    ($row:path { $($column:ident : $value:expr),* $(,)? }) => {
+        $crate::model::JoinValues::<$row>::from(<$row>::__join_values() $(.$column($value))*)
+    };
+}
+
+/// A value for a join row's column of type `T`, which [`joined!`](crate::model::joined) takes: a
 /// `T`, a reference to one, `&str` for `String`, `Zoned` for `Timestamp`, and for an `Option`
 /// column, any of these or `None`.
 #[diagnostic::on_unimplemented(
@@ -217,66 +341,66 @@ impl<N: Send + Sync + 'static, J: JoinRow> JoinItem<N> for J {
     label = "expected a value of the column's type",
     note = "a column takes its own type or a reference to it, `&str` for `String`, or `Zoned` for `Timestamp`; an `Option` column also takes these"
 )]
-pub trait JoinValue<T> {
+pub trait IntoJoinValue<T> {
     #[doc(hidden)]
     fn __value(self) -> Expr;
 }
 
-impl<T: IntoExpr> JoinValue<T> for T {
+impl<T: IntoExpr> IntoJoinValue<T> for T {
     fn __value(self) -> Expr {
         self.into_expr()
     }
 }
 
-impl<T: IntoExpr + Clone> JoinValue<T> for &T {
+impl<T: IntoExpr + Clone> IntoJoinValue<T> for &T {
     fn __value(self) -> Expr {
         self.clone().into_expr()
     }
 }
 
-impl<T: IntoExpr> JoinValue<Option<T>> for T {
+impl<T: IntoExpr> IntoJoinValue<Option<T>> for T {
     fn __value(self) -> Expr {
         self.into_expr()
     }
 }
 
-impl<T: IntoExpr + Clone> JoinValue<Option<T>> for &T {
+impl<T: IntoExpr + Clone> IntoJoinValue<Option<T>> for &T {
     fn __value(self) -> Expr {
         self.clone().into_expr()
     }
 }
 
-impl JoinValue<String> for &str {
+impl IntoJoinValue<String> for &str {
     fn __value(self) -> Expr {
         self.into_expr()
     }
 }
 
-impl JoinValue<Option<String>> for &str {
+impl IntoJoinValue<Option<String>> for &str {
     fn __value(self) -> Expr {
         self.into_expr()
     }
 }
 
-impl JoinValue<Timestamp> for Zoned {
+impl IntoJoinValue<Timestamp> for Zoned {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }
 }
 
-impl JoinValue<Timestamp> for &Zoned {
+impl IntoJoinValue<Timestamp> for &Zoned {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }
 }
 
-impl JoinValue<Option<Timestamp>> for Zoned {
+impl IntoJoinValue<Option<Timestamp>> for Zoned {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }
 }
 
-impl JoinValue<Option<Timestamp>> for &Zoned {
+impl IntoJoinValue<Option<Timestamp>> for &Zoned {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }

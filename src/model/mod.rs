@@ -69,9 +69,9 @@ pub(crate) use self::factory::Factories;
 pub use self::factory::{Children, Scope, Shared};
 pub use self::factory::{ChildrenQuery, Factory, ForParent, IntoChildren, IntoModels, Many};
 pub use self::faker::{FakeInteger, Faker, Unique};
+pub use self::join_row::{IntoJoinValue, JoinRow, JoinValues, Joined, JoinedQuery};
 #[doc(hidden)]
 pub use self::join_row::{JoinColumn, JoinItem};
-pub use self::join_row::{JoinRow, JoinValue, Joined, JoinedQuery};
 pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
@@ -103,6 +103,7 @@ pub use self::write::{
     Increment, Null,
 };
 pub use self::write::{Columns, Fill, FillValue, UpdateValue};
+pub use crate::__model_joined as joined;
 /// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
 /// `fill`, and `..input` in [`create!`] and [`update!`].
 ///

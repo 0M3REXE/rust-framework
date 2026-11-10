@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::panic::Location;
 
-use super::join_row::{JoinRow, Joined, JoinedQuery};
+use super::join_row::{JoinItem, JoinRow, Joined, JoinedQuery};
 use super::query::on;
 use super::relation::{AnyRelation, JoinTable};
 use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
@@ -65,7 +65,7 @@ pub struct SyncChanges<K> {
     pub updated: Vec<K>,
 }
 
-impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
+impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     #[doc(hidden)]
     pub fn __new(relation: &'static dyn AnyRelation<P, N>, parent: &P) -> Self {
         let table = relation
@@ -144,7 +144,10 @@ impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
     /// # Errors
     /// Fails on query errors, such as when a unique index on the join table already has a row.
     #[track_caller]
-    pub fn attach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<()>> + Send + use<P, N, J, K> {
+    pub fn attach<K: IntoKeys<N, J::Values>>(
+        &self,
+        related: K,
+    ) -> impl Future<Output = Result<()>> + Send + use<P, N, J, K> {
         self.insert_rows(join_rows(related).0, Location::caller())
     }
 
@@ -207,7 +210,10 @@ impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn detach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
+    pub fn detach<K: IntoKeys<N, J::Values>>(
+        &self,
+        related: K,
+    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
         let location = Location::caller();
         let keys = join_rows(related).keys();
         let delete = (!keys.is_empty()).then(|| self.rows_of(&keys, location).delete());
@@ -229,7 +235,7 @@ impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
     /// # Errors
     /// Fails on query errors. Writes made before the error stay.
     #[track_caller]
-    pub fn sync<K: IntoKeys<N>>(
+    pub fn sync<K: IntoKeys<N, J::Values>>(
         &self,
         related: K,
     ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, J, K> {
@@ -257,7 +263,7 @@ impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
     /// # Errors
     /// Fails on query errors. Writes made before the error stay.
     #[track_caller]
-    pub fn toggle<K: IntoKeys<N>>(
+    pub fn toggle<K: IntoKeys<N, J::Values>>(
         &self,
         related: K,
     ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, J, K> {
@@ -291,13 +297,13 @@ impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn update_join_row<K: IntoKeys<N>>(
+    pub fn update_join_row<K: IntoKeys<N, J::Values>>(
         &self,
         related: K,
-        values: Values,
+        values: J::Values,
     ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
         self.rows_of(&join_rows(related).keys(), Location::caller())
-            .update(values)
+            .update(values.into())
     }
 
     /// Read the linked keys in order, let `decide` choose the changes to make for `wanted`, then
@@ -427,8 +433,10 @@ impl<P: Model, N: Model, J> Deref for ManyToMany<P, N, J> {
 /// reference to one, a key, a reference to one, or an array, `Vec`, or slice of them.
 /// `#[model]` implements it for the model, its key, and references to them.
 ///
-/// A pair of any of these and [`Values`] gives their join rows the values, in `attach`, `sync`,
-/// and `toggle`. A list of pairs gives each join row its own values:
+/// A pair of any of these and values gives their join rows the values, in `attach`, `sync`, and
+/// `toggle`. The values are `V`: [`Values`] from `db::values!` for a relation without a join row,
+/// or the [`JoinValues`](super::JoinValues) of the relation's join row from
+/// [`joined!`](super::joined). A list of pairs gives each join row its own values:
 ///
 /// ```no_run
 /// # use laravel::model::{BelongsToMany, model};
@@ -457,11 +465,12 @@ impl<P: Model, N: Model, J> Deref for ManyToMany<P, N, J> {
 /// # Ok(()) }
 /// ```
 #[diagnostic::on_unimplemented(
-    message = "`{Self}` isn't a `{N}`, a key of `{N}`, or a list of them",
-    label = "expected a `{N}`, its key, or an array, `Vec`, or slice of them, alone or paired with `db::values!`",
-    note = "pass a `{N}` or its key, by value or by reference, alone or in an array, `Vec`, or slice; collect an iterator into a `Vec` first"
+    message = "`{Self}` isn't a `{N}`, a key of `{N}`, or a list of them, alone or paired with `{V}`",
+    label = "expected a `{N}`, its key, or an array, `Vec`, or slice of them, alone or paired with `{V}`",
+    note = "pass a `{N}` or its key, by value or by reference, alone or in an array, `Vec`, or slice; collect an iterator into a `Vec` first",
+    note = "a relation with a join row, such as `BelongsToMany<Role, Membership>`, takes `joined!(Membership {{ .. }})`; other relations take `db::values! {{ .. }}`"
 )]
-pub trait IntoKeys<N: Model> {
+pub trait IntoKeys<N: Model, V = Values> {
     #[doc(hidden)]
     fn __push_keys(self, rows: &mut JoinRows<N>);
 }
@@ -503,39 +512,39 @@ impl<N: Model> JoinRows<N> {
     }
 }
 
-impl<N: Model, T: IntoKeys<N>, const LEN: usize> IntoKeys<N> for [T; LEN] {
+impl<N: Model, V, T: IntoKeys<N, V>, const LEN: usize> IntoKeys<N, V> for [T; LEN] {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         self.into_iter().for_each(|item| item.__push_keys(rows));
     }
 }
 
-impl<N: Model, T: IntoKeys<N>> IntoKeys<N> for Vec<T> {
+impl<N: Model, V, T: IntoKeys<N, V>> IntoKeys<N, V> for Vec<T> {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         self.into_iter().for_each(|item| item.__push_keys(rows));
     }
 }
 
-impl<'a, N: Model, T> IntoKeys<N> for &'a [T]
+impl<'a, N: Model, V, T> IntoKeys<N, V> for &'a [T]
 where
-    &'a T: IntoKeys<N>,
+    &'a T: IntoKeys<N, V>,
 {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         self.iter().for_each(|item| item.__push_keys(rows));
     }
 }
 
-impl<'a, N: Model, T, const LEN: usize> IntoKeys<N> for &'a [T; LEN]
+impl<'a, N: Model, V, T, const LEN: usize> IntoKeys<N, V> for &'a [T; LEN]
 where
-    &'a T: IntoKeys<N>,
+    &'a T: IntoKeys<N, V>,
 {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         self.as_slice().__push_keys(rows);
     }
 }
 
-impl<'a, N: Model, T> IntoKeys<N> for &'a Vec<T>
+impl<'a, N: Model, V, T> IntoKeys<N, V> for &'a Vec<T>
 where
-    &'a T: IntoKeys<N>,
+    &'a T: IntoKeys<N, V>,
 {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         self.as_slice().__push_keys(rows);
@@ -543,9 +552,10 @@ where
 }
 
 /// Related models with the values of their join rows.
-impl<N: Model, T: IntoKeys<N>> IntoKeys<N> for (T, Values) {
+impl<N: Model, V: Into<Values>, T: IntoKeys<N, V>> IntoKeys<N, V> for (T, V) {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         let (related, values) = self;
+        let values: Values = values.into();
         let start = rows.0.len();
         related.__push_keys(rows);
         for (_, row) in &mut rows.0[start..] {
@@ -555,20 +565,20 @@ impl<N: Model, T: IntoKeys<N>> IntoKeys<N> for (T, Values) {
 }
 
 /// A related model that a query loaded with its join row.
-impl<N: Model, J: JoinRow> IntoKeys<N> for Joined<N, J> {
+impl<N: Model, J: JoinRow, V> IntoKeys<N, V> for Joined<N, J> {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         rows.push(N::META.key.get(&self.model).clone());
     }
 }
 
-impl<N: Model, J: JoinRow> IntoKeys<N> for &Joined<N, J> {
+impl<N: Model, J: JoinRow, V> IntoKeys<N, V> for &Joined<N, J> {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         rows.push(N::META.key.get(&self.model).clone());
     }
 }
 
 /// The keys of `related`, with their values, in order.
-fn join_rows<N: Model>(related: impl IntoKeys<N>) -> JoinRows<N> {
+fn join_rows<N: Model, V>(related: impl IntoKeys<N, V>) -> JoinRows<N> {
     let mut rows = JoinRows(Vec::new());
     related.__push_keys(&mut rows);
     rows

@@ -688,14 +688,14 @@ A query that doesn't join the table, such as `Role::query().filter(Membership::c
 <a name="writing-join-row-columns"></a>
 ### Writing join-row columns
 
-To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, put the join row's name before the braces of `db::values!`. The compiler checks each column's name and the type of its value:
+To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, pair the related model with `joined!`, followed by the join row's name and its columns. The compiler checks each column's name and the type of its value, and a relationship takes only the values of its own join row:
 
 ```rust
-use laravel::db;
+use laravel::model::joined;
 
 pub async fn grant(user: User, role: Role) -> laravel::Result<Redirect> {
     user.roles()
-        .attach((&role, db::values!(Membership { level: "member", expires_at: laravel::now().plus(30.days()) })))
+        .attach((&role, joined!(Membership { level: "member", expires_at: laravel::now().plus(30.days()) })))
         .await?;
 
     Ok(Redirect::back())
@@ -703,7 +703,7 @@ pub async fn grant(user: User, role: Role) -> laravel::Result<Redirect> {
 ```
 
 ```rust
-user.roles().update_join_row(&role, db::values!(Membership { expires_at: None })).await?;
+user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
 ```
 
 `attach` fails before its query when a join row would lack a column that isn't an `Option`, `#[default]`, or a timestamp, such as `level` above, and the error names the column.
