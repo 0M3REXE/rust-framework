@@ -44,7 +44,7 @@ struct Serve {
     port: Option<u16>,
 }
 
-#[crate::console::command]
+#[crate::console::command(long_running)]
 impl Serve {
     async fn handle(self, app: &Application, console: &mut Console) -> crate::Result<u8> {
         if console.is_captured() {

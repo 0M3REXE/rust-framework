@@ -146,9 +146,7 @@ impl Application {
     /// Panics when the application fails to boot. Call [`Application::boot`]
     /// first to handle the error instead.
     pub async fn scope<T>(&self, callback: impl AsyncFnOnce() -> T) -> T {
-        if let Err(error) = self.boot().await {
-            panic!("the application failed to boot: {error:#}");
-        }
+        self.boot_or_panic().await;
 
         Context::new(Arc::clone(&self.shared), None).scope(callback()).await
     }
@@ -178,9 +176,7 @@ impl Application {
     /// Panics when the application fails to boot, when no service provider
     /// registered the service, or when building it fails.
     pub async fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Inject<T> {
-        if let Err(error) = self.boot().await {
-            panic!("the application failed to boot: {error}");
-        }
+        self.boot_or_panic().await;
 
         match self.shared.services.resolve().await.map(Inject::from) {
             Ok(service) => service,
@@ -217,13 +213,17 @@ impl Application {
     /// # }
     /// ```
     pub async fn tick(&self, name: &str) -> crate::Result<()> {
-        if let Err(error) = self.boot().await {
-            panic!("the application failed to boot: {error}");
-        }
+        self.boot_or_panic().await;
 
         match crate::task::ticks::run_named(&self.shared, name).await {
             Some(result) => result,
             None => panic!("no tick is named `{name}`"),
+        }
+    }
+
+    async fn boot_or_panic(&self) {
+        if let Err(error) = self.boot().await {
+            panic!("the application failed to boot: {error:#}");
         }
     }
 

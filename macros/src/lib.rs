@@ -10,7 +10,8 @@
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
-//! - `#[laravel::model::model]`, `laravel::model::Fill`, and `laravel::model::{create!, update!}`
+//! - `#[laravel::model::model]`, `#[laravel::model::factory]`, `laravel::model::Fill`, and
+//!   `laravel::model::{create!, update!}`
 //! - `#[laravel::notification]` and `#[laravel::notification::channel]`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`

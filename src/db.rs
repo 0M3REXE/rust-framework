@@ -39,6 +39,7 @@ pub(crate) mod callbacks;
 mod connection;
 pub(crate) mod defaults;
 mod diagnostics;
+pub(crate) mod identifier;
 mod literal;
 pub(crate) mod migrations;
 mod neutral;
@@ -47,7 +48,6 @@ mod query;
 pub(crate) mod routing;
 pub mod schema;
 pub(crate) mod seeders;
-pub(crate) mod template;
 mod transaction;
 
 use std::collections::BTreeMap;

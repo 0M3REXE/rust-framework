@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::Application;
+use crate::db::identifier::{is_identifier_path, quote};
 use crate::db::sqlx::AssertSqlSafe;
-use crate::db::template::{is_identifier_path, quote};
 use crate::db::{AnyConnection, DatabaseManager, Driver};
 use crate::model::Model;
 use crate::numeric::Decimal;
