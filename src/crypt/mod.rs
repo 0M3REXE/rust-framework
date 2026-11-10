@@ -29,6 +29,8 @@
 //!
 //! See [Encryption](https://github.com/laravel/rust-framework/blob/main/docs/encryption.md).
 
+pub(crate) mod hmac;
+
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -40,10 +42,8 @@ use aes_gcm::aead::{AeadInOut, KeyInit, Nonce, Tag};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use hmac::{Hmac, Mac};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 
 use crate::config::app::App;
 use crate::context::Context;
@@ -358,7 +358,7 @@ impl Encrypter {
         let mac = if self.cipher.is_aead() {
             String::new()
         } else {
-            hex::encode(mac(self.key(), &iv, &value).finalize().into_bytes())
+            hmac::sign(self.key(), [&iv, &value])
         };
 
         Ok(Payload {
@@ -406,10 +406,9 @@ impl Encrypter {
             return Err(DecryptError::Failed);
         }
 
-        let expected = hex::decode(&payload.mac).map_err(|_| DecryptError::InvalidMac)?;
         let key = self
             .keys()
-            .find(|key| mac(key, &payload.iv, &payload.value).verify_slice(&expected).is_ok())
+            .find(|key| hmac::verify(key, [&payload.iv, &payload.value], &payload.mac))
             .ok_or(DecryptError::InvalidMac)?;
 
         cbc_decrypt::<C>(key, iv, ciphertext).ok_or(DecryptError::Failed)
@@ -478,17 +477,6 @@ fn random_bytes(length: usize) -> Result<Vec<u8>, EncryptError> {
     getrandom::fill(&mut bytes).map_err(EncryptError::Random)?;
 
     Ok(bytes)
-}
-
-type HmacSha256 = Hmac<Sha256>;
-
-/// The MAC of a CBC payload's base64 IV and ciphertext.
-fn mac(key: &[u8], iv: &str, value: &str) -> HmacSha256 {
-    let mut mac = <HmacSha256 as hmac::KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any length");
-    mac.update(iv.as_bytes());
-    mac.update(value.as_bytes());
-
-    mac
 }
 
 fn cbc_encrypt<C>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Vec<u8>

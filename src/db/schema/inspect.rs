@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use super::blueprint::{IndexRef, IntoColumns, IntoIndexName, ReferentialAction};
 use super::{On, Schema};
 use crate::Result;
-use crate::db::template::{TableName, quote};
+use crate::db::identifier::{TableName, quote};
 use crate::db::{AnyRow, Driver};
 
 /// A table, from [`Schema::tables`].

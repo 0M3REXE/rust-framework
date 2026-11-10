@@ -33,8 +33,8 @@ use futures_util::future::BoxFuture;
 
 use self::compile::Step;
 use crate::Result;
+use crate::db::identifier::TableName;
 use crate::db::sqlx::AssertSqlSafe;
-use crate::db::template::TableName;
 use crate::db::transaction::ManagedTransaction;
 use crate::db::{AnyConnection, AnyQuery, AnyTransaction, Driver};
 
