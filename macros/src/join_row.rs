@@ -80,12 +80,20 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             );
         }
     });
+    let values_doc = format!(
+        "Start values for a `{}` row, for the writes of a relation whose join row is `{name}`, with a setter per column.",
+        table.value()
+    );
+    let builder_doc = format!(
+        "Values for a `{}` row, which [`{name}::values`] starts, and which a relation's `attach`, `sync`, `toggle`, and `update_join_row` take.",
+        table.value()
+    );
     let setters = columns.iter().map(|Column { ident, ty, name, .. }| {
         let doc = format!("Set `{}`.", name.value());
         quote_spanned! {ty.span()=>
             #[doc = #doc]
             #vis fn #ident(self, value: impl #laravel::IntoJoinValue<#ty>) -> Self {
-                Self(self.0.__set(#name, #laravel::IntoJoinValue::<#ty>::__value(value)))
+                Self(self.0.__with(#name, #laravel::IntoJoinValue::<#ty>::__value(value)))
             }
         }
     });
@@ -104,21 +112,32 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 
         impl<__LaravelModel: #laravel::Model> #laravel::QueryTable<__LaravelModel> for #name {}
 
+        impl #laravel::FillTarget for #name {
+            type Values = #laravel::JoinValues<Self>;
+        }
+
         impl #name {
             #(#constants)*
 
-            #[doc(hidden)]
-            #vis fn __join_values() -> #values {
+            #[doc = #values_doc]
+            #vis fn values() -> #values {
                 #values(#laravel::JoinValues::__new())
             }
         }
 
-        /// The values of a join row's columns, which `joined!` builds.
-        #[doc(hidden)]
+        #[doc = #builder_doc]
+        #[derive(::core::clone::Clone, ::core::fmt::Debug)]
+        #[must_use = "join-row values do nothing until a write takes them"]
         #vis struct #values(#laravel::JoinValues<#name>);
 
         impl #values {
             #(#setters)*
+
+            /// Set the columns that a fill struct fills, as `..input` does in `joined!`.
+            #vis fn fill(mut self, input: impl #laravel::Fill<#name>) -> Self {
+                #laravel::Fill::__fill(input, &mut self.0);
+                self
+            }
         }
 
         impl ::core::convert::From<#values> for #laravel::JoinValues<#name> {

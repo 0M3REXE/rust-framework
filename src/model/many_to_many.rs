@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::panic::Location;
 
-use super::join_row::{JoinItem, JoinRow, Joined, JoinedQuery};
+use super::join_row::{JoinItem, JoinRow, JoinValues, Joined, JoinedQuery};
 use super::query::on;
 use super::relation::{AnyRelation, JoinTable};
 use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
@@ -288,7 +288,9 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     }
 
     /// Set `values` on the join row of `related`, and return how many rows changed. A list sets
-    /// them on the join row of each.
+    /// them on the join row of each. Values that set no column, such as a fill struct whose
+    /// `Sometimes` fields the request all left out, run no query, leave `updated_at` alone, and
+    /// return 0.
     ///
     /// ```no_run
     /// # use laravel::model::{BelongsToMany, model};
@@ -302,13 +304,20 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn update_join_row<K: IntoKeys<N, J::Values>>(
+    pub fn update_join_row<K: IntoKeys<N, J::Values>, V: Into<J::Values>>(
         &self,
         related: K,
-        values: J::Values,
-    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
-        self.rows_of(&join_rows(related).keys(), Location::caller())
-            .update(values.into())
+        values: V,
+    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K, V> {
+        let location = Location::caller();
+        let values = J::__values(values.into());
+        let update = (values.len() > 0).then(|| self.rows_of(&join_rows(related).keys(), location).update(values));
+        async move {
+            match update {
+                Some(update) => update.await,
+                None => Ok(0),
+            }
+        }
     }
 
     /// Read the linked keys in order, let `decide` choose the changes to make for `wanted`, then
@@ -496,6 +505,15 @@ impl<N: Model> JoinRows<N> {
         self.0.push((key, None));
     }
 
+    /// Add the keys of `related`, with `values` on each.
+    fn push_with_values<V>(&mut self, related: impl IntoKeys<N, V>, values: &Values) {
+        let start = self.0.len();
+        related.__push_keys(self);
+        for (_, row) in &mut self.0[start..] {
+            row.get_or_insert_with(Values::new).merge(values);
+        }
+    }
+
     fn keys(self) -> Vec<N::Key> {
         self.0.into_iter().map(|(key, _)| key).collect()
     }
@@ -556,16 +574,26 @@ where
     }
 }
 
-/// Related models with the values of their join rows.
-impl<N: Model, V: Into<Values>, T: IntoKeys<N, V>> IntoKeys<N, V> for (T, V) {
+/// Related models with the values of their join rows, through a relation without a join row.
+impl<N: Model, T: IntoKeys<N, Values>> IntoKeys<N, Values> for (T, Values) {
     fn __push_keys(self, rows: &mut JoinRows<N>) {
         let (related, values) = self;
-        let values: Values = values.into();
-        let start = rows.0.len();
-        related.__push_keys(rows);
-        for (_, row) in &mut rows.0[start..] {
-            row.get_or_insert_with(Values::new).merge(&values);
-        }
+        rows.push_with_values(related, &values);
+    }
+}
+
+/// Related models with the values of their join rows, through a relation with the join row `J`:
+/// the values of `joined!`, or the builder that the join row's `values()` starts.
+impl<N, J, T, W> IntoKeys<N, JoinValues<J>> for (T, W)
+where
+    N: Model,
+    J: JoinRow,
+    T: IntoKeys<N, JoinValues<J>>,
+    W: Into<JoinValues<J>>,
+{
+    fn __push_keys(self, rows: &mut JoinRows<N>) {
+        let (related, values) = self;
+        rows.push_with_values(related, &values.into().into_values());
     }
 }
 

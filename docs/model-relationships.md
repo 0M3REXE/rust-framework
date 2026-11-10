@@ -789,6 +789,37 @@ user.roles()
 user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
 ```
 
+An edit form that sends only the fields that changed, such as a `PATCH` request, needs a [fill struct](models.md#fill-structs) for the join row, with [`Sometimes`](models.md#updating-only-the-fields-a-request-sends) fields. Put `..input` at the end of `joined!`. A field the request leaves out keeps its column, and when the request leaves out every field, `update_join_row` runs no query and leaves `updated_at` alone:
+
+```rust
+use laravel::validation::{Sometimes, Valid};
+
+#[laravel::form(fills = Membership)]
+#[validate(anyone)]
+pub struct EditMembership {
+    pub level: Sometimes<String>,
+    pub expires_at: Sometimes<Option<Timestamp>>,
+}
+
+pub async fn update(user: User, role: Role, Valid(input): Valid<EditMembership>) -> laravel::Result<Redirect> {
+    user.roles().update_join_row(&role, joined!(Membership { ..input })).await?;
+
+    Ok(Redirect::back())
+}
+```
+
+When your code decides which columns to set, build the values in steps. `Membership::values()` returns a builder with a setter for each column, and `.fill(input)` is the builder's `..input`. The writes take the builder as they take `joined!`:
+
+```rust
+let mut values = Membership::values().fill(input);
+
+if role.name == "admin" {
+    values = values.expires_at(laravel::now().plus(30.days()));
+}
+
+user.roles().update_join_row(&role, values).await?;
+```
+
 A write that inserts join rows, such as `attach`, `sync`, `toggle`, or a [factory's `has`](factories.md#belongs-to-many), fails before its query when a row would lack a column that isn't an `Option`, `#[default]`, or a timestamp, such as `level` above. The error names the column.
 
 A create through the relationship, such as `create!(user.roles() { name: "Billing" })`, can't give the join row values, so it fails the same way when the join row has a required column. Create the role, then attach it, in a [transaction](database.md#transactions), so a failed attach doesn't leave the role behind:

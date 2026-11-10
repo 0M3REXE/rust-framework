@@ -756,7 +756,7 @@ where
 {
     fn __children(self) -> Children<N> {
         let (children, values) = self;
-        let values = Values::from(values);
+        let values = values.into_values();
         children.__children().with_values(move |_| values.clone())
     }
 }
@@ -772,7 +772,9 @@ where
 {
     fn __children(self) -> Children<N> {
         let (children, values) = self;
-        children.__children().with_values(move |index| values(index).into())
+        children
+            .__children()
+            .with_values(move |index| J::__values(values(index)))
     }
 }
 

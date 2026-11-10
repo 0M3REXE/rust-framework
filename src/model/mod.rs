@@ -98,18 +98,19 @@ pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query
 pub use self::update::UpdateBuilder;
 pub use self::users::Users;
 #[doc(hidden)]
-pub use self::write::FillRef;
-#[doc(hidden)]
 pub use self::write::{
     __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
     Increment, Null,
 };
 pub use self::write::{Columns, Fill, FillValue, UpdateValue};
+#[doc(hidden)]
+pub use self::write::{FillRef, FillTarget};
 pub use crate::__model_joined as joined;
 /// Fill a model's columns from a struct's fields of the same names, for a create's or an update's
 /// `fill`, and `..input` in [`create!`] and [`update!`].
 ///
-/// `#[fills(User)]` names the model. Each field fills the model's column of the same name, or the
+/// `#[fills(User)]` names the model. It may also name a [`JoinRow`], such as `#[fills(Membership)]`,
+/// whose values `..input` fills in [`joined!`] and `fill` fills on its values builder. Each field fills the model's column of the same name, or the
 /// one that `#[fill(column = "..")]` names. A field marked `#[fill(skip)]` fills no column. A
 /// field with no such column, or with a type that can't fill the column, is a compile error. A
 /// `String` or [`Password`](crate::hash::Password) field fills a
@@ -438,7 +439,9 @@ pub use laravel_rust_macros::update;
 pub use serde as __serde;
 
 /// A struct whose values are rows of a table. [`#[model]`](model) implements it.
-pub trait Model: Hooks + FromRow + Clone + Send + Sync + Sized + 'static {
+pub trait Model:
+    Hooks + FromRow + FillTarget<Values = Assignments<Self>> + Clone + Send + Sync + Sized + 'static
+{
     /// The key's type.
     type Key: ModelKey;
 

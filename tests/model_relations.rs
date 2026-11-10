@@ -9,6 +9,7 @@ use laravel::model::{
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::validation::Sometimes;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -1756,6 +1757,95 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
             (rows[1].1.created_at, rows[1].1.updated_at),
             (at("2025-01-01T00:00:00Z"), eleven),
             "a value for a timestamp stays"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+/// A `PATCH` of a membership, which sends only the fields that changed.
+#[laravel::form(fills = Membership)]
+#[validate(anyone)]
+pub struct EditMembership {
+    pub level: Sometimes<String>,
+    pub expires_at: Sometimes<Option<Timestamp>>,
+}
+
+#[tokio::test]
+async fn join_row_values_fill_from_a_form_and_build_in_steps() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        seed().await?;
+        seed_roles().await?;
+        let taylor = User::find_or_fail(1).await?;
+        let row = async |role: i64| -> laravel::Result<Membership> {
+            Ok(taylor.roles().joined().find_or_fail(role).await?.join)
+        };
+
+        let input = EditMembership {
+            level: Sometimes::Missing,
+            expires_at: Sometimes::Present(None),
+        };
+        let changed = taylor
+            .roles()
+            .update_join_row(2, joined!(Membership { ..input }))
+            .await?;
+        assert_eq!(changed, 1);
+        let editor = row(2).await?;
+        assert_eq!(
+            (editor.level.as_str(), editor.expires_at, editor.updated_at),
+            ("member", None, at("2026-11-03T09:00:00Z")),
+            "a missing field keeps its column, and a null clears it"
+        );
+
+        let input = EditMembership {
+            level: Sometimes::Present("guest".into()),
+            expires_at: Sometimes::Missing,
+        };
+        taylor
+            .roles()
+            .update_join_row(
+                2,
+                joined!(Membership {
+                    level: "owner",
+                    ..&input
+                }),
+            )
+            .await?;
+        assert_eq!(
+            row(2).await?.level,
+            "owner",
+            "a field before `..input` replaces its value"
+        );
+
+        app.travel_to(at("2026-11-03T10:00:00Z"));
+        let untouched = EditMembership {
+            level: Sometimes::Missing,
+            expires_at: Sometimes::Missing,
+        };
+        let changed = taylor
+            .roles()
+            .update_join_row(2, joined!(Membership { ..untouched }))
+            .await?;
+        assert_eq!(changed, 0);
+        assert_eq!(
+            row(2).await?.updated_at,
+            at("2026-11-03T09:00:00Z"),
+            "values that set no column write nothing"
+        );
+
+        let james = User::find_or_fail(3).await?;
+        james.roles().attach((1, Membership::values().level("member"))).await?;
+        let mut values = Membership::values().fill(input);
+        values = values.expires_at(laravel::now());
+        james.roles().update_join_row(1, values).await?;
+        let admin = james.roles().joined().find_or_fail(1).await?.join;
+        assert_eq!(
+            (admin.level.as_str(), admin.expires_at),
+            ("guest", Some(at("2026-11-03T10:00:00Z")))
         );
 
         Ok(())

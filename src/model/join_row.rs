@@ -14,11 +14,12 @@ use serde::{Deserialize, Serialize};
 
 use super::query::key_is;
 use super::relation::{Loader, load_all};
-use super::{Model, ModelNotFound};
+use super::{Column, Model, ModelNotFound};
 use crate::Result;
 use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, Values, col};
 use crate::pagination::{Paginate, Paginator, SimplePaginator};
 use crate::time::{Timestamp, Zoned};
+use crate::validation::Sometimes;
 
 /// The columns of a join table that a `#[belongs_to_many]` relation reads with its related
 /// models, such as when a user's role expires. Derive it on a struct with a field per column, and
@@ -66,7 +67,8 @@ use crate::time::{Timestamp, Zoned};
 /// and orders the queries that join the table: the relation's own query, the clauses of an eager
 /// load, `has_where`, and `with_count`.
 ///
-/// Writes take the row's values from [`joined!`](crate::model::joined). A `created_at` or
+/// Writes take the row's values from [`joined!`](crate::model::joined), or from the builder that
+/// the derive's `values()` starts, such as `Membership::values()`. A `created_at` or
 /// `updated_at` field gets `laravel::now()` when `attach` and `sync` insert a
 /// join row, and `updated_at` gets a new value when `update_join_row` and `sync` change one,
 /// unless the values set it. `attach` fails before the query when a join row lacks a column
@@ -151,7 +153,10 @@ pub trait JoinItem<N>: Clone + Send + Sync + 'static {
 
     /// The values that the relation's writes take for a join row: [`Values`] without a join
     /// row, or the [`JoinValues`] of the join row.
-    type Values: Into<Values> + Clone + Send + Sync + 'static;
+    type Values: Clone + Send + Sync + 'static;
+
+    /// The columns that `values` set.
+    fn __values(values: Self::Values) -> Values;
 
     /// Add the join row's columns to a query of the related models.
     fn __select(columns: &mut Vec<Selection>);
@@ -169,6 +174,10 @@ pub trait JoinItem<N>: Clone + Send + Sync + 'static {
 impl<N: Send + Sync + 'static> JoinItem<N> for () {
     type Item = N;
     type Values = Values;
+
+    fn __values(values: Values) -> Values {
+        values
+    }
 
     fn __select(_: &mut Vec<Selection>) {}
 
@@ -192,6 +201,10 @@ impl<N: Send + Sync + 'static> JoinItem<N> for () {
 impl<N: Send + Sync + 'static, J: JoinRow> JoinItem<N> for J {
     type Item = Joined<N, J>;
     type Values = JoinValues<J>;
+
+    fn __values(values: JoinValues<J>) -> Values {
+        values.into_values()
+    }
 
     fn __select(columns: &mut Vec<Selection>) {
         columns.extend(
@@ -219,7 +232,8 @@ impl<N: Send + Sync + 'static, J: JoinRow> JoinItem<N> for J {
 }
 
 /// Values for the columns of a join row `J`, which [`joined!`](crate::model::joined) builds, for
-/// the writes of a relation whose join row is `J`.
+/// the writes of a relation whose join row is `J`. The writes also take the builder that
+/// `Membership::values()` returns.
 #[must_use = "join-row values do nothing until a write takes them"]
 pub struct JoinValues<J> {
     values: Values,
@@ -236,11 +250,31 @@ impl<J> JoinValues<J> {
     }
 
     #[doc(hidden)]
-    pub fn __set(self, column: &'static str, value: Expr) -> Self {
+    pub fn __with(self, column: &'static str, value: Expr) -> Self {
         Self {
             values: self.values.set(column, value),
             row: PhantomData,
         }
+    }
+
+    /// Set `column` to `value`, for a [`Fill`](super::Fill) struct's field.
+    #[doc(hidden)]
+    pub fn __set<T>(&mut self, column: Column<J, T>, value: impl IntoJoinValue<T>) {
+        let values = std::mem::replace(&mut self.values, Values::new());
+        self.values = values.set(column.name(), value.__value());
+    }
+
+    /// Set `column` to the value of a present [`Sometimes`] field, and leave it alone when the
+    /// request left the field out.
+    #[doc(hidden)]
+    pub fn __sometimes<T, V: IntoJoinValue<T>>(&mut self, column: Column<J, T>, value: Sometimes<V>) {
+        if let Sometimes::Present(value) = value {
+            self.__set(column, value);
+        }
+    }
+
+    pub(super) fn into_values(self) -> Values {
+        self.values
     }
 }
 
@@ -256,12 +290,6 @@ impl<J> Clone for JoinValues<J> {
 impl<J> fmt::Debug for JoinValues<J> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_tuple("JoinValues").field(&self.values).finish()
-    }
-}
-
-impl<J> From<JoinValues<J>> for Values {
-    fn from(values: JoinValues<J>) -> Self {
-        values.values
     }
 }
 
@@ -282,6 +310,35 @@ impl<J> From<JoinValues<J>> for Values {
 ///
 /// user.roles().attach((&role, joined!(Membership { level, expires_at: laravel::now() }))).await?;
 /// user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
+/// # Ok(()) }
+/// ```
+///
+/// `..input` at the end fills the columns from a [`Fill`](super::Fill) struct for the join row, such
+/// as one that `#[laravel::form(fills = Membership)]` declares. A [`Sometimes`] field fills its
+/// column only when the request sent it, and the columns before `..input` replace its values. To
+/// build values in steps, `Membership::values()` returns a builder with a setter per column and a
+/// `fill`, and the writes take it as they take `joined!`:
+///
+/// ```no_run
+/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::time::Timestamp;
+/// # use laravel::validation::Sometimes;
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # async fn example(user: User, role: Role) -> laravel::Result<()> {
+/// use laravel::model::joined;
+///
+/// #[laravel::form(fills = Membership)]
+/// #[validate(anyone)]
+/// pub struct EditMembership {
+///     pub level: Sometimes<String>,
+///     pub expires_at: Sometimes<Option<Timestamp>>,
+/// }
+///
+/// # let input = EditMembership { level: Sometimes::Missing, expires_at: Sometimes::Present(None) };
+/// user.roles().update_join_row(&role, joined!(Membership { ..&input })).await?;
+/// user.roles().update_join_row(&role, Membership::values().fill(input).level("owner")).await?;
 /// # Ok(()) }
 /// ```
 ///
@@ -316,6 +373,18 @@ impl<J> From<JoinValues<J>> for Values {
 /// # Ok(()) }
 /// ```
 ///
+/// A relation without a join row doesn't take a join row's values:
+///
+/// ```compile_fail
+/// # use laravel::model::{BelongsToMany, JoinRow, joined, model};
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String }
+/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+/// # async fn example(post: Post, tag: Tag) -> laravel::Result<()> {
+/// post.tags().update_join_row(&tag, joined!(Membership { level: "member" })).await?;
+/// # Ok(()) }
+/// ```
+///
 /// Nor the values of another join row:
 ///
 /// ```compile_fail
@@ -339,7 +408,12 @@ macro_rules! __model_joined {
     };
     ($row:path { $($column:ident $(: $value:expr)?),* $(,)? }) => {
         $crate::model::JoinValues::<$row>::from(
-            <$row>::__join_values() $(.$column($crate::__model_joined!(@value $column $(: $value)?)))*
+            <$row>::values() $(.$column($crate::__model_joined!(@value $column $(: $value)?)))*
+        )
+    };
+    ($row:path { $($column:ident $(: $value:expr)?,)* ..$input:expr }) => {
+        $crate::model::JoinValues::<$row>::from(
+            <$row>::values().fill($input) $(.$column($crate::__model_joined!(@value $column $(: $value)?)))*
         )
     };
 }

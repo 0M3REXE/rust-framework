@@ -19,17 +19,27 @@ use crate::time::{Timestamp, Zoned};
 use crate::validation::Sometimes;
 use futures_util::future::BoxFuture;
 
+/// What a [`Fill`] struct fills: a model, whose creates and updates hold [`Assignments`], or a
+/// [`JoinRow`](super::JoinRow), whose writes hold [`JoinValues`](super::JoinValues).
+/// `#[model]` and `#[derive(JoinRow)]` implement it.
+#[doc(hidden)]
+pub trait FillTarget {
+    /// The values that a fill sets.
+    type Values;
+}
+
 /// Column values for a model `M` from a struct's fields, which a create or an update's `fill` sets.
-/// Derive it with [`#[derive(Fill)]`](macro@super::Fill).
+/// `M` may also be a [`JoinRow`](super::JoinRow), whose values `joined!(Membership { ..input })`
+/// fills. Derive it with [`#[derive(Fill)]`](macro@super::Fill).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't fill a `{M}`",
     label = "expected a struct that derives `Fill`",
     note = "derive `Fill` with `#[fills({M})]`"
 )]
-pub trait Fill<M: Model>: Send {
+pub trait Fill<M: FillTarget>: Send {
     /// Set each field's value on its column.
     #[doc(hidden)]
-    fn __fill(self, values: &mut Assignments<M>);
+    fn __fill(self, values: &mut M::Values);
 }
 
 /// Column values for a model `M` from a reference to a struct, which fills them with clones of its
@@ -41,13 +51,13 @@ pub trait Fill<M: Model>: Send {
     label = "expected a struct that derives `Fill` and whose filled fields are `Clone`",
     note = "filling from a reference clones each filled field, so each field's type must implement `Clone`"
 )]
-pub trait FillRef<M: Model> {
+pub trait FillRef<M: FillTarget> {
     /// Set a clone of each field's value on its column.
-    fn __fill_ref(&self, values: &mut Assignments<M>);
+    fn __fill_ref(&self, values: &mut M::Values);
 }
 
-impl<M: Model, T: FillRef<M> + Sync> Fill<M> for &T {
-    fn __fill(self, values: &mut Assignments<M>) {
+impl<M: FillTarget, T: FillRef<M> + Sync> Fill<M> for &T {
+    fn __fill(self, values: &mut M::Values) {
         self.__fill_ref(values);
     }
 }

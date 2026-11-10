@@ -298,6 +298,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
         #builders
 
+        impl ::laravel::model::FillTarget for #name {
+            type Values = ::laravel::model::Assignments<Self>;
+        }
+
         impl ::laravel::model::Model for #name {
             type Key = #key_ty;
             type Create = #create_builder;
