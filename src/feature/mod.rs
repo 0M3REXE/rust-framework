@@ -242,6 +242,10 @@ pub trait Feature: Copy + Send + Sync + 'static {
 /// `false` and `None` are inactive, and the store keeps both as JSON `false`. `Some(value)` is
 /// stored as the value's JSON. A stored value that no longer decodes, such as an enum variant
 /// you removed, is resolved again and replaced.
+#[diagnostic::on_unimplemented(
+    message = "a feature can't return `{Self}`",
+    note = "return `bool`, `Option<T>` for a rich value, or a `laravel::Result` of either"
+)]
 pub trait Value: Clone + Send + Sync + 'static + sealed::Sealed {}
 
 impl Value for bool {}
