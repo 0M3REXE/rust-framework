@@ -348,7 +348,7 @@ impl Database {
             None => unit.to_owned(),
         };
         // A file name has no such limit.
-        let name = match self {
+        let name: Option<usize> = match self {
             #[cfg(feature = "database-postgres")]
             Self::Postgres(_, name) => Some(name.len()),
             #[cfg(feature = "database-mysql")]
