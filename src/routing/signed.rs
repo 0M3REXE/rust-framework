@@ -121,9 +121,7 @@ fn sign_route(
     }
 
     if let Some(expires) = expires {
-        params
-            .named
-            .push((EXPIRES.to_owned(), unix_seconds(expires).to_string()));
+        params.named.push((EXPIRES.to_owned(), Box::new(unix_seconds(expires))));
     }
 
     let Destination { root, path } = context.routes().destination(handler, params, context.root())?;

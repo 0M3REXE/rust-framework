@@ -92,7 +92,9 @@ pub use self::relation::{
 };
 pub use self::relation::{Eager, ForeignKey, IntoEager, ModelList, Relation, RelationQuery};
 #[doc(hidden)]
-pub use self::route::{__bind, __find_by_route_key, __owned_by, __route_key_query};
+pub use self::route::{
+    __RouteScope, __Side, __bind, __find_by_route_key, __find_in_route, __route_field, __scope_owned, __scope_through,
+};
 #[doc(hidden)]
 pub use self::update::UpdateBuilder;
 pub use self::users::Users;
@@ -348,7 +350,7 @@ pub use laravel_rust_macros::join_row;
 /// | --- | --- |
 /// | `table = ".."` | The table. By default, the plural of the struct's name in snake case, so `BlogPost` is `blog_posts` |
 /// | `connection = ".."` | The connection queries run on, instead of the default connection |
-/// | `route_key = ".."` | The field that route model binding finds the model by, instead of the key |
+/// | `route_key = ".."` | The field that route model binding finds the model by, instead of the key. A route's `{post:slug}` names another for that route |
 /// | `hooks` | You implement [`Hooks`] for the model. Without it, the macro implements the defaults |
 /// | `#[key]` | The key field, instead of `id` |
 /// | `#[column("..")]` | The field's column, instead of the field's name |

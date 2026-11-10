@@ -6,7 +6,8 @@ use laravel::config::database::ConnectionConfig;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, Json, Value};
 use laravel::hash::{Password, PasswordHash};
-use laravel::model::{BelongsTo, Draft, Fill, Hooks, ModelNotFound, create, model, update};
+use laravel::http::Request;
+use laravel::model::{BelongsTo, BelongsToMany, Draft, Fill, HasMany, Hooks, ModelNotFound, create, model, update};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -88,6 +89,34 @@ pub struct Badge {
     pub person: BelongsTo<Person>,
 }
 
+#[model]
+pub struct Team {
+    pub id: i64,
+    pub name: String,
+    #[belongs_to_many]
+    pub members: BelongsToMany<User>,
+    #[has_many]
+    pub projects: HasMany<Project>,
+    #[has_many]
+    pub open_projects: HasMany<Project>,
+}
+
+#[model]
+pub struct Project {
+    pub id: i64,
+    pub team_id: i64,
+    pub name: String,
+}
+
+#[model]
+pub struct Post {
+    pub id: i64,
+    pub author_id: i64,
+    pub title: String,
+    #[belongs_to]
+    pub author: BelongsTo<User>,
+}
+
 fn register(name: &str, email: &str) -> Register {
     Register {
         name: name.into(),
@@ -133,6 +162,29 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
                 route.without_scoped_bindings().prefix("/archive").group(|route| {
                     route.get("/users/{user}/posts/{blog_post}", user_post);
                 });
+                route.get("/emails/{user:email}", show_author);
+                route.get("/emails/{user:email}/posts/{blog_post:title}", author_post);
+                route.get("/nicknames/{user:nickname}", |user: User| async move { user.name });
+                route.get("/joined/{user:created_at}", |user: User| async move { user.name });
+                route.get("/missing/{user:handle}", |user: User| async move { user.name });
+                route.get("/teams/{team}/members/{user}", |team: Team, user: User| async move {
+                    format!("{}: {}", team.name, user.name)
+                });
+                route.get(
+                    "/teams/{team}/projects/{project}",
+                    |team: Team, project: Project| async move { format!("{}: {}", team.name, project.name) },
+                );
+                route.get("/teams/{team}/tasks/{task}", |request: Request| async move {
+                    request.model::<Project>("task").await.map(|task| task.name)
+                });
+                route.get(
+                    "/authors/{author}/posts/{post}",
+                    |post: Post, request: Request| async move {
+                        let author: User = request.model("author").await?;
+
+                        Ok::<_, laravel::Error>(format!("{}: {}", author.name, post.title))
+                    },
+                );
                 route.get(
                     "/people/{person}/badges/{badge}",
                     |person: Person, badge: Badge| async move { format!("{}: {}", person.slug, badge.name) },
@@ -153,6 +205,14 @@ async fn show_person(person: Person) -> String {
 }
 
 async fn user_post(user: User, post: BlogPost) -> String {
+    format!("{}: {}", user.name, post.title)
+}
+
+async fn show_author(user: User) -> String {
+    user.name
+}
+
+async fn author_post(user: User, post: BlogPost) -> String {
     format!("{}: {}", user.name, post.title)
 }
 
@@ -184,6 +244,36 @@ async fn create_tables() -> laravel::Result<()> {
             table.id();
             table.uuid("person_uuid");
             table.string("name");
+        })
+        .await?;
+    db::default_connection()?
+        .schema()
+        .create("teams", |table| {
+            table.id();
+            table.string("name");
+        })
+        .await?;
+    db::default_connection()?
+        .schema()
+        .create("team_user", |table| {
+            table.big_integer("team_id");
+            table.big_integer("user_id");
+        })
+        .await?;
+    db::default_connection()?
+        .schema()
+        .create("projects", |table| {
+            table.id();
+            table.big_integer("team_id");
+            table.string("name");
+        })
+        .await?;
+    db::default_connection()?
+        .schema()
+        .create("posts", |table| {
+            table.id();
+            table.big_integer("author_id");
+            table.string("title");
         })
         .await?;
     db::connection("directory")?
@@ -1467,7 +1557,7 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
         *selects.lock().unwrap(),
         [
             "select `users`.* from `users` where `users`.`id` = ? limit 1",
-            "select `blog_posts`.* from `blog_posts` where `blog_posts`.`id` = ? and `blog_posts`.`user_id` = ? limit 1",
+            "select `blog_posts`.* from `blog_posts` where `blog_posts`.`user_id` = ? and `blog_posts`.`id` = ? limit 1",
         ],
         "the user is read once, for the handler and the post's scope"
     );
@@ -1489,6 +1579,203 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
         .assert_ok()
         .assert_see("ada: Pioneer");
     app.get("/people/ada/badges/2").await.assert_not_found();
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_route_finds_a_model_by_the_field_its_parameter_names() -> laravel::Result<()> {
+    let app = app();
+    let selects = Arc::new(Mutex::new(Vec::new()));
+    let (taylor, post) = app
+        .scope(async || {
+            create_tables().await?;
+            let taylor = create!(User {
+                nickname: Some("otwell"),
+                ..register("Taylor", "taylor@laravel.com")
+            })
+            .await?;
+            create!(User {
+                ..register("Abigail", "abigail@laravel.com")
+            })
+            .await?;
+            let post = create!(BlogPost {
+                user_id: 1,
+                title: "Hello"
+            })
+            .await?;
+            create!(BlogPost {
+                user_id: 2,
+                title: "Abigail's"
+            })
+            .await?;
+            db::listen({
+                let selects = Arc::clone(&selects);
+                move |query| {
+                    if query.sql.starts_with("select") {
+                        selects.lock().unwrap().push(query.sql.clone());
+                    }
+                }
+            });
+
+            Ok::<_, laravel::Error>((taylor, post))
+        })
+        .await?;
+
+    app.get("/emails/taylor@laravel.com")
+        .await
+        .assert_ok()
+        .assert_see("Taylor");
+    app.get("/emails/1").await.assert_not_found();
+    app.get("/nicknames/otwell").await.assert_ok().assert_see("Taylor");
+    selects.lock().unwrap().clear();
+
+    app.get("/emails/taylor@laravel.com/posts/Hello")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Hello");
+    assert_eq!(
+        *selects.lock().unwrap(),
+        [
+            "select `users`.* from `users` where `users`.`email` = ? limit 1",
+            "select `blog_posts`.* from `blog_posts` where `blog_posts`.`user_id` = ? and `blog_posts`.`title` = ? limit 1",
+        ],
+        "the post is found by its title among the user's, and the user is read once"
+    );
+    app.get("/emails/taylor@laravel.com/posts/Abigail's")
+        .await
+        .assert_not_found();
+    app.get("/emails/abigail@laravel.com/posts/Abigail's")
+        .await
+        .assert_ok()
+        .assert_see("Abigail: Abigail's");
+
+    let unknown = app.get("/missing/taylor").await;
+    unknown.assert_server_error();
+    let message = unknown.error().unwrap().to_string();
+    assert!(message.contains("`User` has no `handle` field"), "{message}");
+    let unroutable = app.get("/joined/2026").await;
+    unroutable.assert_server_error();
+    let message = unroutable.error().unwrap().to_string();
+    assert!(
+        message.contains("a route can't name `User`'s `created_at` field"),
+        "{message}"
+    );
+
+    app.scope(async || {
+        assert_eq!(
+            laravel::url::route(show_author, &taylor)?,
+            "http://localhost/emails/taylor%40laravel.com"
+        );
+        assert_eq!(
+            laravel::url::route(author_post, (&taylor, &post))?,
+            "http://localhost/emails/taylor%40laravel.com/posts/Hello"
+        );
+        assert_eq!(
+            laravel::url::route(author_post, ("abigail@laravel.com", "Hi"))?,
+            "http://localhost/emails/abigail%40laravel.com/posts/Hi"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_nested_model_binds_through_the_parents_relationships() -> laravel::Result<()> {
+    let app = app();
+    let selects = Arc::new(Mutex::new(Vec::new()));
+    app.scope(async || {
+        create_tables().await?;
+        let taylor = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        create!(User {
+            ..register("Abigail", "abigail@laravel.com")
+        })
+        .await?;
+        let laravel = create!(Team { name: "Laravel" }).await?;
+        create!(Team { name: "Forge" }).await?;
+        laravel.members().attach(&taylor).await?;
+        create!(Project {
+            team_id: 1,
+            name: "Framework"
+        })
+        .await?;
+        create!(Project {
+            team_id: 2,
+            name: "Servers"
+        })
+        .await?;
+        create!(Post {
+            author: &taylor,
+            title: "Taylor's post"
+        })
+        .await?;
+        create!(Post {
+            author_id: 2,
+            title: "Abigail's post"
+        })
+        .await?;
+        db::listen({
+            let selects = Arc::clone(&selects);
+            move |query| {
+                if query.sql.starts_with("select") {
+                    selects.lock().unwrap().push(query.sql.clone());
+                }
+            }
+        });
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    app.get("/teams/1/members/1")
+        .await
+        .assert_ok()
+        .assert_see("Laravel: Taylor");
+    let selects_for_member = std::mem::take(&mut *selects.lock().unwrap());
+    assert_eq!(
+        selects_for_member.len(),
+        2,
+        "the team is read once: {selects_for_member:?}"
+    );
+    assert!(
+        selects_for_member[1].contains("`team_user`") && selects_for_member[1].contains("`users`.`id` = ?"),
+        "the member is found among the team's members: {selects_for_member:?}"
+    );
+    app.get("/teams/1/members/2").await.assert_not_found();
+    app.get("/teams/2/members/1").await.assert_not_found();
+    app.get("/teams/3/members/1").await.assert_not_found();
+
+    app.get("/teams/1/projects/1")
+        .await
+        .assert_ok()
+        .assert_see("Laravel: Framework");
+    app.get("/teams/1/projects/2").await.assert_not_found();
+    app.get("/teams/2/projects/2")
+        .await
+        .assert_ok()
+        .assert_see("Forge: Servers");
+
+    app.get("/authors/1/posts/1")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Taylor's post");
+    app.get("/authors/1/posts/2").await.assert_not_found();
+    app.get("/authors/2/posts/2")
+        .await
+        .assert_ok()
+        .assert_see("Abigail: Abigail's post");
+
+    let ambiguous = app.get("/teams/1/tasks/1").await;
+    ambiguous.assert_server_error();
+    let message = ambiguous.error().unwrap().to_string();
+    assert!(
+        message
+            .contains("can't tell how `{task}` belongs to `{team}`: through `Team::open_projects` or `Team::projects`"),
+        "{message}"
+    );
 
     Ok(())
 }

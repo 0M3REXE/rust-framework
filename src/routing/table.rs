@@ -52,6 +52,7 @@ struct RouteIdentity {
     group: Option<Group>,
     head: Option<Arc<Head>>,
     scoped_bindings: bool,
+    fields: Vec<(String, String)>,
     location: &'static Location<'static>,
 }
 
@@ -118,6 +119,16 @@ impl CurrentRoute {
     /// name. See [`Route::without_scoped_bindings`](super::Route::without_scoped_bindings).
     pub(crate) fn scopes_bindings(&self) -> bool {
         self.route.scoped_bindings
+    }
+
+    /// The field that route model binding finds the parameter `name`'s model by, when the URI
+    /// names one, as `{post:slug}` does.
+    pub(crate) fn field(&self, name: &str) -> Option<&str> {
+        self.route
+            .fields
+            .iter()
+            .find(|(parameter, _)| parameter == name)
+            .map(|(_, field)| field.as_str())
     }
 
     pub(crate) fn location(&self) -> &'static Location<'static> {
@@ -207,7 +218,7 @@ impl RouteTable {
     }
 
     #[cfg(feature = "minijinja")]
-    pub(crate) fn destination_named(&self, name: &str, params: Params, root: &str) -> Result<Destination> {
+    pub(crate) fn destination_named(&self, name: &str, params: Params<'_>, root: &str) -> Result<Destination> {
         let ends_with = |handler: &str, name: &str| {
             handler == name || handler.strip_suffix(name).is_some_and(|parent| parent.ends_with("::"))
         };
@@ -252,7 +263,7 @@ impl RouteTable {
         }
     }
 
-    pub(crate) fn destination(&self, handler: HandlerId, mut params: Params, root: &str) -> Result<Destination> {
+    pub(crate) fn destination(&self, handler: HandlerId, mut params: Params<'_>, root: &str) -> Result<Destination> {
         let handler_name = handler.name;
         let mut destinations: Vec<_> = self
             .indexes(handler)
@@ -301,6 +312,9 @@ impl RouteTable {
                 Unfilled::AfterOmitted { param, omitted } => format!(
                     "parameter `{param}` for `{handler_name}` ({uri}) can't be filled while `{omitted}` before it is left out"
                 ),
+                Unfilled::Field { param, problem } => {
+                    format!("parameter `{param}` for `{handler_name}` ({uri}) can't be filled: {problem}")
+                }
             };
             crate::abort_with(500, message)
         })?;
@@ -308,7 +322,10 @@ impl RouteTable {
         if let Some(unused) = params.positional.first() {
             return Err(crate::abort_with(
                 500,
-                format!("unused parameter `{unused}` for `{handler_name}` ({uri})"),
+                format!(
+                    "unused parameter `{}` for `{handler_name}` ({uri})",
+                    unused.to_route_param()
+                ),
             ));
         }
 
@@ -339,6 +356,8 @@ enum Unfilled<'a> {
     Missing(&'a str),
     /// An optional parameter has a value, but one before it doesn't, so the URL would read it as that one.
     AfterOmitted { param: &'a str, omitted: &'a str },
+    /// The value can't fill the field that the parameter names, as `{post:slug}` does.
+    Field { param: &'a str, problem: String },
 }
 
 /// Fill a URI's parameters, by name, then in order. Named parameters that
@@ -347,7 +366,7 @@ enum Unfilled<'a> {
 /// # Errors
 ///
 /// Fails for the first parameter that can't be filled.
-fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Unfilled<'a>> {
+fn fill<'a>(uri: &'a str, params: &mut Params<'_>) -> std::result::Result<String, Unfilled<'a>> {
     let mut path = String::new();
     let mut omitted = None;
 
@@ -355,6 +374,7 @@ fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Un
         let Segment { text, placeholder } = Segment::parse(segment);
         let Some(Placeholder {
             name,
+            field,
             wildcard,
             optional,
         }) = placeholder
@@ -363,7 +383,12 @@ fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Un
             path.push_str(&encode_text(&text));
             continue;
         };
-        let value = params.take(name).filter(|value| !value.is_empty());
+        let value = params
+            .take(name)
+            .map(|value| value.__to_route_field(field))
+            .transpose()
+            .map_err(|problem| Unfilled::Field { param: name, problem })?
+            .filter(|value| !value.is_empty());
         if optional && value.is_none() {
             omitted.get_or_insert(name);
             continue;
@@ -385,7 +410,10 @@ fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Un
         path.push('/');
     }
 
-    let query = std::mem::take(&mut params.named);
+    let query: Vec<_> = std::mem::take(&mut params.named)
+        .into_iter()
+        .map(|(name, value)| (name, value.to_route_param()))
+        .collect();
     if !query.is_empty() {
         path.push('?');
         path.push_str(&serde_urlencoded::to_string(&query).expect("string pairs are URL encodable"));
@@ -663,6 +691,7 @@ fn compile_route(route: &Route, middleware: &MiddlewareConfig, boundary: &Respon
         group: route.group,
         head: (!route.head.is_empty()).then(|| Arc::new(route.head.clone())),
         scoped_bindings: !route.unscoped_bindings,
+        fields: super::pattern::fields(&route.uri),
         location: route.location,
     });
 
@@ -808,12 +837,12 @@ mod tests {
 
     use super::*;
 
-    fn params(positional: &[&str], named: &[(&str, &str)]) -> Params {
+    fn params(positional: &[&'static str], named: &[(&str, &'static str)]) -> Params<'static> {
         Params {
-            positional: positional.iter().map(|value| (*value).to_owned()).collect(),
+            positional: positional.iter().map(|value| Box::new(*value) as _).collect(),
             named: named
                 .iter()
-                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .map(|(key, value)| ((*key).to_owned(), Box::new(*value) as _))
                 .collect(),
         }
     }
@@ -839,7 +868,7 @@ mod tests {
     #[case::dot_segment_values("/tags/{tag}", params(&[".."], &[]), "/tags/%2E%2E")]
     #[case::dot_segments_in_wildcards("/files/{*path}", params(&["./a/../b"], &[]), "/files/%2E/a/%2E%2E/b")]
     #[case::dots_within_a_segment("/files/{name}", params(&["...a.b"], &[]), "/files/...a.b")]
-    fn fills_route_parameters(#[case] uri: &str, #[case] mut params: Params, #[case] expected: &str) {
+    fn fills_route_parameters(#[case] uri: &str, #[case] mut params: Params<'_>, #[case] expected: &str) {
         assert_eq!(fill(uri, &mut params).unwrap(), expected);
     }
 }

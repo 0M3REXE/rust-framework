@@ -24,6 +24,7 @@
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Route model binding](#route-model-binding)
+    - [Customizing the key](#customizing-the-key)
     - [Nested models](#nested-models)
 - [Hooks](#hooks)
 - [Events](#events)
@@ -693,18 +694,68 @@ Ok(Redirect::route(posts::show, &post)) // "/posts/42", or "/posts/hello-world" 
 
 To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend").await?`.
 
+<a name="customizing-the-key"></a>
+### Customizing the key
+
+Sometimes one route finds a model by another field. A blog may link to its posts by slug while the admin pages keep using the key. Name the field after a colon in the route's parameter, and the handler still takes `post: Post`:
+
+```rust
+// src/routes/web.rs
+route.get("/blog/{post:slug}", blog::show);
+route.get("/admin/posts/{post}", admin::posts::show);
+```
+
+The field's type parses the parameter, as the key's type does, so a field must hold text, an integer, a UUID, or a ULID. A route that names a field the model doesn't have fails with a 500 that names the field.
+
+The placeholder decides what fills it when you build the URL, so the same post links to both routes:
+
+```rust
+url::route(blog::show, &post)?;         // "http://localhost/blog/hello-world"
+url::route(admin::posts::show, &post)?; // "http://localhost/admin/posts/42"
+```
+
+When every route should find the model by the same field, set `route_key` on the model instead, as [Table and column names](#table-and-column-names) shows.
+
 <a name="nested-models"></a>
 ### Nested models
 
-In a route such as `/users/{user}/posts/{post}`, the post binds only when it belongs to the user, through its [`#[belongs_to]` relationship](model-relationships.md#belongs-to). A request for another user's post gets a 404, the same as for a missing one:
+In a route such as `/users/{user}/posts/{post}`, the post binds only when it belongs to the user. A request for another user's post gets a 404, the same as for a missing one, so a handler can't show one user's post under another user's URL:
 
 ```rust
 route.get("/users/{user}/posts/{post}", posts::show);
+route.get("/users/{user}/blog/{post:slug}", blog::show);
 
 pub async fn show(user: User, post: Post) -> laravel::Result<inertia::Response> {
     inertia::render("Posts/Show", props! { user, post })
 }
 ```
+
+Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. It may be a `#[has_one]`, a `#[has_many]`, or a `#[belongs_to_many]`, so `/teams/{team}/members/{user}` binds only a member of the team through its join table. Without one, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models.
+
+The parent is the parameter before the child, and its parameter names its model, as `{user}` names a `User`. A parameter such as `{author}` names the model of the child's relationship with that name, so this route finds the post among its author's posts when `Post` has an `author` relationship:
+
+```rust
+use laravel::model::{BelongsTo, model};
+
+#[model]
+pub struct Post {
+    pub id: i64,
+    pub author_id: i64,
+    pub title: String,
+    #[belongs_to]
+    pub author: BelongsTo<User>,
+}
+```
+
+```rust
+route.get("/authors/{author}/posts/{post}", posts::show);
+```
+
+The handler takes `post: Post`, and finds the author with `request.model::<User>("author").await?`.
+
+When two models have more than one relationship and none is named after the parameters, the request fails with a 500 that lists them, so name one of them after the parameters. When no relationship connects the two models, the child binds without a scope.
+
+A [custom key](#customizing-the-key) scopes the same way: `/users/{user}/blog/{post:slug}` finds the slug among the user's posts, so two users may each have a post called `hello-world`.
 
 To bind any post on a nested route, call `without_scoped_bindings` on the route, or on a group before `group`:
 

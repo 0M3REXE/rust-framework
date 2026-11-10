@@ -58,7 +58,7 @@ impl Domain {
         Some(params)
     }
 
-    pub(super) fn root(&self, root: &str, params: &mut Params) -> Result<String> {
+    pub(super) fn root(&self, root: &str, params: &mut Params<'_>) -> Result<String> {
         let mut labels = Vec::new();
         for label in &self.labels {
             let value = match label {
@@ -66,7 +66,8 @@ impl Domain {
                 Label::Parameter(name) => {
                     let value = params
                         .take(name)
-                        .ok_or_else(|| crate::abort_with(500, format!("missing domain parameter `{name}`")))?;
+                        .ok_or_else(|| crate::abort_with(500, format!("missing domain parameter `{name}`")))?
+                        .to_route_param();
                     if !is_label(&value) {
                         return Err(crate::abort_with(
                             500,

@@ -579,38 +579,61 @@ impl Relation {
         })
     }
 
-    /// For the `#[belongs_to]` relation that scopes route bindings to its related model, the
-    /// statement of `RouteModel::__find_in_route` that narrows `query` to the rows of the related
-    /// model that an earlier route parameter names.
-    pub(crate) fn route_scope(&self, columns: &[Column], relations: &[Self]) -> syn::Result<Option<TokenStream>> {
-        if !self.scopes_bindings(relations) {
-            return Ok(None);
-        }
-        let foreign = &self.foreign_key(columns)?.name;
-        let owner = self.owner()?;
+    /// The hidden method that scopes a nested route binding through this relation, and the
+    /// registration that lets the child's binding find it: the parent's query of its related rows,
+    /// or, for a `#[belongs_to]`, the child's rows whose foreign key holds the parent's key.
+    pub(crate) fn route_scope(&self, model: &Ident, columns: &[Column]) -> syn::Result<(TokenStream, TokenStream)> {
+        let field = self.ident.unraw().to_string();
+        let related = &self.related;
+        let method = format_ident!("__laravel_route_scope_{field}");
+        let name = format!("{model}::{field}");
+        let parameter = quote!(::laravel::routing::__Parameter);
+        let scope = quote! {
+            ::core::pin::Pin<::std::boxed::Box<
+                dyn ::core::future::Future<
+                    Output = ::laravel::Result<::std::boxed::Box<dyn ::core::any::Any + ::core::marker::Send>>,
+                > + ::core::marker::Send + 'a,
+            >>
+        };
+        let (child, parent, side, body) = if self.kind == Kind::BelongsTo {
+            let foreign = &self.foreign_key(columns)?.name;
+            let owner = self.owner()?;
+            let body = quote! {
+                ::laravel::model::__scope_owned::<#model, #related, _>(#foreign, #owner, __laravel_parent, __laravel_grandparents)
+            };
+            (quote!(#model), quote!(#related), quote!(Child), body)
+        } else {
+            let static_name = self.static_name(model);
+            let body = quote! {
+                ::laravel::model::__scope_through::<#model, #related>(#static_name, __laravel_parent, __laravel_grandparents)
+            };
+            (quote!(#related), quote!(#model), quote!(Parent), body)
+        };
 
-        Ok(Some(quote! {
-            let __laravel_query = ::laravel::model::__owned_by(__laravel_query, #foreign, #owner, __laravel_parents).await?;
-        }))
-    }
+        let method_tokens = quote! {
+            #[doc(hidden)]
+            fn #method<'a>(
+                __laravel_parent: &'a #parameter,
+                __laravel_grandparents: &'a [#parameter],
+            ) -> #scope {
+                #body
+            }
+        };
+        let registration = quote! {
+            ::laravel::__inventory::submit! {
+                ::laravel::model::__RouteScope {
+                    child: ::core::any::TypeId::of::<#child>,
+                    parent: ::core::any::TypeId::of::<#parent>,
+                    parent_parameter: <#parent as ::laravel::routing::RouteModel>::PARAMETER,
+                    side: ::laravel::model::__Side::#side,
+                    field: #field,
+                    name: #name,
+                    query: #model::#method,
+                }
+            }
+        };
 
-    /// Whether this relation scopes route bindings to its related model. Of the model's
-    /// `#[belongs_to]` relations to one model, only one does: the one named after that model, such
-    /// as `user` for `User`, or else the first.
-    fn scopes_bindings(&self, relations: &[Self]) -> bool {
-        if self.kind != Kind::BelongsTo {
-            return false;
-        }
-        let mut rivals = relations
-            .iter()
-            .filter(|other| other.kind == Kind::BelongsTo && other.related_name == self.related_name);
-        let parameter = snake_case(&self.related_name);
-        let scoping = rivals
-            .clone()
-            .find(|other| other.ident.unraw() == parameter)
-            .or_else(|| rivals.next());
-
-        scoping.is_some_and(|scoping| std::ptr::eq(scoping, self))
+        Ok((method_tokens, registration))
     }
 
     /// The related model's column that a `#[belongs_to]` relation's foreign key holds.

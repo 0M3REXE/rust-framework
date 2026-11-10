@@ -46,6 +46,10 @@ use crate::http::{IntoMiddleware, MiddlewareGroup};
 /// valid URI and `/posts/{post}.html` isn't. Routing ignores a request's trailing slash, so
 /// `/users/` reaches the `/users` route.
 ///
+/// A parameter that binds a [model](crate::model) may name the field to find it by after a colon,
+/// as `/posts/{post:slug}` does. The parameter is still `post`, and a model fills it with its
+/// `slug` when you build the URL.
+///
 /// Optional parameters, such as `{page?}`, must be whole segments at the end of the URI. A route
 /// with optional parameters is one route for URL generation and `route:list`, so registering
 /// another route for one of its paths and the same method is an error.
@@ -638,8 +642,8 @@ impl Route {
         self
     }
 
-    /// Bind each model by its own parameter alone. By default, a model whose `#[belongs_to]`
-    /// relation names the model of an earlier parameter must belong to it, so
+    /// Bind each model by its own parameter alone. By default, a model must belong to the model
+    /// of the parameter before it, through a relationship between the two, so
     /// `/users/{user}/posts/{post}` finds only the user's posts.
     ///
     /// ```

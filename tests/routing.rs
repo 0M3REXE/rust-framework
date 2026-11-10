@@ -812,6 +812,9 @@ fn malformed_patterns_and_optional_route_conflicts_fail_at_startup() {
         ("/files/*", "in braces"),
         ("/posts/{id", "unmatched brace"),
         ("/posts/a}b", "unmatched brace"),
+        ("/posts/{post:}", "isn't a field name"),
+        ("/posts/{post:title-slug}", "isn't a field name"),
+        ("/files/{*path:name}", "a wildcard parameter can't bind a model"),
     ] {
         let error = configure(move |route| {
             route.get(uri, || async {});

@@ -261,24 +261,31 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let future = quote!(impl ::core::future::Future);
     let send = quote!(::core::marker::Send);
 
-    let mut scopes = Vec::new();
+    let mut route_scopes = Vec::new();
     for relation in &relations {
-        scopes.extend(relation.route_scope(&columns, &relations)?);
+        let (method, registration) = relation.route_scope(name, &columns)?;
+        methods.push(method);
+        route_scopes.push(registration);
     }
-    let find_in_route = (!scopes.is_empty()).then(|| {
-        quote! {
-            fn __find_in_route(
-                __laravel_key: #route_key_ty,
-                __laravel_parents: &[(::std::string::String, ::std::string::String)],
-            ) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
-                async move {
-                    let __laravel_query = ::laravel::model::__route_key_query::<Self>(__laravel_key);
-                    #(#scopes)*
-                    __laravel_query.first().await
-                }
+    let route_field = quote!(::laravel::model::__route_field);
+    let field_names: Vec<String> = columns.iter().map(|column| column.ident.unraw().to_string()).collect();
+    let field_conditions = columns
+        .iter()
+        .zip(&field_names)
+        .map(|(Column { ident, ty, .. }, field)| {
+            quote_spanned! {ty.span()=>
+                ::core::option::Option::Some(#field) => (&#route_field::Field(Self::#ident)).condition(#field, __laravel_param),
             }
-        }
-    });
+        });
+    let route_key_field = route_key_ident.unraw().to_string();
+    let field_params = columns
+        .iter()
+        .zip(&field_names)
+        .map(|(Column { ident, ty, .. }, field)| {
+            quote_spanned! {ty.span()=>
+                #field => (&#route_field::Field(Self::#ident)).param(#field, self),
+            }
+        });
     let constants = columns.iter().map(|Column { ident, ty, name, .. }| {
         let lint = ident.unraw().to_string().chars().any(char::is_lowercase).then(
             || quote!(#[expect(non_upper_case_globals, reason = "a column's constant is named after its field")]),
@@ -582,6 +589,21 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             fn to_route_param(&self) -> ::std::string::String {
                 ::laravel::url::RouteParam::to_route_param(&self.#route_key_ident)
             }
+
+            fn __to_route_field(
+                &self,
+                __laravel_field: ::core::option::Option<&str>,
+            ) -> ::core::result::Result<::std::string::String, ::std::string::String> {
+                use #route_field::{Routable as _, Unroutable as _};
+
+                let ::core::option::Option::Some(__laravel_field) = __laravel_field else {
+                    return ::core::result::Result::Ok(::laravel::url::RouteParam::to_route_param(self));
+                };
+                match __laravel_field {
+                    #(#field_params)*
+                    _ => ::core::result::Result::Err(#route_field::unknown::<Self>(__laravel_field)),
+                }
+            }
         }
 
         impl ::laravel::routing::RouteModel for #name {
@@ -592,8 +614,28 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__find_by_route_key(__laravel_key)
             }
 
-            #find_in_route
+            fn __find_in_route<'a>(
+                __laravel_param: &'a ::laravel::routing::__Parameter,
+                __laravel_parents: &'a [::laravel::routing::__Parameter],
+            ) -> #future<Output = #result<::core::option::Option<Self>>> + #send + 'a {
+                use #route_field::{Routable as _, Unroutable as _};
+
+                let __laravel_condition = match __laravel_param.field.as_deref() {
+                    ::core::option::Option::None => {
+                        (&#route_field::Field(Self::#route_key_ident)).condition(#route_key_field, __laravel_param)
+                    }
+                    #(#field_conditions)*
+                    ::core::option::Option::Some(__laravel_field) => ::core::result::Result::Err(::laravel::abort_with(
+                        500,
+                        #route_field::unknown::<Self>(__laravel_field),
+                    )),
+                };
+
+                ::laravel::model::__find_in_route::<Self>(__laravel_condition, __laravel_param, __laravel_parents)
+            }
         }
+
+        #(#route_scopes)*
 
         impl<S: #send + ::core::marker::Sync> ::laravel::axum::extract::FromRequestParts<S> for #name {
             type Rejection = ::laravel::Error;
