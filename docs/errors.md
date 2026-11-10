@@ -291,7 +291,7 @@ A client error, such as a `404` or a `409`, shows the message of the error that 
 laravel::abort!(404, "That post doesn't exist.");
 ```
 
-A `BookingConflict` [with a `409` status](#errors-with-their-own-status) tells the user "This time slot is already booked", even with context added. A failure, such as a `500`, tells the user "Server Error" unless debug mode is on.
+A `BookingConflict` [with a `409` status](#errors-with-their-own-status) tells the user "This time slot is already booked", even with context added. A failure, such as a `500`, tells the user "Server Error" unless debug mode is on. A missing row is a client error that tells the user only "Not Found" unless debug mode is on, since the message of `ModelNotFound` names the model and the key.
 
 To give your error pages your application's look, add a [view](views.md) named for a status, such as `resources/views/errors/404.html`. You may also add a view for a whole class of statuses, `errors/4xx.html` or `errors/5xx.html`, which renders when no view matches the exact status. The view receives the `status` and the `message`, which is "Server Error" for a failure:
 

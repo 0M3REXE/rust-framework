@@ -157,7 +157,7 @@ let posts: Vec<Post> = Post::find_many([1, 2, 3]).await?;
 let post: Option<Post> = Post::first_where(Post::title.eq("Hello")).await?;
 ```
 
-`find` and its relatives look up rows by the model's key, whatever the key column is named. When no row has the key, `find_or_fail` fails with a `ModelNotFound` error. A handler that returns the error with `?` responds with a 404, so you don't need to check for `None` yourself.
+`find` and its relatives look up rows by the model's key, whatever the key column is named. When no row has the key, `find_or_fail` fails with a `ModelNotFound` error. A handler that returns the error with `?` responds with a 404, so you don't need to check for `None` yourself. In debug mode, its message reads ``No query results for model `Post` with the key `1`.``; otherwise the 404 says only "Not Found", so visitors don't learn your models or keys.
 
 For anything else, start with `Post::query()`. It's the [query builder](queries.md) on the model's table, so every clause from that guide works, and these methods return models:
 

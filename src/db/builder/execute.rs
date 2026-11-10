@@ -18,9 +18,9 @@ use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
 /// The error when no row matched a query that needed one, such as [`Builder::sole`]. It responds
-/// with a 404.
+/// with a 404, whose message is "Not Found" outside debug mode.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
-#[error("no record matches the query")]
+#[error("No query results.")]
 #[status(404)]
 pub struct RecordNotFound;
 

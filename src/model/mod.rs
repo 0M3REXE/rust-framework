@@ -678,9 +678,10 @@ impl ModelKey for String {
     }
 }
 
-/// No row has the key that a lookup such as `User::find_or_fail` needed. It responds with a 404.
+/// No row has the key that a lookup such as `User::find_or_fail` needed. It responds with a 404,
+/// whose message names the model and the key in debug mode and is "Not Found" otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
-#[error("no `{model}` has the key `{key}`")]
+#[error("No query results for model `{model}` with the key `{key}`.")]
 #[status(404)]
 pub struct ModelNotFound {
     /// The model's name, such as `User`.

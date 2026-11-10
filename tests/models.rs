@@ -489,7 +489,10 @@ async fn find_uses_the_key_and_find_or_fail_is_a_404() -> laravel::Result<()> {
 
         let missing = User::find_or_fail(3).await.unwrap_err();
         assert_eq!(missing.status(), 404);
-        assert_eq!(missing.to_string(), "no `User` has the key `3`");
+        assert_eq!(
+            missing.to_string(),
+            "No query results for model `User` with the key `3`."
+        );
         assert!(missing.is::<ModelNotFound>());
 
         Ok(())

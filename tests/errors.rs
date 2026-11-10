@@ -130,6 +130,20 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                     laravel::report(laravel::abort(404));
                     "carried on"
                 });
+                route.get("/posts/deleted", || async {
+                    Err::<(), _>(laravel::abort_with(404, "That post was deleted."))
+                });
+                #[cfg(feature = "database")]
+                route.get("/posts/abc", || async {
+                    Err::<(), _>(laravel::Error::from(laravel::model::ModelNotFound {
+                        model: "Post",
+                        key: "abc".to_owned(),
+                    }))
+                });
+                #[cfg(feature = "database")]
+                route.get("/posts/sole", || async {
+                    Err::<(), _>(laravel::Error::from(laravel::db::RecordNotFound))
+                });
             });
         })
         .with_exceptions(move |exceptions, _| {
@@ -824,6 +838,43 @@ async fn client_errors_show_the_message_of_the_error_that_set_their_status(
         .assert_status(status)
         .assert_see(message)
         .assert_dont_see(context);
+}
+
+#[cfg(feature = "database")]
+#[rstest::rstest]
+#[case::model("/posts/abc", "No query results for model `Post` with the key `abc`.")]
+#[case::record("/posts/sole", "No query results.")]
+#[tokio::test]
+async fn missing_rows_are_a_plain_not_found_outside_debug_mode(#[case] path: &str, #[case] detail: &str) {
+    let debug = app(true, &Arc::default());
+    debug
+        .get(path)
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_json(json!({ "message": detail }));
+    debug.get(path).await.assert_not_found().assert_see(detail);
+
+    let production = quiet_app();
+    production
+        .get(path)
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_json(json!({ "message": "Not Found" }));
+    production
+        .get(path)
+        .await
+        .assert_not_found()
+        .assert_see_html("<title>404 Not Found</title>")
+        .assert_dont_see(detail);
+
+    production
+        .get("/posts/deleted")
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_json(json!({ "message": "That post was deleted." }));
 }
 
 #[tokio::test]
