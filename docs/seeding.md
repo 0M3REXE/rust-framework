@@ -32,13 +32,10 @@ use crate::models::User;
 pub async fn database() -> laravel::Result<()> {
     // User::factory().count(10).create().await?;
 
-    User::first_or_create(
-        User::email.eq("test@example.com"),
-        create!(User::factory() {
-            name: "Test User",
-            email: "test@example.com",
-        }),
-    )
+    create!(User::factory() {
+        name: "Test User",
+        email: "test@example.com",
+    })
     .await?;
 
     Ok(())
@@ -178,9 +175,19 @@ Seeding fifty users shouldn't send fifty welcome emails. `#[seeder(without_event
 <a name="seeders-you-can-run-again"></a>
 ### Seeders you can run again
 
-A seeder that inserts the same user twice fails on the `email` column's unique index. To make a seeder safe to run again, find or create its rows with [`first_or_create`](models.md#finding-or-creating-models), `update_or_create`, or `upsert`, as the skeleton's `database` seeder does. Do this for any seeder you run in production, such as one that adds new roles.
+Running the skeleton's seeder twice fails on the `email` column's unique index, because the test user already exists. During development, that's rarely a problem: `migrate:fresh --seed` starts from an empty database. A seeder you run in production, such as one that adds new roles, should be safe to run again. Find or create its rows with [`first_or_create`](models.md#finding-or-creating-models), `update_or_create`, or `upsert`, as the `roles` seeder above does with `upsert`.
 
-When the new row comes from a factory, as the skeleton's does, set the columns you search by in the factory too. Without `email: "test@example.com"`, the factory would give each new user a random email, and every run would create another one.
+When the new row comes from a factory, set the columns you search by in the factory too:
+
+```rust
+User::first_or_create(
+    User::email.eq("test@example.com"),
+    create!(User::factory() { name: "Test User", email: "test@example.com" }),
+)
+.await?;
+```
+
+Without `email` in the factory, it would give each new user a random email, and every run would create another one.
 
 Data that your code needs before it can run, such as a row it reads on every request, belongs in a [migration](migrations.md), which runs once per database and runs in every deploy.
 
