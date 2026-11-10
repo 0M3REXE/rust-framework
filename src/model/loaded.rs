@@ -456,14 +456,12 @@ single! {
     /// use laravel::model::{BelongsTo, model};
     ///
     /// #[model]
-    /// #[derive(Clone)]
     /// pub struct User {
     ///     pub id: i64,
     ///     pub name: String,
     /// }
     ///
     /// #[model]
-    /// #[derive(Clone)]
     /// pub struct Post {
     ///     pub id: i64,
     ///     pub user_id: i64,
@@ -507,7 +505,6 @@ list! {
     /// use laravel::model::{HasMany, model};
     ///
     /// #[model]
-    /// #[derive(Clone)]
     /// pub struct User {
     ///     pub id: i64,
     ///     #[has_many]
@@ -515,7 +512,6 @@ list! {
     /// }
     ///
     /// #[model]
-    /// #[derive(Clone)]
     /// pub struct Post {
     ///     pub id: i64,
     ///     pub user_id: i64,

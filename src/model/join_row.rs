@@ -22,14 +22,14 @@ use crate::time::{Timestamp, Zoned};
 use crate::validation::Sometimes;
 
 /// The columns of a join table that a `#[belongs_to_many]` relation reads with its related
-/// models, such as when a user's role expires. Derive it on a struct with a field per column, and
-/// name the struct as the relation field's second type parameter:
+/// models, such as when a user's role expires. Mark a struct with a field per column
+/// [`#[join_row]`](crate::model::join_row), and name the struct as the relation field's second
+/// type parameter:
 ///
 /// ```no_run
-/// use laravel::model::{BelongsToMany, JoinRow, model};
+/// use laravel::model::{BelongsToMany, join_row, model};
 /// use laravel::time::Timestamp;
 ///
-/// #[derive(Clone, Debug, JoinRow)]
 /// #[join_row(table = "role_user")]
 /// pub struct Membership {
 ///     pub expires_at: Option<Timestamp>,
@@ -38,7 +38,6 @@ use crate::validation::Sometimes;
 /// }
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct User {
 ///     pub id: i64,
 ///     #[belongs_to_many]
@@ -46,7 +45,6 @@ use crate::validation::Sometimes;
 /// }
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct Role {
 ///     pub id: i64,
 ///     pub name: String,
@@ -62,13 +60,14 @@ use crate::validation::Sometimes;
 ///
 /// The table is the struct's name in snake case, such as `role_user` for `RoleUser`, or the one
 /// that `#[join_row(table = "..")]` names. `#[column("..")]` reads a field from another column,
-/// and `#[default]` marks a column with a database default. The derive adds a typed
+/// and `#[default]` marks a column with a database default. Like `#[model]`, the attribute
+/// derives `Clone`, `Debug`, and serde's `Serialize`, and it adds a typed
 /// [`Column`](super::Column) constant per field, such as `Membership::expires_at`, which filters
 /// and orders the queries that join the table: the relation's own query, the clauses of an eager
 /// load, `has_where`, and `with_count`.
 ///
 /// Writes take the row's values from [`joined!`](crate::model::joined), or from the builder that
-/// the derive's `values()` starts, such as `Membership::values()`. A `created_at` or
+/// the attribute's `values()` starts, such as `Membership::values()`. A `created_at` or
 /// `updated_at` field gets `laravel::now()` when `attach` and `sync` insert a
 /// join row, and `updated_at` gets a new value when `update_join_row` and `sync` change one,
 /// unless the values set it. `attach` fails before the query when a join row lacks a column
@@ -112,11 +111,11 @@ pub struct JoinColumn {
 /// find rows by the model's key.
 ///
 /// ```no_run
-/// # use laravel::model::{BelongsToMany, JoinRow, Joined, model};
+/// # use laravel::model::{BelongsToMany, Joined, join_row, model};
 /// # use laravel::time::Timestamp;
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub name: String }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] pub struct Role { pub id: i64, pub name: String }
 /// # fn example(user: User) {
 /// let role: &Joined<Role, Membership> = &user.roles[0];
 /// let name: &str = &role.name;
@@ -147,8 +146,8 @@ impl<N, J> Deref for Joined<N, J> {
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a join row",
-    label = "expected a struct that derives `JoinRow`",
-    note = "derive `JoinRow` on a struct of the join table's columns, or leave out the second type parameter"
+    label = "expected a struct marked `#[join_row]`",
+    note = "mark a struct of the join table's columns `#[join_row]`, or leave out the second type parameter"
 )]
 pub trait JoinItem<N>: Clone + Send + Sync + 'static {
     /// What the field holds for each related model.
@@ -303,11 +302,11 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// literal, a variable named after its column may stand alone, as `level` does here:
 ///
 /// ```no_run
-/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::model::{BelongsToMany, join_row, model};
 /// # use laravel::time::Timestamp;
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
+/// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] pub struct Role { pub id: i64 }
 /// # async fn example(user: User, role: Role, level: String) -> laravel::Result<()> {
 /// use laravel::model::joined;
 ///
@@ -323,12 +322,12 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// `fill`, and the writes take it as they take `joined!`:
 ///
 /// ```no_run
-/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::model::{BelongsToMany, join_row, model};
 /// # use laravel::time::Timestamp;
 /// # use laravel::validation::Sometimes;
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
+/// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] pub struct Role { pub id: i64 }
 /// # async fn example(user: User, role: Role) -> laravel::Result<()> {
 /// use laravel::model::joined;
 ///
@@ -348,29 +347,29 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// A column the join row doesn't have fails to compile:
 ///
 /// ```compile_fail
-/// # use laravel::model::{JoinRow, joined};
+/// # use laravel::model::{join_row, joined};
 /// # use laravel::time::Timestamp;
-/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
 /// let values = joined!(Membership { expires_on: None });
 /// ```
 ///
 /// So does a value of another type:
 ///
 /// ```compile_fail
-/// # use laravel::model::{JoinRow, joined};
+/// # use laravel::model::{join_row, joined};
 /// # use laravel::time::Timestamp;
-/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
 /// let values = joined!(Membership { expires_at: "tomorrow" });
 /// ```
 ///
 /// A relation with a join row doesn't take untyped values:
 ///
 /// ```compile_fail
-/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::model::{BelongsToMany, join_row, model};
 /// # use laravel::time::Timestamp;
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String }
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub level: String }
+/// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] pub struct Role { pub id: i64 }
 /// # async fn example(user: User, role: Role) -> laravel::Result<()> {
 /// user.roles().attach((&role, laravel::db::values! { level: "member" })).await?;
 /// # Ok(()) }
@@ -379,10 +378,10 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// A relation without a join row doesn't take a join row's values:
 ///
 /// ```compile_fail
-/// # use laravel::model::{BelongsToMany, JoinRow, joined, model};
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
-/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+/// # use laravel::model::{BelongsToMany, join_row, joined, model};
+/// # #[join_row(table = "role_user")] pub struct Membership { pub level: String }
+/// # #[model] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+/// # #[model] pub struct Tag { pub id: i64 }
 /// # async fn example(post: Post, tag: Tag) -> laravel::Result<()> {
 /// post.tags().update_join_row(&tag, joined!(Membership { level: "member" })).await?;
 /// # Ok(()) }
@@ -391,11 +390,11 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// Nor the values of another join row:
 ///
 /// ```compile_fail
-/// # use laravel::model::{BelongsToMany, JoinRow, joined, model};
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String }
-/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "post_tag")] pub struct PostTag { pub pinned: bool }
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+/// # use laravel::model::{BelongsToMany, join_row, joined, model};
+/// # #[join_row(table = "role_user")] pub struct Membership { pub level: String }
+/// # #[join_row(table = "post_tag")] pub struct PostTag { pub pinned: bool }
+/// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] pub struct Role { pub id: i64 }
 /// # async fn example(user: User, role: Role) -> laravel::Result<()> {
 /// user.roles().attach((&role, joined!(PostTag { pinned: true }))).await?;
 /// # Ok(()) }
@@ -498,11 +497,11 @@ impl IntoJoinValue<Option<Timestamp>> for &Zoned {
 /// [`ManyToMany::joined`](super::ManyToMany::joined) returns.
 ///
 /// ```no_run
-/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::model::{BelongsToMany, join_row, model};
 /// # use laravel::time::Timestamp;
-/// # #[derive(Clone, Debug, serde::Serialize, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp>, pub created_at: Timestamp }
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-/// # #[model] #[derive(Clone, serde::Serialize)] pub struct Role { pub id: i64, pub name: String }
+/// # #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp>, pub created_at: Timestamp }
+/// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] pub struct Role { pub id: i64, pub name: String }
 /// # async fn example(user: User) -> laravel::Result<()> {
 /// let roles = user
 ///     .roles()
@@ -579,11 +578,11 @@ impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
     /// linked to it.
     ///
     /// ```no_run
-    /// # use laravel::model::{BelongsToMany, JoinRow, model};
+    /// # use laravel::model::{BelongsToMany, join_row, model};
     /// # use laravel::time::Timestamp;
-    /// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-    /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+    /// # #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+    /// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+    /// # #[model] pub struct Role { pub id: i64 }
     /// # async fn example(user: User, role: Role) -> laravel::Result<()> {
     /// let expires_at = user.roles().joined().find(role.id).await?.and_then(|role| role.join.expires_at);
     /// # Ok(()) }

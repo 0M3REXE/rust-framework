@@ -13,7 +13,6 @@ use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
 
 #[model(hooks)]
-#[derive(Clone, Debug)]
 pub struct User {
     pub id: i64,
     pub name: String,
@@ -79,7 +78,6 @@ pub struct Invite {
 }
 
 #[model(hooks)]
-#[derive(Clone, Debug)]
 pub struct Article {
     pub id: i64,
     pub user_id: i64,
@@ -139,14 +137,13 @@ fn slug(author: i64, title: &str) -> laravel::Result<String> {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Member {
     pub id: i64,
     pub name: String,
 }
 
 #[model(hooks)]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct Subscriber {
     pub id: i64,
     pub name: String,
@@ -175,7 +172,6 @@ pub enum Status {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Task {
     pub id: i64,
     pub title: String,

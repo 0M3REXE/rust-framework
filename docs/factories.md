@@ -40,10 +40,9 @@ use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use serde::Serialize;
 
 #[model]
-#[derive(Clone, Debug, Serialize, Authenticatable)]
+#[derive(Authenticatable)]
 pub struct User {
     pub id: i64,
     pub name: String,

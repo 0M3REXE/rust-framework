@@ -291,7 +291,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         }
     });
 
+    let derives = derives();
+
     Ok(quote! {
+        #derives
         #item
 
         #(#definitions)*
@@ -596,6 +599,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 impl Column {
     /// Read and remove the field's `#[key]`, `#[column("..")]`, and `#[default]` attributes.
     pub(crate) fn of(field: &mut Field) -> syn::Result<Self> {
+        reject_serialized_secret(field)?;
         let ident = field.ident.clone().expect("named fields have names");
         let mut is_key = false;
         let mut default = false;
@@ -828,17 +832,87 @@ fn check_name(field: &Field) -> syn::Result<()> {
     Ok(())
 }
 
-/// Which of serde's `Serialize` and `Deserialize` the struct derives, and the `rename_all` rule
-/// that serde applies to its fields for each.
-fn derives_serde(attrs: &[Attribute]) -> syn::Result<Serde> {
-    let (mut serialize, mut deserialize) = (false, false);
+/// Fail for a `PasswordHash` or `RememberToken` field that the struct's `Serialize` would write.
+/// Neither type implements `Serialize`, and serde's own error suggests deriving it for them.
+fn reject_serialized_secret(field: &Field) -> syn::Result<()> {
+    let ty = syntax::option_inner(&field.ty).unwrap_or(&field.ty);
+    let syn::Type::Path(path) = ty else {
+        return Ok(());
+    };
+    let Some(secret) = path
+        .path
+        .segments
+        .last()
+        .filter(|segment| segment.ident == "PasswordHash" || segment.ident == "RememberToken")
+    else {
+        return Ok(());
+    };
+    let skipped = field
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("serde"))
+        .any(|attr| {
+            attr.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+                .is_ok_and(|metas| {
+                    metas
+                        .iter()
+                        .any(|meta| meta.path().is_ident("skip") || meta.path().is_ident("skip_serializing"))
+                })
+        });
+    if skipped {
+        return Ok(());
+    }
+
+    let ident = field.ident.as_ref().expect("named fields have names");
+    Err(syn::Error::new_spanned(
+        &field.ty,
+        format!(
+            "`{}` holds a `{}`, which never leaves the server: mark the field `#[serde(skip)]`",
+            ident.unraw(),
+            secret.ident
+        ),
+    ))
+}
+
+/// The derives that `#[model]` and `#[join_row]` add to their struct, with the serde crate that
+/// `Serialize` and an application's own `Deserialize` read through `::laravel`.
+pub(crate) fn derives() -> TokenStream {
+    quote! {
+        #[derive(::core::clone::Clone, ::core::fmt::Debug, ::laravel::model::__serde::Serialize)]
+        #[serde(crate = "::laravel::model::__serde")]
+    }
+}
+
+/// Whether the struct derives serde's `Deserialize`, which stays the application's choice. Fail
+/// for a derive that `attribute` adds itself, which would conflict with its own.
+pub(crate) fn derives_deserialize(attrs: &[Attribute], attribute: &str) -> syn::Result<bool> {
+    let mut deserialize = false;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
         let derives = attr.parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)?;
-        for segment in derives.iter().filter_map(|derive| derive.segments.last()) {
-            serialize |= segment.ident == "Serialize";
+        for derive in &derives {
+            let Some(segment) = derive.segments.last() else {
+                continue;
+            };
+            if ["Clone", "Debug", "Serialize"]
+                .iter()
+                .any(|derived| segment.ident == derived)
+            {
+                return Err(syn::Error::new_spanned(
+                    derive,
+                    format!("`#[{attribute}]` derives `{}` itself; remove it", segment.ident),
+                ));
+            }
             deserialize |= segment.ident == "Deserialize";
         }
     }
+
+    Ok(deserialize)
+}
+
+/// Whether the model derives `Deserialize`, and the `rename_all` rule that serde applies to its
+/// fields for `Serialize` and `Deserialize`.
+fn derives_serde(attrs: &[Attribute]) -> syn::Result<Serde> {
+    let deserialize = derives_deserialize(attrs, "model")?;
     let (mut serialize_rule, mut deserialize_rule) = (Rename::None, Rename::None);
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
         attr.parse_nested_meta(|meta| {
@@ -868,7 +942,7 @@ fn derives_serde(attrs: &[Attribute]) -> syn::Result<Serde> {
     }
 
     Ok(Serde {
-        serialize: serialize.then_some(serialize_rule),
+        serialize: serialize_rule,
         deserialize: deserialize.then_some(deserialize_rule),
     })
 }
@@ -971,6 +1045,26 @@ mod tests {
                 "expected attribute arguments",
             ),
             ("", "struct User { #[key = 1] id: i64 }", "unexpected token"),
+            (
+                "",
+                "#[derive(Deserialize, Clone)] struct User { id: i64 }",
+                "`#[model]` derives `Clone` itself; remove it",
+            ),
+            (
+                "",
+                "#[derive(PartialEq)] #[derive(serde::Serialize)] struct User { id: i64 }",
+                "`#[model]` derives `Serialize` itself; remove it",
+            ),
+            (
+                "",
+                "struct User { id: i64, password: PasswordHash }",
+                "`password` holds a `PasswordHash`, which never leaves the server: mark the field `#[serde(skip)]`",
+            ),
+            (
+                "",
+                "struct User { id: i64, remember_token: Option<auth::RememberToken> }",
+                "`remember_token` holds a `RememberToken`",
+            ),
             ("table = 1", "struct User { id: i64 }", "`table` is a string"),
             (
                 "tables = \"users\"",

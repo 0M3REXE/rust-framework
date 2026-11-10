@@ -8,10 +8,10 @@ use syn::{Field, Ident, LitStr, Meta, Token, Type, parse_quote};
 use crate::model::{Column, snake_case};
 use crate::syntax;
 
-/// Which of serde's traits a model derives, with the `rename_all` rule of each.
+/// The `rename_all` rule of the model's `Serialize`, and of its `Deserialize` when it derives one.
 #[derive(Clone, Copy)]
 pub(crate) struct Serde {
-    pub(crate) serialize: Option<Rename>,
+    pub(crate) serialize: Rename,
     pub(crate) deserialize: Option<Rename>,
 }
 
@@ -153,9 +153,9 @@ impl Marker {
 }
 
 impl Relation {
-    /// The relation that `field` declares, if it has a relation attribute, which this removes. When
-    /// the model derives serde's traits, it marks the field to flatten into the model's map
-    /// through the functions that [`Self::serde`] generates.
+    /// The relation that `field` declares, if it has a relation attribute, which this removes. It
+    /// marks the field to flatten into the model's map through the functions that [`Self::serde`]
+    /// generates.
     pub(crate) fn of(field: &mut Field, model: &Ident, serde: Serde) -> syn::Result<Option<Self>> {
         let Some((kind, attr)) = Kind::of(field) else {
             return Ok(None);
@@ -174,19 +174,14 @@ impl Relation {
         let join = join_row(&field.ty, kind)?;
         let field_name = ident.unraw().to_string();
         reject_rename(field, &field_name)?;
-        if serde.serialize.is_some() || serde.deserialize.is_some() {
-            let serialize = serde.serialize.map(|_| {
-                let path = format!("{model}::__serialize_{field_name}");
-                quote!(serialize_with = #path,)
-            });
-            let deserialize = serde.deserialize.map(|_| {
-                let path = format!("{model}::__deserialize_{field_name}");
-                quote!(deserialize_with = #path,)
-            });
-            field
-                .attrs
-                .push(parse_quote!(#[serde(flatten, #serialize #deserialize)]));
-        }
+        let serialize = format!("{model}::__serialize_{field_name}");
+        let deserialize = serde.deserialize.map(|_| {
+            let path = format!("{model}::__deserialize_{field_name}");
+            quote!(deserialize_with = #path,)
+        });
+        field
+            .attrs
+            .push(parse_quote!(#[serde(flatten, serialize_with = #serialize, #deserialize)]));
 
         Ok(Some(Self {
             ident,
@@ -203,7 +198,7 @@ impl Relation {
     }
 
     /// The functions that serialize the field as the entries `posts` and `posts_count` of the
-    /// model's map, and read them back, for the serde traits the model derives.
+    /// model's map, and read them back when the model derives `Deserialize`.
     pub(crate) fn serde(&self, model: &Ident) -> TokenStream {
         let Self { ident, ty, serde, .. } = self;
         let field = ident.unraw().to_string();
@@ -213,19 +208,17 @@ impl Relation {
                 LitStr::new(&rename.apply(&format!("{field}_count")), ident.span()),
             ]
         };
-        let serialize = serde.serialize.map(|rename| {
-            let keys = keys(rename);
-            let function = format_ident!("__serialize_{field}");
-            quote! {
-                #[doc(hidden)]
-                fn #function<S: ::laravel::model::__serde::Serializer>(
-                    __laravel_field: &#ty,
-                    __laravel_serializer: S,
-                ) -> ::core::result::Result<S::Ok, S::Error> {
-                    __laravel_field.__serialize(&[#(#keys),*], __laravel_serializer)
-                }
+        let serialize_keys = keys(serde.serialize);
+        let serialize_function = format_ident!("__serialize_{field}");
+        let serialize = quote! {
+            #[doc(hidden)]
+            fn #serialize_function<S: ::laravel::model::__serde::Serializer>(
+                __laravel_field: &#ty,
+                __laravel_serializer: S,
+            ) -> ::core::result::Result<S::Ok, S::Error> {
+                __laravel_field.__serialize(&[#(#serialize_keys),*], __laravel_serializer)
             }
-        });
+        };
         let deserialize = serde.deserialize.map(|rename| {
             let keys = keys(rename);
             let function = format_ident!("__deserialize_{field}");

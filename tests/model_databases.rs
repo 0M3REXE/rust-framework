@@ -11,7 +11,6 @@ use laravel::validation::{Sometimes, Valid};
 use serde_json::json;
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Team {
     #[key]
     pub uuid: Uuid,
@@ -25,7 +24,6 @@ pub struct Team {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Member {
     pub id: i64,
     pub team_uuid: Uuid,
@@ -39,7 +37,6 @@ pub struct Member {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Label {
     #[key]
     pub code: String,
@@ -47,7 +44,6 @@ pub struct Label {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Node {
     pub id: i64,
     pub parent_id: Option<i64>,
@@ -68,14 +64,12 @@ pub enum Priority {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Ticket {
     pub id: i64,
     pub priority: Priority,
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Profile {
     pub id: i64,
     pub name: String,

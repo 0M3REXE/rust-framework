@@ -22,7 +22,6 @@ use crate::time::{Timestamp, Zoned};
 /// use laravel::time::Timestamp;
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct Post {
 ///     pub id: i64,
 ///     pub title: String,
@@ -45,7 +44,7 @@ use crate::time::{Timestamp, Zoned};
 ///
 /// ```compile_fail
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+/// # #[model] pub struct User { pub id: i64 }
 /// let condition = User::id.eq("x");
 /// ```
 ///
@@ -53,7 +52,7 @@ use crate::time::{Timestamp, Zoned};
 ///
 /// ```compile_fail
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// # #[model] pub struct User { pub id: i64, pub name: String }
 /// let condition = User::name.is_null();
 /// ```
 ///
@@ -61,7 +60,7 @@ use crate::time::{Timestamp, Zoned};
 ///
 /// ```compile_fail
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub votes: i64 }
+/// # #[model] pub struct User { pub id: i64, pub votes: i64 }
 /// let condition = User::votes.contains("1");
 /// ```
 pub struct Column<M, T> {

@@ -7,11 +7,11 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct User {
     pub id: i64,
     pub name: String,
     pub email: String,
+    #[serde(skip)]
     pub password: PasswordHash,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -22,7 +22,6 @@ pub struct User {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
@@ -41,7 +40,6 @@ pub struct Post {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Comment {
     pub id: i64,
     pub post_id: i64,
@@ -54,7 +52,6 @@ pub struct Comment {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Tag {
     pub id: i64,
     pub name: String,

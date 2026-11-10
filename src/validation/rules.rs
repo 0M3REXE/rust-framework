@@ -1266,7 +1266,7 @@ impl Rule {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
+    /// # #[model] pub struct User { pub id: i64, pub email: String }
     /// use laravel::validation::{Rule, Rules};
     ///
     /// let rules = Rules::new().field(
@@ -1329,7 +1329,7 @@ impl Rule {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
+    /// # #[model] pub struct Category { pub id: i64 }
     /// use laravel::validation::{Rule, Rules};
     ///
     /// let rules = Rules::new().field("category_id", (Rule::required(), Rule::exists(Category::id)));
@@ -1339,7 +1339,7 @@ impl Rule {
     ///
     /// ```compile_fail
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct Category { pub id: i64 }
+    /// # #[model] pub struct Category { pub id: i64 }
     /// #[derive(serde::Deserialize, laravel::validation::Validate)]
     /// struct StorePost {
     ///     #[validate(exists(Category::id))]

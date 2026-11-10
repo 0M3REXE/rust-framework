@@ -14,11 +14,12 @@ use serde::Deserialize;
 use serde_json::json;
 
 #[model]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct User {
     pub id: i64,
     pub name: String,
     pub email: String,
+    #[serde(skip)]
     pub password: PasswordHash,
     #[default]
     pub votes: i64,
@@ -46,7 +47,7 @@ pub struct UpdateProfile {
 }
 
 #[model(table = "people", connection = "directory", route_key = "slug")]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct Person {
     #[key]
     pub uuid: Uuid,
@@ -56,7 +57,7 @@ pub struct Person {
 }
 
 #[model]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct BlogPost {
     pub id: i64,
     pub user_id: i64,
@@ -77,7 +78,7 @@ pub struct Retitle {
 }
 
 #[model]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct Badge {
     pub id: i64,
     pub person_uuid: Uuid,
@@ -332,7 +333,7 @@ async fn writes_set_timestamps_to_whole_seconds() -> laravel::Result<()> {
 #[tokio::test]
 async fn borrowed_keys_find_and_destroy_string_models() -> laravel::Result<()> {
     #[model(table = "orders")]
-    #[derive(Clone, Debug, PartialEq)]
+    #[derive(PartialEq)]
     struct Order {
         id: String,
         total: i64,
@@ -592,9 +593,9 @@ async fn borrowed_strings_fill_and_update_optional_columns() -> laravel::Result<
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Member {
     pub id: i64,
+    #[serde(skip)]
     pub password: Option<PasswordHash>,
 }
 
@@ -707,7 +708,7 @@ async fn passwords_fill_optional_password_columns_with_their_hash() -> laravel::
 }
 
 #[model]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct Device {
     pub id: i64,
     pub token: Option<Vec<u8>>,
@@ -1195,7 +1196,7 @@ async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> 
 /// A model whose `creating` hook commits a competing row on another connection before a "Late"
 /// insert, as a concurrent request would between `first_or_create`'s lookup and its insert.
 #[model(hooks)]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct Contestant {
     pub id: i64,
     pub name: String,

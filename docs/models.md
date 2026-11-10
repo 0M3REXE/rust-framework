@@ -46,7 +46,6 @@ use laravel::time::Timestamp;
 use crate::models::User;
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
@@ -90,9 +89,9 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 <a name="declaring-models"></a>
 ## Declaring models
 
-`#[model]` goes on a struct with named fields. A field's type decides how its column is read and written. Besides the usual integers, floats, `bool`, and `String`, a field may be a `Json<T>`, a `#[derive(db::Enum)]` enum, a `PasswordHash`, a `RememberToken`, a `Decimal`, a `Uuid` or `Ulid`, or one of the `laravel::time` types, the same types that [`db::FromRow`](database.md) reads. Wrap a field in `Option` when its column is nullable.
+`#[model]` goes on a struct with named fields. A field's type decides how its column is read and written. Besides the usual integers, floats, `bool`, and `String`, a field may be a `Json<T>`, a `#[derive(db::Enum)]` enum, a `PasswordHash`, a `RememberToken`, a `Decimal`, a `Uuid` or `Ulid`, or one of the `laravel::time` types, the same types that [`db::FromRow`](database.md) reads. Wrap a field in `Option` when its column is nullable. A field of your own type, such as an enum, needs `Clone`, `Debug`, and `Serialize`, because the model derives them.
 
-A model that derives `Serialize` includes every column when you send it to a page or return it as JSON. Mark the columns that must stay on the server `#[serde(skip)]`, as the skeleton's `User` does for its password and remember token. A `PasswordHash` and a `RememberToken` don't implement `Serialize`, so the model doesn't compile until you skip them.
+`#[model]` derives `Clone`, `Debug`, and `Serialize` for the struct, so don't derive them yourself. A model includes every column when you send it to a page or return it as JSON. Mark the columns that must stay on the server `#[serde(skip)]`, as the skeleton's `User` does for its password and remember token. A `PasswordHash` and a `RememberToken` don't implement `Serialize`, so the model doesn't compile until you skip them. Derive `Deserialize` only when you read a model back from JSON, such as from the [cache](cache.md).
 
 <a name="table-and-column-names"></a>
 ### Table and column names
@@ -112,7 +111,6 @@ use laravel::model::model;
 use laravel::str::Uuid;
 
 #[model(table = "people", connection = "directory", route_key = "slug")]
-#[derive(Clone, Debug)]
 pub struct Person {
     #[key]
     pub uuid: Uuid,
@@ -266,7 +264,6 @@ pub enum Priority {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Ticket {
     pub id: i64,
     pub priority: Priority,
@@ -725,7 +722,6 @@ use laravel::model::{Changes, Draft, Hooks, model};
 use laravel::str::Str;
 
 #[model(hooks)]
-#[derive(Clone)]
 pub struct Article {
     pub id: i64,
     pub title: String,

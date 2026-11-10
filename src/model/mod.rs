@@ -11,7 +11,6 @@
 //! use laravel::time::Timestamp;
 //!
 //! #[model]
-//! #[derive(Clone, Debug)]
 //! pub struct User {
 //!     pub id: i64,
 //!     pub name: String,
@@ -124,7 +123,7 @@ pub use crate::__model_joined as joined;
 /// ```no_run
 /// # use laravel::model::model;
 /// # use laravel::hash::PasswordHash;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, pub email: String, pub password: PasswordHash }
+/// # #[model] pub struct User { pub id: i64, pub name: String, pub email: String, #[serde(skip)] pub password: PasswordHash }
 /// #[laravel::form(fills = User)]
 /// pub struct Register {
 ///     #[validate(required, max_length = 255)]
@@ -141,7 +140,7 @@ pub use crate::__model_joined as joined;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Fill, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// # #[model] pub struct User { pub id: i64, pub name: String }
 /// #[derive(Fill)]
 /// #[fills(User)]
 /// pub struct Rename {
@@ -149,15 +148,13 @@ pub use crate::__model_joined as joined;
 /// }
 /// ```
 pub use laravel_rust_macros::Fill;
-/// Derive [`JoinRow`](trait@JoinRow) for a struct of a join table's columns.
-pub use laravel_rust_macros::JoinRow;
 /// Create models with struct syntax. It returns the model's create builder, so `.quietly()`
 /// chains, and awaiting it inserts the row and returns the model.
 ///
 /// ```no_run
 /// # use laravel::model::{BelongsTo, Fill, HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
+/// # #[model] pub struct User { pub id: i64, pub name: String, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
 /// # #[derive(Fill)] #[fills(Post)] pub struct NewPost { pub title: String }
 /// # async fn example(user: User, input: NewPost, other: NewPost, body: String) -> laravel::Result<()> {
 /// use laravel::model::create;
@@ -196,8 +193,8 @@ pub use laravel_rust_macros::JoinRow;
 ///
 /// ```compile_fail,E0080
 /// # use laravel::model::{BelongsTo, create, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
+/// # #[model] pub struct User { pub id: i64 }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, pub body: Option<String>, #[belongs_to] pub user: BelongsTo<User> }
 /// # async fn example() -> laravel::Result<()> {
 /// let post = create!(Post { body: "No title" }).await?;
 /// # Ok(()) }
@@ -213,7 +210,6 @@ pub use laravel_rust_macros::create;
 /// use laravel::time::Timestamp;
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct User {
 ///     pub id: i64,
 ///     pub name: String,
@@ -250,9 +246,9 @@ pub use laravel_rust_macros::create;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
-/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64, pub name: String }
+/// # #[model] pub struct User { pub id: i64, pub name: String, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
+/// # #[model] pub struct Tag { pub id: i64, pub name: String }
 /// # #[factory(User)] pub struct UserFactory;
 /// # impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }) } }
 /// # #[factory(Tag)] pub struct TagFactory;
@@ -264,8 +260,8 @@ pub use laravel_rust_macros::create;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Faker, BelongsTo, HasMany, IntoCreate, create, factory, model};
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, #[has_many] pub comments: HasMany<Comment> }
-/// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, #[belongs_to] pub post: BelongsTo<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub title: String, #[has_many] pub comments: HasMany<Comment> }
+/// # #[model] pub struct Comment { pub id: i64, pub post_id: i64, #[belongs_to] pub post: BelongsTo<Post> }
 /// # #[factory(Post)] pub struct PostFactory;
 /// # impl PostFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<Post> { create!(Post { title: fake.sentence() }) } }
 /// # #[factory(Comment)] pub struct CommentFactory;
@@ -277,8 +273,8 @@ pub use laravel_rust_macros::create;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Faker, BelongsTo, IntoCreate, create, factory, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[belongs_to] pub user: BelongsTo<User> }
+/// # #[model] pub struct User { pub id: i64, pub name: String }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, #[belongs_to] pub user: BelongsTo<User> }
 /// # #[factory(User)] pub struct UserFactory;
 /// # impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }) } }
 /// # #[factory(Post)] pub struct PostFactory;
@@ -290,8 +286,8 @@ pub use laravel_rust_macros::create;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Faker, BelongsTo, HasOne, IntoCreate, create, factory, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, #[has_one] pub profile: HasOne<Option<Profile>> }
-/// # #[model] #[derive(Clone)] pub struct Profile { pub id: i64, pub user_id: i64, pub bio: String }
+/// # #[model] pub struct User { pub id: i64, pub name: String, #[has_one] pub profile: HasOne<Option<Profile>> }
+/// # #[model] pub struct Profile { pub id: i64, pub user_id: i64, pub bio: String }
 /// # #[factory(User)] pub struct UserFactory;
 /// # impl UserFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<User> { create!(User { name: fake.name() }) } }
 /// # #[factory(Profile)] pub struct ProfileFactory;
@@ -309,7 +305,7 @@ pub use laravel_rust_macros::create;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Faker, IntoCreate, create, factory, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String, pub email: String }
+/// # #[model] pub struct User { pub id: i64, pub name: String, pub email: String }
 /// #[factory(User)]
 /// pub struct UserFactory;
 ///
@@ -324,6 +320,9 @@ pub use laravel_rust_macros::create;
 /// and the hash of each password that the factory's definitions and states set. Every user that
 /// sets `password: "password"` shares one hash.
 pub use laravel_rust_macros::factory;
+/// Make a struct of a join table's columns a [`JoinRow`]. Like [`#[model]`](model), it derives
+/// `Clone`, `Debug`, and serde's `Serialize`.
+pub use laravel_rust_macros::join_row;
 /// Make a struct a model: a row of a table, with a typed column per field.
 ///
 /// ```no_run
@@ -332,7 +331,6 @@ pub use laravel_rust_macros::factory;
 /// use uuid::Uuid;
 ///
 /// #[model(table = "people", connection = "reporting", route_key = "slug")]
-/// #[derive(Clone, Debug)]
 /// pub struct Person {
 ///     #[key]
 ///     pub uuid: Uuid,
@@ -362,11 +360,14 @@ pub use laravel_rust_macros::factory;
 /// A relation field isn't a column. Rows read from the database leave it unloaded, and `update`
 /// doesn't write it. For each relation field, the macro adds a method of the same name that
 /// starts a query of the related rows, such as `user.posts()`, and that names the relation as
-/// a value, such as `User::posts` in `with`. When the struct derives `Serialize`, a loaded
-/// relation serializes under the field's name, such as `posts`, and a `with_count` count under
-/// the name with `_count` added, such as `posts_count`. An unloaded relation is left out. When
-/// the struct derives `Deserialize`, it reads both keys back, so the model has the same relations
-/// loaded and counted.
+/// a value, such as `User::posts` in `with`. A loaded relation serializes under the field's
+/// name, such as `posts`, and a `with_count` count under the name with `_count` added, such as
+/// `posts_count`. An unloaded relation is left out. When the struct derives `Deserialize`, it
+/// reads both keys back, so the model has the same relations loaded and counted.
+///
+/// The macro derives `Clone`, `Debug`, and serde's `Serialize`, so the struct doesn't derive them
+/// itself. Every column serializes, so mark the ones that must stay on the server
+/// `#[serde(skip)]`. Derive `Deserialize` when you read the model back, such as from a cache.
 ///
 /// The macro implements [`Model`], [`Hooks`] unless the model has `hooks`, [`FromRow`], and
 /// [`RouteModel`](crate::routing::RouteModel), and a handler can take the model as an argument.
@@ -403,7 +404,7 @@ pub use laravel_rust_macros::factory;
 ///
 /// ```compile_fail
 /// # use laravel::model::{Deleted, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+/// # #[model] pub struct User { pub id: i64 }
 /// use laravel::event::{Event, listener};
 ///
 /// #[listener(queued)]
@@ -416,7 +417,7 @@ pub use laravel_rust_macros::model;
 /// ```no_run
 /// # use laravel::model::{Fill, model};
 /// # use laravel::time::Timestamp;
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String, pub views: i64, pub published_at: Option<Timestamp> }
+/// # #[model] pub struct Post { pub id: i64, pub title: String, pub views: i64, pub published_at: Option<Timestamp> }
 /// # #[derive(Fill)] #[fills(Post)] pub struct EditPost { pub title: String }
 /// # async fn example(mut post: Post, input: EditPost) -> laravel::Result<()> {
 /// use laravel::model::update;

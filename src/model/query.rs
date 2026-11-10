@@ -53,7 +53,7 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub votes: i64 }
+    /// # #[model] pub struct User { pub id: i64, pub votes: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// let users: Vec<User> = User::query().filter(User::votes.gt(100)).get().await?;
     /// # Ok(()) }
@@ -75,7 +75,7 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub title: String }
+    /// # #[model] pub struct Post { pub id: i64, pub title: String }
     /// # async fn example() -> laravel::Result<()> {
     /// let posts = Post::query().order_by(Post::id.desc()).paginate(15).await?;
     /// # Ok(()) }
@@ -109,7 +109,7 @@ impl<M: Model> Builder<M> {
     /// ```no_run
     /// # use laravel::model::model;
     /// # use laravel::time::Timestamp;
-    /// # #[model] #[derive(Clone, serde::Serialize)] pub struct Post { pub id: i64, pub created_at: Timestamp }
+    /// # #[model] pub struct Post { pub id: i64, pub created_at: Timestamp }
     /// # async fn example() -> laravel::Result<()> {
     /// let posts = Post::query()
     ///     .order_by(Post::created_at.desc())
@@ -167,7 +167,7 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
+    /// # #[model] pub struct User { pub id: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// let user: Option<User> = User::query().find(42).await?;
     /// # Ok(()) }
@@ -218,7 +218,7 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub slug: String, pub featured: bool }
+    /// # #[model] pub struct Post { pub id: i64, pub slug: String, pub featured: bool }
     /// # async fn example() -> laravel::Result<()> {
     /// let slugs = Post::query().filter(Post::featured.eq(true)).pluck(Post::slug).await?;
     /// # Ok(()) }
@@ -240,7 +240,7 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub slug: String }
+    /// # #[model] pub struct Post { pub id: i64, pub slug: String }
     /// # async fn example() -> laravel::Result<()> {
     /// let slug = Post::query().filter(Post::id.eq(1)).value(Post::slug).await?;
     /// # Ok(()) }
@@ -319,7 +319,7 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub active: bool }
+    /// # #[model] pub struct User { pub id: i64, pub active: bool }
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::stream::TryStreamExt;
     ///

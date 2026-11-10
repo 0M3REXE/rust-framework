@@ -41,7 +41,7 @@ const SHOWN_ROWS: usize = 5;
 /// ```no_run
 /// # use laravel::model::{Faker, IntoCreate, create, factory, model};
 /// # use laravel::testing::{InteractsWithDatabase, MakesHttpRequests};
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub title: String }
+/// # #[model] pub struct Post { pub id: i64, pub title: String }
 /// # #[factory(Post)] pub struct PostFactory;
 /// # impl PostFactory { fn definition(fake: &mut Faker) -> impl IntoCreate<Post> { create!(Post { title: fake.sentence() }) } }
 /// # async fn test(app: laravel::Application) -> laravel::Result<()> {

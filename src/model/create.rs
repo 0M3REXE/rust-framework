@@ -489,8 +489,8 @@ const PASS_PARENTS: &str = "create a parent first and pass it by reference, such
 ///
 /// ```no_run
 /// # use laravel::model::{HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
 /// # async fn example(user: User) -> laravel::Result<()> {
 /// use laravel::model::create;
 ///
@@ -580,9 +580,9 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64 }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[has_many] pub comments: HasMany<Comment> }
-    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64, pub user_id: i64, pub body: String }
+    /// # #[model] pub struct User { pub id: i64 }
+    /// # #[model] pub struct Post { pub id: i64, #[has_many] pub comments: HasMany<Comment> }
+    /// # #[model] pub struct Comment { pub id: i64, pub post_id: i64, pub user_id: i64, pub body: String }
     /// # async fn example(post: Post, user: User) -> laravel::Result<()> {
     /// let comment = post.comments().create().body("First").user_id(user.id).await?;
     /// assert_eq!(comment.post_id, post.id);

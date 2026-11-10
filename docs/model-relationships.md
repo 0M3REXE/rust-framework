@@ -35,7 +35,6 @@ use laravel::time::Timestamp;
 use crate::models::{Comment, User};
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
@@ -60,7 +59,6 @@ use laravel::model::{BelongsTo, model};
 use crate::models::User;
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Comment {
     pub id: i64,
     pub post_id: i64,
@@ -126,7 +124,6 @@ use laravel::model::{BelongsTo, model};
 use crate::models::User;
 
 #[model]
-#[derive(Clone)]
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
@@ -161,7 +158,7 @@ use laravel::model::{HasMany, model};
 use crate::models::Post;
 
 #[model]
-#[derive(Clone, Debug, Serialize, Authenticatable)]
+#[derive(Authenticatable)]
 pub struct User {
     pub id: i64,
     pub name: String,
@@ -199,7 +196,6 @@ use laravel::model::{BelongsToMany, model};
 use crate::models::Tag;
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Post {
     pub id: i64,
     // ...
@@ -214,7 +210,6 @@ pub struct Post {
 use laravel::model::model;
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Tag {
     pub id: i64,
     pub name: String,
@@ -590,15 +585,14 @@ if !changes.attached.is_empty() {
 <a name="reading-join-row-columns"></a>
 ## Reading join-row columns
 
-A join table often holds more than the two keys. A user's role may expire, so `role_user` has an `expires_at` column next to `user_id` and `role_id`, and the admin page shows each role with its expiry. To read these columns with the related models, describe them in a struct that derives `JoinRow`, with a field per column:
+A join table often holds more than the two keys. A user's role may expire, so `role_user` has an `expires_at` column next to `user_id` and `role_id`, and the admin page shows each role with its expiry. To read these columns with the related models, describe them in a struct marked `#[join_row]`, with a field per column:
 
 ```rust
 // src/models/membership.rs
-use laravel::model::JoinRow;
+use laravel::model::join_row;
 use laravel::time::Timestamp;
 
 /// A row of `role_user`: a user's role, and when it expires.
-#[derive(Clone, Debug, Serialize, JoinRow)]
 #[join_row(table = "role_user")]
 pub struct Membership {
     pub level: String,
@@ -608,7 +602,7 @@ pub struct Membership {
 }
 ```
 
-The struct lists only the columns you use. By default, its table is the struct's name in snake case, so a `RoleUser` struct reads `role_user`. A struct with a name of its own, such as `Membership`, names its table with `#[join_row(table = "..")]`. A field's type is its cast, as on a model, and `#[column("..")]` and `#[default]` work as they do on a model's fields. As with a model's timestamps, a `created_at` field gets the current time when a write inserts the join row, and an `updated_at` field gets it whenever a write inserts or changes the row.
+The struct lists only the columns you use. By default, its table is the struct's name in snake case, so a `RoleUser` struct reads `role_user`. A struct with a name of its own, such as `Membership`, names its table with `#[join_row(table = "..")]`. A field's type is its cast, as on a model, and `#[column("..")]` and `#[default]` work as they do on a model's fields. Like `#[model]`, `#[join_row]` derives `Clone`, `Debug`, and `Serialize`, so a user's roles serialize with their rows under `join`. As with a model's timestamps, a `created_at` field gets the current time when a write inserts the join row, and an `updated_at` field gets it whenever a write inserts or changes the row.
 
 Then name the struct as the relationship field's second type parameter, on both sides of the relationship:
 
@@ -619,7 +613,6 @@ use laravel::model::{BelongsToMany, model};
 use crate::models::{Membership, Role};
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct User {
     pub id: i64,
     // ...
@@ -632,7 +625,6 @@ pub struct User {
 ```rust
 // src/models/role.rs
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Role {
     pub id: i64,
     pub name: String,
@@ -689,7 +681,7 @@ let expires_at = user
 <a name="filtering-by-join-row-columns"></a>
 ### Filtering and ordering by join-row columns
 
-`JoinRow` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, and `with_count`. A scope on the join row names a filter you use often, and a method on the join row checks one row you've loaded:
+`#[join_row]` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, and `with_count`. A scope on the join row names a filter you use often, and a method on the join row checks one row you've loaded:
 
 ```rust
 use laravel::db::Condition;
@@ -834,7 +826,7 @@ let role = db::transaction(async |_| {
 <a name="serializing-relationships"></a>
 ## Serializing relationships
 
-When a model derives `Serialize`, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. An unloaded relationship is left out, so a page gets only what you loaded:
+When you serialize a model, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. An unloaded relationship is left out, so a page gets only what you loaded:
 
 ```rust
 let user = User::query()

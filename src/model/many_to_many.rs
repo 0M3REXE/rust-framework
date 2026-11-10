@@ -24,7 +24,6 @@ use crate::str::Str;
 /// use laravel::model::{BelongsToMany, model};
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct Post {
 ///     pub id: i64,
 ///     #[belongs_to_many]
@@ -32,7 +31,6 @@ use crate::str::Str;
 /// }
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct Tag {
 ///     pub id: i64,
 ///     pub name: String,
@@ -91,8 +89,8 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     ///
     /// ```no_run
     /// # use laravel::model::{BelongsToMany, model};
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
-    /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64, pub name: String }
+    /// # #[model] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+    /// # #[model] pub struct Tag { pub id: i64, pub name: String }
     /// # async fn example(post: Post) -> laravel::Result<()> {
     /// let tag = post.tags().create().name("Rust").await?;
     /// # Ok(()) }
@@ -132,8 +130,8 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     ///
     /// ```no_run
     /// # use laravel::model::{BelongsToMany, model};
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
-    /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+    /// # #[model] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+    /// # #[model] pub struct Tag { pub id: i64 }
     /// # async fn example(post: Post, rust: Tag, laravel: Tag) -> laravel::Result<()> {
     /// use laravel::db;
     ///
@@ -294,8 +292,8 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     ///
     /// ```no_run
     /// # use laravel::model::{BelongsToMany, model};
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
-    /// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+    /// # #[model] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+    /// # #[model] pub struct Tag { pub id: i64 }
     /// # async fn example(post: Post, tag: Tag) -> laravel::Result<()> {
     /// post.tags().update_join_row(&tag, laravel::db::values! { pinned: true }).await?;
     /// # Ok(()) }
@@ -398,11 +396,11 @@ impl<P: Model, N: Model, J: JoinRow> ManyToMany<P, N, J> {
     /// [`Joined`](super::Joined) items. Add clauses with [`JoinedQuery::query`]:
     ///
     /// ```no_run
-    /// # use laravel::model::{BelongsToMany, JoinRow, Joined, model};
+    /// # use laravel::model::{BelongsToMany, Joined, join_row, model};
     /// # use laravel::time::Timestamp;
-    /// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
-    /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub name: String }
+    /// # #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+    /// # #[model] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+    /// # #[model] pub struct Role { pub id: i64, pub name: String }
     /// # async fn example(user: User) -> laravel::Result<()> {
     /// let roles: Vec<Joined<Role, Membership>> =
     ///     user.roles().joined().query(|roles| roles.order_by(Role::name)).get().await?;
@@ -454,8 +452,8 @@ impl<P: Model, N: Model, J> Deref for ManyToMany<P, N, J> {
 ///
 /// ```no_run
 /// # use laravel::model::{BelongsToMany, model};
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
-/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+/// # #[model] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+/// # #[model] pub struct Tag { pub id: i64 }
 /// # async fn example(post: Post, laravel: Tag, rust: Tag, tags: Vec<Tag>) -> laravel::Result<()> {
 /// use laravel::db;
 ///
@@ -472,8 +470,8 @@ impl<P: Model, N: Model, J> Deref for ManyToMany<P, N, J> {
 ///
 /// ```compile_fail
 /// # use laravel::model::{BelongsToMany, model};
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
-/// # #[model] #[derive(Clone)] pub struct Tag { pub id: i64 }
+/// # #[model] pub struct Post { pub id: i64, #[belongs_to_many] pub tags: BelongsToMany<Tag> }
+/// # #[model] pub struct Tag { pub id: i64 }
 /// # async fn example(post: Post, other: Post) -> laravel::Result<()> {
 /// post.tags().attach(&other).await?;
 /// # Ok(()) }

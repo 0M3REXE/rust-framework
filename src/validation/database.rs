@@ -153,7 +153,7 @@ impl Unique {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model(route_key = "slug")] #[derive(Clone)] pub struct Team { pub id: i64, pub slug: String }
+    /// # #[model(route_key = "slug")] pub struct Team { pub id: i64, pub slug: String }
     /// use laravel::validation::Rule;
     ///
     /// let rule = Rule::unique_in::<String>("teams", "name").ignore_route::<Team>("team");

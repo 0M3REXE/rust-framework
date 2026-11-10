@@ -27,11 +27,13 @@ use crate::hash::PasswordHash;
 /// use laravel::model::{self, model};
 ///
 /// #[model]
-/// #[derive(Clone, Authenticatable)]
+/// #[derive(Authenticatable)]
 /// pub struct User {
 ///     pub id: i64,
 ///     pub email: String,
+///     #[serde(skip)]
 ///     pub password: PasswordHash,
+///     #[serde(skip)]
 ///     pub remember_token: Option<RememberToken>,
 /// }
 ///
@@ -48,11 +50,13 @@ use crate::hash::PasswordHash;
 /// # use laravel::hash::PasswordHash;
 /// # use laravel::model::{self, model};
 /// #[model]
-/// #[derive(Clone, Authenticatable)]
+/// #[derive(Authenticatable)]
 /// pub struct User {
 ///     pub id: i64,
 ///     pub username: String,
+///     #[serde(skip)]
 ///     pub password: PasswordHash,
+///     #[serde(skip)]
 ///     pub remember_token: Option<RememberToken>,
 /// }
 ///

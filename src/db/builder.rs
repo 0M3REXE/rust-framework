@@ -397,7 +397,7 @@ impl<M> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+    /// # #[model] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
     /// use laravel::db;
     ///
     /// let logins = db::table("logins").latest("created_at").limit(10);

@@ -12,14 +12,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Author {
     pub id: i64,
     pub name: String,
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Book {
     pub id: i64,
     pub author_id: i64,
@@ -40,7 +38,6 @@ struct Listing {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize)]
 pub struct Article {
     pub id: i64,
     pub author_id: i64,
@@ -51,7 +48,6 @@ pub struct Article {
 }
 
 #[model]
-#[derive(Clone, Debug)]
 pub struct Note {
     pub id: i64,
     pub pinned_at: Option<Timestamp>,

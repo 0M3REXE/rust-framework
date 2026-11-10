@@ -21,7 +21,7 @@ use futures_util::future::BoxFuture;
 
 /// What a [`Fill`] struct fills: a model, whose creates and updates hold [`Assignments`], or a
 /// [`JoinRow`](super::JoinRow), whose writes hold [`JoinValues`](super::JoinValues).
-/// `#[model]` and `#[derive(JoinRow)]` implement it.
+/// `#[model]` and `#[join_row]` implement it.
 #[doc(hidden)]
 pub trait FillTarget {
     /// The values that a fill sets.

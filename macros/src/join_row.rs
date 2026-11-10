@@ -1,35 +1,61 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{Attribute, Data, DataStruct, DeriveInput, Fields, LitStr};
+use syn::{Fields, ItemStruct, LitStr, Meta, Token};
 
-use crate::model::{Column, snake_case};
+use crate::model::{Column, derives, derives_deserialize, snake_case};
+use crate::syntax;
 
 /// The prefix of the names that a query selects a join row's columns under, so they can't take
 /// the related model's columns of the same names.
 const PREFIX: &str = "laravel_join_";
 
-pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
-    if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
+/// `#[join_row(table = "..")]`.
+pub(crate) struct Options {
+    table: Option<LitStr>,
+}
+
+impl Parse for Options {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let mut table = None;
+        for option in syn::punctuated::Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
+            let Meta::NameValue(option) = option else {
+                return Err(syn::Error::new_spanned(option, "`#[join_row]` takes `table`"));
+            };
+            if !option.path.is_ident("table") {
+                return Err(syn::Error::new_spanned(&option.path, "`#[join_row]` takes `table`"));
+            }
+            if table.is_some() {
+                return Err(syn::Error::new_spanned(&option.path, "`table` is given twice"));
+            }
+            table = Some(syntax::string(&option.value, "table")?);
+        }
+
+        Ok(Self { table })
+    }
+}
+
+pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<TokenStream> {
+    if !item.generics.params.is_empty() || item.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
-            &input.generics,
-            "`JoinRow` requires a struct without generic parameters",
+            &item.generics,
+            "`#[join_row]` requires a struct without generic parameters",
         ));
     }
-    let Data::Struct(DataStruct {
-        fields: Fields::Named(fields),
-        ..
-    }) = &mut input.data
-    else {
+    let Fields::Named(fields) = &mut item.fields else {
         return Err(syn::Error::new_spanned(
-            &input.ident,
-            "`JoinRow` requires a struct with named fields",
+            &item.ident,
+            "`#[join_row]` requires a struct with named fields",
         ));
     };
-    let name = &input.ident;
-    let vis = &input.vis;
-    let table = table(&input.attrs)?.unwrap_or_else(|| LitStr::new(&snake_case(&name.to_string()), name.span()));
+    derives_deserialize(&item.attrs, "join_row")?;
+    let name = &item.ident;
+    let vis = &item.vis;
+    let table = options
+        .table
+        .unwrap_or_else(|| LitStr::new(&snake_case(&name.to_string()), name.span()));
     let columns = fields
         .named
         .iter_mut()
@@ -98,7 +124,12 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         }
     });
 
+    let derives = derives();
+
     Ok(quote! {
+        #derives
+        #item
+
         impl #laravel::JoinRow for #name {
             const TABLE: &'static str = #table;
             const __COLUMNS: &'static [#laravel::JoinColumn] = &[#(#entries),*];
@@ -150,22 +181,4 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 
 fn is_timestamp(column: &Column) -> bool {
     column.ident == "created_at" || column.ident == "updated_at"
-}
-
-/// The table that `#[join_row(table = "..")]` names.
-fn table(attrs: &[Attribute]) -> syn::Result<Option<LitStr>> {
-    let mut table = None;
-    for attr in attrs.iter().filter(|attr| attr.path().is_ident("join_row")) {
-        attr.parse_nested_meta(|meta| {
-            if !meta.path.is_ident("table") {
-                return Err(meta.error("`#[join_row]` takes `table`"));
-            }
-            if table.is_some() {
-                return Err(meta.error("`table` is given twice"));
-            }
-            table = Some(meta.value()?.parse::<LitStr>()?);
-            Ok(())
-        })?;
-    }
-    Ok(table)
 }

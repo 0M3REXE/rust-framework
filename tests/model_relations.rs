@@ -3,18 +3,18 @@ use std::sync::{Arc, Mutex};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, col};
 use laravel::model::{
-    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, JoinRow, Joined, ModelList, Relation, SyncChanges, create, joined,
-    model, update,
+    BelongsTo, BelongsToMany, Fill, HasMany, HasOne, Joined, ModelList, Relation, SyncChanges, create, join_row,
+    joined, model, update,
 };
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 
 #[model]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct User {
     pub id: i64,
     pub name: String,
@@ -27,7 +27,7 @@ pub struct User {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Role {
     pub id: i64,
     pub name: String,
@@ -38,7 +38,7 @@ pub struct Role {
 
 /// A row of `role_user`, whose `created_at` shares its name with a column of `roles`, and whose
 /// `id` the database generates.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JoinRow)]
+#[derive(PartialEq, Deserialize)]
 #[join_row(table = "role_user")]
 pub struct Membership {
     pub id: i64,
@@ -49,7 +49,7 @@ pub struct Membership {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Profile {
     pub id: i64,
     pub user_id: i64,
@@ -57,7 +57,7 @@ pub struct Profile {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Post {
     pub id: i64,
     pub user_id: i64,
@@ -76,7 +76,7 @@ pub struct Post {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Comment {
     pub id: i64,
     pub post_id: i64,
@@ -84,7 +84,7 @@ pub struct Comment {
 }
 
 #[model]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct Tag {
     pub id: i64,
     pub name: String,
@@ -93,7 +93,6 @@ pub struct Tag {
 }
 
 #[model(table = "categories")]
-#[derive(Clone, Debug)]
 pub struct Category {
     pub id: i64,
     pub parent_id: Option<i64>,
@@ -105,7 +104,7 @@ pub struct Category {
 }
 
 #[model(table = "users")]
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Writer {
     pub id: i64,
@@ -121,7 +120,6 @@ mod similar_relation_names {
     use super::{Post, Tag};
 
     #[model(table = "users")]
-    #[derive(Clone, Debug)]
     pub struct User {
         pub id: i64,
         pub name: String,
@@ -130,7 +128,6 @@ mod similar_relation_names {
     }
 
     #[model(table = "posts")]
-    #[derive(Clone, Debug)]
     pub struct UserPost {
         pub id: i64,
         pub user_id: i64,

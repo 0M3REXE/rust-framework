@@ -1331,7 +1331,7 @@ impl IntoColumn for Raw {
 ///
 /// ```no_run
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct Issue { pub id: i64, pub status: String }
+/// # #[model] pub struct Issue { pub id: i64, pub status: String }
 /// let issues = Issue::query().in_order_of(Issue::status, ["open", "closed"]);
 /// ```
 ///
@@ -1339,7 +1339,7 @@ impl IntoColumn for Raw {
 ///
 /// ```compile_fail
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct Issue { pub id: i64, pub status: String }
+/// # #[model] pub struct Issue { pub id: i64, pub status: String }
 /// let issues = Issue::query().in_order_of(Issue::id, ["open", "closed"]);
 /// ```
 #[diagnostic::on_unimplemented(
@@ -1371,7 +1371,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 ///
 /// ```no_run
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+/// # #[model] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
 /// use laravel::db;
 ///
 /// let events = db::table("events").latest("created_at");
@@ -1382,7 +1382,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 ///
 /// ```compile_fail
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
+/// # #[model] pub struct Post { pub id: i64, pub created_at: laravel::time::Timestamp }
 /// let posts = Post::query().latest("created_at");
 /// ```
 #[diagnostic::on_unimplemented(

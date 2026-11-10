@@ -40,7 +40,6 @@ const COUNT: &str = "laravel_count";
 /// use laravel::model::{HasMany, Relation, model};
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct User {
 ///     pub id: i64,
 ///     #[has_many]
@@ -48,7 +47,6 @@ const COUNT: &str = "laravel_count";
 /// }
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct Post {
 ///     pub id: i64,
 ///     pub user_id: i64,
@@ -58,7 +56,6 @@ const COUNT: &str = "laravel_count";
 /// }
 ///
 /// #[model]
-/// #[derive(Clone)]
 /// pub struct Comment {
 ///     pub id: i64,
 ///     pub post_id: i64,
@@ -77,25 +74,25 @@ const COUNT: &str = "laravel_count";
 ///
 /// ```compile_fail
 /// # use laravel::model::{HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
-/// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
+/// # #[model] pub struct Comment { pub id: i64, pub post_id: i64 }
 /// let query = User::query().with(Post::comments);
 /// ```
 ///
 /// ```compile_fail
 /// # use laravel::model::{HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
-/// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
+/// # #[model] pub struct Comment { pub id: i64, pub post_id: i64 }
 /// let query = User::query().has(Post::comments);
 /// ```
 ///
 /// ```compile_fail
 /// # use laravel::model::{HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
-/// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
+/// # #[model] pub struct Comment { pub id: i64, pub post_id: i64 }
 /// let query = User::query().with((User::posts, Post::comments));
 /// ```
 ///
@@ -103,8 +100,8 @@ const COUNT: &str = "laravel_count";
 ///
 /// ```compile_fail
 /// # use laravel::model::{HasMany, Relation, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
 /// let query = User::query().with(User::posts.with(User::posts));
 /// ```
 ///
@@ -453,9 +450,9 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post>, #[has_many] pub roles: HasMany<Role> }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
-    /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub user_id: i64 }
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post>, #[has_many] pub roles: HasMany<Role> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
+    /// # #[model] pub struct Role { pub id: i64, pub user_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// let users = User::query().with((User::posts, User::roles)).get().await?;
     /// let titles: Vec<&str> = users[0].posts.iter().map(|post| post.title.as_str()).collect();
@@ -472,8 +469,8 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// let user = User::query().with_count(User::posts).find_or_fail(1).await?;
     /// let posts: u64 = user.posts.count();
@@ -493,9 +490,9 @@ impl<M: Model> Builder<M> {
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, Relation, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64, #[has_many] pub comments: HasMany<Comment> }
-    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64, #[has_many] pub comments: HasMany<Comment> }
+    /// # #[model] pub struct Comment { pub id: i64, pub post_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// let users = User::query().has_where(User::posts, Post::votes.gt(10) & Post::comments.exists()).get().await?;
     /// # Ok(()) }
@@ -541,9 +538,9 @@ pub fn __load<M: Model>(models: &mut [M], relations: impl IntoEager<M>) -> BoxFu
 ///
 /// ```no_run
 /// # use laravel::model::{HasMany, model};
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post>, #[has_many] pub roles: HasMany<Role> }
-/// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
-/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub user_id: i64 }
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post>, #[has_many] pub roles: HasMany<Role> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
+/// # #[model] pub struct Role { pub id: i64, pub user_id: i64 }
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::model::ModelList;
 ///
@@ -556,8 +553,8 @@ pub trait ModelList<M: Model> {
     ///
     /// ```no_run
     /// # use laravel::model::model;
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub banned: bool }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64 }
+    /// # #[model] pub struct User { pub id: i64, pub banned: bool }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::model::ModelList;
     ///
@@ -585,9 +582,9 @@ pub trait ModelList<M: Model> {
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, Relation, model};
-    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
-    /// # #[model] #[derive(Clone)] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
-    /// # #[model] #[derive(Clone)] pub struct Comment { pub id: i64, pub post_id: i64 }
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, #[has_many] pub comments: HasMany<Comment> }
+    /// # #[model] pub struct Comment { pub id: i64, pub post_id: i64 }
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::model::ModelList;
     ///

@@ -19,7 +19,6 @@ use crate::db::{Expr, IntoExpr, Value, Values};
 /// use laravel::str::Str;
 ///
 /// #[model(hooks)]
-/// #[derive(Clone)]
 /// pub struct Post {
 ///     pub id: i64,
 ///     pub title: String,
@@ -227,7 +226,7 @@ impl<M> fmt::Debug for Entries<M> {
 ///
 /// ```no_run
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
+/// # #[model] pub struct User { pub id: i64, pub email: String }
 /// use laravel::event::{Event, listener};
 /// use laravel::model::Updated;
 ///
@@ -431,7 +430,7 @@ impl<M> fmt::Debug for Changes<M> {
 ///
 /// ```no_run
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub email: String }
+/// # #[model] pub struct User { pub id: i64, pub email: String }
 /// use laravel::event::{Event, listener};
 /// use laravel::model::Created;
 ///
@@ -477,7 +476,7 @@ tokio::task_local! {
 ///
 /// ```no_run
 /// # use laravel::model::model;
-/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, pub name: String }
+/// # #[model] pub struct User { pub id: i64, pub name: String }
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::model::{self, create};
 ///
