@@ -12,6 +12,7 @@ use super::relation::{AnyRelation, JoinTable};
 use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Source, Values, col};
+use crate::str::Str;
 
 /// The related models of one parent through a `#[belongs_to_many]` relation, such as
 /// `post.tags()`: a query of them, and the writes to the join table that links them.
@@ -178,21 +179,25 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
 
     /// The error for the first of `rows` that lacks a column the join row requires.
     fn missing(&self, rows: &[Values], location: &'static Location<'static>) -> Option<crate::Error> {
-        let missing: Vec<String> = rows.iter().find_map(|row| {
-            let missing: Vec<String> = self
+        let missing: Vec<&str> = rows.iter().find_map(|row| {
+            let missing: Vec<&str> = self
                 .table
                 .columns
                 .iter()
                 .filter(|column| column.required && row.get(column.name).is_none())
-                .map(|column| format!("`{}`", column.name))
+                .map(|column| column.name)
                 .collect();
             (!missing.is_empty()).then_some(missing)
         })?;
+        let join_row = std::any::type_name::<J>().rsplit("::").next().unwrap_or_default();
+        let named: Vec<String> = missing.iter().map(|column| format!("`{column}`")).collect();
+        let values: Vec<String> = missing.iter().map(|column| format!("{column}: ..")).collect();
         let message = format!(
-            "can't insert a `{}` row without {}; pass it with `db::values!`, as in `attach((&{}, db::values!(..)))`",
+            "can't insert a `{}` row without {}; pass it with `joined!`, as in `attach((&{}, joined!({join_row} {{ {} }})))`",
             self.table.table,
-            missing.join(", "),
-            N::META.name.to_lowercase(),
+            named.join(", "),
+            N::META.name.snake(),
+            values.join(", "),
         );
         Some(crate::abort_with(500, message).at(location))
     }

@@ -575,6 +575,8 @@ post.tags().attach((&rust, db::values! { pinned: true })).await?;
 post.tags().sync([(&release, db::values! { pinned: true }), (&rust, db::values! { pinned: false })]).await?;
 ```
 
+The database checks these values only when the query runs, so a misspelled column fails at run time. To have the compiler check each column's name and type, and to read the columns back with the tags, describe them in a [join row](#reading-join-row-columns).
+
 `sync` and `toggle` return a `model::SyncChanges`, with the keys they `attached` and `detached`, and the keys whose values `sync` `updated`:
 
 ```rust
@@ -596,7 +598,7 @@ use laravel::model::JoinRow;
 use laravel::time::Timestamp;
 
 /// A row of `role_user`: a user's role, and when it expires.
-#[derive(Clone, Debug, Serialize, Deserialize, JoinRow)]
+#[derive(Clone, Debug, Serialize, JoinRow)]
 #[join_row(table = "role_user")]
 pub struct Membership {
     pub level: String,
@@ -606,9 +608,9 @@ pub struct Membership {
 }
 ```
 
-The struct lists only the columns you use. By default, its table is the struct's name in snake case, so a `RoleUser` struct reads `role_user`. A field's type is its cast, as on a model, and `#[column("..")]` and `#[default]` work as they do on a model's fields. A `created_at` or `updated_at` field gets the current time when a join row is written, as a model's timestamps do.
+The struct lists only the columns you use. By default, its table is the struct's name in snake case, so a `RoleUser` struct reads `role_user`. A struct with a name of its own, such as `Membership`, names its table with `#[join_row(table = "..")]`. A field's type is its cast, as on a model, and `#[column("..")]` and `#[default]` work as they do on a model's fields. As with a model's timestamps, a `created_at` field gets the current time when a write inserts the join row, and an `updated_at` field gets it whenever a write inserts or changes the row.
 
-Then name the struct as the relationship field's second type parameter. Both sides of the relationship can share it:
+Then name the struct as the relationship field's second type parameter, on both sides of the relationship:
 
 ```rust
 // src/models/user.rs
@@ -624,6 +626,19 @@ pub struct User {
 
     #[belongs_to_many]
     pub roles: BelongsToMany<Role, Membership>,
+}
+```
+
+```rust
+// src/models/role.rs
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct Role {
+    pub id: i64,
+    pub name: String,
+
+    #[belongs_to_many]
+    pub users: BelongsToMany<User, Membership>,
 }
 ```
 
@@ -645,7 +660,9 @@ pub async fn show(mut user: User) -> laravel::Result<Response> {
 }
 ```
 
-A role's methods work through it, and the writes of `user.roles()` take it as they take a `Role`, so `user.roles().detach(&user.roles[0])` unlinks that role.
+A role's methods work through it, and a `&Joined<Role, Membership>` passes where a function takes a `&Role`. The list holds `Joined` items, though, so a function that takes `&[Role]` doesn't take `&user.roles`. Have the function take an iterator of roles instead, and pass it `user.roles.iter().map(|role| &role.model)`.
+
+The writes of `user.roles()` take a loaded role as they take a `Role`, so `user.roles().detach(&user.roles[0])` unlinks that role. Without a unique index on `role_user`, a user may be linked to one role twice. The role then appears twice, each time with its own row, and `detach` and `update_join_row` change both rows, because they find rows by the role's key.
 
 To query one user's roles with their join rows without loading them into the user, such as to show them a page at a time, call `joined` on the relationship. Add clauses with `query`, then call `get`, `first`, `paginate`, `simple_paginate`, or `cursor`:
 
@@ -658,12 +675,23 @@ let roles = user
     .await?;
 ```
 
+`find` and `find_or_fail` read one related model with its row, by the model's key. `find` returns `None` when the user isn't linked to the role:
+
+```rust
+let expires_at = user
+    .roles()
+    .joined()
+    .find(2)
+    .await?
+    .and_then(|role| role.join.expires_at);
+```
+
 `user.roles().get()` still returns plain roles.
 
 <a name="filtering-by-join-row-columns"></a>
 ### Filtering and ordering by join-row columns
 
-`JoinRow` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, and `with_count`. A scope on the join row names a filter you use often:
+`JoinRow` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, and `with_count`. A scope on the join row names a filter you use often, and a method on the join row checks one row you've loaded:
 
 ```rust
 use laravel::db::Condition;
@@ -672,6 +700,12 @@ impl Membership {
     /// Memberships that haven't expired.
     pub fn current() -> Condition {
         Membership::expires_at.is_null() | Membership::expires_at.gt(laravel::now())
+    }
+
+    /// Whether this membership hasn't expired.
+    pub fn is_current(&self) -> bool {
+        self.expires_at
+            .is_none_or(|expires_at| expires_at > laravel::now().timestamp())
     }
 }
 
@@ -683,30 +717,94 @@ let user = User::query()
 let admins = User::query().has_where(User::roles, Role::name.eq("admin") & Membership::current()).get().await?;
 ```
 
+After `user.load(User::roles)`, as in the `show` handler above, `is_current` picks out the expired roles:
+
+```rust
+let expired: Vec<&str> = user
+    .roles
+    .iter()
+    .filter(|role| !role.join.is_current())
+    .map(|role| role.name.as_str())
+    .collect();
+```
+
+To check one user's role without loading their roles, such as in a policy, filter the relationship's query:
+
+```rust
+let is_admin = user
+    .roles()
+    .query()
+    .filter(Role::name.eq("admin") & Membership::current())
+    .exists()
+    .await?;
+```
+
+`latest`, `oldest`, `pluck`, and `value` take join-row columns too:
+
+```rust
+let newest: Vec<String> = user
+    .roles()
+    .query()
+    .latest(Membership::created_at)
+    .pluck(Role::name)
+    .await?;
+```
+
 A query that doesn't join the table, such as `Role::query().filter(Membership::current())`, compiles but fails in the database, because the table isn't in the query.
 
 <a name="writing-join-row-columns"></a>
 ### Writing join-row columns
 
-To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, pair the related model with `joined!`, followed by the join row's name and its columns. The compiler checks each column's name and the type of its value, and a relationship takes only the values of its own join row:
+To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, pair the related model with `joined!`, followed by the join row's name and its columns. The compiler checks each column's name and the type of its value, and a relationship takes only the values of its own join row. As in a struct literal, a variable with the column's name may stand alone, as `level` does here:
 
 ```rust
 use laravel::model::joined;
+use laravel::validation::Valid;
 
-pub async fn grant(user: User, role: Role) -> laravel::Result<Redirect> {
+#[laravel::form]
+#[validate(anyone)]
+pub struct GrantRole {
+    pub level: String,
+}
+
+pub async fn grant(user: User, role: Role, Valid(GrantRole { level }): Valid<GrantRole>) -> laravel::Result<Redirect> {
     user.roles()
-        .attach((&role, joined!(Membership { level: "member", expires_at: laravel::now().plus(30.days()) })))
+        .attach((&role, joined!(Membership { level, expires_at: laravel::now().plus(30.days()) })))
         .await?;
 
     Ok(Redirect::back())
 }
 ```
 
+`sync` takes a list of pairs, one per role, and `update_join_row` takes the role and its values:
+
 ```rust
+user.roles()
+    .sync([
+        (1, joined!(Membership { level: "owner", expires_at: None })),
+        (2, joined!(Membership { level: "member", expires_at: laravel::now().plus(7.days()) })),
+    ])
+    .await?;
+
 user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
 ```
 
-`attach` fails before its query when a join row would lack a column that isn't an `Option`, `#[default]`, or a timestamp, such as `level` above, and the error names the column.
+A write that inserts join rows, such as `attach`, `sync`, `toggle`, or a [factory's `has`](factories.md#belongs-to-many), fails before its query when a row would lack a column that isn't an `Option`, `#[default]`, or a timestamp, such as `level` above. The error names the column.
+
+A create through the relationship, such as `create!(user.roles() { name: "Billing" })`, can't give the join row values, so it fails the same way when the join row has a required column. Create the role, then attach it, in a [transaction](database.md#transactions), so a failed attach doesn't leave the role behind:
+
+```rust
+use laravel::db;
+use laravel::model::create;
+
+let role = db::transaction(async |_| {
+    let role = create!(Role { name: "Billing" }).await?;
+    user.roles().attach((&role, joined!(Membership { level: "owner" }))).await?;
+
+    Ok(role)
+})
+.await?;
+```
 
 <a name="serializing-relationships"></a>
 ## Serializing relationships

@@ -294,6 +294,17 @@ let post = Post::factory()
     .await?;
 ```
 
+When the relationship has a [join row](model-relationships.md#reading-join-row-columns), such as `BelongsToMany<Role, Membership>`, pass its values with `joined!` instead. The join row's required columns, such as `level`, need a value here, as they do in `attach`:
+
+```rust
+use laravel::model::joined;
+
+let user = User::factory()
+    .has(User::roles, (Role::factory(), joined!(Membership { level: "owner" })))
+    .create()
+    .await?;
+```
+
 <a name="recycling-models"></a>
 ### Recycling models
 

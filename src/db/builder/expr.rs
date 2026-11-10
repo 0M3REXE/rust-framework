@@ -1366,7 +1366,8 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 
 /// The column [`latest`](Builder::latest) and [`oldest`](Builder::oldest) order by: a name on a
 /// [`db::table`](super::table) query, or a column of the query's model on a model query, such as
-/// `Post::created_at`.
+/// `Post::created_at`. The query of a `#[belongs_to_many]` relation's related models also takes a
+/// column of its [`JoinRow`](crate::model::JoinRow), such as `Membership::created_at`.
 ///
 /// ```no_run
 /// # use laravel::model::model;
@@ -1386,7 +1387,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't order this query by recency",
-    label = "expected a column of the query's model, or a column name on a `db::table` query",
+    label = "expected a column of the query's model or of a join row, or a column name on a `db::table` query",
     note = "on a model query, pass the model's column, such as `Post::created_at`"
 )]
 pub trait OrderColumn<M> {

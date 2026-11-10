@@ -1,6 +1,7 @@
 //! Join rows: the columns of a `#[belongs_to_many]` relation's join table, which the related models
 //! that a query loads hold beside them.
 
+use std::borrow::Borrow;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
@@ -11,8 +12,9 @@ use futures_util::TryStreamExt;
 use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
-use super::Model;
+use super::query::key_is;
 use super::relation::{Loader, load_all};
+use super::{Model, ModelNotFound};
 use crate::Result;
 use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, Values, col};
 use crate::pagination::{Paginate, Paginator, SimplePaginator};
@@ -266,7 +268,8 @@ impl<J> From<JoinValues<J>> for Values {
 /// Build the [`JoinValues`] of a join row from `column: value` pairs, for the writes of a
 /// `#[belongs_to_many]` relation with that join row: `attach`, `sync`, `toggle`,
 /// `update_join_row`, and a factory's `has`. The compiler checks each column's name and the type
-/// of its value, and a relation takes only the values of its own join row.
+/// of its value, and a relation takes only the values of its own join row. As in a struct
+/// literal, a variable named after its column may stand alone, as `level` does here:
 ///
 /// ```no_run
 /// # use laravel::model::{BelongsToMany, JoinRow, model};
@@ -274,10 +277,10 @@ impl<J> From<JoinValues<J>> for Values {
 /// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub level: String, pub expires_at: Option<Timestamp> }
 /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
 /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
-/// # async fn example(user: User, role: Role) -> laravel::Result<()> {
+/// # async fn example(user: User, role: Role, level: String) -> laravel::Result<()> {
 /// use laravel::model::joined;
 ///
-/// user.roles().attach((&role, joined!(Membership { level: "member", expires_at: laravel::now() }))).await?;
+/// user.roles().attach((&role, joined!(Membership { level, expires_at: laravel::now() }))).await?;
 /// user.roles().update_join_row(&role, joined!(Membership { expires_at: None })).await?;
 /// # Ok(()) }
 /// ```
@@ -328,8 +331,16 @@ impl<J> From<JoinValues<J>> for Values {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __model_joined {
-    ($row:path { $($column:ident : $value:expr),* $(,)? }) => {
-        $crate::model::JoinValues::<$row>::from(<$row>::__join_values() $(.$column($value))*)
+    (@value $column:ident : $value:expr) => {
+        $value
+    };
+    (@value $column:ident) => {
+        $column
+    };
+    ($row:path { $($column:ident $(: $value:expr)?),* $(,)? }) => {
+        $crate::model::JoinValues::<$row>::from(
+            <$row>::__join_values() $(.$column($crate::__model_joined!(@value $column $(: $value)?)))*
+        )
     };
 }
 
@@ -485,6 +496,46 @@ impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
             let rows = row.await?.into_iter().collect();
             Ok(loaded(loaders, rows, location).await?.pop())
         }
+    }
+
+    /// The related model whose key is `key`, with its join row, or `None` when the parent isn't
+    /// linked to it.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{BelongsToMany, JoinRow, model};
+    /// # use laravel::time::Timestamp;
+    /// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+    /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64 }
+    /// # async fn example(user: User, role: Role) -> laravel::Result<()> {
+    /// let expires_at = user.roles().joined().find(role.id).await?.and_then(|role| role.join.expires_at);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn find<K: Borrow<N::Key> + IntoExpr>(
+        &self,
+        key: K,
+    ) -> impl Future<Output = Result<Option<Joined<N, J>>>> + Send + use<N, J, K> {
+        Self::new(self.query.clone().filter(key_is::<N>(key))).first()
+    }
+
+    /// The related model whose key is `key`, with its join row.
+    ///
+    /// # Errors
+    /// Fails with [`ModelNotFound`], a 404, when the parent isn't linked to the model. Also fails
+    /// when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn find_or_fail<K: Borrow<N::Key> + IntoExpr>(
+        &self,
+        key: K,
+    ) -> impl Future<Output = Result<Joined<N, J>>> + Send + use<N, J, K> {
+        let location = Location::caller();
+        let missing = ModelNotFound::new::<N>(key.borrow());
+        let found = self.find(key);
+        async move { found.await?.ok_or_else(|| crate::Error::from(missing).at(location)) }
     }
 
     /// Count the related models, then fetch the requested page of `per_page` of them with their

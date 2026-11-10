@@ -258,7 +258,19 @@ impl<M, T, V: ComparableTo<T>> InOrderOfColumn<V> for Column<M, T> {
     }
 }
 
-impl<M: Model, T: Decode> OrderColumn<M> for Column<M, T> {
+/// A type whose columns a query of model `M` can name: `M` itself, or a
+/// [`JoinRow`](super::JoinRow), whose table the query of a relation's related models joins.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a column of `{Self}` isn't a column of a `{M}` query",
+    label = "expected a column of `{M}`, or of a join row",
+    note = "pass a column of the query's model, or of the join row of the relation whose related models it queries"
+)]
+pub trait QueryTable<M> {}
+
+impl<M: Model> QueryTable<M> for M {}
+
+impl<M: Model, C: QueryTable<M>, T: Decode> OrderColumn<M> for Column<C, T> {
     fn __order(self, direction: Direction) -> Order {
         self.order(direction)
     }

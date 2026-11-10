@@ -1654,6 +1654,25 @@ async fn join_row_columns_filter_and_order_queries_that_join_the_table() -> lara
             .await?;
         assert_eq!(newest, ["editor", "admin"]);
 
+        let linked: Vec<Timestamp> = taylor
+            .roles()
+            .query()
+            .oldest(Membership::created_at)
+            .pluck(Membership::created_at)
+            .await?;
+        assert_eq!(
+            linked,
+            [at("2026-01-01T00:00:00Z"), at("2026-02-01T00:00:00Z")],
+            "the join row's created_at, not the role's"
+        );
+        let until = taylor
+            .roles()
+            .query()
+            .filter(Role::name.eq("editor"))
+            .value(Membership::expires_at)
+            .await?;
+        assert_eq!(until, Some(Some(at("2026-12-01T00:00:00Z"))));
+
         Ok(())
     })
     .await
@@ -1678,12 +1697,13 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
             Ok(roles.into_iter().map(|role| (role.id, role.join)).collect())
         };
 
+        let level = "member";
         james
             .roles()
             .attach((
                 1,
                 joined!(Membership {
-                    level: "member",
+                    level,
                     expires_at: laravel::now()
                 }),
             ))
@@ -1752,7 +1772,12 @@ async fn attach_fails_before_the_query_when_a_join_row_lacks_a_required_column()
             let james = User::find_or_fail(3).await?;
 
             let error = james.roles().attach(1).await.unwrap_err();
-            assert!(error.to_string().contains("without `level`"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("without `level`; pass it with `joined!`, as in `attach((&role, joined!(Membership { level: .. })))`"),
+                "{error}"
+            );
             let error = james
                 .roles()
                 .attach([
@@ -1812,6 +1837,16 @@ async fn joined_queries_return_related_models_with_their_join_rows() -> laravel:
                 .await?;
             assert_eq!(page.last_page(), 2);
             assert_eq!(levels(page.items()), [("admin".into(), "owner".into())]);
+
+            let editor = taylor.roles().joined().find(2).await?.unwrap();
+            assert_eq!((editor.name.as_str(), editor.join.level.as_str()), ("editor", "member"));
+            let abigail = User::find_or_fail(2).await?;
+            assert!(
+                abigail.roles().joined().find(1).await?.is_none(),
+                "admin exists, but Abigail isn't linked to it"
+            );
+            let error = abigail.roles().joined().find_or_fail(1).await.unwrap_err();
+            assert_eq!(error.status(), 404);
 
             let streamed: Vec<Joined<Role, Membership>> = taylor.roles().joined().cursor().try_collect().await?;
             assert_eq!(streamed.len(), 2);

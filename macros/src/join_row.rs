@@ -102,6 +102,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
+        impl<__LaravelModel: #laravel::Model> #laravel::QueryTable<__LaravelModel> for #name {}
+
         impl #name {
             #(#constants)*
 
