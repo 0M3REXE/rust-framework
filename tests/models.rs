@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use laravel::auth::{Access, Authenticatable, RememberToken, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{self, Value};
+use laravel::crypt::{Cipher, Encrypted, Encrypter};
+use laravel::db::{self, Json, Value};
 use laravel::hash::{Password, PasswordHash};
 use laravel::model::{BelongsTo, Draft, Fill, Hooks, ModelNotFound, create, model, update};
 use laravel::str::Uuid;
@@ -1795,6 +1796,169 @@ async fn find_or_create_functions_create_from_the_conditions_equalities_and_the_
             error.to_string(),
             "can't create a `User` without `email`",
             "an `or` only filters"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[model]
+#[derive(PartialEq)]
+pub struct Vault {
+    pub id: i64,
+    #[serde(skip)]
+    pub token: Encrypted<String>,
+    #[serde(skip)]
+    pub codes: Option<Encrypted<Json<Vec<String>>>>,
+}
+
+fn vaults_app(key: &str, previous_keys: &[&str]) -> Application {
+    let (key, previous_keys) = (
+        key.to_owned(),
+        previous_keys.iter().map(|key| key.to_string()).collect(),
+    );
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.app.key = Some(key);
+            config.app.previous_keys = previous_keys;
+            config.database.default = "app".into();
+            config.database.add_connection("app", connection());
+        })
+        .create()
+}
+
+async fn create_vaults() -> laravel::Result<()> {
+    db::default_connection()?
+        .schema()
+        .create("vaults", |table| {
+            table.id();
+            table.text("token");
+            table.text("codes").nullable();
+        })
+        .await
+}
+
+#[tokio::test]
+async fn encrypted_columns_store_ciphertext_as_laravel_classic_does() -> laravel::Result<()> {
+    let key = Encrypter::generate_key(Cipher::Aes256Cbc);
+    let app = vaults_app(&key, &[]);
+
+    app.scope(async || {
+        create_vaults().await?;
+        let vault = create!(Vault {
+            token: "ghp_secret",
+            codes: Json(vec!["7f3a".to_string(), "91c2".to_string()])
+        })
+        .await?;
+        let empty = create!(Vault { token: "ghp_other" }).await?;
+
+        // The columns hold ciphertext, which Classic's `encrypted` and `encrypted:array` casts read:
+        // the string's own text, and the list's JSON.
+        let (token, codes) = db::table("vaults")
+            .filter(db::col("id").eq(vault.id))
+            .select(["token", "codes"])
+            .first::<(String, Option<String>)>()
+            .await?
+            .unwrap();
+        let encrypter = Encrypter::new(&key, Cipher::Aes256Cbc)?;
+        assert!(!token.contains("ghp_secret"));
+        assert_eq!(encrypter.decrypt_string(&token)?, "ghp_secret");
+        assert_eq!(encrypter.decrypt_string(&codes.unwrap())?, r#"["7f3a","91c2"]"#);
+        assert_eq!(
+            db::table("vaults")
+                .filter(db::col("id").eq(empty.id))
+                .value::<String>("codes")
+                .await?,
+            None
+        );
+
+        let found = Vault::find_or_fail(vault.id).await?;
+        assert_eq!(found, vault);
+        assert_eq!(&*found.token, "ghp_secret");
+        assert_eq!(found.codes.as_ref().unwrap().len(), 2);
+        assert!(!found.token.uses_previous_key());
+        assert_eq!(Vault::find_or_fail(empty.id).await?.codes, None);
+
+        let shown = format!("{found:?}");
+        assert!(!shown.contains("ghp_secret") && !shown.contains("7f3a"), "{shown}");
+        assert_eq!(serde_json::to_value(&found)?, json!({ "id": vault.id }));
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn encrypted_columns_move_to_the_current_key_when_set_again() -> laravel::Result<()> {
+    let (old_key, key) = (
+        Encrypter::generate_key(Cipher::Aes256Cbc),
+        Encrypter::generate_key(Cipher::Aes256Cbc),
+    );
+    let old = Encrypter::new(&old_key, Cipher::Aes256Cbc)?;
+    let current = Encrypter::new(&key, Cipher::Aes256Cbc)?;
+    let app = vaults_app(&key, &[&old_key]);
+
+    app.scope(async || {
+        create_vaults().await?;
+        db::table("vaults")
+            .insert(db::values! {
+                token: old.encrypt_string("ghp_old")?,
+                codes: old.encrypt_string(r#"["7f3a"]"#)?,
+            })
+            .await?;
+        let mut vault = Vault::query().first().await?.unwrap();
+        assert!(vault.token.uses_previous_key());
+        assert_eq!(&*vault.token, "ghp_old");
+        assert_eq!(**vault.codes.as_ref().unwrap(), Json(vec!["7f3a".to_string()]));
+
+        // Setting the value again encrypts it with the current key...
+        let (token, codes) = ((*vault.token).clone(), vault.codes.clone().map(Encrypted::into_inner));
+        update!(vault { token, codes }).await?;
+        let stored = db::table("vaults").value::<String>("token").await?.unwrap();
+        assert_eq!(current.decrypt_string(&stored)?, "ghp_old");
+        let codes = db::table("vaults").value::<String>("codes").await?.unwrap();
+        assert_eq!(current.decrypt_string(&codes)?, r#"["7f3a"]"#);
+        assert!(!Vault::find_or_fail(vault.id).await?.token.uses_previous_key());
+
+        // ...and once it uses the current key, setting the same value writes nothing.
+        let (_, unchanged) = statements(async || {
+            update!(vault {
+                token: "ghp_old",
+                codes: Json(vec!["7f3a".to_string()])
+            })
+            .await?;
+            Ok(())
+        })
+        .await?;
+        assert_eq!(unchanged, Vec::<String>::new());
+        assert_eq!(db::table("vaults").value::<String>("token").await?.unwrap(), stored);
+
+        let (_, changed) = statements(async || update!(vault { token: "ghp_new" }).await).await?;
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert_eq!(&*Vault::find_or_fail(vault.id).await?.token, "ghp_new");
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn encrypted_columns_that_no_key_decrypts_fail_the_query() -> laravel::Result<()> {
+    let app = vaults_app(&Encrypter::generate_key(Cipher::Aes256Cbc), &[]);
+    let stranger = Encrypter::new(Encrypter::generate_key(Cipher::Aes256Cbc), Cipher::Aes256Cbc)?;
+
+    app.scope(async || {
+        create_vaults().await?;
+        db::table("vaults")
+            .insert(db::values! { token: stranger.encrypt_string("ghp_lost")? })
+            .await?;
+
+        let error = Vault::query().first().await.unwrap_err().to_string();
+        assert!(
+            error.contains("token") && error.contains("The MAC is invalid."),
+            "{error}"
         );
 
         Ok(())

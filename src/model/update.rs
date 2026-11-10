@@ -220,6 +220,7 @@ pub(super) async fn save<M: Model>(
     arithmetic: Vec<Arithmetic>,
     location: &'static Location<'static>,
 ) -> Result<()> {
+    (M::META.keep_ciphertexts)(model, &before);
     let changes = Changes::between(before, model.clone());
     if changes.is_empty() {
         return Ok(());

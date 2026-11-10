@@ -101,6 +101,8 @@ pub(crate) struct Column {
     pub(crate) is_key: bool,
     /// Whether the field is marked `#[default]`, so the database has a value for it.
     pub(crate) default: bool,
+    /// Whether the field's type is an `Encrypted`, or an `Option` of one.
+    pub(crate) encrypted: bool,
 }
 
 pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<TokenStream> {
@@ -169,6 +171,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     });
     let created_at = stamp(&columns, "created_at");
     let updated_at = stamp(&columns, "updated_at");
+    let encrypted = columns
+        .iter()
+        .filter(|column| column.encrypted)
+        .map(|column| &column.ident);
     let decoded = columns
         .iter()
         .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: __laravel_row.try_get::<#ty>(#name)?))
@@ -318,6 +324,12 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 columns: &[#(#fields_meta),*],
                 created_at: #created_at,
                 updated_at: #updated_at,
+                keep_ciphertexts: |__laravel_model, __laravel_before| {
+                    #(::laravel::crypt::__KeepCiphertext::__keep(
+                        &mut __laravel_model.#encrypted,
+                        &__laravel_before.#encrypted,
+                    );)*
+                },
             };
 
             #lookup
@@ -629,6 +641,7 @@ impl Column {
             name: name.unwrap_or_else(|| LitStr::new(&field_name, ident.span())),
             ty: field.ty.to_token_stream(),
             optional: syntax::option_inner(&field.ty).is_some(),
+            encrypted: secret(&field.ty).is_some_and(|secret| secret == "Encrypted"),
             ident,
             is_key,
             default,
@@ -832,19 +845,25 @@ fn check_name(field: &Field) -> syn::Result<()> {
     Ok(())
 }
 
-/// Fail for a `PasswordHash` or `RememberToken` field that the struct's `Serialize` would write.
-/// Neither type implements `Serialize`, and serde's own error suggests deriving it for them.
-fn reject_serialized_secret(field: &Field) -> syn::Result<()> {
-    let ty = syntax::option_inner(&field.ty).unwrap_or(&field.ty);
+/// The `PasswordHash`, `RememberToken`, or `Encrypted` that a field's type names, alone or in an
+/// `Option`.
+fn secret(ty: &syn::Type) -> Option<&Ident> {
+    let ty = syntax::option_inner(ty).unwrap_or(ty);
     let syn::Type::Path(path) = ty else {
-        return Ok(());
+        return None;
     };
-    let Some(secret) = path
-        .path
-        .segments
-        .last()
-        .filter(|segment| segment.ident == "PasswordHash" || segment.ident == "RememberToken")
-    else {
+
+    path.path.segments.last().map(|segment| &segment.ident).filter(|ident| {
+        ["PasswordHash", "RememberToken", "Encrypted"]
+            .iter()
+            .any(|name| ident == name)
+    })
+}
+
+/// Fail for a `PasswordHash`, `RememberToken`, or `Encrypted` field that the struct's `Serialize`
+/// would write. None of them implements `Serialize`, and serde's own error suggests deriving it.
+fn reject_serialized_secret(field: &Field) -> syn::Result<()> {
+    let Some(secret) = secret(&field.ty) else {
         return Ok(());
     };
     let skipped = field
@@ -863,15 +882,17 @@ fn reject_serialized_secret(field: &Field) -> syn::Result<()> {
         return Ok(());
     }
 
-    let ident = field.ident.as_ref().expect("named fields have names");
-    Err(syn::Error::new_spanned(
-        &field.ty,
+    let ident = field.ident.as_ref().expect("named fields have names").unraw();
+    let message = if secret == "Encrypted" {
         format!(
-            "`{}` holds a `{}`, which never leaves the server: mark the field `#[serde(skip)]`",
-            ident.unraw(),
-            secret.ident
-        ),
-    ))
+            "`{ident}` is encrypted, so its value stays on the server: mark the field `#[serde(skip)]`, and send \
+             the value yourself where a page needs it"
+        )
+    } else {
+        format!("`{ident}` holds a `{secret}`, which never leaves the server: mark the field `#[serde(skip)]`")
+    };
+
+    Err(syn::Error::new_spanned(&field.ty, message))
 }
 
 /// The derives that `#[model]` and `#[join_row]` add to their struct, with the serde crate that
@@ -1064,6 +1085,11 @@ mod tests {
                 "",
                 "struct User { id: i64, remember_token: Option<auth::RememberToken> }",
                 "`remember_token` holds a `RememberToken`",
+            ),
+            (
+                "",
+                "struct User { id: i64, github_token: Option<crypt::Encrypted<String>> }",
+                "`github_token` is encrypted, so its value stays on the server: mark the field `#[serde(skip)]`",
             ),
             ("table = 1", "struct User { id: i64 }", "`table` is a string"),
             (

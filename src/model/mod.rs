@@ -489,6 +489,9 @@ pub struct Meta<M: Model> {
     pub created_at: Option<Stamp<M>>,
     /// The column that holds when the row last changed, if the model has one.
     pub updated_at: Option<Stamp<M>>,
+    /// Give each [`Encrypted`](crate::crypt::Encrypted) column of a model the ciphertext it had
+    /// before an update, when the update set the value it already encrypts.
+    pub keep_ciphertexts: fn(&mut M, &M),
 }
 
 /// A column of a [`Meta`], with how to read its value from a model.

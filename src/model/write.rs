@@ -69,7 +69,9 @@ impl<M: FillTarget, T: FillRef<M> + Sync> Fill<M> for &T {
 /// - a `Zoned`, such as `laravel::now()`, or a `&Zoned` for a `Timestamp` column;
 /// - a `String`, `&str`, `&String`, [`Password`], or `&Password` for a [`PasswordHash`] column,
 ///   which stores its hash;
-/// - a `String`, `&str`, or `&String` for a [`RememberToken`] column.
+/// - a `String`, `&str`, or `&String` for a [`RememberToken`] column;
+/// - the plain value, or a reference to one, for an [`Encrypted`](crate::crypt::Encrypted) column,
+///   which stores its ciphertext, and a `&str` for an `Encrypted<String>` column.
 ///
 /// An `Option<T>` column takes each of these, or an `Option` of a reference to a `T`, a `&str`, a
 /// `&[u8]`, or a `Zoned`, such as `profile.nickname.as_deref()` or `verified.then(laravel::now)`.
@@ -78,7 +80,7 @@ impl<M: FillTarget, T: FillRef<M> + Sync> Fill<M> for &T {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, or a `String` for `RememberToken`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
+    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, a `String` for `RememberToken`, or the plain value for `Encrypted<T>`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
@@ -243,7 +245,7 @@ impl FillValue<Option<Timestamp>> for Option<Zoned> {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, or a `String` for `RememberToken`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
+    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, a `String` for `RememberToken`, or the plain value for `Encrypted<T>`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]
