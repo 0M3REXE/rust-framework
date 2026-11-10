@@ -65,10 +65,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 use self::guard::ErasedRequestUser;
@@ -88,7 +86,7 @@ pub use self::verification::__VerifiedUser;
 pub(crate) use self::verification::verify_of;
 pub use self::verification::{EmailVerification, InvalidVerificationLink, MustVerifyEmail, VerificationEmail};
 use crate::container::{Container, Services};
-use crate::crypt::Encrypter;
+use crate::crypt::{Encrypter, hmac};
 use crate::error::Result;
 use crate::hash::PasswordHash;
 use crate::http::Request;
@@ -202,10 +200,7 @@ pub(crate) const INTENDED: &str = "url.intended";
 
 /// A keyed hash of `value`, in hex.
 fn sign(key: &[u8], value: &[u8]) -> String {
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
-    mac.update(value);
-
-    hex::encode(mac.finalize().into_bytes())
+    hmac::sign(key, [value])
 }
 
 /// Whether `signature` is [`sign`]'s hash of `value` with the application's current key or a
@@ -973,5 +968,19 @@ pub mod __private {
         fn verify(&mut self) {
             *self = Some(crate::now());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signs_with_hmac_sha256_in_hex() {
+        // RFC 4231, test case 2...
+        assert_eq!(
+            sign(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
     }
 }
