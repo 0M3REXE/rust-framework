@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::future::BoxFuture;
 
+use super::join_row::{JoinColumn, JoinItem};
 use super::loaded::Slot;
 use super::query::__query;
 use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent};
@@ -229,7 +230,7 @@ impl<N: Model> RelationQuery for Builder<N> {
     }
 }
 
-impl<P: Model, N: Model> RelationQuery for ManyToMany<P, N> {
+impl<P: Model, N: Model, J: 'static> RelationQuery for ManyToMany<P, N, J> {
     type Related = N;
 
     fn __through(self, create: CreateBuilder<N>) -> CreateBuilder<N> {
@@ -738,6 +739,12 @@ pub struct JoinTable {
     pub parent_column: &'static str,
     /// The column that holds the related model's key.
     pub related_column: &'static str,
+    /// The columns of the relation's [`JoinRow`](super::JoinRow), or none.
+    pub columns: &'static [JoinColumn],
+    /// The join row's column that holds when the row was inserted, if it has one.
+    pub created_at: Option<&'static str>,
+    /// The join row's column that holds when the row last changed, if it has one.
+    pub updated_at: Option<&'static str>,
 }
 
 /// A relation field, as `#[model]` declares it. `K` is the type of the key the parent and related
@@ -893,10 +900,10 @@ where
     }
 
     /// Put each parent's related models into its field. Parents that share a key get copies.
-    fn distribute(&self, parents: &mut [&mut P], rows: Vec<(K, N)>) -> Result<()> {
-        let mut related: HashMap<K, Vec<N>> = HashMap::new();
-        for (key, model) in rows {
-            related.entry(key).or_default().push(model);
+    fn distribute(&self, parents: &mut [&mut P], rows: Vec<(K, N, S::Join)>) -> Result<()> {
+        let mut related: HashMap<K, Vec<(N, S::Join)>> = HashMap::new();
+        for (key, model, join) in rows {
+            related.entry(key).or_default().push((model, join));
         }
         let mut sharing: HashMap<K, usize> = HashMap::new();
         for key in parents.iter().filter_map(|parent| (self.parent_key)(parent)) {
@@ -930,7 +937,7 @@ where
         location: &'static Location<'static>,
     ) -> Result<()> {
         let keys = self.keys(parents);
-        let rows = related_rows(self.related(query), self.through(), keys, location).await?;
+        let rows = related_rows::<N, K, S::Join>(self.related(query), self.through(), keys, location).await?;
         self.distribute(parents, rows).map_err(|error| error.at(location))
     }
 
@@ -1085,7 +1092,14 @@ where
     }
 
     fn put(&self, parent: &mut P, related: Vec<N>) -> Result<()> {
-        (self.field)(parent).fill(related, self.name)
+        let rows = related
+            .into_iter()
+            .map(|model| Some((model, S::Join::__unwritten()?)))
+            .collect::<Option<Vec<_>>>();
+        match rows {
+            Some(rows) => (self.field)(parent).fill(rows, self.name),
+            None => Ok(()),
+        }
     }
 
     fn sets_parent(&self) -> bool {
@@ -1113,14 +1127,14 @@ where
     }
 }
 
-/// The rows of `query` whose `through` column holds one of `keys`, each with that key, and with
-/// the query's own relations loaded.
-async fn related_rows<N: Model, K>(
+/// The rows of `query` whose `through` column holds one of `keys`, each with that key and its join
+/// row, and with the query's own relations loaded.
+async fn related_rows<N: Model, K, J: JoinItem<N>>(
     query: Builder<N>,
     through: Expr,
     keys: Vec<K>,
     location: &'static Location<'static>,
-) -> Result<Vec<(K, N)>>
+) -> Result<Vec<(K, N, J)>>
 where
     K: Clone + Decode + IntoExpr + Send + 'static,
 {
@@ -1130,6 +1144,7 @@ where
     let loaders = query.eager.clone();
     let mut rows = query.model_rows().called_at(location);
     rows.select.columns.push(through.clone().alias(THROUGH));
+    J::__select(&mut rows.select.columns);
     let per_parent = rows.select.limit.is_some() || rows.select.offset.is_some();
 
     let mut related = Vec::new();
@@ -1140,13 +1155,20 @@ where
         } else {
             chunk
         };
-        related.extend(chunk.get::<Related<K, N>>().await?);
+        related.extend(chunk.get::<Related<K, N, J>>().await?);
     }
 
-    let (keys, mut models): (Vec<K>, Vec<N>) = related.into_iter().map(|Related(key, model)| (key, model)).unzip();
+    let (rows, mut models): (Vec<(K, J)>, Vec<N>) = related
+        .into_iter()
+        .map(|Related(key, model, join)| ((key, join), model))
+        .unzip();
     load_all(&loaders, &mut models, location).await?;
 
-    Ok(keys.into_iter().zip(models).collect())
+    Ok(rows
+        .into_iter()
+        .zip(models)
+        .map(|((key, join), model)| (key, model, join))
+        .collect())
 }
 
 /// Apply `query`'s limit and offset to each parent's rows: number the rows of each key in the
@@ -1168,12 +1190,12 @@ fn ranked<N: Model>(mut query: Builder, through: Expr) -> Builder {
         .order_by(row)
 }
 
-/// A related model with the parent key it was found by.
-struct Related<K, N>(K, N);
+/// A related model with the parent key it was found by, and its join row.
+struct Related<K, N, J>(K, N, J);
 
-impl<K: Decode, N: Model> FromRow for Related<K, N> {
+impl<K: Decode, N: Model, J: JoinItem<N>> FromRow for Related<K, N, J> {
     fn from_row(row: &AnyRow) -> Result<Self> {
-        Ok(Self(row.try_get(THROUGH)?, N::from_row(row)?))
+        Ok(Self(row.try_get(THROUGH)?, N::from_row(row)?, J::__decode(row)?))
     }
 }
 

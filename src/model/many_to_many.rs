@@ -2,12 +2,14 @@
 //! `update_join_row`.
 
 use std::collections::{HashMap, HashSet};
+use std::marker::PhantomData;
 use std::ops::Deref;
 use std::panic::Location;
 
+use super::join_row::{JoinRow, Joined, JoinedQuery};
 use super::query::on;
 use super::relation::{AnyRelation, JoinTable};
-use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model};
+use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Source, Values, col};
 
@@ -42,10 +44,14 @@ use crate::db::{Builder, Source, Values, col};
 /// let tags: Vec<Tag> = post.tags().query().order_by(Tag::name).get().await?;
 /// # Ok(()) }
 /// ```
-pub struct ManyToMany<P: Model, N: Model> {
+///
+/// The third type parameter is the relation's [`JoinRow`], or `()`. With a join row,
+/// [`joined`](Self::joined) queries the related models with their rows.
+pub struct ManyToMany<P: Model, N: Model, J = ()> {
     table: &'static JoinTable,
     parent: P::Key,
     query: Builder<N>,
+    join: PhantomData<fn() -> J>,
 }
 
 /// The related keys that [`ManyToMany::sync`] and [`ManyToMany::toggle`] linked and unlinked.
@@ -59,7 +65,7 @@ pub struct SyncChanges<K> {
     pub updated: Vec<K>,
 }
 
-impl<P: Model, N: Model> ManyToMany<P, N> {
+impl<P: Model, N: Model, J: 'static> ManyToMany<P, N, J> {
     #[doc(hidden)]
     pub fn __new(relation: &'static dyn AnyRelation<P, N>, parent: &P) -> Self {
         let table = relation
@@ -70,6 +76,7 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
             table,
             parent: P::META.key.get(parent).clone(),
             query: relation.query(parent),
+            join: PhantomData,
         }
     }
 
@@ -137,26 +144,61 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     /// # Errors
     /// Fails on query errors, such as when a unique index on the join table already has a row.
     #[track_caller]
-    pub fn attach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<()>> + Send + use<P, N, K> {
+    pub fn attach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<()>> + Send + use<P, N, J, K> {
         self.insert_rows(join_rows(related).0, Location::caller())
     }
 
-    /// Insert a join row for each key, with its values. Rows with the same columns go in one statement.
+    /// Insert a join row for each key, with its values and timestamps. Rows with the same columns
+    /// go in one statement.
     pub(super) fn insert_rows(
         &self,
         rows: Vec<(N::Key, Option<Values>)>,
         location: &'static Location<'static>,
-    ) -> impl Future<Output = Result<()>> + Send + use<P, N> {
-        let rows: Vec<Values> = rows
+    ) -> impl Future<Output = Result<()>> + Send + use<P, N, J> {
+        let mut rows: Vec<Values> = rows
             .into_iter()
             .map(|(key, values)| self.row(key, values.as_ref()))
             .collect();
+        self.timestamps().inserting(&mut rows);
+        let missing = self.missing(&rows, location);
         let table = self.table(location);
         async move {
+            if let Some(error) = missing {
+                return Err(error);
+            }
             for rows in runs(rows) {
                 table.insert(rows).await?;
             }
             Ok(())
+        }
+    }
+
+    /// The error for the first of `rows` that lacks a column the join row requires.
+    fn missing(&self, rows: &[Values], location: &'static Location<'static>) -> Option<crate::Error> {
+        let missing: Vec<String> = rows.iter().find_map(|row| {
+            let missing: Vec<String> = self
+                .table
+                .columns
+                .iter()
+                .filter(|column| column.required && row.get(column.name).is_none())
+                .map(|column| format!("`{}`", column.name))
+                .collect();
+            (!missing.is_empty()).then_some(missing)
+        })?;
+        let message = format!(
+            "can't insert a `{}` row without {}; pass it with `db::values!`, as in `attach((&{}, db::values!(..)))`",
+            self.table.table,
+            missing.join(", "),
+            N::META.name.to_lowercase(),
+        );
+        Some(crate::abort_with(500, message).at(location))
+    }
+
+    /// The join row's timestamp columns, which inserts and updates set when the values don't.
+    const fn timestamps(&self) -> Timestamps {
+        Timestamps {
+            created_at: self.table.created_at,
+            updated_at: self.table.updated_at,
         }
     }
 
@@ -165,7 +207,7 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     /// # Errors
     /// Fails on query errors.
     #[track_caller]
-    pub fn detach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<u64>> + Send + use<P, N, K> {
+    pub fn detach<K: IntoKeys<N>>(&self, related: K) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
         let location = Location::caller();
         let keys = join_rows(related).keys();
         let delete = (!keys.is_empty()).then(|| self.rows_of(&keys, location).delete());
@@ -190,7 +232,7 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     pub fn sync<K: IntoKeys<N>>(
         &self,
         related: K,
-    ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, K> {
+    ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, J, K> {
         let wanted = join_rows(related).distinct();
         self.change(wanted, move |wanted, linked| {
             let keep: HashSet<&N::Key> = wanted.iter().map(|(key, _)| key).collect();
@@ -218,7 +260,7 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     pub fn toggle<K: IntoKeys<N>>(
         &self,
         related: K,
-    ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, K> {
+    ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, J, K> {
         let wanted = join_rows(related).distinct();
         self.change(wanted, move |wanted, linked| {
             let linked: HashSet<N::Key> = linked.into_iter().collect();
@@ -253,7 +295,7 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         &self,
         related: K,
         values: Values,
-    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, K> {
+    ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
         self.rows_of(&join_rows(related).keys(), Location::caller())
             .update(values)
     }
@@ -266,7 +308,7 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         &self,
         wanted: Vec<(N::Key, Option<Values>)>,
         decide: D,
-    ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, D>
+    ) -> impl Future<Output = Result<SyncChanges<N::Key>>> + Send + use<P, N, J, D>
     where
         D: FnOnce(&[(N::Key, Option<Values>)], Vec<N::Key>) -> SyncChanges<N::Key> + Send + 'static,
     {
@@ -301,14 +343,16 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
         }
     }
 
-    /// The parent's join rows.
+    /// The parent's join rows, whose updates set the join row's `updated_at`.
     fn table(&self, location: &'static Location<'static>) -> Builder {
         let JoinTable {
             table, parent_column, ..
         } = self.table;
-        Builder::new(on::<P>(), Source::from(*table))
+        let mut query = Builder::new(on::<P>(), Source::from(*table))
             .called_at(location)
-            .filter(col(format!("{table}.{parent_column}")).eq(self.parent.clone()))
+            .filter(col(format!("{table}.{parent_column}")).eq(self.parent.clone()));
+        query.timestamps = self.timestamps();
+        query
     }
 
     /// The parent's join rows of `keys`.
@@ -329,17 +373,38 @@ impl<P: Model, N: Model> ManyToMany<P, N> {
     }
 }
 
-impl<P: Model, N: Model> Clone for ManyToMany<P, N> {
+impl<P: Model, N: Model, J: JoinRow> ManyToMany<P, N, J> {
+    /// The related models with their join rows, as a query that returns
+    /// [`Joined`](super::Joined) items. Add clauses with [`JoinedQuery::query`]:
+    ///
+    /// ```no_run
+    /// # use laravel::model::{BelongsToMany, JoinRow, Joined, model};
+    /// # use laravel::time::Timestamp;
+    /// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+    /// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+    /// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub name: String }
+    /// # async fn example(user: User) -> laravel::Result<()> {
+    /// let roles: Vec<Joined<Role, Membership>> =
+    ///     user.roles().joined().query(|roles| roles.order_by(Role::name)).get().await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn joined(self) -> JoinedQuery<N, J> {
+        JoinedQuery::new(self.query)
+    }
+}
+
+impl<P: Model, N: Model, J> Clone for ManyToMany<P, N, J> {
     fn clone(&self) -> Self {
         Self {
             table: self.table,
             parent: self.parent.clone(),
             query: self.query.clone(),
+            join: PhantomData,
         }
     }
 }
 
-impl<P: Model, N: Model> std::fmt::Debug for ManyToMany<P, N> {
+impl<P: Model, N: Model, J> std::fmt::Debug for ManyToMany<P, N, J> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ManyToMany")
@@ -350,7 +415,7 @@ impl<P: Model, N: Model> std::fmt::Debug for ManyToMany<P, N> {
     }
 }
 
-impl<P: Model, N: Model> Deref for ManyToMany<P, N> {
+impl<P: Model, N: Model, J> Deref for ManyToMany<P, N, J> {
     type Target = Builder<N>;
 
     fn deref(&self) -> &Builder<N> {
@@ -486,6 +551,19 @@ impl<N: Model, T: IntoKeys<N>> IntoKeys<N> for (T, Values) {
         for (_, row) in &mut rows.0[start..] {
             row.get_or_insert_with(Values::new).merge(&values);
         }
+    }
+}
+
+/// A related model that a query loaded with its join row.
+impl<N: Model, J: JoinRow> IntoKeys<N> for Joined<N, J> {
+    fn __push_keys(self, rows: &mut JoinRows<N>) {
+        rows.push(N::META.key.get(&self.model).clone());
+    }
+}
+
+impl<N: Model, J: JoinRow> IntoKeys<N> for &Joined<N, J> {
+    fn __push_keys(self, rows: &mut JoinRows<N>) {
+        rows.push(N::META.key.get(&self.model).clone());
     }
 }
 

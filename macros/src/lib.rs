@@ -10,8 +10,8 @@
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
-//! - `#[laravel::model::model]`, `#[laravel::model::factory]`, `laravel::model::Fill`, and
-//!   `laravel::model::{create!, update!}`
+//! - `#[laravel::model::model]`, `#[laravel::model::factory]`, `laravel::model::{Fill, JoinRow}`,
+//!   and `laravel::model::{create!, update!}`
 //! - `#[laravel::notification]` and `#[laravel::notification::channel]`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
@@ -36,6 +36,7 @@ mod form;
 mod from_row;
 mod job;
 mod job_middleware;
+mod join_row;
 mod listener;
 mod mailable;
 mod middleware;
@@ -126,6 +127,11 @@ pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     attribute(args, input, factory::expand)
+}
+
+#[proc_macro_derive(JoinRow, attributes(join_row, column, default))]
+pub fn join_row(input: TokenStream) -> TokenStream {
+    expand(input, join_row::expand)
 }
 
 #[proc_macro_derive(Fill, attributes(fill, fills))]

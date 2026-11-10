@@ -129,6 +129,9 @@ pub(crate) struct Relation {
     /// The related model's name, such as `BlogPost`.
     related_name: String,
     optional: bool,
+    /// The `#[belongs_to_many]` field's join row, such as `Membership` in
+    /// `BelongsToMany<Role, Membership>`.
+    join: Option<TokenStream>,
     options: Vec<(String, LitStr)>,
     serde: Serde,
 }
@@ -168,6 +171,7 @@ impl Relation {
 
         let ident = field.ident.clone().expect("named fields have names");
         let (related, related_name, optional) = related(&field.ty, kind)?;
+        let join = join_row(&field.ty, kind)?;
         let field_name = ident.unraw().to_string();
         reject_rename(field, &field_name)?;
         if serde.serialize.is_some() || serde.deserialize.is_some() {
@@ -192,6 +196,7 @@ impl Relation {
             related,
             related_name,
             optional,
+            join,
             options,
             serde,
         }))
@@ -279,9 +284,10 @@ impl Relation {
         let method = if self.kind == Kind::BelongsToMany {
             let doc =
                 format!("The `{field}` relation: a query of the related models, and the writes to its join table.");
+            let join = self.join.clone().unwrap_or_else(|| quote!(()));
             quote! {
                 #[doc = #doc]
-                #vis fn #ident(&self) -> ::laravel::model::ManyToMany<Self, #related> {
+                #vis fn #ident(&self) -> ::laravel::model::ManyToMany<Self, #related, #join> {
                     ::laravel::model::ManyToMany::__new(#static_name, self)
                 }
             }
@@ -519,7 +525,32 @@ impl Relation {
                 };
                 let mut names = [parent.clone(), related_name.clone()];
                 names.sort();
-                let table = option("table", names.join("_"));
+                let model_trait = quote!(::laravel::model::Model);
+                let join_trait = quote!(::laravel::model::JoinRow);
+                let (table, columns, created_at, updated_at) = match &self.join {
+                    Some(join) => {
+                        if let Some(table) = self.option("table") {
+                            return Err(syn::Error::new_spanned(
+                                table,
+                                format!(
+                                    "`{}` reads its join table from `#[join_row(table)]` on its join row; remove `table`",
+                                    ident.unraw()
+                                ),
+                            ));
+                        }
+                        (
+                            quote!(<#join as #join_trait>::TABLE),
+                            quote!(<#join as #join_trait>::__COLUMNS),
+                            quote!(<#join as #join_trait>::__CREATED_AT),
+                            quote!(<#join as #join_trait>::__UPDATED_AT),
+                        )
+                    }
+                    None => {
+                        let table = option("table", names.join("_"));
+                        let none = quote!(::core::option::Option::None);
+                        (quote!(#table), quote!(&[]), none.clone(), none)
+                    }
+                };
                 let parent_column = option("parent_column", format!("{parent}_id"));
                 let related_column = option("related_column", format!("{related_name}_id"));
                 if parent_column.value() == related_column.value() {
@@ -534,7 +565,6 @@ impl Relation {
                     ));
                 }
                 let key_ident = &key.ident;
-                let model_trait = quote!(::laravel::model::Model);
                 quote! {
                     ::laravel::model::Definition::<#model, #related, <#model as #model_trait>::Key, #ty>::belongs_to_many(
                         #name,
@@ -542,6 +572,9 @@ impl Relation {
                             table: #table,
                             parent_column: #parent_column,
                             related_column: #related_column,
+                            columns: #columns,
+                            created_at: #created_at,
+                            updated_at: #updated_at,
                         },
                         <#model as #model_trait>::META.key.name(),
                         |__laravel_model| ::core::option::Option::Some(&__laravel_model.#key_ident),
@@ -683,7 +716,8 @@ fn related(ty: &Type, kind: Kind) -> syn::Result<(TokenStream, String, bool)> {
     let wrong = || {
         let expected = match kind {
             Kind::BelongsTo | Kind::HasOne => format!("`{0}<Model>` or `{0}<Option<Model>>`", kind.field_type()),
-            Kind::HasMany | Kind::BelongsToMany => format!("`{}<Model>`", kind.field_type()),
+            Kind::HasMany => format!("`{}<Model>`", kind.field_type()),
+            Kind::BelongsToMany => format!("`{0}<Model>` or `{0}<Model, JoinRow>`", kind.field_type()),
         };
         syn::Error::new_spanned(ty, format!("a `#[{}]` field's type is {expected}", kind.attribute()))
     };
@@ -702,4 +736,29 @@ fn related(ty: &Type, kind: Kind) -> syn::Result<(TokenStream, String, bool)> {
         .unwrap_or_default();
 
     Ok((related.to_token_stream(), name, optional))
+}
+
+/// The second type argument of a `#[belongs_to_many]` field's type, its join row.
+fn join_row(ty: &Type, kind: Kind) -> syn::Result<Option<TokenStream>> {
+    let Type::Path(path) = ty else { return Ok(None) };
+    let Some(segment) = path.path.segments.last() else {
+        return Ok(None);
+    };
+    let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return Ok(None);
+    };
+    let Some(argument) = arguments.args.iter().nth(1) else {
+        return Ok(None);
+    };
+    match (kind, argument) {
+        (Kind::BelongsToMany, syn::GenericArgument::Type(join)) => Ok(Some(join.to_token_stream())),
+        _ => Err(syn::Error::new_spanned(
+            argument,
+            format!(
+                "only a `#[belongs_to_many]` field takes a second type parameter, its join row; a `#[{}]` field's type is `{}<Model>`",
+                kind.attribute(),
+                kind.field_type()
+            ),
+        )),
+    }
 }

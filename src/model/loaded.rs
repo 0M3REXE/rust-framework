@@ -9,6 +9,7 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Model;
+use super::join_row::JoinItem;
 use crate::Result;
 
 /// Where eager loading puts what it found: one of the relation field types.
@@ -17,17 +18,20 @@ pub trait Slot<N>: Send + Sync + 'static {
     /// Whether the field holds one model, as `BelongsTo` and `HasOne` do, rather than a list.
     const HOLDS_ONE: bool = false;
 
-    /// Hold `related`, the related models of one parent, in the query's order.
+    /// The join row that the field holds with each related model, or `()`.
+    type Join: JoinItem<N>;
+
+    /// Hold `related`, the related models of one parent with their join rows, in the query's order.
     ///
     /// # Errors
     /// Fails when a relation that always has a row found none.
-    fn fill(&mut self, related: Vec<N>, relation: &'static str) -> Result<()>;
+    fn fill(&mut self, related: Vec<(N, Self::Join)>, relation: &'static str) -> Result<()>;
 
     /// Hold the number of related rows.
     fn set_count(&mut self, _count: u64) {}
 
     /// The related models the field holds, or `None` when the relation isn't loaded.
-    fn loaded_mut(&mut self) -> Option<&mut [N]>;
+    fn loaded_mut(&mut self) -> Option<Vec<&mut N>>;
 
     /// Whether the field holds a number of related rows.
     fn is_counted(&self) -> bool;
@@ -218,9 +222,10 @@ macro_rules! single {
 
         impl<N: Model> Slot<N> for $name<N> {
             const HOLDS_ONE: bool = true;
+            type Join = ();
 
-            fn fill(&mut self, related: Vec<N>, relation: &'static str) -> Result<()> {
-                let Some(model) = related.into_iter().next() else {
+            fn fill(&mut self, related: Vec<(N, ())>, relation: &'static str) -> Result<()> {
+                let Some((model, ())) = related.into_iter().next() else {
                     return Err(crate::abort_with(
                         500,
                         format!(
@@ -239,8 +244,8 @@ macro_rules! single {
                 self.count = Some(count);
             }
 
-            fn loaded_mut(&mut self) -> Option<&mut [N]> {
-                self.value.as_deref_mut().map(std::slice::from_mut)
+            fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
+                self.value.as_deref_mut().map(|model| vec![model])
             }
 
             fn is_counted(&self) -> bool {
@@ -250,9 +255,10 @@ macro_rules! single {
 
         impl<N: Model> Slot<N> for $name<Option<N>> {
             const HOLDS_ONE: bool = true;
+            type Join = ();
 
-            fn fill(&mut self, related: Vec<N>, _relation: &'static str) -> Result<()> {
-                self.value = Some(Box::new(related.into_iter().next()));
+            fn fill(&mut self, related: Vec<(N, ())>, _relation: &'static str) -> Result<()> {
+                self.value = Some(Box::new(related.into_iter().next().map(|(model, ())| model)));
                 Ok(())
             }
 
@@ -260,8 +266,8 @@ macro_rules! single {
                 self.count = Some(count);
             }
 
-            fn loaded_mut(&mut self) -> Option<&mut [N]> {
-                self.value.as_deref_mut().map(Option::as_mut_slice)
+            fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
+                self.value.as_deref_mut().map(|model| model.iter_mut().collect())
             }
 
             fn is_counted(&self) -> bool {
@@ -272,15 +278,19 @@ macro_rules! single {
 }
 
 macro_rules! list {
-    ($(#[$doc:meta])* $name:ident) => {
+    (@item $model:ident) => { $model };
+    (@item $model:ident $join:ident) => { <$join as JoinItem<$model>>::Item };
+    (@join) => { () };
+    (@join $join:ident) => { $join };
+    ($(#[$doc:meta])* $name:ident $(<$join:ident>)?) => {
         $(#[$doc])*
-        pub struct $name<T> {
-            models: Option<Vec<T>>,
+        pub struct $name<T $(, $join: JoinItem<T> = ())?> {
+            models: Option<Vec<list!(@item T $($join)?)>>,
             count: Option<u64>,
             relation: &'static str,
         }
 
-        impl<T> $name<T> {
+        impl<T $(, $join: JoinItem<T>)?> $name<T $(, $join)?> {
             #[doc(hidden)]
             #[must_use]
             pub const fn __named(relation: &'static str) -> Self {
@@ -288,7 +298,7 @@ macro_rules! list {
             }
 
             /// The loaded models, or `None` when the relation isn't loaded.
-            pub fn try_loaded(&self) -> Option<&[T]> {
+            pub fn try_loaded(&self) -> Option<&[list!(@item T $($join)?)]> {
                 self.models.as_deref()
             }
 
@@ -323,7 +333,7 @@ macro_rules! list {
                 serializer: S,
             ) -> std::result::Result<S::Ok, S::Error>
             where
-                T: Serialize,
+                list!(@item T $($join)?): Serialize,
             {
                 serialize_entries(serializer, keys, self.models.as_deref(), self.count)
             }
@@ -335,7 +345,7 @@ macro_rules! list {
                 keys: &'static [&'static str; 2],
             ) -> std::result::Result<Self, D::Error>
             where
-                T: Deserialize<'de>,
+                list!(@item T $($join)?): Deserialize<'de>,
             {
                 let (models, count) = deserialize_entries(deserializer, keys)?;
                 Ok(Self { models, count, relation })
@@ -347,11 +357,11 @@ macro_rules! list {
         /// # Panics
         /// Panics when the relation isn't loaded, with a message that names the `with` call that
         /// loads it.
-        impl<T> Deref for $name<T> {
-            type Target = [T];
+        impl<T $(, $join: JoinItem<T>)?> Deref for $name<T $(, $join)?> {
+            type Target = [list!(@item T $($join)?)];
 
             #[track_caller]
-            fn deref(&self) -> &[T] {
+            fn deref(&self) -> &Self::Target {
                 match &self.models {
                     Some(models) => models,
                     None => not_loaded(self.relation, type_name::<Self>()),
@@ -359,9 +369,9 @@ macro_rules! list {
             }
         }
 
-        impl<'a, T> IntoIterator for &'a $name<T> {
-            type Item = &'a T;
-            type IntoIter = std::slice::Iter<'a, T>;
+        impl<'a, T $(, $join: JoinItem<T>)?> IntoIterator for &'a $name<T $(, $join)?> {
+            type Item = &'a list!(@item T $($join)?);
+            type IntoIter = std::slice::Iter<'a, list!(@item T $($join)?)>;
 
             #[track_caller]
             fn into_iter(self) -> Self::IntoIter {
@@ -369,25 +379,34 @@ macro_rules! list {
             }
         }
 
-        impl<T> Default for $name<T> {
+        impl<T $(, $join: JoinItem<T>)?> Default for $name<T $(, $join)?> {
             fn default() -> Self {
                 Self::__named("")
             }
         }
 
-        impl<T: Clone> Clone for $name<T> {
+        impl<T $(, $join: JoinItem<T>)?> Clone for $name<T $(, $join)?>
+        where
+            list!(@item T $($join)?): Clone,
+        {
             fn clone(&self) -> Self {
                 Self { models: self.models.clone(), count: self.count, relation: self.relation }
             }
         }
 
-        impl<T: PartialEq> PartialEq for $name<T> {
+        impl<T $(, $join: JoinItem<T>)?> PartialEq for $name<T $(, $join)?>
+        where
+            list!(@item T $($join)?): PartialEq,
+        {
             fn eq(&self, other: &Self) -> bool {
                 self.models == other.models && self.count == other.count
             }
         }
 
-        impl<T: fmt::Debug> fmt::Debug for $name<T> {
+        impl<T $(, $join: JoinItem<T>)?> fmt::Debug for $name<T $(, $join)?>
+        where
+            list!(@item T $($join)?): fmt::Debug,
+        {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 match (&self.models, self.count) {
                     (Some(models), _) => models.fmt(formatter),
@@ -397,9 +416,12 @@ macro_rules! list {
             }
         }
 
-        impl<N: Model> Slot<N> for $name<N> {
-            fn fill(&mut self, related: Vec<N>, _relation: &'static str) -> Result<()> {
-                self.models = Some(related);
+        impl<N: Model $(, $join: JoinItem<N>)?> Slot<N> for $name<N $(, $join)?> {
+            type Join = list!(@join $($join)?);
+
+            fn fill(&mut self, related: Vec<(N, Self::Join)>, _relation: &'static str) -> Result<()> {
+                let items = related.into_iter().map(|(model, join)| <Self::Join as JoinItem<N>>::__item(model, join));
+                self.models = Some(items.collect());
                 Ok(())
             }
 
@@ -407,8 +429,9 @@ macro_rules! list {
                 self.count = Some(count);
             }
 
-            fn loaded_mut(&mut self) -> Option<&mut [N]> {
-                self.models.as_deref_mut()
+            fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
+                let models = self.models.as_mut()?;
+                Some(models.iter_mut().map(<Self::Join as JoinItem<N>>::__model_mut).collect())
             }
 
             fn is_counted(&self) -> bool {
@@ -517,5 +540,14 @@ list! {
     /// them. Dereferencing it before then panics, and [`try_loaded`](Self::try_loaded) returns
     /// `None` instead. After `with_count`, [`count`](Self::count) returns their number without
     /// loading them.
-    BelongsToMany
+    ///
+    /// The second type parameter is a [`JoinRow`](super::JoinRow), the join table's columns to
+    /// read with each related model. `BelongsToMany<Role, Membership>` derefs to a slice of
+    /// [`Joined<Role, Membership>`](super::Joined), each of which derefs to a role and holds its
+    /// row in `join`. Without it, `BelongsToMany<Tag>` derefs to a slice of tags.
+    ///
+    /// A create that writes related models through a relation with a join row, such as
+    /// `create!(User { roles: [..] })`, leaves the field unloaded, because the join rows hold
+    /// values the create didn't read. Load the relation to read them.
+    BelongsToMany<J>
 }

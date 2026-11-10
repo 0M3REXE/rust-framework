@@ -38,6 +38,7 @@ mod column;
 mod create;
 mod factory;
 mod faker;
+mod join_row;
 mod lifecycle;
 mod loaded;
 mod many_to_many;
@@ -68,6 +69,9 @@ pub(crate) use self::factory::Factories;
 pub use self::factory::{Children, Scope, Shared};
 pub use self::factory::{ChildrenQuery, Factory, ForParent, IntoChildren, IntoModels, Many};
 pub use self::faker::{FakeInteger, Faker, Unique};
+#[doc(hidden)]
+pub use self::join_row::{JoinColumn, JoinItem};
+pub use self::join_row::{JoinRow, JoinValue, Joined, JoinedQuery};
 pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
@@ -141,6 +145,8 @@ pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 /// }
 /// ```
 pub use laravel_rust_macros::Fill;
+/// Derive [`JoinRow`](trait@JoinRow) for a struct of a join table's columns.
+pub use laravel_rust_macros::JoinRow;
 /// Create models with struct syntax. It returns the model's create builder, so `.quietly()`
 /// chains, and awaiting it inserts the row and returns the model.
 ///

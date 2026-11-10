@@ -1,0 +1,437 @@
+//! Join rows: the columns of a `#[belongs_to_many]` relation's join table, which the related models
+//! that a query loads hold beside them.
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::ops::Deref;
+use std::panic::Location;
+use std::sync::Arc;
+
+use futures_util::TryStreamExt;
+use futures_util::stream::BoxStream;
+use serde::{Deserialize, Serialize};
+
+use super::Model;
+use super::relation::{Loader, load_all};
+use crate::Result;
+use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, col};
+use crate::pagination::{Paginate, Paginator, SimplePaginator};
+use crate::time::{Timestamp, Zoned};
+
+/// The columns of a join table that a `#[belongs_to_many]` relation reads with its related
+/// models, such as when a user's role expires. Derive it on a struct with a field per column, and
+/// name the struct as the relation field's second type parameter:
+///
+/// ```no_run
+/// use laravel::model::{BelongsToMany, JoinRow, model};
+/// use laravel::time::Timestamp;
+///
+/// #[derive(Clone, Debug, JoinRow)]
+/// #[join_row(table = "role_user")]
+/// pub struct Membership {
+///     pub expires_at: Option<Timestamp>,
+///     pub created_at: Timestamp,
+///     pub updated_at: Timestamp,
+/// }
+///
+/// #[model]
+/// #[derive(Clone)]
+/// pub struct User {
+///     pub id: i64,
+///     #[belongs_to_many]
+///     pub roles: BelongsToMany<Role, Membership>,
+/// }
+///
+/// #[model]
+/// #[derive(Clone)]
+/// pub struct Role {
+///     pub id: i64,
+///     pub name: String,
+/// }
+///
+/// # async fn example() -> laravel::Result<()> {
+/// let user = User::query().with(User::roles).find_or_fail(1).await?;
+/// for role in &user.roles {
+///     println!("{} until {:?}", role.name, role.join.expires_at);
+/// }
+/// # Ok(()) }
+/// ```
+///
+/// The table is the struct's name in snake case, such as `role_user` for `RoleUser`, or the one
+/// that `#[join_row(table = "..")]` names. `#[column("..")]` reads a field from another column,
+/// and `#[default]` marks a column with a database default. The derive adds a typed
+/// [`Column`](super::Column) constant per field, such as `Membership::expires_at`, which filters
+/// and orders the queries that join the table: the relation's own query, the clauses of an eager
+/// load, `has_where`, and `with_count`.
+///
+/// A `created_at` or `updated_at` field gets `laravel::now()` when `attach` and `sync` insert a
+/// join row, and `updated_at` gets a new value when `update_join_row` and `sync` change one,
+/// unless the values set it. `attach` fails before the query when a join row lacks a column
+/// that isn't an `Option`, `#[default]`, or a timestamp.
+pub trait JoinRow: Clone + Send + Sync + 'static {
+    /// The join table.
+    const TABLE: &'static str;
+
+    #[doc(hidden)]
+    const __COLUMNS: &'static [JoinColumn];
+
+    #[doc(hidden)]
+    const __CREATED_AT: Option<&'static str>;
+
+    #[doc(hidden)]
+    const __UPDATED_AT: Option<&'static str>;
+
+    #[doc(hidden)]
+    fn __from_row(row: &AnyRow) -> Result<Self>;
+}
+
+/// A column of a [`JoinRow`].
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct JoinColumn {
+    pub name: &'static str,
+    /// The name that a query selects the column under, so it can't take a related model's column
+    /// of the same name.
+    pub selected: &'static str,
+    /// Whether an insert must give the column a value.
+    pub required: bool,
+}
+
+/// A related model with the row of the join table that links it to its parent, as a
+/// `BelongsToMany<Role, Membership>` holds them. It derefs to the model, and `join` holds the
+/// row.
+///
+/// It serializes as the model's fields with the row under `join`.
+///
+/// ```no_run
+/// # use laravel::model::{BelongsToMany, JoinRow, Joined, model};
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, Debug, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] #[derive(Clone)] pub struct Role { pub id: i64, pub name: String }
+/// # fn example(user: User) {
+/// let role: &Joined<Role, Membership> = &user.roles[0];
+/// let name: &str = &role.name;
+/// let expires_at = role.join.expires_at;
+///
+/// let Joined { model: role, join } = role.clone();
+/// # }
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Joined<N, J> {
+    /// The related model.
+    #[serde(flatten)]
+    pub model: N,
+    /// The join table's row.
+    pub join: J,
+}
+
+impl<N, J> Deref for Joined<N, J> {
+    type Target = N;
+
+    fn deref(&self) -> &N {
+        &self.model
+    }
+}
+
+/// What a `BelongsToMany` field holds for each related model: the model alone, for `()`, or the
+/// model with its join row, for a [`JoinRow`].
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a join row",
+    label = "expected a struct that derives `JoinRow`",
+    note = "derive `JoinRow` on a struct of the join table's columns, or leave out the second type parameter"
+)]
+pub trait JoinItem<N>: Clone + Send + Sync + 'static {
+    /// What the field holds for each related model.
+    type Item: Send + Sync + 'static;
+
+    /// Add the join row's columns to a query of the related models.
+    fn __select(columns: &mut Vec<Selection>);
+
+    fn __decode(row: &AnyRow) -> Result<Self>;
+
+    fn __item(model: N, join: Self) -> Self::Item;
+
+    fn __model_mut(item: &mut Self::Item) -> &mut N;
+
+    /// The join row of a model that a create wrote, when it has no columns to read.
+    fn __unwritten() -> Option<Self>;
+}
+
+impl<N: Send + Sync + 'static> JoinItem<N> for () {
+    type Item = N;
+
+    fn __select(_: &mut Vec<Selection>) {}
+
+    fn __decode(_: &AnyRow) -> Result<Self> {
+        Ok(())
+    }
+
+    fn __item(model: N, (): Self) -> N {
+        model
+    }
+
+    fn __model_mut(item: &mut N) -> &mut N {
+        item
+    }
+
+    fn __unwritten() -> Option<Self> {
+        Some(())
+    }
+}
+
+impl<N: Send + Sync + 'static, J: JoinRow> JoinItem<N> for J {
+    type Item = Joined<N, J>;
+
+    fn __select(columns: &mut Vec<Selection>) {
+        columns.extend(
+            J::__COLUMNS
+                .iter()
+                .map(|column| col(format!("{}.{}", J::TABLE, column.name)).alias(column.selected)),
+        );
+    }
+
+    fn __decode(row: &AnyRow) -> Result<Self> {
+        J::__from_row(row)
+    }
+
+    fn __item(model: N, join: Self) -> Joined<N, J> {
+        Joined { model, join }
+    }
+
+    fn __model_mut(item: &mut Joined<N, J>) -> &mut N {
+        &mut item.model
+    }
+
+    fn __unwritten() -> Option<Self> {
+        None
+    }
+}
+
+/// A value for a join row's column of type `T`, which `db::values!(Membership { .. })` takes: a
+/// `T`, a reference to one, `&str` for `String`, `Zoned` for `Timestamp`, and for an `Option`
+/// column, any of these or `None`.
+#[diagnostic::on_unimplemented(
+    message = "a `{Self}` can't fill a `{T}` column",
+    label = "expected a value of the column's type",
+    note = "a column takes its own type or a reference to it, `&str` for `String`, or `Zoned` for `Timestamp`; an `Option` column also takes these"
+)]
+pub trait JoinValue<T> {
+    #[doc(hidden)]
+    fn __value(self) -> Expr;
+}
+
+impl<T: IntoExpr> JoinValue<T> for T {
+    fn __value(self) -> Expr {
+        self.into_expr()
+    }
+}
+
+impl<T: IntoExpr + Clone> JoinValue<T> for &T {
+    fn __value(self) -> Expr {
+        self.clone().into_expr()
+    }
+}
+
+impl<T: IntoExpr> JoinValue<Option<T>> for T {
+    fn __value(self) -> Expr {
+        self.into_expr()
+    }
+}
+
+impl<T: IntoExpr + Clone> JoinValue<Option<T>> for &T {
+    fn __value(self) -> Expr {
+        self.clone().into_expr()
+    }
+}
+
+impl JoinValue<String> for &str {
+    fn __value(self) -> Expr {
+        self.into_expr()
+    }
+}
+
+impl JoinValue<Option<String>> for &str {
+    fn __value(self) -> Expr {
+        self.into_expr()
+    }
+}
+
+impl JoinValue<Timestamp> for Zoned {
+    fn __value(self) -> Expr {
+        self.timestamp().into_expr()
+    }
+}
+
+impl JoinValue<Timestamp> for &Zoned {
+    fn __value(self) -> Expr {
+        self.timestamp().into_expr()
+    }
+}
+
+impl JoinValue<Option<Timestamp>> for Zoned {
+    fn __value(self) -> Expr {
+        self.timestamp().into_expr()
+    }
+}
+
+impl JoinValue<Option<Timestamp>> for &Zoned {
+    fn __value(self) -> Expr {
+        self.timestamp().into_expr()
+    }
+}
+
+/// One parent's related models with their join rows, which
+/// [`ManyToMany::joined`](super::ManyToMany::joined) returns.
+///
+/// ```no_run
+/// # use laravel::model::{BelongsToMany, JoinRow, model};
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, Debug, serde::Serialize, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp>, pub created_at: Timestamp }
+/// # #[model] #[derive(Clone)] pub struct User { pub id: i64, #[belongs_to_many] pub roles: BelongsToMany<Role, Membership> }
+/// # #[model] #[derive(Clone, serde::Serialize)] pub struct Role { pub id: i64, pub name: String }
+/// # async fn example(user: User) -> laravel::Result<()> {
+/// let roles = user
+///     .roles()
+///     .joined()
+///     .query(|roles| roles.filter(!Membership::expires_at.is_null()).order_by(Membership::created_at.desc()))
+///     .paginate(15)
+///     .await?;
+/// # Ok(()) }
+/// ```
+#[must_use = "a query does nothing until it runs"]
+pub struct JoinedQuery<N: Model, J> {
+    query: Builder<N>,
+    join: PhantomData<fn() -> J>,
+}
+
+impl<N: Model, J> Clone for JoinedQuery<N, J> {
+    fn clone(&self) -> Self {
+        Self {
+            query: self.query.clone(),
+            join: PhantomData,
+        }
+    }
+}
+
+impl<N: Model, J> fmt::Debug for JoinedQuery<N, J> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("JoinedQuery").field(&self.query).finish()
+    }
+}
+
+impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
+    pub(super) const fn new(query: Builder<N>) -> Self {
+        Self {
+            query,
+            join: PhantomData,
+        }
+    }
+
+    /// Add clauses to the query of the related models, such as filters, an ordering, a limit, and
+    /// relations to load into them.
+    pub fn query(mut self, clauses: impl FnOnce(Builder<N>) -> Builder<N>) -> Self {
+        self.query = clauses(self.query);
+        self
+    }
+
+    /// Run the query and return every related model with its join row.
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn get(&self) -> impl Future<Output = Result<Vec<Joined<N, J>>>> + Send + use<N, J> {
+        let location = self.query.call_site();
+        let loaders = self.query.eager.clone();
+        let rows = self.rows().get::<Decoded<N, J>>();
+        async move { loaded(loaders, rows.await?, location).await }
+    }
+
+    /// The first related model with its join row, or `None`.
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn first(&self) -> impl Future<Output = Result<Option<Joined<N, J>>>> + Send + use<N, J> {
+        let location = self.query.call_site();
+        let loaders = self.query.eager.clone();
+        let row = self.rows().first::<Decoded<N, J>>();
+        async move {
+            let rows = row.await?.into_iter().collect();
+            Ok(loaded(loaders, rows, location).await?.pop())
+        }
+    }
+
+    /// Count the related models, then fetch the requested page of `per_page` of them with their
+    /// join rows, as [`Builder::paginate`] does.
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn paginate(&self, per_page: u64) -> Paginate<Paginator<Joined<N, J>>> {
+        let query = self.query.clone().called_at(self.query.call_site());
+        crate::pagination::paginate(query, per_page, |page| Box::pin(Self::new(page).get()))
+    }
+
+    /// Fetch the requested page of `per_page` related models with their join rows, without
+    /// counting them, as [`Builder::simple_paginate`] does.
+    ///
+    /// # Errors
+    /// Fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn simple_paginate(&self, per_page: u64) -> Paginate<SimplePaginator<Joined<N, J>>> {
+        let query = self.query.clone().called_at(self.query.call_site());
+        crate::pagination::simple_paginate(query, per_page, |page| Box::pin(Self::new(page).get()))
+    }
+
+    /// Stream the related models with their join rows from one query, without loading them all.
+    ///
+    /// # Errors
+    /// Fails when the query loads relations, as [`Builder::cursor`] does.
+    #[track_caller]
+    pub fn cursor(&self) -> BoxStream<'static, Result<Joined<N, J>>> {
+        if !self.query.eager.is_empty() {
+            let message =
+                "`cursor` reads one row at a time, so it can't load relations; use `get` or `paginate` instead";
+            let error = crate::abort_with(500, message).at(Location::caller());
+            return Box::pin(futures_util::stream::once(async { Err(error) }));
+        }
+        Box::pin(
+            self.rows()
+                .cursor::<Decoded<N, J>>()
+                .map_ok(|Decoded(model, join)| Joined { model, join }),
+        )
+    }
+
+    /// The query of the related rows with the join row's columns.
+    fn rows(&self) -> Builder {
+        let mut rows = self.query.model_rows();
+        <J as JoinItem<N>>::__select(&mut rows.select.columns);
+        rows
+    }
+}
+
+/// A related model and its join row, as one row holds them.
+struct Decoded<N, J>(N, J);
+
+impl<N: Model, J: JoinRow> FromRow for Decoded<N, J> {
+    fn from_row(row: &AnyRow) -> Result<Self> {
+        Ok(Self(N::from_row(row)?, J::__from_row(row)?))
+    }
+}
+
+/// `rows` as joined models, with the relations of `loaders` loaded into the models.
+async fn loaded<N: Model, J>(
+    loaders: Vec<Arc<dyn Loader<N>>>,
+    rows: Vec<Decoded<N, J>>,
+    location: &'static Location<'static>,
+) -> Result<Vec<Joined<N, J>>> {
+    let (mut models, joins): (Vec<N>, Vec<J>) = rows.into_iter().map(|Decoded(model, join)| (model, join)).unzip();
+    load_all(&loaders, &mut models, location).await?;
+    Ok(models
+        .into_iter()
+        .zip(joins)
+        .map(|(model, join)| Joined { model, join })
+        .collect())
+}

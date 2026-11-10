@@ -606,6 +606,37 @@ impl<M> Builder<M> {
 /// let row = db::values! { name: "Taylor", votes: 0 };
 /// let changes = db::values! { votes: col("votes") + 1, "options->theme": "dark" };
 /// ```
+///
+/// A [`JoinRow`](crate::model::JoinRow)'s name before the braces checks each column's name and
+/// the type of its value at compile time, for the writes of a `#[belongs_to_many]` relation:
+///
+/// ```no_run
+/// # use laravel::model::JoinRow;
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// use laravel::db;
+///
+/// let values = db::values!(Membership { expires_at: laravel::now() });
+/// let cleared = db::values!(Membership { expires_at: None });
+/// ```
+///
+/// A column the join row doesn't have fails to compile:
+///
+/// ```compile_fail
+/// # use laravel::model::JoinRow;
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// let values = laravel::db::values!(Membership { expires_on: None });
+/// ```
+///
+/// So does a value of another type:
+///
+/// ```compile_fail
+/// # use laravel::model::JoinRow;
+/// # use laravel::time::Timestamp;
+/// # #[derive(Clone, JoinRow)] #[join_row(table = "role_user")] pub struct Membership { pub expires_at: Option<Timestamp> }
+/// let values = laravel::db::values!(Membership { expires_at: "tomorrow" });
+/// ```
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __db_values {
@@ -617,5 +648,8 @@ macro_rules! __db_values {
     };
     ($($key:tt : $value:expr),* $(,)?) => {
         $crate::db::Values::new() $(.set($crate::__db_values!(@key $key), $value))*
+    };
+    ($row:path { $($column:ident : $value:expr),* $(,)? }) => {
+        $crate::db::Values::from(<$row>::__join_values() $(.$column($value))*)
     };
 }

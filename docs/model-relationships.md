@@ -15,6 +15,9 @@
     - [Reading loaded relationships](#reading-loaded-relationships)
 - [Creating and updating related models](#creating-related-models)
 - [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
+- [Reading join-row columns](#reading-join-row-columns)
+    - [Filtering and ordering by join-row columns](#filtering-by-join-row-columns)
+    - [Writing join-row columns](#writing-join-row-columns)
 - [Serializing relationships](#serializing-relationships)
 
 <a name="introduction"></a>
@@ -108,7 +111,7 @@ Mark a field with a relationship attribute, and give it the matching type:
 | `#[belongs_to]` | `BelongsTo<User>` or `BelongsTo<Option<User>>` | `User` or `Option<User>` |
 | `#[has_one]` | `HasOne<Profile>` or `HasOne<Option<Profile>>` | `Profile` or `Option<Profile>` |
 | `#[has_many]` | `HasMany<Post>` | `[Post]` |
-| `#[belongs_to_many]` | `BelongsToMany<Tag>` | `[Tag]` |
+| `#[belongs_to_many]` | `BelongsToMany<Tag>`, or `BelongsToMany<Role, Membership>` with [join-row columns](#reading-join-row-columns) | `[Tag]`, or `[Joined<Role, Membership>]` |
 
 A relationship field isn't a column. A query returns each model with its relationships unloaded, until you ask for them with [eager loading](#eager-loading).
 
@@ -582,6 +585,129 @@ if !changes.attached.is_empty() {
 }
 ```
 
+<a name="reading-join-row-columns"></a>
+## Reading join-row columns
+
+A join table often holds more than the two keys. A user's role may expire, so `role_user` has an `expires_at` column next to `user_id` and `role_id`, and the admin page shows each role with its expiry. To read these columns with the related models, describe them in a struct that derives `JoinRow`, with a field per column:
+
+```rust
+// src/models/membership.rs
+use laravel::model::JoinRow;
+use laravel::time::Timestamp;
+
+/// A row of `role_user`: a user's role, and when it expires.
+#[derive(Clone, Debug, Serialize, Deserialize, JoinRow)]
+#[join_row(table = "role_user")]
+pub struct Membership {
+    pub level: String,
+    pub expires_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+```
+
+The struct lists only the columns you use. By default, its table is the struct's name in snake case, so a `RoleUser` struct reads `role_user`. A field's type is its cast, as on a model, and `#[column("..")]` and `#[default]` work as they do on a model's fields. A `created_at` or `updated_at` field gets the current time when a join row is written, as a model's timestamps do.
+
+Then name the struct as the relationship field's second type parameter. Both sides of the relationship can share it:
+
+```rust
+// src/models/user.rs
+use laravel::model::{BelongsToMany, model};
+
+use crate::models::{Membership, Role};
+
+#[model]
+#[derive(Clone, Debug, Serialize)]
+pub struct User {
+    pub id: i64,
+    // ...
+
+    #[belongs_to_many]
+    pub roles: BelongsToMany<Role, Membership>,
+}
+```
+
+The relationship takes its table from the join row, so `#[belongs_to_many]` doesn't take `table` here. `parent_column` and `related_column` still work.
+
+Eager loading reads the join row of each related model. Each item of `user.roles` is a `model::Joined<Role, Membership>`, which reads like a `Role` and holds its row in `join`:
+
+```rust
+pub async fn show(mut user: User) -> laravel::Result<Response> {
+    user.load(User::roles).await?;
+
+    let admin_until = user
+        .roles
+        .iter()
+        .find(|role| role.name == "admin")
+        .and_then(|role| role.join.expires_at);
+
+    inertia::render("Users/Show", props! { user, admin_until })
+}
+```
+
+A role's methods work through it, and the writes of `user.roles()` take it as they take a `Role`, so `user.roles().detach(&user.roles[0])` unlinks that role.
+
+To query one user's roles with their join rows without loading them into the user, such as to show them a page at a time, call `joined` on the relationship. Add clauses with `query`, then call `get`, `first`, `paginate`, `simple_paginate`, or `cursor`:
+
+```rust
+let roles = user
+    .roles()
+    .joined()
+    .query(|roles| roles.order_by(Membership::created_at.desc()))
+    .paginate(15)
+    .await?;
+```
+
+`user.roles().get()` still returns plain roles.
+
+<a name="filtering-by-join-row-columns"></a>
+### Filtering and ordering by join-row columns
+
+`JoinRow` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, and `with_count`. A scope on the join row names a filter you use often:
+
+```rust
+use laravel::db::Condition;
+
+impl Membership {
+    /// Memberships that haven't expired.
+    pub fn current() -> Condition {
+        Membership::expires_at.is_null() | Membership::expires_at.gt(laravel::now().timestamp())
+    }
+}
+
+let user = User::query()
+    .with(User::roles.query(|roles| roles.filter(Membership::current()).order_by(Membership::created_at.desc())))
+    .find_or_fail(1)
+    .await?;
+
+let admins = User::query().has_where(User::roles, Role::name.eq("admin") & Membership::current()).get().await?;
+```
+
+A query that doesn't join the table, such as `Role::query().filter(Membership::current())`, compiles but fails in the database, because the table isn't in the query.
+
+<a name="writing-join-row-columns"></a>
+### Writing join-row columns
+
+To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, put the join row's name before the braces of `db::values!`. The compiler checks each column's name and the type of its value:
+
+```rust
+use laravel::db;
+
+pub async fn grant(user: User, role: Role) -> laravel::Result<Redirect> {
+    user.roles()
+        .attach((&role, db::values!(Membership { level: "member", expires_at: laravel::now().plus(30.days()) })))
+        .await?;
+
+    Ok(Redirect::back())
+}
+```
+
+```rust
+user.roles().update_join_row(&role, db::values!(Membership { expires_at: None })).await?;
+```
+
+`attach` fails before its query when a join row would lack a column that isn't an `Option`, `#[default]`, or a timestamp, such as `level` above, and the error names the column.
+
 <a name="serializing-relationships"></a>
 ## Serializing relationships
 
@@ -603,6 +729,12 @@ To serialize a model without the relationships it has loaded, call `without_rela
 ```rust
 // {"id":1,"name":"Taylor"}
 let json = serde_json::to_string(&user.without_relations())?;
+```
+
+A related model with a [join row](#reading-join-row-columns) serializes as its fields with the row under `join`:
+
+```json
+{"id":1,"name":"Taylor","roles":[{"id":2,"name":"admin","join":{"level":"owner","expires_at":null,"created_at":"2026-11-10T09:00:00Z","updated_at":"2026-11-10T09:00:00Z"}}]}
 ```
 
 A `#[serde(rename_all = "camelCase")]` on the model renames both keys as it renames the columns, so a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.

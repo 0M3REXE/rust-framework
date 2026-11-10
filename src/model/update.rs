@@ -86,11 +86,11 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
         N: Model,
         K: Clone + Send + Sync + 'static,
         F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
-        S: Slot<N>,
+        S: Slot<N, Join = ()>,
     {
         let loaded = parent.clone();
         self.parents
-            .push(Box::new(move |model| field(model).fill(vec![loaded], relation)));
+            .push(Box::new(move |model| field(model).fill(vec![(loaded, ())], relation)));
         self.set(foreign, F::__from_key(owner.get(parent).clone()))
     }
 
