@@ -444,12 +444,12 @@ pub async fn show(Params(run_id): Params<RunId>) -> laravel::Result<Json<RunInfo
 | `workflow:show {id}` | Shows a run's input, status, output or error, and each step with its tries, time, and error |
 | `workflow:retry {id}` | Continues a failed run from the step that failed. Recorded steps stay recorded, and the failed step gets its tries back |
 | `workflow:cancel {id}` | Cancels a run |
-| `workflow:recover` | Wakes the runs whose sleep, timeout, or retry has passed without a wake-up |
+| `workflow:recover` | Wakes the runs whose sleep, timeout, or retry has passed, or whose wait was resumed, without a wake-up |
 | `workflow:prune` | Deletes runs that finished more than 24 hours ago. `--hours=72` keeps them longer |
 
 After you fix a bug that failed a run, `workflow:retry` continues it from the failed step, and the email it sent on day one isn't sent again.
 
-A run's wake-up is a delayed job, so a queue that loses jobs, such as one you clear, leaves runs sleeping forever. [Schedule](scheduling.md) `workflow:recover` in `src/console/mod.rs` to cover that, with `workflow:prune` to keep the tables small:
+A run's wake-up is a delayed job, and a worker that crashes between saving a run and queuing its wake-up, or a queue you clear, loses it. `workflow:recover` finds those runs from the store and wakes them, so [schedule](scheduling.md) it in `src/console/mod.rs` in every application that has workflows, with `workflow:prune` to keep the tables small:
 
 ```rust
 use laravel::schedule::{self, Schedule};

@@ -371,7 +371,8 @@ pub trait Store: Send + Sync + 'static {
     /// Of two calls for one run, only one may get [`Claim::Claimed`].
     fn claim(&self, id: RunId, lease: Duration) -> impl Future<Output = Result<Claim>> + Send;
 
-    /// Saves an entry, in place of the run's entry of the same kind and name.
+    /// Saves an entry, in place of the run's entry of the same kind and name. A completed
+    /// [`Kind::Wait`] entry also ends the run's [`wait`](Self::wait) for its token.
     ///
     /// Returns `false` when the run isn't [`Status::Running`], such as after a
     /// [`cancel`](Self::cancel). The run then stops before its next step.
@@ -419,7 +420,8 @@ pub trait Store: Send + Sync + 'static {
     fn retry(&self, id: RunId, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
 
     /// The runs that should have advanced by `now` and haven't: pending and waiting runs whose
-    /// `wake_at` has passed, and running runs whose lease has run out.
+    /// `wake_at` has passed, waiting runs that a [`resume`](Self::resume) gave a value they
+    /// haven't taken, and running runs whose lease has run out.
     fn overdue(&self, now: Timestamp) -> impl Future<Output = Result<Vec<RunRecord>>> + Send;
 
     /// Deletes the runs that finished before `before`, with their entries and waits, and the
@@ -583,6 +585,35 @@ mod tests {
                 .await
                 .unwrap()
         );
+        let overdue: Vec<RunId> = store.overdue(now).await.unwrap().iter().map(|run| run.id).collect();
+        assert_eq!(overdue, [id], "a resumed value the run hasn't taken is due");
+
+        // Taking the values ends the waits, so the run is no longer due...
+        assert!(matches!(
+            store.claim(id, Duration::ZERO).await.unwrap(),
+            Claim::Claimed(..)
+        ));
+        for token in ["early", "late"] {
+            let taken = Entry {
+                kind: Kind::Wait,
+                name: token.into(),
+                status: EntryStatus::Completed,
+                tries: 0,
+                output: Some("1".into()),
+                error: None,
+                wake_at: None,
+                started_at: now,
+                finished_at: Some(now),
+            };
+            assert!(store.record(id, taken).await.unwrap());
+        }
+        assert!(
+            store
+                .release(id, Outcome::Waiting { wake_at: None }, now)
+                .await
+                .unwrap()
+        );
+        assert!(store.overdue(now).await.unwrap().is_empty(), "taken values aren't due");
         assert!(matches!(
             store.claim(id, Duration::ZERO).await.unwrap(),
             Claim::Claimed(..)

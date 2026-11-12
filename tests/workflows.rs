@@ -171,6 +171,8 @@ async fn a_started_run_advances_on_the_queue_and_keeps_its_context() {
     let info = app.scope(async || workflow::find(id).await).await.unwrap().unwrap();
     assert_eq!(info.status(), workflow::Status::Completed);
     assert_eq!(info.output::<String>().unwrap().as_deref(), Some("team"));
+    let json = serde_json::to_value(&info).unwrap();
+    assert_eq!((&json["status"], &json["output"]), (&"completed".into(), &"team".into()));
     assert_eq!(
         info.steps().iter().map(|step| step.name()).collect::<Vec<_>>(),
         [
@@ -206,6 +208,35 @@ async fn a_resume_before_the_wait_is_kept_for_the_run() {
     run.advance().await;
 
     run.assert_completed_with("early");
+}
+
+#[tokio::test]
+async fn recover_wakes_a_resumed_run_whose_wake_up_was_lost() {
+    let app = app();
+    let run = app.workflow(Onboard { user_id: 13 }).await;
+    app.travel(3.days());
+    run.advance().await;
+
+    // A faked queue drops the wake-up, as a cleared queue or a crash would...
+    app.scope(async || {
+        let _queue = laravel::queue::fake();
+        workflow::resume("users.13.subscribed", Subscribed { plan: "pro".into() }).await
+    })
+    .await
+    .unwrap();
+    app.command("workflow:recover")
+        .await
+        .assert_error_output_contains("1 workflow run woken.");
+
+    let info = app
+        .scope(async || workflow::find(run.id()).await)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(info.output::<String>().unwrap().as_deref(), Some("pro"));
+    app.command("workflow:recover")
+        .await
+        .assert_error_output_contains("No overdue workflow runs found.");
 }
 
 #[derive(Default)]
@@ -406,7 +437,7 @@ async fn a_cancelled_run_doesnt_advance_again() {
     app.travel(3.days());
     run.advance().await;
 
-    let info = run.info().clone().unwrap();
+    let info = run.info().unwrap();
     assert_eq!(info.status(), workflow::Status::Cancelled);
     assert!(!app.scope(async || workflow::cancel(run.id()).await).await.unwrap());
 }

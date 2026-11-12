@@ -69,7 +69,7 @@ mod run;
 mod start;
 pub mod store;
 
-pub(crate) use self::advance::{advance, encode_context, now as advance_now};
+pub(crate) use self::advance::{advance, encode_context, now};
 pub(crate) use self::drivers::Factories;
 pub use self::drivers::{Drivers, StoreDefinition};
 pub(crate) use self::fake::Fakes;
@@ -307,7 +307,7 @@ pub fn find(id: RunId) -> impl std::future::Future<Output = Result<Option<RunInf
 #[track_caller]
 pub fn cancel(id: RunId) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
     let context = Context::expect("laravel::workflow::cancel()");
-    let now = advance::now();
+    let now = now();
 
     async move { Manager::of(context.services()).store()?.cancel(id, now).await }
 }
@@ -316,7 +316,7 @@ pub fn cancel(id: RunId) -> impl std::future::Future<Output = Result<bool>> + Se
 /// first needs it.
 pub(crate) struct Manager {
     name: String,
-    config: Option<StoreConfig>,
+    config: StoreConfig,
     drivers: Factories,
     services: Container,
     store: Mutex<Option<Arc<dyn ErasedStore>>>,
@@ -326,7 +326,11 @@ impl Manager {
     pub(crate) fn new(config: &WorkflowConfig, drivers: Factories, services: Container) -> Self {
         Self {
             name: config.default.clone(),
-            config: config.stores.get(&config.default).cloned(),
+            config: config
+                .stores
+                .get(&config.default)
+                .cloned()
+                .expect("startup checks that the default workflow store is defined"),
             drivers,
             services,
             store: Mutex::default(),
@@ -352,10 +356,7 @@ impl Manager {
     }
 
     fn create(&self) -> Result<Arc<dyn ErasedStore>> {
-        let name = &self.name;
-        let Some(config) = &self.config else {
-            return Err(crate::abort_with(500, format!("workflow store `{name}` isn't defined")));
-        };
+        let (name, config) = (&self.name, &self.config);
         if let Some(factory) = self.drivers.0.get(&config.driver().to_ascii_lowercase()) {
             return Ok(Arc::new(store::lazy::LazyStore::new(
                 format!("workflow store `{name}`"),

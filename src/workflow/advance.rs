@@ -162,7 +162,6 @@ async fn advance_claimed(
 
             fail(&*store, &record, Some(registration), error).await
         }
-        (None, Driven::Ended) => Err(crate::abort_with(500, "the workflow run ended without a reason")),
     }
 }
 
@@ -229,8 +228,6 @@ enum Driven {
     Suspended(Option<Timestamp>),
     /// `handle` waits on something that is neither an operation nor ready.
     Outside,
-    /// An operation ended the advance, and nothing is running.
-    Ended,
 }
 
 /// Poll `handle` until it returns, or until it is pending with no operation doing work. It has
@@ -254,9 +251,6 @@ fn drive<'a>(run: &'a Run, mut handle: BoxFuture<'static, Result<String>>) -> im
             // A future that woke itself while it was polled, such as a yield, is polled again...
             if flag.woken.load(Ordering::Acquire) {
                 continue;
-            }
-            if state.ending.is_some() {
-                return Poll::Ready(Driven::Ended);
             }
 
             return Poll::Ready(match state.suspension() {

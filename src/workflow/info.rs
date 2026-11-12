@@ -4,7 +4,6 @@ use serde::de::DeserializeOwned;
 
 use super::store::{Entry, EntryStatus, Kind, RunRecord};
 use super::{RunId, Status};
-use crate::Result;
 
 /// A run as [`workflow::find`](super::find) reads it: its status, its steps, and its output or
 /// error. It serializes, so a route may return it for a progress page.
@@ -13,7 +12,7 @@ pub struct RunInfo {
     id: RunId,
     workflow: String,
     status: Status,
-    #[serde(skip)]
+    #[serde(serialize_with = "as_json")]
     output: Option<String>,
     error: Option<String>,
     wake_at: Option<Timestamp>,
@@ -66,7 +65,7 @@ impl RunInfo {
     /// # Errors
     ///
     /// Fails when the output doesn't decode as `T`.
-    pub fn output<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+    pub fn output<T: DeserializeOwned>(&self) -> crate::Result<Option<T>> {
         self.output
             .as_deref()
             .map(|output| serde_json::from_str(output))
@@ -106,6 +105,17 @@ impl RunInfo {
             .filter(|step| step.kind == Kind::Wait && step.status == EntryStatus::Pending)
             .map(|step| step.name.as_str())
     }
+}
+
+/// Serialize the output's JSON text as the JSON it holds.
+fn as_json<S: serde::Serializer>(output: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    let value = output
+        .as_deref()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .transpose()
+        .map_err(serde::ser::Error::custom)?;
+
+    value.serialize(serializer)
 }
 
 /// One step, sleep or wait of a [`RunInfo`].

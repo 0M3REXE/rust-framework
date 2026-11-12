@@ -7,12 +7,12 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::Application;
 use crate::context::Context;
 use crate::queue::__queueable::ModelRows;
 use crate::queue::QueueManager;
 use crate::workflow::store::{EntryStatus, Kind, NewRun};
 use crate::workflow::{Manager, RunId, RunInfo, Status, Workflow};
-use crate::{Application, Result};
 
 /// Runs a workflow in the test's process, without a queue or a worker, until the run finishes
 /// or suspends. The test then moves time and resumes waits, and advances the run again.
@@ -67,7 +67,7 @@ impl RunsWorkflows for Application {
 pub struct TestWorkflow<W> {
     application: Application,
     workflow: W,
-    replacements: HashMap<String, Result<String>>,
+    replacements: HashMap<String, String>,
 }
 
 impl<W> fmt::Debug for TestWorkflow<W> {
@@ -79,8 +79,14 @@ impl<W> fmt::Debug for TestWorkflow<W> {
 impl<W: Workflow> TestWorkflow<W> {
     /// Record `output` for the step `name` in place of running its work, so a test needn't fake
     /// the service behind it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `output` doesn't serialize.
+    #[track_caller]
     pub fn with_step(mut self, name: impl Into<String>, output: impl Serialize) -> Self {
-        let output = serde_json::to_string(&output).map_err(Into::into);
+        let output = serde_json::to_string(&output)
+            .unwrap_or_else(|error| panic!("the replaced step's output doesn't serialize: {error}"));
         self.replacements.insert(name.into(), output);
         self
     }
@@ -91,11 +97,6 @@ impl<W: Workflow> TestWorkflow<W> {
             workflow,
             replacements,
         } = self;
-        let replacements = replacements
-            .into_iter()
-            .map(|(name, output)| Ok((name, output?)))
-            .collect::<Result<HashMap<_, _>>>()
-            .unwrap_or_else(|error| panic!("a replaced step's output doesn't serialize: {error}"));
 
         let id = application
             .scope(async move || {
@@ -106,7 +107,7 @@ impl<W: Workflow> TestWorkflow<W> {
                 let input = crate::queue::store_queueable("workflow", W::NAME, &workflow, &mut ModelRows::new())
                     .unwrap_or_else(|error| panic!("the workflow doesn't encode: {error}"));
                 let id = RunId::generate();
-                let now = crate::workflow::advance_now();
+                let now = crate::workflow::now();
                 let run = NewRun {
                     id,
                     workflow: W::NAME.to_owned(),
@@ -167,7 +168,7 @@ impl fmt::Debug for TestRun {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TestRun")
             .field("id", &self.id)
-            .field("info", &*self.info())
+            .field("info", &*self.state())
             .finish_non_exhaustive()
     }
 }
@@ -181,7 +182,11 @@ impl TestRun {
 
     /// The run as it was after the last advance, or `None` once it's gone from its store.
     #[must_use]
-    pub fn info(&self) -> MutexGuard<'_, Option<RunInfo>> {
+    pub fn info(&self) -> Option<RunInfo> {
+        self.state().clone()
+    }
+
+    fn state(&self) -> MutexGuard<'_, Option<RunInfo>> {
         self.info.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -204,7 +209,7 @@ impl TestRun {
             })
             .await
             .unwrap_or_else(|error| panic!("the workflow run couldn't be read: {error:#}"));
-        *self.info() = info;
+        *self.state() = info;
 
         self
     }
@@ -270,7 +275,7 @@ impl TestRun {
         self
     }
 
-    /// Assert the run failed for good, with an error that contains `message`, when given.
+    /// Assert the run failed for good.
     ///
     /// # Panics
     ///

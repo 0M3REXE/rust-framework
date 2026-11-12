@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
-use super::{Claim, Entry, EntryStatus, Filter, NewRun, Outcome, RunRecord, Store};
+use super::{Claim, Entry, EntryStatus, Filter, Kind, NewRun, Outcome, RunRecord, Store};
 use crate::Result;
 use crate::workflow::{RunId, Status};
 
@@ -92,9 +92,18 @@ impl Store for MemoryStore {
             .entries
             .iter_mut()
             .find(|recorded| recorded.kind == entry.kind && recorded.name == entry.name);
+        let taken = (entry.kind == Kind::Wait && entry.status == EntryStatus::Completed).then(|| entry.name.clone());
         match recorded {
             Some(recorded) => *recorded = entry,
             None => kept.entries.push(entry),
+        }
+        if let Some(token) = taken
+            && let Some(runs) = state.waits.get_mut(&token)
+        {
+            runs.retain(|(run, _)| *run != id);
+            if runs.is_empty() {
+                state.waits.remove(&token);
+            }
         }
 
         Ok(true)
@@ -225,12 +234,23 @@ impl Store for MemoryStore {
     }
 
     async fn overdue(&self, now: Timestamp) -> Result<Vec<RunRecord>> {
-        Ok(self
-            .state()
+        let state = self.state();
+        let resumed: Vec<RunId> = state
+            .waits
+            .values()
+            .flatten()
+            .filter(|(_, value)| value.is_some())
+            .map(|(run, _)| *run)
+            .collect();
+
+        Ok(state
             .runs
             .values()
             .filter(|kept| match kept.run.status {
-                Status::Pending | Status::Waiting => kept.run.wake_at.is_some_and(|wake_at| wake_at <= now),
+                Status::Pending => kept.run.wake_at.is_some_and(|wake_at| wake_at <= now),
+                Status::Waiting => {
+                    kept.run.wake_at.is_some_and(|wake_at| wake_at <= now) || resumed.contains(&kept.run.id)
+                }
                 Status::Running => !kept.is_leased(),
                 Status::Completed | Status::Failed | Status::Cancelled => false,
             })

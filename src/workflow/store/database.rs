@@ -187,10 +187,11 @@ impl Store for DatabaseStore {
             return Ok(false);
         }
 
+        let taken = (entry.kind == Kind::Wait && entry.status == EntryStatus::Completed).then(|| entry.name.clone());
         self.steps()?
             .upsert(
                 values! {
-                    run_id: key,
+                    run_id: key.as_str(),
                     kind: entry.kind.as_str(),
                     name: entry.name,
                     status: entry.status.as_str(),
@@ -205,6 +206,10 @@ impl Store for DatabaseStore {
                 ["status", "tries", "output", "error", "wake_at", "finished_at"],
             )
             .await?;
+
+        if let Some(token) = taken {
+            self.wait_row(&token, &key)?.delete().await?;
+        }
 
         Ok(true)
     }
@@ -422,8 +427,18 @@ impl Store for DatabaseStore {
         let due = col("status").is_in(waiting) & col("wake_at").le(now.as_millisecond());
         let abandoned = col("status").eq(Status::Running.as_str())
             & (col("leased_until").is_null() | col("leased_until").le(system_now()));
+        let resumed: Vec<String> = self
+            .waits()?
+            .filter(col("run_id").ne(EARLY) & !col("value").is_null())
+            .use_write_connection()
+            .pluck("run_id")
+            .await?;
+        let mut overdue = due | abandoned;
+        if !resumed.is_empty() {
+            overdue = overdue | (col("status").eq(Status::Waiting.as_str()) & col("id").is_in(&resumed));
+        }
 
-        self.select(self.runs()?.filter(due | abandoned).order_by("id")).await
+        self.select(self.runs()?.filter(overdue).order_by("id")).await
     }
 
     async fn prune(&self, before: Timestamp) -> Result<u64> {
