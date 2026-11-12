@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ const CHUNK: usize = 200;
 /// the number it read.
 const RESUME_TRIES: usize = 10;
 
-const RUN_COLUMNS: [&str; 12] = [
+const RUN_COLUMNS: [&str; 13] = [
     "id",
     "workflow",
     "input",
@@ -29,6 +30,7 @@ const RUN_COLUMNS: [&str; 12] = [
     "wake_at",
     "created_at",
     "finished_at",
+    "purge_data",
 ];
 
 type RunRow = (
@@ -44,6 +46,7 @@ type RunRow = (
     Option<i64>,
     i64,
     Option<i64>,
+    bool,
 );
 
 type EntryRow = (
@@ -58,7 +61,10 @@ type EntryRow = (
     Option<i64>,
 );
 
-/// Keeps runs in four database tables. Times are Unix milliseconds.
+/// Keeps runs in five database tables. Times are Unix milliseconds.
+///
+/// A run's `unique_key` is set while it's unfinished, and a unique index on it keeps two
+/// unfinished runs from holding one key. The attributes table holds one row per run and name.
 ///
 /// A row of the waits table means the run remembers the token. Its `number` is the value the run
 /// waits for now, or NULL when it doesn't wait, and `resumed_at` is set once a resume has given
@@ -74,6 +80,7 @@ pub(crate) struct DatabaseStore {
     steps_table: String,
     waits_table: String,
     resumes_table: String,
+    attributes_table: String,
 }
 
 impl DatabaseStore {
@@ -83,6 +90,7 @@ impl DatabaseStore {
             &config.steps_table,
             &config.waits_table,
             &config.resumes_table,
+            &config.attributes_table,
         ] {
             if !crate::db::identifier::is_identifier_path(table) {
                 return Err(crate::abort_with(
@@ -101,6 +109,7 @@ impl DatabaseStore {
             steps_table: config.steps_table.clone(),
             waits_table: config.waits_table.clone(),
             resumes_table: config.resumes_table.clone(),
+            attributes_table: config.attributes_table.clone(),
         })
     }
 
@@ -139,6 +148,23 @@ impl DatabaseStore {
         Ok(self.connection()?.table(self.resumes_table.as_str()))
     }
 
+    fn attributes(&self) -> Result<Builder> {
+        Ok(self.connection()?.table(self.attributes_table.as_str()))
+    }
+
+    async fn write_attributes(&self, run: &str, attributes: &BTreeMap<String, String>) -> Result<()> {
+        if attributes.is_empty() {
+            return Ok(());
+        }
+        let rows: Vec<_> = attributes
+            .iter()
+            .map(|(name, value)| values! { run_id: run, name: name.as_str(), value: value.as_str() })
+            .collect();
+        self.attributes()?.insert(rows).await?;
+
+        Ok(())
+    }
+
     fn values(&self, token: &str) -> Result<Builder> {
         Ok(self.resumes()?.filter(col("token").eq(token)))
     }
@@ -169,29 +195,123 @@ impl DatabaseStore {
 
     async fn select(&self, runs: Builder) -> Result<Vec<RunRecord>> {
         let rows: Vec<RunRow> = runs.select(RUN_COLUMNS).use_write_connection().get().await?;
+        let mut runs: Vec<RunRecord> = rows.into_iter().map(run_record).collect::<Result<_>>()?;
 
-        rows.into_iter().map(run_record).collect()
+        let ids: Vec<String> = runs.iter().map(|run| run.id.to_string()).collect();
+        for ids in ids.chunks(CHUNK) {
+            let attributes: Vec<(String, String, String)> = self
+                .attributes()?
+                .filter(col("run_id").is_in(ids))
+                .select(["run_id", "name", "value"])
+                .use_write_connection()
+                .get()
+                .await?;
+            for (id, name, value) in attributes {
+                if let Some(run) = runs.iter_mut().find(|run| run.id.to_string() == id) {
+                    run.attributes.insert(name, value);
+                }
+            }
+        }
+
+        Ok(runs)
+    }
+
+    /// Save a finished run's fields, as `record` holds them, while its status is still one of
+    /// `from`. Gives up the run's unique key.
+    async fn finish(&self, record: &RunRecord, from: &[Status]) -> Result<bool> {
+        let key = record.id.to_string();
+        let finished = self
+            .run(&key)?
+            .filter(col("status").is_in(from.iter().map(|status| status.as_str()).collect::<Vec<_>>()))
+            .update(values! {
+                status: record.status.as_str(),
+                output: record.output.as_deref(),
+                error: record.error.as_deref(),
+                wake_at: None::<i64>,
+                finished_at: record.finished_at.map(Timestamp::as_millisecond),
+                leased_until: None::<i64>,
+                unique_key: None::<String>,
+            })
+            .await?;
+        if finished == 0 {
+            return Ok(false);
+        }
+
+        if record.purge {
+            self.run(&key)?
+                .update(values! { input: record.input.as_str(), context: record.context.as_str() })
+                .await?;
+            self.steps()?
+                .filter(col("run_id").eq(key.as_str()))
+                .update(values! { output: None::<String>, error: None::<String> })
+                .await?;
+        }
+        if record.status == Status::Failed && !record.purge {
+            self.waits()?
+                .filter(col("run_id").eq(key))
+                .update(values! { number: None::<i64>, resumed_at: None::<i64> })
+                .await?;
+        } else {
+            self.forget(&[key]).await?;
+        }
+
+        Ok(true)
     }
 }
 
 impl Store for DatabaseStore {
-    async fn create(&self, run: NewRun) -> Result<()> {
+    async fn create(&self, run: NewRun) -> Result<Option<RunId>> {
+        let unique = run.unique.clone();
         let run = RunRecord::new(run);
-        self.runs()?
-            .insert(values! {
-                id: run.id.to_string(),
-                workflow: run.workflow,
-                input: run.input,
-                context: run.context,
-                connection: run.connection,
-                queue: run.queue,
+        let key = run.id.to_string();
+        let row = || {
+            values! {
+                id: key.as_str(),
+                workflow: run.workflow.as_str(),
+                input: run.input.as_str(),
+                context: run.context.as_str(),
+                connection: run.connection.as_str(),
+                queue: run.queue.as_str(),
                 status: run.status.as_str(),
                 wake_at: run.wake_at.map(Timestamp::as_millisecond),
                 created_at: run.created_at.as_millisecond(),
-            })
-            .await?;
+                unique_key: unique.as_deref(),
+                purge_data: run.purge,
+            }
+        };
+        match &unique {
+            None => {
+                self.runs()?.insert(row()).await?;
+            }
+            Some(unique) => {
+                let mut created = false;
+                for _ in 0..RESUME_TRIES {
+                    if self.runs()?.insert_or_ignore(row()).await? == 1 {
+                        created = true;
+                        break;
+                    }
+                    // The run holding the key may finish before it's read, so try again then...
+                    let holder: Option<String> = self
+                        .runs()?
+                        .filter(col("unique_key").eq(unique.as_str()))
+                        .use_write_connection()
+                        .value("id")
+                        .await?;
+                    if let Some(holder) = holder {
+                        return Ok(Some(run_id(&holder)?));
+                    }
+                }
+                if !created {
+                    return Err(crate::abort_with(
+                        500,
+                        format!("the workflow run with the unique key `{unique}` couldn't be saved"),
+                    ));
+                }
+            }
+        }
+        self.write_attributes(&key, &run.attributes).await?;
 
-        Ok(())
+        Ok(None)
     }
 
     async fn claim(&self, id: RunId, lease: Duration) -> Result<Claim> {
@@ -323,6 +443,28 @@ impl Store for DatabaseStore {
         runs.iter().map(|run| run_id(run)).collect()
     }
 
+    async fn waiting(&self, token: &str) -> Result<Vec<RunId>> {
+        let runs: Vec<String> = self
+            .waits()?
+            .filter(col("token").eq(token) & !col("number").is_null())
+            .order_by("run_id")
+            .use_write_connection()
+            .pluck("run_id")
+            .await?;
+
+        runs.iter().map(|run| run_id(run)).collect()
+    }
+
+    async fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> Result<()> {
+        let key = id.to_string();
+        self.attributes()?
+            .filter(col("run_id").eq(key.as_str()))
+            .delete()
+            .await?;
+
+        self.write_attributes(&key, &attributes).await
+    }
+
     async fn renew(&self, id: RunId, lease: Duration) -> Result<bool> {
         let renewed = self
             .running(&id.to_string())?
@@ -334,58 +476,25 @@ impl Store for DatabaseStore {
 
     async fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> Result<bool> {
         let key = id.to_string();
-        let now = now.as_millisecond();
-        let (completed, failed) = (
-            matches!(outcome, Outcome::Completed { .. }),
-            matches!(outcome, Outcome::Failed { .. }),
-        );
-        let released = match outcome {
-            Outcome::Waiting { wake_at } => {
-                self.running(&key)?
-                    .update(values! {
-                        status: Status::Waiting.as_str(),
-                        wake_at: wake_at.map(Timestamp::as_millisecond),
-                        leased_until: None::<i64>,
-                    })
-                    .await?
-            }
-            Outcome::Completed { output } => {
-                self.running(&key)?
-                    .update(values! {
-                        status: Status::Completed.as_str(),
-                        output: output,
-                        wake_at: None::<i64>,
-                        finished_at: now,
-                        leased_until: None::<i64>,
-                    })
-                    .await?
-            }
-            Outcome::Failed { error } => {
-                self.running(&key)?
-                    .update(values! {
-                        status: Status::Failed.as_str(),
-                        error: error,
-                        wake_at: None::<i64>,
-                        finished_at: now,
-                        leased_until: None::<i64>,
-                    })
-                    .await?
-            }
-        };
-        if released == 0 {
-            return Ok(false);
-        }
-
-        if completed {
-            self.forget(&[key]).await?;
-        } else if failed {
-            self.waits()?
-                .filter(col("run_id").eq(key))
-                .update(values! { number: None::<i64>, resumed_at: None::<i64> })
+        if let Outcome::Waiting { wake_at } = outcome {
+            let released = self
+                .running(&key)?
+                .update(values! {
+                    status: Status::Waiting.as_str(),
+                    wake_at: wake_at.map(Timestamp::as_millisecond),
+                    leased_until: None::<i64>,
+                })
                 .await?;
+
+            return Ok(released > 0);
         }
 
-        Ok(true)
+        let Some(mut record) = self.find(id).await?.filter(|run| run.status == Status::Running) else {
+            return Ok(false);
+        };
+        record.end(outcome, now);
+
+        self.finish(&record, &[Status::Running]).await
     }
 
     async fn find(&self, id: RunId) -> Result<Option<RunRecord>> {
@@ -423,37 +532,33 @@ impl Store for DatabaseStore {
         if let Some(workflow) = filter.workflow {
             runs = runs.filter(col("workflow").eq(workflow));
         }
+        for (name, value) in filter.attributes {
+            let labelled = self
+                .attributes()?
+                .filter(col("name").eq(name) & col("value").eq(value))
+                .select(["run_id"]);
+            runs = runs.filter(col("id").is_in(labelled));
+        }
 
         self.select(runs.order_by(col("id").desc()).limit(filter.limit as u64))
             .await
     }
 
-    async fn cancel(&self, id: RunId, now: Timestamp) -> Result<bool> {
-        let key = id.to_string();
-        let unfinished = [Status::Pending, Status::Waiting, Status::Running].map(Status::as_str);
-        let cancelled = self
-            .run(&key)?
-            .filter(col("status").is_in(unfinished))
-            .update(values! {
-                status: Status::Cancelled.as_str(),
-                wake_at: None::<i64>,
-                finished_at: now.as_millisecond(),
-                leased_until: None::<i64>,
-            })
-            .await?;
-        if cancelled == 0 {
+    async fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> Result<bool> {
+        let Some(mut record) = self.find(id).await?.filter(|run| !run.status.has_ended()) else {
             return Ok(false);
-        }
-        self.forget(&[key]).await?;
+        };
+        record.cancel(reason, now);
 
-        Ok(true)
+        self.finish(&record, &[Status::Pending, Status::Waiting, Status::Running])
+            .await
     }
 
     async fn retry(&self, id: RunId, now: Timestamp) -> Result<bool> {
         let key = id.to_string();
         let retried = self
             .run(&key)?
-            .filter(col("status").eq(Status::Failed.as_str()))
+            .filter(col("status").eq(Status::Failed.as_str()) & col("purge_data").eq(false))
             .update(values! {
                 status: Status::Pending.as_str(),
                 error: None::<String>,
@@ -508,6 +613,7 @@ impl Store for DatabaseStore {
             }
 
             self.steps()?.filter(col("run_id").is_in(&ids)).delete().await?;
+            self.attributes()?.filter(col("run_id").is_in(&ids)).delete().await?;
             self.forget(&ids).await?;
             deleted += self.runs()?.filter(col("id").is_in(&ids)).delete().await?;
         }
@@ -541,7 +647,7 @@ fn time(run: impl std::fmt::Display, milliseconds: i64) -> Result<Timestamp> {
 }
 
 fn run_record(
-    (id, workflow, input, context, connection, queue, status, output, error, wake_at, created_at, finished_at): RunRow,
+    (id, workflow, input, context, connection, queue, status, output, error, wake_at, created_at, finished_at, purge): RunRow,
 ) -> Result<RunRecord> {
     let status = Status::from_name(&status)
         .ok_or_else(|| crate::abort_with(500, format!("the workflow run `{id}` has an invalid status `{status}`")))?;
@@ -553,6 +659,8 @@ fn run_record(
         wake_at: wake_at.map(|at| time(&id, at)).transpose()?,
         created_at: time(&id, created_at)?,
         finished_at: finished_at.map(|at| time(&id, at)).transpose()?,
+        attributes: BTreeMap::new(),
+        purge,
         id: run_id(&id)?,
         workflow,
         input,

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,6 +20,8 @@ pub struct RunInfo {
     wake_at: Option<Timestamp>,
     created_at: Timestamp,
     finished_at: Option<Timestamp>,
+    attributes: BTreeMap<String, String>,
+    purged: bool,
     steps: Vec<StepInfo>,
 }
 
@@ -32,6 +36,8 @@ impl RunInfo {
             wake_at: run.wake_at,
             created_at: run.created_at,
             finished_at: run.finished_at,
+            purged: run.purge && run.status.has_ended(),
+            attributes: run.attributes,
             steps: entries.into_iter().map(StepInfo::new).collect(),
         }
     }
@@ -73,10 +79,24 @@ impl RunInfo {
             .map_err(Into::into)
     }
 
-    /// The error the run failed with, once it has failed.
+    /// The error the run failed with, or the reason it was cancelled with.
     #[must_use]
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// The run's labels, from its start and [`Run::set_attribute`](super::Run::set_attribute).
+    #[must_use]
+    pub const fn attributes(&self) -> &BTreeMap<String, String> {
+        &self.attributes
+    }
+
+    /// Whether the run's data was deleted when it finished, because it was started with
+    /// [`purge_when_finished`](super::PendingStart::purge_when_finished). Its output, error and
+    /// steps' outputs and errors are then gone.
+    #[must_use]
+    pub const fn purged(&self) -> bool {
+        self.purged
     }
 
     /// When the run next has something to do, or `None` when it has ended or only a resume moves

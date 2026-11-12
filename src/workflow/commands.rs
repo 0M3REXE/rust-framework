@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use comfy_table::Cell;
 use jiff::{SignedDuration, Timestamp};
 
@@ -31,19 +33,36 @@ fn time(time: Timestamp) -> String {
     time.strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-/// List workflow runs, newest first.
-#[derive(clap::Parser)]
-#[command(name = "workflow:list")]
-struct List {
+/// Which runs `workflow:list` and `workflow:cancel` select.
+#[derive(clap::Args)]
+struct Select {
     /// Only runs with this status: pending, running, waiting, completed, failed or cancelled.
     #[arg(long, value_name = "STATUS", value_parser = parse_status)]
     status: Option<Status>,
     /// Only runs of the workflow with this registered name.
     #[arg(long, value_name = "NAME")]
     name: Option<String>,
-    /// List at most this many runs.
+    /// Only runs with this attribute, as `name=value`. Repeat it to require several.
+    #[arg(long = "attribute", value_name = "NAME=VALUE", value_parser = parse_attribute)]
+    attributes: Vec<(String, String)>,
+    /// Select at most this many runs.
     #[arg(long, default_value_t = 50, value_name = "COUNT")]
     limit: usize,
+}
+
+impl Select {
+    fn is_empty(&self) -> bool {
+        self.status.is_none() && self.name.is_none() && self.attributes.is_empty()
+    }
+
+    fn filter(self) -> Filter {
+        Filter {
+            status: self.status,
+            workflow: self.name,
+            attributes: self.attributes.into_iter().collect(),
+            limit: self.limit,
+        }
+    }
 }
 
 fn parse_status(status: &str) -> Result<Status, String> {
@@ -51,16 +70,56 @@ fn parse_status(status: &str) -> Result<Status, String> {
         .ok_or_else(|| "expected pending, running, waiting, completed, failed or cancelled".to_owned())
 }
 
+fn parse_attribute(attribute: &str) -> Result<(String, String), String> {
+    attribute
+        .split_once('=')
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .ok_or_else(|| "expected `name=value`".to_owned())
+}
+
+/// List workflow runs, newest first.
+#[derive(clap::Parser)]
+#[command(name = "workflow:list")]
+struct List {
+    #[command(flatten)]
+    select: Select,
+    /// Print the runs as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+/// A run as `workflow:list --json` prints it.
+#[derive(serde::Serialize)]
+struct Listed<'a> {
+    id: RunId,
+    workflow: &'a str,
+    status: Status,
+    attributes: &'a BTreeMap<String, String>,
+    wake_at: Option<Timestamp>,
+    created_at: Timestamp,
+    finished_at: Option<Timestamp>,
+}
+
 #[crate::console::command]
 impl List {
     async fn handle(self, console: &mut Console) -> Result<()> {
-        let runs = store()?
-            .list(Filter {
-                status: self.status,
-                workflow: self.name,
-                limit: self.limit,
-            })
-            .await?;
+        let runs = store()?.list(self.select.filter()).await?;
+        if self.json {
+            let listed: Vec<Listed<'_>> = runs
+                .iter()
+                .map(|run| Listed {
+                    id: run.id,
+                    workflow: &run.workflow,
+                    status: run.status,
+                    attributes: &run.attributes,
+                    wake_at: run.wake_at.filter(|_| !run.status.has_ended()),
+                    created_at: run.created_at,
+                    finished_at: run.finished_at,
+                })
+                .collect();
+            console.line(serde_json::to_string(&listed)?);
+            return Ok(());
+        }
         if runs.is_empty() {
             console.info("No workflow runs found.");
             return Ok(());
@@ -87,6 +146,9 @@ impl List {
 struct Show {
     /// The run's ID.
     id: String,
+    /// Print the run as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[crate::console::command]
@@ -99,6 +161,10 @@ impl Show {
             return Ok(1);
         };
         let entries = store.entries(id).await?;
+        if self.json {
+            console.line(serde_json::to_string(&super::RunInfo::new(run, entries))?);
+            return Ok(0);
+        }
 
         show(&run, &entries, console);
         Ok(0)
@@ -110,7 +176,14 @@ fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
     console.line(format!("Workflow  {}", run.workflow));
     console.line(format!("Status    {}", run.status));
     console.line(format!("Queue     {}:{}", run.connection, run.queue));
-    console.line(format!("Input     {}", run.input));
+    if run.purge && run.status.has_ended() {
+        console.line("Input     <data deleted>");
+    } else {
+        console.line(format!("Input     {}", run.input));
+    }
+    for (name, value) in &run.attributes {
+        console.line(format!("Attribute {name}={value}"));
+    }
     console.line(format!("Started   {}", time(run.created_at)));
     if let Some(finished_at) = run.finished_at {
         console.line(format!("Finished  {}", time(finished_at)));
@@ -122,7 +195,12 @@ fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
         console.line(format!("Output    {output}"));
     }
     if let Some(error) = &run.error {
-        console.line(format!("Error     {error}"));
+        let label = if run.status == Status::Cancelled {
+            "Reason"
+        } else {
+            "Error"
+        };
+        console.line(format!("{label:<10}{error}"));
     }
     if entries.is_empty() {
         return;
@@ -183,22 +261,67 @@ impl Retry {
     }
 }
 
-/// Cancel workflow runs.
+/// Cancel workflow runs, by ID or by a filter.
 #[derive(clap::Parser)]
 #[command(name = "workflow:cancel")]
 struct Cancel {
-    /// The IDs of the runs.
-    #[arg(required = true)]
+    /// The IDs of the runs. Without IDs, cancel the unfinished runs the filters select.
     ids: Vec<String>,
+    #[command(flatten)]
+    select: Select,
+    /// Why the runs are cancelled, which `workflow:show` shows.
+    #[arg(long, value_name = "REASON")]
+    reason: Option<String>,
+    /// Cancel the runs a filter selects without asking.
+    #[arg(long)]
+    force: bool,
 }
 
 #[crate::console::command]
 impl Cancel {
     async fn handle(self, console: &mut Console) -> Result<u8> {
+        let context = Context::expect("a workflow command");
+        let ids = if self.ids.is_empty() {
+            if self.select.is_empty() {
+                console
+                    .error("give the IDs of the runs to cancel, or select them with --status, --name or --attribute");
+                return Ok(1);
+            }
+            if self.select.status.is_some_and(Status::has_ended) {
+                console.error("a run that has completed, failed or been cancelled can't be cancelled");
+                return Ok(1);
+            }
+            let ids: Vec<RunId> = store()?
+                .list(self.select.filter())
+                .await?
+                .into_iter()
+                .filter(|run| !run.status.has_ended())
+                .map(|run| run.id)
+                .collect();
+            if ids.is_empty() {
+                console.info("No unfinished workflow runs found.");
+                return Ok(0);
+            }
+            let question = match ids.len() {
+                1 => "Cancel 1 workflow run?".to_owned(),
+                count => format!("Cancel {count} workflow runs?"),
+            };
+            if !self.force && !console.confirm(question).default(false).await? {
+                console.info("Command cancelled.");
+                return Ok(1);
+            }
+            ids
+        } else {
+            if !self.select.is_empty() {
+                console.error("give either the IDs of the runs to cancel or filters, not both");
+                return Ok(1);
+            }
+            self.ids.iter().map(|id| parse(id)).collect::<Result<_>>()?
+        };
+
         let mut failing = false;
-        for id in &self.ids {
-            let id = parse(id)?;
-            if advance::cancel(&Context::expect("a workflow command"), id).await? {
+        for id in ids {
+            if advance::cancel(&context, id, self.reason.clone()).await? {
                 console.success(format!("Workflow run `{id}` cancelled."));
             } else {
                 console.error(format!("workflow run `{id}` has already ended, or doesn't exist"));

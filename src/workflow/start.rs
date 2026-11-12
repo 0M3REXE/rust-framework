@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::future::IntoFuture;
+use std::marker::PhantomData;
 use std::panic::Location;
 
 use futures_util::future::BoxFuture;
@@ -15,9 +17,10 @@ use crate::time::Moment;
 /// A run on its way to its store. Await it to save the run and queue its first advance, after
 /// choosing where its jobs go.
 ///
-/// Awaiting returns the run's [`RunId`]. The run keeps its connection and queue for its whole
-/// life. Inside a database transaction, the run is saved and queued when the transaction
-/// commits, and not at all if it rolls back, as a [dispatch](crate::queue::PendingDispatch) is.
+/// Awaiting returns the run's [`RunId`], or a [`Started`] after [`unique`](Self::unique). The run
+/// keeps its connection and queue for its whole life. Inside a database transaction, the run is
+/// saved and queued when the transaction commits, and not at all if it rolls back, as a
+/// [dispatch](crate::queue::PendingDispatch) is.
 ///
 /// ```no_run
 /// # #[derive(laravel::queue::Queueable)]
@@ -32,17 +35,46 @@ use crate::time::Moment;
 ///     .on_connection("redis")
 ///     .on_queue("workflows")
 ///     .delay(1.hours())
+///     .attribute("plan", "pro")
 ///     .await?;
 /// # Ok(()) }
 /// ```
 #[derive(Debug)]
 #[must_use = "a run starts only when its start is awaited"]
-pub struct PendingStart<W> {
+pub struct PendingStart<W, S = RunId> {
     workflow: W,
     connection: Option<String>,
     queue: Option<String>,
     delay: Option<Moment>,
+    attributes: BTreeMap<String, String>,
+    unique: Option<String>,
+    purge: bool,
     caller: &'static Location<'static>,
+    started: PhantomData<fn() -> S>,
+}
+
+/// What a [unique](PendingStart::unique) start did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Started {
+    /// The start saved a new run, and queued its first advance.
+    New(RunId),
+    /// An unfinished run already held the key, so the start saved nothing. This is that run.
+    Existing(RunId),
+    /// The start waits for the current database transaction to commit. Its run starts then,
+    /// unless an unfinished run holds the key by then.
+    Pending(RunId),
+}
+
+impl Started {
+    /// The ID of the new run, of the run that holds the key, or of the run that starts when the
+    /// transaction commits.
+    #[must_use]
+    pub const fn id(self) -> RunId {
+        match self {
+            Self::New(id) | Self::Existing(id) | Self::Pending(id) => id,
+        }
+    }
 }
 
 impl<W: Workflow> PendingStart<W> {
@@ -53,10 +85,52 @@ impl<W: Workflow> PendingStart<W> {
             connection: None,
             queue: None,
             delay: None,
+            attributes: BTreeMap::new(),
+            unique: None,
+            purge: false,
             caller: Location::caller(),
+            started: PhantomData,
         }
     }
 
+    /// Start the run only when no unfinished run holds `key`, such as `orders.42`, so a request
+    /// sent twice starts one run. A run holds its key until it completes, fails or is cancelled.
+    /// Awaiting returns a [`Started`], which tells a new run from the one that holds the key:
+    ///
+    /// ```no_run
+    /// # #[derive(laravel::queue::Queueable)]
+    /// # pub struct ApproveExpense { pub expense_id: i64 }
+    /// # #[laravel::workflow::workflow]
+    /// # impl ApproveExpense { async fn handle(self, run: &laravel::workflow::Run) -> laravel::Result<()> { Ok(()) } }
+    /// use laravel::workflow::Started;
+    ///
+    /// # async fn example(expense_id: i64) -> laravel::Result<()> {
+    /// let started = ApproveExpense { expense_id }
+    ///     .start()
+    ///     .unique(format!("expenses.{expense_id}"))
+    ///     .await?;
+    ///
+    /// if let Started::Existing(run_id) = started {
+    ///     tracing::info!(%run_id, "the expense is already waiting for approval");
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub fn unique(self, key: impl Into<String>) -> PendingStart<W, Started> {
+        PendingStart {
+            workflow: self.workflow,
+            connection: self.connection,
+            queue: self.queue,
+            delay: self.delay,
+            attributes: self.attributes,
+            unique: Some(key.into()),
+            purge: self.purge,
+            caller: self.caller,
+            started: PhantomData,
+        }
+    }
+}
+
+impl<W: Workflow, S> PendingStart<W, S> {
     /// Send the run's jobs to this connection rather than the default one.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
         self.connection = Some(connection.into());
@@ -76,7 +150,23 @@ impl<W: Workflow> PendingStart<W> {
         self
     }
 
-    async fn send(self) -> Result<RunId> {
+    /// Label the run, such as with its tenant, so `workflow:list --attribute tenant=acme` finds
+    /// it. The workflow may change its labels with [`Run::set_attribute`](super::Run::set_attribute).
+    pub fn attribute(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.attributes.insert(name.into(), value.into());
+        self
+    }
+
+    /// Delete the run's data when it completes, fails or is cancelled: its input, output and
+    /// error, and its steps' outputs and errors. The run keeps its ID, status, attributes and
+    /// steps' names and times, so `workflow:list` still shows it, and a failed run can't be
+    /// retried. Use it for a run that handles data you mustn't keep, such as bank details.
+    pub fn purge_when_finished(mut self) -> Self {
+        self.purge = true;
+        self
+    }
+
+    async fn send(self) -> Result<Started> {
         let context = Context::expect_for("laravel::workflow start()", self.caller);
         let (connection, queue) = QueueManager::of(context.services())
             .route(self.connection.as_deref(), self.queue.as_deref().or(W::queue()))?;
@@ -84,7 +174,7 @@ impl<W: Workflow> PendingStart<W> {
         let input = crate::queue::store_queueable("workflow", W::NAME, &self.workflow, &mut rows)?;
         let id = RunId::generate();
         if Fakes::of(&context).record(W::NAME, &input, rows, &connection, &queue) {
-            return Ok(id);
+            return Ok(Started::New(id));
         }
 
         let created_at = advance::now();
@@ -101,26 +191,43 @@ impl<W: Workflow> PendingStart<W> {
             queue,
             created_at,
             wake_at,
+            attributes: self.attributes,
+            unique: self.unique,
+            purge: self.purge,
         };
         let store = Manager::of(context.services()).store()?;
         let start = move || async move {
             let (connection, queue) = (run.connection.clone(), run.queue.clone());
-            store.create(run).await?;
+            if let Some(existing) = store.create(run).await? {
+                return Ok(Started::Existing(existing));
+            }
+            advance::schedule(id, &connection, &queue, Some(wake_at)).await?;
 
-            advance::schedule(id, &connection, &queue, Some(wake_at)).await
+            Ok(Started::New(id))
         };
-        #[cfg(feature = "database")]
-        crate::db::after_commit(start).await?;
-        #[cfg(not(feature = "database"))]
-        start().await?;
 
-        Ok(id)
+        #[cfg(feature = "database")]
+        if crate::db::callbacks::current().is_some() {
+            crate::db::after_commit(move || async move { start().await.map(drop) }).await?;
+            return Ok(Started::Pending(id));
+        }
+
+        start().await
     }
 }
 
 impl<W: Workflow> IntoFuture for PendingStart<W> {
     type Output = Result<RunId>;
     type IntoFuture = BoxFuture<'static, Result<RunId>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move { self.send().await.map(Started::id) })
+    }
+}
+
+impl<W: Workflow> IntoFuture for PendingStart<W, Started> {
+    type Output = Result<Started>;
+    type IntoFuture = BoxFuture<'static, Result<Started>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

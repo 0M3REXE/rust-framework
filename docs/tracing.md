@@ -86,13 +86,15 @@ Laravel names each span the way tracing tools expect, and gives it the attribute
 | Each [console command](console.md), except [long-running commands](console.md#long-running-commands) | The command's name, such as `reports:generate` |
 | Each attempt of a [queued job](queues.md) | The job's name |
 | Each [scheduled task](scheduling.md) | The task's description |
+| Each advance of a [workflow run](workflows.md#events) | `workflow` and the workflow's name, such as `workflow users.onboard` |
+| Each try of a [workflow step](workflows.md#steps) | `step` and the step's name, such as `step charge card` |
 | Each [outgoing request](http-client.md) | The method, such as `GET` |
 | Each [database](database.md) query | The statement, such as `SELECT` |
 | Each [cache](cache.md) operation | The operation, such as `cache.get` |
 | Each [Redis](redis.md) command | The command, such as `GET` |
 | Each [email](mail.md#tracing-and-logging) rendered and sent | `mail.render` or `mail.send` |
 
-Laravel marks a span as failed when its request responds with a `5xx` status, its command exits with an error, or its job attempt fails. Spans never include the values bound to a query, the arguments of a Redis command, or an email's addresses and body.
+Laravel marks a span as failed when its request responds with a `5xx` status, its command exits with an error, its job attempt fails, its workflow run fails, or its step try fails. Spans never include the values bound to a query, the arguments of a Redis command, or an email's addresses and body.
 
 <a name="your-own-spans"></a>
 ## Your own spans

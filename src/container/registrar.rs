@@ -214,18 +214,20 @@ impl Registrar {
     /// # #[derive(Default)]
     /// # struct DynamoStore;
     /// # impl Store for DynamoStore {
-    /// #     async fn create(&self, _: NewRun) -> laravel::Result<()> { Ok(()) }
+    /// #     async fn create(&self, _: NewRun) -> laravel::Result<Option<RunId>> { Ok(None) }
     /// #     async fn claim(&self, _: RunId, _: Duration) -> laravel::Result<Claim> { Ok(Claim::Ended) }
     /// #     async fn record(&self, _: RunId, _: Entry) -> laravel::Result<bool> { Ok(true) }
     /// #     async fn wait(&self, _: RunId, _: &str, _: u32) -> laravel::Result<Option<String>> { Ok(None) }
     /// #     async fn stop_waiting(&self, _: RunId, _: &str) -> laravel::Result<()> { Ok(()) }
     /// #     async fn resume(&self, _: &str, _: String) -> laravel::Result<Vec<RunId>> { Ok(Vec::new()) }
+    /// #     async fn waiting(&self, _: &str) -> laravel::Result<Vec<RunId>> { Ok(Vec::new()) }
+    /// #     async fn set_attributes(&self, _: RunId, _: std::collections::BTreeMap<String, String>) -> laravel::Result<()> { Ok(()) }
     /// #     async fn renew(&self, _: RunId, _: Duration) -> laravel::Result<bool> { Ok(true) }
     /// #     async fn release(&self, _: RunId, _: Outcome, _: Timestamp) -> laravel::Result<bool> { Ok(true) }
     /// #     async fn find(&self, _: RunId) -> laravel::Result<Option<RunRecord>> { Ok(None) }
     /// #     async fn entries(&self, _: RunId) -> laravel::Result<Vec<Entry>> { Ok(Vec::new()) }
     /// #     async fn list(&self, _: Filter) -> laravel::Result<Vec<RunRecord>> { Ok(Vec::new()) }
-    /// #     async fn cancel(&self, _: RunId, _: Timestamp) -> laravel::Result<bool> { Ok(false) }
+    /// #     async fn cancel(&self, _: RunId, _: Option<String>, _: Timestamp) -> laravel::Result<bool> { Ok(false) }
     /// #     async fn retry(&self, _: RunId, _: Timestamp) -> laravel::Result<bool> { Ok(false) }
     /// #     async fn overdue(&self, _: Timestamp) -> laravel::Result<Vec<RunRecord>> { Ok(Vec::new()) }
     /// #     async fn prune(&self, _: Timestamp) -> laravel::Result<u64> { Ok(0) }

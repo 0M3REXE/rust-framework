@@ -22,12 +22,15 @@ struct State {
     values: HashMap<String, Vec<(String, Timestamp)>>,
     /// The runs that remember each token, with the number of the value each waits for now.
     waits: HashMap<String, HashMap<RunId, Option<u32>>>,
+    /// The unique keys unfinished runs hold.
+    unique: HashMap<String, RunId>,
 }
 
 struct Kept {
     run: RunRecord,
     entries: Vec<Entry>,
     leased_until: Option<Instant>,
+    unique: Option<String>,
 }
 
 impl Kept {
@@ -53,6 +56,30 @@ impl State {
         });
     }
 
+    /// Give up the run's unique key, and its data and tokens as it finished requires.
+    fn finish(&mut self, id: RunId) {
+        let Some(kept) = self.runs.get_mut(&id) else {
+            return;
+        };
+        if let Some(key) = kept.unique.take() {
+            self.unique.remove(&key);
+        }
+        let (status, purge) = (kept.run.status, kept.run.purge);
+        if purge {
+            for entry in &mut kept.entries {
+                entry.output = None;
+                entry.error = None;
+            }
+        }
+        if status == Status::Failed && !purge {
+            for waiting in self.waits.values_mut().filter_map(|runs| runs.get_mut(&id)) {
+                *waiting = None;
+            }
+        } else {
+            self.forget(id);
+        }
+    }
+
     /// Whether the `number`th value of the token has arrived.
     fn has_arrived(&self, token: &str, number: u32) -> bool {
         self.values
@@ -68,15 +95,23 @@ impl MemoryStore {
 }
 
 impl Store for MemoryStore {
-    async fn create(&self, run: NewRun) -> Result<()> {
+    async fn create(&self, run: NewRun) -> Result<Option<RunId>> {
+        let mut state = self.state();
+        if let Some(key) = &run.unique {
+            if let Some(existing) = state.unique.get(key) {
+                return Ok(Some(*existing));
+            }
+            state.unique.insert(key.clone(), run.id);
+        }
         let kept = Kept {
+            unique: run.unique.clone(),
             run: RunRecord::new(run),
             entries: Vec::new(),
             leased_until: None,
         };
-        self.state().runs.insert(kept.run.id, kept);
+        state.runs.insert(kept.run.id, kept);
 
-        Ok(())
+        Ok(None)
     }
 
     async fn claim(&self, id: RunId, lease: Duration) -> Result<Claim> {
@@ -152,6 +187,29 @@ impl Store for MemoryStore {
             .collect())
     }
 
+    async fn waiting(&self, token: &str) -> Result<Vec<RunId>> {
+        let mut waiting: Vec<RunId> = self
+            .state()
+            .waits
+            .get(token)
+            .into_iter()
+            .flatten()
+            .filter(|(_, number)| number.is_some())
+            .map(|(run, _)| *run)
+            .collect();
+        waiting.sort();
+
+        Ok(waiting)
+    }
+
+    async fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> Result<()> {
+        if let Some(kept) = self.state().runs.get_mut(&id) {
+            kept.run.attributes = attributes;
+        }
+
+        Ok(())
+    }
+
     async fn renew(&self, id: RunId, lease: Duration) -> Result<bool> {
         let mut state = self.state();
         let Some(kept) = state.running(id) else {
@@ -169,15 +227,8 @@ impl Store for MemoryStore {
         };
         kept.run.end(outcome, now);
         kept.leased_until = None;
-        let status = kept.run.status;
-        match status {
-            Status::Completed => state.forget(id),
-            Status::Failed => {
-                for waiting in state.waits.values_mut().filter_map(|runs| runs.get_mut(&id)) {
-                    *waiting = None;
-                }
-            }
-            _ => {}
+        if kept.run.status.has_ended() {
+            state.finish(id);
         }
 
         Ok(true)
@@ -203,35 +254,31 @@ impl Store for MemoryStore {
             .values()
             .rev()
             .map(|kept| &kept.run)
-            .filter(|run| filter.status.is_none_or(|status| run.status == status))
-            .filter(|run| {
-                filter
-                    .workflow
-                    .as_ref()
-                    .is_none_or(|workflow| run.workflow == *workflow)
-            })
+            .filter(|run| filter.matches(run))
             .take(filter.limit)
             .cloned()
             .collect())
     }
 
-    async fn cancel(&self, id: RunId, now: Timestamp) -> Result<bool> {
+    async fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> Result<bool> {
         let mut state = self.state();
         let Some(kept) = state.runs.get_mut(&id).filter(|kept| !kept.run.status.has_ended()) else {
             return Ok(false);
         };
-        kept.run.status = Status::Cancelled;
-        kept.run.wake_at = None;
-        kept.run.finished_at = Some(now);
+        kept.run.cancel(reason, now);
         kept.leased_until = None;
-        state.forget(id);
+        state.finish(id);
 
         Ok(true)
     }
 
     async fn retry(&self, id: RunId, now: Timestamp) -> Result<bool> {
         let mut state = self.state();
-        let Some(kept) = state.runs.get_mut(&id).filter(|kept| kept.run.status == Status::Failed) else {
+        let Some(kept) = state
+            .runs
+            .get_mut(&id)
+            .filter(|kept| kept.run.status == Status::Failed && !kept.run.purge)
+        else {
             return Ok(false);
         };
         kept.run.status = Status::Pending;

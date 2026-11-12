@@ -7,12 +7,16 @@
     - [Choosing a store](#choosing-a-store)
 - [Defining workflows](#defining-workflows)
 - [Starting runs](#starting-runs)
+    - [Starting a run once](#starting-a-run-once)
+    - [Attributes](#attributes)
+    - [Deleting a run's data](#deleting-a-runs-data)
 - [Steps](#steps)
     - [Retries and timeouts](#retries-and-timeouts)
     - [When a step fails for good](#when-a-step-fails-for-good)
     - [Parallel steps](#parallel-steps)
 - [Sleeping](#sleeping)
 - [Waiting and resuming](#waiting-and-resuming)
+    - [Typed tokens](#typed-tokens)
     - [Resume URLs](#resume-urls)
     - [Inboxes](#inboxes)
 - [Rules for `handle`](#rules-for-handle)
@@ -88,7 +92,7 @@ Workflows need a [queue worker](queues.md#running-the-worker) on a connection th
 <a name="the-workflow-tables"></a>
 ### The workflow tables
 
-The `database` store keeps runs in four tables on your default database connection, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you start a run:
+The `database` store keeps runs in five tables on your default database connection, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you start a run:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_workflow_tables.rs
@@ -110,6 +114,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.big_integer("leased_until").nullable();
             table.big_integer("created_at");
             table.big_integer("finished_at").nullable();
+            table.string("unique_key").nullable().unique();
+            table.boolean("purge_data").default(false);
 
             table.index(["status", "wake_at"]);
         })
@@ -153,6 +159,17 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.big_integer("created_at");
 
             table.primary(["token", "number"]);
+        })
+        .await?;
+
+    tx.schema()
+        .create("workflow_attributes", |table| {
+            table.string("run_id").length(36);
+            table.string("name");
+            table.string("value");
+
+            table.primary(["run_id", "name"]);
+            table.index(["name", "value"]);
         })
         .await
 }
@@ -252,6 +269,65 @@ let run_id = OnboardUser { user_id: user.id }
 
 A start inside `db::transaction` waits for the commit, and doesn't happen if the transaction rolls back, as a [dispatch](queues.md#database-transactions) does. The run keeps the [context values](context.md) of the code that started it, such as a tenant, and every advance runs with them.
 
+<a name="starting-a-run-once"></a>
+### Starting a run once
+
+A manager double-clicks "Submit", or a payment provider sends the same webhook twice. Each `start` makes a run, so two approval flows would email the manager twice. Give the start a key with `unique`, and a second start finds the run that holds the key instead of making another:
+
+```rust
+use laravel::workflow::Started;
+
+pub async fn submit(Params(expense_id): Params<i64>) -> laravel::Result<Redirect> {
+    let started = ApproveExpense { expense_id }
+        .start()
+        .unique(format!("expenses.{expense_id}"))
+        .await?;
+
+    if let Started::Existing(run_id) = started {
+        tracing::info!(%run_id, "the expense is already waiting for approval");
+    }
+
+    Ok(Redirect::to("/expenses"))
+}
+```
+
+A unique start returns `Started::New(run_id)` or `Started::Existing(run_id)`, and `started.id()` returns the ID either way. A run holds its key until it completes, fails, or is cancelled, so submitting the expense again after a rejection starts a new run. Inside `db::transaction`, the start returns `Started::Pending`, and checks the key when the transaction commits.
+
+<a name="attributes"></a>
+### Attributes
+
+Attributes are labels on a run, such as its tenant or the phase it has reached. `workflow:list --attribute` filters by them, and `workflow:show` and `RunInfo::attributes()` show them. Set them when you start the run:
+
+```rust
+let run_id = OnboardUser { user_id: user.id }
+    .start()
+    .attribute("tenant", "acme")
+    .attribute("plan", "pro")
+    .await?;
+```
+
+A workflow may change its attributes as it goes, so you can see where a long run is without reading its steps. The last value set for a name wins:
+
+```rust
+run.step("charge card", self.charge_card()).await?;
+run.set_attribute("phase", "shipping");
+```
+
+The run saves its attributes when the advance ends, as it sleeps, waits, completes, or fails. A replay sets them again in the same order and ends with the same values, so it writes nothing.
+
+Attributes are strings. Keep them short and non-secret, since they stay with the run for as long as the run is kept.
+
+<a name="deleting-a-runs-data"></a>
+### Deleting a run's data
+
+A run keeps its input, its steps' outputs, and its output until `workflow:prune` deletes it. For a workflow that handles data you mustn't keep, such as bank details, `purge_when_finished` deletes that data the moment the run completes, fails, or is cancelled:
+
+```rust
+let run_id = VerifyBankAccount { account_id }.start().purge_when_finished().await?;
+```
+
+The run keeps its ID, status, attributes, and its steps' names and times, so `workflow:list` and `workflow:show` still show it, with its input as `<data deleted>`. `RunInfo::purged()` returns `true`, and `output()` returns `None`, so a run whose result you need must save the result itself in a step. A purged run that failed can't be retried.
+
 <a name="steps"></a>
 ## Steps
 
@@ -296,7 +372,46 @@ let receipt = run
 
 The run suspends during the backoff, so no worker waits for the retry. The last delay repeats once the list runs out.
 
-A worker that crashes after a step did its work but before the run recorded it runs the step again. Make steps safe to run twice. `run.id()` and the step's name make a stable idempotency key to send to a payment provider.
+Some failures say when to come back, such as an API's rate limit with a `Retry-After` header. Return `workflow::retry_after(when, error)` to try the step again then, instead of after its backoff. `when` is a span, such as `30.seconds()`, or a time. The try still counts against the step's tries:
+
+```rust
+use laravel::http::client;
+use laravel::prelude::*;
+use laravel::time::ToSpan;
+use laravel::workflow;
+
+async fn sync_contacts(&self) -> laravel::Result<()> {
+    let response = client::post("https://crm.example.com/contacts/sync").await?;
+
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        let seconds: i64 = response
+            .header("retry-after")
+            .and_then(|seconds| seconds.parse().ok())
+            .unwrap_or(60);
+
+        return Err(workflow::retry_after(seconds.seconds(), laravel::abort_with(429, "the CRM is busy")));
+    }
+
+    Ok(())
+}
+```
+
+A worker that crashes after a step did its work but before the run recorded it runs the step again, so make steps safe to run twice. Inside a step's work, `workflow::current_step()` returns the step, and its `key()` is the same on every try: the run's ID and the step's name. Send it as the idempotency key of a payment API, or any API that accepts one, and the provider ignores the second charge:
+
+```rust
+async fn charge_card(&self) -> laravel::Result<()> {
+    let step = workflow::current_step();
+
+    client::post("https://payments.example.com/charges")
+        .header("Idempotency-Key", step.key())
+        .json(json!({ "order_id": self.order_id }))
+        .await?;
+
+    Ok(())
+}
+```
+
+`step.attempt()` returns which try is running, counting from 1, such as for a last try that does something different.
 
 <a name="when-a-step-fails-for-good"></a>
 ### When a step fails for good
@@ -406,7 +521,34 @@ A token is a name, not a secret. Anyone who may call the route may resume the ru
 
 `.timeout(span)` makes the wait return `Option<T>`, with `None` when the time passes first. The [introduction's](#introduction) example uses it to end a trial.
 
+To check a run before you resume it, such as that the signed-in user manages the expense the run is for, `workflow::waiting_for(token)` returns the runs waiting for the token now, as `RunInfo`s with their attributes. A run that hasn't reached its wait yet isn't among them.
+
 `workflow::resume` returns `Resumed::Delivered` when a waiting run took the value, and `Resumed::Kept` when no run waits for the token. A resume that arrives before the run reaches its wait, such as a fast payment webhook, is kept until the run asks for it. When several resumes arrive first, the wait takes the earliest. A run that already took a value for the token, or that ended, doesn't take another, so a stale click on an approval link returns `Kept`. Check it when your handler tells the user what happened. A resume inside `db::transaction` happens when the transaction commits and returns `Resumed::Pending`.
+
+<a name="typed-tokens"></a>
+### Typed tokens
+
+The wait decides the value's type, and the code that resumes it lives somewhere else, so nothing stops the route from sending a `String` to a wait for a `Decision`. The run fails when it can't decode the value. A `workflow::Token<T>` names the type once, in a function both sides call, and a resume with another type doesn't compile:
+
+```rust
+use laravel::workflow::Token;
+
+pub fn decision(expense_id: i64) -> Token<Decision> {
+    Token::new(format!("expenses.{expense_id}.decision"))
+}
+```
+
+The workflow waits for the token, with no turbofish, and the route resumes it:
+
+```rust
+// In the workflow...
+let decided = run.wait_for(decision(self.expense_id)).await?;
+
+// In the route's handler...
+workflow::resume(decision(expense_id), Decision::Approved).await?;
+```
+
+Strings still work everywhere a token does. A token serializes as its string, so a model or a workflow struct may hold one.
 
 <a name="resume-urls"></a>
 ### Resume URLs
@@ -585,23 +727,37 @@ pub async fn show(Params(run_id): Params<RunId>) -> laravel::Result<Json<RunInfo
 }
 ```
 
-`RunInfo` has `status()`, `steps()` with each step's tries and timing, `output::<T>()`, `error()`, and `waiting_for()`. A wait's `timed_out()` tells a resumed wait from one whose time ran out.
+`RunInfo` has `status()`, `steps()` with each step's tries and timing, `output::<T>()`, `error()`, `attributes()`, and `waiting_for()`. A wait's `timed_out()` tells a resumed wait from one whose time ran out.
 
-`workflow::cancel(run_id)` stops a run and dispatches `RunCancelled`, as `workflow:cancel` does. A step that's running finishes, and nothing starts after it. A `RunId` binds and reads as a UUID column, so a model may keep the run it started.
+`workflow::cancel(run_id)` stops a run and dispatches `RunCancelled`, as `workflow:cancel` does. A step that's running finishes, and nothing starts after it. Give it a reason, and `workflow:show`, `RunInfo::error()`, and the event show it:
+
+```rust
+workflow::cancel(run_id).reason("the customer closed their account").await?;
+```
+
+A `RunId` binds and reads as a UUID column, so a model may keep the run it started.
 
 <a name="commands"></a>
 ### Commands
 
 | Command | What it does |
 | --- | --- |
-| `workflow:list` | Lists runs, newest first. `--status=failed` and `--name=users.onboard` filter them |
-| `workflow:show {id}` | Shows a run's input, status, output or error, and each step with its tries, time, and error |
+| `workflow:list` | Lists runs, newest first. `--status=failed`, `--name=users.onboard`, and `--attribute tenant=acme` filter them |
+| `workflow:show {id}` | Shows a run's input, status, attributes, output or error, and each step with its tries, time, and error |
 | `workflow:retry {id}` | Continues a failed run from the step that failed. Recorded steps stay recorded, and the failed step gets its tries back |
-| `workflow:cancel {id}` | Cancels a run |
+| `workflow:cancel {id}` | Cancels runs. `--reason="..."` records why |
 | `workflow:recover` | Wakes the runs whose sleep, timeout, or retry has passed, or whose wait was resumed, without a wake-up |
 | `workflow:prune` | Deletes runs that finished more than 24 hours ago. `--hours=72` keeps them longer. `--resumes=720` also deletes resumed values that no run has taken in 30 days |
 
 After you fix a bug that failed a run, `workflow:retry` continues it from the failed step, and the email it sent on day one isn't sent again.
+
+Without IDs, `workflow:cancel` cancels the unfinished runs that `--status`, `--name`, and `--attribute` select, up to `--limit`, which is 50 by default. It asks before it cancels them, unless you pass `--force`:
+
+```shell
+cargo run -- workflow:cancel --attribute tenant=acme --reason="the tenant closed their account"
+```
+
+`workflow:list --json` and `workflow:show {id} --json` print the runs as JSON on one line, with no other output, for scripts and dashboards.
 
 A run's wake-up is a delayed job, and a worker that crashes between saving a run and queuing its wake-up, or a queue you clear, loses it. `workflow:recover` finds those runs from the store and wakes them, so [schedule](scheduling.md) it in `src/console/mod.rs` in every application that has workflows, with `workflow:prune` to keep the tables small:
 
@@ -618,7 +774,7 @@ fn schedule(schedule: &mut Schedule) {
 <a name="events"></a>
 ### Events
 
-Laravel dispatches `RunCompleted` when a run's workflow returns, `RunFailed` when a run fails for good, after the `failed` method, and `RunCancelled` when a run is cancelled. They're in `laravel::workflow::events`. A failed run is also reported to your exception handler, as a failed job is, and a step try that will run again logs a warning on the `laravel::workflow` target. Listeners see the run's context values:
+Laravel dispatches `RunCompleted` when a run's workflow returns, `RunFailed` when a run fails for good, after the `failed` method, and `RunCancelled`, with its `reason`, when a run is cancelled. They're in `laravel::workflow::events`. A failed run is also reported to your exception handler, as a failed job is, and a step try that will run again logs a warning on the `laravel::workflow` target. Listeners see the run's context values:
 
 ```rust
 use laravel::Application;
@@ -632,7 +788,7 @@ Application::configure().with_events(|events, _| {
 });
 ```
 
-Each step also runs in a tracing span named `step`, with the run's ID, the step's name, and its try.
+Each advance of a run is a [tracing](tracing.md) span named after the workflow, such as `workflow users.onboard`, inside the span of the queued job that advanced it. Each step try is a span inside it, such as `step charge card`, with the run's ID, the step's name, and the try's number. Both are marked as failed when the run or the try fails. The job that starts or resumes a run continues the trace of the code that queued it, so the request that started a run and its first advance share one trace.
 
 <a name="writing-a-store"></a>
 ## Writing a store

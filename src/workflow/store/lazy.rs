@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use crate::workflow::{RunId, StoreDefinition};
 pub(crate) type LazyStore = LazyDriver<StoreDefinition, Arc<dyn ErasedStore>>;
 
 impl ErasedStore for LazyStore {
-    fn create(&self, run: NewRun) -> BoxFuture<'_, Result<()>> {
+    fn create(&self, run: NewRun) -> BoxFuture<'_, Result<Option<RunId>>> {
         Box::pin(async move { self.get().await?.create(run).await })
     }
 
@@ -36,6 +37,14 @@ impl ErasedStore for LazyStore {
         Box::pin(async move { self.get().await?.resume(token, value).await })
     }
 
+    fn waiting<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Vec<RunId>>> {
+        Box::pin(async move { self.get().await?.waiting(token).await })
+    }
+
+    fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { self.get().await?.set_attributes(id, attributes).await })
+    }
+
     fn renew(&self, id: RunId, lease: Duration) -> BoxFuture<'_, Result<bool>> {
         Box::pin(async move { self.get().await?.renew(id, lease).await })
     }
@@ -56,8 +65,8 @@ impl ErasedStore for LazyStore {
         Box::pin(async move { self.get().await?.list(filter).await })
     }
 
-    fn cancel(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>> {
-        Box::pin(async move { self.get().await?.cancel(id, now).await })
+    fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(async move { self.get().await?.cancel(id, reason, now).await })
     }
 
     fn retry(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>> {

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
@@ -11,9 +11,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::Instrument;
 
-use super::RunId;
 use super::store::{Entry, EntryStatus, ErasedStore, Kind};
+use super::{RunId, Token};
 use crate::exceptions::panic;
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// How many times a step runs before it fails for good, unless it sets [`Step::tries`].
@@ -41,6 +42,7 @@ pub struct Run {
     workflow: &'static str,
     replacements: HashMap<String, String>,
     state: Mutex<State>,
+    attributes: Mutex<BTreeMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -84,6 +86,7 @@ impl Run {
         started_at: Timestamp,
         store: Arc<dyn ErasedStore>,
         entries: Vec<Entry>,
+        attributes: BTreeMap<String, String>,
         replacements: HashMap<String, String>,
     ) -> Self {
         let journal = entries
@@ -101,7 +104,35 @@ impl Run {
                 journal,
                 ..State::default()
             }),
+            attributes: Mutex::new(attributes),
         }
+    }
+
+    /// The run's labels, from [`PendingStart::attribute`](super::PendingStart::attribute) and
+    /// [`set_attribute`](Self::set_attribute).
+    #[must_use]
+    pub fn attributes(&self) -> BTreeMap<String, String> {
+        self.attributes.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Labels the run, such as with the phase it has reached, so `workflow:list --attribute`
+    /// finds it and `workflow:show` shows it. The last value set for a name wins.
+    ///
+    /// The run saves its attributes when the advance ends, as it suspends, completes or fails. A
+    /// replay sets each attribute again in the same order, so it ends with the same values and
+    /// writes nothing.
+    ///
+    /// ```no_run
+    /// # use laravel::workflow::Run;
+    /// # fn example(run: &Run) {
+    /// run.set_attribute("phase", "shipping");
+    /// # }
+    /// ```
+    pub fn set_attribute(&self, name: impl Into<String>, value: impl Into<String>) {
+        self.attributes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.into(), value.into());
     }
 
     /// The run's ID, which [`start`](super::Workflow::start) returned. It is the same in every
@@ -124,8 +155,8 @@ impl Run {
     /// when the journal has no result for the step, and otherwise returns the recorded result.
     ///
     /// A step that fails runs again, up to three tries, with a backoff of 10 seconds and then a
-    /// minute. A step that returns [`fatal`] or is out of tries fails with a [`StepFailed`]. A
-    /// step that panics counts as a failed try.
+    /// minute, or at the time it gives with [`retry_after`]. A step that returns [`fatal`] or is
+    /// out of tries fails with a [`StepFailed`]. A step that panics counts as a failed try.
     ///
     /// ```no_run
     /// # use laravel::workflow::Run;
@@ -176,14 +207,16 @@ impl Run {
     /// Suspends the run until [`workflow::resume`](super::resume) gives `token` a value, and
     /// returns the value. A token identifies the wait, so a run waits for each token once.
     ///
-    /// [`Wait::timeout`] stops waiting after a while and returns `None` then.
-    pub fn wait_for<T>(&self, token: impl Into<String>) -> Wait<'_, T> {
+    /// The token is a string, or a [`Token<T>`](super::Token) that names the value's type for
+    /// the code that resumes it. [`Wait::timeout`] stops waiting after a while and returns `None`
+    /// then.
+    pub fn wait_for<T>(&self, token: impl Into<Token<T>>) -> Wait<'_, T> {
         let token = token.into();
 
         Wait {
             run: self,
             kind: Kind::Wait,
-            name: token.clone(),
+            name: token.as_str().to_owned(),
             token,
             number: 1,
             value: PhantomData,
@@ -251,7 +284,7 @@ impl Run {
     /// [`workflow::resume`](super::resume) adds a value to the token's inbox. The inbox sees the
     /// values that arrived before the run reached it, and every run that reads a token reads all
     /// of its values. A run reads one inbox at most 1,000 times.
-    pub fn inbox_for<T>(&self, token: impl Into<String>) -> Inbox<'_, T> {
+    pub fn inbox_for<T>(&self, token: impl Into<Token<T>>) -> Inbox<'_, T> {
         Inbox {
             run: self,
             token: token.into(),
@@ -270,7 +303,7 @@ impl Run {
 
     /// The next generated token. Fails the run when another operation is running, since the
     /// order could change on a replay.
-    fn generate_token(&self, what: &str, method: &str) -> String {
+    fn generate_token<T>(&self, what: &str, method: &str) -> Token<T> {
         let mut state = self.state();
         if state.active > 0 || state.suspended {
             let error = crate::abort_with(
@@ -285,7 +318,7 @@ impl Run {
         }
         state.waits += 1;
 
-        format!("{}.{}", self.id, state.waits)
+        Token::new(format!("{}.{}", self.id, state.waits))
     }
 
     /// Resolve the workflow's services, which the generated `handle` awaits before the user's.
@@ -574,7 +607,10 @@ where
                     return Err(StepFailed::new(&name, message).into());
                 }
 
-                let wake_at = later(now(), backoff_after(&backoff, tries));
+                let wake_at = match error.downcast_ref::<RetryAfter>() {
+                    Some(RetryAfter { at, .. }) => Timestamp::try_from(at.time()).unwrap_or(Timestamp::MAX),
+                    None => later(now(), backoff_after(&backoff, tries)),
+                };
                 tracing::warn!(
                     target: "laravel::workflow",
                     run = %run.id,
@@ -617,9 +653,16 @@ where
         run = %run.id,
         workflow = run.workflow,
         step = %name,
-        r#try = tries,
+        r#try = i64::from(tries),
+        otel.name = %format_args!("step {name}"),
+        otel.status_code = tracing::field::Empty,
     );
-    let work = work.into_future();
+    let current = CurrentStep {
+        key: format!("{}:{name}", run.id),
+        name: name.to_owned(),
+        attempt: tries,
+    };
+    let work = CURRENT_STEP.scope(current, work.into_future());
     let limited = async move {
         match timeout {
             Some(limit) => tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
@@ -632,7 +675,72 @@ where
         }
     };
 
-    panic::catch(limited).instrument(span).await
+    let output = panic::catch(limited).instrument(span.clone()).await;
+    if output.is_err() {
+        span.record("otel.status_code", "error");
+    }
+
+    output
+}
+
+tokio::task_local! {
+    static CURRENT_STEP: CurrentStep;
+}
+
+/// The step whose work is running, from [`current_step`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrentStep {
+    key: String,
+    name: String,
+    attempt: u32,
+}
+
+impl CurrentStep {
+    /// A key that is the same on every try of the step, and differs between steps and runs: the
+    /// run's ID and the step's name, as in `0193b1a2-…:charge card`. Pass it as an API's
+    /// idempotency key, so a try that runs again after a crash doesn't repeat the call.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The step's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Which try this is, counting from 1.
+    #[must_use]
+    pub const fn attempt(&self) -> u32 {
+        self.attempt
+    }
+}
+
+/// The step whose work is running, with a stable [`key`](CurrentStep::key) for an API's
+/// idempotency key, and the try's [`attempt`](CurrentStep::attempt) number.
+///
+/// ```no_run
+/// # struct Stripe;
+/// # impl Stripe { async fn charge(&self, cents: i64, key: &str) -> laravel::Result<String> { Ok(String::new()) } }
+/// use laravel::workflow;
+///
+/// async fn charge(stripe: &Stripe, cents: i64) -> laravel::Result<String> {
+///     let step = workflow::current_step();
+///
+///     stripe.charge(cents, step.key()).await
+/// }
+/// ```
+///
+/// # Panics
+///
+/// Panics outside a step's work, such as in `handle` itself.
+#[must_use]
+#[track_caller]
+pub fn current_step() -> CurrentStep {
+    CURRENT_STEP
+        .try_with(Clone::clone)
+        .unwrap_or_else(|_| panic!("laravel::workflow::current_step() is called outside a workflow step's work"))
 }
 
 fn decode<T: DeserializeOwned>(run: &Run, name: &str, output: &str) -> Result<T> {
@@ -732,7 +840,7 @@ impl<'r> IntoFuture for Sleep<'r> {
 #[must_use = "a wait does nothing unless awaited"]
 pub struct Wait<'r, T> {
     run: &'r Run,
-    token: String,
+    token: Token<T>,
     /// The journal entry: a wait's token, or an inbox's token and the read's number.
     kind: Kind,
     name: String,
@@ -742,9 +850,9 @@ pub struct Wait<'r, T> {
 }
 
 impl<'r, T> Wait<'r, T> {
-    /// The token the wait is for, which [`workflow::resume`](super::resume) resumes.
+    /// The token the wait is for, which [`workflow::resume`](super::resume) resumes with a `T`.
     #[must_use]
-    pub fn token(&self) -> &str {
+    pub const fn token(&self) -> &Token<T> {
         &self.token
     }
 
@@ -754,8 +862,11 @@ impl<'r, T> Wait<'r, T> {
     ///
     /// Fails like [`workflow::resume_url`](super::resume_url).
     #[track_caller]
-    pub fn resume_url(&self, value: impl Serialize) -> Result<super::ResumeUrl> {
-        super::resume_url(self.token.clone(), value)
+    pub fn resume_url(&self, value: impl Into<T>) -> Result<super::ResumeUrl>
+    where
+        T: Serialize,
+    {
+        super::resume_url(&self.token, value.into())
     }
 
     /// A [webhook URL](super::webhook_url) that resumes this wait with a request's JSON body.
@@ -765,7 +876,7 @@ impl<'r, T> Wait<'r, T> {
     /// Fails like [`workflow::webhook_url`](super::webhook_url).
     #[track_caller]
     pub fn webhook_url(&self) -> Result<super::ResumeUrl> {
-        super::webhook_url(self.token.clone())
+        super::webhook_url(&self.token)
     }
 
     /// Stop waiting after `span`, such as `11.days()`. The wait then returns `Some(value)` when a
@@ -846,6 +957,7 @@ async fn wait<T>(wait: &Wait<'_, T>, timeout: Option<Duration>) -> Result<Option
             (started_at, entry.wake_at)
         }
     };
+    let token = token.as_str();
     let value = match run.store.wait(run.id, token, *number).await {
         Ok(value) => value,
         Err(error) => return Err(run.end(Ending::Store(error))),
@@ -875,7 +987,7 @@ async fn wait<T>(wait: &Wait<'_, T>, timeout: Option<Duration>) -> Result<Option
 #[derive(Debug)]
 pub struct Inbox<'r, T> {
     run: &'r Run,
-    token: String,
+    token: Token<T>,
     /// How many times the run has read the inbox.
     reads: u32,
     /// How many of those reads returned a value, rather than timing out.
@@ -884,9 +996,9 @@ pub struct Inbox<'r, T> {
 }
 
 impl<'r, T> Inbox<'r, T> {
-    /// The inbox's token, which [`workflow::resume`](super::resume) resumes.
+    /// The inbox's token, which [`workflow::resume`](super::resume) resumes with a `T`.
     #[must_use]
-    pub fn token(&self) -> &str {
+    pub const fn token(&self) -> &Token<T> {
         &self.token
     }
 
@@ -896,8 +1008,11 @@ impl<'r, T> Inbox<'r, T> {
     ///
     /// Fails like [`workflow::resume_url`](super::resume_url).
     #[track_caller]
-    pub fn resume_url(&self, value: impl Serialize) -> Result<super::ResumeUrl> {
-        super::resume_url(self.token.clone(), value)
+    pub fn resume_url(&self, value: impl Into<T>) -> Result<super::ResumeUrl>
+    where
+        T: Serialize,
+    {
+        super::resume_url(&self.token, value.into())
     }
 
     /// A [webhook URL](super::webhook_url) that adds each request's JSON body to the inbox.
@@ -907,7 +1022,7 @@ impl<'r, T> Inbox<'r, T> {
     /// Fails like [`workflow::webhook_url`](super::webhook_url).
     #[track_caller]
     pub fn webhook_url(&self) -> Result<super::ResumeUrl> {
-        super::webhook_url(self.token.clone())
+        super::webhook_url(&self.token)
     }
 
     /// A wait for the inbox's next value. Await it for the value, or add
@@ -923,7 +1038,7 @@ impl<'r, T> Inbox<'r, T> {
     )]
     pub fn next(&mut self) -> Wait<'r, T> {
         if self.reads > 0 {
-            let previous = (Kind::Inbox, read_name(&self.token, self.reads));
+            let previous = (Kind::Inbox, read_name(self.token.as_str(), self.reads));
             let state = self.run.state();
             if state
                 .journal
@@ -949,7 +1064,7 @@ impl<'r, T> Inbox<'r, T> {
             run: self.run,
             token: self.token.clone(),
             kind: Kind::Inbox,
-            name: read_name(&self.token, self.reads),
+            name: read_name(self.token.as_str(), self.reads),
             number: self.received + 1,
             value: PhantomData,
         }
@@ -996,6 +1111,45 @@ pub fn fatal(error: impl Into<Error>) -> Error {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
 struct Fatal(String);
+
+/// Tries a step again at a time it chooses, in place of its backoff, such as when an API's
+/// rate limit says when to come back. `when` is a span from now, such as `30.seconds()`, or a
+/// [`Timestamp`]. The try still counts against the step's [`tries`](Step::tries).
+///
+/// ```no_run
+/// # #[derive(Debug, thiserror::Error)] #[error("rate limited")] struct RateLimited { retry_after: u32 }
+/// # async fn sync() -> Result<(), RateLimited> { Ok(()) }
+/// use laravel::time::ToSpan;
+/// use laravel::workflow;
+///
+/// async fn sync_contacts() -> laravel::Result<()> {
+///     sync().await.map_err(|error| {
+///         let wait = i64::from(error.retry_after).seconds();
+///
+///         workflow::retry_after(wait, error)
+///     })
+/// }
+/// ```
+pub fn retry_after(when: impl Into<Moment>, error: impl Into<Error>) -> Error {
+    let error = error.into();
+    let status = error.status();
+
+    Error::new(
+        status,
+        RetryAfter {
+            at: when.into(),
+            message: format!("{error:#}"),
+        },
+    )
+}
+
+/// A step's error that [`retry_after`] marked with when to try again.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{message}")]
+struct RetryAfter {
+    at: Moment,
+    message: String,
+}
 
 /// A step failed for good: it was out of tries, or it returned [`fatal`].
 ///

@@ -12,7 +12,7 @@ use crate::context::Context;
 use crate::queue::__queueable::ModelRows;
 use crate::queue::QueueManager;
 use crate::workflow::store::{EntryStatus, Kind, NewRun};
-use crate::workflow::{Manager, RunId, RunInfo, Status, Workflow};
+use crate::workflow::{Manager, RunId, RunInfo, Status, Token, Workflow};
 
 /// Runs a workflow in the test's process, without a queue or a worker, until the run finishes
 /// or suspends. The test then moves time and resumes waits, and advances the run again.
@@ -117,6 +117,9 @@ impl<W: Workflow> TestWorkflow<W> {
                     queue,
                     created_at: now,
                     wake_at: now,
+                    attributes: std::collections::BTreeMap::new(),
+                    unique: None,
+                    purge: false,
                 };
                 store(&context)
                     .create(run)
@@ -241,8 +244,8 @@ impl TestRun {
     /// # Panics
     ///
     /// Panics when the value doesn't serialize, or the store fails.
-    pub async fn resume(&self, token: impl Into<String>, value: impl Serialize) -> &Self {
-        let token = token.into();
+    pub async fn resume<T: Serialize>(&self, token: impl Into<Token<T>>, value: T) -> &Self {
+        let token = String::from(token.into());
         let value =
             serde_json::to_string(&value).unwrap_or_else(|error| panic!("the value doesn't serialize: {error}"));
         self.application

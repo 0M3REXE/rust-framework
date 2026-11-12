@@ -662,6 +662,37 @@ async fn a_step_out_of_tries_fails_the_run() {
 }
 
 #[derive(Queueable)]
+struct RateLimited;
+
+#[workflow]
+impl RateLimited {
+    async fn handle(self, run: &Run, tries: Inject<Tries>) -> laravel::Result<u32> {
+        run.step("sync contacts", async {
+            match tries.0.fetch_add(1, Ordering::SeqCst) + 1 {
+                1 => Err(workflow::retry_after(2.hours(), laravel::abort_with(429, "slow down"))),
+                attempt => Ok(attempt),
+            }
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_step_may_choose_when_it_is_tried_again() {
+    let app = app();
+
+    let run = app.workflow(RateLimited).await;
+    run.assert_retrying("sync contacts");
+    app.travel(1.hours());
+    run.advance().await;
+    run.assert_step_tries("sync contacts", 1);
+    app.travel(1.hours());
+    run.advance().await;
+
+    run.assert_completed_with(2).assert_step_tries("sync contacts", 2);
+}
+
+#[derive(Queueable)]
 struct BookTrip {
     trip_id: i64,
 }
@@ -906,21 +937,205 @@ async fn fakes_record_starts() {
     assert!(records(&app).await.is_empty(), "the fake didn't run the workflow");
 }
 
+#[derive(Queueable)]
+struct Charge {
+    order_id: i64,
+}
+
+#[workflow(name = "orders.charge")]
+impl Charge {
+    async fn handle(self, run: &Run, records: Inject<Records>) -> laravel::Result<String> {
+        run.set_attribute("phase", "charging");
+        let receipt = run
+            .step("charge card", async {
+                let step = workflow::current_step();
+                records.push(format!("{} try {}", step.key(), step.attempt()));
+                Ok(format!("receipt {}", self.order_id))
+            })
+            .await?;
+        run.set_attribute("phase", "shipping");
+
+        let shipped = run.wait_for(shipped(self.order_id)).await?;
+
+        Ok(format!("{receipt} via {}", shipped.carrier))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Shipped {
+    carrier: String,
+}
+
+fn shipped(order_id: i64) -> workflow::Token<Shipped> {
+    workflow::Token::new(format!("orders.{order_id}.shipped"))
+}
+
+async fn start_charge(app: &Application, order_id: i64) -> workflow::Started {
+    app.scope(async move || {
+        Charge { order_id }
+            .start()
+            .attribute("tenant", "acme")
+            .unique(format!("orders.{order_id}"))
+            .await
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_unique_start_starts_one_run_per_key_until_it_finishes() {
+    let app = app();
+
+    let workflow::Started::New(first) = start_charge(&app, 1).await else {
+        panic!("the first start saves a run");
+    };
+    assert_eq!(start_charge(&app, 1).await, workflow::Started::Existing(first));
+    assert!(matches!(start_charge(&app, 2).await, workflow::Started::New(_)));
+
+    let waiting = app
+        .scope(async || workflow::waiting_for(shipped(1)).await)
+        .await
+        .unwrap();
+    assert_eq!(waiting.iter().map(|run| run.id()).collect::<Vec<_>>(), [first]);
+    assert_eq!(
+        waiting[0].attributes().iter().collect::<Vec<_>>(),
+        [
+            (&"phase".to_owned(), &"shipping".to_owned()),
+            (&"tenant".to_owned(), &"acme".to_owned())
+        ]
+    );
+    assert_eq!(records(&app).await[0], format!("{first}:charge card try 1"));
+
+    app.scope(async || workflow::resume(shipped(1), Shipped { carrier: "ups".into() }).await)
+        .await
+        .unwrap();
+    let info = app.scope(async || workflow::find(first).await).await.unwrap().unwrap();
+    assert_eq!(info.output::<String>().unwrap().as_deref(), Some("receipt 1 via ups"));
+    assert!(
+        app.scope(async || workflow::waiting_for(shipped(1)).await)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        matches!(start_charge(&app, 1).await, workflow::Started::New(id) if id != first),
+        "a finished run gives up its key"
+    );
+}
+
+#[tokio::test]
+async fn commands_filter_by_attribute_print_json_and_cancel_in_bulk_with_a_reason() {
+    let app = app();
+    let workflow::Started::New(acme) = start_charge(&app, 3).await else {
+        panic!("the start saves a run");
+    };
+    let other = app
+        .scope(async || Charge { order_id: 4 }.start().attribute("tenant", "globex").await)
+        .await
+        .unwrap();
+
+    let listed = app.command("workflow:list --attribute tenant=acme --json").await;
+    listed.assert_successful();
+    let runs: serde_json::Value = serde_json::from_str(listed.output().trim()).unwrap();
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+    assert_eq!(runs[0]["id"], acme.to_string());
+    assert_eq!(runs[0]["status"], "waiting");
+    assert_eq!(runs[0]["attributes"]["phase"], "shipping");
+
+    let shown = app.command(&format!("workflow:show {acme} --json")).await;
+    let run: serde_json::Value = serde_json::from_str(shown.output().trim()).unwrap();
+    assert_eq!(run["steps"][0]["name"], "charge card");
+    assert_eq!(run["attributes"]["tenant"], "acme");
+
+    app.command("workflow:cancel").await.assert_exit_code(1);
+    app.command("workflow:cancel --status=completed")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("can't be cancelled");
+    app.command("workflow:cancel --attribute tenant=acme")
+        .expects_confirmation("Cancel 1 workflow run?", false)
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Command cancelled.");
+
+    let events = app.scope(async || event::fake()).await;
+    app.command("workflow:cancel --attribute tenant=acme --reason=refunded")
+        .expects_confirmation("Cancel 1 workflow run?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&format!("Workflow run `{acme}` cancelled."));
+    events.assert_dispatched_where::<RunCancelled>(|event| {
+        event.run_id == acme && event.reason.as_deref() == Some("refunded")
+    });
+    app.command(&format!("workflow:show {acme}"))
+        .await
+        .assert_output_contains("Reason    refunded");
+
+    let info = app.scope(async || workflow::find(other).await).await.unwrap().unwrap();
+    assert_eq!(
+        info.status(),
+        workflow::Status::Waiting,
+        "the filter left the other tenant's run"
+    );
+    app.scope(async || workflow::cancel(other).reason("duplicate").await)
+        .await
+        .unwrap();
+    let info = app.scope(async || workflow::find(other).await).await.unwrap().unwrap();
+    assert_eq!(
+        (info.status(), info.error()),
+        (workflow::Status::Cancelled, Some("duplicate"))
+    );
+}
+
+#[derive(Queueable)]
+struct ReadBankDetails;
+
+#[workflow]
+impl ReadBankDetails {
+    async fn handle(self, run: &Run) -> laravel::Result<String> {
+        run.step("read iban", async { Ok("DE89 3704".to_owned()) }).await
+    }
+}
+
+#[tokio::test]
+async fn a_purged_run_keeps_its_outline_and_loses_its_data() {
+    let app = app();
+    let id = app
+        .scope(async || ReadBankDetails.start().purge_when_finished().await)
+        .await
+        .unwrap();
+
+    let info = app.scope(async || workflow::find(id).await).await.unwrap().unwrap();
+    assert_eq!(info.status(), workflow::Status::Completed);
+    assert!(info.purged());
+    assert_eq!(info.output::<String>().unwrap(), None);
+    assert_eq!(info.steps()[0].name(), "read iban");
+    let shown = app.command(&format!("workflow:show {id}")).await;
+    shown.assert_output_contains("<data deleted>");
+    assert!(!shown.output().contains("DE89"), "{}", shown.output());
+}
+
 #[cfg(feature = "database-sqlite")]
 mod database {
     use laravel::Application;
     use laravel::config::database::ConnectionConfig as DatabaseConnection;
     use laravel::db::{self, AnyConnection};
-    use laravel::testing::RunsWorkflows;
+    use laravel::testing::{MakesConsoleRequests, RunsWorkflows};
     use laravel::time::ToSpan;
     use laravel::workflow;
 
-    use super::{CollectVotes, Onboard, Subscribed, Vote};
+    use super::{CollectVotes, Onboard, ReadBankDetails, Subscribed, Vote, start_charge};
     use crate::queue::Records;
 
     /// The migration the Workflows guide shows.
     pub(crate) async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
-        for table in ["workflow_resumes", "workflow_waits", "workflow_steps", "workflow_runs"] {
+        for table in [
+            "workflow_attributes",
+            "workflow_resumes",
+            "workflow_waits",
+            "workflow_steps",
+            "workflow_runs",
+        ] {
             connection.schema().drop_if_exists(table).await?;
         }
         connection
@@ -939,6 +1154,8 @@ mod database {
                 table.big_integer("leased_until").nullable();
                 table.big_integer("created_at");
                 table.big_integer("finished_at").nullable();
+                table.string("unique_key").nullable().unique();
+                table.boolean("purge_data").default(false);
 
                 table.index(["status", "wake_at"]);
             })
@@ -982,6 +1199,17 @@ mod database {
                 table.big_integer("created_at");
 
                 table.primary(["token", "number"]);
+            })
+            .await?;
+        connection
+            .schema()
+            .create("workflow_attributes", |table| {
+                table.string("run_id").length(36);
+                table.string("name");
+                table.string("value");
+
+                table.primary(["run_id", "name"]);
+                table.index(["name", "value"]);
             })
             .await
     }
@@ -1076,6 +1304,34 @@ mod database {
                 .await;
         }
         votes.assert_completed_with("approved");
+
+        // A unique key holds while its run is unfinished, attributes filter, and a cancel keeps its reason...
+        let workflow::Started::New(first) = start_charge(&app, 1).await else {
+            panic!("the first start saves a run");
+        };
+        assert_eq!(start_charge(&app, 1).await, workflow::Started::Existing(first));
+        let listed = app
+            .command("workflow:list --attribute tenant=acme --attribute phase=shipping --json")
+            .await;
+        let runs: serde_json::Value = serde_json::from_str(listed.output().trim()).unwrap();
+        assert_eq!(runs[0]["id"], first.to_string());
+        assert_eq!(runs.as_array().unwrap().len(), 1);
+        app.scope(async || workflow::cancel(first).reason("refunded").await)
+            .await
+            .unwrap();
+        let cancelled = app.scope(async || workflow::find(first).await).await.unwrap().unwrap();
+        assert_eq!(cancelled.error(), Some("refunded"));
+        assert!(matches!(start_charge(&app, 1).await, workflow::Started::New(id) if id != first));
+
+        // A purged run loses its data...
+        let id = app
+            .scope(async || ReadBankDetails.start().purge_when_finished().await)
+            .await
+            .unwrap();
+        let info = app.scope(async || workflow::find(id).await).await.unwrap().unwrap();
+        assert!(info.purged() && info.status() == workflow::Status::Completed);
+        let shown = app.command(&format!("workflow:show {id} --json")).await;
+        assert!(!shown.output().contains("DE89"), "{}", shown.output());
     }
 
     #[tokio::test]

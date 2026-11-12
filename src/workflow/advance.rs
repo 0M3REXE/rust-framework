@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tracing::Instrument;
 
 use super::events::{RunCancelled, RunCompleted, RunFailed};
 use super::registration::__Registration;
@@ -70,9 +71,23 @@ pub(crate) async fn advance(id: RunId, replacements: HashMap<String, String>) ->
     let (logged, hidden) = decode_context(&record.context);
     advancing.restore_values(logged, hidden);
 
-    advancing
+    let span = tracing::info_span!(
+        target: "laravel::workflow",
+        "workflow",
+        run = %id,
+        workflow = %record.workflow,
+        otel.name = %format_args!("workflow {}", record.workflow),
+        otel.status_code = tracing::field::Empty,
+    );
+    let advanced = advancing
         .scope(advance_claimed(store, record, entries, replacements))
-        .await
+        .instrument(span.clone())
+        .await;
+    if matches!(advanced, Err(_) | Ok(Advanced::Failed)) {
+        span.record("otel.status_code", "error");
+    }
+
+    advanced
 }
 
 async fn advance_claimed(
@@ -100,6 +115,7 @@ async fn advance_claimed(
         record.created_at,
         Arc::clone(&store),
         entries,
+        record.attributes.clone(),
         replacements,
     ));
     let handle = match registration.advance(input, Arc::clone(&run)).await {
@@ -110,6 +126,15 @@ async fn advance_claimed(
     let driven = renewing(&*store, id, drive(&run, handle)).await;
     let ending = run.state().ending.take();
     let now = now();
+    let attributes = run.attributes();
+    if attributes != record.attributes
+        && !matches!(ending, Some(Ending::Store(_) | Ending::Cancelled))
+        && let Err(error) = store.set_attributes(id, attributes).await
+    {
+        let _ = store.release(id, Outcome::Waiting { wake_at: Some(now) }, now).await;
+
+        return Err(error);
+    }
     match (ending, driven) {
         (Some(Ending::Store(error)), _) => {
             // Give up the lease, so the queue's retry of this advance can take the run...
@@ -199,13 +224,18 @@ async fn fail(
 }
 
 /// Cancel a run and dispatch [`RunCancelled`], returning whether the run was cancelled.
-pub(super) async fn cancel(context: &Context, id: RunId) -> Result<bool> {
+pub(super) async fn cancel(context: &Context, id: RunId, reason: Option<String>) -> Result<bool> {
     let store = Manager::of(context.services()).store()?;
-    if !store.cancel(id, now()).await? {
+    if !store.cancel(id, reason.clone(), now()).await? {
         return Ok(false);
     }
     let workflow = store.find(id).await?.map(|run| run.workflow).unwrap_or_default();
-    emit(RunCancelled { run_id: id, workflow }).await;
+    emit(RunCancelled {
+        run_id: id,
+        workflow,
+        reason,
+    })
+    .await;
 
     Ok(true)
 }

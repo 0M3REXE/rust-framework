@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::Resumed;
+use super::{Resumed, Token};
 use crate::config::Config;
 use crate::context::Context;
 use crate::error::{Error, Result};
@@ -53,10 +53,10 @@ const VALUE: &str = "workflow_value";
 ///
 /// Panics outside an application context.
 #[track_caller]
-pub fn resume_url(token: impl Into<String>, value: impl Serialize) -> Result<ResumeUrl> {
+pub fn resume_url<T: Serialize>(token: impl Into<Token<T>>, value: T) -> Result<ResumeUrl> {
     let url = ResumeUrl::new(
         &Context::expect("laravel::workflow::resume_url()"),
-        token.into(),
+        token.into().into(),
         Some(serde_json::to_string(&value)?),
     );
     url.check()?;

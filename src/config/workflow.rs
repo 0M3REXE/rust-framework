@@ -155,8 +155,8 @@ impl From<CustomStore> for StoreConfig {
     }
 }
 
-/// A store keeping runs in the `workflow_runs`, `workflow_steps`, `workflow_waits` and
-/// `workflow_resumes` tables, with the `database` driver.
+/// A store keeping runs in the `workflow_runs`, `workflow_steps`, `workflow_waits`,
+/// `workflow_resumes` and `workflow_attributes` tables, with the `database` driver.
 ///
 /// Table names may contain only letters, digits, and underscores, optionally qualified by a
 /// schema. A store without a `connection` uses the default connection.
@@ -178,11 +178,13 @@ pub struct DatabaseStore {
     pub waits_table: String,
     /// The table of the values resumes gave each token.
     pub resumes_table: String,
+    /// The table of each run's attributes.
+    pub attributes_table: String,
 }
 
 impl DatabaseStore {
     /// A store using the default database connection and the `workflow_runs`, `workflow_steps`,
-    /// `workflow_waits` and `workflow_resumes` tables.
+    /// `workflow_waits`, `workflow_resumes` and `workflow_attributes` tables.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -191,6 +193,7 @@ impl DatabaseStore {
             steps_table: "workflow_steps".into(),
             waits_table: "workflow_waits".into(),
             resumes_table: "workflow_resumes".into(),
+            attributes_table: "workflow_attributes".into(),
         }
     }
 
@@ -219,11 +222,13 @@ impl DatabaseStore {
         steps: impl Into<String>,
         waits: impl Into<String>,
         resumes: impl Into<String>,
+        attributes: impl Into<String>,
     ) -> Self {
         self.runs_table = runs.into();
         self.steps_table = steps.into();
         self.waits_table = waits.into();
         self.resumes_table = resumes.into();
+        self.attributes_table = attributes.into();
         self
     }
 }

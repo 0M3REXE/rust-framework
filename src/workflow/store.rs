@@ -17,6 +17,7 @@
 //!
 //! Register a store by name with [`Drivers::extend`](super::Drivers::extend).
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::time::Duration;
 
@@ -51,6 +52,14 @@ pub struct NewRun {
     pub created_at: Timestamp,
     /// When the run may first advance.
     pub wake_at: Timestamp,
+    /// The labels the run was started with, which [`Filter::attributes`] selects by.
+    pub attributes: BTreeMap<String, String>,
+    /// A key that no other unfinished run may hold, from
+    /// [`PendingStart::unique`](super::PendingStart::unique).
+    pub unique: Option<String>,
+    /// Whether the run's data is deleted when it finishes, from
+    /// [`PendingStart::purge_when_finished`](super::PendingStart::purge_when_finished).
+    pub purge: bool,
 }
 
 /// A run as a store keeps it, without its [entries](Entry).
@@ -73,7 +82,7 @@ pub struct RunRecord {
     pub status: Status,
     /// What the workflow returned, as JSON, once the run has completed.
     pub output: Option<String>,
-    /// The error the run failed with, once it has failed.
+    /// The error the run failed with, or the reason it was cancelled with.
     pub error: Option<String>,
     /// When the run next has something to do, or `None` when only a
     /// [`resume`](Store::resume) moves it on.
@@ -82,6 +91,11 @@ pub struct RunRecord {
     pub created_at: Timestamp,
     /// When the run completed, failed or was cancelled.
     pub finished_at: Option<Timestamp>,
+    /// The run's labels.
+    pub attributes: BTreeMap<String, String>,
+    /// Whether the run's data is deleted when it finishes. Once it has finished, its input,
+    /// context, output and error are gone, and so are its entries' outputs and errors.
+    pub purge: bool,
 }
 
 impl RunRecord {
@@ -101,10 +115,13 @@ impl RunRecord {
             wake_at: Some(run.wake_at),
             created_at: run.created_at,
             finished_at: None,
+            attributes: run.attributes,
+            purge: run.purge,
         }
     }
 
-    /// Applies how an advance ended, as [`Store::release`] saves it.
+    /// Applies how an advance ended, as [`Store::release`] saves it. A run that finishes with
+    /// [`purge`](Self::purge) set loses its data.
     pub fn end(&mut self, outcome: Outcome, now: Timestamp) {
         match outcome {
             Outcome::Waiting { wake_at } => {
@@ -124,8 +141,37 @@ impl RunRecord {
                 self.finished_at = Some(now);
             }
         }
+        if self.purge && self.status.has_ended() {
+            self.forget_data();
+        }
+    }
+
+    /// Makes the run [`Status::Cancelled`] at `now`, with the reason, as [`Store::cancel`] saves
+    /// it. A run with [`purge`](Self::purge) set loses its data, but keeps the reason.
+    pub fn cancel(&mut self, reason: Option<String>, now: Timestamp) {
+        self.status = Status::Cancelled;
+        self.wake_at = None;
+        self.finished_at = Some(now);
+        if self.purge {
+            self.forget_data();
+        }
+        self.error = reason;
+    }
+
+    /// Deletes the run's input, context, output and error.
+    fn forget_data(&mut self) {
+        self.input = PURGED_INPUT.to_owned();
+        self.context = PURGED_CONTEXT.to_owned();
+        self.output = None;
+        self.error = None;
     }
 }
+
+/// What a purged run's input reads as.
+const PURGED_INPUT: &str = "null";
+
+/// What a purged run's context reads as.
+const PURGED_CONTEXT: &str = "{}";
 
 /// What a journal entry records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
@@ -273,8 +319,23 @@ pub struct Filter {
     pub status: Option<Status>,
     /// Only runs of the workflow with this registered name.
     pub workflow: Option<String>,
+    /// Only runs with every one of these attributes.
+    pub attributes: BTreeMap<String, String>,
     /// At most this many runs.
     pub limit: usize,
+}
+
+impl Filter {
+    /// Whether a run matches the filter's status, workflow and attributes.
+    #[must_use]
+    pub fn matches(&self, run: &RunRecord) -> bool {
+        self.status.is_none_or(|status| run.status == status)
+            && self.workflow.as_ref().is_none_or(|workflow| run.workflow == *workflow)
+            && self
+                .attributes
+                .iter()
+                .all(|(name, value)| run.attributes.get(name) == Some(value))
+    }
 }
 
 /// Keeps workflow runs: their input, their journal, and the values they wait for.
@@ -283,6 +344,7 @@ pub struct Filter {
 /// leases from its own clock, so a test that moves the application's clock doesn't end a lease.
 ///
 /// ```
+/// use std::collections::BTreeMap;
 /// use std::time::Duration;
 ///
 /// use laravel::time::Timestamp;
@@ -294,10 +356,10 @@ pub struct Filter {
 /// }
 ///
 /// impl Store for DynamoStore {
-///     async fn create(&self, run: NewRun) -> laravel::Result<()> {
-///         // Save `RunRecord::new(run)`...
+///     async fn create(&self, run: NewRun) -> laravel::Result<Option<RunId>> {
+///         // Save `RunRecord::new(run)`, unless an unfinished run holds `run.unique`...
 ///         # let _ = run;
-///         Ok(())
+///         Ok(None)
 ///     }
 ///
 ///     async fn claim(&self, id: RunId, lease: Duration) -> laravel::Result<Claim> {
@@ -329,6 +391,16 @@ pub struct Filter {
 ///         Ok(Vec::new())
 ///     }
 ///
+///     async fn waiting(&self, token: &str) -> laravel::Result<Vec<RunId>> {
+///         # let _ = token;
+///         Ok(Vec::new())
+///     }
+///
+///     async fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> laravel::Result<()> {
+///         # let _ = (id, attributes);
+///         Ok(())
+///     }
+///
 ///     async fn renew(&self, id: RunId, lease: Duration) -> laravel::Result<bool> {
 ///         // Extend the lease...
 ///         # let _ = (id, lease);
@@ -356,8 +428,8 @@ pub struct Filter {
 ///         Ok(Vec::new())
 ///     }
 ///
-///     async fn cancel(&self, id: RunId, now: Timestamp) -> laravel::Result<bool> {
-///         # let _ = (id, now);
+///     async fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> laravel::Result<bool> {
+///         # let _ = (id, reason, now);
 ///         Ok(false)
 ///     }
 ///
@@ -384,7 +456,11 @@ pub struct Filter {
 /// ```
 pub trait Store: Send + Sync + 'static {
     /// Saves a new run as [`Status::Pending`]. [`RunRecord::new`] builds the record to save.
-    fn create(&self, run: NewRun) -> impl Future<Output = Result<()>> + Send;
+    ///
+    /// When [`unique`](NewRun::unique) is set and an unfinished run already holds that key, saves
+    /// nothing and returns that run's ID. Of two calls with one key, only one may save its run.
+    /// A run holds its key until it completes, fails or is cancelled.
+    fn create(&self, run: NewRun) -> impl Future<Output = Result<Option<RunId>>> + Send;
 
     /// Takes the run's lease for `lease`, makes the run [`Status::Running`], and returns it with
     /// its entries. A lease that has run out counts as given up.
@@ -417,6 +493,16 @@ pub trait Store: Send + Sync + 'static {
     /// A `resume` and a [`wait`](Self::wait) for one token can't miss each other.
     fn resume(&self, token: &str, value: String) -> impl Future<Output = Result<Vec<RunId>>> + Send;
 
+    /// The runs that wait for a value of `token` now.
+    fn waiting(&self, token: &str) -> impl Future<Output = Result<Vec<RunId>>> + Send;
+
+    /// Replaces the run's attributes.
+    fn set_attributes(
+        &self,
+        id: RunId,
+        attributes: BTreeMap<String, String>,
+    ) -> impl Future<Output = Result<()>> + Send;
+
     /// Extends the run's lease to `lease` from now, while an advance is still running.
     ///
     /// Returns `false` when the run isn't [`Status::Running`].
@@ -425,10 +511,14 @@ pub trait Store: Send + Sync + 'static {
     /// Saves how an advance ended at `now` and gives up the lease. [`RunRecord::end`] applies the
     /// outcome.
     ///
-    /// A run that ends no longer waits. A failed run remembers the tokens it waited for, so a
-    /// [`retry`](Self::retry) reads on where it stopped. A completed run forgets them: the store
-    /// deletes the values of each token no other run remembers, so a later run that waits for
-    /// the token starts from value 1.
+    /// A run that ends no longer waits, and gives up its [`unique`](NewRun::unique) key. A failed
+    /// run remembers the tokens it waited for, so a [`retry`](Self::retry) reads on where it
+    /// stopped. A completed run forgets them: the store deletes the values of each token no other
+    /// run remembers, so a later run that waits for the token starts from value 1.
+    ///
+    /// A run with [`purge`](RunRecord::purge) set that completes or fails loses its data, as
+    /// [`RunRecord::end`] applies it, and its entries lose their outputs and errors. It forgets
+    /// its tokens even when it failed, since it can't be retried.
     ///
     /// Returns `false`, and saves nothing, when the run isn't [`Status::Running`].
     fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
@@ -442,13 +532,15 @@ pub trait Store: Send + Sync + 'static {
     /// The runs a filter selects, newest first.
     fn list(&self, filter: Filter) -> impl Future<Output = Result<Vec<RunRecord>>> + Send;
 
-    /// Makes a run [`Status::Cancelled`], finished at `now`, and forgets the tokens it waited for,
+    /// Makes a run [`Status::Cancelled`] with the reason, finished at `now`, as
+    /// [`RunRecord::cancel`] applies it, and gives up its [`unique`](NewRun::unique) key. It
+    /// forgets the tokens it waited for, and loses its data with [`purge`](RunRecord::purge) set,
     /// as [`release`](Self::release) does for a completed run. Returns `false` when the run has
     /// already completed, failed or been cancelled, or doesn't exist.
-    fn cancel(&self, id: RunId, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
+    fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
 
     /// Makes a failed run [`Status::Pending`] again, due at `now`, without its error and without
-    /// its failed entries. Returns `false` when the run hasn't failed.
+    /// its failed entries. Returns `false` when the run hasn't failed, or lost its data.
     fn retry(&self, id: RunId, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
 
     /// The runs that should have advanced by `now` and haven't: pending and waiting runs whose
@@ -466,18 +558,20 @@ pub trait Store: Send + Sync + 'static {
 }
 
 pub(crate) trait ErasedStore: Send + Sync + 'static {
-    fn create(&self, run: NewRun) -> BoxFuture<'_, Result<()>>;
+    fn create(&self, run: NewRun) -> BoxFuture<'_, Result<Option<RunId>>>;
     fn claim(&self, id: RunId, lease: Duration) -> BoxFuture<'_, Result<Claim>>;
     fn record(&self, id: RunId, entry: Entry) -> BoxFuture<'_, Result<bool>>;
     fn wait<'a>(&'a self, id: RunId, token: &'a str, number: u32) -> BoxFuture<'a, Result<Option<String>>>;
     fn stop_waiting<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<()>>;
     fn resume<'a>(&'a self, token: &'a str, value: String) -> BoxFuture<'a, Result<Vec<RunId>>>;
+    fn waiting<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Vec<RunId>>>;
+    fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> BoxFuture<'_, Result<()>>;
     fn renew(&self, id: RunId, lease: Duration) -> BoxFuture<'_, Result<bool>>;
     fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> BoxFuture<'_, Result<bool>>;
     fn find(&self, id: RunId) -> BoxFuture<'_, Result<Option<RunRecord>>>;
     fn entries(&self, id: RunId) -> BoxFuture<'_, Result<Vec<Entry>>>;
     fn list(&self, filter: Filter) -> BoxFuture<'_, Result<Vec<RunRecord>>>;
-    fn cancel(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>>;
+    fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> BoxFuture<'_, Result<bool>>;
     fn retry(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>>;
     fn overdue(&self, now: Timestamp) -> BoxFuture<'_, Result<Vec<RunRecord>>>;
     fn prune(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>>;
@@ -485,7 +579,7 @@ pub(crate) trait ErasedStore: Send + Sync + 'static {
 }
 
 impl<S: Store> ErasedStore for S {
-    fn create(&self, run: NewRun) -> BoxFuture<'_, Result<()>> {
+    fn create(&self, run: NewRun) -> BoxFuture<'_, Result<Option<RunId>>> {
         Box::pin(Store::create(self, run))
     }
 
@@ -509,6 +603,14 @@ impl<S: Store> ErasedStore for S {
         Box::pin(Store::resume(self, token, value))
     }
 
+    fn waiting<'a>(&'a self, token: &'a str) -> BoxFuture<'a, Result<Vec<RunId>>> {
+        Box::pin(Store::waiting(self, token))
+    }
+
+    fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> BoxFuture<'_, Result<()>> {
+        Box::pin(Store::set_attributes(self, id, attributes))
+    }
+
     fn renew(&self, id: RunId, lease: Duration) -> BoxFuture<'_, Result<bool>> {
         Box::pin(Store::renew(self, id, lease))
     }
@@ -529,8 +631,8 @@ impl<S: Store> ErasedStore for S {
         Box::pin(Store::list(self, filter))
     }
 
-    fn cancel(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>> {
-        Box::pin(Store::cancel(self, id, now))
+    fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(Store::cancel(self, id, reason, now))
     }
 
     fn retry(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>> {
@@ -565,6 +667,9 @@ mod tests {
             queue: "default".into(),
             created_at: now,
             wake_at: now,
+            attributes: BTreeMap::from([("tenant".into(), "acme".into())]),
+            unique: None,
+            purge: false,
         }
     }
 
@@ -574,7 +679,7 @@ mod tests {
     pub(crate) async fn contract(store: &dyn ErasedStore) {
         let now = Timestamp::from_second(1_800_000_000).unwrap();
         let id = RunId::generate();
-        store.create(new_run(id, now)).await.unwrap();
+        assert_eq!(store.create(new_run(id, now)).await.unwrap(), None);
 
         let Claim::Claimed(run, entries) = store.claim(id, Duration::from_secs(60)).await.unwrap() else {
             panic!("the first claim takes the lease");
@@ -584,6 +689,7 @@ mod tests {
             (Status::Running, "{\"order_id\":1}", 0)
         );
         assert_eq!(store.claim(id, Duration::from_secs(60)).await.unwrap(), Claim::Held);
+        assert_eq!(run.attributes["tenant"], "acme");
 
         let entry = Entry {
             kind: Kind::Step,
@@ -616,6 +722,11 @@ mod tests {
         assert!(store.resume("early", "1".into()).await.unwrap().is_empty());
         assert_eq!(store.wait(id, "early", 1).await.unwrap().as_deref(), Some("1"));
         assert_eq!(store.wait(id, "late", 1).await.unwrap(), None);
+        assert_eq!(store.waiting("late").await.unwrap(), [id]);
+        assert!(
+            store.waiting("early").await.unwrap().is_empty(),
+            "a run that took its value doesn't wait"
+        );
         assert_eq!(store.resume("late", "2".into()).await.unwrap(), [id]);
         assert_eq!(store.wait(id, "late", 1).await.unwrap().as_deref(), Some("2"));
 
@@ -666,15 +777,22 @@ mod tests {
         assert!(store.release(id, failed, now).await.unwrap());
         assert_eq!(store.claim(id, Duration::from_secs(60)).await.unwrap(), Claim::Ended);
 
-        let listed = store
-            .list(Filter {
-                status: Some(Status::Failed),
-                workflow: None,
-                limit: 10,
-            })
-            .await
-            .unwrap();
+        let labels = BTreeMap::from([("tenant".into(), "acme".into()), ("phase".into(), "billing".into())]);
+        store.set_attributes(id, labels).await.unwrap();
+        let mut filter = Filter {
+            status: Some(Status::Failed),
+            workflow: None,
+            attributes: BTreeMap::from([("phase".into(), "billing".into())]),
+            limit: 10,
+        };
+        let listed = store.list(filter.clone()).await.unwrap();
         assert_eq!(listed.iter().map(|run| run.id).collect::<Vec<_>>(), [id]);
+        assert_eq!(listed[0].attributes.len(), 2);
+        filter.attributes.insert("tenant".into(), "other".into());
+        assert!(
+            store.list(filter).await.unwrap().is_empty(),
+            "every attribute must match"
+        );
         assert!(store.retry(id, now).await.unwrap());
         assert_eq!(store.find(id).await.unwrap().unwrap().status, Status::Pending);
         assert_eq!(store.overdue(now).await.unwrap().len(), 1);
@@ -683,8 +801,13 @@ mod tests {
             Some("2"),
             "a retried run reads its values again"
         );
-        assert!(store.cancel(id, now).await.unwrap());
-        assert!(!store.cancel(id, now).await.unwrap());
+        assert!(store.cancel(id, Some("closed".into()), now).await.unwrap());
+        assert!(!store.cancel(id, None, now).await.unwrap());
+        let cancelled = store.find(id).await.unwrap().unwrap();
+        assert_eq!(
+            (cancelled.status, cancelled.error.as_deref()),
+            (Status::Cancelled, Some("closed"))
+        );
         assert_eq!(
             store.prune(now).await.unwrap(),
             0,
@@ -700,6 +823,60 @@ mod tests {
             1,
             "a cancelled run's values are gone, and prune keeps the others until asked"
         );
+
+        // An unfinished run holds its unique key, and a finished one gives it up...
+        let (first, second, third) = (RunId::generate(), RunId::generate(), RunId::generate());
+        let unique = |id| NewRun {
+            unique: Some("orders.42".into()),
+            ..new_run(id, now)
+        };
+        assert_eq!(store.create(unique(first)).await.unwrap(), None);
+        assert_eq!(store.create(unique(second)).await.unwrap(), Some(first));
+        assert_eq!(store.find(second).await.unwrap(), None);
+        assert!(store.cancel(first, None, now).await.unwrap());
+        assert_eq!(store.create(unique(third)).await.unwrap(), None);
+
+        // A purged run loses its data when it finishes, and can't be retried...
+        let purged = RunId::generate();
+        let run = NewRun {
+            purge: true,
+            ..new_run(purged, now)
+        };
+        store.create(run).await.unwrap();
+        assert!(matches!(
+            store.claim(purged, Duration::ZERO).await.unwrap(),
+            Claim::Claimed(..)
+        ));
+        let step = Entry {
+            kind: Kind::Step,
+            name: "read bank details".into(),
+            status: EntryStatus::Completed,
+            tries: 1,
+            output: Some("\"DE89\"".into()),
+            error: None,
+            wake_at: None,
+            started_at: now,
+            finished_at: Some(now),
+        };
+        assert!(store.record(purged, step).await.unwrap());
+        let failed = Outcome::Failed { error: "secret".into() };
+        assert!(store.release(purged, failed, now).await.unwrap());
+        let record = store.find(purged).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                record.status,
+                record.input.as_str(),
+                record.error,
+                record.attributes.len()
+            ),
+            (Status::Failed, PURGED_INPUT, None, 1)
+        );
+        let entries = store.entries(purged).await.unwrap();
+        assert_eq!(
+            (entries[0].name.as_str(), entries[0].output.as_deref()),
+            ("read bank details", None)
+        );
+        assert!(!store.retry(purged, now).await.unwrap());
     }
 
     #[tokio::test]
@@ -730,7 +907,8 @@ mod tests {
                 "CREATE TABLE workflow_runs (id VARCHAR(36) PRIMARY KEY, workflow VARCHAR(255) NOT NULL, \
                  input TEXT NOT NULL, context TEXT NOT NULL, connection VARCHAR(255) NOT NULL, \
                  queue VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, output TEXT, error TEXT, \
-                 wake_at BIGINT, leased_until BIGINT, created_at BIGINT NOT NULL, finished_at BIGINT)",
+                 wake_at BIGINT, leased_until BIGINT, created_at BIGINT NOT NULL, finished_at BIGINT, \
+                 unique_key VARCHAR(255) UNIQUE, purge_data BOOLEAN NOT NULL DEFAULT FALSE)",
                 "CREATE TABLE workflow_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id VARCHAR(36) NOT NULL, \
                  kind VARCHAR(8) NOT NULL, name VARCHAR(255) NOT NULL, status VARCHAR(16) NOT NULL, \
                  tries INTEGER NOT NULL, output TEXT, error TEXT, wake_at BIGINT, started_at BIGINT NOT NULL, \
@@ -739,6 +917,8 @@ mod tests {
                  number INTEGER, resumed_at BIGINT, PRIMARY KEY (token, run_id))",
                 "CREATE TABLE workflow_resumes (token VARCHAR(255) NOT NULL, number BIGINT NOT NULL, \
                  value TEXT NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (token, number))",
+                "CREATE TABLE workflow_attributes (run_id VARCHAR(36) NOT NULL, name VARCHAR(255) NOT NULL, \
+                 value VARCHAR(255) NOT NULL, PRIMARY KEY (run_id, name))",
             ] {
                 connection
                     .query(crate::db::sqlx::AssertSqlSafe(sql))

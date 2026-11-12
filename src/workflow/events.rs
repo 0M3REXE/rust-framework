@@ -37,6 +37,9 @@ pub struct RunCancelled {
     pub run_id: RunId,
     /// The workflow's registered name.
     pub workflow: String,
+    /// Why it was cancelled, from [`PendingCancel::reason`](super::PendingCancel::reason) or
+    /// `workflow:cancel --reason`.
+    pub reason: Option<String>,
 }
 
 /// Dispatched when a run fails for good, after the workflow's `failed` hook. The failure is

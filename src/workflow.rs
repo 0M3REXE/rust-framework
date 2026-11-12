@@ -68,6 +68,7 @@ mod registration;
 mod run;
 mod start;
 pub mod store;
+mod token;
 mod url;
 
 pub(crate) use self::advance::{advance, encode_context, now};
@@ -80,9 +81,12 @@ pub use self::info::{RunInfo, StepInfo};
 pub use self::registration::Workflow;
 #[doc(hidden)]
 pub use self::registration::{__Registration, __WorkflowResult};
-pub use self::run::{Inbox, Run, Sleep, Step, StepFailed, TimedWait, Wait, fatal};
-pub use self::start::PendingStart;
+pub use self::run::{
+    CurrentStep, Inbox, Run, Sleep, Step, StepFailed, TimedWait, Wait, current_step, fatal, retry_after,
+};
+pub use self::start::{PendingStart, Started};
 use self::store::ErasedStore;
+pub use self::token::Token;
 #[doc(hidden)]
 pub use self::url::TakesResume;
 pub(crate) use self::url::routes;
@@ -200,7 +204,8 @@ impl fmt::Display for Status {
 }
 
 /// Gives `value` to the runs that wait for `token`, with [`Run::wait_for`] or an
-/// [`Inbox`](Run::inbox_for), and returns whether one took it.
+/// [`Inbox`](Run::inbox_for), and returns whether one took it. The token is a string, or a
+/// [`Token<T>`] whose `T` the value must be.
 ///
 /// The store adds the value to the token's list. When no run waits for the token yet, the value
 /// stays there for the runs that do, so a webhook that arrives before its run reaches the wait
@@ -234,12 +239,12 @@ impl fmt::Display for Status {
 ///
 /// Panics outside an application context.
 #[track_caller]
-pub fn resume(
-    token: impl Into<String>,
-    value: impl Serialize,
+pub fn resume<T: Serialize>(
+    token: impl Into<Token<T>>,
+    value: T,
 ) -> impl std::future::Future<Output = Result<Resumed>> + Send + 'static {
     let context = Context::expect("laravel::workflow::resume()");
-    let token = token.into();
+    let token = String::from(token.into());
     let value = serde_json::to_string(&value);
 
     async move {
@@ -319,15 +324,20 @@ pub fn find(id: RunId) -> impl std::future::Future<Output = Result<Option<RunInf
     }
 }
 
-/// Cancels a run, so nothing advances it again, and dispatches
-/// [`RunCancelled`](events::RunCancelled). A step that's running finishes, and nothing starts
-/// after it. Returns `false` when the run has already completed, failed or been cancelled, or
-/// doesn't exist.
+/// Reads the runs waiting for a value of `token` now, with a wait or an inbox, oldest first. A
+/// route may check them before it resumes the token, such as that the signed-in user may decide
+/// the expense the run is for. A run that hasn't reached its wait yet isn't among them.
 ///
 /// ```no_run
-/// # async fn example(run_id: laravel::workflow::RunId) -> laravel::Result<()> {
-/// laravel::workflow::cancel(run_id).await?;
-/// # Ok(()) }
+/// use laravel::prelude::*;
+/// use laravel::workflow;
+///
+/// pub async fn decision(Params(expense_id): Params<i64>) -> laravel::Result<Json<workflow::RunInfo>> {
+///     let runs = workflow::waiting_for(format!("expenses.{expense_id}.decision")).await?;
+///     let run = runs.into_iter().next().or_abort(404)?;
+///
+///     Ok(Json(run))
+/// }
 /// ```
 ///
 /// # Errors
@@ -338,10 +348,75 @@ pub fn find(id: RunId) -> impl std::future::Future<Output = Result<Option<RunInf
 ///
 /// Panics outside an application context.
 #[track_caller]
-pub fn cancel(id: RunId) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
-    let context = Context::expect("laravel::workflow::cancel()");
+pub fn waiting_for(token: impl AsRef<str>) -> impl std::future::Future<Output = Result<Vec<RunInfo>>> + Send + 'static {
+    let context = Context::expect("laravel::workflow::waiting_for()");
+    let token = token.as_ref().to_owned();
 
-    async move { advance::cancel(&context, id).await }
+    async move {
+        let store = Manager::of(context.services()).store()?;
+        let mut runs = Vec::new();
+        for id in store.waiting(&token).await? {
+            if let Some(run) = store.find(id).await? {
+                runs.push(RunInfo::new(run, store.entries(id).await?));
+            }
+        }
+
+        Ok(runs)
+    }
+}
+
+/// Cancels a run, so nothing advances it again, and dispatches
+/// [`RunCancelled`](events::RunCancelled). A step that's running finishes, and nothing starts
+/// after it. Awaiting returns `false` when the run has already completed, failed or been
+/// cancelled, or doesn't exist. Give the cancel a [`reason`](PendingCancel::reason) to show in
+/// `workflow:show` and on the event:
+///
+/// ```no_run
+/// # async fn example(run_id: laravel::workflow::RunId) -> laravel::Result<()> {
+/// laravel::workflow::cancel(run_id).reason("the customer closed their account").await?;
+/// # Ok(()) }
+/// ```
+///
+/// # Panics
+///
+/// Panics outside an application context.
+#[track_caller]
+pub fn cancel(id: RunId) -> PendingCancel {
+    PendingCancel {
+        context: Context::expect("laravel::workflow::cancel()"),
+        id,
+        reason: None,
+    }
+}
+
+/// A cancel from [`cancel`]. Await it to cancel the run.
+///
+/// # Errors
+///
+/// Awaiting fails when the store fails.
+#[derive(Debug)]
+#[must_use = "a run is cancelled only when its cancel is awaited"]
+pub struct PendingCancel {
+    context: Context,
+    id: RunId,
+    reason: Option<String>,
+}
+
+impl PendingCancel {
+    /// Why the run is cancelled. [`RunInfo::error`] and `workflow:show` show it.
+    pub fn reason(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+}
+
+impl std::future::IntoFuture for PendingCancel {
+    type Output = Result<bool>;
+    type IntoFuture = futures_util::future::BoxFuture<'static, Result<bool>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move { advance::cancel(&self.context, self.id, self.reason).await })
+    }
 }
 
 /// The application's workflow store: the default store of `config.workflow`, created when a run
