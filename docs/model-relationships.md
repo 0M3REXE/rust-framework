@@ -490,7 +490,7 @@ let users = User::query().filter(User::posts.exists() | User::email.ends_with("@
 let commented = User::query().has_where(User::posts, Post::comments.exists()).get().await?;
 ```
 
-`exists_where` is the condition that `has_where` adds, as `orWhereHas` is in Laravel Classic. This finds the users who have a post with more than 10 votes or a `@laravel.com` address:
+`exists_where` is the condition that `has_where` adds, and you may combine it the same way. This finds the users who have a post with more than 10 votes or a `@laravel.com` address:
 
 ```rust
 let users = User::query()

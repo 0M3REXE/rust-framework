@@ -159,7 +159,7 @@ let hook = DeployHook { url, secret };
 update!(project { deploy_hook: hook }).await?;
 ```
 
-The [social login](social-login.md) `Token` a provider issues works the same way, so `Encrypted<Token>` stores a user's tokens. An `Encrypted<String>` stores the text itself, not its JSON, as Laravel Classic's `encrypted` cast does, and the others store what Classic's `encrypted:array` and `encrypted:object` casts read.
+The [social login](social-login.md) `Token` a provider issues works the same way, so `Encrypted<Token>` stores a user's tokens. An `Encrypted<String>` stores the text itself, and other types store their JSON.
 
 <a name="querying-encrypted-columns"></a>
 ### Querying encrypted columns
