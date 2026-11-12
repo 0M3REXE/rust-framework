@@ -13,6 +13,7 @@
     - [Parallel steps](#parallel-steps)
 - [Sleeping](#sleeping)
 - [Waiting and resuming](#waiting-and-resuming)
+    - [Resume URLs](#resume-urls)
 - [Rules for `handle`](#rules-for-handle)
     - [Changing a workflow with runs in flight](#changing-a-workflow-with-runs-in-flight)
 - [Inspecting and cancelling runs](#inspecting-and-cancelling-runs)
@@ -394,6 +395,43 @@ A token is a name, not a secret. Anyone who may call the route may resume the ru
 `.timeout(span)` makes the wait return `Option<T>`, with `None` when the time passes first. The [introduction's](#introduction) example uses it to end a trial.
 
 `workflow::resume` returns `Resumed::Delivered` when a waiting run took the value, and `Resumed::Kept` when no run waits for the token. A resume that arrives before the run reaches its wait, such as a fast payment webhook, is kept until the run asks for it, and a later resume of the same token replaces a kept value. A run that already took a value for the token, or that ended, doesn't take another, so a stale click on an approval link returns `Kept`. Check it when your handler tells the user what happened. A resume inside `db::transaction` happens when the transaction commits and returns `Resumed::Pending`.
+
+<a name="resume-urls"></a>
+### Resume URLs
+
+Often a route exists only to resume a run, like the `approve` handler above. Laravel can make that link for you. `workflow::resume_url` returns a signed URL that resumes the token with a value when anyone opens it, so the email that `ask_manager` sends needs no route of its own:
+
+```rust
+use laravel::time::ToSpan;
+use laravel::workflow;
+
+impl ApproveExpense {
+    async fn ask_manager(&self) -> laravel::Result<()> {
+        let token = format!("expenses.{}.decision", self.expense_id);
+
+        let approve = workflow::resume_url(&token, Decision::Approved)?
+            .expires(3.days())
+            .redirect("/expenses/approved");
+
+        // Email `approve.to_string()` to the manager...
+        Ok(())
+    }
+}
+```
+
+Laravel serves resume URLs at `/_workflow/resume/{token}` and checks each URL's signature, so nobody can change the token or the value in it. A `GET` or a `POST` resumes the run at once and answers `202 Accepted`. `.redirect(to)` sends the browser to a page of yours instead, and `.respond(status, body)` sends a status and a plain text body. A `HEAD` request resumes nothing. `.expires(span)` stops the link working after a while. Without it, the link never expires, though once the run has taken a value, a later request changes nothing.
+
+The signature proves that Laravel made the link, not who opened it, so anyone who has the link can resume the run. Send it only to the person who decides. Some mail scanners open links before the recipient does, so for a decision that matters, link to a page of yours that asks the manager to confirm, and call `workflow::resume` there.
+
+For a service that calls back when it finishes, such as a receipt scanner, `workflow::webhook_url(token)` makes a URL that resumes the token with the request's JSON body:
+
+```rust
+let callback = workflow::webhook_url(format!("expenses.{}.scan", self.expense_id))?.respond(200, "OK");
+```
+
+The run waits for the body with `run.wait_for::<T>`, and a body that doesn't decode as `T` fails the run, so wait for a type that accepts whatever the service sends, such as `serde_json::Value`. A request whose body isn't JSON gets a `400`, and the run keeps waiting.
+
+Building a resume URL reads and records nothing, so a replay that builds it again changes nothing. Build it in the step that sends it, so that `.expires` counts from when the link went out.
 
 <a name="rules-for-handle"></a>
 ## Rules for `handle`

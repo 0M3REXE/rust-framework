@@ -1042,6 +1042,7 @@ fn assemble(
     let health_path = routing.health.clone();
     let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
     crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
+    routing.routes(crate::workflow::routes);
     let files = routing.collect();
     let (router, table) = table::compile(
         files,

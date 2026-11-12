@@ -5,7 +5,7 @@ use laravel::container::Inject;
 use laravel::event;
 use laravel::queue::Queueable;
 use laravel::task;
-use laravel::testing::{MakesConsoleRequests, RunsWorkflows};
+use laravel::testing::{MakesConsoleRequests, MakesHttpRequests, RunsWorkflows};
 use laravel::time::ToSpan;
 use laravel::workflow::events::{RunCancelled, RunCompleted, RunFailed};
 use laravel::workflow::{self, Run, StepFailed, workflow};
@@ -262,6 +262,88 @@ async fn recover_wakes_a_resumed_run_whose_wake_up_was_lost() {
     app.command("workflow:recover")
         .await
         .assert_error_output_contains("No overdue workflow runs found.");
+}
+
+#[derive(Queueable)]
+struct AwaitCallback {
+    token: String,
+}
+
+#[workflow(name = "callbacks.await")]
+impl AwaitCallback {
+    async fn handle(self, run: &Run) -> laravel::Result<serde_json::Value> {
+        run.wait_for(self.token).await
+    }
+}
+
+async fn output(app: &Application, id: workflow::RunId) -> Option<serde_json::Value> {
+    let info = app.scope(async || workflow::find(id).await).await.unwrap().unwrap();
+    info.output().unwrap()
+}
+
+fn path(url: &str) -> &str {
+    url.strip_prefix("http://localhost").unwrap()
+}
+
+#[tokio::test]
+async fn a_resume_url_resumes_the_wait_with_its_value_on_any_request() {
+    let app = app();
+    let token = "expenses/7 decision";
+    let run = app.workflow(AwaitCallback { token: token.into() }).await;
+    run.assert_waiting_for(token);
+    let (approve, plain) = app
+        .scope(async || {
+            (
+                workflow::resume_url(token, "approved")
+                    .unwrap()
+                    .expires(1.hours())
+                    .redirect("/thanks")
+                    .to_string(),
+                workflow::resume_url(token, "approved").unwrap().to_string(),
+            )
+        })
+        .await;
+
+    app.get(path(&approve).replace("approved", "rejected"))
+        .await
+        .assert_forbidden();
+    app.get(path(&plain).replace("approved", "rejected"))
+        .await
+        .assert_forbidden();
+    run.assert_waiting_for(token);
+
+    app.get(path(&approve))
+        .await
+        .assert_redirect_to("/thanks")
+        .assert_status(303);
+    assert_eq!(output(&app, run.id()).await, Some("approved".into()));
+
+    app.post(path(&plain)).await.assert_status(202);
+    app.travel(2.hours());
+    app.get(path(&approve)).await.assert_forbidden();
+}
+
+#[tokio::test]
+async fn a_webhook_url_resumes_the_wait_with_the_request_body() {
+    let app = app();
+    let run = app
+        .workflow(AwaitCallback {
+            token: "scans.1".into(),
+        })
+        .await;
+    let callback = app
+        .scope(async || workflow::webhook_url("scans.1").unwrap().respond(200, "OK").to_string())
+        .await;
+
+    app.post(path(&callback)).body("not json").await.assert_status(400);
+    run.assert_waiting_for("scans.1");
+
+    app.post(path(&callback))
+        .json(serde_json::json!({ "total": 4200 }))
+        .await
+        .assert_ok()
+        .assert_see("OK");
+    assert_eq!(output(&app, run.id()).await, Some(serde_json::json!({ "total": 4200 })));
 }
 
 #[derive(Default)]
