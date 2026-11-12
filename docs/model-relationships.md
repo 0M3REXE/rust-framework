@@ -271,7 +271,7 @@ pub roles: BelongsToMany<Role>,
 <a name="has-one-of-many"></a>
 ### Has one of many
 
-Sometimes a model has many related models, but you often need just one of them, such as a user's latest order. Declare a `#[has_one]` with `latest_of_many`, next to the `#[has_many]`:
+Sometimes a model has many related models, but you often need only one of them, such as a user's latest order. Declare a `#[has_one]` with `latest_of_many`, next to the `#[has_many]`:
 
 ```rust
 // src/models/user.rs
@@ -406,7 +406,7 @@ pub struct Environment {
 }
 ```
 
-`#[has_many_through]` names two relationships: this model's relationship to the intermediate model, then the intermediate model's relationship to the related model. Each may be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]`, and the keys and columns come from them, so a through relationship takes no options. When the second relationship isn't a relationship of the first one's model, the attribute fails to compile.
+`#[has_many_through]` names two relationships: this model's relationship to the intermediate model, then the intermediate model's relationship to the related model. Each may be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]`, and the keys and columns come from them, so a through relationship takes no key or column options. It does take [`filter`](#filtered-relationships), and `#[has_one_through]` takes the options that pick [one of many](#has-one-of-many) rows. When the second relationship isn't a relationship of the first one's model, the attribute fails to compile.
 
 `#[has_one_through]` works the same way when there's at most one related row, such as a mechanic's car's owner, where a mechanic has one car and a car has one owner:
 
@@ -1330,7 +1330,7 @@ pub async fn update(mut image: Image, Valid(input): Valid<ImageOwner>) -> larave
 <a name="many-to-many-polymorphic-relationships"></a>
 ### Many-to-many polymorphic relationships
 
-Tags are the classic case for a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
+Tags are a common use of a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
 
 ```rust
 tx.schema()

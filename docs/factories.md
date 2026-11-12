@@ -32,7 +32,7 @@ let user = User::factory().create().await?;
 let posts = Post::factory().count(3).for_(Post::user, &user).create().await?;
 ```
 
-The new skeleton defines a factory for its `User` model, below the model:
+The skeleton defines a factory for its `User` model, below the model:
 
 ```rust
 // src/models/user.rs
@@ -291,7 +291,7 @@ let tags = Tag::factory().count(3).create().await?;
 let posts = Post::factory().count(5).has(Post::tags, &tags).create().await?;
 ```
 
-The second call attaches the same three tags to each of the five posts, and the created posts hold their tags. Like [`attach`](model-relationships.md#attaching-and-syncing-join-rows), `has` takes the models alone or in an array, `Vec`, or slice, by value or by reference, such as `[&rust, &release]` or `vec![&rust]`. To set columns on the join rows, pass a pair of the related models and the [values](queries.md), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
+The second call attaches the same three tags to each of the five posts, and the created posts hold their tags. Like [`attach`](model-relationships.md#attaching-and-syncing-join-rows), `has` takes the models alone or in an array, `Vec`, or slice, by value or by reference, such as `[&rust, &release]` or `vec![&rust]`. To set columns on the join rows, pass a pair of the related models and their [`db::values!`](queries.md#inserts), as [`attach`](model-relationships.md#attaching-and-syncing-join-rows) takes:
 
 ```rust
 use laravel::db;
@@ -319,9 +319,9 @@ let user = User::factory()
     .await?;
 ```
 
-The factory doesn't read the join rows back, so `load(User::roles)` before you read them.
+The factory doesn't read the join rows back, so call `load(User::roles)` before you read them.
 
-`has` works the same way through [`#[morph_to_many]` and `#[morphed_by_many]`](model-relationships.md#many-to-many-polymorphic-relationships) relationships, and writes the type column of each join row. A relationship declared with a join row, such as `MorphToMany<Tag, Tagging>`, doesn't hold the tags it created either, so `load(Post::tags)` before you read them.
+`has` works the same way through [`#[morph_to_many]` and `#[morphed_by_many]`](model-relationships.md#many-to-many-polymorphic-relationships) relationships, and writes the type column of each join row. A relationship declared with a join row, such as `MorphToMany<Tag, Tagging>`, doesn't hold the tags it created either, so call `load(Post::tags)` before you read them.
 
 <a name="recycling-models"></a>
 ### Recycling models

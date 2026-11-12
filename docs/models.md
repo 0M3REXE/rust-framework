@@ -138,7 +138,7 @@ The key field's type decides where a new row's key comes from. Most tables use a
 | `Ulid` | `create` generates a ULID |
 | `String` | The create must set the key |
 
-A key may also be a [`db::Newtype`](#column-types-of-your-own) over one of these types, such as `CustomerId(i64)`, so a customer's key can't be passed where an order's is expected. It comes from the same place as its field's key, and it needs `Eq`, `Hash`, and `Display` besides the derives every column type needs.
+A key may also be a [`db::Newtype`](#column-types-of-your-own) over one of these types, such as `CustomerId(i64)`, so a customer's key can't be passed where an order's is expected. New keys come from the same place as the wrapped type's keys. The newtype needs `Eq`, `Hash`, and `Display`, besides the derives every column type needs.
 
 <a name="timestamps"></a>
 ### Timestamps
@@ -283,7 +283,7 @@ let posts: Vec<Post> = Post::find_many([1, 2, 3]).await?;
 let post: Option<Post> = Post::first_where(Post::title.eq("Hello")).await?;
 ```
 
-`find` and its relatives look up rows by the model's key, whatever the key column is named. When no row has the key, `find_or_fail` fails with a `ModelNotFound` error. A handler that returns the error with `?` responds with a 404, so you don't need to check for `None` yourself. In debug mode, its message reads ``No query results for model `Post` with the key `1`.``; otherwise the 404 says only "Not Found", so visitors don't learn your models or keys.
+`find` and its relatives look up rows by the model's key, whatever the key column is named. When no row has the key, `find_or_fail` fails with a `ModelNotFound` error. A handler that returns the error with `?` responds with a 404, so you don't need to check for `None` yourself. In debug mode, its message reads ``No query results for model `Post` with the key `1`.``. Otherwise, the 404 says only "Not Found", so visitors don't learn your models or keys.
 
 For anything else, start with `Post::query()`. It's the [query builder](queries.md) on the model's table, so every clause from that guide works, and these methods return models:
 
@@ -828,7 +828,7 @@ The rows never become models, so a query update runs no [hooks](#hooks) and disp
 
 A relationship's query works too, including a `#[belongs_to_many]` relationship's. `update!(post.tags() { featured: true })` updates only the post's tags. `Post::query().update()` returns a builder with a setter per column, as `post.update()` does, and `increment` and `decrement` start one.
 
-A few writes have no setter, such as changing one key of a JSON column or setting a column to a value that SQL computes. For those, pass `db::values!` to `update_values`. The filter, the model's table and connection, and `updated_at` work as they do in `update!`, but the compiler doesn't check the columns or values, so reach for it only when `update!` can't express the write. This one assumes `posts` has a JSON `options` column and an integer `score` column:
+A few writes have no setter, such as changing one key of a JSON column or setting a column to a value that SQL computes. For those, pass `db::values!` to `update_values`. The filter, the model's table and connection, and `updated_at` work as they do in `update!`, but the compiler doesn't check the columns or values, so use it only when `update!` can't express the write. This one assumes `posts` has a JSON `options` column and an integer `score` column:
 
 ```rust
 use laravel::db::{col, values};
@@ -947,7 +947,7 @@ route.scope_bindings().group(|route| {
 });
 ```
 
-Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. It may be a `#[has_one]`, a `#[has_many]`, a `#[belongs_to_many]`, or a [through relationship](model-relationships.md#has-many-through), so `/teams/{team}/members/{user}` with `scope_bindings` binds only a member of the team through its join table, and `/projects/{project}/deployments/{deployment}` binds only a deployment of one of the project's environments. A relationship that picks [one of many](model-relationships.md#has-one-of-many) rows, such as `latest_order`, never scopes a binding. Without one, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models.
+Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. That relationship may be a `#[has_one]`, a `#[has_many]`, a `#[belongs_to_many]`, or a [through relationship](model-relationships.md#has-many-through). With `scope_bindings`, `/teams/{team}/members/{user}` binds only a member of the team, through the join table, and `/projects/{project}/deployments/{deployment}` binds only a deployment of one of the project's environments. When the parent has no relationship with that name, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models. A relationship that picks [one of many](model-relationships.md#has-one-of-many) rows, such as `latest_order`, never scopes a binding.
 
 The parent is the parameter before the child, and its parameter names its model, as `{user}` names a `User`. A parameter such as `{author}` names the model of the child's relationship with that name, so this route finds the post among its author's posts when `Post` has an `author` relationship:
 
