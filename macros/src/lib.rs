@@ -61,6 +61,7 @@ mod status;
 mod syntax;
 mod testing;
 mod validation;
+mod workflow;
 mod write;
 
 use proc_macro::TokenStream;
@@ -353,6 +354,11 @@ pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
         "`#[job]` goes on the impl of a job struct, as in `#[job] impl SendWelcomeEmail { .. }`",
         job::expand,
     )
+}
+
+#[proc_macro_attribute]
+pub fn workflow(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(args, input, workflow::expand)
 }
 
 #[proc_macro_attribute]

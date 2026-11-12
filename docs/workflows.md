@@ -1,0 +1,592 @@
+# Workflows
+
+- [Introduction](#introduction)
+    - [How a run advances](#how-a-run-advances)
+- [Setup](#setup)
+    - [The workflow tables](#the-workflow-tables)
+    - [Choosing a store](#choosing-a-store)
+- [Defining workflows](#defining-workflows)
+- [Starting runs](#starting-runs)
+- [Steps](#steps)
+    - [Retries and timeouts](#retries-and-timeouts)
+    - [When a step fails for good](#when-a-step-fails-for-good)
+    - [Parallel steps](#parallel-steps)
+- [Sleeping](#sleeping)
+- [Waiting and resuming](#waiting-and-resuming)
+- [Rules for `handle`](#rules-for-handle)
+    - [Changing a workflow with runs in flight](#changing-a-workflow-with-runs-in-flight)
+- [Inspecting and cancelling runs](#inspecting-and-cancelling-runs)
+    - [Commands](#commands)
+    - [Events](#events)
+- [Writing a store](#writing-a-store)
+- [Testing](#testing)
+    - [Running a workflow in a test](#running-a-workflow-in-a-test)
+    - [Faking starts](#faking-starts)
+
+<a name="introduction"></a>
+## Introduction
+
+Some work in your application takes days, not seconds. Onboarding a user might mean sending a welcome email, waiting three days, sending tips to a user who hasn't created a project, then waiting for a subscription until the trial ends. Written with [queues](queues.md) alone, that flow becomes several jobs that dispatch each other with delays, a status column that records how far each user got, and a scheduled command that finds the users who are stuck.
+
+A workflow is that flow written as one async function. Each step runs once, and Laravel records its result. The function may sleep for days or wait for something outside your application, such as a payment webhook, and it continues after deploys and worker crashes in between:
+
+```rust
+// src/workflows/onboard_user.rs
+use laravel::queue::Queueable;
+use laravel::time::ToSpan;
+use laravel::workflow::{Run, workflow};
+
+#[derive(Queueable)]
+pub struct OnboardUser {
+    pub user_id: i64,
+}
+
+#[workflow]
+impl OnboardUser {
+    async fn handle(self, run: &Run) -> laravel::Result<String> {
+        run.step("send welcome email", self.send_welcome_email()).await?;
+
+        run.sleep(3.days()).await?;
+
+        if run.step("count projects", self.count_projects()).await? == 0 {
+            run.step("send tips", self.send_tips()).await?;
+        }
+
+        let subscribed = run
+            .wait_for::<Subscribed>(format!("users.{}.subscribed", self.user_id))
+            .timeout(11.days())
+            .await?;
+
+        match subscribed {
+            Some(subscribed) => Ok(subscribed.plan),
+            None => {
+                run.step("end trial", self.end_trial()).await?;
+
+                Ok("free".into())
+            }
+        }
+    }
+}
+```
+
+Branches are `if` and `match`, loops are `for`, and undoing work is an `Err` arm. Every durable operation is a method on the `&Run` that `handle` receives, so you can see at the call site what Laravel records.
+
+<a name="how-a-run-advances"></a>
+### How a run advances
+
+A workflow runs on your queue workers, with your queue connections, so there's nothing new to deploy. Each advance of a run is a queued job. The worker calls `handle` from the top, and each step that the run already recorded returns its recorded result at once, without running its work again. The first step that isn't recorded runs, and its result is recorded.
+
+When the run reaches a sleep, a wait, or a step that must wait before its retry, the run suspends. The worker ends the job and queues the next advance with the delay the run needs. No worker holds the run while it sleeps, so a run that sleeps for two weeks costs nothing in between.
+
+<a name="setup"></a>
+## Setup
+
+Workflows need a [queue worker](queues.md#running-the-worker) on a connection that delays jobs, such as `database`, `redis`, or `sqs`. They also need the `database` Cargo feature for the default store.
+
+<a name="the-workflow-tables"></a>
+### The workflow tables
+
+The `database` store keeps runs in three tables on your default database connection, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you start a run:
+
+```rust
+// database/migrations/2026_01_01_000000_create_workflow_tables.rs
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.schema()
+        .create("workflow_runs", |table| {
+            table.string("id").length(36).primary();
+            table.string("workflow");
+            table.long_text("input");
+            table.long_text("context");
+            table.string("connection");
+            table.string("queue");
+            table.string("status").length(16);
+            table.long_text("output").nullable();
+            table.text("error").nullable();
+            table.big_integer("wake_at").nullable();
+            table.big_integer("leased_until").nullable();
+            table.big_integer("created_at");
+            table.big_integer("finished_at").nullable();
+
+            table.index(["status", "wake_at"]);
+        })
+        .await?;
+
+    tx.schema()
+        .create("workflow_steps", |table| {
+            table.id();
+            table.string("run_id").length(36);
+            table.string("kind").length(8);
+            table.string("name");
+            table.string("status").length(16);
+            table.integer("tries");
+            table.long_text("output").nullable();
+            table.text("error").nullable();
+            table.big_integer("wake_at").nullable();
+            table.big_integer("started_at");
+            table.big_integer("finished_at").nullable();
+
+            table.unique(["run_id", "kind", "name"]);
+        })
+        .await?;
+
+    tx.schema()
+        .create("workflow_waits", |table| {
+            table.string("token");
+            table.string("run_id").length(36);
+            table.long_text("value").nullable();
+            table.big_integer("created_at");
+
+            table.primary(["token", "run_id"]);
+            table.index("run_id");
+        })
+        .await
+}
+```
+
+To keep the tables on another connection, set `DB_WORKFLOW_CONNECTION`.
+
+<a name="choosing-a-store"></a>
+### Choosing a store
+
+`WORKFLOW_STORE` names the store that keeps every run. It's `database` by default, and `memory` in tests, so a workflow test needs no tables. The `memory` store loses its runs when the process exits, so don't use it in production.
+
+You may define other stores in `src/config/workflow.rs`, such as a database store on another connection, or a store from a package:
+
+```rust
+// src/config/workflow.rs
+use laravel::config::workflow::{DatabaseStore, Workflow};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn workflow(env: &Env) -> Workflow {
+    let mut workflow = Workflow::from_env(env);
+
+    workflow.add_store("database", DatabaseStore::new().connection("workflows"));
+
+    workflow
+}
+```
+
+<a name="defining-workflows"></a>
+## Defining workflows
+
+A workflow is a struct that derives `Queueable`, as a [job](queues.md#creating-jobs) does, with a `#[workflow]` impl. Keep each workflow in its own file in `src/workflows/`.
+
+The struct's fields are the run's input. Laravel stores them when the run starts, and gives `handle` a fresh copy on each advance. A model field is stored as its key and read again on each advance, as it is for a job.
+
+`handle` takes `self` and a `&Run`, and may take `Inject<T>` services and `Section<T>` config sections, in any order. It returns `laravel::Result<T>`, where `T` is the run's output: `()` or any type that serializes.
+
+`#[workflow]` takes two options:
+
+| Option | Meaning |
+| --- | --- |
+| `name = "users.onboard"` | The name runs are stored under. Defaults to the type's path |
+| `queue = "workflows"` | The queue the run's jobs join unless its start names another |
+
+Runs in flight find their workflow by name, so moving or renaming a struct without a `name` orphans them. Give a workflow a name before it has runs in production.
+
+A workflow may also have a `failed` method, which runs once when the run fails for good, with the error and the same kinds of services as `handle`:
+
+```rust
+use laravel::container::Inject;
+use laravel::workflow::{Run, workflow};
+
+#[workflow(name = "orders.checkout")]
+impl Checkout {
+    async fn handle(self, run: &Run, payments: Inject<Payments>) -> laravel::Result<()> {
+        run.step("charge card", payments.charge(self.order_id)).await?;
+
+        Ok(())
+    }
+
+    async fn failed(self, error: &laravel::Error, slack: Inject<Slack>) {
+        slack.alert(format!("checkout {} failed: {error}", self.order_id)).await;
+    }
+}
+```
+
+<a name="starting-runs"></a>
+## Starting runs
+
+`#[workflow]` adds a `start` method, which is to a workflow what `dispatch` is to a job. Awaiting it saves the run, queues its first advance, and returns the run's `RunId`:
+
+```rust
+use laravel::prelude::*;
+
+use crate::workflows::OnboardUser;
+
+pub async fn store(user: User) -> laravel::Result<Redirect> {
+    OnboardUser { user_id: user.id }.start().await?;
+
+    Ok(Redirect::to("/dashboard"))
+}
+```
+
+You may send the run's jobs to another connection or queue, or start it later. The run keeps its connection and queue for its whole life:
+
+```rust
+use laravel::time::ToSpan;
+
+let run_id = OnboardUser { user_id: user.id }
+    .start()
+    .on_connection("redis")
+    .on_queue("workflows")
+    .delay(1.hours())
+    .await?;
+```
+
+A start inside `db::transaction` waits for the commit, and doesn't happen if the transaction rolls back, as a [dispatch](queues.md#database-transactions) does. The run keeps the [context values](context.md) of the code that started it, such as a tenant, and every advance runs with them.
+
+<a name="steps"></a>
+## Steps
+
+`run.step(name, work)` runs `work` once and records its result under `name`. The work is any future that returns a `laravel::Result<T>`, where `T` serializes. Most steps are async methods on the workflow, and a step may also be an async block that borrows locals:
+
+```rust
+let receipt = run.step("charge card", self.charge_card()).await?;
+
+let total = run
+    .step("total the order", async {
+        let order = Order::find_or_fail(self.order_id).await?;
+
+        order.total().await
+    })
+    .await?;
+```
+
+Pass the work without `.await`. The run awaits it only when it hasn't recorded the step, and otherwise returns the recorded value.
+
+A step's name is how the next advance finds its result, how `workflow:show` lists it, and how a test replaces it. Each name may appear once in a run, so give the steps in a loop a name each:
+
+```rust
+for day in [1, 3, 7] {
+    run.sleep(day.days()).await?;
+    run.step(format!("send reminder {day}"), self.send_reminder(day)).await?;
+}
+```
+
+<a name="retries-and-timeouts"></a>
+### Retries and timeouts
+
+A step that fails runs again, up to three tries, after a backoff of 10 seconds and then a minute. A step that panics counts as a failed try. You may change a step's tries, backoff, and timeout:
+
+```rust
+let receipt = run
+    .step("charge card", self.charge_card())
+    .tries(5)
+    .backoff([10.seconds(), 1.minutes(), 10.minutes()])
+    .timeout(30.seconds())
+    .await?;
+```
+
+The run suspends during the backoff, so no worker waits for the retry. The last delay repeats once the list runs out.
+
+A worker that crashes after a step did its work but before the run recorded it runs the step again. Make steps safe to run twice. `run.id()` and the step's name make a stable idempotency key to send to a payment provider.
+
+<a name="when-a-step-fails-for-good"></a>
+### When a step fails for good
+
+To fail a step without another try, such as for a card the bank declined, return `workflow::fatal(error)`:
+
+```rust
+use laravel::workflow;
+
+async fn charge_card(&self) -> laravel::Result<Receipt> {
+    self.gateway.charge(self.order_id).await.map_err(workflow::fatal)
+}
+```
+
+A step that is out of tries, or returned `fatal`, makes `run.step(..).await` return an error holding a `workflow::StepFailed`, with the step's name and its last error. With `?`, the run fails. The step returns the same error on every later advance, so a branch on it goes the same way each time.
+
+That's how you undo work. A workflow that books a trip cancels the flight when the hotel fails:
+
+```rust
+let flight = run.step("book flight", self.book_flight()).await?;
+
+if let Err(error) = run.step("book hotel", self.book_hotel()).await {
+    run.step("cancel flight", self.cancel_flight(&flight)).await?;
+
+    return Err(error);
+}
+```
+
+"cancel flight" is a step, so it's retried and recorded like any other.
+
+<a name="parallel-steps"></a>
+### Parallel steps
+
+`task::try_join!` runs steps at the same time and returns the first error:
+
+```rust
+use laravel::task;
+
+let (projects, teammates) = task::try_join!(
+    run.step("count projects", self.count_projects()),
+    run.step("count teammates", self.count_teammates()),
+)?;
+```
+
+The steps run concurrently inside one worker. To spread work over workers, dispatch jobs from a step.
+
+<a name="sleeping"></a>
+## Sleeping
+
+`run.sleep(3.days())` suspends the run for a span, and `run.sleep_until(time)` until a `Timestamp` or `Zoned`. Sleeps are numbered in the order the run reaches them, so a sleep needs no name in sequential code. A sleep that overlaps another operation, as inside `task::try_join!`, must be named, and a run with an unnamed one fails with an error that says so:
+
+```rust
+task::try_join!(
+    run.sleep(1.hours()).named("cooling off"),
+    run.step("notify the team", self.notify_team()),
+)?;
+```
+
+Sleeps are delayed jobs, so they work on every connection that delays jobs. An SQS FIFO queue can't delay a job, so a run on one can't sleep. The `sync` connection runs jobs as they're dispatched and can't delay them either, so a run on `sync` stops at its first sleep until a test or `workflow:recover` advances it.
+
+<a name="waiting-and-resuming"></a>
+## Waiting and resuming
+
+`run.wait_for::<T>(token)` suspends the run until something in your application calls `workflow::resume(token, value)`, and returns the value. This workflow waits for a manager's decision:
+
+```rust
+#[derive(Serialize, Deserialize)]
+pub enum Decision {
+    Approved,
+    Rejected { reason: String },
+}
+
+#[workflow]
+impl ApproveExpense {
+    async fn handle(self, run: &Run) -> laravel::Result<()> {
+        run.step("ask the manager", self.ask_manager()).await?;
+
+        let decision = run
+            .wait_for::<Decision>(format!("expenses.{}.decision", self.expense_id))
+            .await?;
+
+        match decision {
+            Decision::Approved => run.step("pay out", self.pay_out()).await,
+            Decision::Rejected { reason } => run.step("tell the employee", self.reject(&reason)).await,
+        }
+    }
+}
+```
+
+The email that `ask_manager` sends links to an ordinary route, and the route's handler resumes the run:
+
+```rust
+use laravel::prelude::*;
+use laravel::workflow;
+
+pub async fn approve(Params(expense_id): Params<i64>) -> laravel::Result<Redirect> {
+    workflow::resume(format!("expenses.{expense_id}.decision"), Decision::Approved).await?;
+
+    Ok(Redirect::to("/expenses"))
+}
+```
+
+A token is a name, not a secret. Anyone who may call the route may resume the run, so protect the route as you would any other, with a [policy](authorization.md) or a [signed URL](urls.md#signed-urls).
+
+`.timeout(span)` makes the wait return `Option<T>`, with `None` when the time passes first. The [introduction's](#introduction) example uses it to end a trial.
+
+A resume that arrives before the run reaches its wait, such as a fast payment webhook, is kept until the run asks for it. A later resume of the same token replaces a kept value. A resume inside `db::transaction` happens when the transaction commits.
+
+<a name="rules-for-handle"></a>
+## Rules for `handle`
+
+`handle` runs from the top on every advance, so it must make the same decisions each time. Laravel checks the rules it can and fails the run with an error that names the problem:
+
+- **Do all I/O in steps.** A database query in `handle` outside a step may return a different row on the next advance. When `handle` awaits something that isn't an operation on the run, the run fails with an error that names the last step it passed.
+- **Branch only on the input and on what steps, sleeps, and waits return.** Read the clock and random values inside a step. `run.id()` and `run.started_at()` are the same on every advance, so you may use them anywhere.
+- **Use each name once in a run.** A step name or wait token that appears twice fails the run.
+- **Don't race steps with `task::select!`, and don't spawn them.** A losing branch stops in the middle of its step and starts again on the next advance. Use `.timeout(..)` on a wait for the common race.
+
+<a name="changing-a-workflow-with-runs-in-flight"></a>
+### Changing a workflow with runs in flight
+
+A sleeping run wakes up on whatever code is deployed, and names keep most changes safe:
+
+| The change | What a run in flight does |
+| --- | --- |
+| Add a step | Runs it when the run reaches it |
+| Remove a step | Ignores what it recorded |
+| Rename a step | Runs it again under the new name, so don't rename a step with side effects |
+| Change a step's output type | Fails with an error that names the step, unless the recorded JSON still decodes. `#[serde(default)]` and `#[serde(alias)]` help |
+| Rewrite the flow | Add a new workflow struct, and keep the old one until its runs finish |
+
+<a name="inspecting-and-cancelling-runs"></a>
+## Inspecting and cancelling runs
+
+`workflow::find` reads a run by its ID, with its status, its steps, and its output or error. The result serializes, so a handler may return it for a progress page:
+
+```rust
+use laravel::prelude::*;
+use laravel::workflow::{self, RunId, RunInfo};
+
+pub async fn show(Params(run_id): Params<RunId>) -> laravel::Result<Json<RunInfo>> {
+    let run = workflow::find(run_id).await?.or_abort(404)?;
+
+    Ok(Json(run))
+}
+```
+
+`RunInfo` has `status()`, `steps()` with each step's tries and timing, `output::<T>()`, `error()`, and `waiting_for()`.
+
+`workflow::cancel(run_id)` stops a run. A step that's running finishes, and nothing starts after it.
+
+<a name="commands"></a>
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `workflow:list` | Lists runs, newest first. `--status=failed` and `--name=users.onboard` filter them |
+| `workflow:show {id}` | Shows a run's input, status, output or error, and each step with its tries, time, and error |
+| `workflow:retry {id}` | Continues a failed run from the step that failed. Recorded steps stay recorded, and the failed step gets its tries back |
+| `workflow:cancel {id}` | Cancels a run |
+| `workflow:recover` | Wakes the runs whose sleep, timeout, or retry has passed without a wake-up |
+| `workflow:prune` | Deletes runs that finished more than 24 hours ago. `--hours=72` keeps them longer |
+
+After you fix a bug that failed a run, `workflow:retry` continues it from the failed step, and the email it sent on day one isn't sent again.
+
+A run's wake-up is a delayed job, so a queue that loses jobs, such as one you clear, leaves runs sleeping forever. [Schedule](scheduling.md) `workflow:recover` in `src/console/mod.rs` to cover that, with `workflow:prune` to keep the tables small:
+
+```rust
+use laravel::schedule::{self, Schedule};
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
+    schedule.command("workflow:recover").every_five_minutes();
+    schedule.command("workflow:prune").daily();
+}
+```
+
+<a name="events"></a>
+### Events
+
+Laravel dispatches `RunCompleted` when a run's workflow returns, and `RunFailed` when a run fails for good, after the `failed` method. Both are in `laravel::workflow::events`, and listeners see the run's context values:
+
+```rust
+use laravel::Application;
+use laravel::event::Event;
+use laravel::workflow::events::RunFailed;
+
+Application::configure().with_events(|events, _| {
+    events.listen(|event: Event<RunFailed>| async move {
+        tracing::error!(run = %event.run_id, error = %event.error, "A workflow run failed");
+    });
+});
+```
+
+Each step also runs in a tracing span named `step`, with the run's ID, the step's name, and its try.
+
+<a name="writing-a-store"></a>
+## Writing a store
+
+To keep runs somewhere other than your database, such as DynamoDB, implement `laravel::workflow::store::Store`. Laravel replays runs, retries steps, encodes values, and dispatches jobs, so a store only keeps runs and hands them out, as a queue driver only keeps jobs. The trait's Rustdoc describes each method and the two operations a store must make atomic: claiming a run's lease, and a wait and a resume for one token.
+
+Register the store by name in `src/app.rs` or a package's service provider:
+
+```rust
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+impl ServiceProvider for DynamoWorkflowServiceProvider {
+    fn register(&self, app: &mut Registrar) {
+        app.workflow().extend("dynamodb", async |_app, definition| {
+            let settings = definition.settings::<DynamoSettings>()?;
+
+            DynamoStore::connect(&settings.table).await
+        });
+    }
+}
+```
+
+Then define a store that uses the driver, and select it with `WORKFLOW_STORE=dynamodb`:
+
+```rust
+// src/config/workflow.rs
+use laravel::config::workflow::{StoreConfig, Workflow};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn workflow(env: &Env) -> Workflow {
+    let mut workflow = Workflow::from_env(env);
+
+    workflow.add_store(
+        "dynamodb",
+        StoreConfig::custom("dynamodb").settings(DynamoSettings { table: "workflows".into() }),
+    );
+
+    workflow
+}
+```
+
+<a name="testing"></a>
+## Testing
+
+Tests use the `memory` store and the `sync` queue connection, so a workflow test needs neither tables nor a worker.
+
+<a name="running-a-workflow-in-a-test"></a>
+### Running a workflow in a test
+
+`app.workflow(..)` starts a run and advances it until it finishes or suspends. The test then moves time with `app.travel` and calls `run.advance()`, as a worker's wake-up would:
+
+```rust
+use laravel::mail;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn the_trial_ends_without_a_subscription(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let user = User::factory().create().await?;
+
+    let run = app.workflow(OnboardUser { user_id: user.id }).await;
+
+    mail.assert_sent::<Welcome>();
+    run.assert_sleeping();
+
+    app.travel(3.days());
+    run.advance().await;
+    run.assert_waiting_for(format!("users.{}.subscribed", user.id));
+
+    app.travel(11.days());
+    run.advance().await;
+    run.assert_completed_with("free");
+
+    Ok(())
+}
+```
+
+`run.resume(token, value)` resumes a wait and advances the run. The run also has `assert_completed`, `assert_failed`, `assert_failed_with(message)`, `assert_step_ran(name)`, `assert_step_not_ran(name)`, and `assert_step_tries(name, count)`.
+
+Because steps have names, a test may give a step's output in place of running it, without faking the service behind it:
+
+```rust
+let run = app
+    .workflow(Checkout { order_id: 1 })
+    .with_step("charge card", Receipt { id: "re_1".into() })
+    .await;
+```
+
+<a name="faking-starts"></a>
+### Faking starts
+
+For a handler test that only cares that a run started, `workflow::fake()` records starts without saving or running them:
+
+```rust
+use laravel::testing::prelude::*;
+use laravel::workflow;
+
+#[laravel::test]
+async fn registering_starts_onboarding(app: Application) {
+    let workflows = workflow::fake();
+
+    app.post("/register").json(json!({ "email": "taylor@laravel.com" })).await.assert_redirect();
+
+    workflows.assert_started::<OnboardUser>();
+    workflows.assert_started_where::<OnboardUser>(|run| run.user_id == 1);
+}
+```
+
+The fake also has `assert_started_times::<T>(count)` and `assert_nothing_started()`, and stays active while its handle is alive.

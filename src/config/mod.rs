@@ -61,6 +61,7 @@ pub mod slack;
 pub mod sms;
 pub mod social;
 mod unknown_value;
+pub mod workflow;
 
 pub use self::driver_settings::DriverSettings;
 use self::env::Problems;
@@ -229,6 +230,8 @@ pub struct Config {
     pub sms: sms::Sms,
     /// The OAuth clients for social login.
     pub social: social::Social,
+    /// The stores that keep workflow runs.
+    pub workflow: workflow::Workflow,
     /// The application's own sections, by type.
     sections: Sections,
     /// The environment problems of each derived section, until the section is replaced.
@@ -264,6 +267,7 @@ impl Config {
             slack: slack::Slack::from_env(env),
             sms: sms::Sms::from_env(env),
             social: social::Social::from_env(env),
+            workflow: workflow::Workflow::from_env(env),
             sections: Sections::default(),
             section_problems: IndexMap::new(),
         }

@@ -40,6 +40,7 @@ pub mod prelude;
 mod queue;
 mod request;
 mod response;
+mod workflow;
 
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
@@ -48,6 +49,7 @@ pub(crate) use self::fake_stack::{FakeGuard, FakeStack};
 pub use self::queue::{RunsJobs, TestCallback, TestJob, TestJobResult};
 pub use self::request::{MakesHttpRequests, TestRequest};
 pub use self::response::TestResponse;
+pub use self::workflow::{RunsWorkflows, TestRun, TestWorkflow};
 
 use std::future::Future;
 use std::sync::Arc;

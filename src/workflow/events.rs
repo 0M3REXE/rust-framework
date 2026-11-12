@@ -1,0 +1,41 @@
+//! Events a workflow run dispatches when it ends, next to the queue's
+//! [`JobProcessed`](crate::queue::events::JobProcessed) and
+//! [`JobFailed`](crate::queue::events::JobFailed).
+//!
+//! Listeners run in the run's context, so they see the context values it was started with:
+//!
+//! ```
+//! use laravel::Application;
+//! use laravel::event::Event;
+//! use laravel::workflow::events::RunFailed;
+//!
+//! Application::configure().with_events(|events, _| {
+//!     events.listen(|event: Event<RunFailed>| async move {
+//!         tracing::error!(run = %event.run_id, error = %event.error, "A workflow run failed");
+//!     });
+//! });
+//! ```
+
+use super::RunId;
+
+/// Dispatched when a run's workflow returns.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RunCompleted {
+    /// The run's ID.
+    pub run_id: RunId,
+    /// The workflow's registered name.
+    pub workflow: String,
+}
+
+/// Dispatched when a run fails for good, after the workflow's `failed` hook.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RunFailed {
+    /// The run's ID.
+    pub run_id: RunId,
+    /// The workflow's registered name.
+    pub workflow: String,
+    /// The error it failed with, such as a [`StepFailed`](super::StepFailed).
+    pub error: crate::Error,
+}

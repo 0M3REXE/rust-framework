@@ -174,3 +174,4 @@ mod vendor;
 mod view_engines;
 mod views;
 mod web;
+mod workflows;

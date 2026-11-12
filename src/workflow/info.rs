@@ -1,0 +1,185 @@
+use jiff::Timestamp;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use super::store::{Entry, EntryStatus, Kind, RunRecord};
+use super::{RunId, Status};
+use crate::Result;
+
+/// A run as [`workflow::find`](super::find) reads it: its status, its steps, and its output or
+/// error. It serializes, so a route may return it for a progress page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RunInfo {
+    id: RunId,
+    workflow: String,
+    status: Status,
+    #[serde(skip)]
+    output: Option<String>,
+    error: Option<String>,
+    wake_at: Option<Timestamp>,
+    created_at: Timestamp,
+    finished_at: Option<Timestamp>,
+    steps: Vec<StepInfo>,
+}
+
+impl RunInfo {
+    pub(super) fn new(run: RunRecord, entries: Vec<Entry>) -> Self {
+        Self {
+            id: run.id,
+            workflow: run.workflow,
+            status: run.status,
+            output: run.output,
+            error: run.error,
+            wake_at: run.wake_at,
+            created_at: run.created_at,
+            finished_at: run.finished_at,
+            steps: entries.into_iter().map(StepInfo::new).collect(),
+        }
+    }
+
+    /// The run's ID.
+    #[must_use]
+    pub const fn id(&self) -> RunId {
+        self.id
+    }
+
+    /// The workflow's registered name.
+    #[must_use]
+    pub fn workflow(&self) -> &str {
+        &self.workflow
+    }
+
+    /// How far the run has come.
+    #[must_use]
+    pub const fn status(&self) -> Status {
+        self.status
+    }
+
+    /// The run's steps, sleeps and waits, in the order it first reached them.
+    #[must_use]
+    pub fn steps(&self) -> &[StepInfo] {
+        &self.steps
+    }
+
+    /// What the workflow returned, once the run has completed, or `None` before.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the output doesn't decode as `T`.
+    pub fn output<T: DeserializeOwned>(&self) -> Result<Option<T>> {
+        self.output
+            .as_deref()
+            .map(|output| serde_json::from_str(output))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    /// The error the run failed with, once it has failed.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// When the run next has something to do, or `None` when it has ended or only a resume moves
+    /// it on.
+    #[must_use]
+    pub const fn wake_at(&self) -> Option<Timestamp> {
+        self.wake_at
+    }
+
+    /// When the run was started.
+    #[must_use]
+    pub const fn created_at(&self) -> Timestamp {
+        self.created_at
+    }
+
+    /// When the run completed, failed or was cancelled.
+    #[must_use]
+    pub const fn finished_at(&self) -> Option<Timestamp> {
+        self.finished_at
+    }
+
+    /// The tokens the run is waiting for.
+    pub fn waiting_for(&self) -> impl Iterator<Item = &str> {
+        self.steps
+            .iter()
+            .filter(|step| step.kind == Kind::Wait && step.status == EntryStatus::Pending)
+            .map(|step| step.name.as_str())
+    }
+}
+
+/// One step, sleep or wait of a [`RunInfo`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepInfo {
+    kind: Kind,
+    name: String,
+    status: EntryStatus,
+    tries: u32,
+    error: Option<String>,
+    wake_at: Option<Timestamp>,
+    started_at: Timestamp,
+    finished_at: Option<Timestamp>,
+}
+
+impl StepInfo {
+    fn new(entry: Entry) -> Self {
+        Self {
+            kind: entry.kind,
+            name: entry.name,
+            status: entry.status,
+            tries: entry.tries,
+            error: entry.error,
+            wake_at: entry.wake_at,
+            started_at: entry.started_at,
+            finished_at: entry.finished_at,
+        }
+    }
+
+    /// Whether it is a step, a sleep or a wait.
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    /// The step's or sleep's name, or the wait's token.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// How far it has come.
+    #[must_use]
+    pub const fn status(&self) -> EntryStatus {
+        self.status
+    }
+
+    /// How many times the step has been tried.
+    #[must_use]
+    pub const fn tries(&self) -> u32 {
+        self.tries
+    }
+
+    /// The error of the step's last failed try.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// When the sleep ends, the wait times out, or the step is tried again.
+    #[must_use]
+    pub const fn wake_at(&self) -> Option<Timestamp> {
+        self.wake_at
+    }
+
+    /// When the run first reached it.
+    #[must_use]
+    pub const fn started_at(&self) -> Timestamp {
+        self.started_at
+    }
+
+    /// When it completed or failed.
+    #[must_use]
+    pub const fn finished_at(&self) -> Option<Timestamp> {
+        self.finished_at
+    }
+}

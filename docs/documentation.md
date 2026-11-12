@@ -38,6 +38,7 @@
     - [HTTP Client](http-client.md)
     - [Processes](processes.md)
     - [Queues](queues.md)
+    - [Workflows](workflows.md)
     - [Console](console.md)
     - [Task Scheduling](scheduling.md)
     - [Package Development](packages.md)
