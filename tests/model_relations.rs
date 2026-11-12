@@ -1082,6 +1082,11 @@ async fn has_has_where_and_doesnt_have_filter_by_related_rows() -> laravel::Resu
                 ),
                 ["Abigail", "James"]
             );
+            let popular_or_james = User::posts.exists_where(Post::votes.ge(30)) | User::name.eq("James");
+            assert_eq!(
+                names(&by_id(User::query().filter(popular_or_james)).get().await?),
+                ["Taylor", "James"]
+            );
             let tagged = Post::query()
                 .has(Post::tags)
                 .order_by(Post::id)

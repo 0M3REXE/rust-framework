@@ -110,7 +110,7 @@ const INTERMEDIATE: &str = "laravel_through";
 /// let query = User::query().with(User::posts.with(User::posts));
 /// ```
 ///
-/// The methods `with`, `query`, and `exists` need this trait in scope. `laravel::prelude` brings
+/// The trait's methods need it in scope. `laravel::prelude` brings
 /// it in.
 ///
 /// The trait is implemented for every function from `&M` to a model query, so the compiler checks
@@ -150,6 +150,17 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     #[track_caller]
     fn exists(self) -> Condition {
         self.__relation().exists(__query::<Self::Related>())
+    }
+
+    /// The condition that a model has at least one related row that meets `condition`, which
+    /// [`Builder::has_where`] adds, such as `User::posts.exists_where(Post::votes.gt(10))`.
+    ///
+    /// # Panics
+    /// Panics when `self` isn't a relation method that `#[model]` generated.
+    #[track_caller]
+    fn exists_where(self, condition: impl IntoCondition) -> Condition {
+        let query = __query::<Self::Related>().filter(condition.into_condition());
+        self.__relation().exists(query)
     }
 
     /// The number of a model's related rows, as a correlated subquery to compare with a number,
