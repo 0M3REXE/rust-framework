@@ -491,6 +491,16 @@ pub(super) async fn save<M: Model>(
     .await
 }
 
+/// Update `model`'s row with `values`, as a query's `update_values` does.
+#[doc(hidden)]
+#[track_caller]
+pub fn __update_values<M: Model>(model: &M, values: Values) -> impl Future<Output = Result<u64>> + use<M> {
+    query_of(model)
+        .called_at(Location::caller())
+        .filter(key_is::<M>(key_of(model)))
+        .update_values(values)
+}
+
 /// Methods that update every row a model query matches.
 impl<M: Model> Builder<M> {
     /// Start an update of every row that the query matches, without loading the rows. Set the

@@ -2220,6 +2220,48 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn a_models_update_values_writes_its_row_and_reads_it_back() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut taylor = create!(User {
+            votes: 4,
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let jess = create!(User {
+            votes: 4,
+            ..register("Jess", "jess@laravel.com")
+        })
+        .await?;
+        app.travel_to(at("2026-11-03T10:00:00Z"));
+
+        let ((), sql) =
+            statements(async || taylor.update_values(db::values! { votes: db::col("votes") * 3 }).await).await?;
+
+        assert_eq!(
+            sql[0],
+            "update `users` set `votes` = `votes` * ?, `updated_at` = ? where `users`.`id` = ?"
+        );
+        assert_eq!(
+            (taylor.votes, taylor.updated_at),
+            (12, at("2026-11-03T10:00:00Z")),
+            "the model holds what the database computed"
+        );
+        assert_eq!(
+            User::find_or_fail(jess.id).await?.votes,
+            4,
+            "only the model's row changes"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn a_query_update_takes_the_models_typed_setters() -> laravel::Result<()> {
     let app = app();
 

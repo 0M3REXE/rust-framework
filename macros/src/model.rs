@@ -629,6 +629,21 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 }
             }
 
+            /// Update the model's row with `values`, as a query's `update_values` does, then
+            /// reload the model as `refresh` does. It runs no hooks and dispatches no events.
+            #[track_caller]
+            #vis fn update_values(
+                &mut self,
+                values: ::laravel::db::Values,
+            ) -> #future<Output = #result<()>> + #send + '_ {
+                let __laravel_write = ::laravel::model::__update_values(self, values);
+                let __laravel_refresh = self.refresh();
+                async move {
+                    __laravel_write.await?;
+                    __laravel_refresh.await
+                }
+            }
+
             /// A copy of the model with its columns, and no relationships loaded or counted.
             #[must_use]
             #vis fn without_relations(&self) -> Self {

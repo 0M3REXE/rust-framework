@@ -117,7 +117,7 @@ pub use self::route::{
     __RouteScope, __Side, __bind, __find_by_route_key, __find_in_route, __route_field, __scope_owned, __scope_through,
 };
 #[doc(hidden)]
-pub use self::update::{MassUpdateBuilder, UpdateBuilder, Updates};
+pub use self::update::{__update_values, MassUpdateBuilder, UpdateBuilder, Updates};
 pub use self::users::Users;
 #[doc(hidden)]
 pub use self::write::{

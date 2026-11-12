@@ -874,6 +874,12 @@ Post::query()
     .await?;
 ```
 
+A model has `update_values` too. It updates the model's row, then reloads the model as [`refresh`](#reloading-from-the-database) does, so the model holds the values the database wrote:
+
+```rust
+post.update_values(values! { "options->theme": "dark" }).await?;
+```
+
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database
 
@@ -1147,7 +1153,7 @@ Hooks and events run for writes of one model. Query writes, `insert`, and `upser
 | `first_or_create` and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
 | `update!`, `update`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
-| `insert`, `upsert`, and `update!`, `update`, `update_values`, and `delete` on a query | None | None |
+| `insert`, `upsert`, `update_values`, and `update!`, `update`, and `delete` on a query | None | None |
 
 <a name="testing"></a>
 ## Testing
