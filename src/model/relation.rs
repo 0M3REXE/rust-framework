@@ -17,7 +17,7 @@ use super::loaded::Slot;
 use super::morph::{MorphPair, MorphType, fill_morph};
 use super::query::__query;
 use super::write::attributes;
-use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent, QueryTable};
+use super::{Column, CreateBuilder, Creates, Entries, ManyToMany, Model, Parent, QueryTable};
 use crate::Result;
 use crate::db::identifier::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
@@ -1813,20 +1813,26 @@ where
     }
 
     fn query(&self, parent: &P) -> Builder<N> {
-        let query = self.related(__query::<N>());
+        let mut query = self.related(__query::<N>());
+        if let Kind::Through(through) = &self.kind {
+            query.creates = Creates::ReadOnly {
+                relation: self.name,
+                create_through: through.second.name(),
+            };
+        }
         let Some(key) = (self.parent_key)(parent) else {
             return query.filter(Condition::never());
         };
-        let mut query = query.filter(self.through_column().eq(key.clone()));
-        query.creates.extend(attributes(self.condition().as_ref()));
+        let mut creates = attributes(self.condition().as_ref());
         if let Kind::Has(fill) = self.kind {
-            fill(&mut query.creates, self.related_column, key.clone());
+            fill(&mut creates, self.related_column, key.clone());
         }
         if let Some(morph) = &self.morph {
-            (morph.fill)(&mut query.creates, morph.name);
+            (morph.fill)(&mut creates, morph.name);
         }
+        query.creates.extend(Creates::Sets(creates));
 
-        query
+        query.filter(self.through_column().eq(key.clone()))
     }
 
     fn load<'a>(

@@ -4,7 +4,7 @@ use std::any::{Any, TypeId};
 use std::panic::Location;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::lifecycle::{Created, Draft, Entries, fire};
+use super::lifecycle::{Created, Creates, Draft, Entries, fire};
 use super::loaded::Slot;
 use super::morph::{IntoMorphParent, Morph, MorphField, MorphParent, MorphSlot};
 use super::query::{__query, key_is, on};
@@ -27,7 +27,7 @@ pub struct CreateBuilder<M: Model> {
     values: Assignments<M>,
     /// The columns of the relation that the create goes through, such as its foreign key. They
     /// replace the values that the code sets.
-    creates: Entries<M>,
+    creates: Creates<M>,
     /// What runs with the new model after the insert, such as creating related models.
     after: Vec<After<M>>,
     /// What puts the related models that the create wrote into the new model's relation fields.
@@ -78,7 +78,7 @@ impl<M: Model> CreateBuilder<M> {
         Self {
             attributes: Entries::default(),
             values: Assignments::default(),
-            creates: Entries::default(),
+            creates: Creates::default(),
             after: Vec::new(),
             holds: Vec::new(),
             collected: Vec::new(),
@@ -276,7 +276,7 @@ impl<M: Model> CreateBuilder<M> {
     }
 
     /// Replace the values of the columns in `creates`, such as a relation's foreign key.
-    pub(super) fn with_creates(mut self, creates: Entries<M>) -> Self {
+    pub(super) fn with_creates(mut self, creates: Creates<M>) -> Self {
         self.creates.extend(creates);
         self
     }
@@ -310,7 +310,7 @@ impl<M: Model> CreateBuilder<M> {
     /// The values to insert, without the hooks, for a write that inserts no model, such as `upsert`.
     pub(super) async fn into_draft(self, writer: &str) -> Result<Draft<M>> {
         self.reject_related(writer, PASS_PARENTS)?;
-        draft(self.attributes, self.values, self.creates).await
+        draft(self.attributes, self.values, self.creates, self.location).await
     }
 
     /// The update that sets these values on `model`, for a write that finds the row, such as
@@ -369,7 +369,7 @@ impl<M: Model> CreateBuilder<M> {
             "give the factory parents that exist with `for_` or `recycle`, and create children with `create`",
         )?;
         let left_out = self.values.left_out.clone();
-        let draft = draft(self.attributes, self.values, self.creates).await?;
+        let draft = draft(self.attributes, self.values, self.creates, self.location).await?;
         row(&draft, &left_out, self.location)
     }
 
@@ -388,7 +388,7 @@ impl<M: Model> CreateBuilder<M> {
         } = self;
         let created = async move {
             let left_out = std::mem::take(&mut values.left_out);
-            let mut draft = draft(attributes, values, creates).await?;
+            let mut draft = draft(attributes, values, creates, location).await?;
             M::creating(&mut draft).await?;
             let mut model = insert(draft, &left_out, location).await?;
             for after in after {
@@ -412,7 +412,13 @@ impl<M: Model> CreateBuilder<M> {
 }
 
 /// The columns to insert: `attributes`, replaced by `values`, replaced by `creates`.
-async fn draft<M: Model>(attributes: Entries<M>, mut values: Assignments<M>, creates: Entries<M>) -> Result<Draft<M>> {
+async fn draft<M: Model>(
+    attributes: Entries<M>,
+    mut values: Assignments<M>,
+    creates: Creates<M>,
+    location: &'static Location<'static>,
+) -> Result<Draft<M>> {
+    let creates = creates.columns(location)?;
     // The relation's values replace these, so they don't resolve, such as a parent that a
     // factory would create...
     values.forget(|column| creates.has(column));

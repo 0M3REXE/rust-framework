@@ -423,7 +423,7 @@ A through relationship reads like a `#[has_many]` or `#[has_one]`: `project.depl
 let deployments = project.deployments().filter(Environment::name.eq("production")).get().await?;
 ```
 
-A through relationship only reads. To create a deployment, create it through its environment, as in `create!(environment.deployments() { .. })`.
+A through relationship only reads, since it can't choose which environment a new deployment belongs to. To create a deployment, create it through its environment, as in `create!(environment.deployments() { .. })`. A create through `project.deployments()` fails before it inserts anything, with an error that names `Environment::deployments`.
 
 <a name="querying-related-models"></a>
 ## Querying related models

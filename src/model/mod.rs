@@ -76,8 +76,8 @@ pub use self::faker::{FakeInteger, Faker, Unique};
 pub use self::join_row::{IntoJoinValue, JoinRow, JoinValues, Joined, JoinedQuery};
 #[doc(hidden)]
 pub use self::join_row::{JoinColumn, JoinItem};
-pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
+pub(crate) use self::lifecycle::{Creates, Entries};
 pub use self::loaded::{
     BelongsTo, BelongsToMany, HasMany, HasManyThrough, HasOne, HasOneThrough, MorphMany, MorphOne, MorphToMany,
     MorphedByMany,

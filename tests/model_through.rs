@@ -4,7 +4,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::model::{
     BelongsTo, HasMany, HasManyThrough, HasOne, HasOneThrough, ModelList, MorphMany, MorphOne, MorphTo, MorphType,
-    Relation, model, morph, update,
+    Relation, create, model, morph, update,
 };
 use laravel::testing::prelude::*;
 
@@ -459,6 +459,21 @@ async fn has_many_through_counts_and_filters_through_the_intermediate_rows(app: 
             .count()
             .await?;
         assert_eq!(rolled_back, 2, "only Forge's deployments change");
+
+        let message =
+            "`Project::deployments` only reads, so it can't create; create through `Environment::deployments`";
+        let error = forge.deployments().create().commit("z").await.unwrap_err();
+        assert_eq!(error.to_string(), message);
+        let error = create!(forge.deployments() { commit: "z" }).await.unwrap_err();
+        assert_eq!(error.to_string(), message);
+        let error = forge
+            .deployments()
+            .filter(Deployment::size.gt(0))
+            .create_many([create!(Deployment { commit: "z", .. })])
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), message);
+        assert_eq!(Deployment::query().count().await?, 6, "no row is inserted");
 
         Ok(())
     })

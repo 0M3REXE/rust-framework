@@ -10,7 +10,7 @@ use std::panic::Location;
 use std::sync::Arc;
 
 use super::AnyConnection;
-use crate::model::{Entries, Loader, Timestamps};
+use crate::model::{Creates, Loader, Timestamps};
 
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
@@ -97,7 +97,7 @@ pub struct Builder<M = ()> {
     /// The relations that a model query loads into the models it returns.
     pub(crate) eager: Vec<Arc<dyn Loader<M>>>,
     /// The columns that `create` through this query sets, such as a relation's foreign key.
-    pub(crate) creates: Entries<M>,
+    pub(crate) creates: Creates<M>,
     /// The model's timestamp columns, which `update` and `upsert` set when the values don't.
     pub(crate) timestamps: Timestamps,
     /// The table whose columns a model query returns, which its aggregates count distinct rows of.
@@ -262,7 +262,7 @@ impl<M> Builder<M> {
             use_write_connection: false,
             called_at: None,
             eager: Vec::new(),
-            creates: Entries::default(),
+            creates: Creates::default(),
             timestamps: Timestamps::default(),
             model_table: None,
             model: PhantomData,
@@ -278,7 +278,7 @@ impl<M> Builder<M> {
             use_write_connection: self.use_write_connection,
             called_at: self.called_at,
             eager: Vec::new(),
-            creates: Entries::default(),
+            creates: Creates::default(),
             timestamps: Timestamps::default(),
             model_table: None,
             model: PhantomData,
