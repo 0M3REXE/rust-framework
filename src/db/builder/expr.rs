@@ -629,6 +629,31 @@ impl Expr {
         matches!(self.0, ExprKind::Value(_))
     }
 
+    /// Whether this runs a subquery.
+    pub(crate) fn has_subquery(&self) -> bool {
+        match &self.0 {
+            ExprKind::Subquery(_) => true,
+            ExprKind::Binary(left, _, right) | ExprKind::CosineDistance(left, right) => {
+                left.has_subquery() || right.has_subquery()
+            }
+            ExprKind::Function(_, expr) | ExprKind::Aggregate(_, expr) | ExprKind::JsonLength(expr) => {
+                expr.has_subquery()
+            }
+            ExprKind::Condition(condition) => condition.has_subquery(),
+            ExprKind::Sequence(conditions) => conditions.iter().any(Condition::has_subquery),
+            ExprKind::Column(_)
+            | ExprKind::Json(_)
+            | ExprKind::Value(_)
+            | ExprKind::Excluded(_)
+            | ExprKind::Relevance(_)
+            | ExprKind::Null
+            | ExprKind::Vector(_)
+            | ExprKind::Random
+            | ExprKind::RowNumber(..)
+            | ExprKind::Raw(_) => false,
+        }
+    }
+
     /// `=`. Comparing with a NULL value, such as `None::<i64>`, matches rows where this is NULL.
     pub fn eq(self, other: impl IntoExpr) -> Condition {
         self.compare(Comparison::Eq, other)
@@ -1002,6 +1027,27 @@ pub(crate) enum List {
 }
 
 impl Condition {
+    /// Whether the condition runs a subquery, such as a relation's `exists`.
+    pub(crate) fn has_subquery(&self) -> bool {
+        match &self.0 {
+            ConditionKind::Exists(_) | ConditionKind::In(_, List::Subquery(_)) => true,
+            ConditionKind::All(conditions) | ConditionKind::Any(conditions) => {
+                conditions.iter().any(Self::has_subquery)
+            }
+            ConditionKind::Not(condition) | ConditionKind::Typed(condition, _) => condition.has_subquery(),
+            ConditionKind::Compare(left, _, right)
+            | ConditionKind::Distinct(left, right)
+            | ConditionKind::Like(left, right, _) => left.has_subquery() || right.has_subquery(),
+            ConditionKind::In(expr, List::Items(items)) => expr.has_subquery() || items.iter().any(Expr::has_subquery),
+            ConditionKind::Between(expr, low, high) => expr.has_subquery() || low.has_subquery() || high.has_subquery(),
+            ConditionKind::Null(expr)
+            | ConditionKind::JsonContains(expr, _)
+            | ConditionKind::JsonHasKey(expr)
+            | ConditionKind::Expr(expr) => expr.has_subquery(),
+            ConditionKind::Search(_) => false,
+        }
+    }
+
     /// The `column = value` comparisons that this condition ANDs together at its top level, as each
     /// column's qualifiers and name with its value. `column is null` counts as `column = null`,
     /// because `eq(None)` builds it.

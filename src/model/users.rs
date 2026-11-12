@@ -130,7 +130,7 @@ where
         updated.set_remember_token(token.to_owned());
         let values = Changes::between(user.clone(), updated).values();
 
-        Builder::<M>::new(on::<M>(), Source::from(M::META.table))
+        Builder::<()>::new(on::<M>(), Source::from(M::META.table))
             .filter(key_is::<M>(key_of(user)))
             .update(values)
             .await?;

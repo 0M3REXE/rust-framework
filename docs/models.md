@@ -22,6 +22,7 @@
     - [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends)
     - [Incrementing a column](#incrementing-a-column)
     - [Building an update in steps](#building-an-update-in-steps)
+    - [Updating many rows](#updating-many-rows)
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Route model binding](#route-model-binding)
@@ -606,7 +607,7 @@ pub async fn update(mut post: Post, Valid(input): Valid<EditPost>) -> laravel::R
 
 The fields work as they do in `create!`, and a `None` clears an `Option` column. A `#[belongs_to]` relationship takes the related model, so `update!(post { user: &other })` sets `user_id`. After the update, `post` holds the new values. When nothing changed, the update runs no query, no hook, and no event.
 
-To update many rows without loading them, use the query builder: `Post::query().filter(..).update(db::values! { .. })`.
+To change many rows at once, see [Updating many rows](#updating-many-rows).
 
 <a name="updating-only-the-fields-a-request-sends"></a>
 ### Updating only the fields a request sends
@@ -675,6 +676,44 @@ update.await?;
 ```
 
 An `Option` column's setter takes more than one kind of `Option`, so a `None` needs its type, as in `None::<Timestamp>`.
+
+<a name="updating-many-rows"></a>
+### Updating many rows
+
+Sometimes a change applies to every row that matches a query, such as publishing all of a user's drafts. Pass the query to `update!` in place of a model, and it updates the matching rows in one statement, without loading them:
+
+```rust
+use laravel::auth::Authenticated;
+use laravel::model::update;
+
+use crate::models::{Post, User};
+
+pub async fn publish_drafts(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    let drafts = user.posts().filter(Post::published_at.is_null());
+    let published = update!(drafts { published_at: laravel::now() }).await?;
+
+    tracing::info!(published, "published the drafts");
+
+    Ok(Redirect::back())
+}
+```
+
+The update returns how many rows changed. The fields work as they do for one model, so a misspelled column or a value of the wrong type fails to compile, and `views += 1`, `..input`, and `user: &editor` all work. The update also sets `updated_at`, unless it sets the column itself.
+
+The rows never become models, so a query update runs no [hooks](#hooks) and dispatches no [events](#events). When a listener needs to hear about each change, load the models and update each one.
+
+A relationship's query works too, including a `#[belongs_to_many]` relationship's. `update!(post.tags() { featured: true })` updates only the post's tags. `Post::query().update()` returns a builder with a setter per column, as `post.update()` does, and `increment` and `decrement` start one.
+
+A few writes have no setter, such as changing one key of a JSON column or setting a column to a value that SQL computes. For those, pass `db::values!` to `update_values`. The filter, the model's table and connection, and `updated_at` work as they do in `update!`, but the compiler doesn't check the columns or values, so reach for it only when `update!` can't express the write. This one assumes `posts` has a JSON `options` column and an integer `score` column:
+
+```rust
+use laravel::db::{col, values};
+
+Post::query()
+    .filter(Post::votes.gt(100))
+    .update_values(values! { "options->theme": "dark", score: col("votes") * 2 })
+    .await?;
+```
 
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database
@@ -949,7 +988,7 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | `first_or_create` and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
 | `update!`, `update`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
-| `upsert`, and the query builder's `insert`, `update`, and `delete` | None | None |
+| `upsert`, `update!`, `update`, and `update_values` on a query, and the query builder's `insert` and `delete` | None | None |
 
 <a name="testing"></a>
 ## Testing

@@ -418,6 +418,7 @@ use crate::models::{Post, User};
 let authors = User::query().has(User::posts).get().await?;
 let popular = User::query().has_where(User::posts, Post::votes.gt(10)).get().await?;
 let lurkers = User::query().doesnt_have(User::posts).get().await?;
+let unrecognized = User::query().doesnt_have_where(User::posts, Post::votes.gt(10)).get().await?;
 ```
 
 | Method | Keeps the models that have |
@@ -425,6 +426,7 @@ let lurkers = User::query().doesnt_have(User::posts).get().await?;
 | `has(User::posts)` | At least one post |
 | `has_where(User::posts, condition)` | At least one post that meets `condition` |
 | `doesnt_have(User::posts)` | No posts |
+| `doesnt_have_where(User::posts, condition)` | No post that meets `condition`, which includes having no posts |
 
 `User::posts.exists()` is the condition that `has` adds. It's a `db::Condition`, so you may combine it with `|`, `&`, and `!`, or nest it in `has_where`. These find the users who have a post or a `@laravel.com` address, and the users who have a post with comments:
 
@@ -804,7 +806,7 @@ let expires_at = user
 <a name="filtering-by-join-row-columns"></a>
 ### Filtering and ordering by join-row columns
 
-`#[join_row]` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, and `with_count`. A scope on the join row names a filter you use often, and a method on the join row checks one row you've loaded:
+`#[join_row]` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, `doesnt_have_where`, and `with_count`. A scope on the join row names a filter you use often, and a method on the join row checks one row you've loaded:
 
 ```rust
 use laravel::db::Condition;
@@ -828,6 +830,7 @@ let user = User::query()
     .await?;
 
 let admins = User::query().has_where(User::roles, Role::name.eq("admin") & Membership::current()).get().await?;
+let lapsed = User::query().doesnt_have_where(User::roles, Membership::current()).get().await?;
 ```
 
 After `user.load(User::roles)`, as in the `show` handler above, `is_current` picks out the expired roles:
@@ -1089,7 +1092,7 @@ let about_rust = Comment::query()
     .await?;
 ```
 
-`doesnt_have(Comment::commentable.of::<Post>())` keeps the comments on a post that's gone. It skips the comments on videos.
+`doesnt_have(Comment::commentable.of::<Post>())` keeps the comments on a post that's gone. It skips the comments on videos. `doesnt_have_where(Comment::commentable.of::<Post>(), Post::title.contains("Rust"))` also keeps the comments on posts whose title doesn't mention Rust.
 
 To match on several models, combine conditions with `|`. `exists_where` is the condition form of `has_where`:
 
@@ -1244,7 +1247,7 @@ pub struct Post {
 
 The join row's table is the join table, and the tag's column is the related model's name followed by `_id`, so `tag_id`. Name another with `related_column` on `#[morph_to_many]`, or `parent_column` on `#[morphed_by_many]`. A tag declares one `#[morphed_by_many]` relationship per model type. There's no relationship that holds a tag's posts and videos together.
 
-These relationships work as [`#[belongs_to_many]`](#belongs-to-many) does, and read only the join rows that hold the model's morph name. `with`, `with_count`, `has`, and `has_where` take them. `post.tags()` returns the same writes, so `attach`, `detach`, `sync`, `toggle`, and `update_join_row` write the `taggable_type` column for you, and `sync` on a video never touches a post's tags:
+These relationships work as [`#[belongs_to_many]`](#belongs-to-many) does, and read only the join rows that hold the model's morph name. `with`, `with_count`, `has`, `has_where`, `doesnt_have`, and `doesnt_have_where` take them. `post.tags()` returns the same writes, so `attach`, `detach`, `sync`, `toggle`, and `update_join_row` write the `taggable_type` column for you, and `sync` on a video never touches a post's tags:
 
 ```rust
 use laravel::model::create;

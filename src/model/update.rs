@@ -1,17 +1,39 @@
-//! Updating models: the builder that `#[model]` wraps, and the write of the changed columns.
+//! Updating models: the builders that `#[model]` wraps, for one model and for the rows a query
+//! matches, and the write of a model's changed columns.
 
 use std::ops::{Add, Sub};
 use std::panic::Location;
 
-use super::lifecycle::{Changes, Updated, fire};
+use super::lifecycle::{Changes, Draft, Updated, fire};
 use super::loaded::Slot;
 use super::morph::{IntoMorph, MorphField, MorphSlot};
 use super::query::{__query, key_is};
 use super::write::{Assignments, FillValue, key_of};
 use super::{Column, Fill, ForeignKey, Model};
 use crate::Result;
-use crate::db::{Expr, IntoExpr, Value, col};
+use crate::db::{Builder, Condition, Expr, IntoExpr, Value, Values, col};
 use futures_util::future::BoxFuture;
+
+/// What the setters of `#[model]`'s update builders write into: an update of one model, or a mass
+/// update of the rows a query matches.
+#[doc(hidden)]
+pub trait Updates<M: Model>: Sized {
+    #[must_use]
+    fn __set<T, V>(self, column: Column<M, T>, value: V) -> Self
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>;
+
+    #[must_use]
+    fn __increment<T>(self, column: Column<M, T>, amount: T) -> Self
+    where
+        T: Add<Output = T> + IntoExpr + Clone + Send + Sync + 'static;
+
+    #[must_use]
+    fn __decrement<T>(self, column: Column<M, T>, amount: T) -> Self
+    where
+        T: Sub<Output = T> + IntoExpr + Clone + Send + Sync + 'static;
+}
 
 /// The changes to make to a model, and how to write them. `#[model]` wraps it in the model's
 /// update builder, such as `PostUpdate`, which adds a setter per column.
@@ -169,6 +191,30 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
     }
 }
 
+impl<M: Model> Updates<M> for UpdateBuilder<'_, M> {
+    fn __set<T, V>(self, column: Column<M, T>, value: V) -> Self
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>,
+    {
+        self.set(column, value)
+    }
+
+    fn __increment<T>(self, column: Column<M, T>, amount: T) -> Self
+    where
+        T: Add<Output = T> + IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.increment(column, amount)
+    }
+
+    fn __decrement<T>(self, column: Column<M, T>, amount: T) -> Self
+    where
+        T: Sub<Output = T> + IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.decrement(column, amount)
+    }
+}
+
 impl<'a, M: Model> IntoFuture for UpdateBuilder<'a, M> {
     type Output = Result<()>;
     type IntoFuture = BoxFuture<'a, Result<()>>;
@@ -222,6 +268,166 @@ impl<M: Model> std::fmt::Debug for UpdateBuilder<'_, M> {
     }
 }
 
+/// The columns to set on every row that a model query matches, without loading the rows.
+/// `#[model]` wraps it in the model's mass update builder, such as `PostMassUpdate`, which adds a
+/// setter per column.
+#[doc(hidden)]
+#[must_use = "an update does nothing until it's awaited"]
+pub struct MassUpdateBuilder<M: Model> {
+    query: Builder<M>,
+    values: Assignments<M>,
+    /// The columns to add to or subtract from in the database, as a model's update does after
+    /// the values are set.
+    arithmetic: Vec<(&'static str, Expr)>,
+}
+
+impl<M: Model> MassUpdateBuilder<M> {
+    pub(super) fn new(query: Builder<M>) -> Self {
+        Self {
+            query,
+            values: Assignments::default(),
+            arithmetic: Vec::new(),
+        }
+    }
+
+    /// Set `column` to `value`.
+    pub fn set<T, V>(mut self, column: Column<M, T>, value: V) -> Self
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>,
+    {
+        self.values.__set(column, value);
+        self
+    }
+
+    /// Set the values of `input`. Pass `&input` to keep `input`, which clones the filled fields.
+    pub fn fill(mut self, input: impl Fill<M>) -> Self {
+        input.__fill(&mut self.values);
+        self
+    }
+
+    /// Set `foreign`, the column of a `#[belongs_to]` relation, to the key of `parent`.
+    pub fn belongs_to<N, K, F, S>(
+        self,
+        foreign: Column<M, F>,
+        owner: Column<N, K>,
+        parent: &N,
+        _field: fn(&mut M) -> &mut S,
+        _relation: &'static str,
+    ) -> Self
+    where
+        N: Model,
+        K: Clone + Send + Sync + 'static,
+        F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
+        S: Slot<N, Join = ()>,
+    {
+        self.set(foreign, F::__from_key(owner.get(parent).clone()))
+    }
+
+    /// Set the type and key columns of the `#[morph_to]` relation `K` to `value`'s.
+    pub fn morph_to<K: MorphField<Parent = M>>(self, value: impl IntoMorph<K::Enum>) -> Self {
+        let (morph, key) = super::morph::columns::<K>(&value.__morph());
+        self.set(K::TYPE, morph).set(K::ID, key)
+    }
+
+    /// Add `amount` to `column`, as `column = column + amount` in the database, unless a setter
+    /// sets the column.
+    pub fn increment<T: Add<Output = T> + IntoExpr>(mut self, column: Column<M, T>, amount: T) -> Self {
+        self.arithmetic.push((column.name(), col(column.name()) + amount));
+        self
+    }
+
+    /// Subtract `amount` from `column`, as `column = column - amount` in the database, unless a
+    /// setter sets the column.
+    pub fn decrement<T: Sub<Output = T> + IntoExpr>(mut self, column: Column<M, T>, amount: T) -> Self {
+        self.arithmetic.push((column.name(), col(column.name()) - amount));
+        self
+    }
+}
+
+impl<M: Model> Updates<M> for MassUpdateBuilder<M> {
+    fn __set<T, V>(self, column: Column<M, T>, value: V) -> Self
+    where
+        T: IntoExpr + Clone + Send + Sync + 'static,
+        V: FillValue<T>,
+    {
+        self.set(column, value)
+    }
+
+    fn __increment<T>(self, column: Column<M, T>, amount: T) -> Self
+    where
+        T: Add<Output = T> + IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.increment(column, amount)
+    }
+
+    fn __decrement<T>(self, column: Column<M, T>, amount: T) -> Self
+    where
+        T: Sub<Output = T> + IntoExpr + Clone + Send + Sync + 'static,
+    {
+        self.decrement(column, amount)
+    }
+}
+
+impl<M: Model> IntoFuture for MassUpdateBuilder<M> {
+    type Output = Result<u64>;
+    type IntoFuture = BoxFuture<'static, Result<u64>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let Self {
+            query,
+            values,
+            arithmetic,
+        } = self;
+        let query = single_table(query);
+        Box::pin(async move {
+            let mut draft = Draft::default();
+            for value in values.resolve().await? {
+                value.put(&mut draft);
+            }
+            let set = draft.values();
+            let mut values = set.clone();
+            for (column, expr) in arithmetic {
+                if set.get(column).is_none() {
+                    values = values.set(column, expr);
+                }
+            }
+            if values.0.is_empty() {
+                return Ok(0);
+            }
+
+            query.update_rows(values).await
+        })
+    }
+}
+
+impl<M: Model> std::fmt::Debug for MassUpdateBuilder<M> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MassUpdateBuilder")
+            .field("query", &self.query)
+            .field("values", &self.values)
+            .field("arithmetic", &self.arithmetic.len())
+            .finish()
+    }
+}
+
+/// `query`, or, when it joins other tables or filters with a subquery, the query of the rows whose
+/// keys it selects. An update changes one table, so a join, such as to the join table of a
+/// `#[belongs_to_many]` relation's query, moves into the subquery. The subquery reads the keys
+/// through a derived table, since MySQL can't update a table that a subquery reads directly, as a
+/// self-relation's `has` does.
+fn single_table<M: Model>(query: Builder<M>) -> Builder<M> {
+    if query.select.joins.is_empty() && !query.select.filter.iter().any(Condition::has_subquery) {
+        return query;
+    }
+    let key = format!("{}.{}", M::META.table, M::META.key.name());
+    let mut keys = query.retyped::<()>();
+    keys.select.columns = vec![col(key.as_str()).alias("laravel_key")];
+    let keys = keys.wrapped("laravel_keys").select(["laravel_key"]);
+    __query::<M>().filter(col(key).is_in(keys)).called_at(query.call_site())
+}
+
 /// Write the columns whose values differ from `before`, after the `updating` hook, with
 /// `updated_at` unless the update or the hook set it, and dispatch `Updated`. A column of
 /// `arithmetic` is written as its expression instead, unless the hook changed the column's value.
@@ -266,7 +472,7 @@ pub(super) async fn save<M: Model>(
     __query::<M>()
         .called_at(location)
         .filter(key_is::<M>(key))
-        .update(values)
+        .update_rows(values)
         .await?;
 
     fire(Updated {
@@ -274,4 +480,89 @@ pub(super) async fn save<M: Model>(
         changes,
     })
     .await
+}
+
+/// Methods that update every row a model query matches.
+impl<M: Model> Builder<M> {
+    /// Start an update of every row that the query matches, without loading the rows. Set the
+    /// columns with the model's setters, then await it for the number of rows it changed. It also
+    /// sets `updated_at`, unless a setter does, and it runs no hooks and dispatches no events.
+    /// [`update!`](super::update) builds one from a struct literal.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] pub struct Post { pub id: i64, pub featured: bool, pub votes: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let featured: u64 = Post::query().filter(Post::votes.gt(100)).update().featured(true).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// A query that joins other tables, such as a `#[belongs_to_many]` relation's query, updates
+    /// the rows whose keys it selects.
+    ///
+    /// # Errors
+    /// Fails when the query has a `having`, a union, an ordering, a limit, or an offset, or on query
+    /// errors. A setter's value fails as it does in a model's update, such as a password that
+    /// can't be hashed.
+    #[track_caller]
+    pub fn update(&self) -> M::MassUpdate {
+        MassUpdateBuilder::new(self.clone().called_at(self.call_site())).into()
+    }
+
+    /// Update every row that the query matches with `values`, whose columns and values aren't
+    /// checked at compile time, and return how many rows changed. It's for writes that the model's
+    /// setters can't express, such as one key of a JSON column or a value that SQL computes. It
+    /// sets `updated_at` unless `values` does, runs no hooks, dispatches no events, and treats
+    /// joins and subqueries as [`update`](Self::update) does. Empty `values` run no query.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # use laravel::db::Json;
+    /// # #[model] pub struct Post { pub id: i64, pub votes: i64, pub score: i64, pub options: Json<serde_json::Value> }
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{col, values};
+    ///
+    /// Post::query()
+    ///     .filter(Post::votes.gt(100))
+    ///     .update_values(values! { "options->theme": "dark", score: col("votes") * 2 })
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails like [`update`](Self::update), and when the database rejects a column or a value.
+    #[track_caller]
+    pub fn update_values(&self, values: Values) -> impl Future<Output = Result<u64>> + use<M> {
+        let query = single_table(self.clone().called_at(self.call_site()));
+        async move {
+            if values.0.is_empty() {
+                return Ok(0);
+            }
+            query.update_rows(values).await
+        }
+    }
+
+    /// Start an update that adds `amount` to `column` of every row the query matches, as
+    /// `column = column + amount`.
+    ///
+    /// # Errors
+    /// Fails like [`update`](Self::update).
+    #[track_caller]
+    pub fn increment<T: Add<Output = T> + IntoExpr>(&self, column: Column<M, T>, amount: T) -> M::MassUpdate {
+        MassUpdateBuilder::new(self.clone().called_at(self.call_site()))
+            .increment(column, amount)
+            .into()
+    }
+
+    /// Start an update that subtracts `amount` from `column` of every row the query matches, as
+    /// `column = column - amount`.
+    ///
+    /// # Errors
+    /// Fails like [`update`](Self::update).
+    #[track_caller]
+    pub fn decrement<T: Sub<Output = T> + IntoExpr>(&self, column: Column<M, T>, amount: T) -> M::MassUpdate {
+        MassUpdateBuilder::new(self.clone().called_at(self.call_site()))
+            .decrement(column, amount)
+            .into()
+    }
 }

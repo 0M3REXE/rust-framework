@@ -232,6 +232,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let builders = builders(name, vis, &create_setters, &update_setters);
     let create_builder = format_ident!("{name}Create");
     let update_builder = format_ident!("{name}Update");
+    let mass_update_builder = format_ident!("{name}MassUpdate");
     let lookup = (!relations.is_empty()).then(|| {
         quote! {
             fn __relation(
@@ -332,6 +333,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         impl ::laravel::model::Model for #name {
             type Key = #key_ty;
             type Create = #create_builder;
+            type MassUpdate = #mass_update_builder;
 
             const META: ::laravel::model::Meta<Self> = ::laravel::model::Meta {
                 name: #name_text,
@@ -765,7 +767,8 @@ fn setters(column: &Column, columns: &[Column], relations: &[Relation]) -> Vec<S
         .collect()
 }
 
-/// The model's create and update builders, such as `PostCreate` and `PostUpdate`.
+/// The model's create and update builders, such as `PostCreate`, `PostUpdate`, and
+/// `PostMassUpdate`.
 fn builders(
     name: &Ident,
     vis: &syn::Visibility,
@@ -774,6 +777,7 @@ fn builders(
 ) -> TokenStream {
     let create = format_ident!("{name}Create");
     let update = format_ident!("{name}Update");
+    let mass_update = format_ident!("{name}MassUpdate");
     let create_doc = format!(
         "A create of a `{name}`, which `{name}::create()` and `create!` return, with a setter per column. Await it \
          to insert the row and return the model."
@@ -781,6 +785,10 @@ fn builders(
     let update_doc = format!(
         "An update of a `{name}`, which `update` and `update!` return, with a setter per column. Await it to write \
          the columns that changed."
+    );
+    let mass_update_doc = format!(
+        "An update of every row that a `{name}` query matches, which the query's `update` and `update!` return, \
+         with a setter per column. Await it to write the rows and return how many changed."
     );
     let model = quote!(::laravel::model);
     let result = quote!(::laravel::Result);
@@ -917,6 +925,56 @@ fn builders(
         }
 
         impl ::core::fmt::Debug for #update<'_> {
+            fn fmt(&self, __laravel_formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Debug::fmt(&self.0, __laravel_formatter)
+            }
+        }
+
+        #[doc = #mass_update_doc]
+        #[must_use = "an update does nothing until it's awaited"]
+        #vis struct #mass_update(#model::MassUpdateBuilder<#name>);
+
+        impl #mass_update {
+            #(#update_setters)*
+
+            /// Set the columns that `input` fills. A later setter replaces its values.
+            #vis fn fill(self, input: impl #model::Fill<#name>) -> Self {
+                Self(self.0.fill(input))
+            }
+
+            /// Add `amount` to `column`, as `column = column + amount`, unless a setter sets it.
+            #vis fn increment<T>(self, column: #model::Column<#name, T>, amount: T) -> Self
+            where
+                T: ::core::ops::Add<Output = T> + ::laravel::db::IntoExpr,
+            {
+                Self(self.0.increment(column, amount))
+            }
+
+            /// Subtract `amount` from `column`, as `column = column - amount`, unless a setter sets it.
+            #vis fn decrement<T>(self, column: #model::Column<#name, T>, amount: T) -> Self
+            where
+                T: ::core::ops::Sub<Output = T> + ::laravel::db::IntoExpr,
+            {
+                Self(self.0.decrement(column, amount))
+            }
+        }
+
+        impl ::core::convert::From<#model::MassUpdateBuilder<#name>> for #mass_update {
+            fn from(__laravel_update: #model::MassUpdateBuilder<#name>) -> Self {
+                Self(__laravel_update)
+            }
+        }
+
+        impl ::core::future::IntoFuture for #mass_update {
+            type Output = #result<u64>;
+            type IntoFuture = <#model::MassUpdateBuilder<#name> as ::core::future::IntoFuture>::IntoFuture;
+
+            fn into_future(self) -> Self::IntoFuture {
+                ::core::future::IntoFuture::into_future(self.0)
+            }
+        }
+
+        impl ::core::fmt::Debug for #mass_update {
             fn fmt(&self, __laravel_formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 ::core::fmt::Debug::fmt(&self.0, __laravel_formatter)
             }

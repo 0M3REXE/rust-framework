@@ -201,8 +201,8 @@ impl<M: Model, Q: RelationQuery> __RelationMethod<M> for Q {
     }
 }
 
-/// The relations that [`Builder::has`], [`Builder::has_where`], and [`Builder::doesnt_have`]
-/// take: a relation method such as `User::posts`, or a `#[morph_to]` relation narrowed to one
+/// The relations that [`Builder::has`], [`Builder::has_where`], [`Builder::doesnt_have`], and
+/// [`Builder::doesnt_have_where`] take: a relation method such as `User::posts`, or a `#[morph_to]` relation narrowed to one
 /// model, such as `Comment::commentable.of::<Post>()`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a relation of `{M}`",
@@ -217,13 +217,13 @@ pub trait IntoHas<M: Model> {
     #[doc(hidden)]
     fn __exists(self, condition: Option<Condition>) -> Condition;
 
-    /// Whether a model has no related row.
+    /// Whether a model has no related row that meets `condition`.
     #[doc(hidden)]
-    fn __missing(self) -> Condition
+    fn __missing(self, condition: Option<Condition>) -> Condition
     where
         Self: Sized,
     {
-        !self.__exists(None)
+        !self.__exists(condition)
     }
 }
 
@@ -602,7 +602,27 @@ impl<M: Model> Builder<M> {
     /// Keep the models that have no related row.
     #[track_caller]
     pub fn doesnt_have<R: IntoHas<M>>(self, relation: R) -> Self {
-        self.filter(relation.__missing())
+        self.filter(relation.__missing(None))
+    }
+
+    /// Keep the models that have no related row that meets `condition`, as `whereDoesntHave`
+    /// does with a callback. A model with no related rows at all is kept too.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let unpopular = User::query().doesnt_have_where(User::posts, Post::votes.gt(10)).get().await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// A `#[morph_to]` relation takes the condition through one of the models it may refer to, as
+    /// in `doesnt_have_where(Comment::commentable.of::<Post>(), ..)`, which keeps the comments on
+    /// a post that doesn't meet the condition or is gone, and skips the comments on other models.
+    #[track_caller]
+    pub fn doesnt_have_where<R: IntoHas<M, Related: Model>>(self, relation: R, condition: impl IntoCondition) -> Self {
+        self.filter(relation.__missing(condition.into_condition()))
     }
 }
 

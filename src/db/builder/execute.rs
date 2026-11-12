@@ -784,52 +784,16 @@ impl<M> Builder<M> {
         }
     }
 
-    /// Update matching rows and return how many changed. Values are expressions, so
-    /// `col("votes") + 1` increments, and a JSON path key sets one key of a JSON column. A model
-    /// query also sets the model's `updated_at`, unless `values` sets it.
-    ///
-    /// ```no_run
-    /// # async fn example() -> laravel::Result<()> {
-    /// use laravel::db::{self, col, values};
-    ///
-    /// db::table("users")
-    ///     .filter(col("id").eq(1))
-    ///     .update(values! { votes: col("votes") + 1, "options->theme": "dark" })
-    ///     .await?;
-    /// # Ok(()) }
-    /// ```
-    ///
-    /// # Errors
-    /// Fails when `values` is empty, when the query has joins, a `having`, a union, an ordering, a
-    /// limit, or an offset, or on query errors.
+    /// Update matching rows with `values`, and a model query's `updated_at` unless `values` sets
+    /// it, and return how many changed.
     #[track_caller]
-    pub fn update(&self, mut values: Values) -> impl Future<Output = Result<u64>> + use<M> {
+    pub(crate) fn update_rows(&self, mut values: Values) -> impl Future<Output = Result<u64>> + use<M> {
         self.timestamps.updating(&mut values);
         let query = self.prepare(Statement::Update {
             query: &self.select,
             values: &values,
         });
         async move { query.update().await }
-    }
-
-    /// Add `amount` to a column of matching rows, and return how many changed. A model query also
-    /// sets the model's `updated_at`.
-    ///
-    /// # Errors
-    /// Fails like [`Self::update`].
-    #[track_caller]
-    pub fn increment<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<M, A> {
-        self.update(Values::new().set(column, col(column) + amount))
-    }
-
-    /// Subtract `amount` from a column of matching rows, and return how many changed. A model query
-    /// also sets the model's `updated_at`.
-    ///
-    /// # Errors
-    /// Fails like [`Self::update`].
-    #[track_caller]
-    pub fn decrement<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<M, A> {
-        self.update(Values::new().set(column, col(column) - amount))
     }
 
     /// Update the rows that match `attributes` with `values`, or insert `attributes` and `values`
@@ -1104,5 +1068,49 @@ impl IntoUpdates for Vec<&str> {
 impl IntoUpdates for Values {
     fn into_updates(self) -> Values {
         self
+    }
+}
+
+/// Writes that name columns by string. A model query takes typed columns instead, through its own
+/// `update`, `increment`, and `decrement`, and string-keyed values through `update_values`.
+impl Builder {
+    /// Update matching rows and return how many changed. Values are expressions, so
+    /// `col("votes") + 1` increments, and a JSON path key sets one key of a JSON column.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::db::{self, col, values};
+    ///
+    /// db::table("users")
+    ///     .filter(col("id").eq(1))
+    ///     .update(values! { votes: col("votes") + 1, "options->theme": "dark" })
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when `values` is empty, when the query has joins, a `having`, a union, an ordering, a
+    /// limit, or an offset, or on query errors.
+    #[track_caller]
+    pub fn update(&self, values: Values) -> impl Future<Output = Result<u64>> + use<> {
+        self.update_rows(values)
+    }
+
+    /// Add `amount` to a column of matching rows, and return how many changed.
+    ///
+    /// # Errors
+    /// Fails like [`Self::update`].
+    #[track_caller]
+    pub fn increment<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<A> {
+        self.update(Values::new().set(column, col(column) + amount))
+    }
+
+    /// Subtract `amount` from a column of matching rows, and return how many changed.
+    ///
+    /// # Errors
+    /// Fails like [`Self::update`].
+    #[track_caller]
+    pub fn decrement<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<A> {
+        self.update(Values::new().set(column, col(column) - amount))
     }
 }

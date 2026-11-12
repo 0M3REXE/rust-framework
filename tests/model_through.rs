@@ -4,7 +4,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::model::{
     BelongsTo, HasMany, HasManyThrough, HasOne, HasOneThrough, ModelList, MorphMany, MorphOne, MorphTo, MorphType,
-    Relation, model, morph,
+    Relation, model, morph, update,
 };
 use laravel::testing::prelude::*;
 
@@ -441,6 +441,24 @@ async fn has_many_through_counts_and_filters_through_the_intermediate_rows(app: 
             .get()
             .await?;
         assert_eq!(names(&either), ["Cloud", "Forge", "Vapor"]);
+        let unstaged = Project::query()
+            .doesnt_have_where(Project::deployments, Environment::name.eq("staging"))
+            .order_by(Project::id)
+            .get()
+            .await?;
+        assert_eq!(names(&unstaged), ["Forge", "Vapor"]);
+
+        let forge = Project::first_where(Project::name.eq("Forge")).await?.unwrap();
+        let rolled_back = update!(forge.deployments() { commit: "rolled-back" }).await?;
+        assert_eq!(
+            rolled_back, 2,
+            "the join to the intermediate table moves into a subquery of keys"
+        );
+        let rolled_back = Deployment::query()
+            .filter(Deployment::commit.eq("rolled-back"))
+            .count()
+            .await?;
+        assert_eq!(rolled_back, 2, "only Forge's deployments change");
 
         Ok(())
     })

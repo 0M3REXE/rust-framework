@@ -456,6 +456,75 @@ async fn morph_many_and_morph_one_read_only_the_rows_of_the_parents_type(app: Ap
     .await
 }
 
+async fn doesnt_have_where_through_one_type_keeps_parents_that_miss_the_condition(
+    app: Application,
+) -> laravel::Result<()> {
+    app.scope(async || {
+        seed().await?;
+        orphan().await?;
+        let elsewhere = Comment::query()
+            .doesnt_have_where(Comment::commentable.of::<Post>(), Post::title.eq("One"))
+            .order_by(Comment::id)
+            .get()
+            .await?;
+        assert_eq!(
+            bodies(&elsewhere),
+            ["c", "orphan"],
+            "as `whereDoesntHaveMorph` does, it keeps post comments only, so video 1's isn't one"
+        );
+
+        let unpinned = Post::query()
+            .doesnt_have_where(Post::tags, Tagging::pinned.eq(true))
+            .pluck(Post::title)
+            .await?;
+        assert_eq!(unpinned, ["Two"]);
+        let rustless = Video::query()
+            .doesnt_have_where(Video::tags, Tag::name.eq("rust"))
+            .pluck(Video::name)
+            .await?;
+        assert_eq!(rustless, ["Intro"], "post 1's `rust` tag isn't video 1's");
+        let unpinned_on_posts = Tag::query()
+            .doesnt_have_where(Tag::posts, Tagging::pinned.eq(true))
+            .order_by(Tag::id)
+            .pluck(Tag::name)
+            .await?;
+        assert_eq!(unpinned_on_posts, ["php", "go"]);
+
+        Ok(())
+    })
+    .await
+}
+
+async fn query_updates_set_morph_columns_and_reach_rows_through_join_rows(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        seed().await?;
+        let post = Post::find_or_fail(1).await?;
+        let video = Video::find_or_fail(1).await?;
+
+        assert_eq!(update!(post.comments() { commentable: &video }).await?, 2);
+        let on_video = Comment::query()
+            .filter(Comment::commentable.is(&video))
+            .order_by(Comment::id)
+            .get()
+            .await?;
+        assert_eq!(bodies(&on_video), ["a", "b", "d"]);
+        assert_eq!(post.comments().count().await?, 0);
+
+        let pinned = post.tags().query().filter(Tagging::pinned.eq(true));
+        assert_eq!(update!(pinned { name: "rustlang" }).await?, 1);
+        assert_eq!(
+            update!(video.tags() { name: "hypertext" }).await?,
+            1,
+            "video 1's tag, and not post 1's `rust`, which shares video 1's key"
+        );
+        let names = Tag::query().order_by(Tag::id).pluck(Tag::name).await?;
+        assert_eq!(names, ["rustlang", "hypertext", "go"]);
+
+        Ok(())
+    })
+    .await
+}
+
 async fn has_where_through_one_type_filters_as_where_has_morph_does(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         seed().await?;
@@ -1074,6 +1143,8 @@ on_each_database! {
     repeated_and_missing_loads_of_a_morph_to_keep_each_types_relations => "omega_morphs_reload",
     morph_many_and_morph_one_read_only_the_rows_of_the_parents_type => "omega_morphs_many",
     has_where_through_one_type_filters_as_where_has_morph_does => "omega_morphs_has",
+    doesnt_have_where_through_one_type_keeps_parents_that_miss_the_condition => "omega_morphs_doesnt_have",
+    query_updates_set_morph_columns_and_reach_rows_through_join_rows => "omega_morphs_query_updates",
     writes_store_the_morph_name_and_key => "omega_morphs_writes",
     children_created_with_their_parent_hold_it_in_their_morph_to => "omega_morphs_children",
     a_type_column_reads_only_the_enums_morph_names => "omega_morphs_names",

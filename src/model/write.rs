@@ -8,7 +8,7 @@ use std::panic::Location;
 use super::create::{CreateBuilder, IntoCreate};
 use super::lifecycle::{Deleted, Draft, Entries, fire};
 use super::query::{__query, key_is, on};
-use super::update::UpdateBuilder;
+use super::update::Updates;
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
 use crate::auth::RememberToken;
@@ -241,7 +241,8 @@ impl FillValue<Option<Timestamp>> for Option<Zoned> {
     }
 }
 
-/// A value for a column of type `T`, which an update's setters take: anything [`FillValue`] takes.
+/// A value for a column of type `T`, which an update's setters take: anything [`FillValue`] takes,
+/// and, in `update!`, `+=` and `-=` on a number.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
@@ -249,17 +250,17 @@ impl FillValue<Option<Timestamp>> for Option<Zoned> {
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]
-    fn __update<M: Model>(self, column: Column<M, T>, update: UpdateBuilder<'_, M>) -> UpdateBuilder<'_, M>
+    fn __update<M: Model, U: Updates<M>>(self, column: Column<M, T>, update: U) -> U
     where
         T: IntoExpr + Clone + Send + Sync + 'static;
 }
 
 impl<T, V: FillValue<T>> UpdateValue<T> for V {
-    fn __update<M: Model>(self, column: Column<M, T>, update: UpdateBuilder<'_, M>) -> UpdateBuilder<'_, M>
+    fn __update<M: Model, U: Updates<M>>(self, column: Column<M, T>, update: U) -> U
     where
         T: IntoExpr + Clone + Send + Sync + 'static,
     {
-        update.set(column, self)
+        update.__set(column, self)
     }
 }
 
@@ -276,22 +277,14 @@ pub struct Decrement<T>(pub T);
 macro_rules! arithmetic_values {
     ($($column:ty),*) => { $(
         impl UpdateValue<$column> for Increment<$column> {
-            fn __update<M: Model>(
-                self,
-                column: Column<M, $column>,
-                update: UpdateBuilder<'_, M>,
-            ) -> UpdateBuilder<'_, M> {
-                update.increment(column, self.0)
+            fn __update<M: Model, U: Updates<M>>(self, column: Column<M, $column>, update: U) -> U {
+                update.__increment(column, self.0)
             }
         }
 
         impl UpdateValue<$column> for Decrement<$column> {
-            fn __update<M: Model>(
-                self,
-                column: Column<M, $column>,
-                update: UpdateBuilder<'_, M>,
-            ) -> UpdateBuilder<'_, M> {
-                update.decrement(column, self.0)
+            fn __update<M: Model, U: Updates<M>>(self, column: Column<M, $column>, update: U) -> U {
+                update.__decrement(column, self.0)
             }
         }
     )* };

@@ -113,7 +113,7 @@ pub use self::route::{
     __RouteScope, __Side, __bind, __find_by_route_key, __find_in_route, __route_field, __scope_owned, __scope_through,
 };
 #[doc(hidden)]
-pub use self::update::UpdateBuilder;
+pub use self::update::{MassUpdateBuilder, UpdateBuilder, Updates};
 pub use self::users::Users;
 #[doc(hidden)]
 pub use self::write::{
@@ -496,8 +496,8 @@ pub use laravel_rust_macros::model;
 /// }
 /// ```
 pub use laravel_rust_macros::morph;
-/// Update a model with struct syntax. It returns the model's update builder, so `.quietly()`
-/// chains, and awaiting it writes the columns that changed.
+/// Update a model, or the rows of a model query, with struct syntax. For a model, it returns the
+/// model's update builder, so `.quietly()` chains, and awaiting it writes the columns that changed.
 ///
 /// ```no_run
 /// # use laravel::model::{Fill, model};
@@ -520,6 +520,44 @@ pub use laravel_rust_macros::morph;
 ///
 /// After the update, the model holds the new values. If the write fails, it keeps them, and
 /// `refresh` reloads its row.
+///
+/// A model query in place of the model updates every row it matches, without loading the rows,
+/// and returns how many changed. The fields work as they do for a model, and the update also sets
+/// `updated_at`. It runs no hooks and dispatches no events:
+///
+/// ```no_run
+/// # use laravel::model::{BelongsTo, HasMany, model};
+/// # use laravel::time::Timestamp;
+/// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub views: i64, pub published_at: Option<Timestamp>, #[belongs_to] pub user: BelongsTo<User> }
+/// # async fn example(user: User, editor: User) -> laravel::Result<()> {
+/// use laravel::model::update;
+///
+/// let published: u64 = update!(user.posts().filter(Post::published_at.is_null()) {
+///     published_at: laravel::now(),
+/// })
+/// .await?;
+/// update!(Post::query().filter(Post::views.gt(1000)) { views -= 1, user: &editor }).await?;
+/// # Ok(()) }
+/// ```
+///
+/// A misspelled column or a value of the wrong type fails to compile, as it does for a model:
+///
+/// ```compile_fail
+/// # use laravel::model::{model, update};
+/// # #[model] pub struct Post { pub id: i64, pub views: i64 }
+/// # async fn example() -> laravel::Result<()> {
+/// update!(Post::query() { views: "many" }).await?;
+/// # Ok(()) }
+/// ```
+///
+/// ```compile_fail
+/// # use laravel::model::{model, update};
+/// # #[model] pub struct Post { pub id: i64, pub views: i64 }
+/// # async fn example() -> laravel::Result<()> {
+/// update!(Post::query() { veiws: 1 }).await?;
+/// # Ok(()) }
+/// ```
 pub use laravel_rust_macros::update;
 #[doc(hidden)]
 pub use serde as __serde;
@@ -536,6 +574,10 @@ pub trait Model:
 
     /// The builder that `create` returns, with a setter per column, such as `PostCreate`.
     type Create: From<CreateBuilder<Self>> + Into<CreateBuilder<Self>> + IntoFuture<Output = crate::Result<Self>> + Send;
+
+    /// The builder that a model query's `update` returns, with a setter per column, such as
+    /// `PostMassUpdate`.
+    type MassUpdate: From<MassUpdateBuilder<Self>> + IntoFuture<Output = crate::Result<u64>> + Send;
 
     /// The relation whose method has the type `method`, as a `&'static dyn AnyRelation<Self, N>`.
     #[doc(hidden)]

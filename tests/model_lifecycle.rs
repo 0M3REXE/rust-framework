@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
-use laravel::db::{self, Condition, Value, col};
+use laravel::db::{self, Condition, Value};
 use laravel::event::{Event, listener};
 use laravel::model::{
     self, BelongsTo, Changes, Created, Deleted, Draft, Fill, HasMany, Hooks, Updated, create, model, update,
@@ -533,10 +533,7 @@ async fn query_writes_dispatch_no_events() -> laravel::Result<()> {
             .insert(db::values! { name: "Taylor", email: "taylor@laravel.com", kind: "member" })
             .await?;
         User::upsert([new_user("Abigail"), new_user("Taylor")], [User::email], [User::name]).await?;
-        User::query()
-            .filter(User::name.eq("Taylor"))
-            .update(db::values! { votes: col("votes") + 1 })
-            .await?;
+        update!(User::query().filter(User::name.eq("Taylor")) { votes += 1 }).await?;
         User::query().filter(User::name.eq("Abigail")).delete().await?;
 
         assert_eq!(User::query().count().await?, 1);
@@ -849,10 +846,7 @@ async fn local_scopes_combine_in_filters_and_relation_filters() -> laravel::Resu
             let mut input = new_user(name);
             input.kind = kind.into();
             let user = create!(User { ..input }).await?;
-            User::query()
-                .filter(User::id.eq(user.id))
-                .update(db::values! { votes: votes })
-                .await?;
+            update!(User::query().filter(User::id.eq(user.id)) { votes }).await?;
             create!(user.articles() { ..new_article(name) }).await?;
         }
 

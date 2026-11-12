@@ -668,9 +668,9 @@ pub trait MorphRelation<M: Model>: Copy + Send + Sync + 'static {
         MorphEager::new().query(clauses)
     }
 
-    /// This relation when it refers to an `N`, which `has`, `has_where`, and `doesnt_have` take.
-    /// `doesnt_have` keeps the rows that refer to an `N` that's gone, as `whereDoesntHaveMorph`
-    /// does, not the rows that refer to another model.
+    /// This relation when it refers to an `N`, which `has`, `has_where`, `doesnt_have`, and
+    /// `doesnt_have_where` take. `doesnt_have` keeps the rows that refer to an `N` that's gone, as
+    /// `whereDoesntHaveMorph` does, not the rows that refer to another model.
     fn of<N>(self) -> MorphOf<Self::Field, N>
     where
         N: Model,
@@ -716,8 +716,8 @@ fn exists_any<K: MorphField>() -> Condition {
 }
 
 /// A `#[morph_to]` relation when it refers to an `N`, such as `Comment::commentable.of::<Post>()`,
-/// which `has`, `has_where`, and `doesnt_have` take. `doesnt_have` keeps the rows whose type
-/// column names `N` and whose `N` is gone.
+/// which `has`, `has_where`, `doesnt_have`, and `doesnt_have_where` take. `doesnt_have` keeps the
+/// rows whose type column names `N` and whose `N` is gone.
 pub struct MorphOf<K, N>(PhantomData<fn() -> (K, N)>);
 
 impl<K, N> Clone for MorphOf<K, N> {
@@ -754,10 +754,10 @@ where
         exists_of::<K, N>(__query::<N>().filter(condition))
     }
 
-    /// As `whereDoesntHaveMorph`, the rows that refer to an `N` that's gone, not the rows that
-    /// refer to another type.
-    fn __missing(self) -> Condition {
-        K::TYPE.expr().eq(N::META.morph) & !refers_to::<K, N>(__query::<N>())
+    /// As `whereDoesntHaveMorph`, the rows that refer to an `N` that's gone or doesn't meet
+    /// `condition`, not the rows that refer to another type.
+    fn __missing(self, condition: Option<Condition>) -> Condition {
+        K::TYPE.expr().eq(N::META.morph) & !refers_to::<K, N>(__query::<N>().filter(condition))
     }
 }
 
@@ -768,8 +768,8 @@ impl<K: MorphField> __RelationMethod<K::Parent> for MorphQuery<K> {
         MorphEager::<K>::new().__with(query)
     }
 
-    /// `has_where` requires a related model, so only `has` and `doesnt_have` reach this, with no
-    /// condition.
+    /// `has_where` and `doesnt_have_where` require a related model, so only `has` and
+    /// `doesnt_have` reach this, with no condition.
     fn __exists<F: 'static>(_condition: Option<Condition>) -> Condition {
         exists_any::<K>()
     }
