@@ -85,6 +85,8 @@ mod model_morphs;
 #[cfg(feature = "database-sqlite")]
 mod model_relations;
 #[cfg(feature = "database-sqlite")]
+mod model_through;
+#[cfg(feature = "database-sqlite")]
 mod models;
 mod notifications;
 mod once_attribute;

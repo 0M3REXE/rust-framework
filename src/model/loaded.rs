@@ -501,6 +501,81 @@ single! {
     MorphOne
 }
 
+single! {
+    /// A model that refers to this model through an intermediate model, when there is one of
+    /// them, such as a mechanic's car owner through the mechanic's car. Declare it with
+    /// `#[has_one_through]`, naming this model's relation to the intermediate model and the
+    /// intermediate model's relation to this one, as in
+    /// `#[has_one_through(Mechanic::car, Car::owner)]`.
+    ///
+    /// It holds the related model once `with` or `load` loads it, and derefs to it, as
+    /// [`HasOne`] does. `HasOneThrough<Option<Owner>>` derefs to `Option<Owner>`.
+    HasOneThrough
+}
+
+list! {
+    /// The models that refer to this model through an intermediate model, such as a project's
+    /// deployments through its environments. Declare it with `#[has_many_through]`, naming this
+    /// model's relation to the intermediate models and the intermediate model's relation to these,
+    /// as in `#[has_many_through(Project::environments, Environment::deployments)]`.
+    ///
+    /// It holds the related models once `with` or `load` loads them, and derefs to a slice of
+    /// them, as [`HasMany`] does.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::model::{HasMany, HasManyThrough, model};
+    ///
+    /// #[model]
+    /// pub struct Project {
+    ///     pub id: i64,
+    ///     #[has_many]
+    ///     pub environments: HasMany<Environment>,
+    ///     #[has_many_through(Project::environments, Environment::deployments)]
+    ///     pub deployments: HasManyThrough<Deployment>,
+    /// }
+    ///
+    /// #[model]
+    /// pub struct Environment {
+    ///     pub id: i64,
+    ///     pub project_id: i64,
+    ///     #[has_many]
+    ///     pub deployments: HasMany<Deployment>,
+    /// }
+    ///
+    /// #[model]
+    /// pub struct Deployment {
+    ///     pub id: i64,
+    ///     pub environment_id: i64,
+    ///     pub commit_hash: String,
+    /// }
+    ///
+    /// let project = Project::query().with(Project::deployments).find_or_fail(1).await?;
+    /// for deployment in &project.deployments {
+    ///     println!("{}", deployment.commit_hash);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// The second relation must be a relation of the first one's model:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{HasMany, HasManyThrough, model};
+    /// # #[model] pub struct Environment { pub id: i64, pub project_id: i64, #[has_many] pub deployments: HasMany<Deployment> }
+    /// # #[model] pub struct Deployment { pub id: i64, pub environment_id: i64, pub server_id: i64 }
+    /// # #[model] pub struct Server { pub id: i64, pub project_id: i64, #[has_many] pub deployments: HasMany<Deployment> }
+    /// #[model]
+    /// pub struct Project {
+    ///     pub id: i64,
+    ///     #[has_many]
+    ///     pub environments: HasMany<Environment>,
+    ///     #[has_many_through(Project::environments, Server::deployments)]
+    ///     pub deployments: HasManyThrough<Deployment>,
+    /// }
+    /// ```
+    HasManyThrough
+}
+
 list! {
     /// The models that refer to this model with a foreign key, such as a user's posts. Declare it
     /// with `#[has_many]`.

@@ -19,7 +19,7 @@ use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent};
 use crate::Result;
 use crate::db::identifier::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
-use crate::db::{SourceKind, col, exists, row_number};
+use crate::db::{Direction, SourceKind, col, exists, row_number};
 
 /// The most keys that one eager-loading query binds. Larger key lists run as several queries, so
 /// none exceeds a database's limit on bound parameters...
@@ -29,6 +29,9 @@ const THROUGH: &str = "laravel_through_key";
 const ROW: &str = "laravel_row";
 const RANKED: &str = "laravel_ranked";
 const COUNT: &str = "laravel_count";
+/// The alias of a through relation's intermediate table when the parent or related model reads
+/// the same table.
+const INTERMEDIATE: &str = "laravel_through";
 
 /// A relation method used as a value, such as `User::posts`, which names the relation in `with`,
 /// `has`, and `with_count`.
@@ -792,6 +795,15 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
     /// foreign key, for a `#[has_one]` or `#[has_many]` relation, if the related model declares
     /// one, or through the `#[morph_to]` relation that a `#[morph_one]` or `#[morph_many]` names.
     fn inverse(&self) -> Option<Inverse<N, P>>;
+
+    /// `query` joined to the parent's table under `parent`, its name or an alias, when this is
+    /// the second relation of a through relation.
+    ///
+    /// # Panics
+    /// Panics unless the relation is a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or
+    /// `#[morph_many]` without `of_many`, which are the relations a through relation reaches its
+    /// rows by.
+    fn join_parent(&self, query: Builder<N>, parent: &str, through: &'static str) -> Builder<N>;
 }
 
 /// How a related model `N` holds its parent `P`, which [`AnyRelation::inverse`] returns.
@@ -840,6 +852,9 @@ enum Kind<P: Model, N: Model, K> {
     BelongsTo(fn(CreateBuilder<P>, Parent<N>) -> CreateBuilder<P>),
     /// A join table's rows hold both keys.
     BelongsToMany(JoinTable),
+    /// An intermediate table's column holds the parent's key, and the related rows belong to the
+    /// intermediate rows through a second relation.
+    Through(Through<N>),
 }
 
 impl<P: Model, N: Model, K> fmt::Debug for Kind<P, N, K> {
@@ -848,8 +863,100 @@ impl<P: Model, N: Model, K> fmt::Debug for Kind<P, N, K> {
             Self::Has(_) => formatter.write_str("Has"),
             Self::BelongsTo(_) => formatter.write_str("BelongsTo"),
             Self::BelongsToMany(table) => formatter.debug_tuple("BelongsToMany").field(table).finish(),
+            Self::Through(through) => formatter.debug_tuple("Through").field(&through.second.name()).finish(),
         }
     }
+}
+
+/// How a `#[has_one_through]` or `#[has_many_through]` relation reaches its rows from the
+/// intermediate table.
+struct Through<N: Model> {
+    /// The intermediate model's relation to the related rows, such as `Environment::deployments`.
+    second: &'static dyn Hop<N>,
+    /// The intermediate table's type column, when the first relation is a `#[morph_one]` or
+    /// `#[morph_many]`, which holds the parent's morph name.
+    morph: Option<&'static str>,
+}
+
+/// The second relation of a through relation, from an intermediate model that it doesn't name.
+#[doc(hidden)]
+pub trait Hop<N: Model>: Send + Sync + 'static {
+    /// The relation's name, such as `Environment::deployments`.
+    fn name(&self) -> &'static str;
+
+    /// The intermediate model's table.
+    fn table(&self) -> &'static str;
+
+    /// `query` joined to the intermediate table under `intermediate`, as
+    /// [`AnyRelation::join_parent`] joins it. `through` names the through relation in messages.
+    fn join(&self, query: Builder<N>, intermediate: &str, through: &'static str) -> Builder<N>;
+}
+
+/// The relation method `F` of the intermediate model `I`, as a [`Hop`].
+struct Second<I, N, F>(PhantomData<fn(&I, F) -> N>);
+
+impl<I: Model, N: Model, F: 'static> Hop<N> for Second<I, N, F> {
+    fn name(&self) -> &'static str {
+        relation_of::<I, N, F>().name()
+    }
+
+    fn table(&self) -> &'static str {
+        I::META.table
+    }
+
+    fn join(&self, query: Builder<N>, intermediate: &str, through: &'static str) -> Builder<N> {
+        relation_of::<I, N, F>().join_parent(query, intermediate, through)
+    }
+}
+
+/// `relation`, a relation method of `I` that returns a query of `N`, as the second relation of
+/// a through relation, as `#[has_many_through(Project::environments, Environment::deployments)]`
+/// names it.
+#[doc(hidden)]
+pub const fn __hop<I, N, F>(relation: F) -> &'static dyn Hop<N>
+where
+    I: Model,
+    N: Model,
+    F: Fn(&I) -> Builder<N> + Copy + Send + Sync + 'static,
+{
+    let _ = relation;
+    &Second::<I, N, F>(PhantomData)
+}
+
+/// How a `#[has_one]`, `#[morph_one]`, or `#[has_one_through]` relation with `latest_of_many`,
+/// `oldest_of_many`, or `of_many` picks one row of many: the one with the largest or smallest
+/// value of a column, ties broken by the key in the same direction. Rows whose column is `NULL`
+/// aren't picked, as an SQL `max` and `min` skip them.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct OfMany {
+    column: &'static str,
+    direction: Direction,
+}
+
+impl OfMany {
+    /// The row with the largest value of `column`.
+    pub const fn max<N, T>(column: Column<N, T>) -> Self {
+        Self {
+            column: column.name(),
+            direction: Direction::Desc,
+        }
+    }
+
+    /// The row with the smallest value of `column`.
+    pub const fn min<N, T>(column: Column<N, T>) -> Self {
+        Self {
+            column: column.name(),
+            direction: Direction::Asc,
+        }
+    }
+}
+
+/// A fresh alias for a table that a subquery reads again, so its columns don't collide with the
+/// outer query's.
+fn reserved_alias() -> String {
+    static ALIASES: AtomicU64 = AtomicU64::new(0);
+    format!("laravel_reserved_{}", ALIASES.fetch_add(1, Ordering::Relaxed))
 }
 
 fn fill_foreign_key<N, K, F>(entries: &mut Entries<N>, column: &'static str, key: K)
@@ -902,6 +1009,8 @@ pub struct Definition<P: Model, N: Model, K, S> {
     field: fn(&mut P) -> &mut S,
     /// The related table's type column of a `#[morph_one]` or `#[morph_many]` relation.
     morph: Option<MorphColumn<P, N>>,
+    /// How a relation that holds one model picks it from many related rows.
+    of_many: Option<OfMany>,
     related: PhantomData<fn() -> N>,
 }
 
@@ -957,6 +1066,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             related_column: foreign.name(),
             field,
             morph: None,
+            of_many: None,
             related: PhantomData,
         }
     }
@@ -987,6 +1097,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
                 fill: fill_morph::<P, N, E, T>,
                 hold: pair.hold,
             }),
+            of_many: None,
             related: PhantomData,
         }
     }
@@ -1009,6 +1120,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             related_column: owner.name(),
             field,
             morph: None,
+            of_many: None,
             related: PhantomData,
         }
     }
@@ -1031,8 +1143,42 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             related_column: related,
             field,
             morph: None,
+            of_many: None,
             related: PhantomData,
         }
+    }
+
+    /// `#[has_one_through]` and `#[has_many_through]`: `first`, a `#[has_one]`, `#[has_many]`,
+    /// `#[morph_one]`, or `#[morph_many]` relation of the parent, finds the intermediate rows,
+    /// and `second`, a relation of the intermediate model, finds the related rows of each.
+    pub const fn through<I: Model, S1>(
+        name: &'static str,
+        first: &Definition<P, I, K, S1>,
+        second: &'static dyn Hop<N>,
+        field: fn(&mut P) -> &mut S,
+    ) -> Self {
+        let morph = match &first.morph {
+            Some(morph) => Some(morph.name),
+            None => None,
+        };
+        Self {
+            name,
+            kind: Kind::Through(Through { second, morph }),
+            parent_column: first.parent_column,
+            parent_key: first.parent_key,
+            related_column: first.related_column,
+            field,
+            morph: None,
+            of_many: None,
+            related: PhantomData,
+        }
+    }
+
+    /// The relation, holding the one related row that `of_many` picks for each parent.
+    #[must_use]
+    pub const fn of_many(mut self, of_many: OfMany) -> Self {
+        self.of_many = Some(of_many);
+        self
     }
 }
 
@@ -1044,36 +1190,111 @@ where
     S: Slot<N>,
 {
     /// The related-side column that holds the parent's key.
-    fn through(&self) -> Expr {
-        match self.kind {
+    fn through_column(&self) -> Expr {
+        self.through_on(self.intermediate())
+    }
+
+    /// [`Self::through_column`], with a through relation's intermediate table named `intermediate`.
+    fn through_on(&self, intermediate: &str) -> Expr {
+        match &self.kind {
             Kind::Has(_) | Kind::BelongsTo(_) => col(format!("{}.{}", N::META.table, self.related_column)),
             Kind::BelongsToMany(JoinTable {
                 table, parent_column, ..
             }) => col(format!("{table}.{parent_column}")),
+            Kind::Through(_) => col(format!("{intermediate}.{}", self.related_column)),
         }
     }
 
-    /// `query` joined to the join table, for a `#[belongs_to_many]` relation, or filtered to the
-    /// parent's morph name, for a `#[morph_one]` or `#[morph_many]` relation.
+    /// The name that a through relation's queries give its intermediate table: the table's own
+    /// name, or an alias when the parent or related model reads the same table. Other relations
+    /// have no intermediate table, and get an empty name they don't read.
+    fn intermediate(&self) -> &'static str {
+        let Kind::Through(through) = &self.kind else {
+            return "";
+        };
+        let table = through.second.table();
+        if table == N::META.table || table == P::META.table {
+            INTERMEDIATE
+        } else {
+            table
+        }
+    }
+
+    /// `query` with what reaches the related rows from the parent, and, for a relation with
+    /// `of_many`, only the row it picks for each parent.
     fn related(&self, query: Builder<N>) -> Builder<N> {
+        let query = self.joined(query, self.intermediate());
+        match self.of_many {
+            Some(of_many) => query.filter(self.picked(of_many)),
+            None => query,
+        }
+    }
+
+    /// `query` joined to the join table, for a `#[belongs_to_many]` relation, or to the
+    /// intermediate table, named `intermediate`, for a through relation, or filtered to the
+    /// parent's morph name, for a `#[morph_one]` or `#[morph_many]` relation.
+    fn joined(&self, query: Builder<N>, intermediate: &str) -> Builder<N> {
         if let Some(morph) = &self.morph {
             return query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph));
         }
-        let Kind::BelongsToMany(JoinTable {
-            table,
-            related_column,
-            morph,
-            ..
-        }) = &self.kind
-        else {
-            return query;
-        };
-        let on = col(format!("{table}.{related_column}")).eq(col(format!("{}.{}", N::META.table, self.related_column)));
-        let query = query.join(*table, on);
-        match morph {
-            Some(JoinMorph { column, name }) => query.filter(col(format!("{table}.{column}")).eq(*name)),
-            None => query,
+        match &self.kind {
+            Kind::Has(_) | Kind::BelongsTo(_) => query,
+            Kind::BelongsToMany(JoinTable {
+                table,
+                related_column,
+                morph,
+                ..
+            }) => {
+                let on = col(format!("{table}.{related_column}")).eq(col(format!(
+                    "{}.{}",
+                    N::META.table,
+                    self.related_column
+                )));
+                let query = query.join(*table, on);
+                match morph {
+                    Some(JoinMorph { column, name }) => query.filter(col(format!("{table}.{column}")).eq(*name)),
+                    None => query,
+                }
+            }
+            Kind::Through(Through { second, morph }) => {
+                let query = second.join(query, intermediate, self.name);
+                match morph {
+                    Some(column) => query.filter(col(format!("{intermediate}.{column}")).eq(P::META.morph)),
+                    None => query,
+                }
+            }
         }
+    }
+
+    /// Whether a related row is the one that `of_many` picks among its parent's related rows: its
+    /// key is the key of the first of them in `of_many`'s order, which a correlated subquery
+    /// finds. Conditions that a caller adds apply after the pick.
+    fn picked(&self, of_many: OfMany) -> Condition {
+        let alias = reserved_alias();
+        let intermediate = reserved_alias();
+        let mut candidates = self.joined(__query::<N>(), &intermediate);
+        let table: Vec<String> = N::META.table.split('.').map(str::to_owned).collect();
+        let requalify = Requalify {
+            table: &table,
+            alias: &alias,
+        };
+        requalify.select(&mut candidates.select);
+        let mut partition = self.through_on(&intermediate);
+        requalify.expr(&mut partition);
+        candidates.select.from = Source::from(format!("{} as {alias}", N::META.table));
+
+        let key = col(format!("{alias}.{}", N::META.key.name()));
+        candidates.select.columns = vec![key.clone().into()];
+        let mut candidates = candidates.filter(partition.eq(self.through_column()));
+        if of_many.column != N::META.key.name() {
+            let column = col(format!("{alias}.{}", of_many.column));
+            candidates = candidates
+                .filter(!column.clone().is_null())
+                .order_by(column.order(of_many.direction));
+        }
+        let first = candidates.order_by(key.order(of_many.direction)).limit(1);
+
+        col(format!("{}.{}", N::META.table, N::META.key.name())).eq(first)
     }
 
     /// The distinct keys of `parents`, in order.
@@ -1133,7 +1354,7 @@ where
         location: &'static Location<'static>,
     ) -> Result<()> {
         let keys = self.keys(parents);
-        let rows = related_rows::<N, K, S::Join>(self.related(query), self.through(), keys, location).await?;
+        let rows = related_rows::<N, K, S::Join>(self.related(query), self.through_column(), keys, location).await?;
         self.distribute(parents, rows).map_err(|error| error.at(location))
     }
 
@@ -1144,7 +1365,7 @@ where
         query: Builder<N>,
         location: &'static Location<'static>,
     ) -> Result<()> {
-        let through = self.through();
+        let through = self.through_column();
         let mut counting = self.related(query).retyped::<()>().called_at(location);
         counting.select.columns = vec![through.clone().alias(THROUGH), col("*").count().alias(COUNT)];
         counting.select.group_by = vec![through.clone()];
@@ -1188,7 +1409,7 @@ where
         let Some(key) = (self.parent_key)(parent) else {
             return query.filter(Condition::never());
         };
-        let mut query = query.filter(self.through().eq(key.clone()));
+        let mut query = query.filter(self.through_column().eq(key.clone()));
         if let Kind::Has(fill) = self.kind {
             fill(&mut query.creates, self.related_column, key.clone());
         }
@@ -1262,13 +1483,18 @@ where
     }
 
     fn exists(&self, query: Builder<N>) -> Condition {
-        correlated(self.related(query), self.through(), P::META.table, self.parent_column())
+        correlated(
+            self.related(query),
+            self.through_column(),
+            P::META.table,
+            self.parent_column(),
+        )
     }
 
     fn join_table(&self) -> Option<&JoinTable> {
         match &self.kind {
             Kind::BelongsToMany(table) => Some(table),
-            Kind::Has(_) | Kind::BelongsTo(_) => None,
+            Kind::Has(_) | Kind::BelongsTo(_) | Kind::Through(_) => None,
         }
     }
 
@@ -1290,7 +1516,7 @@ where
     fn set_parent(&self, create: CreateBuilder<P>, parent: Parent<N>) -> Option<CreateBuilder<P>> {
         match self.kind {
             Kind::BelongsTo(set) => Some(set(create, parent)),
-            Kind::Has(_) | Kind::BelongsToMany(_) => None,
+            Kind::Has(_) | Kind::BelongsToMany(_) | Kind::Through(_) => None,
         }
     }
 
@@ -1307,7 +1533,32 @@ where
                 .downcast_ref::<&'static dyn AnyRelation<N, P>>()
                 .copied()
                 .map(Inverse::BelongsTo),
-            Kind::BelongsTo(_) | Kind::BelongsToMany(_) => None,
+            Kind::BelongsTo(_) | Kind::BelongsToMany(_) | Kind::Through(_) => None,
+        }
+    }
+
+    fn join_parent(&self, query: Builder<N>, parent: &str, through: &'static str) -> Builder<N> {
+        if !matches!(self.kind, Kind::Has(_)) || self.of_many.is_some() {
+            panic!(
+                "{through} reaches its rows through {}, which must be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, \
+                 or `#[morph_many]` relation without `of_many`",
+                self.name
+            );
+        }
+        let source = if parent == P::META.table {
+            Source::from(parent)
+        } else {
+            Source::from(format!("{} as {parent}", P::META.table))
+        };
+        let on = col(format!("{parent}.{}", self.parent_column)).eq(col(format!(
+            "{}.{}",
+            N::META.table,
+            self.related_column
+        )));
+        let query = query.join(source, on);
+        match &self.morph {
+            Some(morph) => query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph)),
+            None => query,
         }
     }
 }
@@ -1324,8 +1575,7 @@ pub(super) fn correlated<N>(
     // the outer table's columns stay correlated.
     let parent = TableName::parse(parent_table);
     if matches!(&query.select.from.0, SourceKind::Table { name, alias: None } if *name == parent) {
-        static ALIASES: AtomicU64 = AtomicU64::new(0);
-        let alias = format!("laravel_reserved_{}", ALIASES.fetch_add(1, Ordering::Relaxed));
+        let alias = reserved_alias();
         let table: Vec<String> = parent_table.split('.').map(str::to_owned).collect();
         let requalify = Requalify {
             table: &table,

@@ -192,7 +192,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut create_setters = Vec::new();
     let mut update_setters = Vec::new();
     for relation in &relations {
-        let (definition, method, lookup) = relation.expand(name, &columns, key)?;
+        let (definition, method, lookup) = relation.expand(name, &columns, key, &relations)?;
         definitions.push(definition);
         methods.push(method);
         methods.push(relation.serde(name));
@@ -1280,6 +1280,38 @@ mod tests {
                 "a relation serializes as the entries `posts` and `posts_count` of the model's map, so \
                  `#[serde(rename)]` can't rename it: rename the field, or the model's keys with \
                  `#[serde(rename_all = \"..\")]`",
+            ),
+            (
+                "",
+                "struct Project { id: i64, #[has_many_through(Project::environments)] deployments: HasManyThrough<Deployment> }",
+                "then their relation to the related ones",
+            ),
+            (
+                "",
+                "struct Project { id: i64, #[has_many_through(Environment::project, Environment::deployments)] deployments: HasManyThrough<Deployment> }",
+                "names one of `Project`'s relations first, as in `Project::project`",
+            ),
+            (
+                "",
+                "struct Project { id: i64, team_id: i64, #[belongs_to] team: BelongsTo<Team>, \
+                 #[has_many_through(Project::team, Team::members)] members: HasManyThrough<User> }",
+                "reaches the intermediate model through a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or \
+                 `#[morph_many]` relation of `Project` without `of_many`, and `team` isn't one",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_many(latest_of_many)] orders: HasMany<Order> }",
+                "`#[has_many]` takes `foreign_key`, `local_key`",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_one(latest_of_many, oldest_of_many)] order: HasOne<Order> }",
+                "`latest_of_many`, `oldest_of_many`, and `of_many` each pick the row this relation holds; give one",
+            ),
+            (
+                "",
+                "struct User { id: i64, #[has_one(of_many(Order::price, sum))] order: HasOne<Order> }",
+                "`of_many` takes a column of the related model and `max` or `min`, as in `of_many(Order::price, max)`",
             ),
         ] {
             let error = syn::parse_str::<Options>(options)

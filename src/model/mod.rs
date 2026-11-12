@@ -78,7 +78,10 @@ pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
 pub use self::loaded::Slot;
-pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne, MorphMany, MorphOne, MorphToMany, MorphedByMany};
+pub use self::loaded::{
+    BelongsTo, BelongsToMany, HasMany, HasManyThrough, HasOne, HasOneThrough, MorphMany, MorphOne, MorphToMany,
+    MorphedByMany,
+};
 #[doc(hidden)]
 pub use self::many_to_many::JoinRows;
 pub use self::many_to_many::{IntoKeys, ManyToMany, SyncChanges};
@@ -101,8 +104,8 @@ pub use self::relation::__Counts;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
 pub use self::relation::{
-    __BelongsTo, __Has, __HasMany, __RelationMethod, __load, __method_id, AnyRelation, Definition, Inverse, JoinMorph,
-    JoinTable,
+    __BelongsTo, __Has, __HasMany, __RelationMethod, __hop, __load, __method_id, AnyRelation, Definition, Hop, Inverse,
+    JoinMorph, JoinTable, OfMany,
 };
 pub use self::relation::{Eager, ForeignKey, IntoCount, IntoEager, IntoHas, ModelList, Relation, RelationQuery};
 #[doc(hidden)]
@@ -370,8 +373,16 @@ pub use laravel_rust_macros::join_row;
 /// | `#[column("..")]` | The field's column, instead of the field's name |
 /// | `#[default]` | The database supplies the column's value when an insert leaves it out |
 /// | `#[belongs_to]` | A [`BelongsTo`] field. Takes `foreign_key` and `owner_key` |
-/// | `#[has_one]`, `#[has_many]` | A [`HasOne`] or [`HasMany`] field. Takes `foreign_key` and `local_key` |
+/// | `#[has_one]`, `#[has_many]` | A [`HasOne`] or [`HasMany`] field. Takes `foreign_key` and `local_key`. `#[has_one]` also takes one of `latest_of_many`, `oldest_of_many`, and `of_many` |
 /// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `parent_column`, and `related_column` |
+/// | `#[has_one_through(A::first, B::second)]`, `#[has_many_through(..)]` | A [`HasOneThrough`] or [`HasManyThrough`] field, which reaches its rows through the model's relation `first` and the intermediate model's relation `second`. `#[has_one_through]` takes `latest_of_many`, `oldest_of_many`, and `of_many` |
+///
+/// `latest_of_many` and `oldest_of_many` make a relation that holds one model hold the related
+/// row with the largest or smallest key, or the largest or smallest value of the column they
+/// name, as in `latest_of_many = Order::placed_at`. `of_many(Order::price, max)` names the column
+/// and `max` or `min`. Ties go to the larger or smaller key, and rows whose column is `NULL`
+/// aren't picked. A condition on such a relation, in `has_where` or an eager load's `query`,
+/// applies to the row it picked.
 ///
 /// A relation field isn't a column. Rows read from the database leave it unloaded, and `update`
 /// doesn't write it. For each relation field, the macro adds a method of the same name that

@@ -5,6 +5,8 @@
     - [Belongs to](#belongs-to)
     - [Has one and has many](#has-one-and-has-many)
     - [Belongs to many](#belongs-to-many)
+    - [Has one of many](#has-one-of-many)
+    - [Has one through and has many through](#has-many-through)
 - [Querying related models](#querying-related-models)
 - [Filtering by related rows](#filtering-by-related-rows)
 - [Eager loading](#eager-loading)
@@ -116,6 +118,9 @@ Mark a field with a relationship attribute, and give it the matching type:
 | `#[has_one]` | `HasOne<Profile>` or `HasOne<Option<Profile>>` | `Profile` or `Option<Profile>` |
 | `#[has_many]` | `HasMany<Post>` | `[Post]` |
 | `#[belongs_to_many]` | `BelongsToMany<Tag>`, or `BelongsToMany<Role, Membership>` with [join-row columns](#reading-join-row-columns) | `[Tag]`, or `[Joined<Role, Membership>]` |
+| `#[has_one(latest_of_many)]` | `HasOne<Option<Order>>`, with [one row picked from many](#has-one-of-many) | `Option<Order>` |
+| `#[has_one_through(Mechanic::car, Car::owner)]` | `HasOneThrough<Owner>` or `HasOneThrough<Option<Owner>>` | `Owner` or `Option<Owner>` |
+| `#[has_many_through(Project::environments, Environment::deployments)]` | `HasManyThrough<Deployment>` | `[Deployment]` |
 | `#[morph_to]` | `MorphTo<Commentable>` or `MorphTo<Option<Commentable>>`, with a [`#[morph]` enum](#polymorphic-relationships) | `Commentable` or `Option<Commentable>` |
 | `#[morph_one(Image::imageable)]` | `MorphOne<Image>` or `MorphOne<Option<Image>>` | `Image` or `Option<Image>` |
 | `#[morph_many(Comment::commentable)]` | `MorphMany<Comment>` | `[Comment]` |
@@ -259,6 +264,113 @@ To use other names, pass the options:
 #[belongs_to_many(table = "role_user", parent_column = "member_id", related_column = "role_id")]
 pub roles: BelongsToMany<Role>,
 ```
+
+<a name="has-one-of-many"></a>
+### Has one of many
+
+Sometimes a model has many related models, but you often need just one of them, such as a user's latest order. Declare a `#[has_one]` with `latest_of_many`, next to the `#[has_many]`:
+
+```rust
+// src/models/user.rs
+use laravel::model::{HasMany, HasOne, model};
+
+use crate::models::Order;
+
+#[model]
+pub struct User {
+    pub id: i64,
+    // ...
+
+    #[has_many]
+    pub orders: HasMany<Order>,
+    #[has_one(latest_of_many)]
+    pub latest_order: HasOne<Option<Order>>,
+}
+```
+
+`latest_order` holds the order with the largest key, and `oldest_of_many` picks the smallest. Declare the field `HasOne<Option<Order>>`, unless every user has an order. To pick by another column, name it. These pick the most recently placed order and the most expensive one:
+
+```rust
+#[has_one(latest_of_many = Order::placed_at)]
+pub latest_order: HasOne<Option<Order>>,
+#[has_one(of_many(Order::price, max))]
+pub largest_order: HasOne<Option<Order>>,
+```
+
+`of_many` takes `max` or `min`. When two orders share the largest price, the one with the larger key wins, and orders whose column is `NULL` are never picked. `#[morph_one]` and `#[has_one_through]` take the same options, as in `#[morph_one(Image::imageable, latest_of_many)]`.
+
+A relationship that picks one of many works like any `#[has_one]`. You may load it with `with`, count it with `with_count`, and filter by it with `has_where`. A condition applies to the order the relationship picked, so this finds the users whose latest order is still pending, not the users with any pending order:
+
+```rust
+use crate::models::{Order, User};
+
+let waiting = User::query()
+    .has_where(User::latest_order, Order::status.eq("pending"))
+    .with(User::latest_order)
+    .get()
+    .await?;
+```
+
+The same goes for [constrained eager loads](#constraining-eager-loads). `User::latest_order.query(|orders| orders.filter(..))` loads the latest order only when it meets the filter. To find the latest order that meets a condition, query the `#[has_many]` instead, such as `user.orders().filter(..).latest(Order::placed_at).first()`.
+
+<a name="has-many-through"></a>
+### Has one through and has many through
+
+A through relationship reaches distant rows through an intermediate model. Say a project has many environments, and each environment has many deployments. A project has no column that deployments refer to, but its deployments are the deployments of its environments:
+
+```rust
+// src/models/project.rs
+use laravel::model::{HasMany, HasManyThrough, model};
+
+use crate::models::{Deployment, Environment};
+
+#[model]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+
+    #[has_many]
+    pub environments: HasMany<Environment>,
+    #[has_many_through(Project::environments, Environment::deployments)]
+    pub deployments: HasManyThrough<Deployment>,
+}
+```
+
+```rust
+// src/models/environment.rs
+use laravel::model::{HasMany, model};
+
+use crate::models::Deployment;
+
+#[model]
+pub struct Environment {
+    pub id: i64,
+    pub project_id: i64,
+    pub name: String,
+
+    #[has_many]
+    pub deployments: HasMany<Deployment>,
+}
+```
+
+`#[has_many_through]` names two relationships: this model's relationship to the intermediate model, then the intermediate model's relationship to the related model. Each may be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]`, and the keys and columns come from them, so a through relationship takes no options. When the second relationship isn't a relationship of the first one's model, the attribute fails to compile.
+
+`#[has_one_through]` works the same way when there's at most one related row, such as a mechanic's car's owner, where a mechanic has one car and a car has one owner:
+
+```rust
+#[has_one]
+pub car: HasOne<Option<Car>>,
+#[has_one_through(Mechanic::car, Car::owner)]
+pub car_owner: HasOneThrough<Option<Owner>>,
+```
+
+A through relationship reads like a `#[has_many]` or `#[has_one]`: `project.deployments` holds the loaded deployments, `project.deployments()` queries them, and `Project::deployments` works with `with`, `has`, and `with_count`. The query joins the intermediate table, so you may filter by its columns. These are the project's production deployments:
+
+```rust
+let deployments = project.deployments().filter(Environment::name.eq("production")).get().await?;
+```
+
+A through relationship only reads. To create a deployment, create it through its environment, as in `create!(environment.deployments() { .. })`.
 
 <a name="querying-related-models"></a>
 ## Querying related models
@@ -919,7 +1031,7 @@ pub struct Post {
 }
 ```
 
-`#[morph_one]` works the same way for a parent with at most one related row, such as a post's cover image. Both read like `#[has_many]` and `#[has_one]`: `post.comments` holds the loaded comments, `post.comments()` queries them, and `Post::comments` works with `with`, `has`, and `with_count`. They read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same key. `local_key` names another column of the parent, as `#[has_many]` does.
+`#[morph_one]` works the same way for a parent with at most one related row, such as a post's cover image. Both read like `#[has_many]` and `#[has_one]`: `post.comments` holds the loaded comments, `post.comments()` queries them, and `Post::comments` works with `with`, `has`, and `with_count`. They read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same key. `local_key` names another column of the parent, as `#[has_many]` does, and `#[morph_one]` takes [`latest_of_many`](#has-one-of-many) and the other options that pick one of many rows.
 
 <a name="loading-polymorphic-relationships"></a>
 ### Loading polymorphic relationships

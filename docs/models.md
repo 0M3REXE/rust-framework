@@ -784,7 +784,7 @@ route.scope_bindings().group(|route| {
 });
 ```
 
-Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. It may be a `#[has_one]`, a `#[has_many]`, or a `#[belongs_to_many]`, so `/teams/{team}/members/{user}` with `scope_bindings` binds only a member of the team through its join table. Without one, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models.
+Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. It may be a `#[has_one]`, a `#[has_many]`, a `#[belongs_to_many]`, or a [through relationship](model-relationships.md#has-many-through), so `/teams/{team}/members/{user}` with `scope_bindings` binds only a member of the team through its join table, and `/projects/{project}/deployments/{deployment}` binds only a deployment of one of the project's environments. A relationship that picks [one of many](model-relationships.md#has-one-of-many) rows, such as `latest_order`, never scopes a binding. Without one, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models.
 
 The parent is the parameter before the child, and its parameter names its model, as `{user}` names a `User`. A parameter such as `{author}` names the model of the child's relationship with that name, so this route finds the post among its author's posts when `Post` has an `author` relationship:
 
