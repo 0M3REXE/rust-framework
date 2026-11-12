@@ -384,6 +384,44 @@ pub use laravel_rust_macros::join_row;
 /// aren't picked. A condition on such a relation, in `has_where` or an eager load's `query`,
 /// applies to the row it picked.
 ///
+/// Every relation attribute but `#[morph_to]` takes `filter`, a condition that every related row
+/// meets, as in `#[has_many(filter = !Post::published_at.is_null())]`. The relation's query,
+/// `with`, `with_count`, `has`, `has_where`, `doesnt_have_where`, nested route bindings, and
+/// through relations that name it read only the rows that meet it, and `latest_of_many` picks
+/// among them. A `#[belongs_to_many]` filter may name its join row's columns. A create through
+/// the relation sets the columns that the filter compares with `eq`, and a `#[belongs_to_many]`
+/// relation's `attach`, `sync`, and `toggle` set them on the join rows they insert. Its
+/// `detach`, `sync`, `toggle`, and `update_join_row` touch only the join rows of related models
+/// that meet the filter.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::model::{HasMany, create, model};
+///
+/// #[model]
+/// pub struct Post {
+///     pub id: i64,
+///     pub title: String,
+///     #[has_many(filter = Comment::approved.eq(true))]
+///     pub approved_comments: HasMany<Comment>,
+/// }
+///
+/// #[model]
+/// pub struct Comment {
+///     pub id: i64,
+///     pub post_id: i64,
+///     pub body: String,
+///     pub approved: bool,
+/// }
+///
+/// let post = Post::query().with(Post::approved_comments).find_or_fail(1).await?;
+/// assert!(post.approved_comments.iter().all(|comment| comment.approved));
+///
+/// let comment = create!(post.approved_comments() { body: "Thanks!" }).await?;
+/// assert!(comment.approved);
+/// # Ok(()) }
+/// ```
+///
 /// A relation field isn't a column. Rows read from the database leave it unloaded, and `update`
 /// doesn't write it. For each relation field, the macro adds a method of the same name that
 /// starts a query of the related rows, such as `user.posts()`, and that names the relation as

@@ -78,6 +78,7 @@ mod migrations;
 mod model_databases;
 #[cfg(feature = "database-sqlite")]
 mod model_factories;
+mod model_filters;
 #[cfg(feature = "database-sqlite")]
 mod model_lifecycle;
 #[cfg(feature = "database-sqlite")]

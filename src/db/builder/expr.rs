@@ -480,7 +480,7 @@ impl Requalify<'_> {
         }
     }
 
-    fn condition(&self, condition: &mut Condition) {
+    pub(crate) fn condition(&self, condition: &mut Condition) {
         match &mut condition.0 {
             ConditionKind::All(conditions) | ConditionKind::Any(conditions) => {
                 conditions.iter_mut().for_each(|condition| self.condition(condition));

@@ -160,9 +160,11 @@ where
 }
 
 /// The rows of `C` whose `foreign` column holds the `owner` value of the `P` that `parent` names:
-/// a child-side scope, through the child's `#[belongs_to]`.
+/// a child-side scope, through the child's `#[belongs_to]` `relation`. When `relation` has a
+/// `filter`, a parent that doesn't meet it owns no rows.
 #[doc(hidden)]
 pub fn __scope_owned<'a, C, P, K>(
+    relation: &'static dyn AnyRelation<C, P>,
     foreign: &'static str,
     owner: Column<P, K>,
     parent: &'a __Parameter,
@@ -175,9 +177,15 @@ where
 {
     Box::pin(async move {
         let parent: P = crate::routing::find_model_at(parent, grandparents).await?;
+        let key = owner.get(&parent).clone();
         let foreign = col(format!("{}.{}", C::META.table, foreign));
+        let mut query = __query::<C>().filter(foreign.eq(key.clone()));
+        // With a `filter`, the relation holds the parent only when the parent meets it...
+        if relation.condition().is_some() {
+            query = query.filter(relation.exists(__query::<P>().filter(owner.expr().eq(key))));
+        }
 
-        Ok(Box::new(__query::<C>().filter(foreign.eq(owner.get(&parent).clone()))) as Box<dyn Any + Send>)
+        Ok(Box::new(query) as Box<dyn Any + Send>)
     })
 }
 

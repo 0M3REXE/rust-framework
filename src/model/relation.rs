@@ -15,6 +15,7 @@ use super::join_row::{JoinColumn, JoinItem};
 use super::loaded::Slot;
 use super::morph::{MorphPair, MorphType, fill_morph};
 use super::query::__query;
+use super::write::attributes;
 use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent};
 use crate::Result;
 use crate::db::identifier::TableName;
@@ -796,6 +797,9 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
     /// The join table of a `#[belongs_to_many]` relation.
     fn join_table(&self) -> Option<&JoinTable>;
 
+    /// The condition of the relation's `filter` option, which every related row meets.
+    fn condition(&self) -> Option<Condition>;
+
     /// Put `related`, the models that a create of `parent` wrote, into the relation's field.
     ///
     /// # Errors
@@ -896,6 +900,8 @@ struct Through<N: Model> {
     /// The intermediate table's type column, when the first relation is a `#[morph_one]` or
     /// `#[morph_many]`, which holds the parent's morph name.
     morph: Option<&'static str>,
+    /// The first relation's `filter`, which names the intermediate model's columns.
+    filter: Option<Filter>,
 }
 
 /// The second relation of a through relation, from an intermediate model that it doesn't name.
@@ -1031,8 +1037,14 @@ pub struct Definition<P: Model, N: Model, K, S> {
     morph: Option<MorphColumn<P, N>>,
     /// How a relation that holds one model picks it from many related rows.
     of_many: Option<OfMany>,
+    /// The condition that every related row meets, from the attribute's `filter` option.
+    filter: Option<Filter>,
     related: PhantomData<fn() -> N>,
 }
+
+/// A relation's `filter` option, such as `filter = !Post::published_at.is_null()`, which builds
+/// its condition each time a query needs it.
+type Filter = fn() -> Option<Condition>;
 
 /// The type column of a `#[morph_one]` or `#[morph_many]` relation's related table, which holds
 /// the parent's morph name, with the function that puts the name into a related row's values and
@@ -1087,6 +1099,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             field,
             morph: None,
             of_many: None,
+            filter: None,
             related: PhantomData,
         }
     }
@@ -1118,6 +1131,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
                 hold: pair.hold,
             }),
             of_many: None,
+            filter: None,
             related: PhantomData,
         }
     }
@@ -1141,6 +1155,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             field,
             morph: None,
             of_many: None,
+            filter: None,
             related: PhantomData,
         }
     }
@@ -1164,6 +1179,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             field,
             morph: None,
             of_many: None,
+            filter: None,
             related: PhantomData,
         }
     }
@@ -1183,13 +1199,18 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
         };
         Self {
             name,
-            kind: Kind::Through(Through { second, morph }),
+            kind: Kind::Through(Through {
+                second,
+                morph,
+                filter: first.filter,
+            }),
             parent_column: first.parent_column,
             parent_key: first.parent_key,
             related_column: first.related_column,
             field,
             morph: None,
             of_many: None,
+            filter: None,
             related: PhantomData,
         }
     }
@@ -1198,6 +1219,13 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
     #[must_use]
     pub const fn of_many(mut self, of_many: OfMany) -> Self {
         self.of_many = Some(of_many);
+        self
+    }
+
+    /// The relation, reading only the related rows that meet `filter`'s condition.
+    #[must_use]
+    pub const fn filter(mut self, filter: Filter) -> Self {
+        self.filter = Some(filter);
         self
     }
 }
@@ -1253,7 +1281,11 @@ where
     /// `query` joined to the join table, for a `#[belongs_to_many]` relation, or to the
     /// intermediate table, named `intermediate`, for a through relation, or filtered to the
     /// parent's morph name, for a `#[morph_one]` or `#[morph_many]` relation.
+    ///
+    /// A relation with a `filter` also keeps only the rows that meet it. A through relation keeps
+    /// only the intermediate rows that meet its first relation's `filter`.
     fn joined(&self, query: Builder<N>, intermediate: &str) -> Builder<N> {
+        let query = query.filter(self.filter.and_then(|filter| filter()));
         if let Some(morph) = &self.morph {
             return query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph));
         }
@@ -1276,12 +1308,24 @@ where
                     None => query,
                 }
             }
-            Kind::Through(Through { second, morph }) => {
+            Kind::Through(Through { second, morph, filter }) => {
                 let query = second.join(query, intermediate, self.name);
-                match morph {
+                let query = match morph {
                     Some(column) => query.filter(col(format!("{intermediate}.{column}")).eq(P::META.morph)),
                     None => query,
+                };
+                let Some(mut condition) = filter.and_then(|filter| filter()) else {
+                    return query;
+                };
+                if intermediate != second.table() {
+                    let table: Vec<String> = second.table().split('.').map(str::to_owned).collect();
+                    Requalify {
+                        table: &table,
+                        alias: intermediate,
+                    }
+                    .condition(&mut condition);
                 }
+                query.filter(condition)
             }
         }
     }
@@ -1430,6 +1474,7 @@ where
             return query.filter(Condition::never());
         };
         let mut query = query.filter(self.through_column().eq(key.clone()));
+        query.creates.extend(attributes(self.condition().as_ref()));
         if let Kind::Has(fill) = self.kind {
             fill(&mut query.creates, self.related_column, key.clone());
         }
@@ -1511,6 +1556,10 @@ where
         )
     }
 
+    fn condition(&self) -> Option<Condition> {
+        self.filter.and_then(|filter| filter())
+    }
+
     fn join_table(&self) -> Option<&JoinTable> {
         match &self.kind {
             Kind::BelongsToMany(table) => Some(table),
@@ -1575,7 +1624,7 @@ where
             N::META.table,
             self.related_column
         )));
-        let query = query.join(source, on);
+        let query = query.join(source, on).filter(self.condition());
         match &self.morph {
             Some(morph) => query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph)),
             None => query,

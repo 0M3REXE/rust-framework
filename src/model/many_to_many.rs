@@ -6,12 +6,14 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::panic::Location;
 
+use futures_util::future::BoxFuture;
+
 use super::join_row::{JoinItem, JoinRow, JoinValues, Joined, JoinedQuery};
 use super::query::on;
 use super::relation::{AnyRelation, JoinMorph, JoinTable};
 use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
 use crate::Result;
-use crate::db::{Builder, Source, Values, col};
+use crate::db::{Builder, Condition, Source, Values, col};
 use crate::str::Str;
 
 /// The related models of one parent through a `#[belongs_to_many]` relation, such as
@@ -50,6 +52,11 @@ pub struct ManyToMany<P: Model, N: Model, J = ()> {
     table: &'static JoinTable,
     parent: P::Key,
     query: Builder<N>,
+    /// The condition of the relation's `filter` option.
+    filter: Option<Condition>,
+    /// The join-row columns that the `filter` compares with values, which each inserted join row
+    /// takes.
+    join_values: Values,
     join: PhantomData<fn() -> J>,
 }
 
@@ -71,10 +78,17 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
             .join_table()
             .expect("`#[model]` gives a `#[belongs_to_many]` relation a join table");
 
+        let filter = relation.condition();
+        let join_values = filter
+            .as_ref()
+            .map_or_else(Values::new, |filter| join_values(filter, table));
+
         Self {
             table,
             parent: P::META.key.get(parent).clone(),
             query: relation.query(parent),
+            filter,
+            join_values,
             join: PhantomData,
         }
     }
@@ -119,6 +133,7 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     pub(super) fn attaching_with(&self, create: CreateBuilder<N>, values: Option<Values>) -> CreateBuilder<N> {
         let relation = self.clone();
         let location = create.location();
+        let create = create.with_creates(self.query.creates.clone());
         create.after(move |model| {
             let key = N::META.key.get(model).clone();
             Box::pin(relation.insert_rows(vec![(key, values)], location))
@@ -218,13 +233,14 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
         related: K,
     ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K> {
         let location = Location::caller();
-        let keys = join_rows(related).keys();
-        let delete = (!keys.is_empty()).then(|| self.rows_of(&keys, location).delete());
+        let keys = self.in_relation(join_rows(related).keys(), location);
+        let relation = self.clone();
         async move {
-            match delete {
-                Some(delete) => delete.await,
-                None => Ok(0),
+            let keys = keys.await?;
+            if keys.is_empty() {
+                return Ok(0);
             }
+            relation.rows_of(&keys, location).delete().await
         }
     }
 
@@ -309,12 +325,47 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     ) -> impl Future<Output = Result<u64>> + Send + use<P, N, J, K, V> {
         let location = Location::caller();
         let values = J::__values(values.into());
-        let update = (values.len() > 0).then(|| self.rows_of(&join_rows(related).keys(), location).update(values));
+        let keys = (values.len() > 0).then(|| self.in_relation(join_rows(related).keys(), location));
+        let relation = self.clone();
         async move {
-            match update {
-                Some(update) => update.await,
-                None => Ok(0),
+            let Some(keys) = keys else { return Ok(0) };
+            let keys = keys.await?;
+            if keys.is_empty() {
+                return Ok(0);
             }
+            relation.rows_of(&keys, location).update(values).await
+        }
+    }
+
+    /// The keys of the related models that the relation links, in order. With a `filter`, these
+    /// are the ones that meet it.
+    fn linked(&self, location: &'static Location<'static>) -> BoxFuture<'static, Result<Vec<N::Key>>> {
+        match self.filter {
+            Some(_) => self
+                .query
+                .clone()
+                .called_at(location)
+                .order_by(N::META.key)
+                .pluck(N::META.key),
+            None => self
+                .table(location)
+                .order_by(self.table.related_column)
+                .pluck::<N::Key>(self.table.related_column),
+        }
+    }
+
+    /// `keys`, without the ones that the relation's `filter` leaves out, so a write to a filtered
+    /// relation never touches another join row of the parent.
+    fn in_relation(
+        &self,
+        keys: Vec<N::Key>,
+        location: &'static Location<'static>,
+    ) -> impl Future<Output = Result<Vec<N::Key>>> + Send + use<P, N, J> {
+        let linked = (self.filter.is_some() && !keys.is_empty()).then(|| self.linked(location));
+        async move {
+            let Some(linked) = linked else { return Ok(keys) };
+            let linked: HashSet<N::Key> = linked.await?.into_iter().collect();
+            Ok(keys.into_iter().filter(|key| linked.contains(key)).collect())
         }
     }
 
@@ -331,10 +382,7 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
         D: FnOnce(&[(N::Key, Option<Values>)], Vec<N::Key>) -> SyncChanges<N::Key> + Send + 'static,
     {
         let location = Location::caller();
-        let linked = self
-            .table(location)
-            .order_by(self.table.related_column)
-            .pluck::<N::Key>(self.table.related_column);
+        let linked = self.linked(location);
         let relation = self.clone();
         async move {
             let changes = decide(&wanted, linked.await?);
@@ -396,6 +444,7 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
         if let Some(values) = values {
             row.merge(values);
         }
+        row.merge(&self.join_values);
         row
     }
 }
@@ -426,6 +475,8 @@ impl<P: Model, N: Model, J> Clone for ManyToMany<P, N, J> {
             table: self.table,
             parent: self.parent.clone(),
             query: self.query.clone(),
+            filter: self.filter.clone(),
+            join_values: self.join_values.clone(),
             join: PhantomData,
         }
     }
@@ -497,6 +548,17 @@ pub trait IntoKeys<N: Model, V = Values> {
 }
 
 /// The keys of related models, each with the values for its join row, which [`IntoKeys`] collects.
+/// The `column = value` pairs of `table`'s columns that `filter` ANDs together at its top level.
+fn join_values(filter: &Condition, table: &JoinTable) -> Values {
+    filter
+        .equalities()
+        .into_iter()
+        .filter(|equality| equality.qualifiers.join(".") == table.table)
+        .fold(Values::new(), |values, equality| {
+            values.set(equality.column, equality.value)
+        })
+}
+
 #[doc(hidden)]
 pub struct JoinRows<N: Model>(Vec<(N::Key, Option<Values>)>);
 

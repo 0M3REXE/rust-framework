@@ -6,6 +6,7 @@
     - [Has one and has many](#has-one-and-has-many)
     - [Belongs to many](#belongs-to-many)
     - [Has one of many](#has-one-of-many)
+    - [Filtered relationships](#filtered-relationships)
     - [Has one through and has many through](#has-many-through)
 - [Querying related models](#querying-related-models)
 - [Filtering by related rows](#filtering-by-related-rows)
@@ -311,7 +312,57 @@ let waiting = User::query()
     .await?;
 ```
 
-The same goes for [constrained eager loads](#constraining-eager-loads). `User::latest_order.query(|orders| orders.filter(..))` loads the latest order only when it meets the filter. To find the latest order that meets a condition, query the `#[has_many]` instead, such as `user.orders().filter(..).latest(Order::placed_at).first()`.
+The same goes for [constrained eager loads](#constraining-eager-loads). `User::latest_order.query(|orders| orders.filter(..))` loads the latest order only when it meets the filter. To declare the latest order that meets a condition, such as the latest paid order, give the relationship a [`filter`](#filtered-relationships), which applies before the pick.
+
+<a name="filtered-relationships"></a>
+### Filtered relationships
+
+Some relationships hold only some of the related rows, such as a user's published posts or the roles a user administers. Give the relationship a `filter`, a condition that every related row meets, and declare it next to the relationship that holds them all:
+
+```rust
+// src/models/user.rs
+use laravel::model::{HasMany, model};
+
+use crate::models::Post;
+
+#[model]
+pub struct User {
+    pub id: i64,
+    // ...
+
+    #[has_many]
+    pub posts: HasMany<Post>,
+    #[has_many(filter = !Post::published_at.is_null())]
+    pub published_posts: HasMany<Post>,
+}
+```
+
+`published_posts` works like any `#[has_many]`. `user.published_posts()` queries only the published posts, and `with`, `with_count`, `has`, `has_where`, and `doesnt_have_where` read only them. This lists the users who have published a post, with their published posts:
+
+```rust
+use crate::models::User;
+
+let authors = User::query()
+    .has(User::published_posts)
+    .with(User::published_posts)
+    .get()
+    .await?;
+```
+
+The filter is a condition built from typed columns, as a query's `filter` takes, so the compiler checks each column's name and the type of its value. Join conditions with `&`, or call a [scope](models.md#scopes), as in `filter = Post::published()`. Every relationship attribute takes `filter`, except `#[morph_to]`.
+
+A `#[belongs_to_many]` filter may name the columns of its [join row](#reading-join-row-columns). These are the roles whose `role_user` row holds the level `admin`:
+
+```rust
+#[belongs_to_many(filter = Membership::level.eq("admin"))]
+pub admin_roles: BelongsToMany<Role, Membership>,
+```
+
+Creating through a filtered relationship sets the columns that the filter compares with `eq`, so the new row belongs to the relationship. `create!(post.approved_comments() { body: "Thanks!" })` sets `approved` to `true`, even when the literal sets it too, and `user.admin_roles().attach(&role)` inserts a join row whose `level` is `admin`. Other comparisons set nothing, so a post created through `published_posts` is a draft until you set its `published_at`.
+
+The writes of a filtered `#[belongs_to_many]`, `detach`, `sync`, `toggle`, and `update_join_row`, touch only the join rows of the roles that meet the filter, so `user.admin_roles().sync(&input.role_ids)` leaves the user's other roles alone. A user has one `role_user` row per role, so attaching a role the user already holds at another level fails on the table's unique index. Change that row's level with `user.roles().update_join_row(..)` instead.
+
+The filter applies wherever the relationship does. `#[has_one(latest_of_many, filter = !Post::published_at.is_null())]` holds the latest published post, a [through relationship](#has-many-through) such as `#[has_many_through(User::published_posts, Post::comments)]` reads only the comments on published posts, and a [nested route binding](models.md#nested-models) scoped through a filtered relationship binds only a row that meets the filter.
 
 <a name="has-many-through"></a>
 ### Has one through and has many through

@@ -625,8 +625,9 @@ async fn insert_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) 
 }
 
 /// The `column = value` pairs of the model's own columns that `condition` ANDs together at its top
-/// level, which a find-or-create's create starts from.
-fn attributes<M: Model>(condition: Option<&Condition>) -> Entries<M> {
+/// level, which a find-or-create's create starts from, and which a create through a relation with
+/// a `filter` sets.
+pub(super) fn attributes<M: Model>(condition: Option<&Condition>) -> Entries<M> {
     let mut attributes = Entries::default();
     for equality in condition.map(Condition::equalities).unwrap_or_default() {
         let own_table = equality.qualifiers.is_empty() || equality.qualifiers.join(".") == M::META.table;

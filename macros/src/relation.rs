@@ -144,16 +144,17 @@ impl Kind {
 
     const fn options(self) -> &'static [&'static str] {
         match self {
-            Self::BelongsTo => &["foreign_key", "owner_key"],
-            Self::HasOne => &["foreign_key", "local_key", LATEST, OLDEST, OF_MANY],
-            Self::HasMany => &["foreign_key", "local_key"],
-            Self::BelongsToMany => &["table", "parent_column", "related_column"],
-            Self::MorphTo | Self::HasManyThrough => &[],
-            Self::MorphOne => &["local_key", LATEST, OLDEST, OF_MANY],
-            Self::MorphMany => &["local_key"],
-            Self::MorphToMany => &["related_column"],
-            Self::MorphedByMany => &["parent_column"],
-            Self::HasOneThrough => &[LATEST, OLDEST, OF_MANY],
+            Self::BelongsTo => &["foreign_key", "owner_key", FILTER],
+            Self::HasOne => &["foreign_key", "local_key", LATEST, OLDEST, OF_MANY, FILTER],
+            Self::HasMany => &["foreign_key", "local_key", FILTER],
+            Self::BelongsToMany => &["table", "parent_column", "related_column", FILTER],
+            Self::MorphTo => &[],
+            Self::HasManyThrough => &[FILTER],
+            Self::MorphOne => &["local_key", LATEST, OLDEST, OF_MANY, FILTER],
+            Self::MorphMany => &["local_key", FILTER],
+            Self::MorphToMany => &["related_column", FILTER],
+            Self::MorphedByMany => &["parent_column", FILTER],
+            Self::HasOneThrough => &[LATEST, OLDEST, OF_MANY, FILTER],
         }
     }
 
@@ -198,6 +199,8 @@ pub(crate) struct Relation {
     through: Option<Through>,
     /// How a relation that holds one model picks it from many related rows.
     of_many: Option<OfMany>,
+    /// The condition that every related row meets, as in `filter = !Post::published_at.is_null()`.
+    filter: Option<syn::Expr>,
     serde: Serde,
 }
 
@@ -218,6 +221,7 @@ struct OfMany {
 const LATEST: &str = "latest_of_many";
 const OLDEST: &str = "oldest_of_many";
 const OF_MANY: &str = "of_many";
+const FILTER: &str = "filter";
 
 /// A marker trait's impl for a relation, such as `impl __BelongsTo<User> for Post {}`.
 pub(crate) struct Marker {
@@ -247,6 +251,7 @@ impl Relation {
             options,
             paths,
             of_many,
+            filter,
         } = Attribute::parse(kind, attr)?;
         let (morph_to, through) = match &paths[..] {
             [] => (None, None),
@@ -309,6 +314,7 @@ impl Relation {
             morph_to,
             through,
             of_many,
+            filter,
             serde,
         }))
     }
@@ -703,7 +709,8 @@ impl Relation {
             .map(|(_, value)| value)
     }
 
-    /// A `Definition` constructor call for this relation, with how it picks one of many rows.
+    /// A `Definition` constructor call for this relation, with its `filter` and how it picks one
+    /// of many rows.
     fn definition(
         &self,
         model: &Ident,
@@ -711,7 +718,11 @@ impl Relation {
         key: &Column,
         relations: &[Self],
     ) -> syn::Result<TokenStream> {
-        let definition = self.constructor(model, columns, key, relations)?;
+        let mut definition = self.constructor(model, columns, key, relations)?;
+        if let Some(filter) = &self.filter {
+            let condition = quote_spanned!(filter.span()=> ::laravel::db::IntoCondition::into_condition(#filter));
+            definition = quote!(#definition.filter(|| #condition));
+        }
         let Some(OfMany { max, column }) = &self.of_many else {
             return Ok(definition);
         };
@@ -986,8 +997,11 @@ impl Relation {
         let (child, parent, side, body) = if self.kind == Kind::BelongsTo {
             let foreign = &self.foreign_key(columns)?.name;
             let owner = self.owner()?;
+            let static_name = self.static_name(model);
             let body = quote! {
-                ::laravel::model::__scope_owned::<#model, #related, _>(#foreign, #owner, __laravel_parent, __laravel_grandparents)
+                ::laravel::model::__scope_owned::<#model, #related, _>(
+                    #static_name, #foreign, #owner, __laravel_parent, __laravel_grandparents,
+                )
             };
             (quote!(#model), quote!(#related), quote!(Child), body)
         } else {
@@ -1079,12 +1093,13 @@ impl Relation {
 type Options = Vec<(String, LitStr)>;
 
 /// What a relation attribute holds: the paths it names first, such as `Comment::commentable` in
-/// `#[morph_many(Comment::commentable)]`, its options, such as `foreign_key = "author_id"`, and
-/// its `latest_of_many`, `oldest_of_many`, or `of_many` option.
+/// `#[morph_many(Comment::commentable)]`, its options, such as `foreign_key = "author_id"`, its
+/// `latest_of_many`, `oldest_of_many`, or `of_many` option, and its `filter`.
 struct Attribute {
     options: Options,
     paths: Vec<syn::Path>,
     of_many: Option<OfMany>,
+    filter: Option<syn::Expr>,
 }
 
 impl Attribute {
@@ -1093,6 +1108,7 @@ impl Attribute {
             options: Vec::new(),
             paths: Vec::new(),
             of_many: None,
+            filter: None,
         };
         let missing = || {
             let message = match kind {
@@ -1126,7 +1142,7 @@ impl Attribute {
         attr.parse_nested_meta(|meta| {
             let option = meta.path.get_ident().map(ToString::to_string).unwrap_or_default();
             let is_option = kind.options().contains(&option.as_str());
-            let leading = parsed.options.is_empty() && parsed.of_many.is_none();
+            let leading = parsed.options.is_empty() && parsed.of_many.is_none() && parsed.filter.is_none();
             if leading && parsed.paths.len() < kind.paths() && !is_option && !meta.input.peek(Token![=]) {
                 parsed.paths.push(syn::parse2(meta.path.to_token_stream())?);
                 return Ok(());
@@ -1145,6 +1161,15 @@ impl Attribute {
                     )));
                 }
                 parsed.of_many = Some(of_many(&option, &meta)?);
+                return Ok(());
+            }
+            if option == FILTER {
+                if parsed.filter.is_some() {
+                    return Err(meta.error(format!(
+                        "`{FILTER}` is given twice; join the conditions with `&`, as in `filter = a & b`"
+                    )));
+                }
+                parsed.filter = Some(meta.value()?.parse()?);
                 return Ok(());
             }
             if parsed.options.iter().any(|(existing, _)| *existing == option) {
