@@ -1,7 +1,9 @@
 //! `Encrypted<T>`: a model column that the database stores encrypted with the application's key.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::hash::Hash;
 use std::ops::Deref;
 
 use serde::Serialize;
@@ -9,19 +11,19 @@ use serde::de::DeserializeOwned;
 
 use super::Encrypter;
 use crate::context::Context;
-use crate::db::{AnyRow, Decode, Json, Nullable, Value};
+use crate::db::{AnyRow, Decode, Nullable, Value};
 use crate::model::FillValue;
 
 /// A column that the database stores encrypted with the application's key, such as a user's token
 /// for another service.
 ///
-/// An `Encrypted<String>` stores its text, and an `Encrypted<Json<T>>` stores a list, a map, or a
-/// struct as JSON, each encrypted as [`encrypt_string`](super::encrypt_string) encrypts it. Store
+/// An `Encrypted<String>` stores its text, and an `Encrypted<Vec<T>>`, an `Encrypted` map, or an
+/// `Encrypted` struct that derives [`db::Json`](crate::db::Json) stores its JSON, each encrypted
+/// as [`encrypt_string`](super::encrypt_string) encrypts it. Store
 /// the column as text. Wrap the field in `Option` when the column is nullable: NULL stays NULL.
 ///
 /// ```no_run
 /// use laravel::crypt::Encrypted;
-/// use laravel::db::Json;
 /// use laravel::model::{model, update};
 ///
 /// #[model]
@@ -30,11 +32,11 @@ use crate::model::FillValue;
 ///     #[serde(skip)]
 ///     pub github_token: Option<Encrypted<String>>,
 ///     #[serde(skip)]
-///     pub recovery_codes: Encrypted<Json<Vec<String>>>,
+///     pub recovery_codes: Encrypted<Vec<String>>,
 /// }
 ///
 /// # async fn example(mut user: User) -> laravel::Result<()> {
-/// update!(user { github_token: "ghp_...", recovery_codes: Json(vec!["7f3a-91c2".into()]) }).await?;
+/// update!(user { github_token: "ghp_...", recovery_codes: vec!["7f3a-91c2".to_string()] }).await?;
 ///
 /// if let Some(token) = &user.github_token {
 ///     let token: &str = token;
@@ -124,12 +126,13 @@ impl<T: PartialEq> PartialEq for Encrypted<T> {
 
 impl<T: Eq> Eq for Encrypted<T> {}
 
-/// A plain value that an [`Encrypted`] column holds: a `String`, stored as its text, or a
-/// [`Json`](struct@crate::db::Json) value, stored as JSON.
+/// A plain value that an [`Encrypted`] column holds: a `String`, stored as its text, or a value
+/// stored as JSON: a `Vec`, a `HashMap` or `BTreeMap`, a `serde_json::Value`, a social login
+/// [`Token`](crate::auth::social::Token), or a type that derives [`db::Json`](crate::db::Json).
 #[diagnostic::on_unimplemented(
     message = "an `Encrypted` column can't hold a `{Self}`",
-    label = "expected `String` or `Json<T>`",
-    note = "use `Encrypted<String>` for text, or `Encrypted<Json<T>>` for a list, a map, or a struct"
+    label = "expected `String`, a list, a map, or a `db::Json` type",
+    note = "use `Encrypted<String>` for text, or derive `db::Json` on a struct to encrypt it as JSON, as in `Encrypted<DeployHook>`"
 )]
 pub trait Encryptable: Clone + Send + Sync + 'static {
     #[doc(hidden)]
@@ -160,23 +163,59 @@ impl Encryptable for String {
     }
 }
 
-impl<T: Serialize + DeserializeOwned + Clone + Send + Sync + 'static> Encryptable for Json<T> {
-    fn __encrypt(&self, encrypter: &Encrypter) -> crate::Result<String> {
-        Ok(encrypter.encrypt_string(&serde_json::to_string(&self.0)?)?)
-    }
+/// Encrypt a value's JSON, for the [`Encryptable`] impls of lists, maps, and `db::Json` types.
+#[doc(hidden)]
+pub fn __encrypt_json<T: Serialize>(value: &T, encrypter: &Encrypter) -> crate::Result<String> {
+    Ok(encrypter.encrypt_string(&serde_json::to_string(value)?)?)
+}
 
-    fn __decrypt(payload: &str, encrypter: &Encrypter) -> crate::Result<(Self, bool)> {
-        let (json, key) = encrypter.decrypt_string_with_key(payload)?;
+/// Decrypt a value's JSON, and whether a previous key decrypted it.
+#[doc(hidden)]
+pub fn __decrypt_json<T: DeserializeOwned>(payload: &str, encrypter: &Encrypter) -> crate::Result<(T, bool)> {
+    let (json, key) = encrypter.decrypt_string_with_key(payload)?;
 
-        Ok((Json(serde_json::from_str(&json)?), key > 0))
-    }
+    Ok((serde_json::from_str(&json)?, key > 0))
+}
 
-    fn __same(&self, other: &Self) -> bool {
-        matches!(
-            (serde_json::to_value(&self.0), serde_json::to_value(&other.0)),
-            (Ok(left), Ok(right)) if left == right
-        )
-    }
+/// Whether two values have the same JSON.
+#[doc(hidden)]
+pub fn __same_json<T: Serialize>(left: &T, right: &T) -> bool {
+    matches!(
+        (serde_json::to_value(left), serde_json::to_value(right)),
+        (Ok(left), Ok(right)) if left == right
+    )
+}
+
+macro_rules! encrypted_as_json {
+    ($([$($generics:tt)*] $type:ty;)*) => { $(
+        impl<$($generics)*> Encryptable for $type {
+            fn __encrypt(&self, encrypter: &Encrypter) -> crate::Result<String> {
+                __encrypt_json(self, encrypter)
+            }
+
+            fn __decrypt(payload: &str, encrypter: &Encrypter) -> crate::Result<(Self, bool)> {
+                __decrypt_json(payload, encrypter)
+            }
+
+            fn __same(&self, other: &Self) -> bool {
+                __same_json(self, other)
+            }
+        }
+    )* };
+}
+
+encrypted_as_json! {
+    [T: Serialize + DeserializeOwned + Clone + Send + Sync + 'static] Vec<T>;
+    [
+        K: Serialize + DeserializeOwned + Clone + Eq + Hash + Send + Sync + 'static,
+        V: Serialize + DeserializeOwned + Clone + Send + Sync + 'static,
+    ] HashMap<K, V>;
+    [
+        K: Serialize + DeserializeOwned + Clone + Ord + Send + Sync + 'static,
+        V: Serialize + DeserializeOwned + Clone + Send + Sync + 'static,
+    ] BTreeMap<K, V>;
+    [] serde_json::Value;
+    [] crate::auth::social::Token;
 }
 
 impl<T> Nullable for Encrypted<T> {

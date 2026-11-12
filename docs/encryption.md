@@ -123,17 +123,43 @@ Loading decrypts with your current key, then with each key in `APP_PREVIOUS_KEYS
 <a name="encrypted-lists-and-structs"></a>
 ### Lists and structs
 
-To encrypt a list, a map, or a struct, wrap it in `Json`, as you would for a JSON column, and Laravel encrypts its JSON. This field holds a user's two-factor recovery codes:
+To encrypt a list or a map, declare the field as `Encrypted<Vec<T>>`, `Encrypted<HashMap<K, V>>`, or `Encrypted<serde_json::Value>`, and Laravel encrypts its JSON. This field holds a user's two-factor recovery codes:
 
 ```rust
 use laravel::crypt::Encrypted;
-use laravel::db::Json;
 
 #[serde(skip)]
-pub recovery_codes: Option<Encrypted<Json<Vec<String>>>>,
+pub recovery_codes: Option<Encrypted<Vec<String>>>,
 ```
 
-A create or an update takes the `Json` value, as in `update!(user { recovery_codes: Json(codes) })`, and the loaded field derefs to the list, so `user.recovery_codes.as_ref().map(|codes| codes.len())` counts the codes. Any type that implements `Serialize`, `Deserialize`, and `Clone` works inside `Json`, such as a `HashMap<String, String>` or the [social login](social-login.md) `Token` a provider issues.
+A create or an update takes the plain list, as in `update!(user { recovery_codes: codes })`, and the loaded field derefs to it, so `user.recovery_codes.as_ref().map(|codes| codes.len())` counts the codes.
+
+To encrypt a struct of your own, derive [`db::Json`](models.md#column-types-of-your-own) on it, as you would for a JSON column. Here, a project stores the URL and signing secret of a webhook it calls after each deployment:
+
+```rust
+use laravel::crypt::Encrypted;
+use laravel::db;
+use laravel::model::{model, update};
+
+#[derive(Clone, Debug, Serialize, Deserialize, db::Json)]
+pub struct DeployHook {
+    pub url: String,
+    pub secret: String,
+}
+
+#[model]
+pub struct Project {
+    pub id: i64,
+    #[serde(skip)]
+    pub deploy_hook: Option<Encrypted<DeployHook>>,
+}
+
+let hook = DeployHook { url, secret };
+
+update!(project { deploy_hook: hook }).await?;
+```
+
+The [social login](social-login.md) `Token` a provider issues works the same way, so `Encrypted<Token>` stores a user's tokens. An `Encrypted<String>` stores the text itself, not its JSON, as Laravel Classic's `encrypted` cast does, and the others store what Classic's `encrypted:array` and `encrypted:object` casts read.
 
 <a name="querying-encrypted-columns"></a>
 ### Querying encrypted columns

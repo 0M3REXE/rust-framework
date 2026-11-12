@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use laravel::auth::{Access, Authenticatable, RememberToken, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
-use laravel::db::{self, Json, Value};
+use laravel::db::{self, Value};
 use laravel::hash::{Password, PasswordHash};
 use laravel::http::Request;
 use laravel::model::{BelongsTo, BelongsToMany, Draft, Fill, HasMany, Hooks, ModelNotFound, create, model, update};
@@ -2432,7 +2432,16 @@ pub struct Vault {
     #[serde(skip)]
     pub token: Encrypted<String>,
     #[serde(skip)]
-    pub codes: Option<Encrypted<Json<Vec<String>>>>,
+    pub codes: Option<Encrypted<Vec<String>>>,
+    #[serde(skip)]
+    pub hook: Option<Encrypted<Hook>>,
+}
+
+/// A struct that an encrypted column stores as JSON, because it derives `db::Json`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, Deserialize, db::Json)]
+pub struct Hook {
+    pub url: String,
+    pub secret: String,
 }
 
 fn vaults_app(key: &str, previous_keys: &[&str]) -> Application {
@@ -2458,6 +2467,7 @@ async fn create_vaults() -> laravel::Result<()> {
             table.id();
             table.text("token");
             table.text("codes").nullable();
+            table.text("hook").nullable();
         })
         .await
 }
@@ -2471,23 +2481,31 @@ async fn encrypted_columns_store_ciphertext_as_laravel_classic_does() -> laravel
         create_vaults().await?;
         let vault = create!(Vault {
             token: "ghp_secret",
-            codes: Json(vec!["7f3a".to_string(), "91c2".to_string()])
+            codes: vec!["7f3a".to_string(), "91c2".to_string()],
+            hook: (Hook {
+                url: "https://example.com".into(),
+                secret: "whsec".into()
+            }),
         })
         .await?;
         let empty = create!(Vault { token: "ghp_other" }).await?;
 
         // The columns hold ciphertext, which Classic's `encrypted` and `encrypted:array` casts read:
         // the string's own text, and the list's JSON.
-        let (token, codes) = db::table("vaults")
+        let (token, codes, hook) = db::table("vaults")
             .filter(db::col("id").eq(vault.id))
-            .select(["token", "codes"])
-            .first::<(String, Option<String>)>()
+            .select(["token", "codes", "hook"])
+            .first::<(String, Option<String>, Option<String>)>()
             .await?
             .unwrap();
         let encrypter = Encrypter::new(&key, Cipher::Aes256Cbc)?;
         assert!(!token.contains("ghp_secret"));
         assert_eq!(encrypter.decrypt_string(&token)?, "ghp_secret");
         assert_eq!(encrypter.decrypt_string(&codes.unwrap())?, r#"["7f3a","91c2"]"#);
+        assert_eq!(
+            encrypter.decrypt_string(&hook.unwrap())?,
+            r#"{"url":"https://example.com","secret":"whsec"}"#
+        );
         assert_eq!(
             db::table("vaults")
                 .filter(db::col("id").eq(empty.id))
@@ -2500,11 +2518,15 @@ async fn encrypted_columns_store_ciphertext_as_laravel_classic_does() -> laravel
         assert_eq!(found, vault);
         assert_eq!(&*found.token, "ghp_secret");
         assert_eq!(found.codes.as_ref().unwrap().len(), 2);
+        assert_eq!(found.hook.as_deref().map(|hook| hook.secret.as_str()), Some("whsec"));
         assert!(!found.token.uses_previous_key());
         assert_eq!(Vault::find_or_fail(empty.id).await?.codes, None);
 
         let shown = format!("{found:?}");
-        assert!(!shown.contains("ghp_secret") && !shown.contains("7f3a"), "{shown}");
+        assert!(
+            !shown.contains("ghp_secret") && !shown.contains("7f3a") && !shown.contains("whsec"),
+            "{shown}"
+        );
         assert_eq!(serde_json::to_value(&found)?, json!({ "id": vault.id }));
 
         Ok(())
@@ -2533,7 +2555,7 @@ async fn encrypted_columns_move_to_the_current_key_when_set_again() -> laravel::
         let mut vault = Vault::query().first().await?.unwrap();
         assert!(vault.token.uses_previous_key());
         assert_eq!(&*vault.token, "ghp_old");
-        assert_eq!(**vault.codes.as_ref().unwrap(), Json(vec!["7f3a".to_string()]));
+        assert_eq!(**vault.codes.as_ref().unwrap(), vec!["7f3a".to_string()]);
 
         // Setting the value again encrypts it with the current key...
         let (token, codes) = ((*vault.token).clone(), vault.codes.clone().map(Encrypted::into_inner));
@@ -2548,7 +2570,7 @@ async fn encrypted_columns_move_to_the_current_key_when_set_again() -> laravel::
         let (_, unchanged) = statements(async || {
             update!(vault {
                 token: "ghp_old",
-                codes: Json(vec!["7f3a".to_string()])
+                codes: vec!["7f3a".to_string()]
             })
             .await?;
             Ok(())

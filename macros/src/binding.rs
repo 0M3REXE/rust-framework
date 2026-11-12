@@ -21,9 +21,40 @@ pub(crate) fn expand_json(input: DeriveInput) -> TokenStream {
             }
         }
     };
+    // An `Encrypted` column of the type encrypts its JSON. The bounds are higher-ranked for the
+    // same reason as `decode`'s.
+    let (implementation, types, constraints) = input.generics.split_for_impl();
+    let predicates = constraints.into_iter().flat_map(|clause| clause.predicates.iter());
+    let encryptable = quote! {
+        impl #implementation ::laravel::crypt::Encryptable for #name #types
+        where
+            #(#predicates,)*
+            for<'__encrypt> #name #types: ::laravel::db::__Serialize
+                + ::laravel::db::__DeserializeOwned
+                + ::core::clone::Clone
+                + ::core::marker::Send
+                + ::core::marker::Sync
+                + 'static,
+        {
+            fn __encrypt(&self, encrypter: &::laravel::crypt::Encrypter) -> ::laravel::Result<::std::string::String> {
+                ::laravel::crypt::__encrypt_json(self, encrypter)
+            }
+
+            fn __decrypt(
+                payload: &str,
+                encrypter: &::laravel::crypt::Encrypter,
+            ) -> ::laravel::Result<(Self, bool)> {
+                ::laravel::crypt::__decrypt_json(payload, encrypter)
+            }
+
+            fn __same(&self, other: &Self) -> bool {
+                ::laravel::crypt::__same_json(self, other)
+            }
+        }
+    };
     let binding = binding(name, input.generics, format_ident!("json"), format_ident!("Json"));
 
-    quote!(#binding #decode)
+    quote!(#binding #decode #encryptable)
 }
 
 pub(crate) fn expand_enum(input: DeriveInput) -> syn::Result<TokenStream> {

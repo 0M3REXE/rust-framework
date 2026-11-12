@@ -52,7 +52,7 @@ use crate::context::Context;
 
 #[doc(hidden)]
 #[cfg(feature = "database")]
-pub use self::encrypted::__KeepCiphertext;
+pub use self::encrypted::{__KeepCiphertext, __decrypt_json, __encrypt_json, __same_json};
 #[cfg(feature = "database")]
 pub use self::encrypted::{Encryptable, Encrypted};
 
