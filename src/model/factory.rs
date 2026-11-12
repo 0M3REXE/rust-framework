@@ -16,9 +16,10 @@ use super::create::{CreateBuilder, CreateMany, IntoParent, Parent};
 use super::faker::{Faker, UniqueValues};
 use super::join_row::{JoinItem, JoinRow, JoinValues};
 use super::many_to_many::runs;
+use super::morph::{Morph, MorphField, MorphParent, MorphQuery, Variant};
 use super::query::__query;
 use super::relation::{Relation, RelationQuery};
-use super::{__BelongsToRelation, __Has, __HasMany, ManyToMany, Model};
+use super::{__BelongsTo, __Has, __HasMany, ManyToMany, Model};
 use crate::Result;
 use crate::context::Context;
 use crate::db::{Builder, Values};
@@ -84,44 +85,24 @@ impl<M: Model> Factory<M> {
         Q: ChildrenQuery<M>,
         C: IntoChildren<M, Q>,
     {
-        let definition = relation.__relation();
-        assert!(
-            !definition.sets_parent(),
-            "`{}` is a `#[belongs_to]` relation, so `has` can't create its model; give the parent with `for_`",
-            definition.name()
-        );
-        let children = children.__children();
-        assert!(
-            !definition.holds_one() || children.count == 1,
-            "`{}` is a `#[has_one]` relation, so `has` takes one factory, not `count({})` of one",
-            definition.name(),
-            children.count
-        );
+        let children = children_of(relation, children);
         self.step(move |create, _, scope, _| Q::__create(create, relation, &children, scope))
     }
 
-    /// Give each row `parent` through `relation`, a `#[belongs_to]` relation: a model, a
+    /// Give each row `parent` through `relation`: a `#[belongs_to]` relation, or a `#[morph_to]`
+    /// relation and a model of any type its `#[morph]` enum lists. The parent is a model, a
     /// reference to one, or a factory, which creates one model for every row of a `create`.
     ///
     /// # Panics
-    /// The compiler rejects a relation that isn't `#[belongs_to]`, except when the model also has
-    /// a `#[belongs_to]` relation to the same model. Then this panics.
+    /// The compiler rejects a relation that isn't `#[belongs_to]` or `#[morph_to]`, except when
+    /// the model also has a `#[belongs_to]` relation to the same model. Then this panics.
     #[track_caller]
-    pub fn for_<R: __BelongsToRelation<M>>(self, relation: R, parent: impl ForParent<R::Related>) -> Self {
-        let definition = relation.__relation();
-        assert!(
-            definition.sets_parent(),
-            "`{}` isn't a `#[belongs_to]` relation, so `for_` can't set it; create its models with `has`",
-            definition.name()
-        );
-        static SHARED: AtomicU64 = AtomicU64::new(0);
-        let id = SHARED.fetch_add(1, Ordering::Relaxed);
-        let parent = Arc::new(parent.__for_parent());
-        self.step(move |create, _, scope, _| {
-            definition
-                .set_parent(create, parent.get(scope, id))
-                .expect("`for_` checked that the relation sets a parent")
-        })
+    pub fn for_<R, Q, P>(self, relation: R, parent: P) -> Self
+    where
+        R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
+        Q: ParentQuery<M, P>,
+    {
+        Q::__for(self, relation, parent)
     }
 
     /// Use `models` for each parent of their type that a definition or `for_` would create from a
@@ -284,7 +265,11 @@ impl<M: Model> Many<M> {
     /// # Panics
     /// Panics as [`Factory::for_`] does.
     #[track_caller]
-    pub fn for_<R: __BelongsToRelation<M>>(self, relation: R, parent: impl ForParent<R::Related>) -> Self {
+    pub fn for_<R, Q, P>(self, relation: R, parent: P) -> Self
+    where
+        R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
+        Q: ParentQuery<M, P>,
+    {
         let factory = self.factory.for_(relation, parent);
         Self { factory, ..self }
     }
@@ -495,6 +480,99 @@ impl<N: Model> ForParent<N> for Factory<N> {
     }
 }
 
+/// A new id for one `for_` call, whose parent the rows of each `create` share.
+fn shared_id() -> u64 {
+    static SHARED: AtomicU64 = AtomicU64::new(0);
+    SHARED.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The query of a relation that [`Factory::for_`] gives `parent` through: a `#[belongs_to]`
+/// relation's, or a `#[morph_to]` relation's.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`for_` can't give a parent through a relation that returns `{Self}`",
+    label = "expected a `#[belongs_to]` or `#[morph_to]` relation",
+    note = "`for_` sets a `#[belongs_to]` or `#[morph_to]` parent; create other related models with `has`"
+)]
+pub trait ParentQuery<M: Model, P>: Sized {
+    fn __for<R>(factory: Factory<M>, relation: R, parent: P) -> Factory<M>
+    where
+        R: Fn(&M) -> Self + Copy + Send + Sync + 'static;
+}
+
+impl<M: Model + __BelongsTo<N>, N: Model, P: ForParent<N>> ParentQuery<M, P> for Builder<N> {
+    #[track_caller]
+    fn __for<R>(factory: Factory<M>, relation: R, parent: P) -> Factory<M>
+    where
+        R: Fn(&M) -> Self + Copy + Send + Sync + 'static,
+    {
+        let definition = relation.__relation();
+        assert!(
+            definition.sets_parent(),
+            "`{}` isn't a `#[belongs_to]` relation, so `for_` can't set it; create its models with `has`",
+            definition.name()
+        );
+        let id = shared_id();
+        let parent = Arc::new(parent.__for_parent());
+        factory.step(move |create, _, scope, _| {
+            definition
+                .set_parent(create, parent.get(scope, id))
+                .expect("`for_` checked that the relation sets a parent")
+        })
+    }
+}
+
+impl<K: MorphField, P: ForMorph<K::Enum>> ParentQuery<K::Parent, P> for MorphQuery<K> {
+    fn __for<R>(factory: Factory<K::Parent>, _relation: R, parent: P) -> Factory<K::Parent>
+    where
+        R: Fn(&K::Parent) -> Self + Copy + Send + Sync + 'static,
+    {
+        let id = shared_id();
+        let parent = parent.__for_morph();
+        factory.step(move |create, _, scope, _| create.morph_to::<K>(parent(scope, id)))
+    }
+}
+
+/// The parent of every row that [`Factory::for_`] gives through a `#[morph_to]` relation: a
+/// model of the `#[morph]` enum `E`, a reference to one, or a factory of one.
+#[doc(hidden)]
+pub type MorphShared<E> = Arc<dyn Fn(&Scope, u64) -> MorphParent<E> + Send + Sync>;
+
+/// A parent that [`Factory::for_`] gives every row through a `#[morph_to]` relation: a reference
+/// to a model that the `#[morph]` enum `E` lists, or a factory of one.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a model that `{E}` lists",
+    label = "expected a reference to a model of the `#[morph]` enum, or a factory of one",
+    note = "pass one of the enum's models, such as `&post`, or a factory such as `Post::factory()`"
+)]
+pub trait ForMorph<E: Morph> {
+    #[doc(hidden)]
+    fn __for_morph(self) -> MorphShared<E>;
+}
+
+/// The `for_` parent `parent`, as one of `E`'s models.
+#[doc(hidden)]
+pub fn __for_morph<E, N>(parent: impl ForParent<N>) -> MorphShared<E>
+where
+    E: Morph + Variant<N>,
+    N: Model,
+{
+    let parent = parent.__for_parent();
+    Arc::new(move |scope, id| MorphParent::__of(parent.get(scope, id)))
+}
+
+impl<E: Morph + Variant<N>, N: Model> ForMorph<E> for &N {
+    fn __for_morph(self) -> MorphShared<E> {
+        __for_morph::<E, N>(self)
+    }
+}
+
+impl<E: Morph + Variant<N>, N: Model> ForMorph<E> for Factory<N> {
+    fn __for_morph(self) -> MorphShared<E> {
+        __for_morph::<E, N>(self)
+    }
+}
+
 /// The recycled models of each type, as an `Arc<Vec<N>>` per model type.
 #[derive(Clone, Default)]
 struct Recycled(Arc<Vec<(TypeId, Arc<dyn Any + Send + Sync>)>>);
@@ -671,8 +749,8 @@ impl<N: Model> Children<N> {
 
 /// The related models that [`Factory::has`] takes through a relation of `P` whose method returns
 /// `Q`: a factory, or `count` of one through a `#[has_many]` relation. Through a
-/// `#[belongs_to_many]` relation, also models that exist, and a pair of either and the values of
-/// their join rows.
+/// `#[belongs_to_many]` relation, also models that exist, alone or in an array, `Vec`, or slice,
+/// by value or by reference, and a pair of any of these and the values of their join rows.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be the related models of this relation",
     label = "expected a factory of the related model, or `count` of one",
@@ -728,6 +806,36 @@ impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> fo
 impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for Vec<N> {
     fn __children(self) -> Children<N> {
         Children::existing(self)
+    }
+}
+
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for Vec<&N> {
+    fn __children(self) -> Children<N> {
+        Children::existing(self.into_iter().cloned().collect())
+    }
+}
+
+impl<P: Model, N: Model, J: JoinItem<N>> IntoChildren<P, ManyToMany<P, N, J>> for &[&N] {
+    fn __children(self) -> Children<N> {
+        Children::existing(self.iter().copied().cloned().collect())
+    }
+}
+
+impl<P: Model, N: Model, J: JoinItem<N>, const COUNT: usize> IntoChildren<P, ManyToMany<P, N, J>> for [N; COUNT] {
+    fn __children(self) -> Children<N> {
+        Children::existing(self.into())
+    }
+}
+
+impl<P: Model, N: Model, J: JoinItem<N>, const COUNT: usize> IntoChildren<P, ManyToMany<P, N, J>> for [&N; COUNT] {
+    fn __children(self) -> Children<N> {
+        Children::existing(self.into_iter().cloned().collect())
+    }
+}
+
+impl<P: Model, N: Model, J: JoinItem<N>, const COUNT: usize> IntoChildren<P, ManyToMany<P, N, J>> for &[N; COUNT] {
+    fn __children(self) -> Children<N> {
+        Children::existing(self.to_vec())
     }
 }
 
@@ -841,5 +949,48 @@ impl<P: Model, N: Model, J: JoinItem<N>> ChildrenQuery<P> for ManyToMany<P, N, J
                 .extend(existing.iter().cloned());
             Box::pin(relation(parent).insert_rows(rows, location))
         })
+    }
+}
+
+/// `children` through `relation`, checked against the relation's kind.
+#[track_caller]
+fn children_of<M, R, Q, C>(relation: R, children: C) -> Children<Q::Related>
+where
+    M: Model,
+    R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
+    Q: ChildrenQuery<M>,
+    C: IntoChildren<M, Q>,
+{
+    let definition = relation.__relation();
+    assert!(
+        !definition.sets_parent(),
+        "`{}` is a `#[belongs_to]` relation, so `has` can't create its model; give the parent with `for_`",
+        definition.name()
+    );
+    let children = children.__children();
+    assert!(
+        !definition.holds_one() || children.count == 1,
+        "`{}` is a `#[has_one]` relation, so `has` takes one factory, not `count({})` of one",
+        definition.name(),
+        children.count
+    );
+    children
+}
+
+impl<M: Model> CreateBuilder<M> {
+    /// Create `children` with the row, through `relation`, as [`Factory::has`] does for each row
+    /// of a factory, such as after `create!(Video::factory() { title: "Intro" })`.
+    ///
+    /// # Panics
+    /// Panics as [`Factory::has`] does.
+    #[track_caller]
+    pub fn has<R, Q, C>(self, relation: R, children: C) -> Self
+    where
+        R: Fn(&M) -> Q + Copy + Send + Sync + 'static,
+        Q: ChildrenQuery<M>,
+        C: IntoChildren<M, Q>,
+    {
+        let children = children_of(relation, children);
+        Q::__create(self, relation, &children, &Scope::current())
     }
 }

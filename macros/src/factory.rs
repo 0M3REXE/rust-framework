@@ -71,16 +71,16 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
                 Self(self.0.has(relation, children))
             }
 
-            /// Give each row `parent` through `relation`, a `#[belongs_to]` relation.
+            /// Give each row `parent` through `relation`, a `#[belongs_to]` or `#[morph_to]` relation.
             ///
             /// # Panics
             /// Panics as `Factory::for_` does.
             #[track_caller]
-            #vis fn for_<R: #laravel::__BelongsToRelation<#model>>(
-                self,
-                relation: R,
-                parent: impl #laravel::ForParent<<R as #laravel::Relation<#model>>::Related>,
-            ) -> Self {
+            #vis fn for_<R, Q, P>(self, relation: R, parent: P) -> Self
+            where
+                R: ::core::ops::Fn(&#model) -> Q + ::core::marker::Copy + ::core::marker::Send + ::core::marker::Sync + 'static,
+                Q: #laravel::ParentQuery<#model, P>,
+            {
                 Self(self.0.for_(relation, parent))
             }
 
@@ -113,6 +113,24 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
         impl #laravel::IntoParent<#model> for #ident {
             fn __parent(self) -> #laravel::Parent<#model> {
                 self.0.__parent()
+            }
+        }
+
+        impl<__E> #laravel::IntoMorphParent<__E> for #ident
+        where
+            __E: #laravel::Morph + #laravel::Variant<#model> + ::core::convert::From<#model>,
+        {
+            fn __morph_parent(self) -> #laravel::MorphParent<__E> {
+                #laravel::MorphParent::__of(self.0.__parent())
+            }
+        }
+
+        impl<__E> #laravel::ForMorph<__E> for #ident
+        where
+            __E: #laravel::Morph + #laravel::Variant<#model> + ::core::convert::From<#model>,
+        {
+            fn __for_morph(self) -> #laravel::MorphShared<__E> {
+                #laravel::__for_morph::<__E, #model>(self)
             }
         }
 

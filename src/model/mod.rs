@@ -41,6 +41,7 @@ mod join_row;
 mod lifecycle;
 mod loaded;
 mod many_to_many;
+mod morph;
 mod query;
 mod queued;
 mod relation;
@@ -67,8 +68,8 @@ pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
 pub use self::create::{CreateMany, IntoCreate, IntoParent};
 pub(crate) use self::factory::Factories;
 #[doc(hidden)]
-pub use self::factory::{Children, Scope, Shared};
-pub use self::factory::{ChildrenQuery, Factory, ForParent, IntoChildren, IntoModels, Many};
+pub use self::factory::{__for_morph, Children, MorphShared, ParentQuery, Scope, Shared};
+pub use self::factory::{ChildrenQuery, Factory, ForMorph, ForParent, IntoChildren, IntoModels, Many};
 pub use self::faker::{FakeInteger, Faker, Unique};
 pub use self::join_row::{IntoJoinValue, JoinRow, JoinValues, Joined, JoinedQuery};
 #[doc(hidden)]
@@ -77,20 +78,33 @@ pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
 #[doc(hidden)]
 pub use self::loaded::Slot;
-pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne};
+pub use self::loaded::{BelongsTo, BelongsToMany, HasMany, HasOne, MorphMany, MorphOne, MorphToMany, MorphedByMany};
 #[doc(hidden)]
 pub use self::many_to_many::JoinRows;
 pub use self::many_to_many::{IntoKeys, ManyToMany, SyncChanges};
 #[doc(hidden)]
+pub use self::morph::{
+    __MorphVariant, __Variant, __distinct_morphs, __find, __join_morph, __join_morph_of, __key, __morph_pair,
+    IsMorphQuery, JoinMorphField, JoinMorphPair, JoinMorphPath, MorphField, MorphPair, MorphParent, MorphSlot,
+    MorphToRelation, Variant,
+};
+pub use self::morph::{
+    IntoMorph, IntoMorphParent, JoinMorphColumns, Morph, MorphEager, MorphKey, MorphOf, MorphQuery, MorphRelation,
+    MorphTo, MorphType,
+};
+#[doc(hidden)]
 pub use self::query::__query;
 #[doc(hidden)]
 pub use self::queued::__RowIsGone;
+#[doc(hidden)]
+pub use self::relation::__Counts;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
 pub use self::relation::{
-    __BelongsTo, __BelongsToRelation, __Has, __HasMany, __load, __method_id, AnyRelation, Definition, JoinTable,
+    __BelongsTo, __Has, __HasMany, __RelationMethod, __load, __method_id, AnyRelation, Definition, Inverse, JoinMorph,
+    JoinTable,
 };
-pub use self::relation::{Eager, ForeignKey, IntoEager, ModelList, Relation, RelationQuery};
+pub use self::relation::{Eager, ForeignKey, IntoCount, IntoEager, IntoHas, ModelList, Relation, RelationQuery};
 #[doc(hidden)]
 pub use self::route::{
     __RouteScope, __Side, __bind, __find_by_route_key, __find_in_route, __route_field, __scope_owned, __scope_through,
@@ -413,6 +427,64 @@ pub use laravel_rust_macros::join_row;
 /// async fn archive(event: Event<Deleted<User>>) {}
 /// ```
 pub use laravel_rust_macros::model;
+/// Declare the models that a `#[morph_to]` relation may hold, as an enum with one variant per
+/// model, such as the posts and videos a comment belongs to.
+///
+/// ```no_run
+/// use laravel::model::{MorphMany, MorphTo, MorphType, model, morph};
+///
+/// #[morph]
+/// pub enum Commentable {
+///     Post(Post),
+///     Video(Video),
+/// }
+///
+/// #[model]
+/// pub struct Comment {
+///     pub id: i64,
+///     pub body: String,
+///     pub commentable_type: MorphType<Commentable>,
+///     pub commentable_id: i64,
+///     #[morph_to]
+///     pub commentable: MorphTo<Commentable>,
+/// }
+///
+/// #[model]
+/// pub struct Post {
+///     pub id: i64,
+///     #[morph_many(Comment::commentable)]
+///     pub comments: MorphMany<Comment>,
+/// }
+///
+/// #[model]
+/// pub struct Video {
+///     pub id: i64,
+///     #[morph_many(Comment::commentable)]
+///     pub comments: MorphMany<Comment>,
+/// }
+/// ```
+///
+/// The enum is the relation's morph map. Its type column stores each model's morph name, such as
+/// `post` for `Post`, which is the struct's name in snake case unless `#[model(morph = "..")]`
+/// gives another. Every variant's model has the same key type, and two of them can't share a
+/// morph name.
+///
+/// Like `#[model]`, the attribute derives `Clone`, `Debug`, and serde's `Serialize`. A value
+/// serializes as the model it holds, with no tag, because the row's type column says which model
+/// it is. A model that derives `Deserialize` needs its `#[morph_to]` enum to derive it too, which
+/// reads each value as the first variant whose model it matches.
+///
+/// ```compile_fail
+/// # use laravel::model::{model, morph};
+/// # #[model] pub struct Post { pub id: i64 }
+/// # #[model] pub struct Video { pub id: laravel::str::Uuid }
+/// #[morph]
+/// pub enum Commentable {
+///     Post(Post),
+///     Video(Video),
+/// }
+/// ```
+pub use laravel_rust_macros::morph;
 /// Update a model with struct syntax. It returns the model's update builder, so `.quietly()`
 /// chains, and awaiting it writes the columns that changed.
 ///
@@ -479,6 +551,9 @@ pub struct Meta<M: Model> {
     pub name: &'static str,
     /// The table.
     pub table: &'static str,
+    /// The name that a polymorphic relation's type column stores for the model, such as `post`:
+    /// the struct's name in snake case, or the one that `#[model(morph = "..")]` gives.
+    pub morph: &'static str,
     /// The connection to run on, or `None` for the default connection.
     pub connection: Option<&'static str>,
     /// The key column.

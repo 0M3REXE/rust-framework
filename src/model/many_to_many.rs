@@ -8,7 +8,7 @@ use std::panic::Location;
 
 use super::join_row::{JoinItem, JoinRow, JoinValues, Joined, JoinedQuery};
 use super::query::on;
-use super::relation::{AnyRelation, JoinTable};
+use super::relation::{AnyRelation, JoinMorph, JoinTable};
 use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
 use crate::Result;
 use crate::db::{Builder, Source, Values, col};
@@ -364,11 +364,17 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     /// The parent's join rows, whose updates set the join row's `updated_at`.
     fn table(&self, location: &'static Location<'static>) -> Builder {
         let JoinTable {
-            table, parent_column, ..
+            table,
+            parent_column,
+            morph,
+            ..
         } = self.table;
         let mut query = Builder::new(on::<P>(), Source::from(*table))
             .called_at(location)
             .filter(col(format!("{table}.{parent_column}")).eq(self.parent.clone()));
+        if let Some(JoinMorph { column, name }) = morph {
+            query = query.filter(col(format!("{table}.{column}")).eq(*name));
+        }
         query.timestamps = self.timestamps();
         query
     }
@@ -384,6 +390,9 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
         let mut row = Values::new()
             .set(self.table.parent_column, self.parent.clone())
             .set(self.table.related_column, key);
+        if let Some(JoinMorph { column, name }) = &self.table.morph {
+            row = row.set(*column, *name);
+        }
         if let Some(values) = values {
             row.merge(values);
         }

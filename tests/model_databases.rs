@@ -465,31 +465,6 @@ async fn sometimes_contract(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-/// A connection to a new, empty database named `name` on the server that `url` points at.
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-async fn fresh_database(url: &str, name: &str) -> laravel::Result<ConnectionConfig> {
-    use laravel::config::database::Database;
-    use laravel::db::DatabaseManager;
-    use laravel::db::sqlx::AssertSqlSafe;
-
-    let (server, _) = url.rsplit_once('/').expect("the URL names a database");
-    let force = if url.starts_with("postgres") {
-        " WITH (FORCE)"
-    } else {
-        ""
-    };
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect(ConnectionConfig::new(url))?;
-    for sql in [
-        format!("DROP DATABASE IF EXISTS {name}{force}"),
-        format!("CREATE DATABASE {name}"),
-    ] {
-        connection.query(AssertSqlSafe(sql)).statement().await?;
-    }
-    connection.close().await;
-
-    Ok(ConnectionConfig::new(format!("{server}/{name}")))
-}
-
 #[tokio::test]
 async fn models_write_and_load_relations_on_sqlite() -> laravel::Result<()> {
     let mut connection = ConnectionConfig::new("sqlite::memory:");
@@ -502,7 +477,7 @@ async fn models_write_and_load_relations_on_sqlite() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn models_write_and_load_relations_on_postgres() -> laravel::Result<()> {
-    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_models").await?;
+    let connection = crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_models").await?;
 
     contract(app(connection)).await
 }
@@ -511,7 +486,8 @@ async fn models_write_and_load_relations_on_postgres() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn models_write_and_load_relations_on_mysql() -> laravel::Result<()> {
-    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_models").await?;
+    let connection =
+        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_models").await?;
 
     contract(app(connection)).await
 }
@@ -528,7 +504,8 @@ async fn sometimes_fields_fill_only_what_the_request_sends_on_sqlite() -> larave
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn sometimes_fields_fill_only_what_the_request_sends_on_postgres() -> laravel::Result<()> {
-    let connection = fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_sometimes").await?;
+    let connection =
+        crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_sometimes").await?;
 
     sometimes_contract(app(connection)).await
 }
@@ -537,7 +514,8 @@ async fn sometimes_fields_fill_only_what_the_request_sends_on_postgres() -> lara
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn sometimes_fields_fill_only_what_the_request_sends_on_mysql() -> laravel::Result<()> {
-    let connection = fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_sometimes").await?;
+    let connection =
+        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_sometimes").await?;
 
     sometimes_contract(app(connection)).await
 }

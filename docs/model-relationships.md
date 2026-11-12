@@ -18,6 +18,12 @@
 - [Reading join-row columns](#reading-join-row-columns)
     - [Filtering and ordering by join-row columns](#filtering-by-join-row-columns)
     - [Writing join-row columns](#writing-join-row-columns)
+- [Polymorphic relationships](#polymorphic-relationships)
+    - [Declaring polymorphic relationships](#declaring-polymorphic-relationships)
+    - [Loading polymorphic relationships](#loading-polymorphic-relationships)
+    - [Filtering by the model a relationship refers to](#filtering-polymorphic-relationships)
+    - [Writing polymorphic relationships](#writing-polymorphic-relationships)
+    - [Many-to-many polymorphic relationships](#many-to-many-polymorphic-relationships)
 - [Serializing relationships](#serializing-relationships)
 
 <a name="introduction"></a>
@@ -110,6 +116,11 @@ Mark a field with a relationship attribute, and give it the matching type:
 | `#[has_one]` | `HasOne<Profile>` or `HasOne<Option<Profile>>` | `Profile` or `Option<Profile>` |
 | `#[has_many]` | `HasMany<Post>` | `[Post]` |
 | `#[belongs_to_many]` | `BelongsToMany<Tag>`, or `BelongsToMany<Role, Membership>` with [join-row columns](#reading-join-row-columns) | `[Tag]`, or `[Joined<Role, Membership>]` |
+| `#[morph_to]` | `MorphTo<Commentable>` or `MorphTo<Option<Commentable>>`, with a [`#[morph]` enum](#polymorphic-relationships) | `Commentable` or `Option<Commentable>` |
+| `#[morph_one(Image::imageable)]` | `MorphOne<Image>` or `MorphOne<Option<Image>>` | `Image` or `Option<Image>` |
+| `#[morph_many(Comment::commentable)]` | `MorphMany<Comment>` | `[Comment]` |
+| `#[morph_to_many(Tagging::taggable)]` | `MorphToMany<Tag>` or `MorphToMany<Tag, Tagging>` | `[Tag]` or `[Joined<Tag, Tagging>]` |
+| `#[morphed_by_many(Tagging::taggable)]` | `MorphedByMany<Post>` or `MorphedByMany<Post, Tagging>` | `[Post]` or `[Joined<Post, Tagging>]` |
 
 A relationship field isn't a column. A query returns each model with its relationships unloaded, until you ask for them with [eager loading](#eager-loading).
 
@@ -823,6 +834,317 @@ let role = db::transaction(async |_| {
 .await?;
 ```
 
+<a name="polymorphic-relationships"></a>
+## Polymorphic relationships
+
+Sometimes one kind of model belongs to more than one kind of parent. Say your application lets users comment on both blog posts and videos. Rather than a `comments` table for each, a polymorphic relationship keeps every comment in one table, and each row says which kind of model it belongs to and which one.
+
+The `comments` table holds a type column and a key column for the parent. The schema builder's `morphs` adds both, with an index on the pair:
+
+```rust
+tx.schema()
+    .create("comments", |table| {
+        table.id();
+        table.text("body");
+        table.morphs("commentable");
+        table.timestamps();
+    })
+    .await?;
+```
+
+`morphs("commentable")` adds `commentable_type`, a string, and `commentable_id`, a big integer. Use `uuid_morphs` or `ulid_morphs` when the parents have UUID or ULID keys, and the `nullable_` forms when a row may belong to nothing.
+
+<a name="declaring-polymorphic-relationships"></a>
+### Declaring polymorphic relationships
+
+First, list the models a comment may belong to as an enum, and mark it `#[morph]`. Each variant holds one model:
+
+```rust
+// src/models/comment.rs
+use laravel::model::{MorphTo, MorphType, model, morph};
+use laravel::time::Timestamp;
+
+use crate::models::{Post, Video};
+
+#[morph]
+pub enum Commentable {
+    Post(Post),
+    Video(Video),
+}
+
+#[model]
+pub struct Comment {
+    pub id: i64,
+    pub body: String,
+    pub commentable_type: MorphType<Commentable>,
+    pub commentable_id: i64,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[morph_to]
+    pub commentable: MorphTo<Commentable>,
+}
+```
+
+A `#[morph_to]` field reads the two columns named after it, so `commentable` reads `commentable_type` and `commentable_id`. When those columns are nullable, make both fields `Option`s and declare the relationship `MorphTo<Option<Commentable>>`.
+
+The type column stores each model's morph name. A model's morph name is its struct's name in snake case, so `Post` stores `post` and `BlogPost` stores `blog_post`. To store another name, such as one that rows already hold, give it with `#[model(morph = "..")]`:
+
+```rust
+#[model(morph = "clip")]
+pub struct Video {
+    // ...
+}
+```
+
+The enum is the complete list. `MorphType<Commentable>` reads only `post` and `clip`, so a query that reads a comment with any other type fails, and a write can only store the name of a model the enum lists. Each of the enum's models needs the same key type, and two of them can't share a morph name. Renaming a struct changes its morph name, so a model that rows already refer to keeps its old name with `#[model(morph = "..")]`.
+
+Then declare the other side on each parent. `#[morph_many]` names the `#[morph_to]` relationship that points back, so a typo, or a parent the enum doesn't list, fails to compile:
+
+```rust
+// src/models/post.rs
+use laravel::model::{MorphMany, MorphOne, model};
+
+use crate::models::{Comment, Image};
+
+#[model]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+
+    #[morph_many(Comment::commentable)]
+    pub comments: MorphMany<Comment>,
+    #[morph_one(Image::imageable)]
+    pub image: MorphOne<Option<Image>>,
+}
+```
+
+`#[morph_one]` works the same way for a parent with at most one related row, such as a post's cover image. Both read like `#[has_many]` and `#[has_one]`: `post.comments` holds the loaded comments, `post.comments()` queries them, and `Post::comments` works with `with`, `has`, and `with_count`. They read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same key. `local_key` names another column of the parent, as `#[has_many]` does.
+
+<a name="loading-polymorphic-relationships"></a>
+### Loading polymorphic relationships
+
+Load a `#[morph_to]` relationship with `with`, like any other. The field derefs to the enum, so match on it to reach the model:
+
+```rust
+use crate::models::{Comment, Commentable};
+
+pub async fn index() -> laravel::Result<inertia::Response> {
+    let comments = Comment::query()
+        .with(Comment::commentable)
+        .order_by(Comment::created_at.desc())
+        .limit(50)
+        .get()
+        .await?;
+
+    for comment in &comments {
+        let title = match &*comment.commentable {
+            Commentable::Post(post) => post.title.as_str(),
+            Commentable::Video(video) => video.name.as_str(),
+        };
+    }
+
+    inertia::render("Comments/Index", props! { comments })
+}
+```
+
+Loading `MorphTo<Commentable>` fails when a comment refers to a row that's gone. Declare `MorphTo<Option<Commentable>>` if that can happen.
+
+Each model in the enum has relationships of its own. To load them, name them with `morph_with`, once for each model whose relationships you need. A relationship of a model that the enum doesn't list fails to compile:
+
+```rust
+let comments = Comment::query()
+    .with(
+        Comment::commentable
+            .morph_with(Post::user)
+            .morph_with((Video::channel, Video::tags)),
+    )
+    .get()
+    .await?;
+```
+
+`query::<Post>(..)` adds clauses to one model's query, as `query` does for other relationships, such as `Comment::commentable.query::<Post>(|posts| posts.with(Post::user))`. `load` and `load_missing` take the same values, and `comment.commentable().first()` reads one comment's parent without loading it into the field. A `#[morph_to]` relationship refers to one row, so passing one to `with_count` fails to compile. Filter with `has` instead.
+
+<a name="filtering-polymorphic-relationships"></a>
+### Filtering by the model a relationship refers to
+
+`has(Comment::commentable)` keeps the comments whose parent exists, and `doesnt_have` keeps the rest. To filter by the parent's columns, narrow the relationship to one model with `of`. That model's columns are the only ones the condition can name:
+
+```rust
+let about_rust = Comment::query()
+    .has_where(Comment::commentable.of::<Post>(), Post::title.contains("Rust"))
+    .get()
+    .await?;
+```
+
+`doesnt_have(Comment::commentable.of::<Post>())` keeps the comments on a post that's gone. It skips the comments on videos.
+
+To match on several models, combine conditions with `|`. `exists_where` is the condition form of `has_where`:
+
+```rust
+let about_rust = Comment::query()
+    .filter(
+        Comment::commentable.of::<Post>().exists_where(Post::title.contains("Rust"))
+            | Comment::commentable.of::<Video>().exists_where(Video::name.contains("Rust")),
+    )
+    .get()
+    .await?;
+```
+
+To find the comments of one model you already have, filter with `is`. It compares both columns, so it never matches a comment on a video that shares the post's key:
+
+```rust
+let comments = Comment::query().filter(Comment::commentable.is(&post)).get().await?;
+```
+
+On the parent's side, `post.comments()` gives the same rows. To filter by type without a model, compare the type column with `MorphType::of`, as in `Comment::commentable_type.eq(MorphType::of::<Video>())`.
+
+<a name="writing-polymorphic-relationships"></a>
+### Writing polymorphic relationships
+
+Creating a comment through its parent's relationship sets both columns:
+
+```rust
+use laravel::model::create;
+
+let comment = create!(post.comments() { body: "Great post!" }).await?;
+```
+
+To set the parent directly, give the `#[morph_to]` field a reference to any model the enum lists. The same works in `update!`, to move a comment to another parent:
+
+```rust
+use laravel::model::{create, update};
+
+let mut comment = create!(Comment { body: "Great video!", commentable: &video }).await?;
+
+update!(comment { commentable: &post }).await?;
+```
+
+The field then holds the parent you passed, so reading `comment.commentable` runs no query.
+
+A post created with its comments works the same way as a `#[has_many]`. The post holds the comments, and each comment holds the post in `commentable`:
+
+```rust
+let post = create!(Post {
+    title: "Hello",
+    user: &user,
+    comments: [Comment { body: "First!" }, Comment { body: "Second!" }],
+})
+.await?;
+```
+
+The post in each comment's `commentable` doesn't hold its own relationships, so `post.comments` isn't loaded inside it. A [factory's `has`](factories.md#has-one-and-has-many) fills `commentable` too. A comment from `post.comments().create()` holds only the columns, so `with(Comment::commentable)` or `load` reads its parent.
+
+The field also takes a create builder or a [factory](factories.md#parents-in-a-definition) of one of the enum's models, which is created first, in the same transaction. A factory's definition can then give each comment a post of its own, with `commentable: Post::factory()`.
+
+When a form names the parent, such as an image's owner picked from a list, take the type and key as fields and find the model with the enum's `find`. A `MorphType` field accepts only the enum's morph names, so any other type fails validation before the handler runs:
+
+```rust
+use laravel::model::{MorphType, update};
+use laravel::validation::Valid;
+
+use crate::models::{Image, Imageable};
+
+#[laravel::form]
+#[validate(anyone)]
+pub struct ImageOwner {
+    pub imageable_type: MorphType<Imageable>,
+    pub imageable_id: i64,
+}
+
+pub async fn update(mut image: Image, Valid(input): Valid<ImageOwner>) -> laravel::Result<Redirect> {
+    let owner = Imageable::find(input.imageable_type, input.imageable_id).await?.or_abort(404)?;
+
+    update!(image { imageable: &owner }).await?;
+
+    Ok(Redirect::back())
+}
+```
+
+`find` returns `None` when no row of that model has the key.
+
+<a name="many-to-many-polymorphic-relationships"></a>
+### Many-to-many polymorphic relationships
+
+Tags are the classic case for a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
+
+```rust
+tx.schema()
+    .create("taggables", |table| {
+        table.foreign_id("tag_id");
+        table.morphs("taggable");
+        table.timestamps();
+    })
+    .await?;
+```
+
+A join table has no model to hold a `#[morph_to]`, so its [join row](#reading-join-row-columns) holds the pair instead. Declare a `#[morph]` enum of the models that can be tagged, and give the join row a `MorphKey` field of it. The field reads the two columns named after it, so `taggable` reads `taggable_type` and `taggable_id`:
+
+```rust
+// src/models/tag.rs
+use laravel::model::{MorphKey, MorphedByMany, join_row, model, morph};
+use laravel::time::Timestamp;
+
+use crate::models::{Post, Video};
+
+#[morph]
+pub enum Taggable {
+    Post(Post),
+    Video(Video),
+}
+
+#[join_row(table = "taggables")]
+pub struct Tagging {
+    pub taggable: MorphKey<Taggable>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[model]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+
+    #[morphed_by_many(Tagging::taggable)]
+    pub posts: MorphedByMany<Post>,
+    #[morphed_by_many(Tagging::taggable)]
+    pub videos: MorphedByMany<Video>,
+}
+```
+
+Each model that can be tagged declares `#[morph_to_many]`, naming the same field:
+
+```rust
+// src/models/post.rs
+use laravel::model::{MorphToMany, model};
+
+use crate::models::{Tag, Tagging};
+
+#[model]
+pub struct Post {
+    pub id: i64,
+    pub title: String,
+
+    #[morph_to_many(Tagging::taggable)]
+    pub tags: MorphToMany<Tag, Tagging>,
+}
+```
+
+The join row's table is the join table, and the tag's column is the related model's name followed by `_id`, so `tag_id`. Name another with `related_column` on `#[morph_to_many]`, or `parent_column` on `#[morphed_by_many]`. A tag declares one `#[morphed_by_many]` relationship per model type. There's no relationship that holds a tag's posts and videos together.
+
+These relationships work as [`#[belongs_to_many]`](#belongs-to-many) does, and read only the join rows that hold the model's morph name. `with`, `with_count`, `has`, and `has_where` take them. `post.tags()` returns the same writes, so `attach`, `detach`, `sync`, `toggle`, and `update_join_row` write the `taggable_type` column for you, and `sync` on a video never touches a post's tags:
+
+```rust
+use laravel::model::create;
+
+post.tags().sync([rust.id, laravel.id]).await?;
+video.tags().attach(&rust).await?;
+
+let tag = create!(post.tags() { name: "Tutorial" }).await?;
+```
+
+As with `#[belongs_to_many]`, the second type parameter is optional. `MorphToMany<Tag, Tagging>` holds each tag with its row in `join`, where `tag.join.taggable.morph()` and `tag.join.taggable.key()` read the pair. Without it, `MorphToMany<Tag>` holds the tags alone, and it still writes the join row's other columns, such as its timestamps, because the attribute names the join row. [`joined!`](#writing-join-row-columns) writes those columns. The relationship writes the pair itself, so `joined!` has no field for it.
+
 <a name="serializing-relationships"></a>
 ## Serializing relationships
 
@@ -851,5 +1173,13 @@ A related model with a [join row](#reading-join-row-columns) serializes as its f
 ```json
 {"id":1,"name":"Taylor","roles":[{"id":2,"name":"admin","join":{"level":"owner","expires_at":null,"created_at":"2026-11-10T09:00:00Z","updated_at":"2026-11-10T09:00:00Z"}}]}
 ```
+
+A loaded `#[morph_to]` relationship serializes as the model it holds, with no tag. The row's type column, such as `"commentable_type":"post"`, says which model it is:
+
+```json
+{"id":4,"body":"Great video!","commentable_type":"clip","commentable_id":1,"commentable":{"id":1,"name":"Intro"}}
+```
+
+A join row's `MorphKey` field serializes as its type and key, such as `"taggable":{"type":"post","id":1}`.
 
 A `#[serde(rename_all = "camelCase")]` on the model renames both keys as it renames the columns, so a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.

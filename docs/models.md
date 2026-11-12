@@ -452,7 +452,7 @@ error[E0080]: evaluation panicked: can't create a `Post` without `user` (or `use
 <a name="creating-related-models-together"></a>
 ### Creating related models together
 
-A field set to a related model's struct literal creates that model too. `create!` creates a `#[belongs_to]` parent before the row, and `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` models after it:
+A field set to a related model's struct literal creates that model too. `create!` creates a `#[belongs_to]` parent before the row, and `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` models, and their [polymorphic](model-relationships.md#polymorphic-relationships) forms, after it:
 
 ```rust
 use laravel::model::create;
@@ -472,7 +472,7 @@ To create several rows of one model, list them. The list returns a `Vec` of the 
 let posts = create!([Post { title: "One", user: &user }, Post { title: "Two", user: &user }]).await?;
 ```
 
-Both forms insert every row in one transaction, so an error rolls back all of them. The created models hold the related models they wrote, so `post.user` above reads Abigail without a query.
+Both forms insert every row in one transaction, so an error rolls back all of them. The created models hold the related models they wrote, so `post.user` above reads Abigail without a query. A child also holds the parent it was created with, in its `#[belongs_to]` or `#[morph_to]` field.
 
 <a name="building-a-create-in-steps"></a>
 ### Building a create in steps
@@ -719,10 +719,9 @@ When every route should find the model by the same field, set `route_key` on the
 <a name="nested-models"></a>
 ### Nested models
 
-In a route such as `/users/{user}/posts/{post}`, the post binds only when it belongs to the user. A request for another user's post gets a 404, the same as for a missing one, so a handler can't show one user's post under another user's URL:
+A route can nest one model under another, such as `/users/{user}/blog/{post:slug}`. When the child's parameter has a [custom key](#customizing-the-key), as `{post:slug}` does, the post binds only when it belongs to the user. A request for another user's post gets a 404, the same as for a missing one, so two users may each have a post called `hello-world`:
 
 ```rust
-route.get("/users/{user}/posts/{post}", posts::show);
 route.get("/users/{user}/blog/{post:slug}", blog::show);
 
 pub async fn show(user: User, post: Post) -> laravel::Result<inertia::Response> {
@@ -730,7 +729,22 @@ pub async fn show(user: User, post: Post) -> laravel::Result<inertia::Response> 
 }
 ```
 
-Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. It may be a `#[has_one]`, a `#[has_many]`, or a `#[belongs_to_many]`, so `/teams/{team}/members/{user}` binds only a member of the team through its join table. Without one, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models.
+A child found by its key, as in `/users/{user}/posts/{post}`, binds on its own, so the route finds any post. To scope it to the user too, call `scope_bindings` on the route:
+
+```rust
+route.get("/users/{user}/posts/{post}", posts::show).scope_bindings();
+```
+
+To scope every route of a group, call `scope_bindings` before `group`:
+
+```rust
+route.scope_bindings().group(|route| {
+    route.get("/users/{user}/posts/{post}", posts::show);
+    route.get("/teams/{team}/members/{user}", members::show);
+});
+```
+
+Laravel finds the post through a relationship between the two models. It looks first for the parent's [relationship](model-relationships.md) named after the child's parameter in the plural, such as `User::posts` for `{post}`. It may be a `#[has_one]`, a `#[has_many]`, or a `#[belongs_to_many]`, so `/teams/{team}/members/{user}` with `scope_bindings` binds only a member of the team through its join table. Without one, Laravel uses the child's `#[belongs_to]` relationship to the parent, or the only relationship between the two models.
 
 The parent is the parameter before the child, and its parameter names its model, as `{user}` names a `User`. A parameter such as `{author}` names the model of the child's relationship with that name, so this route finds the post among its author's posts when `Post` has an `author` relationship:
 
@@ -748,20 +762,20 @@ pub struct Post {
 ```
 
 ```rust
-route.get("/authors/{author}/posts/{post}", posts::show);
+route.get("/authors/{author}/posts/{post}", posts::show).scope_bindings();
 ```
 
 The handler takes `post: Post`, and finds the author with `request.model::<User>("author").await?`.
 
 When two models have more than one relationship and none is named after the parameters, the request fails with a 500 that lists them, so name one of them after the parameters. When no relationship connects the two models, the child binds without a scope.
 
-A [custom key](#customizing-the-key) scopes the same way: `/users/{user}/blog/{post:slug}` finds the slug among the user's posts, so two users may each have a post called `hello-world`.
-
-To bind any post on a nested route, call `without_scoped_bindings` on the route, or on a group before `group`:
+To bind a child with a custom key on its own, call `without_scoped_bindings` on the route, or on a group before `group`. The route then finds any post with that slug:
 
 ```rust
-route.get("/users/{user}/posts/{post}", posts::show).without_scoped_bindings();
+route.get("/users/{user}/blog/{post:slug}", blog::show).without_scoped_bindings();
 ```
+
+A route's own call wins over its group's, so one route in a `scope_bindings` group can call `without_scoped_bindings`, and the other way around.
 
 <a name="hooks"></a>
 ## Hooks

@@ -39,7 +39,7 @@ pub trait Slot<N>: Send + Sync + 'static {
 
 #[track_caller]
 #[cold]
-fn not_loaded(relation: &str, field: &str) -> ! {
+pub(super) fn not_loaded(relation: &str, field: &str) -> ! {
     if relation.is_empty() {
         panic!("this `{field}` isn't loaded; add `.with(..)` for its relation to the query")
     }
@@ -49,7 +49,7 @@ fn not_loaded(relation: &str, field: &str) -> ! {
 /// Write a relation field into its model's map: the loaded value under `keys[0]`, such as
 /// `posts`, and the count under `keys[1]`, such as `posts_count`, leaving out what the field
 /// doesn't hold.
-fn serialize_entries<S: Serializer, V: Serialize + ?Sized>(
+pub(super) fn serialize_entries<S: Serializer, V: Serialize + ?Sized>(
     serializer: S,
     keys: &[&str; 2],
     value: Option<&V>,
@@ -66,7 +66,7 @@ fn serialize_entries<S: Serializer, V: Serialize + ?Sized>(
 }
 
 /// Read the entries that [`serialize_entries`] writes from a model's map.
-fn deserialize_entries<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+pub(super) fn deserialize_entries<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
     deserializer: D,
     keys: &'static [&'static str; 2],
 ) -> std::result::Result<(Option<V>, Option<u64>), D::Error> {
@@ -491,6 +491,16 @@ single! {
     HasOne
 }
 
+single! {
+    /// A model whose `#[morph_to]` relation refers to this model, when there is one of them, such
+    /// as a post's image. Declare it with `#[morph_one]`, naming the related model's `#[morph_to]`
+    /// relation, as in `#[morph_one(Image::imageable)]`.
+    ///
+    /// It holds the related model once `with` or `load` loads it, and derefs to it, as
+    /// [`HasOne`] does. `MorphOne<Option<Image>>` derefs to `Option<Image>`.
+    MorphOne
+}
+
 list! {
     /// The models that refer to this model with a foreign key, such as a user's posts. Declare it
     /// with `#[has_many]`.
@@ -529,6 +539,43 @@ list! {
 }
 
 list! {
+    /// The models whose `#[morph_to]` relation refers to this model, such as a post's comments.
+    /// Declare it with `#[morph_many]`, naming the related model's `#[morph_to]` relation, as in
+    /// `#[morph_many(Comment::commentable)]`.
+    ///
+    /// It holds the related models once `with` or `load` loads them, and derefs to a slice of
+    /// them, as [`HasMany`] does.
+    ///
+    /// The `#[morph_to]` relation's `#[morph]` enum must list this model:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{MorphMany, MorphTo, MorphType, model, morph};
+    /// # #[model] pub struct Post { pub id: i64 }
+    /// #[morph]
+    /// pub enum Commentable {
+    ///     Post(Post),
+    /// }
+    ///
+    /// #[model]
+    /// pub struct Comment {
+    ///     pub id: i64,
+    ///     pub commentable_type: MorphType<Commentable>,
+    ///     pub commentable_id: i64,
+    ///     #[morph_to]
+    ///     pub commentable: MorphTo<Commentable>,
+    /// }
+    ///
+    /// #[model]
+    /// pub struct Video {
+    ///     pub id: i64,
+    ///     #[morph_many(Comment::commentable)]
+    ///     pub comments: MorphMany<Comment>,
+    /// }
+    /// ```
+    MorphMany
+}
+
+list! {
     /// The models that this model is linked to through a join table, such as a post's tags.
     /// Declare it with `#[belongs_to_many]`.
     ///
@@ -546,4 +593,49 @@ list! {
     /// `create!(User { roles: [..] })`, leaves the field unloaded, because the join rows hold
     /// values the create didn't read. Load the relation to read them.
     BelongsToMany<J>
+}
+
+list! {
+    /// The models that this model is linked to through a join table whose rows hold this model's
+    /// morph name, such as a post's tags in a `taggables` table that links tags to posts and
+    /// videos. Declare it with `#[morph_to_many]`, naming the join row's
+    /// [`MorphKey`](super::MorphKey) field, as in `#[morph_to_many(Tagging::taggable)]`.
+    ///
+    /// It holds the related models once `with` or `load` loads them, as [`BelongsToMany`] does.
+    /// `MorphToMany<Tag, Tagging>` holds each tag with its join row.
+    ///
+    /// The `MorphKey` field's `#[morph]` enum must list this model:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{MorphKey, MorphToMany, join_row, model, morph};
+    /// # #[model] pub struct Post { pub id: i64 }
+    /// # #[model] pub struct Tag { pub id: i64 }
+    /// #[morph]
+    /// pub enum Taggable {
+    ///     Post(Post),
+    /// }
+    ///
+    /// #[join_row(table = "taggables")]
+    /// pub struct Tagging {
+    ///     pub taggable: MorphKey<Taggable>,
+    /// }
+    ///
+    /// #[model]
+    /// pub struct Video {
+    ///     pub id: i64,
+    ///     #[morph_to_many(Tagging::taggable)]
+    ///     pub tags: MorphToMany<Tag>,
+    /// }
+    /// ```
+    MorphToMany<J>
+}
+
+list! {
+    /// The models of one type that are linked to this model through a join table whose rows hold
+    /// their morph name, such as a tag's posts. Declare it with `#[morphed_by_many]`, naming the
+    /// join row's [`MorphKey`](super::MorphKey) field, as in `#[morphed_by_many(Tagging::taggable)]`,
+    /// once for each type, such as `posts` and `videos`.
+    ///
+    /// It holds the related models once `with` or `load` loads them, as [`BelongsToMany`] does.
+    MorphedByMany<J>
 }

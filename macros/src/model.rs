@@ -9,12 +9,14 @@ use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token
 use crate::relation::{Marker, Relation, Rename, Serde};
 use crate::syntax;
 
-/// `#[model(table = "..", connection = "..", route_key = "..", hooks)]`.
+/// `#[model(table = "..", connection = "..", route_key = "..", morph = "..", hooks)]`.
 #[derive(Default)]
 pub(crate) struct Options {
     table: Option<LitStr>,
     connection: Option<LitStr>,
     route_key: Option<LitStr>,
+    /// The name that a polymorphic relation's type column stores for the model.
+    morph: Option<LitStr>,
     /// The application implements `Hooks` for the model.
     hooks: bool,
 }
@@ -35,7 +37,7 @@ impl Parse for Options {
                 option => {
                     return Err(syn::Error::new_spanned(
                         option,
-                        "expected an option such as `table = \"people\"`: `table`, `connection`, `route_key` or `hooks`",
+                        "expected an option such as `table = \"people\"`: `table`, `connection`, `route_key`, `morph` or `hooks`",
                     ));
                 }
             };
@@ -44,10 +46,11 @@ impl Parse for Options {
                 "table" => &mut options.table,
                 "connection" => &mut options.connection,
                 "route_key" => &mut options.route_key,
+                "morph" => &mut options.morph,
                 _ => {
                     return Err(syn::Error::new_spanned(
                         &option.path,
-                        "`#[model]` takes `table`, `connection`, `route_key` and `hooks`",
+                        "`#[model]` takes `table`, `connection`, `route_key`, `morph` and `hooks`",
                     ));
                 }
             };
@@ -137,6 +140,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let table = options
         .table
         .unwrap_or_else(|| LitStr::new(&plural(&snake), name.span()));
+    let morph = options.morph.unwrap_or_else(|| LitStr::new(&snake, name.span()));
     let connection = match &options.connection {
         Some(connection) => quote!(::core::option::Option::Some(#connection)),
         None => quote!(::core::option::Option::None),
@@ -263,9 +267,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
     let mut route_scopes = Vec::new();
     for relation in &relations {
-        let (method, registration) = relation.route_scope(name, &columns)?;
-        methods.push(method);
-        route_scopes.push(registration);
+        if let Some((method, registration)) = relation.route_scope(name, &columns)? {
+            methods.push(method);
+            route_scopes.push(registration);
+        }
     }
     let route_field = quote!(::laravel::model::__route_field);
     let field_names: Vec<String> = columns.iter().map(|column| column.ident.unraw().to_string()).collect();
@@ -325,6 +330,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             const META: ::laravel::model::Meta<Self> = ::laravel::model::Meta {
                 name: #name_text,
                 table: #table,
+                morph: #morph,
                 connection: #connection,
                 key: Self::#key_ident,
                 route_key: #route_key_name,
@@ -721,14 +727,15 @@ fn required(columns: &[Column], relations: &[Relation], key: &Column, hooks: boo
     quote!(::core::option::Option::Some(&[#(#required),*]))
 }
 
-/// The names of the `#[belongs_to]` relations that set `column`.
+/// The names of the `#[belongs_to]` and `#[morph_to]` relations that set `column`.
 fn setters(column: &Column, columns: &[Column], relations: &[Relation]) -> Vec<String> {
     relations
         .iter()
         .filter(|relation| {
             relation
-                .sets_column(columns)
-                .is_some_and(|set| set.ident == column.ident)
+                .sets_columns(columns)
+                .iter()
+                .any(|set| set.ident == column.ident)
         })
         .map(|relation| relation.ident().unraw().to_string())
         .collect()
@@ -771,6 +778,20 @@ fn builders(
             #vis fn quietly(self) -> Self {
                 Self(self.0.quietly())
             }
+
+            /// Create `children` with the row, through `relation`, as a factory's `has` does.
+            ///
+            /// # Panics
+            /// Panics as `Factory::has` does.
+            #[track_caller]
+            #vis fn has<R, Q, C>(self, relation: R, children: C) -> Self
+            where
+                R: ::core::ops::Fn(&#name) -> Q + ::core::marker::Copy + ::core::marker::Send + ::core::marker::Sync + 'static,
+                Q: #model::ChildrenQuery<#name>,
+                C: #model::IntoChildren<#name, Q>,
+            {
+                Self(self.0.has(relation, children))
+            }
         }
 
         impl ::core::convert::From<#model::CreateBuilder<#name>> for #create {
@@ -812,6 +833,15 @@ fn builders(
         impl #model::IntoParent<#name> for #create {
             fn __parent(self) -> #model::Parent<#name> {
                 #model::Parent::__create(self.0)
+            }
+        }
+
+        impl<__E> #model::IntoMorphParent<__E> for #create
+        where
+            __E: #model::Morph + #model::Variant<#name> + ::core::convert::From<#name>,
+        {
+            fn __morph_parent(self) -> #model::MorphParent<__E> {
+                #model::MorphParent::__of(#model::Parent::__create(self.0))
             }
         }
 
@@ -1137,7 +1167,7 @@ mod tests {
             (
                 "tables = \"users\"",
                 "struct User { id: i64 }",
-                "takes `table`, `connection`, `route_key` and `hooks`",
+                "takes `table`, `connection`, `route_key`, `morph` and `hooks`",
             ),
             (
                 "table = \"a\", table = \"b\"",
@@ -1148,7 +1178,7 @@ mod tests {
             (
                 "hooks = true",
                 "struct User { id: i64 }",
-                "takes `table`, `connection`, `route_key` and `hooks`",
+                "takes `table`, `connection`, `route_key`, `morph` and `hooks`",
             ),
             (
                 "route_key = \"slug\"",
@@ -1218,7 +1248,7 @@ mod tests {
             (
                 "",
                 "struct User { id: i64, #[has_many] posts: HasMany<Post, Membership> }",
-                "only a `#[belongs_to_many]` field takes a second type parameter",
+                "only a many-to-many field takes a second type parameter",
             ),
             (
                 "",

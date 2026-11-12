@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::lifecycle::{Created, Draft, Entries, fire};
 use super::loaded::Slot;
+use super::morph::{IntoMorphParent, Morph, MorphField, MorphParent, MorphSlot};
 use super::query::{__query, key_is, on};
 use super::relation::{Relation, RelationQuery};
 use super::update::UpdateBuilder;
@@ -131,6 +132,42 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
+    /// Set the type and key columns of the `#[morph_to]` relation `K` to `value`'s, and hold
+    /// `value` in the relation's field.
+    pub fn morph_to<K: MorphField<Parent = M>>(mut self, value: impl IntoMorphParent<K::Enum>) -> Self {
+        let held = Arc::new(Mutex::new(None));
+        match value.__morph_parent() {
+            MorphParent::Model(value) => {
+                let (morph, key) = super::morph::columns::<K>(&value);
+                self.values.__set(K::TYPE, morph);
+                self.values.__set(K::ID, key);
+                *lock(&held) = Some(value);
+            }
+            MorphParent::Later(morph, value) => {
+                self.values.__set(K::TYPE, K::Type::__from_key(morph));
+                let held = Arc::clone(&held);
+                let key = async move {
+                    let value = value.await?;
+                    let key = K::Id::__from_key(Morph::key(&value).clone());
+                    *lock(&held) = Some(value);
+                    Ok(key)
+                };
+                self.values.push(K::ID, key, true);
+            }
+        }
+        // A later value for a column replaces this model, so hold it only when the row refers to it.
+        self.holds.push(Box::new(move |model| match lock(&held).take() {
+            Some(value)
+                if K::TYPE.get(model).key() == Some(&Morph::morph(&value))
+                    && K::ID.get(model).key() == Some(Morph::key(&value)) =>
+            {
+                MorphSlot::fill(K::field(model), Some(value), K::NAME)
+            }
+            _ => Ok(()),
+        }));
+        self
+    }
+
     /// Create each of `children` through `relation` after the insert, such as the posts of a new
     /// user, and hold them in the relation's field.
     pub fn children<N, Q, R>(self, relation: R, children: impl IntoIterator<Item: Into<CreateBuilder<N>>>) -> Self
@@ -168,9 +205,7 @@ impl<M: Model> CreateBuilder<M> {
                 .map(|(index, child)| {
                     let mut child = through(relation(parent), child, index);
                     if let (Some(inverse), Some(parent)) = (inverse, parent_model.clone()) {
-                        child
-                            .holds
-                            .push(Box::new(move |model| inverse.put(model, vec![parent])));
+                        child.holds.push(Box::new(move |model| inverse.hold(model, parent)));
                     }
                     child
                 })

@@ -152,7 +152,11 @@ pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> 
             ),
         ));
     };
-    let parents = if route.scopes_bindings() { &params[..index] } else { &[] };
+    let parents = if route.scopes_binding(&params[index]) {
+        &params[..index]
+    } else {
+        &[]
+    };
 
     find_at(&params[index], parents).await
 }

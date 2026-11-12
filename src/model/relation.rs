@@ -13,6 +13,7 @@ use futures_util::future::BoxFuture;
 
 use super::join_row::{JoinColumn, JoinItem};
 use super::loaded::Slot;
+use super::morph::{MorphPair, MorphType, fill_morph};
 use super::query::__query;
 use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent};
 use crate::Result;
@@ -22,7 +23,7 @@ use crate::db::{SourceKind, col, exists, row_number};
 
 /// The most keys that one eager-loading query binds. Larger key lists run as several queries, so
 /// none exceeds a database's limit on bound parameters...
-const CHUNK: usize = 1000;
+pub(super) const CHUNK: usize = 1000;
 
 const THROUGH: &str = "laravel_through_key";
 const ROW: &str = "laravel_row";
@@ -150,16 +151,85 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     #[doc(hidden)]
     #[track_caller]
     fn __relation(self) -> &'static dyn AnyRelation<M, Self::Related> {
-        let relation = M::__relation(TypeId::of::<Self>())
-            .and_then(|relation| relation.downcast_ref::<&'static dyn AnyRelation<M, Self::Related>>());
-        let Some(relation) = relation else {
-            panic!(
-                "`{}` isn't a relation of `{}`; pass a method that `#[model]` generates for a relation field",
-                type_name::<Self>(),
-                M::META.name,
-            );
-        };
-        *relation
+        relation_of::<M, Self::Related, Self>()
+    }
+}
+
+/// The relation of `M` whose method has the type `F`.
+#[track_caller]
+fn relation_of<M: Model, N: Model, F: 'static>() -> &'static dyn AnyRelation<M, N> {
+    let relation =
+        M::__relation(TypeId::of::<F>()).and_then(|relation| relation.downcast_ref::<&'static dyn AnyRelation<M, N>>());
+    let Some(relation) = relation else {
+        panic!(
+            "`{}` isn't a relation of `{}`; pass a method that `#[model]` generates for a relation field",
+            type_name::<F>(),
+            M::META.name,
+        );
+    };
+    *relation
+}
+
+/// What a relation method returns, which decides what `with`, `with_count`, `has`, and
+/// `doesnt_have` do with the method `F`: a model query, a [`ManyToMany`], or a `#[morph_to]`
+/// relation's `MorphQuery`.
+#[doc(hidden)]
+pub trait __RelationMethod<M: Model> {
+    /// The model the relation returns, or a `#[morph]` enum.
+    type Related;
+
+    fn __with<F: 'static>(query: Builder<M>) -> Builder<M>;
+
+    /// Whether a model has a related row that meets `condition`.
+    fn __exists<F: 'static>(condition: Option<Condition>) -> Condition;
+}
+
+impl<M: Model, Q: RelationQuery> __RelationMethod<M> for Q {
+    type Related = Q::Related;
+
+    #[track_caller]
+    fn __with<F: 'static>(query: Builder<M>) -> Builder<M> {
+        Eager::new(relation_of::<M, Q::Related, F>(), __query::<Q::Related>()).__with(query)
+    }
+
+    #[track_caller]
+    fn __exists<F: 'static>(condition: Option<Condition>) -> Condition {
+        relation_of::<M, Q::Related, F>().exists(__query::<Q::Related>().filter(condition))
+    }
+}
+
+/// The relations that [`Builder::has`], [`Builder::has_where`], and [`Builder::doesnt_have`]
+/// take: a relation method such as `User::posts`, or a `#[morph_to]` relation narrowed to one
+/// model, such as `Comment::commentable.of::<Post>()`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a relation of `{M}`",
+    label = "expected a relation of `{M}`",
+    note = "pass a relation method of `{M}`, such as `{M}::posts`"
+)]
+pub trait IntoHas<M: Model> {
+    /// The model the relation returns, or the `#[morph]` enum of a `#[morph_to]` relation.
+    type Related;
+
+    /// Whether a model has a related row that meets `condition`.
+    #[doc(hidden)]
+    fn __exists(self, condition: Option<Condition>) -> Condition;
+
+    /// Whether a model has no related row.
+    #[doc(hidden)]
+    fn __missing(self) -> Condition
+    where
+        Self: Sized,
+    {
+        !self.__exists(None)
+    }
+}
+
+impl<M: Model, Q: __RelationMethod<M>, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoHas<M> for F {
+    type Related = Q::Related;
+
+    #[track_caller]
+    fn __exists(self, condition: Option<Condition>) -> Condition {
+        Q::__exists::<F>(condition)
     }
 }
 
@@ -173,21 +243,9 @@ impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> 
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no `#[belongs_to]` relation to `{N}`",
     label = "expected a `#[belongs_to]` relation",
-    note = "`for_` sets a `#[belongs_to]` parent; create other related models with `has`"
+    note = "`for_` sets a `#[belongs_to]` or `#[morph_to]` parent; create other related models with `has`"
 )]
 pub trait __BelongsTo<N> {}
-
-/// A `#[belongs_to]` relation method of `M`, which [`Factory::for_`](super::Factory::for_) takes.
-#[doc(hidden)]
-pub trait __BelongsToRelation<M: Model>: Relation<M> {}
-
-impl<M, N, F> __BelongsToRelation<M> for F
-where
-    M: Model + __BelongsTo<N>,
-    N: Model,
-    F: Fn(&M) -> Builder<N> + Copy + Send + Sync + 'static,
-{
-}
 
 /// Marks a model with a `#[has_one]` or `#[has_many]` relation to `N`, which
 /// [`Factory::has`](super::Factory::has) requires for a factory of `N`. `#[model]` implements it.
@@ -218,6 +276,20 @@ pub trait RelationQuery {
     #[doc(hidden)]
     fn __through(self, create: CreateBuilder<Self::Related>) -> CreateBuilder<Self::Related>;
 }
+
+/// The query of a relation whose related rows `with_count` counts. Every relation's query is one,
+/// except a `#[morph_to]` relation's, which refers to one row.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`with_count` can't count a `#[morph_to]` relation, which refers to one row",
+    label = "a `#[morph_to]` relation",
+    note = "filter with `has` instead, such as `has(Comment::commentable)`"
+)]
+pub trait __Counts: RelationQuery {}
+
+impl<N: Model> __Counts for Builder<N> {}
+
+impl<P: Model, N: Model, J: JoinItem<N>> __Counts for ManyToMany<P, N, J> {}
 
 impl<N: Model> RelationQuery for Builder<N> {
     type Related = N;
@@ -276,9 +348,9 @@ impl<M: Model, N: Model> Eager<M, N> {
     }
 }
 
-/// The relations that [`Builder::with`], [`Builder::with_count`], and `load` take: a relation
-/// method such as `User::posts`, an [`Eager`] built from one, or a tuple of up to eight of them,
-/// such as `(Post::user, Post::comments)`.
+/// The relations that [`Builder::with`] and `load` take: a relation method such as
+/// `User::posts`, an [`Eager`] built from one, or a tuple of up to eight of them, such as
+/// `(Post::user, Post::comments)`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a relation of `{M}`",
     label = "expected a relation of `{M}`",
@@ -288,7 +360,17 @@ pub trait IntoEager<M: Model> {
     /// `query`, loading these relations too.
     #[doc(hidden)]
     fn __with(self, query: Builder<M>) -> Builder<M>;
+}
 
+/// The relations that [`Builder::with_count`] counts: a relation method such as `User::posts`, an
+/// [`Eager`] built from one, or a tuple of up to eight of them. A `#[morph_to]` relation refers to
+/// one row, so it has nothing to count.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a relation of `{M}` that `with_count` can count",
+    label = "expected a relation of `{M}` that refers to rows it can count",
+    note = "pass a relation method of `{M}`, such as `{M}::posts`, or a tuple of them; a `#[morph_to]` relation refers to one row, so filter with `has` instead"
+)]
+pub trait IntoCount<M: Model> {
     /// `query`, counting the related rows of these relations too.
     #[doc(hidden)]
     fn __with_count(self, query: Builder<M>) -> Builder<M>;
@@ -299,22 +381,26 @@ impl<M: Model, N: Model> IntoEager<M> for Eager<M, N> {
         add(&mut query.eager, Arc::new(self));
         query
     }
+}
 
+impl<M: Model, N: Model> IntoCount<M> for Eager<M, N> {
     fn __with_count(self, mut query: Builder<M>) -> Builder<M> {
         query.eager.push(Arc::new(Counted(self)));
         query
     }
 }
 
-impl<M: Model, Q: RelationQuery, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoEager<M> for F {
-    #[track_caller]
-    fn __with(self, query: Builder<M>) -> Builder<M> {
-        Eager::new(self.__relation(), __query::<Q::Related>()).__with(query)
-    }
-
+impl<M: Model, Q: __Counts, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoCount<M> for F {
     #[track_caller]
     fn __with_count(self, query: Builder<M>) -> Builder<M> {
-        Eager::new(self.__relation(), __query::<Q::Related>()).__with_count(query)
+        Eager::new(relation_of::<M, Q::Related, F>(), __query::<Q::Related>()).__with_count(query)
+    }
+}
+
+impl<M: Model, Q: __RelationMethod<M>, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoEager<M> for F {
+    #[track_caller]
+    fn __with(self, query: Builder<M>) -> Builder<M> {
+        Q::__with::<F>(query)
     }
 }
 
@@ -327,7 +413,9 @@ macro_rules! tuple_eager {
                 $(let query = $value.__with(query);)+
                 query
             }
+        }
 
+        impl<M: Model, $($relation: IntoCount<M>),+> IntoCount<M> for ($($relation,)+) {
             #[track_caller]
             fn __with_count(self, query: Builder<M>) -> Builder<M> {
                 let ($($value,)+) = self;
@@ -364,7 +452,7 @@ pub(crate) trait Loader<M>: Send + Sync {
 }
 
 /// Add `loader` to `loaders`, merged into an earlier loader of the same relation.
-fn add<M>(loaders: &mut Vec<Arc<dyn Loader<M>>>, loader: Arc<dyn Loader<M>>) {
+pub(super) fn add<M>(loaders: &mut Vec<Arc<dyn Loader<M>>>, loader: Arc<dyn Loader<M>>) {
     for earlier in loaders.iter_mut() {
         if let Some(merged) = earlier.merge(&*loader) {
             *earlier = merged;
@@ -477,13 +565,16 @@ impl<M: Model> Builder<M> {
     /// # Ok(()) }
     /// ```
     #[track_caller]
-    pub fn with_count(self, relations: impl IntoEager<M>) -> Self {
+    pub fn with_count(self, relations: impl IntoCount<M>) -> Self {
         relations.__with_count(self)
     }
 
-    /// Keep the models that have at least one related row.
-    pub fn has<R: Relation<M>>(self, relation: R) -> Self {
-        self.filter(relation.exists())
+    /// Keep the models that have at least one related row. A `#[morph_to]` relation, such as
+    /// `Comment::commentable`, has one when the row it refers to exists, and
+    /// `Comment::commentable.of::<Post>()` only when that row is a post.
+    #[track_caller]
+    pub fn has<R: IntoHas<M>>(self, relation: R) -> Self {
+        self.filter(relation.__exists(None))
     }
 
     /// Keep the models that have at least one related row that meets `condition`.
@@ -497,15 +588,18 @@ impl<M: Model> Builder<M> {
     /// let users = User::query().has_where(User::posts, Post::votes.gt(10) & Post::comments.exists()).get().await?;
     /// # Ok(()) }
     /// ```
+    ///
+    /// A `#[morph_to]` relation takes the condition through one of the models it may refer to, as
+    /// in `has_where(Comment::commentable.of::<Post>(), ..)`.
     #[track_caller]
-    pub fn has_where<R: Relation<M>>(self, relation: R, condition: impl IntoCondition) -> Self {
-        let related = __query::<R::Related>().filter(condition);
-        self.filter(relation.__relation().exists(related))
+    pub fn has_where<R: IntoHas<M, Related: Model>>(self, relation: R, condition: impl IntoCondition) -> Self {
+        self.filter(relation.__exists(condition.into_condition()))
     }
 
     /// Keep the models that have no related row.
-    pub fn doesnt_have<R: Relation<M>>(self, relation: R) -> Self {
-        self.filter(!relation.exists())
+    #[track_caller]
+    pub fn doesnt_have<R: IntoHas<M>>(self, relation: R) -> Self {
+        self.filter(relation.__missing())
     }
 }
 
@@ -694,9 +788,47 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
     /// Whether the relation's field holds one model, as `#[belongs_to]` and `#[has_one]` do.
     fn holds_one(&self) -> bool;
 
-    /// The related model's `#[belongs_to]` relation back to `P` through the same foreign key, for
-    /// a `#[has_one]` or `#[has_many]` relation, if the related model declares one.
-    fn inverse(&self) -> Option<&'static dyn AnyRelation<N, P>>;
+    /// How the related model holds `P` back: through its `#[belongs_to]` relation with the same
+    /// foreign key, for a `#[has_one]` or `#[has_many]` relation, if the related model declares
+    /// one, or through the `#[morph_to]` relation that a `#[morph_one]` or `#[morph_many]` names.
+    fn inverse(&self) -> Option<Inverse<N, P>>;
+}
+
+/// How a related model `N` holds its parent `P`, which [`AnyRelation::inverse`] returns.
+#[doc(hidden)]
+pub enum Inverse<N: Model, P: Model> {
+    BelongsTo(&'static dyn AnyRelation<N, P>),
+    MorphTo(fn(&mut N, P) -> Result<()>),
+}
+
+impl<N: Model, P: Model> Inverse<N, P> {
+    /// Hold `parent` in `child`'s field.
+    ///
+    /// # Errors
+    /// Fails as the field's `fill` does.
+    pub(super) fn hold(self, child: &mut N, parent: P) -> Result<()> {
+        match self {
+            Self::BelongsTo(relation) => relation.put(child, vec![parent]),
+            Self::MorphTo(hold) => hold(child, parent),
+        }
+    }
+}
+
+impl<N: Model, P: Model> Clone for Inverse<N, P> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<N: Model, P: Model> Copy for Inverse<N, P> {}
+
+impl<N: Model, P: Model> fmt::Debug for Inverse<N, P> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BelongsTo(relation) => formatter.debug_tuple("BelongsTo").field(&relation.name()).finish(),
+            Self::MorphTo(_) => formatter.write_str("MorphTo"),
+        }
+    }
 }
 
 /// How a relation's parent and related rows share a key.
@@ -742,6 +874,18 @@ pub struct JoinTable {
     pub created_at: Option<&'static str>,
     /// The join row's column that holds when the row last changed, if it has one.
     pub updated_at: Option<&'static str>,
+    /// The type column of a `#[morph_to_many]` or `#[morphed_by_many]` relation's join table, with
+    /// the morph name that the relation's rows hold in it.
+    pub morph: Option<JoinMorph>,
+}
+
+/// A join table's type column, such as `taggable_type`, with the morph name that one relation's
+/// rows hold in it, such as `post`.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct JoinMorph {
+    pub column: &'static str,
+    pub name: &'static str,
 }
 
 /// A relation field, as `#[model]` declares it. `K` is the type of the key the parent and related
@@ -756,7 +900,18 @@ pub struct Definition<P: Model, N: Model, K, S> {
     /// The column of the related table that holds the shared key, or that the join table refers to.
     related_column: &'static str,
     field: fn(&mut P) -> &mut S,
+    /// The related table's type column of a `#[morph_one]` or `#[morph_many]` relation.
+    morph: Option<MorphColumn<P, N>>,
     related: PhantomData<fn() -> N>,
+}
+
+/// The type column of a `#[morph_one]` or `#[morph_many]` relation's related table, which holds
+/// the parent's morph name, with the function that puts the name into a related row's values and
+/// the one that holds the parent in the related model's `#[morph_to]` field.
+struct MorphColumn<P: Model, N: Model> {
+    name: &'static str,
+    fill: fn(&mut Entries<N>, &'static str),
+    hold: fn(&mut N, P) -> Result<()>,
 }
 
 impl<P: Model, N: Model, K, S> fmt::Debug for Definition<P, N, K, S> {
@@ -801,6 +956,37 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             parent_key,
             related_column: foreign.name(),
             field,
+            morph: None,
+            related: PhantomData,
+        }
+    }
+
+    /// `#[morph_one]` and `#[morph_many]`: `pair`, the columns of a `#[morph_to]` relation of the
+    /// related model, holds the parent's morph name and the key in the parent's `local` column.
+    pub const fn morph<E, T, F>(
+        name: &'static str,
+        local: &'static str,
+        parent_key: fn(&P) -> Option<&K>,
+        pair: MorphPair<N, P, E, T, F>,
+        field: fn(&mut P) -> &mut S,
+    ) -> Self
+    where
+        E: 'static,
+        T: ForeignKey<MorphType<E>> + IntoExpr + Clone + Send + Sync + 'static,
+        F: ForeignKey<K> + IntoExpr + Clone + Send + Sync + 'static,
+    {
+        Self {
+            name,
+            kind: Kind::Has(fill_foreign_key::<N, K, F>),
+            parent_column: local,
+            parent_key,
+            related_column: pair.id_column.name(),
+            field,
+            morph: Some(MorphColumn {
+                name: pair.type_column.name(),
+                fill: fill_morph::<P, N, E, T>,
+                hold: pair.hold,
+            }),
             related: PhantomData,
         }
     }
@@ -822,6 +1008,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             parent_key,
             related_column: owner.name(),
             field,
+            morph: None,
             related: PhantomData,
         }
     }
@@ -843,6 +1030,7 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             parent_key,
             related_column: related,
             field,
+            morph: None,
             related: PhantomData,
         }
     }
@@ -865,16 +1053,27 @@ where
         }
     }
 
-    /// `query` joined to the join table, for a `#[belongs_to_many]` relation.
+    /// `query` joined to the join table, for a `#[belongs_to_many]` relation, or filtered to the
+    /// parent's morph name, for a `#[morph_one]` or `#[morph_many]` relation.
     fn related(&self, query: Builder<N>) -> Builder<N> {
+        if let Some(morph) = &self.morph {
+            return query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph));
+        }
         let Kind::BelongsToMany(JoinTable {
-            table, related_column, ..
-        }) = self.kind
+            table,
+            related_column,
+            morph,
+            ..
+        }) = &self.kind
         else {
             return query;
         };
         let on = col(format!("{table}.{related_column}")).eq(col(format!("{}.{}", N::META.table, self.related_column)));
-        query.join(table, on)
+        let query = query.join(*table, on);
+        match morph {
+            Some(JoinMorph { column, name }) => query.filter(col(format!("{table}.{column}")).eq(*name)),
+            None => query,
+        }
     }
 
     /// The distinct keys of `parents`, in order.
@@ -993,6 +1192,9 @@ where
         if let Kind::Has(fill) = self.kind {
             fill(&mut query.creates, self.related_column, key.clone());
         }
+        if let Some(morph) = &self.morph {
+            (morph.fill)(&mut query.creates, morph.name);
+        }
 
         query
     }
@@ -1060,25 +1262,7 @@ where
     }
 
     fn exists(&self, query: Builder<N>) -> Condition {
-        let mut query = self.related(query);
-        let mut through = self.through();
-        // A self-relation's subquery reads the outer query's table, so it names it differently, and
-        // the outer table's columns stay correlated.
-        let parent = TableName::parse(P::META.table);
-        if matches!(&query.select.from.0, SourceKind::Table { name, alias: None } if *name == parent) {
-            static ALIASES: AtomicU64 = AtomicU64::new(0);
-            let alias = format!("laravel_reserved_{}", ALIASES.fetch_add(1, Ordering::Relaxed));
-            let table: Vec<String> = P::META.table.split('.').map(str::to_owned).collect();
-            let requalify = Requalify {
-                table: &table,
-                alias: &alias,
-            };
-            requalify.select(&mut query.select);
-            requalify.expr(&mut through);
-            query.select.from = Source::from(format!("{} as {alias}", P::META.table));
-        }
-
-        exists(query.filter(through.eq(self.parent_column())))
+        correlated(self.related(query), self.through(), P::META.table, self.parent_column())
     }
 
     fn join_table(&self) -> Option<&JoinTable> {
@@ -1114,14 +1298,45 @@ where
         S::HOLDS_ONE
     }
 
-    fn inverse(&self) -> Option<&'static dyn AnyRelation<N, P>> {
+    fn inverse(&self) -> Option<Inverse<N, P>> {
+        if let Some(morph) = &self.morph {
+            return Some(Inverse::MorphTo(morph.hold));
+        }
         match self.kind {
             Kind::Has(_) => N::__inverse(TypeId::of::<P>(), self.related_column)?
                 .downcast_ref::<&'static dyn AnyRelation<N, P>>()
-                .copied(),
+                .copied()
+                .map(Inverse::BelongsTo),
             Kind::BelongsTo(_) | Kind::BelongsToMany(_) => None,
         }
     }
+}
+
+/// Whether `query` returns a row whose `through` column holds `parent_column`, a column of the
+/// outer query's `parent_table`, as a correlated `exists` subquery.
+pub(super) fn correlated<N>(
+    mut query: Builder<N>,
+    mut through: Expr,
+    parent_table: &str,
+    parent_column: Expr,
+) -> Condition {
+    // A self-relation's subquery reads the outer query's table, so it names it differently, and
+    // the outer table's columns stay correlated.
+    let parent = TableName::parse(parent_table);
+    if matches!(&query.select.from.0, SourceKind::Table { name, alias: None } if *name == parent) {
+        static ALIASES: AtomicU64 = AtomicU64::new(0);
+        let alias = format!("laravel_reserved_{}", ALIASES.fetch_add(1, Ordering::Relaxed));
+        let table: Vec<String> = parent_table.split('.').map(str::to_owned).collect();
+        let requalify = Requalify {
+            table: &table,
+            alias: &alias,
+        };
+        requalify.select(&mut query.select);
+        requalify.expr(&mut through);
+        query.select.from = Source::from(format!("{parent_table} as {alias}"));
+    }
+
+    exists(query.filter(through.eq(parent_column)))
 }
 
 /// The rows of `query` whose `through` column holds one of `keys`, each with that key and its join

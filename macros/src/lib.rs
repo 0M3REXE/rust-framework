@@ -42,6 +42,7 @@ mod mailable;
 mod middleware;
 mod migrations;
 mod model;
+mod morph;
 mod notification;
 mod once;
 mod policy;
@@ -127,6 +128,11 @@ pub fn model(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn factory(args: TokenStream, input: TokenStream) -> TokenStream {
     attribute(args, input, factory::expand)
+}
+
+#[proc_macro_attribute]
+pub fn morph(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(args, input, |NoArguments, item| morph::expand(item))
 }
 
 #[proc_macro_attribute]

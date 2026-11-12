@@ -5,6 +5,7 @@ use std::panic::Location;
 
 use super::lifecycle::{Changes, Updated, fire};
 use super::loaded::Slot;
+use super::morph::{IntoMorph, MorphField, MorphSlot};
 use super::query::{__query, key_is};
 use super::write::{Assignments, FillValue, key_of};
 use super::{Column, Fill, ForeignKey, Model};
@@ -92,6 +93,17 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
         self.parents
             .push(Box::new(move |model| field(model).fill(vec![(loaded, ())], relation)));
         self.set(foreign, F::__from_key(owner.get(parent).clone()))
+    }
+
+    /// Set the type and key columns of the `#[morph_to]` relation `K` to `value`'s, and put
+    /// `value` into the relation's field.
+    pub fn morph_to<K: MorphField<Parent = M>>(mut self, value: impl IntoMorph<K::Enum>) -> Self {
+        let value = value.__morph();
+        let (morph, key) = super::morph::columns::<K>(&value);
+        self.parents.push(Box::new(move |model| {
+            MorphSlot::fill(K::field(model), Some(value), K::NAME)
+        }));
+        self.set(K::TYPE, morph).set(K::ID, key)
     }
 
     /// Add `amount` to `column`, as `column = column + amount` in the database, and to the model.

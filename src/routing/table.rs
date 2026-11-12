@@ -18,8 +18,9 @@ use super::assets::{Assets, ServeAssets};
 use super::dispatch::DomainParams;
 use super::domain::Domain;
 use super::handler::{HandlerId, RouteHandler};
+use super::model::__Parameter;
 use super::pattern::{Placeholder, Segment, encode_text};
-use super::router::{ANY, Route, Target, method_filter};
+use super::router::{ANY, Route, ScopedBindings, Target, method_filter};
 use super::url::{Params, encode_segment};
 use crate::context::Context;
 use crate::error::{Error, Result, abort};
@@ -51,7 +52,7 @@ struct RouteIdentity {
     domain: Option<String>,
     group: Option<Group>,
     head: Option<Arc<Head>>,
-    scoped_bindings: bool,
+    scoped_bindings: ScopedBindings,
     fields: Vec<(String, String)>,
     location: &'static Location<'static>,
 }
@@ -115,10 +116,16 @@ impl CurrentRoute {
         self.route.group
     }
 
-    /// Whether a model that a parameter names must belong to the models that earlier parameters
-    /// name. See [`Route::without_scoped_bindings`](super::Route::without_scoped_bindings).
-    pub(crate) fn scopes_bindings(&self) -> bool {
-        self.route.scoped_bindings
+    /// Whether the model that `param` names must belong to the model of the parameter before it:
+    /// when the route calls [`scope_bindings`](super::Route::scope_bindings), or when the parameter
+    /// has a custom key, such as `{post:slug}`, and the route doesn't call
+    /// [`without_scoped_bindings`](super::Route::without_scoped_bindings).
+    pub(crate) fn scopes_binding(&self, param: &__Parameter) -> bool {
+        match self.route.scoped_bindings {
+            ScopedBindings::CustomKeys => param.field.is_some(),
+            ScopedBindings::All => true,
+            ScopedBindings::None => false,
+        }
     }
 
     /// The field that route model binding finds the parameter `name`'s model by, when the URI
@@ -690,7 +697,7 @@ fn compile_route(route: &Route, middleware: &MiddlewareConfig, boundary: &Respon
         domain: route.domain.clone(),
         group: route.group,
         head: (!route.head.is_empty()).then(|| Arc::new(route.head.clone())),
-        scoped_bindings: !route.unscoped_bindings,
+        scoped_bindings: route.scoped_bindings,
         fields: super::pattern::fields(&route.uri),
         location: route.location,
     });

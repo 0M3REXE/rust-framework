@@ -73,10 +73,25 @@ enum Kind {
     HasOne,
     HasMany,
     BelongsToMany,
+    MorphTo,
+    MorphOne,
+    MorphMany,
+    MorphToMany,
+    MorphedByMany,
 }
 
 impl Kind {
-    const ALL: [Self; 4] = [Self::BelongsTo, Self::HasOne, Self::HasMany, Self::BelongsToMany];
+    const ALL: [Self; 9] = [
+        Self::BelongsTo,
+        Self::HasOne,
+        Self::HasMany,
+        Self::BelongsToMany,
+        Self::MorphTo,
+        Self::MorphOne,
+        Self::MorphMany,
+        Self::MorphToMany,
+        Self::MorphedByMany,
+    ];
 
     fn of(field: &Field) -> Option<(Self, &syn::Attribute)> {
         field
@@ -97,6 +112,11 @@ impl Kind {
             Self::HasOne => "has_one",
             Self::HasMany => "has_many",
             Self::BelongsToMany => "belongs_to_many",
+            Self::MorphTo => "morph_to",
+            Self::MorphOne => "morph_one",
+            Self::MorphMany => "morph_many",
+            Self::MorphToMany => "morph_to_many",
+            Self::MorphedByMany => "morphed_by_many",
         }
     }
 
@@ -106,6 +126,11 @@ impl Kind {
             Self::HasOne => "HasOne",
             Self::HasMany => "HasMany",
             Self::BelongsToMany => "BelongsToMany",
+            Self::MorphTo => "MorphTo",
+            Self::MorphOne => "MorphOne",
+            Self::MorphMany => "MorphMany",
+            Self::MorphToMany => "MorphToMany",
+            Self::MorphedByMany => "MorphedByMany",
         }
     }
 
@@ -114,7 +139,26 @@ impl Kind {
             Self::BelongsTo => &["foreign_key", "owner_key"],
             Self::HasOne | Self::HasMany => &["foreign_key", "local_key"],
             Self::BelongsToMany => &["table", "parent_column", "related_column"],
+            Self::MorphTo => &[],
+            Self::MorphOne | Self::MorphMany => &["local_key"],
+            Self::MorphToMany => &["related_column"],
+            Self::MorphedByMany => &["parent_column"],
         }
+    }
+
+    /// Whether the attribute names the relation's morph columns with a path, as in
+    /// `#[morph_many(Comment::commentable)]` and `#[morph_to_many(Tagging::taggable)]`.
+    const fn names_morph(self) -> bool {
+        matches!(
+            self,
+            Self::MorphOne | Self::MorphMany | Self::MorphToMany | Self::MorphedByMany
+        )
+    }
+
+    /// Whether the relation links its rows through a join table, and its method returns a
+    /// `ManyToMany`.
+    const fn is_many_to_many(self) -> bool {
+        matches!(self, Self::BelongsToMany | Self::MorphToMany | Self::MorphedByMany)
     }
 }
 
@@ -132,7 +176,10 @@ pub(crate) struct Relation {
     /// The `#[belongs_to_many]` field's join row, such as `Membership` in
     /// `BelongsToMany<Role, Membership>`.
     join: Option<TokenStream>,
-    options: Vec<(String, LitStr)>,
+    options: Options,
+    /// The related model's `#[morph_to]` relation that a `#[morph_one]` or `#[morph_many]`
+    /// attribute names, such as `Comment::commentable`.
+    morph_to: Option<TokenStream>,
     serde: Serde,
 }
 
@@ -160,7 +207,7 @@ impl Relation {
         let Some((kind, attr)) = Kind::of(field) else {
             return Ok(None);
         };
-        let options = options(kind, attr)?;
+        let (options, morph_to) = options(kind, attr)?;
         if field.attrs.iter().filter(|attr| Kind::of_attr(attr).is_some()).count() > 1 {
             return Err(syn::Error::new_spanned(
                 &field.ty,
@@ -193,6 +240,7 @@ impl Relation {
             optional,
             join,
             options,
+            morph_to,
             serde,
         }))
     }
@@ -258,6 +306,9 @@ impl Relation {
             related,
             ..
         } = self;
+        if self.kind == Kind::MorphTo {
+            return self.expand_morph_to(model, columns);
+        }
         let definition = self.definition(model, columns, key)?;
         let field = ident.unraw().to_string();
         let static_name = self.static_name(model);
@@ -274,7 +325,7 @@ impl Relation {
             #lint
             static #static_name: &'static dyn #relation = &#definition;
         };
-        let method = if self.kind == Kind::BelongsToMany {
+        let method = if self.kind.is_many_to_many() {
             let doc =
                 format!("The `{field}` relation: a query of the related models, and the writes to its join table.");
             let join = self.join.clone().unwrap_or_else(|| quote!(()));
@@ -350,7 +401,27 @@ impl Relation {
                 };
                 (setter, Some(update))
             }
-            Kind::HasOne => {
+            Kind::MorphTo => {
+                let marker = self.marker(model);
+                let doc = format!(
+                    "Set the type and key columns of `{field}` to the model's, and hold the model in `{field}`."
+                );
+                let enumeration = &self.related;
+                let setter = quote! {
+                    #[doc = #doc]
+                    #vis fn #ident(self, #ident: impl ::laravel::model::IntoMorphParent<#enumeration>) -> Self {
+                        Self(self.0.morph_to::<#marker>(#ident))
+                    }
+                };
+                let update = quote! {
+                    #[doc = #doc]
+                    #vis fn #ident(self, #ident: impl ::laravel::model::IntoMorph<#enumeration>) -> Self {
+                        Self(self.0.morph_to::<#marker>(#ident))
+                    }
+                };
+                (setter, Some(update))
+            }
+            Kind::HasOne | Kind::MorphOne => {
                 let doc = format!("Create the `{field}` model after the row.");
                 let setter = quote! {
                     #[doc = #doc]
@@ -360,7 +431,7 @@ impl Relation {
                 };
                 (setter, None)
             }
-            Kind::HasMany | Kind::BelongsToMany => {
+            Kind::HasMany | Kind::BelongsToMany | Kind::MorphMany | Kind::MorphToMany | Kind::MorphedByMany => {
                 let doc = format!("Create the `{field}` models after the row.");
                 let setter = quote! {
                     #[doc = #doc]
@@ -394,9 +465,9 @@ impl Relation {
     pub(crate) fn markers(&self, model: &Ident) -> Vec<Marker> {
         let markers = match self.kind {
             Kind::BelongsTo => vec!["__BelongsTo"],
-            Kind::HasOne => vec!["__Has"],
-            Kind::HasMany => vec!["__Has", "__HasMany"],
-            Kind::BelongsToMany => vec![],
+            Kind::HasOne | Kind::MorphOne => vec!["__Has"],
+            Kind::HasMany | Kind::MorphMany => vec!["__Has", "__HasMany"],
+            Kind::BelongsToMany | Kind::MorphTo | Kind::MorphToMany | Kind::MorphedByMany => vec![],
         };
         let related = &self.related;
         // The path's segments without its leading `crate`, `self`, and `super`, so `User` and
@@ -421,15 +492,121 @@ impl Relation {
             .collect()
     }
 
+    /// A `#[morph_to]` relation's marker type, which carries its columns and field, and its
+    /// method, which returns a `MorphQuery` of the marker.
+    fn expand_morph_to(
+        &self,
+        model: &Ident,
+        columns: &[Column],
+    ) -> syn::Result<(TokenStream, TokenStream, TokenStream)> {
+        let Self {
+            ident,
+            vis,
+            ty,
+            related,
+            ..
+        } = self;
+        let (morph, key) = self.morph_columns(columns)?;
+        let marker = self.marker(model);
+        let name = self.name(model);
+        let (morph_ident, morph_ty) = (&morph.ident, &morph.ty);
+        let (key_ident, key_ty) = (&key.ident, &key.ty);
+        let field = ident.unraw().to_string();
+        let definition = quote! {
+            #[doc(hidden)]
+            #[derive(::core::clone::Clone, ::core::marker::Copy)]
+            #[expect(non_camel_case_types, reason = "named as the model and field are written")]
+            #vis struct #marker;
+
+            impl ::laravel::model::MorphField for #marker {
+                type Parent = #model;
+                type Enum = #related;
+                type Type = #morph_ty;
+                type Id = #key_ty;
+                type Slot = #ty;
+
+                const NAME: &'static str = #name;
+                const TYPE: ::laravel::model::Column<#model, #morph_ty> = #model::#morph_ident;
+                const ID: ::laravel::model::Column<#model, #key_ty> = #model::#key_ident;
+
+                fn field(__laravel_parent: &mut #model) -> &mut #ty {
+                    &mut __laravel_parent.#ident
+                }
+            }
+        };
+        let doc = format!("The `{field}` relation: the model it refers to.");
+        let method = quote! {
+            #[doc = #doc]
+            #vis fn #ident(&self) -> ::laravel::model::MorphQuery<#marker> {
+                ::laravel::model::MorphQuery::__new(self)
+            }
+        };
+
+        Ok((definition, method, TokenStream::new()))
+    }
+
+    /// The marker type of a `#[morph_to]` relation.
+    fn marker(&self, model: &Ident) -> Ident {
+        format_ident!("__laravel_morph_{model}_{}", self.ident.unraw().to_string())
+    }
+
+    /// A `#[morph_to]` relation's type and key columns, such as `commentable_type` and
+    /// `commentable_id`, checked against whether the relation can be empty.
+    fn morph_columns<'a>(&self, columns: &'a [Column]) -> syn::Result<(&'a Column, &'a Column)> {
+        let field = self.ident.unraw().to_string();
+        let find = |suffix: &str| {
+            let name = format!("{field}_{suffix}");
+            let column = columns
+                .iter()
+                .find(|column| column.ident.unraw() == name)
+                .ok_or_else(|| {
+                    syn::Error::new(
+                        self.ident.span(),
+                        format!(
+                            "`#[morph_to]` on `{field}` needs the fields `{field}_type` and `{field}_id`; add `{name}`"
+                        ),
+                    )
+                })?;
+            match (self.optional, column.optional) {
+                (false, true) => Err(syn::Error::new_spanned(
+                    &self.ty,
+                    format!(
+                        "`{name}` is an `Option`, so `{field}` can be empty; declare the field `MorphTo<Option<{}>>`",
+                        self.related_name
+                    ),
+                )),
+                (true, false) => Err(syn::Error::new_spanned(
+                    &self.ty,
+                    format!(
+                        "`{name}` isn't an `Option`, so `{field}` always has a row; declare the field `MorphTo<{}>`",
+                        self.related_name
+                    ),
+                )),
+                _ => Ok(column),
+            }
+        };
+        Ok((find("type")?, find("id")?))
+    }
+
     fn static_name(&self, model: &Ident) -> Ident {
         format_ident!("__LARAVEL_{model}_{}", self.ident.unraw().to_string())
     }
 
-    /// The column that a `#[belongs_to]` relation's setter sets.
-    pub(crate) fn sets_column<'a>(&self, columns: &'a [Column]) -> Option<&'a Column> {
+    /// The columns that a `#[belongs_to]` or `#[morph_to]` relation's setter sets.
+    pub(crate) fn sets_columns<'a>(&self, columns: &'a [Column]) -> Vec<&'a Column> {
         match self.kind {
-            Kind::BelongsTo => self.foreign_key(columns).ok(),
-            Kind::HasOne | Kind::HasMany | Kind::BelongsToMany => None,
+            Kind::BelongsTo => self.foreign_key(columns).into_iter().collect(),
+            Kind::MorphTo => self
+                .morph_columns(columns)
+                .map(|(morph, key)| vec![morph, key])
+                .unwrap_or_default(),
+            Kind::HasOne
+            | Kind::HasMany
+            | Kind::BelongsToMany
+            | Kind::MorphOne
+            | Kind::MorphMany
+            | Kind::MorphToMany
+            | Kind::MorphedByMany => Vec::new(),
         }
     }
 
@@ -488,7 +665,7 @@ impl Relation {
                     )
                 }
             }
-            Kind::HasOne | Kind::HasMany => {
+            Kind::HasOne | Kind::HasMany | Kind::MorphOne | Kind::MorphMany => {
                 let local = match self.option("local_key") {
                     Some(local) => columns
                         .iter()
@@ -505,11 +682,76 @@ impl Relation {
                 let local_name = &local.name;
                 let local_ty = &local.ty;
                 let parent_key = key_of(local);
-                quote! {
-                    ::laravel::model::Definition::<#model, #related, #local_ty, #ty>::has(
-                        #name, #local_name, #parent_key, #related::#foreign, #field,
-                    )
+                match &self.morph_to {
+                    Some(morph_to) => {
+                        let pair = quote_spanned! {morph_to.span()=>
+                            ::laravel::model::__morph_pair::<#related, #model, _>(#morph_to)
+                        };
+                        quote! {
+                            ::laravel::model::Definition::<#model, #related, #local_ty, #ty>::morph(
+                                #name, #local_name, #parent_key, #pair, #field,
+                            )
+                        }
+                    }
+                    None => quote! {
+                        ::laravel::model::Definition::<#model, #related, #local_ty, #ty>::has(
+                            #name, #local_name, #parent_key, #related::#foreign, #field,
+                        )
+                    },
                 }
+            }
+            Kind::MorphTo => unreachable!("`expand_morph_to` declares a `#[morph_to]` relation"),
+            Kind::MorphToMany | Kind::MorphedByMany => {
+                let path = self.morph_to.as_ref().expect("`options` requires the path");
+                let model_trait = quote!(::laravel::model::Model);
+                let option = |name: &str, default: String| {
+                    let value = self.option(name).map_or(default, LitStr::value);
+                    LitStr::new(&value, ident.span())
+                };
+                // The model whose morph name the rows hold: this one for `#[morph_to_many]`, the
+                // related one for `#[morphed_by_many]`.
+                let morphed = if self.kind == Kind::MorphToMany {
+                    quote!(#model)
+                } else {
+                    quote!(#related)
+                };
+                let own = quote!(__LARAVEL_PAIR.id_column);
+                let (parent_column, related_column) = if self.kind == Kind::MorphToMany {
+                    let related_column = option("related_column", format!("{related_name}_id"));
+                    (own, quote!(#related_column))
+                } else {
+                    let parent_column = option("parent_column", format!("{parent}_id"));
+                    (quote!(#parent_column), own)
+                };
+                let pair = match &self.join {
+                    Some(join) => {
+                        quote_spanned!(path.span()=> ::laravel::model::__join_morph_of::<#join, #morphed, _>(#path))
+                    }
+                    None => quote_spanned!(path.span()=> ::laravel::model::__join_morph::<#morphed, _>(#path)),
+                };
+                let key_ident = &key.ident;
+                quote! {{
+                    const __LARAVEL_PAIR: ::laravel::model::JoinMorphPair = #pair;
+                    ::laravel::model::Definition::<#model, #related, <#model as #model_trait>::Key, #ty>::belongs_to_many(
+                        #name,
+                        ::laravel::model::JoinTable {
+                            table: __LARAVEL_PAIR.table,
+                            parent_column: #parent_column,
+                            related_column: #related_column,
+                            columns: __LARAVEL_PAIR.columns,
+                            created_at: __LARAVEL_PAIR.created_at,
+                            updated_at: __LARAVEL_PAIR.updated_at,
+                            morph: ::core::option::Option::Some(::laravel::model::JoinMorph {
+                                column: __LARAVEL_PAIR.type_column,
+                                name: <#morphed as #model_trait>::META.morph,
+                            }),
+                        },
+                        <#model as #model_trait>::META.key.name(),
+                        |__laravel_model| ::core::option::Option::Some(&__laravel_model.#key_ident),
+                        <#related as #model_trait>::META.key.name(),
+                        #field,
+                    )
+                }}
             }
             Kind::BelongsToMany => {
                 let option = |name: &str, default: String| {
@@ -568,6 +810,7 @@ impl Relation {
                             columns: #columns,
                             created_at: #created_at,
                             updated_at: #updated_at,
+                            morph: ::core::option::Option::None,
                         },
                         <#model as #model_trait>::META.key.name(),
                         |__laravel_model| ::core::option::Option::Some(&__laravel_model.#key_ident),
@@ -582,7 +825,14 @@ impl Relation {
     /// The hidden method that scopes a nested route binding through this relation, and the
     /// registration that lets the child's binding find it: the parent's query of its related rows,
     /// or, for a `#[belongs_to]`, the child's rows whose foreign key holds the parent's key.
-    pub(crate) fn route_scope(&self, model: &Ident, columns: &[Column]) -> syn::Result<(TokenStream, TokenStream)> {
+    pub(crate) fn route_scope(
+        &self,
+        model: &Ident,
+        columns: &[Column],
+    ) -> syn::Result<Option<(TokenStream, TokenStream)>> {
+        if self.kind == Kind::MorphTo {
+            return Ok(None);
+        }
         let field = self.ident.unraw().to_string();
         let related = &self.related;
         let method = format_ident!("__laravel_route_scope_{field}");
@@ -633,7 +883,7 @@ impl Relation {
             }
         };
 
-        Ok((method_tokens, registration))
+        Ok(Some((method_tokens, registration)))
     }
 
     /// The related model's column that a `#[belongs_to]` relation's foreign key holds.
@@ -687,14 +937,43 @@ impl Relation {
     }
 }
 
-/// The options of a relation attribute, such as `#[has_many(foreign_key = "author_id")]`.
-fn options(kind: Kind, attr: &syn::Attribute) -> syn::Result<Vec<(String, LitStr)>> {
-    let mut options: Vec<(String, LitStr)> = Vec::new();
+/// A relation attribute's options, each with its value.
+type Options = Vec<(String, LitStr)>;
+
+/// The options of a relation attribute, such as `#[has_many(foreign_key = "author_id")]`, and the
+/// `#[morph_to]` relation that a `#[morph_one]` or `#[morph_many]` attribute names first, such as
+/// `Comment::commentable`.
+fn options(kind: Kind, attr: &syn::Attribute) -> syn::Result<(Options, Option<TokenStream>)> {
+    let mut options: Options = Vec::new();
+    let mut morph_to = None;
+    let missing = || {
+        let message = match kind {
+            Kind::MorphToMany | Kind::MorphedByMany => format!(
+                "`#[{0}]` names the join row's `MorphKey` field, as in `#[{0}(Tagging::taggable)]`",
+                kind.attribute()
+            ),
+            _ => format!(
+                "`#[{0}]` names the related model's `#[morph_to]` relation, as in `#[{0}(Comment::commentable)]`",
+                kind.attribute()
+            ),
+        };
+        syn::Error::new_spanned(attr, message)
+    };
     if let Meta::Path(_) = attr.meta {
-        return Ok(options);
+        if kind.names_morph() {
+            return Err(missing());
+        }
+        return Ok((options, morph_to));
     }
     attr.parse_nested_meta(|meta| {
+        if kind.names_morph() && morph_to.is_none() && options.is_empty() && !meta.input.peek(Token![=]) {
+            morph_to = Some(meta.path.to_token_stream());
+            return Ok(());
+        }
         let option = meta.path.get_ident().map(ToString::to_string).unwrap_or_default();
+        if kind.options().is_empty() {
+            return Err(meta.error(format!("`#[{}]` takes no options", kind.attribute())));
+        }
         if !kind.options().contains(&option.as_str()) {
             let names: Vec<String> = kind.options().iter().map(|name| format!("`{name}`")).collect();
             return Err(meta.error(format!("`#[{}]` takes {}", kind.attribute(), names.join(", "))));
@@ -705,8 +984,11 @@ fn options(kind: Kind, attr: &syn::Attribute) -> syn::Result<Vec<(String, LitStr
         options.push((option, meta.value()?.parse()?));
         Ok(())
     })?;
+    if kind.names_morph() && morph_to.is_none() {
+        return Err(missing());
+    }
 
-    Ok(options)
+    Ok((options, morph_to))
 }
 
 /// Fail for `#[serde(rename)]`, which serde ignores on the flattened field that holds a relation.
@@ -731,15 +1013,20 @@ fn reject_rename(field: &Field, name: &str) -> syn::Result<()> {
 fn related(ty: &Type, kind: Kind) -> syn::Result<(TokenStream, String, bool)> {
     let wrong = || {
         let expected = match kind {
-            Kind::BelongsTo | Kind::HasOne => format!("`{0}<Model>` or `{0}<Option<Model>>`", kind.field_type()),
-            Kind::HasMany => format!("`{}<Model>`", kind.field_type()),
-            Kind::BelongsToMany => format!("`{0}<Model>` or `{0}<Model, JoinRow>`", kind.field_type()),
+            Kind::BelongsTo | Kind::HasOne | Kind::MorphOne => {
+                format!("`{0}<Model>` or `{0}<Option<Model>>`", kind.field_type())
+            }
+            Kind::MorphTo => format!("`{0}<MorphEnum>` or `{0}<Option<MorphEnum>>`", kind.field_type()),
+            Kind::HasMany | Kind::MorphMany => format!("`{}<Model>`", kind.field_type()),
+            Kind::BelongsToMany | Kind::MorphToMany | Kind::MorphedByMany => {
+                format!("`{0}<Model>` or `{0}<Model, JoinRow>`", kind.field_type())
+            }
         };
         syn::Error::new_spanned(ty, format!("a `#[{}]` field's type is {expected}", kind.attribute()))
     };
     let inner = syntax::type_argument(ty, kind.field_type()).ok_or_else(wrong)?;
     let (related, optional) = match syntax::option_inner(inner) {
-        Some(_) if matches!(kind, Kind::HasMany | Kind::BelongsToMany) => return Err(wrong()),
+        Some(_) if matches!(kind, Kind::HasMany | Kind::MorphMany) || kind.is_many_to_many() => return Err(wrong()),
         Some(related) => (related, true),
         None => (inner, false),
     };
@@ -767,11 +1054,11 @@ fn join_row(ty: &Type, kind: Kind) -> syn::Result<Option<TokenStream>> {
         return Ok(None);
     };
     match (kind, argument) {
-        (Kind::BelongsToMany, syn::GenericArgument::Type(join)) => Ok(Some(join.to_token_stream())),
+        (kind, syn::GenericArgument::Type(join)) if kind.is_many_to_many() => Ok(Some(join.to_token_stream())),
         _ => Err(syn::Error::new_spanned(
             argument,
             format!(
-                "only a `#[belongs_to_many]` field takes a second type parameter, its join row; a `#[{}]` field's type is `{}<Model>`",
+                "only a many-to-many field takes a second type parameter, its join row; a `#[{}]` field's type is `{}<Model>`",
                 kind.attribute(),
                 kind.field_type()
             ),

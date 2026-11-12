@@ -155,39 +155,55 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
                 route.get("/people/{person}", show_person);
                 route.put("/blog-posts/{blog_post}", retitle);
                 route.get("/posts/{blog_post}", |post: BlogPost| async move { post.title });
-                route.get("/users/{user}/posts/{blog_post}", user_post);
-                route
-                    .get("/unscoped/users/{user}/posts/{blog_post}", user_post)
-                    .without_scoped_bindings();
-                route.without_scoped_bindings().prefix("/archive").group(|route| {
+                route.get("/users/{user}/posts/{blog_post}", user_post).scope_bindings();
+                route.get("/any/users/{user}/posts/{blog_post}", user_post);
+                route.scope_bindings().prefix("/scoped").group(|route| {
                     route.get("/users/{user}/posts/{blog_post}", user_post);
+                    route
+                        .get("/unscoped/users/{user}/posts/{blog_post}", user_post)
+                        .without_scoped_bindings();
+                });
+                route.without_scoped_bindings().prefix("/archive").group(|route| {
+                    route.get(
+                        "/emails/{user:email}/posts/{blog_post:title}",
+                        |user: User, post: BlogPost| async move { format!("{}: {}", user.name, post.title) },
+                    );
+                    route
+                        .get("/scoped/users/{user}/posts/{blog_post}", user_post)
+                        .scope_bindings();
                 });
                 route.get("/emails/{user:email}", show_author);
                 route.get("/emails/{user:email}/posts/{blog_post:title}", author_post);
                 route.get("/nicknames/{user:nickname}", |user: User| async move { user.name });
                 route.get("/joined/{user:created_at}", |user: User| async move { user.name });
                 route.get("/missing/{user:handle}", |user: User| async move { user.name });
-                route.get("/teams/{team}/members/{user}", |team: Team, user: User| async move {
-                    format!("{}: {}", team.name, user.name)
-                });
-                route.get(
-                    "/teams/{team}/projects/{project}",
-                    |team: Team, project: Project| async move { format!("{}: {}", team.name, project.name) },
-                );
-                route.get("/teams/{team}/tasks/{task}", |request: Request| async move {
-                    request.model::<Project>("task").await.map(|task| task.name)
-                });
-                route.get(
-                    "/authors/{author}/posts/{post}",
-                    |post: Post, request: Request| async move {
-                        let author: User = request.model("author").await?;
+                route.scope_bindings().group(|route| {
+                    route.get("/teams/{team}/members/{user}", |team: Team, user: User| async move {
+                        format!("{}: {}", team.name, user.name)
+                    });
+                    route.get(
+                        "/teams/{team}/projects/{project}",
+                        |team: Team, project: Project| async move { format!("{}: {}", team.name, project.name) },
+                    );
+                    route.get("/teams/{team}/tasks/{task}", |request: Request| async move {
+                        request.model::<Project>("task").await.map(|task| task.name)
+                    });
+                    route.get(
+                        "/authors/{author}/posts/{post}",
+                        |post: Post, request: Request| async move {
+                            let author: User = request.model("author").await?;
 
-                        Ok::<_, laravel::Error>(format!("{}: {}", author.name, post.title))
-                    },
-                );
+                            Ok::<_, laravel::Error>(format!("{}: {}", author.name, post.title))
+                        },
+                    );
+                    route.get(
+                        "/people/{person}/badges/{badge}",
+                        |person: Person, badge: Badge| async move { format!("{}: {}", person.slug, badge.name) },
+                    );
+                });
                 route.get(
-                    "/people/{person}/badges/{badge}",
-                    |person: Person, badge: Badge| async move { format!("{}: {}", person.slug, badge.name) },
+                    "/any/teams/{team}/members/{user}",
+                    |team: Team, user: User| async move { format!("{}: {}", team.name, user.name) },
                 );
             });
         })
@@ -1569,14 +1585,21 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
     app.get("/users/1/posts/3").await.assert_not_found();
     app.get("/users/3/posts/1").await.assert_not_found();
     app.get("/posts/2").await.assert_ok().assert_see("Abigail's post");
-    app.get("/unscoped/users/1/posts/2")
+    app.get("/any/users/1/posts/2")
         .await
         .assert_ok()
         .assert_see("Taylor: Abigail's post");
-    app.get("/archive/users/1/posts/2")
+    app.get("/scoped/users/1/posts/2").await.assert_not_found();
+    app.get("/scoped/users/1/posts/1").await.assert_ok();
+    app.get("/scoped/unscoped/users/1/posts/2")
         .await
         .assert_ok()
         .assert_see("Taylor: Abigail's post");
+    app.get("/archive/emails/taylor@laravel.com/posts/Abigail's%20post")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Abigail's post");
+    app.get("/archive/scoped/users/1/posts/2").await.assert_not_found();
     app.get("/people/ada/badges/1")
         .await
         .assert_ok()
@@ -1750,6 +1773,10 @@ async fn a_nested_model_binds_through_the_parents_relationships() -> laravel::Re
     app.get("/teams/1/members/2").await.assert_not_found();
     app.get("/teams/2/members/1").await.assert_not_found();
     app.get("/teams/3/members/1").await.assert_not_found();
+    app.get("/any/teams/2/members/1")
+        .await
+        .assert_ok()
+        .assert_see("Forge: Taylor");
 
     app.get("/teams/1/projects/1")
         .await

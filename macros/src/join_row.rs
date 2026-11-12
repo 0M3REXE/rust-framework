@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
@@ -71,16 +71,44 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let laravel = quote!(::laravel::model);
     let values = format_ident!("{name}Values");
     let selected = |name: &LitStr| LitStr::new(&format!("{PREFIX}{}", name.value()), name.span());
-    let entries = columns.iter().map(|column| {
-        let column_name = &column.name;
-        let selected = selected(column_name);
-        let required = !column.optional && !column.default && !is_timestamp(column) && column.name.value() != "id";
-        quote!(#laravel::JoinColumn { name: #column_name, selected: #selected, required: #required })
-    });
-    let decoded = columns.iter().map(|Column { ident, ty, name, .. }| {
-        let selected = selected(name);
-        quote_spanned!(ty.span()=> #ident: __laravel_row.try_get::<#ty>(#selected)?)
-    });
+    let morphs = columns
+        .iter()
+        .filter_map(|column| MorphKey::of(column, name).transpose())
+        .collect::<syn::Result<Vec<_>>>()?;
+    let columns: Vec<&Column> = columns
+        .iter()
+        .filter(|column| !morphs.iter().any(|morph| morph.ident == column.ident))
+        .collect();
+    let entries = columns
+        .iter()
+        .map(|column| {
+            let column_name = &column.name;
+            let selected = selected(column_name);
+            let required = !column.optional && !column.default && !is_timestamp(column) && column.name.value() != "id";
+            quote!(#laravel::JoinColumn { name: #column_name, selected: #selected, required: #required })
+        })
+        .chain(morphs.iter().flat_map(|morph| {
+            [&morph.type_column, &morph.id_column].map(|column_name| {
+                let selected = selected(column_name);
+                quote!(#laravel::JoinColumn { name: #column_name, selected: #selected, required: false })
+            })
+        }));
+    let decoded = columns
+        .iter()
+        .map(|Column { ident, ty, name, .. }| {
+            let selected = selected(name);
+            quote_spanned!(ty.span()=> #ident: __laravel_row.try_get::<#ty>(#selected)?)
+        })
+        .chain(morphs.iter().map(|morph| {
+            let MorphKey {
+                ident,
+                type_column,
+                id_column,
+                ..
+            } = morph;
+            let (type_selected, id_selected) = (selected(type_column), selected(id_column));
+            quote!(#ident: #laravel::MorphKey::__decode(__laravel_row, #type_selected, #id_selected)?)
+        }));
     let stamp = |field: &str| match columns.iter().find(|column| column.ident == field) {
         Some(column) => {
             let column_name = &column.name;
@@ -114,6 +142,47 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         "Values for a `{}` row, which [`{name}::values`] starts, and which a relation's `attach`, `sync`, `toggle`, and `update_join_row` take.",
         table.value()
     );
+    let morph_constants = morphs.iter().map(|morph| {
+        let MorphKey {
+            ident,
+            marker,
+            type_column,
+            id_column,
+            ..
+        } = morph;
+        let doc = format!(
+            "The `{}` and `{}` columns of `{}`, which `#[morph_to_many]` and `#[morphed_by_many]` name.",
+            type_column.value(),
+            id_column.value(),
+            table.value()
+        );
+        quote! {
+            #[doc = #doc]
+            #[expect(non_upper_case_globals, reason = "a column's constant is named after its field")]
+            #vis const #ident: #laravel::JoinMorphColumns<#marker> = #laravel::JoinMorphColumns::__new();
+        }
+    });
+    let markers = morphs.iter().map(|morph| {
+        let MorphKey {
+            enumeration,
+            marker,
+            type_column,
+            id_column,
+            ..
+        } = morph;
+        quote! {
+            #[doc(hidden)]
+            #[expect(non_camel_case_types, reason = "named as the join row and field are written")]
+            #vis struct #marker;
+
+            impl #laravel::JoinMorphField for #marker {
+                type Row = #name;
+                type Enum = #enumeration;
+                const TYPE: &'static str = #type_column;
+                const ID: &'static str = #id_column;
+            }
+        }
+    });
     let setters = columns.iter().map(|Column { ident, ty, name, .. }| {
         let doc = format!("Set `{}`.", name.value());
         quote_spanned! {ty.span()=>
@@ -147,8 +216,12 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             type Values = #laravel::JoinValues<Self>;
         }
 
+        #(#markers)*
+
         impl #name {
             #(#constants)*
+
+            #(#morph_constants)*
 
             #[doc = #values_doc]
             #vis fn values() -> #values {
@@ -177,6 +250,47 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
         }
     })
+}
+
+/// A `MorphKey<Taggable>` field, such as `taggable`, which reads the `taggable_type` and
+/// `taggable_id` columns.
+struct MorphKey {
+    ident: syn::Ident,
+    enumeration: TokenStream,
+    marker: syn::Ident,
+    type_column: LitStr,
+    id_column: LitStr,
+}
+
+impl MorphKey {
+    fn of(column: &Column, row: &syn::Ident) -> syn::Result<Option<Self>> {
+        let ty: syn::Type = syn::parse2(column.ty.clone())?;
+        if let Some(inner) = syntax::option_inner(&ty)
+            && syntax::type_argument(inner, "MorphKey").is_some()
+        {
+            return Err(syn::Error::new_spanned(
+                &column.ty,
+                "a join row's `MorphKey` field can't be an `Option`; every row of a morph join table links a model",
+            ));
+        }
+        let Some(enumeration) = syntax::type_argument(&ty, "MorphKey") else {
+            return Ok(None);
+        };
+        let field = column.ident.unraw().to_string();
+        if column.name.value() != field {
+            return Err(syn::Error::new_spanned(
+                &column.name,
+                format!("a `MorphKey` field reads `{field}_type` and `{field}_id`; rename the field instead"),
+            ));
+        }
+        Ok(Some(Self {
+            ident: column.ident.clone(),
+            enumeration: enumeration.to_token_stream(),
+            marker: format_ident!("__laravel_join_morph_{row}_{field}"),
+            type_column: LitStr::new(&format!("{field}_type"), column.ident.span()),
+            id_column: LitStr::new(&format!("{field}_id"), column.ident.span()),
+        }))
+    }
 }
 
 fn is_timestamp(column: &Column) -> bool {
