@@ -284,8 +284,11 @@ pub struct MassUpdateBuilder<M: Model> {
     values: Assignments<M>,
     /// The columns to add to or subtract from in the database after the values are set, as a
     /// model's update does, with how and by how much.
-    arithmetic: Vec<(&'static str, fn(Expr, Expr) -> Expr, Expr)>,
+    arithmetic: Vec<(&'static str, Operator, Expr)>,
 }
+
+/// Adds or subtracts an amount from a column's expression.
+type Operator = fn(Expr, Expr) -> Expr;
 
 impl<M: Model> MassUpdateBuilder<M> {
     pub(super) fn new(query: Builder<M>) -> Self {
