@@ -65,7 +65,7 @@ pub use self::column::QueryTable;
 pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
 pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
-pub use self::create::{CreateMany, IntoCreate, IntoParent};
+pub use self::create::{CreateMany, IntoCreate, IntoParent, Replica};
 pub(crate) use self::factory::Factories;
 #[doc(hidden)]
 pub use self::factory::{__for_morph, Children, MorphShared, ParentQuery, Scope, Shared};
@@ -390,9 +390,9 @@ pub use laravel_rust_macros::join_row;
 /// It adds a [`Column`] constant per field, such as `Person::slug`, and the methods `query`,
 /// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
 /// `first_or_create`, `update_or_create`, `upsert`, `update`, `increment`, `decrement`, `delete`,
-/// `delete_quietly`, `fresh`, `refresh`, `without_relations`, and `load`. A field can't take one
-/// of those names, or `fill` or `quietly`, which the builders below have. Give it another name,
-/// and keep the column's name with `#[column("..")]`.
+/// `delete_quietly`, `fresh`, `refresh`, `without_relations`, `replicate`, and `load`. A field
+/// can't take one of those names, or `fill` or `quietly`, which the builders below have. Give it
+/// another name, and keep the column's name with `#[column("..")]`.
 ///
 /// `create` returns a create builder, such as `PersonCreate`, and `update` returns an update
 /// builder, such as `PersonUpdate`. Each has a setter per column, named after the field, and a
@@ -543,6 +543,11 @@ pub trait Model:
     #[doc(hidden)]
     #[must_use]
     fn __without_relations(&self) -> Self;
+
+    /// Set each column but the key, the timestamps, and the columns that `except` names to a clone
+    /// of the model's value, for [`Replica`].
+    #[doc(hidden)]
+    fn __replicate(&self, values: &mut Assignments<Self>, except: &[&str]);
 }
 
 /// What a query needs to know about a [`Model`].

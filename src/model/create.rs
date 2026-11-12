@@ -10,7 +10,7 @@ use super::morph::{IntoMorphParent, Morph, MorphField, MorphParent, MorphSlot};
 use super::query::{__query, key_is, on};
 use super::relation::{Relation, RelationQuery};
 use super::update::UpdateBuilder;
-use super::write::{Assignments, FillValue};
+use super::write::{Assignments, Columns, FillValue};
 use super::{Column, Field, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
 use crate::Result;
 use crate::db::{Builder, IntoExpr, Values};
@@ -458,6 +458,59 @@ pub trait IntoCreate<M: Model>: Send {
 impl<M: Model, F: Fill<M>> IntoCreate<M> for F {
     fn __into_create(self, location: &'static Location<'static>) -> CreateBuilder<M> {
         CreateBuilder::at(location).fill(self)
+    }
+}
+
+/// The columns of a model to copy into a new row, which the model's `replicate` returns: every
+/// column but the key and the timestamps, which the create sets as it does for any row. It fills
+/// a create, as in `create!(Post { title: "Copy", ..post.replicate() })`, where the fields
+/// replace its values. The new model holds none of the relations that the original loaded.
+///
+/// ```no_run
+/// # use laravel::model::model;
+/// # #[model] pub struct Post { pub id: i64, pub title: String, #[default] pub views: i64 }
+/// # async fn example(post: Post) -> laravel::Result<()> {
+/// use laravel::model::create;
+///
+/// let copy = create!(Post { title: "Copy", ..post.replicate().except([Post::views]) }).await?;
+/// # Ok(()) }
+/// ```
+#[must_use = "a replica fills a create, such as `create!(Post { ..post.replicate() })`"]
+pub struct Replica<'a, M: Model> {
+    model: &'a M,
+    except: Vec<&'static str>,
+}
+
+impl<'a, M: Model> Replica<'a, M> {
+    #[doc(hidden)]
+    pub const fn __new(model: &'a M) -> Self {
+        Self {
+            model,
+            except: Vec::new(),
+        }
+    }
+
+    /// Leave out `columns`, so the new row takes their database defaults, or NULL. Pass columns of
+    /// one type as an array, or columns of several types as a tuple.
+    pub fn except(mut self, columns: impl Columns<M>) -> Self {
+        self.except.extend(columns.names());
+        self
+    }
+}
+
+impl<M: Model> Fill<M> for Replica<'_, M> {
+    fn __fill(self, values: &mut Assignments<M>) {
+        self.model.__replicate(values, &self.except);
+    }
+}
+
+impl<M: Model> std::fmt::Debug for Replica<'_, M> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Replica")
+            .field("model", &M::META.name)
+            .field("except", &self.except)
+            .finish()
     }
 }
 

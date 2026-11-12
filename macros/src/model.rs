@@ -88,6 +88,7 @@ const GENERATED: &[&str] = &[
     "load",
     "load_missing",
     "without_relations",
+    "replicate",
     "delete_quietly",
     "fill",
     "quietly",
@@ -256,6 +257,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
     let relation_idents: Vec<&Ident> = relations.iter().map(Relation::ident).collect();
     let column_idents: Vec<&Ident> = columns.iter().map(|column| &column.ident).collect();
+    let (replicated, replicated_names): (Vec<&Ident>, Vec<&LitStr>) = columns
+        .iter()
+        .filter(|column| column.ident != key.ident && column.ident != "created_at" && column.ident != "updated_at")
+        .map(|column| (&column.ident, &column.name))
+        .unzip();
     let unloaded: Vec<TokenStream> = relations.iter().map(|relation| relation.unloaded(name)).collect();
     let loaded_flags: Vec<Ident> = relation_idents
         .iter()
@@ -351,6 +357,18 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             fn __without_relations(&self) -> Self {
                 Self::without_relations(self)
+            }
+
+            fn __replicate(
+                &self,
+                __laravel_values: &mut ::laravel::model::Assignments<Self>,
+                __laravel_except: &[&str],
+            ) {
+                #(
+                    if !__laravel_except.contains(&#replicated_names) {
+                        __laravel_values.__set(Self::#replicated, ::core::clone::Clone::clone(&self.#replicated));
+                    }
+                )*
             }
         }
 
@@ -569,6 +587,12 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                     #(#column_idents: ::core::clone::Clone::clone(&self.#column_idents),)*
                     #(#unloaded,)*
                 }
+            }
+
+            /// The model's columns for a new row, without its key and timestamps, as in
+            /// `create!(Post { title: "Copy", ..post.replicate() })`.
+            #vis fn replicate(&self) -> ::laravel::model::Replica<'_, Self> {
+                ::laravel::model::Replica::__new(self)
             }
 
             /// Load `relations` into this model: one relation, or a tuple of them.

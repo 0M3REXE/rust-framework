@@ -17,6 +17,7 @@
     - [Building a create in steps](#building-a-create-in-steps)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
+    - [Replicating models](#replicating-models)
 - [Updating models](#updating-models)
     - [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends)
     - [Incrementing a column](#incrementing-a-column)
@@ -538,6 +539,45 @@ let affected = User::upsert(rows, [User::email], [User::name]).await?;
 `upsert` inserts a user with a new email and sets both timestamps. For a user whose email exists, it updates only `name` and `updated_at` and keeps the rest of the row. The `email` column needs a unique index, as with the [query builder's `upsert`](queries.md#upserts).
 
 `upsert` changes rows without reading them as models, so it runs no [hooks](#hooks) and dispatches no [events](#events). It can't create related models, so pass a parent that exists, such as `user: &user`.
+
+<a name="replicating-models"></a>
+### Replicating models
+
+Sometimes a new row shares most of its columns with a row you already have, such as a billing address that matches the shipping address. `replicate` copies a model's columns into a create. End `create!` with `..shipping.replicate()`, and set the columns that differ before it:
+
+```rust
+use laravel::model::create;
+
+use crate::models::Address;
+
+let shipping = create!(Address {
+    kind: "shipping",
+    line_1: "123 Example Street",
+    city: "Victorville",
+    state: "CA",
+    postcode: "90001",
+})
+.await?;
+
+let billing = create!(Address { kind: "billing", ..shipping.replicate() }).await?;
+```
+
+The new row gets its own key and timestamps, as any create does, and the fields before `..shipping.replicate()` replace the copied values. The new model holds none of the relationships that `shipping` loaded, since a relationship such as the address's orders still belongs to the original row. [Load them](model-relationships.md#loading-into-models-you-already-have) on the new model when you need them. A create builder takes the copy with `.fill(shipping.replicate())`.
+
+To leave columns out of the copy, list them with `except`, and the new row takes their database defaults or NULL. Pass columns of one type as an array, or columns of several types as a tuple. This handler duplicates a flight without the time it last flew or its last pilot:
+
+```rust
+use crate::models::Flight;
+
+pub async fn duplicate(flight: Flight) -> laravel::Result<Redirect> {
+    let copy = create!(Flight {
+        ..flight.replicate().except((Flight::last_flown_at, Flight::last_pilot_id))
+    })
+    .await?;
+
+    Ok(Redirect::route(flights::show, &copy))
+}
+```
 
 <a name="updating-models"></a>
 ## Updating models

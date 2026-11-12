@@ -1267,6 +1267,101 @@ async fn first_or_create_update_or_create_and_upsert() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn a_replica_creates_a_row_with_the_columns_but_the_key_and_timestamps() -> laravel::Result<()> {
+    let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
+
+    app.scope(async || {
+        create_tables().await?;
+        let mut taylor = create!(User {
+            nickname: "otwell",
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        update!(taylor { votes: 5 }).await?;
+        app.travel_to(at("2026-11-04T10:00:00Z"));
+
+        let copy = create!(User {
+            email: "copy@laravel.com",
+            ..taylor.replicate()
+        })
+        .await?;
+        assert_eq!(copy.id, 2);
+        assert_eq!(
+            (copy.name.as_str(), copy.email.as_str(), copy.nickname.as_deref()),
+            ("Taylor", "copy@laravel.com", Some("otwell"))
+        );
+        assert_eq!(copy.votes, 5, "a `#[default]` column keeps the original's value");
+        assert_eq!(copy.password, taylor.password, "the hash is copied, not hashed again");
+        assert_eq!(copy.created_at, at("2026-11-04T10:00:00Z"));
+        assert_eq!(copy.updated_at, at("2026-11-04T10:00:00Z"));
+
+        let fresh = create!(User {
+            email: "fresh@laravel.com",
+            ..taylor.replicate().except((User::votes, User::nickname))
+        })
+        .await?;
+        assert_eq!(
+            (fresh.votes, fresh.nickname),
+            (0, None),
+            "the database default and NULL"
+        );
+
+        let error = create!(User {
+            ..taylor.replicate().except([User::email])
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "can't create a `User` without `email`");
+        assert_eq!(User::find(taylor.id).await?, Some(taylor));
+        assert_eq!(User::query().count().await?, 3);
+
+        let ada = create!(Person {
+            slug: "ada",
+            admin: true
+        })
+        .await?;
+        let grace = create!(Person {
+            slug: "grace",
+            ..ada.replicate()
+        })
+        .await?;
+        assert_ne!(grace.uuid, ada.uuid, "`create` generates a new `Uuid` key");
+        assert!(grace.admin);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_replica_holds_none_of_the_relations_the_original_loaded() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let taylor = create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        let mut post = create!(BlogPost {
+            title: "Hello",
+            user: &taylor
+        })
+        .await?;
+        post.load(BlogPost::user).await?;
+
+        let copy = BlogPost::create().fill(post.replicate()).title("Copy").await?;
+        assert_eq!((copy.user_id, copy.title.as_str()), (taylor.id, "Copy"));
+        assert!(!copy.user.is_loaded());
+        assert!(post.user.is_loaded());
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn a_joined_query_returns_the_models_own_columns() -> laravel::Result<()> {
     let app = app();
 
