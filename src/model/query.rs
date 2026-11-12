@@ -12,7 +12,7 @@ use super::relation::{Loader, load_all};
 use super::{Column, Model, ModelNotFound, QueryTable, Timestamps};
 use crate::Result;
 use crate::db::{Builder, ColumnName, Condition, Decode, ExprKind, IntoExpr, col};
-use crate::db::{On, Source};
+use crate::db::{On, Source, read};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
 /// A query of `M`.
@@ -30,6 +30,62 @@ pub(crate) fn on<M: Model>() -> On {
         Some(name) => On::Named(name.to_owned()),
         None => On::Default,
     }
+}
+
+/// The connection a model was read from, as Laravel Classic models remember theirs, so its writes
+/// and the queries of its relations run there too. `#[model]` adds it to the struct as a hidden
+/// field. It takes no part in comparing, ordering, or hashing models.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct __Connection(Option<Arc<str>>);
+
+impl __Connection {
+    #[doc(hidden)]
+    pub fn __read_from(name: &Arc<str>) -> Self {
+        Self(Some(Arc::clone(name)))
+    }
+
+    /// `query`, of the models related to a model read from this connection, on this connection,
+    /// unless the query names its own, as a related model's `#[model(connection)]` does.
+    pub(crate) fn relate<N>(&self, mut query: Builder<N>) -> Builder<N> {
+        if let (Some(name), On::Default) = (&self.0, &query.on) {
+            query.on = On::Named(name.to_string());
+        }
+        query
+    }
+}
+
+impl PartialEq for __Connection {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for __Connection {}
+
+impl PartialOrd for __Connection {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for __Connection {
+    fn cmp(&self, _other: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+
+impl std::hash::Hash for __Connection {
+    fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
+}
+
+/// A query of `M` on the connection `model` was read from, for the model's own writes and reloads.
+pub(crate) fn query_of<M: Model>(model: &M) -> Builder<M> {
+    let mut query = __query::<M>();
+    if let Some(name) = &model.__connection().0 {
+        query.on = On::Named(name.to_string());
+    }
+    query
 }
 
 /// `models` with the relations of `loaders` loaded.
@@ -155,13 +211,17 @@ impl<M: Model> Builder<M> {
             query.select.order_by.push(M::META.key.asc());
         }
         select_joined_orders::<M>(&mut query);
+        let connection = query.connection_name();
         crate::pagination::cursor_paginate(
             query,
             per_page,
             |page| Box::pin(page.model_rows().into_query().select()),
             move |rows| {
                 Box::pin(async move {
-                    let models = rows.iter().map(M::from_row).collect::<Result<Vec<_>>>()?;
+                    let models = rows
+                        .iter()
+                        .map(|row| read(row, connection.as_ref()))
+                        .collect::<Result<Vec<_>>>()?;
                     loaded(loaders, models, location).await
                 })
             },

@@ -670,6 +670,10 @@ impl<N: Model, J: JoinRow> FromRow for Decoded<N, J> {
     fn from_row(row: &AnyRow) -> Result<Self> {
         Ok(Self(N::from_row(row)?, J::__from_row(row)?))
     }
+
+    fn __read_from(&mut self, connection: &Arc<str>) {
+        self.0.__read_from(connection);
+    }
 }
 
 /// `rows` as joined models, with the relations of `loaders` loaded into the models.

@@ -124,6 +124,17 @@ pub struct Person {
 }
 ```
 
+To read models from another connection for one query, call `connection` on the query. A model remembers the connection it was read from, so its updates, deletes, `fresh`, and `refresh` run there, and so do the queries, creates, and eager loads of its relationships, unless the related model names its own connection:
+
+```rust
+let mut user = User::query().connection("archive").find_or_fail(id).await?;
+
+update!(user { name: "Taylor" }).await?;
+let posts = user.posts().get().await?;
+```
+
+`#[model]` keeps the connection in a hidden field, so a struct literal of a model ends with another model, as in `User { name: "Taylor".into(), ..user.clone() }`, and takes that model's connection.
+
 `#[model]` adds functions and methods to the struct, such as `query`, `find`, `create`, `update`, and `delete`, so a field can't take one of their names. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
 <a name="primary-keys"></a>

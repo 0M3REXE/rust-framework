@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::join_row::{JoinColumn, JoinRow};
 use super::loaded::{Aggregates, RelationKeys, deserialize_entries, not_loaded, serialize_entries};
-use super::query::__query;
+use super::query::{__Connection, __query};
 use super::relation::{__RelationMethod, CHUNK, IntoEager, IntoHas, Loader, RelatedQuery, add, correlated, load_all};
 use super::{Column, ForeignKey, Model, ModelKey};
 use crate::Result;
@@ -258,11 +258,12 @@ pub trait __MorphVariant<E: Morph>: Send + Sync {
     fn model(&self) -> TypeId;
 
     /// The models whose keys are `keys`, through `query`, a `RelatedQuery` of the model, as
-    /// variants of `E`.
+    /// variants of `E`, on the connection that the parents that refer to them were read from.
     fn load<'a>(
         &'a self,
         keys: Vec<E::Key>,
         query: Option<&'a (dyn Any + Send + Sync)>,
+        parents: &'a __Connection,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<Vec<E>>>;
 
@@ -308,12 +309,14 @@ impl<E: Morph, N: Model<Key = E::Key>> __MorphVariant<E> for __Variant<E, N> {
         &'a self,
         keys: Vec<E::Key>,
         query: Option<&'a (dyn Any + Send + Sync)>,
+        parents: &'a __Connection,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<Vec<E>>> {
         Box::pin(async move {
             let query = query
                 .and_then(|query| query.downcast_ref::<RelatedQuery<N>>())
                 .map_or_else(__query::<N>, |query| query.query.clone());
+            let query = parents.relate(query);
             let loaders = query.eager.clone();
             let rows = query.model_rows().called_at(location);
             let mut models = Vec::new();
@@ -551,6 +554,7 @@ impl<E: Morph> MorphSlot<E> for MorphTo<Option<E>> {
 #[must_use = "a relation query does nothing until it's awaited"]
 pub struct MorphQuery<K: MorphField> {
     target: Option<Target<K>>,
+    connection: __Connection,
 }
 
 impl<K: MorphField> MorphQuery<K> {
@@ -558,6 +562,7 @@ impl<K: MorphField> MorphQuery<K> {
     pub fn __new(parent: &K::Parent) -> Self {
         Self {
             target: target::<K>(parent),
+            connection: parent.__connection().clone(),
         }
     }
 
@@ -576,7 +581,11 @@ impl<K: MorphField> MorphQuery<K> {
             let Some(variant) = variant::<K::Enum>(morph.name()) else {
                 return Ok(None);
             };
-            Ok(variant.load(vec![key], None, location).await?.into_iter().next())
+            Ok(variant
+                .load(vec![key], None, &self.connection, location)
+                .await?
+                .into_iter()
+                .next())
         }
     }
 }
@@ -588,7 +597,11 @@ pub fn __find<E: Morph>(morph: MorphType<E>, key: E::Key) -> impl Future<Output 
     let location = Location::caller();
     async move {
         let variant = variant::<E>(morph.name()).expect("a `MorphType` holds a morph name that its enum lists");
-        Ok(variant.load(vec![key], None, location).await?.into_iter().next())
+        Ok(variant
+            .load(vec![key], None, &__Connection::default(), location)
+            .await?
+            .into_iter()
+            .next())
     }
 }
 
@@ -836,12 +849,17 @@ impl<K: MorphField> MorphEager<K> {
             }
         }
 
+        let connection = parents
+            .first()
+            .map(|parent| parent.__connection().clone())
+            .unwrap_or_default();
         let mut found = HashMap::new();
         for variant in <K::Enum as Morph>::__VARIANTS {
             let Some(keys) = keys.remove(variant.morph_name()) else {
                 continue;
             };
-            for model in variant.load(keys, self.query_of(variant.model()), location).await? {
+            let query = self.query_of(variant.model());
+            for model in variant.load(keys, query, &connection, location).await? {
                 found.insert((variant.morph_name(), Morph::key(&model).clone()), model);
             }
         }

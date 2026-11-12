@@ -209,6 +209,11 @@ impl<'c, DB: Backend> Query<'c, DB> {
         self.location
     }
 
+    /// The name of the connection the query runs on.
+    pub(crate) fn connection_name(&self) -> Arc<str> {
+        self.source.entry().name.as_str().into()
+    }
+
     /// Bind `value` to the next placeholder, and show its `Debug` output to query listeners and in
     /// errors. Never use this for passwords, tokens, or other secrets.
     pub fn bind_visible<'t, T: Encode<'t, DB> + Type<DB> + std::fmt::Debug>(self, value: T) -> Self {

@@ -59,6 +59,7 @@ pub use json::JsonElement;
 pub use query::{AnyQuery, AnyQueryResult, AnyResultSet};
 #[doc(hidden)]
 pub use row::__decode_enum;
+pub(crate) use row::read;
 pub use row::{AnyRow, ColumnIndex, Decode, FromRow};
 pub use transaction::AnyTransaction;
 pub use value::Nullable;

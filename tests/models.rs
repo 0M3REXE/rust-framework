@@ -861,6 +861,7 @@ async fn zoned_times_and_optional_references_fill_their_columns() -> laravel::Re
             score: Some(7),
             seen_at: at("2026-11-03T09:00:00Z"),
             verified_at: Some(at("2026-11-03T09:00:00Z")),
+            ..device.clone()
         };
         assert_eq!(device, expected);
         assert_eq!(Device::find_or_fail(device.id).await?, expected);
@@ -1193,6 +1194,78 @@ async fn uuid_keys_custom_tables_columns_and_connections() -> laravel::Result<()
         assert!(
             db::table("people").count().await.is_err(),
             "the default connection has no people table"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn models_write_and_relate_on_the_connection_they_were_read_from() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        let directory = db::connection("directory")?;
+        directory
+            .schema()
+            .create("teams", |table| {
+                table.id();
+                table.string("name");
+            })
+            .await?;
+        directory
+            .schema()
+            .create("projects", |table| {
+                table.id();
+                table.big_integer("team_id");
+                table.string("name");
+            })
+            .await?;
+        directory
+            .table("teams")
+            .insert(db::values! { id: 1, name: "Directory" })
+            .await?;
+        directory
+            .table("projects")
+            .insert(db::values! { team_id: 1, name: "Census" })
+            .await?;
+
+        let mut team = Team::query()
+            .connection("directory")
+            .find(1)
+            .await?
+            .expect("the directory has team 1");
+        update!(team { name: "Renamed" }).await?;
+        let names: Vec<String> = directory.table("teams").pluck("name").await?;
+        assert_eq!(names, ["Renamed"]);
+        assert_eq!(team.fresh().await?.map(|team| team.name), Some("Renamed".to_owned()));
+
+        let mut atlas = team.projects().create().name("Atlas").await?;
+        let projects: Vec<String> = team.projects().pluck(Project::name).await?;
+        assert_eq!(projects, ["Census", "Atlas"]);
+        update!(atlas { name: "Atlas 2" }).await?;
+        let projects: Vec<String> = directory.table("projects").pluck("name").await?;
+        assert_eq!(projects, ["Census", "Atlas 2"]);
+
+        let teams = Team::query()
+            .connection("directory")
+            .with(Team::projects)
+            .with_count(Team::projects)
+            .get()
+            .await?;
+        assert_eq!(teams[0].projects.len(), 2);
+        assert_eq!(serde_json::to_value(&teams[0])?["projects_count"], 2);
+        team.load(Team::projects).await?;
+        assert_eq!(team.projects.len(), 2);
+
+        team.delete().await?;
+        assert_eq!(directory.table("teams").count().await?, 0);
+        assert_eq!(
+            db::table("teams").count().await?,
+            0,
+            "the default connection has no teams"
         );
 
         Ok(())

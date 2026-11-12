@@ -7,7 +7,7 @@ use std::panic::Location;
 use super::lifecycle::{Changes, Draft, Updated, fire};
 use super::loaded::Slot;
 use super::morph::{IntoMorph, MorphField, MorphSlot};
-use super::query::{__query, key_is};
+use super::query::{key_is, query_of};
 use super::write::{Assignments, FillValue, key_of};
 use super::{Column, Fill, ForeignKey, Model};
 use crate::Result;
@@ -478,7 +478,7 @@ pub(super) async fn save<M: Model>(
             values = values.set(arithmetic.column, arithmetic.expr);
         }
     }
-    __query::<M>()
+    query_of(model)
         .called_at(location)
         .filter(key_is::<M>(key))
         .update_rows(values)

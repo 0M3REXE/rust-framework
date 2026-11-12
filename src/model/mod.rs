@@ -98,7 +98,7 @@ pub use self::morph::{
     MorphTo, MorphType,
 };
 #[doc(hidden)]
-pub use self::query::__query;
+pub use self::query::{__Connection, __query};
 #[doc(hidden)]
 pub use self::queued::__RowIsGone;
 #[doc(hidden)]
@@ -633,6 +633,10 @@ pub trait Model:
     fn __inverse(_parent: TypeId, _column: &str) -> Option<&'static dyn Any> {
         None
     }
+
+    /// The connection the model was read from.
+    #[doc(hidden)]
+    fn __connection(&self) -> &__Connection;
 
     /// The model's `without_relations`, for code that holds only `M: Model`.
     #[doc(hidden)]

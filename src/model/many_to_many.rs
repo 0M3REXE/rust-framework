@@ -9,7 +9,7 @@ use std::panic::Location;
 use futures_util::future::BoxFuture;
 
 use super::join_row::{JoinItem, JoinRow, JoinValues, Joined, JoinedQuery};
-use super::query::on;
+
 use super::relation::{AnyRelation, JoinMorph, JoinTable};
 use super::{__create_many, CreateBuilder, CreateMany, IntoCreate, Model, Timestamps};
 use crate::Result;
@@ -133,7 +133,7 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
     pub(super) fn attaching_with(&self, create: CreateBuilder<N>, values: Option<Values>) -> CreateBuilder<N> {
         let relation = self.clone();
         let location = create.location();
-        let create = create.with_creates(self.query.creates.clone());
+        let create = create.through_query(self.query.clone());
         create.after(move |model| {
             let key = N::META.key.get(model).clone();
             Box::pin(relation.insert_rows(vec![(key, values)], location))
@@ -417,7 +417,7 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
             morph,
             ..
         } = self.table;
-        let mut query = Builder::new(on::<P>(), Source::from(*table))
+        let mut query = Builder::new(self.query.on.clone(), Source::from(*table))
             .called_at(location)
             .filter(col(format!("{table}.{parent_column}")).eq(self.parent.clone()));
         if let Some(JoinMorph { column, name }) = morph {

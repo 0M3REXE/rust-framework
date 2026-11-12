@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
-use syn::parse::{Parse, ParseStream};
+use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, LitStr, Meta, Path, Token};
@@ -138,6 +138,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             None => columns.push(Column::of(field)?),
         }
     }
+    fields.named.push(Field::parse_named.parse2(quote! {
+        #[doc(hidden)]
+        #[serde(skip)]
+        pub __connection: ::laravel::model::__Connection
+    })?);
     let key = key(&columns, &item.ident)?;
 
     let name = &item.ident;
@@ -189,7 +194,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let decoded = columns
         .iter()
         .map(|Column { ident, ty, name, .. }| quote_spanned!(ty.span()=> #ident: __laravel_row.try_get::<#ty>(#name)?))
-        .chain(relations.iter().map(|relation| relation.unloaded(name)));
+        .chain(relations.iter().map(|relation| relation.unloaded(name)))
+        .chain([quote!(__connection: ::core::default::Default::default())]);
     let mut definitions = Vec::new();
     let mut methods = Vec::new();
     let mut lookups = Vec::new();
@@ -366,6 +372,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
             #inverse
 
+            fn __connection(&self) -> &::laravel::model::__Connection {
+                &self.__connection
+            }
+
             fn __without_relations(&self) -> Self {
                 Self::without_relations(self)
             }
@@ -414,6 +424,10 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         impl ::laravel::db::FromRow for #name {
             fn from_row(__laravel_row: &::laravel::db::AnyRow) -> #result<Self> {
                 ::core::result::Result::Ok(Self { #(#decoded),* })
+            }
+
+            fn __read_from(&mut self, __laravel_connection: &::std::sync::Arc<str>) {
+                self.__connection = ::laravel::model::__Connection::__read_from(__laravel_connection);
             }
         }
 
@@ -597,6 +611,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 Self {
                     #(#column_idents: ::core::clone::Clone::clone(&self.#column_idents),)*
                     #(#unloaded,)*
+                    __connection: ::core::clone::Clone::clone(&self.__connection),
                 }
             }
 

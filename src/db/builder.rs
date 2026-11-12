@@ -89,7 +89,7 @@ impl AnyConnection {
 /// [`db::table`](table) has no model, so it maps rows into the type each terminal method names.
 #[must_use = "a query does nothing until it runs"]
 pub struct Builder<M = ()> {
-    on: On,
+    pub(crate) on: On,
     pub(crate) select: Select,
     use_write_connection: bool,
     /// The application call site that queries report, when it isn't where the query runs.

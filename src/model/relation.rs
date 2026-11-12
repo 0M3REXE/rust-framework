@@ -332,7 +332,7 @@ impl<N: Model> RelationQuery for Builder<N> {
     type Related = N;
 
     fn __through(self, create: CreateBuilder<N>) -> CreateBuilder<N> {
-        create.with_creates(self.creates)
+        create.through_query(self)
     }
 }
 
@@ -1783,7 +1783,8 @@ where
         location: &'static Location<'static>,
     ) -> Result<()> {
         let keys = self.keys(parents);
-        let rows = related_rows::<N, K, S::Join>(self.related(query), self.through_column(), keys, location).await?;
+        let query = self.related(on_parents(query, parents));
+        let rows = related_rows::<N, K, S::Join>(query, self.through_column(), keys, location).await?;
         self.distribute(parents, rows).map_err(|error| error.at(location))
     }
 
@@ -1797,7 +1798,10 @@ where
         location: &'static Location<'static>,
     ) -> Result<()> {
         let through = self.through_column();
-        let mut grouped = self.related(query).retyped::<()>().called_at(location);
+        let mut grouped = self
+            .related(on_parents(query, parents))
+            .retyped::<()>()
+            .called_at(location);
         grouped.select.columns = vec![through.clone().alias(THROUGH), aggregate.select()];
         grouped.select.group_by = vec![through.clone()];
         grouped.select.order_by.clear();
@@ -1838,7 +1842,7 @@ where
     }
 
     fn query(&self, parent: &P) -> Builder<N> {
-        let mut query = self.related(__query::<N>());
+        let mut query = self.related(parent.__connection().relate(__query::<N>()));
         if let Kind::Through(through) = &self.kind {
             query.creates = Creates::ReadOnly {
                 relation: self.name,
@@ -2102,12 +2106,25 @@ fn ranked<N: Model>(mut query: Builder, through: Expr) -> Builder {
         .order_by(row)
 }
 
+/// `query`, of the related models of `parents`, on the connection the parents were read from,
+/// unless the query names its own.
+fn on_parents<P: Model, N>(query: Builder<N>, parents: &[&mut P]) -> Builder<N> {
+    match parents.first() {
+        Some(parent) => parent.__connection().relate(query),
+        None => query,
+    }
+}
+
 /// A related model with the parent key it was found by, and its join row.
 struct Related<K, N, J>(K, N, J);
 
 impl<K: Decode, N: Model, J: JoinItem<N>> FromRow for Related<K, N, J> {
     fn from_row(row: &AnyRow) -> Result<Self> {
         Ok(Self(row.try_get(THROUGH)?, N::from_row(row)?, J::__decode(row)?))
+    }
+
+    fn __read_from(&mut self, connection: &Arc<str>) {
+        self.1.__read_from(connection);
     }
 }
 

@@ -14,7 +14,7 @@ use super::expr::{
 use super::{Builder, Select};
 use crate::Result;
 use crate::db::sqlx::AssertSqlSafe;
-use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow};
+use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow, read};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
 /// The error when no row matched a query that needed one, such as [`Builder::sole`]. It responds
@@ -145,11 +145,12 @@ impl Builder {
     #[track_caller]
     pub fn cursor_paginate<T: FromRow + Send + 'static>(&self, per_page: u64) -> Paginate<CursorPaginator<T>> {
         let query = self.clone().called_at(self.call_site());
+        let connection = self.connection_name();
         crate::pagination::cursor_paginate(
             query,
             per_page,
             |page| Box::pin(page.into_query().select()),
-            |rows| Box::pin(async move { rows.iter().map(T::from_row).collect() }),
+            move |rows| Box::pin(async move { rows.iter().map(|row| read(row, connection.as_ref())).collect() }),
         )
     }
 
@@ -504,6 +505,7 @@ impl Builder {
         let location = Location::caller();
         Box::pin(async_stream::try_stream! {
             let execution = execution?;
+            let connection: Arc<str> = execution.connection.name().into();
             if size == 0 {
                 Err(crate::abort_with(500, "`chunk_by_id` needs a size of at least 1").at(location))?;
             }
@@ -537,7 +539,7 @@ impl Builder {
                 after = Some(last.try_get::<i64>(key.as_str()).map_err(|error| error.at(location))?);
                 let rows = rows
                     .iter()
-                    .map(|row| T::from_row(row).map_err(|error| error.at(location)))
+                    .map(|row| read(row, Some(&connection)).map_err(|error| error.at(location)))
                     .collect::<Result<Vec<_>>>()?;
                 yield rows;
                 if !complete {
@@ -775,12 +777,13 @@ impl<M> Builder<M> {
             conflict: Conflict::Fail,
             returning: Returning::Row,
         });
+        let read = query.row_mapper::<T>();
         async move {
             let row = query
                 .insert_returning()
                 .await?
                 .ok_or_else(|| crate::abort_with(500, "the insert returned no row").at(location))?;
-            T::from_row(&row)
+            read(&row)
         }
     }
 
@@ -932,6 +935,11 @@ impl<M> Builder<M> {
     #[track_caller]
     pub fn into_query(self) -> AnyQuery<'static> {
         self.prepare(Statement::Select(&self.select))
+    }
+
+    /// The name of the connection the query runs on, when it resolves, for the models it reads.
+    pub(crate) fn connection_name(&self) -> Option<Arc<str>> {
+        self.on.connection().ok().map(|connection| connection.name().into())
     }
 
     /// Resolve the connection now, so the default connection and scoped overrides at the call site apply.

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
@@ -63,6 +64,20 @@ pub trait FromRow: Sized {
     ///
     /// Returns an error when a column is missing, or a column's value can't be decoded.
     fn from_row(row: &AnyRow) -> Result<Self>;
+
+    /// Record that the value was read from the connection named `connection`, as a model does so
+    /// that its writes go there too.
+    #[doc(hidden)]
+    fn __read_from(&mut self, _connection: &Arc<str>) {}
+}
+
+/// `T` from `row`, read from the connection named `connection`.
+pub(crate) fn read<T: FromRow>(row: &AnyRow, connection: Option<&Arc<str>>) -> Result<T> {
+    let mut value = T::from_row(row)?;
+    if let Some(connection) = connection {
+        value.__read_from(connection);
+    }
+    Ok(value)
 }
 
 impl<T: Decode> FromRow for T {

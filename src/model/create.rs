@@ -13,7 +13,7 @@ use super::update::UpdateBuilder;
 use super::write::{Assignments, Columns, FillValue};
 use super::{Column, Field, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
 use crate::Result;
-use crate::db::{Builder, IntoExpr, Values};
+use crate::db::{AnyConnection, Builder, IntoExpr, On, Values};
 use futures_util::future::BoxFuture;
 
 /// The values of a row to insert, and what to do around the insert. `#[model]` wraps it in the
@@ -37,6 +37,8 @@ pub struct CreateBuilder<M: Model> {
     collected: Vec<(TypeId, Box<dyn Any + Send>)>,
     /// What runs with the new model once it holds its related models.
     created: Vec<After<M>>,
+    /// The connection to insert on: the model's, or that of the query the create goes through.
+    on: On,
     quietly: bool,
     location: &'static Location<'static>,
 }
@@ -83,6 +85,7 @@ impl<M: Model> CreateBuilder<M> {
             holds: Vec::new(),
             collected: Vec::new(),
             created: Vec::new(),
+            on: on::<M>(),
             quietly: false,
             location,
         }
@@ -276,9 +279,16 @@ impl<M: Model> CreateBuilder<M> {
     }
 
     /// Replace the values of the columns in `creates`, such as a relation's foreign key.
-    pub(super) fn with_creates(mut self, creates: Creates<M>) -> Self {
-        self.creates.extend(creates);
+    /// Create through `query`, such as a relation's: on its connection, with the columns it sets.
+    pub(super) fn through_query(mut self, query: Builder<M>) -> Self {
+        self.creates.extend(query.creates);
+        self.on = query.on;
         self
+    }
+
+    /// The connection the create inserts on.
+    pub(super) fn connection(&self) -> Result<AnyConnection> {
+        self.on.connection()
     }
 
     /// Run `after` with the new model, after the insert.
@@ -383,6 +393,7 @@ impl<M: Model> CreateBuilder<M> {
             holds,
             collected: _,
             created: callbacks,
+            on,
             quietly,
             location,
         } = self;
@@ -390,7 +401,7 @@ impl<M: Model> CreateBuilder<M> {
             let left_out = std::mem::take(&mut values.left_out);
             let mut draft = draft(attributes, values, creates, location).await?;
             M::creating(&mut draft).await?;
-            let mut model = insert(draft, &left_out, location).await?;
+            let mut model = insert(draft, &left_out, on, location).await?;
             for after in after {
                 after(&model).await?;
             }
@@ -442,7 +453,7 @@ impl<M: Model> IntoFuture for CreateBuilder<M> {
         }
 
         Box::pin(async move {
-            let connection = on::<M>().connection()?;
+            let connection = self.connection()?;
             connection.transaction(async move |_| self.run().await).await
         })
     }
@@ -640,7 +651,10 @@ impl<M: Model> IntoFuture for CreateMany<M> {
     fn into_future(self) -> Self::IntoFuture {
         let Self { creates, quietly } = self;
         let created = async move {
-            let connection = on::<M>().connection()?;
+            let connection = match creates.first() {
+                Some(create) => create.connection()?,
+                None => on::<M>().connection()?,
+            };
             connection
                 .transaction(async move |_| {
                     let mut created = Vec::with_capacity(creates.len());
@@ -719,12 +733,15 @@ impl<M: Model> Builder<M> {
 async fn insert<M: Model>(
     draft: Draft<M>,
     left_out: &[&'static str],
+    on: On,
     location: &'static Location<'static>,
 ) -> Result<M> {
     let values = row(&draft, left_out, location)?;
     let key = M::META.key.name();
-    let query = __query::<M>().called_at(location);
-    let model = if on::<M>().connection()?.driver().returns_inserted_rows() {
+    let returns_inserted_rows = on.connection()?.driver().returns_inserted_rows();
+    let mut query = __query::<M>().called_at(location);
+    query.on = on;
+    let model = if returns_inserted_rows {
         query.insert_returning::<M>(&values).await?
     } else {
         let inserted = match values.get(key).cloned() {

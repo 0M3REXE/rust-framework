@@ -7,7 +7,7 @@ use std::panic::Location;
 
 use super::create::{CreateBuilder, IntoCreate};
 use super::lifecycle::{Deleted, Draft, Entries, fire};
-use super::query::{__query, key_is, on};
+use super::query::{__query, key_is, query_of};
 use super::update::Updates;
 use super::{Column, KeySource, Model, ModelKey};
 use crate::Result;
@@ -497,7 +497,7 @@ pub fn __delete<M: Model>(model: M) -> impl Future<Output = Result<()>> + Send {
 /// were deleted.
 async fn delete<M: Model>(model: M, location: &'static Location<'static>) -> Result<u64> {
     model.deleting().await?;
-    let deleted = __query::<M>()
+    let deleted = query_of(&model)
         .called_at(location)
         .filter(key_is::<M>(key_of(&model)))
         .delete()
@@ -527,13 +527,13 @@ pub fn __destroy<M: Model>(
 #[doc(hidden)]
 #[track_caller]
 pub fn __fresh<M: Model>(model: &M) -> impl Future<Output = Result<Option<M>>> + Send + use<M> {
-    __query::<M>().find(key_of(model))
+    query_of(model).find(key_of(model))
 }
 
 #[doc(hidden)]
 #[track_caller]
 pub fn __refresh<M: Model>(model: &M) -> impl Future<Output = Result<M>> + Send + use<M> {
-    __query::<M>().find_or_fail(key_of(model))
+    query_of(model).find_or_fail(key_of(model))
 }
 
 #[doc(hidden)]
@@ -606,7 +606,7 @@ impl<M> Row<M> {
 /// Insert the row of `create`. When the insert violates a unique index, return the first row that
 /// `query` finds instead, from the writer.
 async fn insert_or_first<M: Model>(create: CreateBuilder<M>, query: Builder<M>) -> Result<Row<M>> {
-    let connection = on::<M>().connection()?;
+    let connection = create.connection()?;
     // A failed statement aborts a PostgreSQL transaction, so inside one the insert gets a savepoint...
     let created = if connection.in_transaction() {
         connection.transaction(async move |_| create.await).await

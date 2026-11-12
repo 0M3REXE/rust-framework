@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::Model;
 use super::lifecycle::Changes;
-use super::query::{__query, key_is, on};
+use super::query::{__query, key_is, query_of};
 use super::update::save;
 use super::write::key_of;
 use crate::Result;
@@ -130,7 +130,7 @@ where
         updated.set_remember_token(token.to_owned());
         let values = Changes::between(user.clone(), updated).values();
 
-        Builder::<()>::new(on::<M>(), Source::from(M::META.table))
+        Builder::<()>::new(query_of(user).on, Source::from(M::META.table))
             .filter(key_is::<M>(key_of(user)))
             .update(values)
             .await?;
