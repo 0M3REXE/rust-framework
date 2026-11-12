@@ -33,6 +33,7 @@
 //! [relationships guide](https://github.com/laravel/rust-framework/blob/main/docs/model-relationships.md)
 //! covers relations.
 
+mod aggregate;
 mod column;
 mod create;
 mod factory;
@@ -60,6 +61,7 @@ use serde::de::DeserializeOwned;
 use crate::db::{Decode, FromRow, IntoExpr, Value, Values};
 use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
+pub use self::aggregate::{Numeric, Ordered, RelationCount};
 #[doc(hidden)]
 pub use self::column::QueryTable;
 pub use self::column::{Column, ComparableTo};
@@ -76,12 +78,12 @@ pub use self::join_row::{IntoJoinValue, JoinRow, JoinValues, Joined, JoinedQuery
 pub use self::join_row::{JoinColumn, JoinItem};
 pub(crate) use self::lifecycle::Entries;
 pub use self::lifecycle::{Change, Changes, Created, Deleted, Draft, Hooks, Updated, without_events};
-#[doc(hidden)]
-pub use self::loaded::Slot;
 pub use self::loaded::{
     BelongsTo, BelongsToMany, HasMany, HasManyThrough, HasOne, HasOneThrough, MorphMany, MorphOne, MorphToMany,
     MorphedByMany,
 };
+#[doc(hidden)]
+pub use self::loaded::{RelationKeys, SerdeRename, Slot};
 #[doc(hidden)]
 pub use self::many_to_many::JoinRows;
 pub use self::many_to_many::{IntoKeys, ManyToMany, SyncChanges};
@@ -107,7 +109,9 @@ pub use self::relation::{
     __BelongsTo, __Has, __HasMany, __RelationMethod, __hop, __load, __method_id, AnyRelation, Definition, Hop, Inverse,
     JoinMorph, JoinTable, OfMany,
 };
-pub use self::relation::{Eager, ForeignKey, IntoCount, IntoEager, IntoHas, ModelList, Relation, RelationQuery};
+pub use self::relation::{
+    Eager, ForeignKey, IntoAggregate, IntoCount, IntoEager, IntoHas, ModelList, Relation, RelationQuery,
+};
 #[doc(hidden)]
 pub use self::route::{
     __RouteScope, __Side, __bind, __find_by_route_key, __find_in_route, __route_field, __scope_owned, __scope_through,

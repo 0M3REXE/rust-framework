@@ -27,6 +27,20 @@ pub(crate) enum Rename {
 }
 
 impl Rename {
+    /// The rule as the framework's runtime value, which renames the keys of a relation's
+    /// aggregates.
+    fn tokens(self) -> TokenStream {
+        let variant = match self {
+            Self::None => quote!(None),
+            Self::Upper => quote!(Upper),
+            Self::Pascal => quote!(Pascal),
+            Self::Camel => quote!(Camel),
+            Self::Kebab => quote!(Kebab),
+            Self::ScreamingKebab => quote!(ScreamingKebab),
+        };
+        quote!(::laravel::model::SerdeRename::#variant)
+    }
+
     /// The rule that serde names `rule`, such as `camelCase`.
     pub(crate) fn parse(rule: &LitStr) -> syn::Result<Self> {
         Ok(match rule.value().as_str() {
@@ -38,31 +52,6 @@ impl Rename {
             "SCREAMING-KEBAB-CASE" => Self::ScreamingKebab,
             _ => return Err(syn::Error::new_spanned(rule, "unknown serde `rename_all` rule")),
         })
-    }
-
-    /// `field` renamed as serde renames a field.
-    fn apply(self, field: &str) -> String {
-        match self {
-            Self::None => field.to_owned(),
-            Self::Upper => field.to_ascii_uppercase(),
-            Self::Pascal | Self::Camel => {
-                let mut renamed = String::with_capacity(field.len());
-                let mut capitalize = matches!(self, Self::Pascal);
-                for character in field.chars() {
-                    if character == '_' {
-                        capitalize = true;
-                    } else if capitalize {
-                        renamed.push(character.to_ascii_uppercase());
-                        capitalize = false;
-                    } else {
-                        renamed.push(character);
-                    }
-                }
-                renamed
-            }
-            Self::Kebab => field.replace('_', "-"),
-            Self::ScreamingKebab => field.to_ascii_uppercase().replace('_', "-"),
-        }
     }
 }
 
@@ -319,16 +308,15 @@ impl Relation {
         }))
     }
 
-    /// The functions that serialize the field as the entries `posts` and `posts_count` of the
-    /// model's map, and read them back when the model derives `Deserialize`.
+    /// The functions that serialize the field as the entries `posts`, `posts_count`, and the
+    /// other aggregates of the model's map, and read them back when the model derives
+    /// `Deserialize`.
     pub(crate) fn serde(&self, model: &Ident) -> TokenStream {
         let Self { ident, ty, serde, .. } = self;
         let field = ident.unraw().to_string();
         let keys = |rename: Rename| {
-            [
-                LitStr::new(&rename.apply(&field), ident.span()),
-                LitStr::new(&rename.apply(&format!("{field}_count")), ident.span()),
-            ]
+            let rename = rename.tokens();
+            quote!(&::laravel::model::RelationKeys { field: #field, rename: #rename })
         };
         let serialize_keys = keys(serde.serialize);
         let serialize_function = format_ident!("__serialize_{field}");
@@ -338,7 +326,7 @@ impl Relation {
                 __laravel_field: &#ty,
                 __laravel_serializer: S,
             ) -> ::core::result::Result<S::Ok, S::Error> {
-                __laravel_field.__serialize(&[#(#serialize_keys),*], __laravel_serializer)
+                __laravel_field.__serialize(#serialize_keys, __laravel_serializer)
             }
         };
         let deserialize = serde.deserialize.map(|rename| {
@@ -350,7 +338,7 @@ impl Relation {
                 fn #function<'de, D: ::laravel::model::__serde::Deserializer<'de>>(
                     __laravel_deserializer: D,
                 ) -> ::core::result::Result<#ty, D::Error> {
-                    <#ty>::__deserialize(__laravel_deserializer, #name, &[#(#keys),*])
+                    <#ty>::__deserialize(__laravel_deserializer, #name, #keys)
                 }
             }
         });

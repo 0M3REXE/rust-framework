@@ -11,7 +11,7 @@ use futures_util::stream::BoxStream;
 use super::relation::{Loader, load_all};
 use super::{Column, Model, ModelNotFound, QueryTable, Timestamps};
 use crate::Result;
-use crate::db::{Builder, Condition, Decode, IntoExpr, col};
+use crate::db::{Builder, ColumnName, Condition, Decode, ExprKind, IntoExpr, col};
 use crate::db::{On, Source};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
@@ -40,6 +40,26 @@ async fn loaded<M>(
 ) -> Result<Vec<M>> {
     load_all(&loaders, &mut models, location).await?;
     Ok(models)
+}
+
+/// Select each column of another table that `query` orders by, such as `authors.name`, under an
+/// alias such as `authors_name`, and order by the alias, so each row holds the column for the
+/// cursor beside the model's own columns, which may share its name.
+fn select_joined_orders<M: Model>(query: &mut Builder<M>) {
+    for order in &mut query.select.order_by {
+        let ExprKind::Column(column) = &order.expr.0 else {
+            continue;
+        };
+        let (Some(table), ColumnName::Named(name)) = (column.qualifiers.last(), &column.name) else {
+            continue;
+        };
+        if column.qualifiers.join(".") == M::META.table {
+            continue;
+        }
+        let alias = format!("{table}_{name}");
+        query.select.columns.push(order.expr.clone().alias(alias.clone()));
+        order.expr = col(alias);
+    }
 }
 
 /// The condition that matches the row with `key`.
@@ -134,6 +154,7 @@ impl<M: Model> Builder<M> {
         if query.select.order_by.is_empty() {
             query.select.order_by.push(M::META.key.asc());
         }
+        select_joined_orders::<M>(&mut query);
         crate::pagination::cursor_paginate(
             query,
             per_page,

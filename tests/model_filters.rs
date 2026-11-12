@@ -290,6 +290,26 @@ async fn a_filtered_has_many_loads_counts_and_filters_only_its_rows(app: Applica
             .map(|user| (user.posts.count(), user.published_posts.count()))
             .collect();
         assert_eq!(counts, [(3, 2), (1, 0), (1, 1)]);
+        let summarized = User::query()
+            .with_min(User::published_posts, Post::title)
+            .with_exists(User::published_posts)
+            .order_by(User::id)
+            .get()
+            .await?;
+        let aggregates: Vec<(Option<String>, bool)> = summarized
+            .iter()
+            .map(|user| (user.published_posts.min(Post::title), user.published_posts.exists()))
+            .collect();
+        assert_eq!(
+            aggregates,
+            [(Some("hello".into()), true), (None, false), (Some("news".into()), true)],
+            "aggregates read only the published posts, not Taylor's draft"
+        );
+        let prolific = User::query()
+            .filter(User::published_posts.count().ge(2))
+            .pluck(User::id)
+            .await?;
+        assert_eq!(prolific, [1], "the count filter reads only published posts");
         let latest = |post: &Option<Post>| post.as_ref().map(|post| post.title.clone());
         let picked: Vec<(Option<String>, Option<String>)> = users
             .iter()

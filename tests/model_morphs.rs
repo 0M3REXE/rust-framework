@@ -4,7 +4,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::model::{
     BelongsTo, Faker, Fill, IntoCreate, ModelList, MorphKey, MorphMany, MorphOne, MorphRelation, MorphTo, MorphToMany,
-    MorphType, MorphedByMany, create, factory, join_row, joined, model, morph, update,
+    MorphType, MorphedByMany, Relation, create, factory, join_row, joined, model, morph, update,
 };
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -806,6 +806,71 @@ async fn morph_to_many_loads_counts_and_filters_only_the_parents_type(app: Appli
     .await
 }
 
+async fn aggregates_and_count_filters_read_only_the_parents_type(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        seed().await?;
+
+        let posts = Post::query()
+            .with_count(Post::comments)
+            .with_max(Post::comments, Comment::body)
+            .with_exists((Post::image, Post::tags))
+            .order_by(Post::id)
+            .get()
+            .await?;
+        let values: Vec<(u64, Option<String>, bool, bool)> = posts
+            .iter()
+            .map(|post| {
+                (
+                    post.comments.count(),
+                    post.comments.max(Comment::body),
+                    post.image.exists(),
+                    post.tags.exists(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                (2, Some("b".to_owned()), true, true),
+                (1, Some("c".to_owned()), false, false)
+            ],
+            "video 1's comment `d` isn't post 1's"
+        );
+
+        let mut video = Video::find_or_fail(1).await?;
+        video.load_min(Video::comments, Comment::body).await?;
+        video.load_count(Video::tags).await?;
+        assert_eq!(
+            (video.comments.min(Comment::body), video.tags.count()),
+            (Some("d".to_owned()), 1)
+        );
+
+        let discussed = Post::query()
+            .filter(Post::comments.count().ge(2))
+            .pluck(Post::title)
+            .await?;
+        assert_eq!(discussed, ["One"]);
+        let quiet = Video::query()
+            .filter(Video::comments.count().eq(1))
+            .pluck(Video::name)
+            .await?;
+        assert_eq!(quiet, ["Intro"], "post 1's comments don't count for video 1");
+        let pinned = Post::query()
+            .filter(Post::tags.count_where(Tagging::pinned.eq(true)).eq(1))
+            .pluck(Post::title)
+            .await?;
+        assert_eq!(pinned, ["One"]);
+        let shared = Tag::query()
+            .filter(Tag::posts.count().ge(1) & Tag::videos.count().ge(1))
+            .pluck(Tag::name)
+            .await?;
+        assert_eq!(shared, ["php"]);
+
+        Ok(())
+    })
+    .await
+}
+
 async fn morph_to_many_writes_touch_only_the_parents_rows(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         seed().await?;
@@ -1152,6 +1217,7 @@ on_each_database! {
     a_nested_binding_scopes_through_morph_many_and_the_parents_type => "omega_morphs_bindings",
     morph_to_many_loads_counts_and_filters_only_the_parents_type => "omega_morphs_to_many",
     morph_to_many_writes_touch_only_the_parents_rows => "omega_morphs_join_writes",
+    aggregates_and_count_filters_read_only_the_parents_type => "omega_morphs_aggregates",
     every_relation_through_a_join_row_writes_its_timestamps => "omega_morphs_join_stamps",
     factories_create_through_morph_to_many_and_morphed_by_many => "omega_morphs_factories",
     a_morph_to_takes_a_factory_or_a_create_which_is_created_first => "omega_morphs_creates",

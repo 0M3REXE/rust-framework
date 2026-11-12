@@ -11,12 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures_util::future::BoxFuture;
 
+use super::aggregate::{Aggregate, Function, Numeric, Ordered, RelationCount};
 use super::join_row::{JoinColumn, JoinItem};
 use super::loaded::Slot;
 use super::morph::{MorphPair, MorphType, fill_morph};
 use super::query::__query;
 use super::write::attributes;
-use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent};
+use super::{Column, CreateBuilder, Entries, ManyToMany, Model, Parent, QueryTable};
 use crate::Result;
 use crate::db::identifier::TableName;
 use crate::db::{AnyRow, Builder, Condition, Decode, Expr, FromRow, IntoCondition, IntoExpr, Requalify, Source};
@@ -29,7 +30,6 @@ pub(super) const CHUNK: usize = 1000;
 const THROUGH: &str = "laravel_through_key";
 const ROW: &str = "laravel_row";
 const RANKED: &str = "laravel_ranked";
-const COUNT: &str = "laravel_count";
 /// The alias of a through relation's intermediate table when the parent or related model reads
 /// the same table.
 const INTERMEDIATE: &str = "laravel_through";
@@ -150,6 +150,28 @@ pub trait Relation<M: Model>: Copy + Send + Sync + 'static {
     #[track_caller]
     fn exists(self) -> Condition {
         self.__relation().exists(__query::<Self::Related>())
+    }
+
+    /// The number of a model's related rows, as a correlated subquery to compare with a number,
+    /// such as `User::posts.count().ge(3)`, or to order by. The comparison is a condition, so it
+    /// combines with `|` and nests in [`Builder::has_where`].
+    ///
+    /// # Panics
+    /// Panics when `self` isn't a relation method that `#[model]` generated.
+    #[track_caller]
+    fn count(self) -> RelationCount {
+        RelationCount::new(self.__relation().count(__query::<Self::Related>()))
+    }
+
+    /// The number of a model's related rows that meet `condition`, as [`count`](Self::count)
+    /// counts them, such as `User::posts.count_where(Post::votes.gt(10)).ge(3)`.
+    ///
+    /// # Panics
+    /// Panics when `self` isn't a relation method that `#[model]` generated.
+    #[track_caller]
+    fn count_where(self, condition: impl IntoCondition) -> RelationCount {
+        let query = __query::<Self::Related>().filter(condition.into_condition());
+        RelationCount::new(self.__relation().count(query))
     }
 
     #[doc(hidden)]
@@ -366,18 +388,52 @@ pub trait IntoEager<M: Model> {
     fn __with(self, query: Builder<M>) -> Builder<M>;
 }
 
-/// The relations that [`Builder::with_count`] counts: a relation method such as `User::posts`, an
-/// [`Eager`] built from one, or a tuple of up to eight of them. A `#[morph_to]` relation refers to
-/// one row, so it has nothing to count.
+/// The relations that [`Builder::with_count`] counts and [`Builder::with_exists`] checks: a
+/// relation method such as `User::posts`, an [`Eager`] built from one, or a tuple of up to eight
+/// of them. A `#[morph_to]` relation refers to one row, so it has nothing to count.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't a relation of `{M}` that `with_count` can count",
     label = "expected a relation of `{M}` that refers to rows it can count",
     note = "pass a relation method of `{M}`, such as `{M}::posts`, or a tuple of them; a `#[morph_to]` relation refers to one row, so filter with `has` instead"
 )]
 pub trait IntoCount<M: Model> {
-    /// `query`, counting the related rows of these relations too.
+    /// `query`, computing `aggregate` from the related rows of these relations too.
     #[doc(hidden)]
-    fn __with_count(self, query: Builder<M>) -> Builder<M>;
+    fn __aggregate(self, query: Builder<M>, aggregate: &Aggregate) -> Builder<M>;
+}
+
+/// The relation whose rows [`Builder::with_sum`], [`Builder::with_max`], [`Builder::with_min`],
+/// and [`Builder::with_avg`] compute over: a relation method such as `User::posts`, or an
+/// [`Eager`] built from one with `query`. A `#[morph_to]` relation refers to one row, so it has
+/// nothing to compute over.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a relation of `{M}` whose rows a query can sum, average, or pick from",
+    label = "expected a relation of `{M}` that refers to rows",
+    note = "pass a relation method of `{M}`, such as `{M}::posts`, or one with `.query(..)`; a `#[morph_to]` relation refers to one row"
+)]
+pub trait IntoAggregate<M: Model> {
+    /// The model the relation returns.
+    type Related: Model;
+
+    #[doc(hidden)]
+    fn __eager(self) -> Eager<M, Self::Related>;
+}
+
+impl<M: Model, N: Model> IntoAggregate<M> for Eager<M, N> {
+    type Related = N;
+
+    fn __eager(self) -> Self {
+        self
+    }
+}
+
+impl<M: Model, Q: __Counts, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoAggregate<M> for F {
+    type Related = Q::Related;
+
+    #[track_caller]
+    fn __eager(self) -> Eager<M, Q::Related> {
+        Eager::new(relation_of::<M, Q::Related, F>(), __query::<Q::Related>())
+    }
 }
 
 impl<M: Model, N: Model> IntoEager<M> for Eager<M, N> {
@@ -388,16 +444,19 @@ impl<M: Model, N: Model> IntoEager<M> for Eager<M, N> {
 }
 
 impl<M: Model, N: Model> IntoCount<M> for Eager<M, N> {
-    fn __with_count(self, mut query: Builder<M>) -> Builder<M> {
-        query.eager.push(Arc::new(Counted(self)));
+    fn __aggregate(self, mut query: Builder<M>, aggregate: &Aggregate) -> Builder<M> {
+        query.eager.push(Arc::new(Aggregated {
+            eager: self,
+            aggregate: aggregate.clone(),
+        }));
         query
     }
 }
 
 impl<M: Model, Q: __Counts, F: Fn(&M) -> Q + Copy + Send + Sync + 'static> IntoCount<M> for F {
     #[track_caller]
-    fn __with_count(self, query: Builder<M>) -> Builder<M> {
-        Eager::new(relation_of::<M, Q::Related, F>(), __query::<Q::Related>()).__with_count(query)
+    fn __aggregate(self, query: Builder<M>, aggregate: &Aggregate) -> Builder<M> {
+        self.__eager().__aggregate(query, aggregate)
     }
 }
 
@@ -421,9 +480,9 @@ macro_rules! tuple_eager {
 
         impl<M: Model, $($relation: IntoCount<M>),+> IntoCount<M> for ($($relation,)+) {
             #[track_caller]
-            fn __with_count(self, query: Builder<M>) -> Builder<M> {
+            fn __aggregate(self, query: Builder<M>, aggregate: &Aggregate) -> Builder<M> {
                 let ($($value,)+) = self;
-                $(let query = $value.__with_count(query);)+
+                $(let query = $value.__aggregate(query, aggregate);)+
                 query
             }
         }
@@ -510,11 +569,22 @@ impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
     }
 }
 
-struct Counted<M: Model, N: Model>(Eager<M, N>);
+/// A loader that computes an aggregate of a relation's rows, such as their count.
+struct Aggregated<M: Model, N: Model> {
+    eager: Eager<M, N>,
+    aggregate: Aggregate,
+}
 
-impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
+impl<M: Model, N: Model> Loader<M> for Aggregated<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
-        self.0.relation.count(models, self.0.query.clone(), location)
+        Box::pin(async move {
+            let mut models: Vec<&mut M> = models.iter_mut().collect();
+            let query = self.eager.query.clone();
+            self.eager
+                .relation
+                .aggregate(&mut models, query, &self.aggregate, false, location)
+                .await
+        })
     }
 
     fn load_missing<'a>(
@@ -522,7 +592,10 @@ impl<M: Model, N: Model> Loader<M> for Counted<M, N> {
         models: &'a mut [&mut M],
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.relation.count_missing(models, self.0.query.clone(), location)
+        let query = self.eager.query.clone();
+        self.eager
+            .relation
+            .aggregate(models, query, &self.aggregate, true, location)
     }
 
     fn merge(&self, _: &dyn Loader<M>) -> Option<Arc<dyn Loader<M>>> {
@@ -570,7 +643,122 @@ impl<M: Model> Builder<M> {
     /// ```
     #[track_caller]
     pub fn with_count(self, relations: impl IntoCount<M>) -> Self {
-        relations.__with_count(self)
+        relations.__aggregate(self, &Aggregate::Count)
+    }
+
+    /// Check whether each model has related rows of a relation, or of each relation in a tuple,
+    /// without loading them. The relation field's `exists()` returns the answer.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let user = User::query().with_exists(User::posts).find_or_fail(1).await?;
+    /// let has_posts: bool = user.posts.exists();
+    /// # Ok(()) }
+    /// ```
+    #[track_caller]
+    pub fn with_exists(self, relations: impl IntoCount<M>) -> Self {
+        relations.__aggregate(self, &Aggregate::Exists)
+    }
+
+    /// Add up `column` over each model's related rows, without loading them. The relation field's
+    /// `sum(column)` returns the total, which is 0 when the model has no related rows. Integers
+    /// add up to an `i64`, floats to an `f64`, and decimals to a `Decimal`.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let user = User::query().with_sum(User::posts, Post::votes).find_or_fail(1).await?;
+    /// let votes: i64 = user.posts.sum(Post::votes);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// A constrained relation, such as `User::posts.query(|posts| ..)`, adds up only the rows
+    /// its clauses keep. The column may also be a join row's, for a `#[belongs_to_many]`
+    /// relation with one.
+    ///
+    /// The column must be a number of the related model:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub title: String }
+    /// let query = User::query().with_sum(User::posts, Post::title);
+    /// ```
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct User { pub id: i64, pub votes: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64 }
+    /// let query = User::query().with_sum(User::posts, User::votes);
+    /// ```
+    #[track_caller]
+    pub fn with_sum<R, C, T>(self, relation: R, column: Column<C, T>) -> Self
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Numeric,
+    {
+        relation
+            .__eager()
+            .__aggregate(self, &Aggregate::sum::<T>(column.name(), column.expr()))
+    }
+
+    /// Pick the largest value of `column` among each model's related rows, without loading them.
+    /// The relation field's `max(column)` returns it, or `None` when no related row has a value.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, model};
+    /// # use laravel::time::Timestamp;
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub created_at: Timestamp }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let user = User::query().with_max(User::posts, Post::created_at).find_or_fail(1).await?;
+    /// let latest: Option<Timestamp> = user.posts.max(Post::created_at);
+    /// # Ok(()) }
+    /// ```
+    #[track_caller]
+    pub fn with_max<R, C, T>(self, relation: R, column: Column<C, T>) -> Self
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Ordered,
+    {
+        let aggregate = Aggregate::extreme::<T>(Function::Max, column.name(), column.expr());
+        relation.__eager().__aggregate(self, &aggregate)
+    }
+
+    /// Pick the smallest value of `column` among each model's related rows, as
+    /// [`with_max`](Self::with_max) picks the largest. The relation field's `min(column)` returns
+    /// it.
+    #[track_caller]
+    pub fn with_min<R, C, T>(self, relation: R, column: Column<C, T>) -> Self
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Ordered,
+    {
+        let aggregate = Aggregate::extreme::<T>(Function::Min, column.name(), column.expr());
+        relation.__eager().__aggregate(self, &aggregate)
+    }
+
+    /// Average `column` over each model's related rows, without loading them. The relation
+    /// field's `avg(column)` returns the average as an `f64`, as [`Builder::avg`] does, or `None`
+    /// when no related row has a value.
+    #[track_caller]
+    pub fn with_avg<R, C, T>(self, relation: R, column: Column<C, T>) -> Self
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Numeric,
+    {
+        relation
+            .__eager()
+            .__aggregate(self, &Aggregate::avg(column.name(), column.expr()))
     }
 
     /// Keep the models that have at least one related row. A `#[morph_to]` relation, such as
@@ -716,6 +904,82 @@ pub trait ModelList<M: Model> {
     /// # Errors
     /// Fails as `load` does.
     fn load_missing(&mut self, relations: impl IntoEager<M>) -> BoxFuture<'_, Result<()>>;
+
+    /// Count the related rows of `relations` for every model, as [`Builder::with_count`] does, in
+    /// one query per relation.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct Post { pub id: i64, #[has_many] pub comments: HasMany<Comment> }
+    /// # #[model] pub struct Comment { pub id: i64, pub post_id: i64, pub likes: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// use laravel::model::ModelList;
+    ///
+    /// let mut posts = Post::all().await?;
+    /// posts.load_count(Post::comments).await?;
+    /// posts.load_sum(Post::comments, Comment::likes).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails on query or decoding errors.
+    fn load_count(&mut self, relations: impl IntoCount<M>) -> BoxFuture<'_, Result<()>>;
+
+    /// Check whether every model has related rows of `relations`, as [`Builder::with_exists`]
+    /// does.
+    ///
+    /// # Errors
+    /// Fails on query or decoding errors.
+    fn load_exists(&mut self, relations: impl IntoCount<M>) -> BoxFuture<'_, Result<()>>;
+
+    /// Add up `column` over every model's related rows, as [`Builder::with_sum`] does.
+    ///
+    /// # Errors
+    /// Fails on query or decoding errors.
+    fn load_sum<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Numeric;
+
+    /// Pick the largest value of `column` among every model's related rows, as
+    /// [`Builder::with_max`] does.
+    ///
+    /// # Errors
+    /// Fails on query or decoding errors.
+    fn load_max<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Ordered;
+
+    /// Pick the smallest value of `column` among every model's related rows, as
+    /// [`Builder::with_min`] does.
+    ///
+    /// # Errors
+    /// Fails on query or decoding errors.
+    fn load_min<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Ordered;
+
+    /// Average `column` over every model's related rows, as [`Builder::with_avg`] does.
+    ///
+    /// # Errors
+    /// Fails on query or decoding errors.
+    fn load_avg<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Numeric;
+}
+
+/// Run the loaders of `query`, which only `with_count` and its relatives built, over `models`.
+#[track_caller]
+fn load_aggregates<M: Model>(models: &mut [M], query: Builder<M>) -> BoxFuture<'_, Result<()>> {
+    let location = Location::caller();
+    Box::pin(async move { load_all(&query.eager, models, location).await })
 }
 
 impl<M: Model> ModelList<M> for [M] {
@@ -740,6 +1004,56 @@ impl<M: Model> ModelList<M> for [M] {
 
             Ok(())
         })
+    }
+
+    #[track_caller]
+    fn load_count(&mut self, relations: impl IntoCount<M>) -> BoxFuture<'_, Result<()>> {
+        load_aggregates(self, __query::<M>().with_count(relations))
+    }
+
+    #[track_caller]
+    fn load_exists(&mut self, relations: impl IntoCount<M>) -> BoxFuture<'_, Result<()>> {
+        load_aggregates(self, __query::<M>().with_exists(relations))
+    }
+
+    #[track_caller]
+    fn load_sum<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Numeric,
+    {
+        load_aggregates(self, __query::<M>().with_sum(relation, column))
+    }
+
+    #[track_caller]
+    fn load_max<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Ordered,
+    {
+        load_aggregates(self, __query::<M>().with_max(relation, column))
+    }
+
+    #[track_caller]
+    fn load_min<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Ordered,
+    {
+        load_aggregates(self, __query::<M>().with_min(relation, column))
+    }
+
+    #[track_caller]
+    fn load_avg<R, C, T>(&mut self, relation: R, column: Column<C, T>) -> BoxFuture<'_, Result<()>>
+    where
+        R: IntoAggregate<M>,
+        C: QueryTable<R::Related>,
+        T: Numeric,
+    {
+        load_aggregates(self, __query::<M>().with_avg(relation, column))
     }
 }
 
@@ -767,24 +1081,24 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>>;
 
-    fn count<'a>(
+    /// Compute `aggregate` from the related rows of `parents`, or, when `missing`, of the parents
+    /// that don't hold it yet.
+    fn aggregate<'a>(
         &'a self,
-        parents: &'a mut [P],
+        parents: &'a mut [&mut P],
         query: Builder<N>,
+        aggregate: &'a Aggregate,
+        missing: bool,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>>;
+
+    /// The number of the related rows that `query` returns, of the parent row of an outer query,
+    /// as a correlated subquery.
+    fn count(&self, query: Builder<N>) -> Expr;
 
     /// `load` into the parents that don't hold the relation, then the query's own relations into
     /// every related model that doesn't hold them.
     fn load_missing<'a>(
-        &'a self,
-        parents: &'a mut [&mut P],
-        query: Builder<N>,
-        location: &'static Location<'static>,
-    ) -> BoxFuture<'a, Result<()>>;
-
-    /// `count` for the parents that hold no count of the relation.
-    fn count_missing<'a>(
         &'a self,
         parents: &'a mut [&mut P],
         query: Builder<N>,
@@ -1422,31 +1736,35 @@ where
         self.distribute(parents, rows).map_err(|error| error.at(location))
     }
 
-    /// Count the related rows of `parents`.
-    async fn count_into(
+    /// Compute `aggregate` from the related rows of `parents`, with one grouped query per chunk
+    /// of their keys.
+    async fn aggregate_into(
         &self,
         parents: &mut [&mut P],
         query: Builder<N>,
+        aggregate: &Aggregate,
         location: &'static Location<'static>,
     ) -> Result<()> {
         let through = self.through_column();
-        let mut counting = self.related(query).retyped::<()>().called_at(location);
-        counting.select.columns = vec![through.clone().alias(THROUGH), col("*").count().alias(COUNT)];
-        counting.select.group_by = vec![through.clone()];
-        counting.select.order_by.clear();
-        counting.select.limit = None;
-        counting.select.offset = None;
+        let mut grouped = self.related(query).retyped::<()>().called_at(location);
+        grouped.select.columns = vec![through.clone().alias(THROUGH), aggregate.select()];
+        grouped.select.group_by = vec![through.clone()];
+        grouped.select.order_by.clear();
+        grouped.select.limit = None;
+        grouped.select.offset = None;
 
-        let mut counts = HashMap::new();
+        let mut rows = HashMap::new();
         for keys in self.keys(parents).chunks(CHUNK) {
-            let chunk = counting.clone().filter(through.clone().is_in(keys.iter().cloned()));
-            for Count(key, count) in chunk.get::<Count<K>>().await? {
-                counts.insert(key, count);
+            let chunk = grouped.clone().filter(through.clone().is_in(keys.iter().cloned()));
+            for row in chunk.into_query().select().await? {
+                rows.insert(row.try_get::<K>(THROUGH)?, row);
             }
         }
         for parent in parents {
-            let count = (self.parent_key)(parent).and_then(|key| counts.get(key)).copied();
-            (self.field)(parent).set_count(count.unwrap_or(0));
+            let row = (self.parent_key)(parent).and_then(|key| rows.get(key));
+            aggregate
+                .put((self.field)(parent).aggregates_mut(), row)
+                .map_err(|error| error.at(location))?;
         }
 
         Ok(())
@@ -1497,16 +1815,33 @@ where
         })
     }
 
-    fn count<'a>(
+    fn aggregate<'a>(
         &'a self,
-        parents: &'a mut [P],
+        parents: &'a mut [&mut P],
         query: Builder<N>,
+        aggregate: &'a Aggregate,
+        missing: bool,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let mut parents: Vec<&mut P> = parents.iter_mut().collect();
-            self.count_into(&mut parents, query, location).await
+            if missing {
+                let mut lacking = self.lacking(parents, |field| aggregate.held_by(field.aggregates()));
+                self.aggregate_into(&mut lacking, query, aggregate, location).await
+            } else {
+                self.aggregate_into(parents, query, aggregate, location).await
+            }
         })
+    }
+
+    fn count(&self, query: Builder<N>) -> Expr {
+        let mut counting = correlate(
+            self.related(query),
+            self.through_column(),
+            P::META.table,
+            self.parent_column(),
+        );
+        counting.select.columns = vec![col("*").count().into()];
+        counting.into_expr()
     }
 
     fn load_missing<'a>(
@@ -1532,18 +1867,6 @@ where
             }
 
             Ok(())
-        })
-    }
-
-    fn count_missing<'a>(
-        &'a self,
-        parents: &'a mut [&mut P],
-        query: Builder<N>,
-        location: &'static Location<'static>,
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut uncounted = self.lacking(parents, |field| field.is_counted());
-            self.count_into(&mut uncounted, query, location).await
         })
     }
 
@@ -1634,12 +1957,13 @@ where
 
 /// Whether `query` returns a row whose `through` column holds `parent_column`, a column of the
 /// outer query's `parent_table`, as a correlated `exists` subquery.
-pub(super) fn correlated<N>(
-    mut query: Builder<N>,
-    mut through: Expr,
-    parent_table: &str,
-    parent_column: Expr,
-) -> Condition {
+pub(super) fn correlated<N>(query: Builder<N>, through: Expr, parent_table: &str, parent_column: Expr) -> Condition {
+    exists(correlate(query, through, parent_table, parent_column))
+}
+
+/// The rows of `query` whose `through` column holds `parent_column`, a column of the outer
+/// query's `parent_table`, as a subquery.
+fn correlate<N>(mut query: Builder<N>, mut through: Expr, parent_table: &str, parent_column: Expr) -> Builder<N> {
     // A self-relation's subquery reads the outer query's table, so it names it differently, and
     // the outer table's columns stay correlated.
     let parent = TableName::parse(parent_table);
@@ -1655,7 +1979,7 @@ pub(super) fn correlated<N>(
         query.select.from = Source::from(format!("{parent_table} as {alias}"));
     }
 
-    exists(query.filter(through.eq(parent_column)))
+    query.filter(through.eq(parent_column))
 }
 
 /// The rows of `query` whose `through` column holds one of `keys`, each with that key and its join
@@ -1727,15 +2051,6 @@ struct Related<K, N, J>(K, N, J);
 impl<K: Decode, N: Model, J: JoinItem<N>> FromRow for Related<K, N, J> {
     fn from_row(row: &AnyRow) -> Result<Self> {
         Ok(Self(row.try_get(THROUGH)?, N::from_row(row)?, J::__decode(row)?))
-    }
-}
-
-/// A parent key with the number of its related rows.
-struct Count<K>(K, u64);
-
-impl<K: Decode> FromRow for Count<K> {
-    fn from_row(row: &AnyRow) -> Result<Self> {
-        Ok(Self(row.try_get(THROUGH)?, row.try_get(COUNT)?))
     }
 }
 

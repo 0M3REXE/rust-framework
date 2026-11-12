@@ -87,6 +87,12 @@ const GENERATED: &[&str] = &[
     "refresh",
     "load",
     "load_missing",
+    "load_count",
+    "load_exists",
+    "load_sum",
+    "load_max",
+    "load_min",
+    "load_avg",
     "without_relations",
     "replicate",
     "delete_quietly",
@@ -614,6 +620,84 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 relations: impl ::laravel::model::IntoEager<Self>,
             ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
                 ::laravel::model::ModelList::load_missing(::core::slice::from_mut(self), relations)
+            }
+
+            /// Count the related rows of `relations` for this model, as `with_count` does.
+            #[track_caller]
+            #vis fn load_count(
+                &mut self,
+                relations: impl ::laravel::model::IntoCount<Self>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
+                ::laravel::model::ModelList::load_count(::core::slice::from_mut(self), relations)
+            }
+
+            /// Check whether this model has related rows of `relations`, as `with_exists` does.
+            #[track_caller]
+            #vis fn load_exists(
+                &mut self,
+                relations: impl ::laravel::model::IntoCount<Self>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>> {
+                ::laravel::model::ModelList::load_exists(::core::slice::from_mut(self), relations)
+            }
+
+            /// Add up `column` over this model's related rows, as `with_sum` does.
+            #[track_caller]
+            #vis fn load_sum<__LaravelRelation, __LaravelTable, __LaravelValue>(
+                &mut self,
+                relation: __LaravelRelation,
+                column: ::laravel::model::Column<__LaravelTable, __LaravelValue>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>>
+            where
+                __LaravelRelation: ::laravel::model::IntoAggregate<Self>,
+                __LaravelTable: ::laravel::model::QueryTable<__LaravelRelation::Related>,
+                __LaravelValue: ::laravel::model::Numeric,
+            {
+                ::laravel::model::ModelList::load_sum(::core::slice::from_mut(self), relation, column)
+            }
+
+            /// Pick the largest value of `column` among this model's related rows, as `with_max` does.
+            #[track_caller]
+            #vis fn load_max<__LaravelRelation, __LaravelTable, __LaravelValue>(
+                &mut self,
+                relation: __LaravelRelation,
+                column: ::laravel::model::Column<__LaravelTable, __LaravelValue>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>>
+            where
+                __LaravelRelation: ::laravel::model::IntoAggregate<Self>,
+                __LaravelTable: ::laravel::model::QueryTable<__LaravelRelation::Related>,
+                __LaravelValue: ::laravel::model::Ordered,
+            {
+                ::laravel::model::ModelList::load_max(::core::slice::from_mut(self), relation, column)
+            }
+
+            /// Pick the smallest value of `column` among this model's related rows, as `with_min` does.
+            #[track_caller]
+            #vis fn load_min<__LaravelRelation, __LaravelTable, __LaravelValue>(
+                &mut self,
+                relation: __LaravelRelation,
+                column: ::laravel::model::Column<__LaravelTable, __LaravelValue>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>>
+            where
+                __LaravelRelation: ::laravel::model::IntoAggregate<Self>,
+                __LaravelTable: ::laravel::model::QueryTable<__LaravelRelation::Related>,
+                __LaravelValue: ::laravel::model::Ordered,
+            {
+                ::laravel::model::ModelList::load_min(::core::slice::from_mut(self), relation, column)
+            }
+
+            /// Average `column` over this model's related rows, as `with_avg` does.
+            #[track_caller]
+            #vis fn load_avg<__LaravelRelation, __LaravelTable, __LaravelValue>(
+                &mut self,
+                relation: __LaravelRelation,
+                column: ::laravel::model::Column<__LaravelTable, __LaravelValue>,
+            ) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = #result<()>> + #send + '_>>
+            where
+                __LaravelRelation: ::laravel::model::IntoAggregate<Self>,
+                __LaravelTable: ::laravel::model::QueryTable<__LaravelRelation::Related>,
+                __LaravelValue: ::laravel::model::Numeric,
+            {
+                ::laravel::model::ModelList::load_avg(::core::slice::from_mut(self), relation, column)
             }
         }
 

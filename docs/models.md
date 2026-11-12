@@ -190,7 +190,7 @@ let users = User::query().order_by(User::name).limit(10).get().await?;
 let posts = Post::query().filter(Post::user_id.is_in(users.keys())).get().await?;
 ```
 
-A model query always selects every column, because the model needs them all, so it has no `select`. To read only some columns, or to map rows into another type, start with [`db::table`](queries.md#retrieving-rows) instead.
+A model query always selects every column, because the model needs them all, so it has no `select` or `add_select`. To show values computed from related rows, such as each post's number of comments, use [`with_count` and its relatives](model-relationships.md#counting-related-rows). To read only some columns, or to map rows into another type, start with [`db::table`](queries.md#retrieving-rows) instead.
 
 <a name="filtering-with-typed-columns"></a>
 ### Filtering with typed columns

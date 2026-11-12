@@ -523,9 +523,9 @@ mod query {
             Some(alias) => format!(
                 "`cursor_paginate` reads `{column}` from each row, but the query selects it as `{alias}`, so order by `{alias}`"
             ),
-            None if query.model_table.is_some() => {
-                format!("`cursor_paginate` reads `{column}` from each row, so add it with `add_select`")
-            }
+            None if query.model_table.is_some() => format!(
+                "`cursor_paginate` reads `{column}` from each row, so order by a column of the model or name the table, such as `authors.{column}`"
+            ),
             None => format!("`cursor_paginate` reads `{column}` from each row, so select it"),
         }
     }

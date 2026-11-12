@@ -15,7 +15,7 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::join_row::{JoinColumn, JoinRow};
-use super::loaded::{deserialize_entries, not_loaded, serialize_entries};
+use super::loaded::{Aggregates, RelationKeys, deserialize_entries, not_loaded, serialize_entries};
 use super::query::__query;
 use super::relation::{__RelationMethod, CHUNK, IntoEager, IntoHas, Loader, add, correlated, load_all};
 use super::{Column, ForeignKey, Model, ModelKey};
@@ -439,20 +439,20 @@ impl<T> MorphTo<T> {
     #[doc(hidden)]
     pub fn __serialize<S: Serializer>(
         &self,
-        keys: &'static [&'static str; 2],
+        keys: &'static RelationKeys,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error>
     where
         T: Serialize,
     {
-        serialize_entries(serializer, keys, self.value.as_deref(), None)
+        serialize_entries(serializer, keys, self.value.as_deref(), &Aggregates::default())
     }
 
     #[doc(hidden)]
     pub fn __deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
         relation: &'static str,
-        keys: &'static [&'static str; 2],
+        keys: &'static RelationKeys,
     ) -> std::result::Result<Self, D::Error>
     where
         T: Deserialize<'de>,

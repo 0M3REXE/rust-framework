@@ -10,10 +10,12 @@
     - [Has one through and has many through](#has-many-through)
 - [Querying related models](#querying-related-models)
 - [Filtering by related rows](#filtering-by-related-rows)
+    - [Filtering by the number of related rows](#filtering-by-the-number-of-related-rows)
 - [Eager loading](#eager-loading)
     - [Nested eager loading](#nested-eager-loading)
     - [Constraining eager loads](#constraining-eager-loads)
     - [Counting related rows](#counting-related-rows)
+    - [Sums, extremes, averages, and existence](#other-aggregate-functions)
     - [Loading into models you already have](#loading-into-models-you-already-have)
     - [Reading loaded relationships](#reading-loaded-relationships)
 - [Creating and updating related models](#creating-related-models)
@@ -87,7 +89,7 @@ Declaring `comments` gives you three ways to name it, and each one does a differ
 | --- | --- |
 | `post.comments` | The comments that a query loaded. Reading them runs no query |
 | `post.comments()` | A query of this post's comments |
-| `Post::comments` | The relationship itself, which you pass to `with`, `has`, and `with_count` |
+| `Post::comments` | The relationship itself, which you pass to `with`, `has`, and `with_count`, and whose `count()` filters by the number of comments |
 
 This handler uses all three. It loads the post with its user and comments, then counts the approved comments with a query of its own:
 
@@ -486,6 +488,41 @@ let users = User::query().filter(User::posts.exists() | User::email.ends_with("@
 let commented = User::query().has_where(User::posts, Post::comments.exists()).get().await?;
 ```
 
+<a name="filtering-by-the-number-of-related-rows"></a>
+### Filtering by the number of related rows
+
+Sometimes one related row isn't enough, such as when a leaderboard lists only the users who have written three or more posts. `User::posts.count()` is the number of a user's posts, and you compare it with a number to get a condition:
+
+```rust
+use crate::models::{Post, User};
+
+let prolific = User::query().filter(User::posts.count().ge(3)).get().await?;
+```
+
+To count only some of the rows, pass a condition to `count_where`. This finds the users with at least three posts that have more than 10 votes:
+
+```rust
+let popular = User::query()
+    .filter(User::posts.count_where(Post::votes.gt(10)).ge(3))
+    .get()
+    .await?;
+```
+
+The comparison is a condition like any other, so it combines with `|` and nests in `has_where`. These find the users with exactly one post or a `@laravel.com` address, and the users who have a post with five or more comments:
+
+```rust
+let users = User::query().filter(User::posts.count().eq(1) | User::email.ends_with("@laravel.com")).get().await?;
+let discussed = User::query().has_where(User::posts, Post::comments.count().ge(5)).get().await?;
+```
+
+The count also orders a query. This lists the users with the most posts first:
+
+```rust
+let busiest = User::query().order_by(User::posts.count().desc()).limit(10).get().await?;
+```
+
+The count takes `eq`, `ne`, `lt`, `le`, `gt`, `ge`, and `between`, each with a whole number.
+
 <a name="eager-loading"></a>
 ## Eager loading
 
@@ -563,6 +600,48 @@ let posts = Post::query()
     .await?;
 ```
 
+<a name="other-aggregate-functions"></a>
+### Sums, extremes, averages, and existence
+
+Besides counting, you may add up, average, or pick the largest or smallest value of a related model's column, without loading the related models. A list of authors may show each author's total votes across their posts, and when they last published. Pass the relationship and the related model's column to `with_sum`, `with_max`, `with_min`, or `with_avg`, then read the value back with the method of the same name on the relationship field:
+
+```rust
+use laravel::time::Timestamp;
+
+use crate::models::{Post, User};
+
+let users = User::query()
+    .with_sum(User::posts, Post::votes)
+    .with_max(User::posts, Post::published_at)
+    .get()
+    .await?;
+
+for user in &users {
+    let votes: i64 = user.posts.sum(Post::votes);
+    let latest: Option<Timestamp> = user.posts.max(Post::published_at);
+}
+```
+
+The column's type decides what each value reads as:
+
+| Method | Columns | Reads as |
+| --- | --- | --- |
+| `sum(column)` | Numbers | An `i64` for integers, an `f64` for floats, and a `Decimal` for decimals, which is 0 when no row has a value |
+| `avg(column)` | Numbers | `Option<f64>` |
+| `max(column)`, `min(column)` | Numbers, text, dates, and times | `Option` of the column's type, without its own `Option` |
+
+`with_exists` checks whether each model has any related rows, and the field's `exists()` returns the answer. Like `with_count`, it takes a tuple of relationships:
+
+```rust
+let users = User::query().with_exists((User::posts, User::profile)).get().await?;
+
+let writers = users.iter().filter(|user| user.posts.exists()).count();
+```
+
+A constrained relationship works with each of these, as it does with `with_count`. The column may also be a [join-row column](#reading-join-row-columns), such as `with_max(User::roles, Membership::expires_at)`. A model can hold several values of one relationship at once, so `with_count(User::posts)` and `with_sum(User::posts, Post::votes)` both fill `user.posts`.
+
+A model query has no `select` or `add_select`, because a model reads only its own columns. When a page needs other values from the database, these methods cover the common cases. For anything else, query with [`db::table`](queries.md#retrieving-rows) and map the rows into a struct that derives `db::FromRow`.
+
 <a name="loading-into-models-you-already-have"></a>
 ### Loading into models you already have
 
@@ -606,6 +685,21 @@ A nested relationship loads the same way at each level. This loads the posts of 
 users.load_missing(User::posts.with(Post::comments)).await?;
 ```
 
+`load_count` counts a relationship's rows for models you already have, as `with_count` does in a query. `load_exists`, `load_sum`, `load_max`, `load_min`, and `load_avg` work the same way, and each also works on a `Vec` of models. This handler shows a user from route model binding with their number of posts and the posts' total votes:
+
+```rust
+use laravel::inertia::{self, props};
+
+use crate::models::{Post, User};
+
+pub async fn show(mut user: User) -> laravel::Result<inertia::Response> {
+    user.load_count(User::posts).await?;
+    user.load_sum(User::posts, Post::votes).await?;
+
+    inertia::render("Users/Show", props! { user })
+}
+```
+
 A model that holds only a relationship's count from [`with_count`](#counting-related-rows) doesn't hold the relationship, so `load_missing` loads it. A constrained relationship's clauses apply only to the models that `load_missing` loads into. A model that already holds the relationship keeps it as it is, even when another query loaded it. To replace it, use `load`.
 
 <a name="reading-loaded-relationships"></a>
@@ -637,6 +731,10 @@ When loading depends on a condition, use the methods that don't panic:
 | `is_loaded()` | Whether a query loaded the relationship |
 | `try_loaded()` | `Some` of the loaded value, or `None` |
 | `count()` | The number from [`with_count`](#counting-related-rows). On `HasMany` and `BelongsToMany`, without `with_count`, the number of loaded models |
+| `exists()` | Whether a related row exists, from `with_exists`, `with_count`, or the loaded models |
+| `sum(column)`, `max(column)`, `min(column)`, `avg(column)` | The value from [`with_sum` and its relatives](#other-aggregate-functions) |
+
+Reading a value the query didn't compute panics too, and names the call to add, such as `` add `.with_max(User::posts, Post::votes)` to the query ``.
 
 <a name="creating-related-models"></a>
 ## Creating and updating related models
@@ -1314,7 +1412,7 @@ As with `#[belongs_to_many]`, the second type parameter is optional. `MorphToMan
 <a name="serializing-relationships"></a>
 ## Serializing relationships
 
-When you serialize a model, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. An unloaded relationship is left out, so a page gets only what you loaded:
+When you serialize a model, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. `with_exists` adds `_exists`, and the other aggregates add the function and the column, such as `posts_sum_votes` and `posts_max_published_at`. An unloaded relationship is left out, so a page gets only what you loaded:
 
 ```rust
 let user = User::query()
@@ -1348,4 +1446,4 @@ A loaded `#[morph_to]` relationship serializes as the model it holds, with no ta
 
 A join row's `MorphKey` field serializes as its type and key, such as `"taggable":{"type":"post","id":1}`.
 
-A `#[serde(rename_all = "camelCase")]` on the model renames both keys as it renames the columns, so a `blog_posts` relationship serializes as `blogPosts` and `blogPostsCount`.
+A `#[serde(rename_all = "camelCase")]` on the model renames these keys as it renames the columns, so a `blog_posts` relationship serializes as `blogPosts`, `blogPostsCount`, and `blogPostsSumVotes`.

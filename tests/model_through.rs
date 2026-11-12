@@ -552,6 +552,108 @@ async fn a_through_relation_of_one_table_aliases_the_intermediate_rows(app: Appl
     .await
 }
 
+async fn aggregates_and_count_filters_reach_rows_through_the_intermediate_table(
+    app: Application,
+) -> laravel::Result<()> {
+    app.scope(async || {
+        seed().await?;
+
+        let projects = Project::query()
+            .with_sum(Project::deployments, Deployment::size)
+            .with_max(Project::deployments, Deployment::size)
+            .with_min(Project::deployments, Deployment::commit)
+            .with_avg(Project::deployments, Deployment::size)
+            .with_exists(Project::deployments)
+            .order_by(Project::id)
+            .get()
+            .await?;
+        let values: Vec<_> = projects
+            .iter()
+            .map(|project| {
+                (
+                    project.deployments.sum(Deployment::size),
+                    project.deployments.max(Deployment::size),
+                    project.deployments.min(Deployment::commit),
+                    project.deployments.avg(Deployment::size),
+                    project.deployments.exists(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                (45, Some(30), Some("a".to_owned()), Some(15.0), true),
+                (60, Some(30), Some("d".to_owned()), Some(30.0), true),
+                (0, None, None, None, false),
+            ],
+            "a NULL size counts in no sum or average"
+        );
+
+        let busy = Project::query()
+            .filter(Project::deployments.count().ge(3))
+            .pluck(Project::name)
+            .await?;
+        assert_eq!(busy, ["Cloud"]);
+        let produced = Project::query()
+            .filter(
+                Project::deployments
+                    .count_where(Environment::name.eq("production"))
+                    .eq(2),
+            )
+            .order_by(Project::id)
+            .pluck(Project::name)
+            .await?;
+        assert_eq!(
+            produced,
+            ["Cloud", "Forge"],
+            "the condition reads the intermediate table"
+        );
+        let grandparents = Category::query()
+            .filter(Category::grandchildren.count().eq(2))
+            .pluck(Category::name)
+            .await?;
+        assert_eq!(grandparents, ["root"]);
+
+        let environments = Environment::query()
+            .with_max(Environment::latest_deployment, Deployment::size)
+            .with_count(Environment::deployments)
+            .order_by(Environment::id)
+            .get()
+            .await?;
+        let latest: Vec<(Option<i64>, u64)> = environments
+            .iter()
+            .map(|environment| {
+                (
+                    environment.latest_deployment.max(Deployment::size),
+                    environment.deployments.count(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            latest,
+            [(Some(30), 2), (Some(5), 2), (Some(30), 2), (None, 0)],
+            "an aggregate of one of many reads only the picked row"
+        );
+
+        let mut projects = Project::query().order_by(Project::id).get().await?;
+        projects
+            .load_sum(
+                Project::replies.query(|replies| replies.filter(Reply::body.ne("r3"))),
+                Reply::id,
+            )
+            .await?;
+        let sums: Vec<i64> = projects.iter().map(|project| project.replies.sum(Reply::id)).collect();
+        assert_eq!(
+            sums,
+            [1, 0, 0],
+            "a through relation from `#[morph_many]` reads only the project's notes"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
 async fn of_many_picks_one_row_per_parent(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         seed().await?;
@@ -724,4 +826,5 @@ on_each_database! {
     of_many_picks_one_row_per_parent => "omega_of_many_pick",
     conditions_on_of_many_apply_after_the_pick => "omega_of_many_conditions",
     a_nested_binding_scopes_through_has_many_through => "omega_through_bindings",
+    aggregates_and_count_filters_reach_rows_through_the_intermediate_table => "omega_through_aggregates",
 }

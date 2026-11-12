@@ -3,7 +3,8 @@
 
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Json, col};
-use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, Relation, create, model, update};
+use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, ModelList, Relation, create, model, update};
+use laravel::numeric::Decimal;
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -34,6 +35,15 @@ pub struct Member {
     pub updated_at: Timestamp,
     #[belongs_to(foreign_key = "team_uuid")]
     pub team: BelongsTo<Team>,
+    #[has_many]
+    pub charges: HasMany<Charge>,
+}
+
+#[model]
+pub struct Charge {
+    pub id: i64,
+    pub member_id: i64,
+    pub amount: Decimal,
 }
 
 #[model]
@@ -139,6 +149,14 @@ async fn create_tables() -> laravel::Result<()> {
             table.string("name");
             table.big_integer("points").default(0);
             table.timestamps();
+        })
+        .await?;
+    connection
+        .schema()
+        .create("charges", |table| {
+            table.id();
+            table.big_integer("member_id");
+            table.decimal("amount", 8, 2);
         })
         .await?;
     connection
@@ -498,6 +516,102 @@ async fn query_contract(app: Application) -> laravel::Result<()> {
     .await
 }
 
+/// Aggregates group by each database's key type, and read sums and averages that PostgreSQL and
+/// MySQL return as decimals, and timestamps.
+async fn aggregate_contract(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        create_tables().await?;
+        let red = create!(Team {
+            name: "Red",
+            members: [
+                Member { name: "Cy", points: 5 },
+                Member { name: "Ann", points: 3 },
+                Member { name: "Bob", points: 4 },
+            ],
+        })
+        .await?;
+        create!(Team {
+            name: "Blue",
+            members: [Member { name: "Dee", points: 0 }],
+        })
+        .await?;
+        create!(Team { name: "Green" }).await?;
+        let amount = |amount: &str| amount.parse::<Decimal>().unwrap();
+        let members = Member::query().order_by(Member::id).get().await?;
+        create!(members[0].charges() { amount: amount("12.50") }).await?;
+        create!(members[0].charges() { amount: amount("7.25") }).await?;
+        create!(members[3].charges() { amount: amount("1.00") }).await?;
+
+        let teams = Team::query()
+            .with_sum(Team::members, Member::points)
+            .with_avg(Team::members, Member::points)
+            .with_min(Team::members, Member::name)
+            .with_max(Team::members, Member::created_at)
+            .order_by(Team::name)
+            .get()
+            .await?;
+        let values: Vec<_> = teams
+            .iter()
+            .map(|team| {
+                (
+                    team.name.as_str(),
+                    team.members.sum(Member::points),
+                    team.members.avg(Member::points),
+                    team.members.min(Member::name),
+                    team.members.max(Member::created_at).is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("Blue", 0, Some(0.0), Some("Dee".to_owned()), true),
+                ("Green", 0, None, None, false),
+                ("Red", 12, Some(4.0), Some("Ann".to_owned()), true),
+            ]
+        );
+        assert_eq!(teams[2].members.max(Member::created_at), Some(members[0].created_at));
+
+        let mut members = members;
+        members.load_sum(Member::charges, Charge::amount).await?;
+        members.load_avg(Member::charges, Charge::amount).await?;
+        let charges: Vec<(Decimal, Option<f64>)> = members
+            .iter()
+            .map(|member| (member.charges.sum(Charge::amount), member.charges.avg(Charge::amount)))
+            .collect();
+        assert_eq!(
+            charges,
+            [
+                (amount("19.75"), Some(9.875)),
+                (amount("0"), None),
+                (amount("0"), None),
+                (amount("1.00"), Some(1.0)),
+            ]
+        );
+
+        let crowded = Team::query()
+            .filter(Team::members.count().ge(2) | Team::name.eq("Green"))
+            .order_by(Team::members.count().desc())
+            .pluck(Team::name)
+            .await?;
+        assert_eq!(crowded, ["Red", "Green"]);
+        let scored = Team::query()
+            .filter(Team::members.count_where(Member::points.gt(3)).eq(2))
+            .pluck(Team::uuid)
+            .await?;
+        assert_eq!(scored, [red.uuid]);
+        let spenders = Member::query()
+            .has_where(Member::team, Team::members.count().ge(3))
+            .filter(Member::charges.count().ge(1))
+            .pluck(Member::name)
+            .await?;
+        assert_eq!(spenders, ["Cy"]);
+
+        Ok(())
+    })
+    .await
+}
+
 async fn profile(app: &Application, id: i64) -> laravel::Result<(String, Option<String>)> {
     app.scope(async || {
         let profile = Profile::find_or_fail(id).await?;
@@ -697,4 +811,33 @@ async fn query_updates_and_doesnt_have_where_on_mysql() -> laravel::Result<()> {
         crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_queries").await?;
 
     query_contract(app(connection)).await
+}
+
+#[tokio::test]
+async fn aggregates_and_count_filters_on_sqlite() -> laravel::Result<()> {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+
+    aggregate_contract(app(connection)).await
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn aggregates_and_count_filters_on_postgres() -> laravel::Result<()> {
+    let connection =
+        crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_aggregates").await?;
+
+    aggregate_contract(app(connection)).await
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+async fn aggregates_and_count_filters_on_mysql() -> laravel::Result<()> {
+    let connection =
+        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_aggregates")
+            .await?;
+
+    aggregate_contract(app(connection)).await
 }

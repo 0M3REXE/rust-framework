@@ -1,15 +1,18 @@
-//! Relation fields: the related models that a query loaded into a model.
+//! Relation fields: the related models that a query loaded into a model, and what it computed
+//! from them, such as their count.
 
 use std::any::type_name;
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 
-use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::Model;
+use super::aggregate::{Function, Numeric, Ordered};
 use super::join_row::JoinItem;
+use super::{Column, Model};
 use crate::Result;
 
 /// Where eager loading puts what it found: one of the relation field types.
@@ -27,14 +30,13 @@ pub trait Slot<N>: Send + Sync + 'static {
     /// Fails when a relation that always has a row found none.
     fn fill(&mut self, related: Vec<(N, Self::Join)>, relation: &'static str) -> Result<()>;
 
-    /// Hold the number of related rows.
-    fn set_count(&mut self, _count: u64) {}
-
     /// The related models the field holds, or `None` when the relation isn't loaded.
     fn loaded_mut(&mut self) -> Option<Vec<&mut N>>;
 
-    /// Whether the field holds a number of related rows.
-    fn is_counted(&self) -> bool;
+    /// What queries computed from the related rows.
+    fn aggregates(&self) -> &Aggregates;
+
+    fn aggregates_mut(&mut self) -> &mut Aggregates;
 }
 
 #[track_caller]
@@ -46,21 +48,212 @@ pub(super) fn not_loaded(relation: &str, field: &str) -> ! {
     panic!("{relation} isn't loaded; add `.with({relation})` to the query")
 }
 
-/// Write a relation field into its model's map: the loaded value under `keys[0]`, such as
-/// `posts`, and the count under `keys[1]`, such as `posts_count`, leaving out what the field
-/// doesn't hold.
+/// What `with_count`, `with_exists`, `with_sum`, `with_max`, `with_min`, and `with_avg` computed
+/// from one parent's related rows, without loading them.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aggregates {
+    pub(super) count: Option<u64>,
+    pub(super) exists: Option<bool>,
+    /// Each function's value over a column of the related rows, by the column's name, as JSON so
+    /// that it serializes, deserializes, and compares without its type.
+    values: Vec<(Function, String, serde_json::Value)>,
+}
+
+impl Aggregates {
+    pub(super) const NONE: Self = Self {
+        count: None,
+        exists: None,
+        values: Vec::new(),
+    };
+
+    fn is_empty(&self) -> bool {
+        self.count.is_none() && self.exists.is_none() && self.values.is_empty()
+    }
+
+    pub(super) fn value(&self, function: Function, column: &str) -> Option<&serde_json::Value> {
+        self.values
+            .iter()
+            .find(|(held, name, _)| *held == function && name == column)
+            .map(|(_, _, value)| value)
+    }
+
+    pub(super) fn set_value(&mut self, function: Function, column: &str, value: serde_json::Value) {
+        match self
+            .values
+            .iter_mut()
+            .find(|(held, name, _)| *held == function && name == column)
+        {
+            Some((_, _, held)) => *held = value,
+            None => self.values.push((function, column.to_owned(), value)),
+        }
+    }
+
+    /// The count, for a field that holds `loaded` related models when it's loaded.
+    #[track_caller]
+    fn count(&self, loaded: Option<usize>, relation: &str, field: &str) -> u64 {
+        match (self.count, loaded) {
+            (Some(count), _) => count,
+            (None, Some(loaded)) => loaded as u64,
+            (None, None) if relation.is_empty() => {
+                panic!("this `{field}` isn't counted; add `.with_count(..)` for its relation to the query")
+            }
+            (None, None) => panic!("{relation} isn't counted; add `.with_count({relation})` to the query"),
+        }
+    }
+
+    /// Whether a related row exists, for a field that holds `loaded` related models when it's
+    /// loaded.
+    #[track_caller]
+    fn exists(&self, loaded: Option<usize>, relation: &str, field: &str) -> bool {
+        match (self.exists, self.count, loaded) {
+            (Some(exists), ..) => exists,
+            (None, Some(count), _) => count > 0,
+            (None, None, Some(loaded)) => loaded > 0,
+            (None, None, None) if relation.is_empty() => {
+                panic!("this `{field}` holds no `exists`; add `.with_exists(..)` for its relation to the query")
+            }
+            (None, None, None) => panic!("{relation} holds no `exists`; add `.with_exists({relation})` to the query"),
+        }
+    }
+
+    /// The value of `function` over `column`, as `V`.
+    #[track_caller]
+    fn read<C, T, V: DeserializeOwned>(
+        &self,
+        function: Function,
+        column: Column<C, T>,
+        relation: &str,
+        field: &str,
+    ) -> V {
+        let name = column.name();
+        let Some(value) = self.value(function, name) else {
+            let model = type_name::<C>().rsplit("::").next().unwrap_or_default();
+            let (method, of) = (function.method(), function.name());
+            if relation.is_empty() {
+                panic!(
+                    "this `{field}` holds no {of} of `{name}`; add `.{method}(..)` for its relation and \
+                     `{model}::{name}` to the query"
+                )
+            }
+            panic!("{relation} holds no {of} of `{name}`; add `.{method}({relation}, {model}::{name})` to the query")
+        };
+        serde_json::from_value(value.clone()).unwrap_or_else(|error| {
+            panic!(
+                "the {} of `{name}` doesn't read as a `{}`: {error}",
+                function.name(),
+                type_name::<V>()
+            )
+        })
+    }
+}
+
+/// A serde `rename_all` rule, as it renames a snake_case field, which a relation field's keys
+/// follow.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub enum SerdeRename {
+    None,
+    Upper,
+    Pascal,
+    Camel,
+    Kebab,
+    ScreamingKebab,
+}
+
+impl SerdeRename {
+    /// `key`, a snake_case name, renamed by the rule.
+    fn apply(self, key: &str) -> Cow<'_, str> {
+        match self {
+            Self::None => Cow::Borrowed(key),
+            Self::Upper => Cow::Owned(key.to_ascii_uppercase()),
+            Self::Pascal | Self::Camel => {
+                let mut renamed = String::with_capacity(key.len());
+                let mut capitalize = matches!(self, Self::Pascal);
+                for character in key.chars() {
+                    if character == '_' {
+                        capitalize = true;
+                    } else if capitalize {
+                        renamed.push(character.to_ascii_uppercase());
+                        capitalize = false;
+                    } else {
+                        renamed.push(character);
+                    }
+                }
+                Cow::Owned(renamed)
+            }
+            Self::Kebab => Cow::Owned(key.replace('_', "-")),
+            Self::ScreamingKebab => Cow::Owned(key.to_ascii_uppercase().replace('_', "-")),
+        }
+    }
+
+    /// The snake_case name that the rule renamed into `renamed`.
+    fn revert(self, renamed: &str) -> String {
+        match self {
+            Self::None => renamed.to_owned(),
+            Self::Upper => renamed.to_ascii_lowercase(),
+            Self::Pascal | Self::Camel => {
+                let mut name = String::with_capacity(renamed.len() + 4);
+                for character in renamed.chars() {
+                    if character.is_ascii_uppercase() {
+                        if !name.is_empty() {
+                            name.push('_');
+                        }
+                        name.push(character.to_ascii_lowercase());
+                    } else {
+                        name.push(character);
+                    }
+                }
+                name
+            }
+            Self::Kebab | Self::ScreamingKebab => renamed.to_ascii_lowercase().replace('-', "_"),
+        }
+    }
+}
+
+/// The keys of a relation field's entries in its model's map: the field's name, such as `posts`,
+/// renamed with the model's `rename_all` rule.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RelationKeys {
+    pub field: &'static str,
+    pub rename: SerdeRename,
+}
+
+impl RelationKeys {
+    /// The key of the field's name followed by `suffix`, such as `posts_count`.
+    fn key(&self, suffix: &str) -> Cow<'static, str> {
+        if suffix.is_empty() {
+            return match self.rename.apply(self.field) {
+                Cow::Borrowed(_) => Cow::Borrowed(self.field),
+                Cow::Owned(key) => Cow::Owned(key),
+            };
+        }
+        Cow::Owned(self.rename.apply(&format!("{}{suffix}", self.field)).into_owned())
+    }
+}
+
+/// Write a relation field into its model's map: the loaded value under the field's name, such as
+/// `posts`, and what queries computed from the related rows under `posts_count`, `posts_exists`,
+/// and keys such as `posts_sum_votes`, leaving out what the field doesn't hold.
 pub(super) fn serialize_entries<S: Serializer, V: Serialize + ?Sized>(
     serializer: S,
-    keys: &[&str; 2],
+    keys: &RelationKeys,
     value: Option<&V>,
-    count: Option<u64>,
+    aggregates: &Aggregates,
 ) -> std::result::Result<S::Ok, S::Error> {
     let mut map = serializer.serialize_map(None)?;
     if let Some(value) = value {
-        map.serialize_entry(keys[0], value)?;
+        map.serialize_entry(&keys.key(""), value)?;
     }
-    if let Some(count) = count {
-        map.serialize_entry(keys[1], &count)?;
+    if let Some(count) = aggregates.count {
+        map.serialize_entry(&keys.key("_count"), &count)?;
+    }
+    if let Some(exists) = aggregates.exists {
+        map.serialize_entry(&keys.key("_exists"), &exists)?;
+    }
+    for (function, column, value) in &aggregates.values {
+        map.serialize_entry(&keys.key(&format!("_{}_{column}", function.name())), value)?;
     }
     map.end()
 }
@@ -68,43 +261,133 @@ pub(super) fn serialize_entries<S: Serializer, V: Serialize + ?Sized>(
 /// Read the entries that [`serialize_entries`] writes from a model's map.
 pub(super) fn deserialize_entries<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
     deserializer: D,
-    keys: &'static [&'static str; 2],
-) -> std::result::Result<(Option<V>, Option<u64>), D::Error> {
+    keys: &'static RelationKeys,
+) -> std::result::Result<(Option<V>, Aggregates), D::Error> {
     struct Entries<V> {
-        keys: &'static [&'static str; 2],
+        keys: &'static RelationKeys,
         value: std::marker::PhantomData<V>,
     }
 
     impl<'de, V: Deserialize<'de>> Visitor<'de> for Entries<V> {
-        type Value = (Option<V>, Option<u64>);
+        type Value = (Option<V>, Aggregates);
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(formatter, "a map with `{}` or `{}`", self.keys[0], self.keys[1])
+            write!(
+                formatter,
+                "a map with `{}` or `{}`",
+                self.keys.key(""),
+                self.keys.key("_count")
+            )
         }
 
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self::Value, A::Error> {
-            let (mut value, mut count) = (None, None);
+            let [field, count, exists] = ["", "_count", "_exists"].map(|suffix| self.keys.key(suffix));
+            let prefixes = Function::ALL.map(|function| (function, self.keys.key(&format!("_{}_", function.name()))));
+            let (mut value, mut aggregates) = (None, Aggregates::default());
             while let Some(key) = map.next_key::<String>()? {
-                if key == self.keys[0] {
+                if key == field {
                     value = Some(map.next_value()?);
-                } else if key == self.keys[1] {
-                    count = Some(map.next_value()?);
+                } else if key == count {
+                    aggregates.count = Some(map.next_value()?);
+                } else if key == exists {
+                    aggregates.exists = Some(map.next_value()?);
+                } else if let Some((function, column)) = prefixes.iter().find_map(|(function, prefix)| {
+                    key.strip_prefix(&**prefix)
+                        .filter(|column| !column.is_empty())
+                        .map(|column| (*function, column))
+                }) {
+                    let column = self.keys.rename.revert(column);
+                    aggregates.set_value(function, &column, map.next_value()?);
                 } else {
                     map.next_value::<IgnoredAny>()?;
                 }
             }
-            Ok((value, count))
+            Ok((value, aggregates))
         }
     }
 
-    deserializer.deserialize_struct(
-        "Relation",
+    deserializer.deserialize_map(Entries {
         keys,
-        Entries {
-            keys,
-            value: std::marker::PhantomData,
-        },
-    )
+        value: std::marker::PhantomData,
+    })
+}
+
+/// The methods that read what `with_exists`, `with_sum`, `with_max`, `with_min`, and `with_avg`
+/// computed, for a field type whose loaded related models number `$loaded`.
+macro_rules! aggregate_readers {
+    ($model:ty, $loaded:expr) => {
+        /// Whether a related row exists, from `with_exists`, or else from `with_count`, or else
+        /// from the loaded models.
+        ///
+        /// # Panics
+        /// Panics when the relation is neither loaded nor checked by `with_exists` or `with_count`.
+        #[track_caller]
+        pub fn exists(&self) -> bool {
+            let loaded: fn(&Self) -> Option<usize> = $loaded;
+            self.aggregates
+                .exists(loaded(self), self.relation, type_name::<Self>())
+        }
+
+        /// The sum of `column` over the related rows, from `with_sum`. It's 0 when no related
+        /// row has a value.
+        ///
+        /// # Panics
+        /// Panics when the query didn't sum the column.
+        #[track_caller]
+        pub fn sum<C, V: Numeric>(&self, column: Column<C, V>) -> V::Sum
+        where
+            $model: Model,
+            C: super::QueryTable<$model>,
+        {
+            self.aggregates
+                .read(Function::Sum, column, self.relation, type_name::<Self>())
+        }
+
+        /// The largest value of `column` among the related rows, from `with_max`, or `None` when
+        /// no related row has a value.
+        ///
+        /// # Panics
+        /// Panics when the query didn't pick it.
+        #[track_caller]
+        pub fn max<C, V: Ordered>(&self, column: Column<C, V>) -> Option<V::Value>
+        where
+            $model: Model,
+            C: super::QueryTable<$model>,
+        {
+            self.aggregates
+                .read(Function::Max, column, self.relation, type_name::<Self>())
+        }
+
+        /// The smallest value of `column` among the related rows, from `with_min`, or `None` when
+        /// no related row has a value.
+        ///
+        /// # Panics
+        /// Panics when the query didn't pick it.
+        #[track_caller]
+        pub fn min<C, V: Ordered>(&self, column: Column<C, V>) -> Option<V::Value>
+        where
+            $model: Model,
+            C: super::QueryTable<$model>,
+        {
+            self.aggregates
+                .read(Function::Min, column, self.relation, type_name::<Self>())
+        }
+
+        /// The average of `column` over the related rows, from `with_avg`, as a float, or `None`
+        /// when no related row has a value.
+        ///
+        /// # Panics
+        /// Panics when the query didn't average the column.
+        #[track_caller]
+        pub fn avg<C, V: Numeric>(&self, column: Column<C, V>) -> Option<f64>
+        where
+            $model: Model,
+            C: super::QueryTable<$model>,
+        {
+            self.aggregates
+                .read(Function::Avg, column, self.relation, type_name::<Self>())
+        }
+    };
 }
 
 macro_rules! single {
@@ -113,7 +396,7 @@ macro_rules! single {
         pub struct $name<T> {
             /// Boxed, so a model can refer to its own type, as in a tree of categories...
             value: Option<Box<T>>,
-            count: Option<u64>,
+            aggregates: Aggregates,
             relation: &'static str,
         }
 
@@ -121,7 +404,7 @@ macro_rules! single {
             #[doc(hidden)]
             #[must_use]
             pub const fn __named(relation: &'static str) -> Self {
-                Self { value: None, count: None, relation }
+                Self { value: None, aggregates: Aggregates::NONE, relation }
             }
 
             /// The number of related rows that `with_count` counted: 0 or 1.
@@ -130,13 +413,7 @@ macro_rules! single {
             /// Panics when the query didn't count the relation.
             #[track_caller]
             pub fn count(&self) -> u64 {
-                match self.count {
-                    Some(count) => count,
-                    None if self.relation.is_empty() => {
-                        panic!("this `{}` isn't counted; add `.with_count(..)` for its relation to the query", type_name::<Self>())
-                    }
-                    None => panic!("{0} isn't counted; add `.with_count({0})` to the query", self.relation),
-                }
+                self.aggregates.count(None, self.relation, type_name::<Self>())
             }
 
             /// The loaded value, or `None` when the relation isn't loaded.
@@ -152,27 +429,35 @@ macro_rules! single {
             #[doc(hidden)]
             pub fn __serialize<S: Serializer>(
                 &self,
-                keys: &'static [&'static str; 2],
+                keys: &'static RelationKeys,
                 serializer: S,
             ) -> std::result::Result<S::Ok, S::Error>
             where
                 T: Serialize,
             {
-                serialize_entries(serializer, keys, self.value.as_deref(), self.count)
+                serialize_entries(serializer, keys, self.value.as_deref(), &self.aggregates)
             }
 
             #[doc(hidden)]
             pub fn __deserialize<'de, D: Deserializer<'de>>(
                 deserializer: D,
                 relation: &'static str,
-                keys: &'static [&'static str; 2],
+                keys: &'static RelationKeys,
             ) -> std::result::Result<Self, D::Error>
             where
                 T: Deserialize<'de>,
             {
-                let (value, count) = deserialize_entries(deserializer, keys)?;
-                Ok(Self { value: value.map(Box::new), count, relation })
+                let (value, aggregates) = deserialize_entries(deserializer, keys)?;
+                Ok(Self { value: value.map(Box::new), aggregates, relation })
             }
+        }
+
+        impl<N: Model> $name<N> {
+            aggregate_readers!(N, |field| field.value.as_ref().map(|_| 1));
+        }
+
+        impl<N: Model> $name<Option<N>> {
+            aggregate_readers!(N, |field| field.value.as_deref().map(|value| usize::from(value.is_some())));
         }
 
         /// Reads the loaded value.
@@ -200,22 +485,22 @@ macro_rules! single {
 
         impl<T: Clone> Clone for $name<T> {
             fn clone(&self) -> Self {
-                Self { value: self.value.clone(), count: self.count, relation: self.relation }
+                Self { value: self.value.clone(), aggregates: self.aggregates.clone(), relation: self.relation }
             }
         }
 
         impl<T: PartialEq> PartialEq for $name<T> {
             fn eq(&self, other: &Self) -> bool {
-                self.value == other.value && self.count == other.count
+                self.value == other.value && self.aggregates == other.aggregates
             }
         }
 
         impl<T: fmt::Debug> fmt::Debug for $name<T> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match (&self.value, self.count) {
-                    (Some(value), _) => value.fmt(formatter),
-                    (None, Some(count)) => formatter.debug_tuple("Counted").field(&count).finish(),
-                    (None, None) => formatter.write_str("NotLoaded"),
+                match &self.value {
+                    Some(value) => value.fmt(formatter),
+                    None if self.aggregates.is_empty() => formatter.write_str("NotLoaded"),
+                    None => self.aggregates.fmt(formatter),
                 }
             }
         }
@@ -240,16 +525,17 @@ macro_rules! single {
                 Ok(())
             }
 
-            fn set_count(&mut self, count: u64) {
-                self.count = Some(count);
-            }
 
             fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
                 self.value.as_deref_mut().map(|model| vec![model])
             }
 
-            fn is_counted(&self) -> bool {
-                self.count.is_some()
+            fn aggregates(&self) -> &Aggregates {
+                &self.aggregates
+            }
+
+            fn aggregates_mut(&mut self) -> &mut Aggregates {
+                &mut self.aggregates
             }
         }
 
@@ -262,16 +548,17 @@ macro_rules! single {
                 Ok(())
             }
 
-            fn set_count(&mut self, count: u64) {
-                self.count = Some(count);
-            }
 
             fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
                 self.value.as_deref_mut().map(|model| model.iter_mut().collect())
             }
 
-            fn is_counted(&self) -> bool {
-                self.count.is_some()
+            fn aggregates(&self) -> &Aggregates {
+                &self.aggregates
+            }
+
+            fn aggregates_mut(&mut self) -> &mut Aggregates {
+                &mut self.aggregates
             }
         }
     };
@@ -286,7 +573,7 @@ macro_rules! list {
         $(#[$doc])*
         pub struct $name<T $(, $join: JoinItem<T> = ())?> {
             models: Option<Vec<list!(@item T $($join)?)>>,
-            count: Option<u64>,
+            aggregates: Aggregates,
             relation: &'static str,
         }
 
@@ -294,7 +581,7 @@ macro_rules! list {
             #[doc(hidden)]
             #[must_use]
             pub const fn __named(relation: &'static str) -> Self {
-                Self { models: None, count: None, relation }
+                Self { models: None, aggregates: Aggregates::NONE, relation }
             }
 
             /// The loaded models, or `None` when the relation isn't loaded.
@@ -314,41 +601,34 @@ macro_rules! list {
             /// Panics when the relation is neither counted nor loaded.
             #[track_caller]
             pub fn count(&self) -> u64 {
-                match (self.count, &self.models) {
-                    (Some(count), _) => count,
-                    (None, Some(models)) => models.len() as u64,
-                    (None, None) if self.relation.is_empty() => {
-                        panic!("this `{}` isn't counted; add `.with_count(..)` for its relation to the query", type_name::<Self>())
-                    }
-                    (None, None) => {
-                        panic!("{0} isn't counted; add `.with_count({0})` to the query", self.relation)
-                    }
-                }
+                self.aggregates.count(self.models.as_ref().map(Vec::len), self.relation, type_name::<Self>())
             }
+
+            aggregate_readers!(T, |field| field.models.as_ref().map(Vec::len));
 
             #[doc(hidden)]
             pub fn __serialize<S: Serializer>(
                 &self,
-                keys: &'static [&'static str; 2],
+                keys: &'static RelationKeys,
                 serializer: S,
             ) -> std::result::Result<S::Ok, S::Error>
             where
                 list!(@item T $($join)?): Serialize,
             {
-                serialize_entries(serializer, keys, self.models.as_deref(), self.count)
+                serialize_entries(serializer, keys, self.models.as_deref(), &self.aggregates)
             }
 
             #[doc(hidden)]
             pub fn __deserialize<'de, D: Deserializer<'de>>(
                 deserializer: D,
                 relation: &'static str,
-                keys: &'static [&'static str; 2],
+                keys: &'static RelationKeys,
             ) -> std::result::Result<Self, D::Error>
             where
                 list!(@item T $($join)?): Deserialize<'de>,
             {
-                let (models, count) = deserialize_entries(deserializer, keys)?;
-                Ok(Self { models, count, relation })
+                let (models, aggregates) = deserialize_entries(deserializer, keys)?;
+                Ok(Self { models, aggregates, relation })
             }
         }
 
@@ -390,7 +670,7 @@ macro_rules! list {
             list!(@item T $($join)?): Clone,
         {
             fn clone(&self) -> Self {
-                Self { models: self.models.clone(), count: self.count, relation: self.relation }
+                Self { models: self.models.clone(), aggregates: self.aggregates.clone(), relation: self.relation }
             }
         }
 
@@ -399,7 +679,7 @@ macro_rules! list {
             list!(@item T $($join)?): PartialEq,
         {
             fn eq(&self, other: &Self) -> bool {
-                self.models == other.models && self.count == other.count
+                self.models == other.models && self.aggregates == other.aggregates
             }
         }
 
@@ -408,10 +688,10 @@ macro_rules! list {
             list!(@item T $($join)?): fmt::Debug,
         {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match (&self.models, self.count) {
-                    (Some(models), _) => models.fmt(formatter),
-                    (None, Some(count)) => formatter.debug_tuple("Counted").field(&count).finish(),
-                    (None, None) => formatter.write_str("NotLoaded"),
+                match &self.models {
+                    Some(models) => models.fmt(formatter),
+                    None if self.aggregates.is_empty() => formatter.write_str("NotLoaded"),
+                    None => self.aggregates.fmt(formatter),
                 }
             }
         }
@@ -425,17 +705,18 @@ macro_rules! list {
                 Ok(())
             }
 
-            fn set_count(&mut self, count: u64) {
-                self.count = Some(count);
-            }
 
             fn loaded_mut(&mut self) -> Option<Vec<&mut N>> {
                 let models = self.models.as_mut()?;
                 Some(models.iter_mut().map(<Self::Join as JoinItem<N>>::__model_mut).collect())
             }
 
-            fn is_counted(&self) -> bool {
-                self.count.is_some()
+            fn aggregates(&self) -> &Aggregates {
+                &self.aggregates
+            }
+
+            fn aggregates_mut(&mut self) -> &mut Aggregates {
+                &mut self.aggregates
             }
         }
     };

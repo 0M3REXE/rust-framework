@@ -236,10 +236,20 @@ impl Builder {
     /// `["id", "users.name as author"]`. A tuple mixes item types:
     /// `("user_id", col("votes").sum().alias("total"))`.
     ///
-    /// A model query has no `select`, because a model needs every column. Use
-    /// [`add_select`](Self::add_select) to select more.
+    /// A model query has no `select`, because a model needs every column.
     pub fn select(mut self, columns: impl IntoSelections) -> Self {
         self.select.columns = columns.into_selections();
+        self
+    }
+
+    /// Add columns to the selection.
+    ///
+    /// A model query has no `add_select`, because a model reads only its own columns. Its
+    /// relation fields hold what `with_count`, `with_sum`, and their
+    /// relatives compute, and a query that reads other values maps its rows into a
+    /// [`FromRow`](super::FromRow) type.
+    pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
+        self.select.columns.extend(columns.into_selections());
         self
     }
 }
@@ -294,13 +304,6 @@ impl<M> Builder<M> {
     /// Report `location` as the call site of the queries this runs, for queries that run after an `.await`.
     pub(crate) const fn called_at(mut self, location: &'static Location<'static>) -> Self {
         self.called_at = Some(location);
-        self
-    }
-
-    /// Add columns to the selection. On a model query, the model's columns stay selected, and
-    /// the added columns are extra values, such as a subquery under an alias.
-    pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
-        self.select.columns.extend(columns.into_selections());
         self
     }
 
