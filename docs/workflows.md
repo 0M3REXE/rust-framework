@@ -429,6 +429,19 @@ let callback = workflow::webhook_url("expenses.42.scan")?;
 let scan = run.wait_for::<Scan>("expenses.42.scan").await?;
 ```
 
+You don't need to make up a token. `run.wait::<T>()` makes one from the run's ID, so every advance makes the same one. Make the wait first, build its URLs, send them in a step, then await the wait:
+
+```rust
+let decision = run.wait::<Decision>();
+let approve = decision.resume_url(Decision::Approved)?.to_string();
+
+run.step("email the manager", self.ask_manager(approve)).await?;
+
+let decision = decision.timeout(3.days()).await?;
+```
+
+`decision.webhook_url()` makes a webhook URL the same way, and `decision.token()` returns the token, such as for `workflow::resume`. Waits without a token are numbered in the order the run makes them, so adding one before another changes the other's token, and a link that a run in flight already sent no longer reaches it. When you may change the workflow while runs wait, or another part of your application must find the wait, use `run.wait_for` with a token of your own. In a test, the first wait without a token has the token `format!("{}.1", run.id())`.
+
 The URL is signed with your application's key, so nobody can change the token or the value in it. A `GET` or a `POST` resumes the run at once. A `HEAD` request, which some link checkers send, resumes nothing. `.expires(span)` stops the link working after a while. Without it, the link never expires, though once the run has taken a value, a later request changes nothing. Build the URL in the step that sends it, so `.expires` counts from when the link went out. Building it reads and records nothing, so a replay that builds it again changes nothing.
 
 Laravel serves the URL itself and answers `202 Accepted`. To answer with your own page, JSON, or redirect, pass `respond` one of your routes' handlers and its parameters. The URL then points at that route, and the handler takes a `workflow::Resume<T>` as its last argument:
@@ -466,6 +479,7 @@ A webhook URL's body that isn't JSON gets a `400`, and the run keeps waiting. Th
 - **Do all I/O in steps.** A database query in `handle` outside a step may return a different row on the next advance. When `handle` awaits something that isn't an operation on the run, the run fails with an error that names the last step it passed.
 - **Branch only on the input and on what steps, sleeps, and waits return.** Read the clock and random values inside a step. `run.id()` and `run.started_at()` are the same on every advance, so you may use them anywhere.
 - **Use each name once in a run.** A step name or wait token that appears twice fails the run.
+- **Make a wait without a token outside concurrent code.** `run.wait::<T>()` inside `task::try_join!` while another operation runs fails the run, because its number could change on a replay. Give that wait a token with `run.wait_for`.
 - **Don't race steps with `task::select!`, and don't spawn them.** A losing branch stops in the middle of its step and starts again on the next advance. Use `.timeout(..)` on a wait for the common race.
 
 <a name="changing-a-workflow-with-runs-in-flight"></a>

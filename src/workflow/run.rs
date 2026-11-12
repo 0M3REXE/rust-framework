@@ -23,8 +23,8 @@ const TRIES: u32 = 3;
 const BACKOFF: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 
 /// One advance of a workflow run, which `handle` receives. Every durable operation is a method
-/// on the run: [`step`](Self::step), [`sleep`](Self::sleep), [`sleep_until`](Self::sleep_until)
-/// and [`wait_for`](Self::wait_for).
+/// on the run: [`step`](Self::step), [`sleep`](Self::sleep), [`sleep_until`](Self::sleep_until),
+/// [`wait_for`](Self::wait_for) and [`wait`](Self::wait).
 ///
 /// Each advance calls `handle` from the top. An operation the run already recorded returns its
 /// recorded result at once, and the first one that isn't recorded does its work. When the run
@@ -46,6 +46,8 @@ pub(super) struct State {
     reached: HashSet<(Kind, String)>,
     /// How many unnamed sleeps this advance has reached, which numbers them.
     sleeps: u32,
+    /// How many waits without a token this advance has made, which numbers their tokens.
+    waits: u32,
     /// How many operations are doing work or talking to the store.
     active: usize,
     /// How many unnamed sleeps are suspended, to catch one that overlaps another operation.
@@ -178,6 +180,52 @@ impl Run {
         }
     }
 
+    /// A wait for a token the run makes, so a [resume URL](Wait::resume_url) needs no token of
+    /// your own. Build the URL from the wait, send it in a step, then await the wait:
+    ///
+    /// ```no_run
+    /// # use laravel::workflow::Run;
+    /// # #[derive(serde::Serialize, serde::Deserialize)] enum Decision { Approved, Rejected }
+    /// # async fn email(approve: String, reject: String) -> laravel::Result<()> { Ok(()) }
+    /// use laravel::time::ToSpan;
+    ///
+    /// # async fn example(run: &Run) -> laravel::Result<()> {
+    /// let decision = run.wait::<Decision>();
+    /// let approve = decision.resume_url(Decision::Approved)?.to_string();
+    /// let reject = decision.resume_url(Decision::Rejected)?.to_string();
+    ///
+    /// run.step("email the manager", email(approve, reject)).await?;
+    ///
+    /// let decision = decision.timeout(3.days()).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// The token is the run's ID and the wait's number, such as `0193b1a2-….1`, so every advance
+    /// makes the same one. Waits are numbered in the order the run makes them, apart from
+    /// [`wait_for`](Self::wait_for)'s, so adding one before another changes the other's token, and
+    /// a URL a run in flight already sent stops reaching it. Use `wait_for` with a token of your
+    /// own when that matters. Making a wait while another operation is running, as inside
+    /// `task::try_join!`, fails the run, since the order could change on a replay.
+    pub fn wait<T>(&self) -> Wait<'_, T> {
+        let mut state = self.state();
+        if state.active > 0 || state.suspended {
+            let error = crate::abort_with(
+                500,
+                format!(
+                    "the workflow `{}` makes a wait without a token while another operation is running: \
+                     give it a token, as in `run.wait_for::<T>(\"..\")`",
+                    self.workflow
+                ),
+            );
+            state.ending.get_or_insert(Ending::Broken(error));
+        }
+        state.waits += 1;
+        let token = format!("{}.{}", self.id, state.waits);
+        drop(state);
+
+        self.wait_for(token)
+    }
+
     /// Resolve the workflow's services, which the generated `handle` awaits before the user's.
     #[doc(hidden)]
     pub async fn __prepare<T>(&self, resolve: impl Future<Output = Result<T>>) -> Result<T> {
@@ -201,6 +249,9 @@ impl Run {
     /// the name was already used, or an unnamed sleep overlaps another operation.
     fn reach(&self, kind: Kind, name: &str, unnamed_sleep: bool) -> Result<Option<Entry>> {
         let mut state = self.state();
+        if let Some(Ending::Broken(error)) = &state.ending {
+            return Err(error.clone());
+        }
         let overlaps = if unnamed_sleep {
             state.active > 0 || state.suspended
         } else {
@@ -623,6 +674,32 @@ pub struct Wait<'r, T> {
 }
 
 impl<'r, T> Wait<'r, T> {
+    /// The token the wait is for, which [`workflow::resume`](super::resume) resumes.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// A [resume URL](super::resume_url) that resumes this wait with `value`.
+    ///
+    /// # Errors
+    ///
+    /// Fails like [`workflow::resume_url`](super::resume_url).
+    #[track_caller]
+    pub fn resume_url(&self, value: impl Serialize) -> Result<super::ResumeUrl> {
+        super::resume_url(self.token.clone(), value)
+    }
+
+    /// A [webhook URL](super::webhook_url) that resumes this wait with a request's JSON body.
+    ///
+    /// # Errors
+    ///
+    /// Fails like [`workflow::webhook_url`](super::webhook_url).
+    #[track_caller]
+    pub fn webhook_url(&self) -> Result<super::ResumeUrl> {
+        super::webhook_url(self.token.clone())
+    }
+
     /// Stop waiting after `span`, such as `11.days()`. The wait then returns `Some(value)` when a
     /// resume comes first, and `None` when the time passes first.
     pub fn timeout(self, span: impl Into<ZonedArithmetic>) -> TimedWait<'r, T> {

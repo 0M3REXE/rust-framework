@@ -414,6 +414,56 @@ async fn a_webhook_url_resumes_the_wait_with_the_request_body() {
     assert_eq!(output(&app, run.id()).await, Some(serde_json::json!({ "total": 4200 })));
 }
 
+#[derive(Queueable)]
+struct AskManager {
+    overlap: bool,
+}
+
+#[workflow(name = "approvals.ask")]
+impl AskManager {
+    async fn handle(self, run: &Run, records: Inject<Records>) -> laravel::Result<String> {
+        if self.overlap {
+            task::try_join!(run.sleep(1.hours()).named("cooling off"), async {
+                run.wait::<String>().await
+            })?;
+        }
+
+        let decision = run.wait::<String>();
+        let approve = decision.resume_url("approved")?.to_string();
+        run.step("email the manager", async {
+            records.push(approve);
+            Ok(())
+        })
+        .await?;
+
+        Ok(decision.timeout(3.days()).await?.unwrap_or_else(|| "expired".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_wait_without_a_token_gets_the_same_generated_token_on_every_advance() {
+    let app = app();
+    let run = app.workflow(AskManager { overlap: false }).await;
+    let other = app.workflow(AskManager { overlap: false }).await;
+
+    let token = format!("{}.1", run.id());
+    run.assert_waiting_for(&token);
+    other.assert_waiting_for(format!("{}.1", other.id()));
+    app.travel(1.days());
+    run.advance().await;
+    run.assert_waiting_for(&token).assert_step_tries("email the manager", 1);
+
+    // The URL the first advance emailed reaches the wait a later advance makes...
+    let emailed = records(&app).await.remove(0);
+    app.get(path(&emailed)).await.assert_status(202);
+    assert_eq!(output(&app, run.id()).await, Some("approved".into()));
+    other.assert_waiting_for(format!("{}.1", other.id()));
+
+    app.workflow(AskManager { overlap: true })
+        .await
+        .assert_failed_with("makes a wait without a token while another operation is running");
+}
+
 #[derive(Default)]
 struct Tries(AtomicU32);
 
