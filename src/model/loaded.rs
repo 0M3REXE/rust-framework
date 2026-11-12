@@ -4,7 +4,7 @@
 use std::any::type_name;
 use std::borrow::Cow;
 use std::fmt;
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeMap;
@@ -477,6 +477,20 @@ macro_rules! single {
             }
         }
 
+        /// Changes the loaded value, such as loading its own relations.
+        ///
+        /// # Panics
+        /// Panics when the relation isn't loaded, as reading it does.
+        impl<T> DerefMut for $name<T> {
+            #[track_caller]
+            fn deref_mut(&mut self) -> &mut T {
+                match &mut self.value {
+                    Some(value) => value,
+                    None => not_loaded(self.relation, type_name::<Self>()),
+                }
+            }
+        }
+
         impl<T> Default for $name<T> {
             fn default() -> Self {
                 Self::__named("")
@@ -643,6 +657,20 @@ macro_rules! list {
             #[track_caller]
             fn deref(&self) -> &Self::Target {
                 match &self.models {
+                    Some(models) => models,
+                    None => not_loaded(self.relation, type_name::<Self>()),
+                }
+            }
+        }
+
+        /// Changes the loaded models, such as counting or loading their own relations.
+        ///
+        /// # Panics
+        /// Panics when the relation isn't loaded, as reading it does.
+        impl<T $(, $join: JoinItem<T>)?> DerefMut for $name<T $(, $join)?> {
+            #[track_caller]
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                match &mut self.models {
                     Some(models) => models,
                     None => not_loaded(self.relation, type_name::<Self>()),
                 }

@@ -711,10 +711,11 @@ pub async fn show(mut user: User) -> laravel::Result<inertia::Response> {
 }
 ```
 
-A loaded relationship only reads, so `user.posts.load_count(..)` doesn't compile. To count the related rows of the models you load, such as each post's comments, call `with_count` in the load's [`query`](#constraining-eager-loads):
+The same methods work on a relationship you've loaded, so you may count each post's comments after loading a user's posts:
 
 ```rust
-user.load(User::posts.query(|posts| posts.with_count(Post::comments))).await?;
+user.load(User::posts).await?;
+user.posts.load_count(Post::comments).await?;
 ```
 
 A model that holds only a relationship's count from [`with_count`](#counting-related-rows) doesn't hold the relationship, so `load_missing` loads it. A constrained relationship's clauses apply only to the models that `load_missing` loads into. A model that already holds the relationship keeps it as it is, even when another query loaded it. To replace it, use `load`.

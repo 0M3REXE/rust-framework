@@ -671,6 +671,19 @@ async fn load_count_and_its_relatives_compute_for_models_you_already_have() -> l
                 "a loaded relation answers `exists` from its models"
             );
 
+            user.posts.load_count(Post::comments).await?;
+            let counts: Vec<(i64, u64)> = user.posts.iter().map(|post| (post.id, post.comments.count())).collect();
+            assert_eq!(
+                counts,
+                [(1, 3), (2, 1), (3, 0)],
+                "the loaded posts count their comments"
+            );
+
+            let mut post = Post::find_or_fail(2).await?;
+            post.load(Post::user).await?;
+            post.user.load_count(User::posts).await?;
+            assert_eq!(post.user.posts.count(), 3, "a loaded parent counts its posts");
+
             Ok(())
         })
         .await

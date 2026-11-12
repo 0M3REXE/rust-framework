@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::sync::Arc;
 
@@ -458,6 +458,20 @@ impl<T> Deref for MorphTo<T> {
     #[track_caller]
     fn deref(&self) -> &T {
         match &self.value {
+            Some(value) => value,
+            None => not_loaded(self.relation, type_name::<Self>()),
+        }
+    }
+}
+
+/// Changes the loaded value, such as loading its own relations.
+///
+/// # Panics
+/// Panics when the relation isn't loaded, as reading it does.
+impl<T> DerefMut for MorphTo<T> {
+    #[track_caller]
+    fn deref_mut(&mut self) -> &mut T {
+        match &mut self.value {
             Some(value) => value,
             None => not_loaded(self.relation, type_name::<Self>()),
         }
