@@ -791,6 +791,53 @@ single! {
     ///
     /// It holds the related model once `with` or `load` loads it, and derefs to it, as
     /// [`HasOne`] does. `HasOneThrough<Option<Owner>>` derefs to `Option<Owner>`.
+    ///
+    /// To pick one row of many through the intermediate model, give the attribute the option:
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, HasOne, HasOneThrough, model};
+    /// # #[model] pub struct Deployment { pub id: i64, pub environment_id: i64 }
+    /// #[model]
+    /// pub struct Environment {
+    ///     pub id: i64,
+    ///     pub project_id: i64,
+    ///     #[has_many]
+    ///     pub deployments: HasMany<Deployment>,
+    ///     #[has_one(latest_of_many)]
+    ///     pub latest_deployment: HasOne<Option<Deployment>>,
+    /// }
+    ///
+    /// #[model]
+    /// pub struct Project {
+    ///     pub id: i64,
+    ///     #[has_one]
+    ///     pub production: HasOne<Option<Environment>>,
+    ///     #[has_one_through(Project::production, Environment::deployments, latest_of_many)]
+    ///     pub production_deployment: HasOneThrough<Option<Deployment>>,
+    /// }
+    /// ```
+    ///
+    /// The second relation can't pick one of many rows itself, nor be a `#[belongs_to]`:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{HasMany, HasOne, HasOneThrough, model};
+    /// # #[model] pub struct Deployment { pub id: i64, pub environment_id: i64 }
+    /// # #[model]
+    /// # pub struct Environment {
+    /// #     pub id: i64,
+    /// #     pub project_id: i64,
+    /// #     #[has_one(latest_of_many)]
+    /// #     pub latest_deployment: HasOne<Option<Deployment>>,
+    /// # }
+    /// #[model]
+    /// pub struct Project {
+    ///     pub id: i64,
+    ///     #[has_one]
+    ///     pub production: HasOne<Option<Environment>>,
+    ///     #[has_one_through(Project::production, Environment::latest_deployment)]
+    ///     pub production_deployment: HasOneThrough<Option<Deployment>>,
+    /// }
+    /// ```
     HasOneThrough
 }
 
@@ -852,6 +899,29 @@ list! {
     ///     pub environments: HasMany<Environment>,
     ///     #[has_many_through(Project::environments, Server::deployments)]
     ///     pub deployments: HasManyThrough<Deployment>,
+    /// }
+    /// ```
+    ///
+    /// Nor can it be a `#[belongs_to]`, which owns no rows:
+    ///
+    /// ```compile_fail
+    /// # use laravel::model::{BelongsTo, HasMany, HasManyThrough, model};
+    /// # #[model] pub struct User { pub id: i64 }
+    /// # #[model]
+    /// # pub struct Comment {
+    /// #     pub id: i64,
+    /// #     pub post_id: i64,
+    /// #     pub user_id: i64,
+    /// #     #[belongs_to]
+    /// #     pub user: BelongsTo<User>,
+    /// # }
+    /// #[model]
+    /// pub struct Post {
+    ///     pub id: i64,
+    ///     #[has_many]
+    ///     pub comments: HasMany<Comment>,
+    ///     #[has_many_through(Post::comments, Comment::user)]
+    ///     pub commenters: HasManyThrough<User>,
     /// }
     /// ```
     HasManyThrough

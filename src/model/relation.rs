@@ -1279,15 +1279,40 @@ impl<I: Model, N: Model, F: 'static> Hop<N> for Second<I, N, F> {
 /// a through relation, as `#[has_many_through(Project::environments, Environment::deployments)]`
 /// names it.
 #[doc(hidden)]
-pub const fn __hop<I, N, F>(relation: F) -> &'static dyn Hop<N>
+pub const fn __hop<I, N, F, H>(relation: F, kind: H) -> &'static dyn Hop<N>
 where
     I: Model,
     N: Model,
     F: Fn(&I) -> Builder<N> + Copy + Send + Sync + 'static,
+    H: __Reaches + Copy,
 {
     let _ = relation;
+    let _ = kind;
     &Second::<I, N, F>(PhantomData)
 }
+
+/// What `#[model]` says about a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]`
+/// relation that doesn't pick one of many rows: a through relation may name it second.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct __ReachesRows;
+
+/// What `#[model]` says about every other relation: a `#[belongs_to]`, which owns no rows, and a
+/// relation that picks one of many rows.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct __PicksOrOwns;
+
+/// The relations that a through relation may name second.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "a through relation reaches its rows through a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]` relation without `of_many`",
+    label = "this relation is a `#[belongs_to]`, or picks one of many rows",
+    note = "to pick one row of many through another model, give the through attribute the option, as in `#[has_one_through(Project::environments, Environment::deployments, latest_of_many)]`"
+)]
+pub trait __Reaches {}
+
+impl __Reaches for __ReachesRows {}
 
 /// How a `#[has_one]`, `#[morph_one]`, or `#[has_one_through]` relation with `latest_of_many`,
 /// `oldest_of_many`, or `of_many` picks one row of many: the one with the largest or smallest

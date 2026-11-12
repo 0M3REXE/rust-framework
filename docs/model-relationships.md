@@ -406,7 +406,7 @@ pub struct Environment {
 }
 ```
 
-`#[has_many_through]` names two relationships: this model's relationship to the intermediate model, then the intermediate model's relationship to the related model. Each may be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]`, and the keys and columns come from them, so a through relationship takes no key or column options. It does take [`filter`](#filtered-relationships), and `#[has_one_through]` takes the options that pick [one of many](#has-one-of-many) rows. When the second relationship isn't a relationship of the first one's model, the attribute fails to compile.
+`#[has_many_through]` names two relationships: this model's relationship to the intermediate model, then the intermediate model's relationship to the related model. Each may be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, or `#[morph_many]` that doesn't [pick one of many](#has-one-of-many) rows, and the keys and columns come from them, so a through relationship takes no key or column options. It does take [`filter`](#filtered-relationships), and `#[has_one_through]` takes the options that pick one of many rows. When the second relationship isn't a relationship of the first one's model, or isn't one of those, the attribute fails to compile.
 
 `#[has_one_through]` works the same way when there's at most one related row, such as a mechanic's car's owner, where a mechanic has one car and a car has one owner:
 
@@ -416,6 +416,8 @@ pub car: HasOne<Option<Car>>,
 #[has_one_through(Mechanic::car, Car::owner)]
 pub car_owner: HasOneThrough<Option<Owner>>,
 ```
+
+To pick one of many rows through the intermediate model, such as a project's latest deployment in any environment, give `#[has_one_through]` the [option](#has-one-of-many) itself, as in `#[has_one_through(Project::environments, Environment::deployments, latest_of_many)]`. Naming an environment's own `latest_deployment` as the second relationship doesn't compile.
 
 A through relationship reads like a `#[has_many]` or `#[has_one]`: `project.deployments` holds the loaded deployments, `project.deployments()` queries them, and `Project::deployments` works with `with`, `has`, and `with_count`. The query joins the intermediate table, so you may filter by its columns. These are the project's production deployments:
 

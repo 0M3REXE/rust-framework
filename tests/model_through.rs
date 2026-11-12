@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::model::{
-    BelongsTo, HasMany, HasManyThrough, HasOne, HasOneThrough, ModelList, MorphMany, MorphOne, MorphTo, MorphType,
-    Relation, create, model, morph, update,
+    HasMany, HasManyThrough, HasOne, HasOneThrough, ModelList, MorphMany, MorphOne, MorphTo, MorphType, Relation,
+    create, model, morph, update,
 };
 use laravel::testing::prelude::*;
 
@@ -110,30 +110,6 @@ pub struct Category {
     pub children: HasMany<Category>,
     #[has_many_through(Category::children, Category::children)]
     pub grandchildren: HasManyThrough<Category>,
-}
-
-/// Reaches its users through each comment's `#[belongs_to]`, which a through relation can't.
-#[model]
-pub struct Post {
-    pub id: i64,
-    #[has_many]
-    pub comments: HasMany<Comment>,
-    #[has_many_through(Post::comments, Comment::user)]
-    pub commenters: HasManyThrough<User>,
-}
-
-#[model]
-pub struct Comment {
-    pub id: i64,
-    pub post_id: i64,
-    pub user_id: i64,
-    #[belongs_to]
-    pub user: BelongsTo<User>,
-}
-
-#[model]
-pub struct User {
-    pub id: i64,
 }
 
 fn app(connection: ConnectionConfig) -> Application {
@@ -778,15 +754,6 @@ async fn a_nested_binding_scopes_through_has_many_through(app: Application) -> l
         .assert_see("production: a");
 
     Ok(())
-}
-
-#[test]
-#[should_panic(
-    expected = "Post::commenters reaches its rows through Comment::user, which must be a `#[has_one]`, `#[has_many]`, \
-                `#[morph_one]`, or `#[morph_many]` relation without `of_many`"
-)]
-fn a_through_relation_names_a_second_relation_that_reaches_its_rows() {
-    let _ = Post::query().has(Post::commenters);
 }
 
 /// One test per scenario and database: SQLite in memory, and a fresh database named `$database`

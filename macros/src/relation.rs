@@ -198,6 +198,9 @@ pub(crate) struct Relation {
 struct Through {
     first: Ident,
     second: TokenStream,
+    /// The hidden function of the intermediate model that says whether `second` can be a
+    /// through relation's second relation, as [`Relation::hop`] declares it.
+    hop: TokenStream,
 }
 
 /// A `latest_of_many`, `oldest_of_many`, or `of_many` option: whether it picks the row with the
@@ -260,9 +263,14 @@ impl Relation {
                         ),
                     ));
                 }
+                let mut hop = second.clone();
+                if let Some(last) = hop.segments.last_mut() {
+                    last.ident = format_ident!("__laravel_hop_{}", last.ident.unraw(), span = last.ident.span());
+                }
                 let through = Through {
                     first: first.segments[1].ident.clone(),
                     second: second.to_token_stream(),
+                    hop: hop.to_token_stream(),
                 };
                 (None, Some(through))
             }
@@ -685,6 +693,30 @@ impl Relation {
         &self.ident
     }
 
+    /// Whether a through relation may reach rows through this relation: a `#[has_one]`,
+    /// `#[has_many]`, `#[morph_one]`, or `#[morph_many]` that doesn't pick one of many rows.
+    fn reaches_rows(&self) -> bool {
+        matches!(self.kind, Kind::HasOne | Kind::HasMany | Kind::MorphOne | Kind::MorphMany) && self.of_many.is_none()
+    }
+
+    /// The hidden function that tells a through relation of another model, at compile time,
+    /// whether it may name this relation second.
+    pub(crate) fn hop(&self) -> TokenStream {
+        let name = format_ident!("__laravel_hop_{}", self.ident.unraw());
+        let marker = if self.reaches_rows() {
+            quote!(::laravel::model::__ReachesRows)
+        } else {
+            quote!(::laravel::model::__PicksOrOwns)
+        };
+
+        quote! {
+            #[doc(hidden)]
+            pub const fn #name() -> #marker {
+                #marker
+            }
+        }
+    }
+
     /// The relation's name in messages, such as `User::posts`.
     fn name(&self, model: &Ident) -> LitStr {
         LitStr::new(&format!("{model}::{}", self.ident.unraw()), self.ident.span())
@@ -807,13 +839,9 @@ impl Relation {
             }
             Kind::MorphTo => unreachable!("`expand_morph_to` declares a `#[morph_to]` relation"),
             Kind::HasOneThrough | Kind::HasManyThrough => {
-                let Through { first, second } = self.through.as_ref().expect("`Attribute::parse` requires the paths");
-                let reaches = |relation: &&Self| {
-                    matches!(
-                        relation.kind,
-                        Kind::HasOne | Kind::HasMany | Kind::MorphOne | Kind::MorphMany
-                    ) && relation.of_many.is_none()
-                };
+                let Through { first, second, hop } =
+                    self.through.as_ref().expect("`Attribute::parse` requires the paths");
+                let reaches = |relation: &&Self| relation.reaches_rows();
                 let Some(intermediate) = relations
                     .iter()
                     .find(|relation| relation.ident.unraw() == first.unraw())
@@ -831,8 +859,7 @@ impl Relation {
                 };
                 let first = intermediate.definition(model, columns, key, relations)?;
                 let intermediate = &intermediate.related;
-                let hop =
-                    quote_spanned!(second.span()=> ::laravel::model::__hop::<#intermediate, #related, _>(#second));
+                let hop = quote_spanned!(second.span()=> ::laravel::model::__hop::<#intermediate, #related, _, _>(#second, #hop()));
                 quote! {
                     ::laravel::model::Definition::<#model, #related, _, #ty>::through(#name, &#first, #hop, #field)
                 }

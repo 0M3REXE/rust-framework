@@ -280,6 +280,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
 
     let mut route_scopes = Vec::new();
     for relation in &relations {
+        methods.push(relation.hop());
         if let Some((method, registration)) = relation.route_scope(name, &columns)? {
             methods.push(method);
             route_scopes.push(registration);

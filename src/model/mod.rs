@@ -106,8 +106,8 @@ pub use self::relation::__Counts;
 pub(crate) use self::relation::Loader;
 #[doc(hidden)]
 pub use self::relation::{
-    __BelongsTo, __Has, __HasMany, __RelationMethod, __hop, __load, __method_id, AnyRelation, Definition, Hop, Inverse,
-    JoinMorph, JoinTable, OfMany,
+    __BelongsTo, __Has, __HasMany, __PicksOrOwns, __Reaches, __ReachesRows, __RelationMethod, __hop, __load,
+    __method_id, AnyRelation, Definition, Hop, Inverse, JoinMorph, JoinTable, OfMany,
 };
 pub use self::relation::{
     Eager, ForeignKey, IntoAggregate, IntoCount, IntoEager, IntoHas, ModelList, Relation, RelationQuery,
