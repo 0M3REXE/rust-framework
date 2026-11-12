@@ -43,14 +43,15 @@ pub struct UpdateBuilder<'a, M: Model> {
     model: &'a mut M,
     values: Assignments<M>,
     /// The columns to add to or subtract from in the database, after the values are set.
-    arithmetic: Vec<ApplyArithmetic<M>>,
+    arithmetic: Vec<(&'static str, ApplyArithmetic<M>)>,
     /// The `#[belongs_to]` relations to hold the models that the update refers to.
     parents: Vec<SetParent<M>>,
     quietly: bool,
     location: &'static Location<'static>,
 }
 
-type ApplyArithmetic<M> = Box<dyn FnOnce(&mut M) -> Arithmetic + Send>;
+/// Apply an addition or a subtraction to the model's field and to the column's expression so far.
+type ApplyArithmetic<M> = Box<dyn FnOnce(&mut M, Expr) -> Arithmetic + Send>;
 
 type SetParent<M> = Box<dyn FnOnce(&mut M) -> Result<()> + Send>;
 
@@ -165,7 +166,7 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
     where
         T: IntoExpr + Clone + Send + Sync + 'static,
     {
-        self.arithmetic.push(Box::new(move |model: &mut M| {
+        let step = Box::new(move |model: &mut M, current: Expr| {
             let field = column.__get_mut(model);
             *field = apply(field.clone(), amount.clone());
             let value = M::META
@@ -176,10 +177,11 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
                 .expect("a model's column is in its `META`");
             Arithmetic {
                 column: column.name(),
-                expr: write(col(column.name()), amount),
+                expr: write(current, amount),
                 value,
             }
-        }));
+        });
+        self.arithmetic.push((column.name(), step));
         self
     }
 
@@ -239,13 +241,17 @@ impl<'a, M: Model> IntoFuture for UpdateBuilder<'a, M> {
             for parent in parents {
                 parent(model)?;
             }
-            let arithmetic = arithmetic
-                .into_iter()
-                .map(|arithmetic| arithmetic(model))
-                .filter(|arithmetic| !set.contains(&arithmetic.column))
-                .collect();
+            let mut applied: Vec<Arithmetic> = Vec::new();
+            for (column, apply) in arithmetic {
+                let current = match applied.iter().position(|earlier| earlier.column == column) {
+                    Some(earlier) => applied.remove(earlier).expr,
+                    None => col(column),
+                };
+                applied.push(apply(model, current));
+            }
+            applied.retain(|arithmetic| !set.contains(&arithmetic.column));
 
-            save(model, key, before, arithmetic, location).await
+            save(model, key, before, applied, location).await
         };
         if quietly {
             Box::pin(super::without_events(updated))
@@ -276,9 +282,9 @@ impl<M: Model> std::fmt::Debug for UpdateBuilder<'_, M> {
 pub struct MassUpdateBuilder<M: Model> {
     query: Builder<M>,
     values: Assignments<M>,
-    /// The columns to add to or subtract from in the database, as a model's update does after
-    /// the values are set.
-    arithmetic: Vec<(&'static str, Expr)>,
+    /// The columns to add to or subtract from in the database after the values are set, as a
+    /// model's update does, with how and by how much.
+    arithmetic: Vec<(&'static str, fn(Expr, Expr) -> Expr, Expr)>,
 }
 
 impl<M: Model> MassUpdateBuilder<M> {
@@ -330,17 +336,19 @@ impl<M: Model> MassUpdateBuilder<M> {
         self.set(K::TYPE, morph).set(K::ID, key)
     }
 
-    /// Add `amount` to `column`, as `column = column + amount` in the database, unless a setter
-    /// sets the column.
+    /// Add `amount` to `column`, as `column = column + amount` in the database, or to the value
+    /// that a setter sets.
     pub fn increment<T: Add<Output = T> + IntoExpr>(mut self, column: Column<M, T>, amount: T) -> Self {
-        self.arithmetic.push((column.name(), col(column.name()) + amount));
+        self.arithmetic
+            .push((column.name(), |value, amount| value + amount, amount.into_expr()));
         self
     }
 
-    /// Subtract `amount` from `column`, as `column = column - amount` in the database, unless a
-    /// setter sets the column.
+    /// Subtract `amount` from `column`, as `column = column - amount` in the database, or from
+    /// the value that a setter sets.
     pub fn decrement<T: Sub<Output = T> + IntoExpr>(mut self, column: Column<M, T>, amount: T) -> Self {
-        self.arithmetic.push((column.name(), col(column.name()) - amount));
+        self.arithmetic
+            .push((column.name(), |value, amount| value - amount, amount.into_expr()));
         self
     }
 }
@@ -385,12 +393,10 @@ impl<M: Model> IntoFuture for MassUpdateBuilder<M> {
             for value in values.resolve().await? {
                 value.put(&mut draft);
             }
-            let set = draft.values();
-            let mut values = set.clone();
-            for (column, expr) in arithmetic {
-                if set.get(column).is_none() {
-                    values = values.set(column, expr);
-                }
+            let mut values = draft.values();
+            for (column, apply, amount) in arithmetic {
+                let current = values.get(column).cloned().unwrap_or_else(|| col(column));
+                values = values.set(column, apply(current, amount));
             }
             if values.0.is_empty() {
                 return Ok(0);

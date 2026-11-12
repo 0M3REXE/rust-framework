@@ -1093,6 +1093,34 @@ async fn update_arithmetic_writes_sql_arithmetic() -> laravel::Result<()> {
             "a column that the update also sets is written as the value"
         );
 
+        let ((), sql) =
+            statements(async || user.update().increment(User::votes, 1).increment(User::votes, 2).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `votes` = `votes` + ? + ?, `updated_at` = ? where `users`.`id` = ?"]
+        );
+        assert_eq!(user.votes, 14);
+        assert_eq!(
+            User::find_or_fail(user.id).await?.votes,
+            14,
+            "both additions reach the row"
+        );
+
+        let taylor = User::query().filter(User::id.eq(user.id));
+        let (_, sql) = statements(async || taylor.update().votes(10).increment(User::votes, 1).await).await?;
+        assert_eq!(
+            sql,
+            ["update `users` set `votes` = ? + ?, `updated_at` = ? where `users`.`id` = ?"],
+            "a query update adds to the value it sets, as a model's update does"
+        );
+        assert_eq!(User::find_or_fail(user.id).await?.votes, 11);
+        taylor
+            .update()
+            .increment(User::votes, 1)
+            .decrement(User::votes, 3)
+            .await?;
+        assert_eq!(User::find_or_fail(user.id).await?.votes, 9);
+
         Ok(())
     })
     .await
