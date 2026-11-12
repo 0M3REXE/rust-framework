@@ -109,21 +109,21 @@ impl From<RelationCount> for Order {
     }
 }
 
-/// A column type that `with_sum` adds up and `with_avg` averages: an integer, a float, or a
-/// `Decimal`, or an `Option` of one.
+/// A column type that `with_sum` adds up and `with_avg` averages: an integer, a float, a
+/// `Decimal`, or a [`db::Newtype`](crate::db::Newtype) over one, or an `Option` of one.
 #[diagnostic::on_unimplemented(
     message = "`with_sum` and `with_avg` can't compute over a `{Self}` column",
     label = "expected a column of numbers",
     note = "sum and average a column of integers, floats, or `Decimal`s"
 )]
 pub trait Numeric {
-    /// What the sum reads as: an `i64` for integers, an `f64` for floats, and a `Decimal` for
-    /// decimals.
+    /// What the sum reads as: an `i64` for integers, an `f64` for floats, a `Decimal` for
+    /// decimals, and the field's sum for a newtype.
     type Sum: Decode + Serialize + DeserializeOwned + Default + Send + 'static;
 }
 
-/// A column type that `with_max` and `with_min` pick from: a number, text, or a date or time, or
-/// an `Option` of one.
+/// A column type that `with_max` and `with_min` pick from: a number, text, a date or time, or a
+/// [`db::Newtype`](crate::db::Newtype) over one, or an `Option` of one.
 #[diagnostic::on_unimplemented(
     message = "`with_max` and `with_min` can't compare `{Self}` values",
     label = "expected a column of numbers, text, dates, or times",
@@ -139,11 +139,11 @@ macro_rules! numeric {
         impl Numeric for $column {
             type Sum = $sum;
         }
-
-        impl Numeric for Option<$column> {
-            type Sum = $sum;
-        }
     )* };
+}
+
+impl<T: Numeric> Numeric for Option<T> {
+    type Sum = T::Sum;
 }
 
 numeric! {
@@ -165,11 +165,11 @@ macro_rules! ordered {
         impl Ordered for $column {
             type Value = $column;
         }
-
-        impl Ordered for Option<$column> {
-            type Value = $column;
-        }
     )* };
+}
+
+impl<T: Ordered> Ordered for Option<T> {
+    type Value = T::Value;
 }
 
 ordered!(

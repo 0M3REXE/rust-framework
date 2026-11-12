@@ -448,6 +448,23 @@ async fn columns_of_application_types_read_write_and_filter(app: Application) ->
         );
         assert_eq!(Customer::find_many([taylor.id, abigail.id]).await?.len(), 2);
 
+        let customers = Customer::query()
+            .with_sum(Customer::orders, Order::total)
+            .with_max(Customer::orders, Order::total)
+            .filter(Customer::id.is_in([taylor.id, abigail.id]))
+            .order_by(Customer::id)
+            .get()
+            .await?;
+        let aggregates: Vec<(i64, Option<Cents>)> = customers
+            .iter()
+            .map(|customer| (customer.orders.sum(Order::total), customer.orders.max(Order::total)))
+            .collect();
+        assert_eq!(
+            aggregates,
+            [(0, None), (350, Some(Cents(250)))],
+            "a newtype sums as its field and picks as itself"
+        );
+
         Ok(())
     })
     .await

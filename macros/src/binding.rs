@@ -85,7 +85,8 @@ pub(crate) fn expand_newtype(input: DeriveInput) -> syn::Result<TokenStream> {
 
     // The bounds that depend on the application's types are higher-ranked, so an impl whose bound
     // doesn't hold is left out instead of failing to compile on a trivially false bound: a newtype
-    // over a number has no `like`, one without `Add` has no `+=`, and one without `Display` isn't a key.
+    // over a number has no `like`, one over text has no `with_sum`, one without `Add` has no `+=`,
+    // and one without `Display` isn't a key.
     Ok(quote! {
         impl ::laravel::db::Nullable for #name {
             fn null() -> ::laravel::db::Value<'static> {
@@ -113,6 +114,18 @@ pub(crate) fn expand_newtype(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
         impl ::laravel::model::__Text for #name where for<'__laravel> #inner: ::laravel::model::__Text {}
+        impl ::laravel::model::Numeric for #name where for<'__laravel> #inner: ::laravel::model::Numeric {
+            type Sum = <#inner as ::laravel::model::Numeric>::Sum;
+        }
+        impl ::laravel::model::Ordered for #name
+        where
+            for<'__laravel> #inner: ::laravel::model::Ordered,
+            for<'__laravel> #name: ::laravel::db::__Serialize
+                + ::laravel::db::__DeserializeOwned
+                + ::core::marker::Send,
+        {
+            type Value = #name;
+        }
         impl ::laravel::model::UpdateValue<#name> for ::laravel::model::Increment<#name>
         where
             for<'__laravel> #name: ::core::ops::Add<Output = #name>
