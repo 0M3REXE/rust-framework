@@ -399,22 +399,34 @@ A token is a name, not a secret. Anyone who may call the route may resume the ru
 <a name="resume-urls"></a>
 ### Resume URLs
 
-Often a route exists only to resume a run, like the `approve` handler above. Laravel can make that link for you. `workflow::resume_url` returns a signed URL that resumes the token with a value when someone opens it:
+Often a route exists only to resume a run, like the `approve` handler above. Laravel can make that URL for you, in one of two kinds.
+
+`workflow::resume_url(token, value)` is a link a person clicks. The value is inside the link, so the manager's "Approve" link resumes the run with `Decision::Approved`:
 
 ```rust
 use laravel::time::ToSpan;
 use laravel::workflow;
 
-impl ApproveExpense {
-    async fn ask_manager(&self) -> laravel::Result<()> {
-        let token = format!("expenses.{}.decision", self.expense_id);
+// In a step: a link to email to the manager...
+let approve = workflow::resume_url("expenses.42.decision", Decision::Approved)?.expires(3.days());
 
-        let approve = workflow::resume_url(&token, Decision::Approved)?.expires(3.days());
+// In `handle`: the run waits here until someone opens the link...
+let decision = run.wait_for::<Decision>("expenses.42.decision").await?;
+```
 
-        // Email `approve.to_string()` to the manager...
-        Ok(())
-    }
+`workflow::webhook_url(token)` is a URL that another service calls when it finishes, such as a receipt scanner. The value is the JSON body the service sends:
+
+```rust
+#[derive(Deserialize)]
+pub struct Scan {
+    pub total_cents: i64,
 }
+
+// In a step: send `callback.to_string()` to the scanner with the receipt...
+let callback = workflow::webhook_url("expenses.42.scan")?;
+
+// In `handle`: the run waits here until the scanner POSTs `{"total_cents": 4200}`...
+let scan = run.wait_for::<Scan>("expenses.42.scan").await?;
 ```
 
 The URL is signed with your application's key, so nobody can change the token or the value in it. A `GET` or a `POST` resumes the run at once. A `HEAD` request, which some link checkers send, resumes nothing. `.expires(span)` stops the link working after a while. Without it, the link never expires, though once the run has taken a value, a later request changes nothing. Build the URL in the step that sends it, so `.expires` counts from when the link went out. Building it reads and records nothing, so a replay that builds it again changes nothing.
@@ -435,22 +447,16 @@ pub async fn decided(Params(expense_id): Params<i64>, resume: Resume<Decision>) 
 ```
 
 ```rust
-let approve = workflow::resume_url(&token, Decision::Approved)?
+let approve = workflow::resume_url("expenses.42.decision", Decision::Approved)?
     .expires(3.days())
-    .respond(expenses::decided, self.expense_id)?;
+    .respond(expenses::decided, 42)?;
 ```
 
 Extracting `Resume<T>` checks the URL's signature and resumes the run before your handler runs, and gives the handler the value. A bad or expired signature is a `403`, and your handler doesn't run. `resume.outcome` is `Resumed::Kept` when the run had already taken a value, such as when the manager clicks the link a second time. A handler that doesn't take a `Resume<T>` doesn't compile with `respond`. The route's middleware run first, so `Authenticate` on the route means only a signed-in user can resume the run.
 
 The signature proves that Laravel made the link, not who opened it, so anyone who has the link can resume the run. Some mail scanners open links before the recipient does. For a decision that matters, put the route behind `Authenticate`, or link to a page that asks the manager to confirm and call `workflow::resume` there.
 
-For a service that calls back when it finishes, such as a receipt scanner, `workflow::webhook_url(token)` makes a URL that resumes the token with the request's JSON body:
-
-```rust
-let callback = workflow::webhook_url(format!("expenses.{}.scan", self.expense_id))?;
-```
-
-A body that isn't JSON gets a `400`, and the run keeps waiting. The run decodes the body as the `T` of its `run.wait_for::<T>`, and a body that doesn't decode fails the run. To reject such a body instead, respond with a handler whose `Resume<T>` names the type: a body that doesn't decode as `T` gets a `400` and resumes nothing. Register that route without the `web` middleware group, since a service can't send a CSRF token.
+A webhook URL's body that isn't JSON gets a `400`, and the run keeps waiting. The run decodes the body as the `T` of its `run.wait_for::<T>`, and a body that doesn't decode fails the run. To reject such a body instead, respond with a handler whose `Resume<T>` names the type: a body that doesn't decode as `T` gets a `400` and resumes nothing. Register that route without the `web` middleware group, since a service can't send a CSRF token.
 
 <a name="rules-for-handle"></a>
 ## Rules for `handle`
