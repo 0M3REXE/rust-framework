@@ -443,11 +443,6 @@ impl Store for DatabaseStore {
 
     async fn prune(&self, before: Timestamp) -> Result<u64> {
         let before = before.as_millisecond();
-        self.waits()?
-            .filter(col("run_id").eq(EARLY) & col("created_at").lt(before))
-            .delete()
-            .await?;
-
         let mut deleted = 0;
         loop {
             let ids: Vec<String> = self
@@ -466,6 +461,13 @@ impl Store for DatabaseStore {
             self.waits()?.filter(col("run_id").is_in(&ids)).delete().await?;
             deleted += self.runs()?.filter(col("id").is_in(&ids)).delete().await?;
         }
+    }
+
+    async fn prune_resumes(&self, before: Timestamp) -> Result<u64> {
+        self.waits()?
+            .filter(col("run_id").eq(EARLY) & col("created_at").lt(before.as_millisecond()))
+            .delete()
+            .await
     }
 }
 

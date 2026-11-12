@@ -38,3 +38,34 @@ impl FromStr for RunId {
         id.parse().map(Self).map_err(ParseIdError)
     }
 }
+
+/// A `RunId` column binds and reads as a UUID, so a model may keep the run it started.
+#[cfg(feature = "database")]
+mod column {
+    use super::RunId;
+    use crate::db::{AnyRow, Decode, Nullable, Value};
+
+    impl Nullable for RunId {
+        fn null() -> Value<'static> {
+            uuid::Uuid::null()
+        }
+    }
+
+    impl From<RunId> for Value<'_> {
+        fn from(id: RunId) -> Self {
+            id.0.into()
+        }
+    }
+
+    impl From<&RunId> for Value<'_> {
+        fn from(id: &RunId) -> Self {
+            id.0.into()
+        }
+    }
+
+    impl Decode for RunId {
+        fn decode(row: &AnyRow, index: usize) -> crate::Result<Self> {
+            uuid::Uuid::decode(row, index).map(Self)
+        }
+    }
+}

@@ -129,11 +129,13 @@ pub struct StepInfo {
     wake_at: Option<Timestamp>,
     started_at: Timestamp,
     finished_at: Option<Timestamp>,
+    timed_out: bool,
 }
 
 impl StepInfo {
     fn new(entry: Entry) -> Self {
         Self {
+            timed_out: entry.kind == Kind::Wait && entry.status == EntryStatus::Completed && entry.output.is_none(),
             kind: entry.kind,
             name: entry.name,
             status: entry.status,
@@ -191,5 +193,11 @@ impl StepInfo {
     #[must_use]
     pub const fn finished_at(&self) -> Option<Timestamp> {
         self.finished_at
+    }
+
+    /// Whether it is a wait that timed out before a resume gave it a value.
+    #[must_use]
+    pub const fn timed_out(&self) -> bool {
+        self.timed_out
     }
 }

@@ -227,6 +227,7 @@ LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug
 | `laravel::request` | `info` | Each request as it finishes, with its `status` and `duration_ms` |
 | `laravel::console` | `debug` | Each [console command](console.md) as it finishes, with its `exit_code` and `duration_ms` |
 | `laravel::queue` | `debug` | Each [job](queues.md) a worker processes, with its `outcome` and `duration_ms` |
+| `laravel::workflow` | `warn` | Each [workflow](workflows.md) step try that fails and will run again, with its `run`, `step`, and `error` |
 | `laravel::http::client` | `debug` | Each [outgoing request](http-client.md) as it finishes, with its `status` or `error`, and its `duration_ms` |
 | `laravel::cache` | `debug` | Each key the [cache](cache.md#logging) reads, writes, or removes |
 | `laravel::redis` | `debug` | Each [Redis](redis.md) command, without its arguments |

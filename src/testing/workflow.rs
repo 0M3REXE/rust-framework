@@ -43,7 +43,7 @@ use crate::workflow::{Manager, RunId, RunInfo, Status, Workflow};
 ///
 ///     app.travel(3.days());
 ///     run.advance().await;
-///     run.assert_completed_with(&1);
+///     run.assert_completed_with(1);
 /// });
 /// ```
 pub trait RunsWorkflows {
@@ -164,12 +164,33 @@ pub struct TestRun {
     info: Mutex<Option<RunInfo>>,
 }
 
+/// The run as `workflow:show` lists it, one line per step, for assertion messages.
 impl fmt::Debug for TestRun {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TestRun")
-            .field("id", &self.id)
-            .field("info", &*self.state())
-            .finish_non_exhaustive()
+        let state = self.state();
+        let Some(info) = state.as_ref() else {
+            return write!(f, "run {} is gone from its store", self.id);
+        };
+        write!(f, "run {} of `{}` is {}", info.id(), info.workflow(), info.status())?;
+        if let Some(error) = info.error() {
+            write!(f, ": {error}")?;
+        }
+        for step in info.steps() {
+            write!(
+                f,
+                "\n  {} `{}` {}",
+                step.kind().as_str(),
+                step.name(),
+                step.status().as_str()
+            )?;
+            if step.kind() == Kind::Step {
+                write!(f, " after {} tries", step.tries())?;
+            }
+            if let Some(error) = step.error() {
+                write!(f, ": {error}")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -257,7 +278,7 @@ impl TestRun {
     /// Panics when it didn't, showing the run.
     #[track_caller]
     pub fn assert_completed(&self) -> &Self {
-        assert_eq!(self.status(), Status::Completed, "the run didn't complete: {self:?}");
+        assert_eq!(self.status(), Status::Completed, "the run didn't complete\n{self:?}");
         self
     }
 
@@ -267,7 +288,7 @@ impl TestRun {
     ///
     /// Panics when it didn't complete or returned something else, showing the run.
     #[track_caller]
-    pub fn assert_completed_with<T: Serialize + ?Sized>(&self, expected: &T) -> &Self {
+    pub fn assert_completed_with(&self, expected: impl Serialize) -> &Self {
         self.assert_completed();
         let expected = serde_json::to_value(expected).expect("the expected output serializes");
         let output: Option<Value> = self.read(|info| info.output().expect("the output is JSON"));
@@ -282,7 +303,7 @@ impl TestRun {
     /// Panics when it didn't fail, showing the run.
     #[track_caller]
     pub fn assert_failed(&self) -> &Self {
-        assert_eq!(self.status(), Status::Failed, "the run didn't fail: {self:?}");
+        assert_eq!(self.status(), Status::Failed, "the run didn't fail\n{self:?}");
         self
     }
 
@@ -316,7 +337,7 @@ impl TestRun {
                     .iter()
                     .any(|step| step.kind() == Kind::Sleep && step.status() == EntryStatus::Pending)
         });
-        assert!(sleeping, "the run isn't sleeping: {self:?}");
+        assert!(sleeping, "the run isn't sleeping\n{self:?}");
         self
     }
 
@@ -330,7 +351,24 @@ impl TestRun {
         let token = token.as_ref();
         let waiting =
             self.read(|info| info.status() == Status::Waiting && info.waiting_for().any(|wait| wait == token));
-        assert!(waiting, "the run isn't waiting for `{token}`: {self:?}");
+        assert!(waiting, "the run isn't waiting for `{token}`\n{self:?}");
+        self
+    }
+
+    /// Assert the step `name` failed a try and waits for its backoff to try again.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it doesn't, showing the run.
+    #[track_caller]
+    pub fn assert_retrying(&self, name: &str) -> &Self {
+        let retrying = self.read(|info| {
+            info.status() == Status::Waiting
+                && info.steps().iter().any(|step| {
+                    step.kind() == Kind::Step && step.name() == name && step.status() == EntryStatus::Pending
+                })
+        });
+        assert!(retrying, "the step `{name}` isn't waiting to try again\n{self:?}");
         self
     }
 
@@ -346,7 +384,7 @@ impl TestRun {
                 .iter()
                 .any(|step| step.kind() == Kind::Step && step.name() == name && step.status() == EntryStatus::Completed)
         });
-        assert!(ran, "the step `{name}` didn't complete: {self:?}");
+        assert!(ran, "the step `{name}` didn't complete\n{self:?}");
         self
     }
 
@@ -362,7 +400,7 @@ impl TestRun {
                 .iter()
                 .any(|step| step.kind() == Kind::Step && step.name() == name)
         });
-        assert!(!tried, "the step `{name}` was tried: {self:?}");
+        assert!(!tried, "the step `{name}` was tried\n{self:?}");
         self
     }
 

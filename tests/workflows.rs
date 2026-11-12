@@ -7,7 +7,7 @@ use laravel::queue::Queueable;
 use laravel::task;
 use laravel::testing::{MakesConsoleRequests, RunsWorkflows};
 use laravel::time::ToSpan;
-use laravel::workflow::events::{RunCompleted, RunFailed};
+use laravel::workflow::events::{RunCancelled, RunCompleted, RunFailed};
 use laravel::workflow::{self, Run, StepFailed, workflow};
 use serde::{Deserialize, Serialize};
 
@@ -107,6 +107,13 @@ async fn a_run_records_each_step_once_and_suspends_for_sleeps_and_waits() {
     app.travel(1.days());
     run.advance().await;
     run.assert_completed_with("free").assert_step_ran("end trial");
+    let info = run.info().unwrap();
+    let wait = info
+        .steps()
+        .iter()
+        .find(|step| step.name() == "users.7.subscribed")
+        .unwrap();
+    assert!(wait.timed_out());
 
     assert_eq!(
         records(&app).await,
@@ -130,6 +137,15 @@ async fn a_resume_gives_the_wait_its_value() {
 
     run.resume("users.8.subscribed", Subscribed { plan: "pro".into() })
         .await;
+    let resumed = app
+        .scope(async || workflow::resume("users.8.subscribed", Subscribed { plan: "late".into() }).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        resumed,
+        workflow::Resumed::Kept,
+        "a run that took its value doesn't take another"
+    );
 
     run.assert_completed_with("pro").assert_step_not_ran("end trial");
 }
@@ -203,11 +219,17 @@ async fn a_started_run_advances_on_the_queue_and_keeps_its_context() {
 async fn a_resume_before_the_wait_is_kept_for_the_run() {
     let app = app();
     let run = app.workflow(Onboard { user_id: 10 }).await;
-    app.scope(async || workflow::resume("users.10.subscribed", Subscribed { plan: "early".into() }).await)
+    let resumed = app
+        .scope(async || workflow::resume("users.10.subscribed", Subscribed { plan: "early".into() }).await)
         .await
         .unwrap();
+    assert_eq!(resumed, workflow::Resumed::Kept);
 
-    app.travel(3.days());
+    // A daily prune keeps the value for the run that will wait for it...
+    app.travel(25.hours());
+    app.command("workflow:prune").await.assert_successful();
+
+    app.travel(2.days());
     run.advance().await;
 
     run.assert_completed_with("early");
@@ -272,7 +294,7 @@ async fn a_failed_step_is_tried_again_after_its_backoff() {
     let app = app();
 
     let run = app.workflow(Flaky { succeed_on: 3 }).await;
-    run.assert_step_tries("call the api", 1);
+    run.assert_step_tries("call the api", 1).assert_retrying("call the api");
     run.advance().await;
     run.assert_step_tries("call the api", 1);
     app.travel(1.minutes());
@@ -284,7 +306,7 @@ async fn a_failed_step_is_tried_again_after_its_backoff() {
     app.travel(1.minutes());
     run.advance().await;
 
-    run.assert_completed_with(&3).assert_step_tries("call the api", 3);
+    run.assert_completed_with(3).assert_step_tries("call the api", 3);
 }
 
 #[tokio::test]
@@ -374,7 +396,7 @@ async fn a_test_may_replace_a_step_with_its_output() {
 
     let run = app.workflow(BookTrip { trip_id: 2 }).with_step("book hotel", ()).await;
 
-    run.assert_completed();
+    run.assert_completed().assert_step_tries("book hotel", 0);
     assert_eq!(records(&app).await, ["book flight"]);
 }
 
@@ -426,6 +448,13 @@ async fn commands_list_show_retry_and_prune_runs() {
     app.command("workflow:prune")
         .await
         .assert_error_output_contains("1 workflow run deleted.");
+    app.scope(async || workflow::resume("trips.3.stale", true).await)
+        .await
+        .unwrap();
+    app.command("workflow:prune --resumes=0")
+        .await
+        .assert_error_output_contains("No finished workflow runs found.")
+        .assert_error_output_contains("1 unclaimed resume deleted.");
     assert!(app.scope(async || workflow::find(id).await).await.unwrap().is_none());
 }
 
@@ -434,9 +463,12 @@ async fn a_cancelled_run_doesnt_advance_again() {
     let app = app();
     let run = app.workflow(Onboard { user_id: 11 }).await;
 
+    let events = app.scope(async || event::fake()).await;
     app.command(&format!("workflow:cancel {}", run.id()))
         .await
         .assert_successful();
+    events
+        .assert_dispatched_where::<RunCancelled>(|event| event.run_id == run.id() && event.workflow == "users.onboard");
     app.travel(3.days());
     run.advance().await;
 

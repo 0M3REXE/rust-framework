@@ -433,9 +433,9 @@ where
 
         let active = run.activate();
         let tries = tried + 1;
-        let output = match run.replacements.get(&name) {
-            Some(replacement) => decode(run, &name, replacement),
-            None => attempt(run, &name, tries, timeout, work).await,
+        let (output, tries) = match run.replacements.get(&name) {
+            Some(replacement) => (decode(run, &name, replacement), tried),
+            None => (attempt(run, &name, tries, timeout, work).await, tries),
         };
         let mut entry = entry(Kind::Step, &name, EntryStatus::Completed, started_at);
         entry.tries = tries;
@@ -461,6 +461,15 @@ where
                 }
 
                 let wake_at = later(now(), backoff_after(&backoff, tries));
+                tracing::warn!(
+                    target: "laravel::workflow",
+                    run = %run.id,
+                    workflow = run.workflow,
+                    step = %name,
+                    r#try = tries,
+                    error = %message,
+                    "A workflow step failed, and will be tried again",
+                );
                 entry.status = EntryStatus::Pending;
                 entry.wake_at = Some(wake_at);
                 run.record(entry).await?;

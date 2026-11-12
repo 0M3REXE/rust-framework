@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::events::{RunCompleted, RunFailed};
+use super::events::{RunCancelled, RunCompleted, RunFailed};
 use super::registration::__Registration;
 use super::run::{Ending, Run};
 use super::store::{Claim, ErasedStore, Outcome, RunRecord};
@@ -181,6 +181,7 @@ async fn fail(
     }
 
     let context = Context::expect("a workflow advance");
+    context.report(error.clone());
     if let Some(registration) = registration {
         let input = serde_json::from_str(&record.input).unwrap_or(Value::Null);
         if let Err(error) = panic::catch(registration.failed(input, &error)).await {
@@ -195,6 +196,18 @@ async fn fail(
     .await;
 
     Ok(Advanced::Failed)
+}
+
+/// Cancel a run and dispatch [`RunCancelled`], returning whether the run was cancelled.
+pub(super) async fn cancel(context: &Context, id: RunId) -> Result<bool> {
+    let store = Manager::of(context.services()).store()?;
+    if !store.cancel(id, now()).await? {
+        return Ok(false);
+    }
+    let workflow = store.find(id).await?.map(|run| run.workflow).unwrap_or_default();
+    emit(RunCancelled { run_id: id, workflow }).await;
+
+    Ok(true)
 }
 
 async fn emit<E: Send + Sync + 'static>(event: E) {

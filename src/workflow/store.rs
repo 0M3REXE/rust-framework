@@ -359,6 +359,11 @@ pub struct Filter {
 ///         # let _ = before;
 ///         Ok(0)
 ///     }
+///
+///     async fn prune_resumes(&self, before: Timestamp) -> laravel::Result<u64> {
+///         # let _ = before;
+///         Ok(0)
+///     }
 /// }
 /// ```
 pub trait Store: Send + Sync + 'static {
@@ -424,10 +429,13 @@ pub trait Store: Send + Sync + 'static {
     /// haven't taken, and running runs whose lease has run out.
     fn overdue(&self, now: Timestamp) -> impl Future<Output = Result<Vec<RunRecord>>> + Send;
 
-    /// Deletes the runs that finished before `before`, with their entries and waits, and the
-    /// values kept since before `before` that no run has waited for. Returns how many runs it
-    /// deleted.
+    /// Deletes the runs that finished before `before`, with their entries and waits. Returns how
+    /// many runs it deleted.
     fn prune(&self, before: Timestamp) -> impl Future<Output = Result<u64>> + Send;
+
+    /// Deletes the values kept since before `before` that no run has waited for. Returns how
+    /// many it deleted.
+    fn prune_resumes(&self, before: Timestamp) -> impl Future<Output = Result<u64>> + Send;
 }
 
 pub(crate) trait ErasedStore: Send + Sync + 'static {
@@ -445,6 +453,7 @@ pub(crate) trait ErasedStore: Send + Sync + 'static {
     fn retry(&self, id: RunId, now: Timestamp) -> BoxFuture<'_, Result<bool>>;
     fn overdue(&self, now: Timestamp) -> BoxFuture<'_, Result<Vec<RunRecord>>>;
     fn prune(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>>;
+    fn prune_resumes(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>>;
 }
 
 impl<S: Store> ErasedStore for S {
@@ -502,6 +511,10 @@ impl<S: Store> ErasedStore for S {
 
     fn prune(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>> {
         Box::pin(Store::prune(self, before))
+    }
+
+    fn prune_resumes(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>> {
+        Box::pin(Store::prune_resumes(self, before))
     }
 }
 
@@ -643,8 +656,16 @@ mod tests {
             0,
             "a run that finished at `now` isn't before it"
         );
+        assert!(store.resume("unclaimed", "3".into()).await.unwrap().is_empty());
         assert_eq!(store.prune(now + jiff::SignedDuration::from_secs(1)).await.unwrap(), 1);
         assert_eq!(store.find(id).await.unwrap(), None);
+        assert_eq!(store.prune_resumes(Timestamp::UNIX_EPOCH).await.unwrap(), 0);
+        let later = Timestamp::now() + jiff::SignedDuration::from_secs(1);
+        assert_eq!(
+            store.prune_resumes(later).await.unwrap(),
+            1,
+            "prune keeps values until asked"
+        );
     }
 
     #[tokio::test]

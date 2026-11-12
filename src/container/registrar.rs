@@ -228,6 +228,7 @@ impl Registrar {
     /// #     async fn retry(&self, _: RunId, _: Timestamp) -> laravel::Result<bool> { Ok(false) }
     /// #     async fn overdue(&self, _: Timestamp) -> laravel::Result<Vec<RunRecord>> { Ok(Vec::new()) }
     /// #     async fn prune(&self, _: Timestamp) -> laravel::Result<u64> { Ok(0) }
+    /// #     async fn prune_resumes(&self, _: Timestamp) -> laravel::Result<u64> { Ok(0) }
     /// # }
     ///
     /// struct DynamoWorkflows;

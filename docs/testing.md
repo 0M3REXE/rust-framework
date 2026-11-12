@@ -105,6 +105,7 @@ Application tests call `app::testing::create`, which the skeleton defines in `sr
 | `FEATURE_STORE` | `memory` |
 | `BCRYPT_ROUNDS` | `4` |
 | `QUEUE_CONNECTION` | `sync` |
+| `WORKFLOW_STORE` | `memory` |
 
 In the `testing` environment, every job goes to the default queue connection, even one that names its own connection, so queued work runs during the test.
 

@@ -195,11 +195,10 @@ struct Cancel {
 #[crate::console::command]
 impl Cancel {
     async fn handle(self, console: &mut Console) -> Result<u8> {
-        let store = store()?;
         let mut failing = false;
         for id in &self.ids {
             let id = parse(id)?;
-            if store.cancel(id, now()).await? {
+            if advance::cancel(&Context::expect("a workflow command"), id).await? {
                 console.success(format!("Workflow run `{id}` cancelled."));
             } else {
                 console.error(format!("workflow run `{id}` has already ended, or doesn't exist"));
@@ -211,7 +210,7 @@ impl Cancel {
     }
 }
 
-/// Wake the workflow runs whose sleep, timeout or lease has passed without a wake-up.
+/// Wake overdue workflow runs.
 #[derive(clap::Parser)]
 #[command(name = "workflow:recover")]
 struct Recover;
@@ -240,18 +239,33 @@ struct Prune {
     /// Delete runs that finished more than this many hours ago.
     #[arg(long, default_value_t = 24, value_name = "HOURS")]
     hours: u32,
+    /// Also delete resumed values that no run has taken in this many hours.
+    #[arg(long, value_name = "HOURS")]
+    resumes: Option<u32>,
+}
+
+fn hours_ago(hours: u32) -> Timestamp {
+    now()
+        .checked_sub(SignedDuration::from_hours(i64::from(hours)))
+        .unwrap_or(Timestamp::MIN)
 }
 
 #[crate::console::command]
 impl Prune {
     async fn handle(self, console: &mut Console) -> Result<()> {
-        let before = now()
-            .checked_sub(SignedDuration::from_hours(i64::from(self.hours)))
-            .unwrap_or(Timestamp::MIN);
-        match store()?.prune(before).await? {
+        let store = store()?;
+        match store.prune(hours_ago(self.hours)).await? {
             0 => console.info("No finished workflow runs found."),
             1 => console.success("1 workflow run deleted."),
             deleted => console.success(format!("{deleted} workflow runs deleted.")),
+        }
+        let Some(hours) = self.resumes else {
+            return Ok(());
+        };
+        match store.prune_resumes(hours_ago(hours)).await? {
+            0 => console.info("No unclaimed resumes found."),
+            1 => console.success("1 unclaimed resume deleted."),
+            deleted => console.success(format!("{deleted} unclaimed resumes deleted.")),
         }
         Ok(())
     }

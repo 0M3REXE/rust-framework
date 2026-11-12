@@ -28,7 +28,19 @@ pub struct RunCompleted {
     pub workflow: String,
 }
 
-/// Dispatched when a run fails for good, after the workflow's `failed` hook.
+/// Dispatched when [`workflow::cancel`](super::cancel) or `workflow:cancel` cancels a run.
+/// Listeners run in the context of the code that cancelled it.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RunCancelled {
+    /// The run's ID.
+    pub run_id: RunId,
+    /// The workflow's registered name.
+    pub workflow: String,
+}
+
+/// Dispatched when a run fails for good, after the workflow's `failed` hook. The failure is
+/// also reported to the exception handler, as a failed job's is.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct RunFailed {

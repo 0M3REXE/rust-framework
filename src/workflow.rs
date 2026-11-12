@@ -194,11 +194,14 @@ impl fmt::Display for Status {
     }
 }
 
-/// Resumes the runs that wait for `token` with [`Run::wait_for`], giving them `value`.
+/// Resumes the runs that wait for `token` with [`Run::wait_for`], giving them `value`, and
+/// returns whether one took it.
 ///
 /// When no run waits for the token yet, the store keeps the value for the first run that does,
-/// so a webhook that arrives before its run reaches the wait isn't lost. A later resume of the
-/// same token replaces a kept value.
+/// so a webhook that arrives before its run reaches the wait isn't lost, and the resume returns
+/// [`Resumed::Kept`]. A later resume of the same token replaces a kept value. A run that has
+/// already taken its value, ended, or been cancelled doesn't wait any more, so a resume for it
+/// is kept too, until `workflow:prune --resumes` deletes it.
 ///
 /// Inside a database transaction, the resume happens when the transaction commits, and not at
 /// all if it rolls back.
@@ -210,7 +213,10 @@ impl fmt::Display for Status {
 /// struct Subscribed { plan: String }
 ///
 /// # async fn example(user_id: i64) -> laravel::Result<()> {
-/// workflow::resume(format!("users.{user_id}.subscribed"), Subscribed { plan: "pro".into() }).await?;
+/// let resumed = workflow::resume(format!("users.{user_id}.subscribed"), Subscribed { plan: "pro".into() }).await?;
+/// if resumed == workflow::Resumed::Kept {
+///     tracing::info!("no run is waiting yet");
+/// }
 /// # Ok(()) }
 /// ```
 ///
@@ -225,7 +231,7 @@ impl fmt::Display for Status {
 pub fn resume(
     token: impl Into<String>,
     value: impl Serialize,
-) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+) -> impl std::future::Future<Output = Result<Resumed>> + Send + 'static {
     let context = Context::expect("laravel::workflow::resume()");
     let token = token.into();
     let value = serde_json::to_string(&value);
@@ -235,20 +241,40 @@ pub fn resume(
         let manager = Manager::of(context.services());
         let resume = move || async move {
             let store = manager.store()?;
-            for id in store.resume(&token, value).await? {
-                if let Some(run) = store.find(id).await? {
-                    advance::schedule(id, &run.connection, &run.queue, None).await?;
+            let resumed = store.resume(&token, value).await?;
+            for id in &resumed {
+                if let Some(run) = store.find(*id).await? {
+                    advance::schedule(*id, &run.connection, &run.queue, None).await?;
                 }
             }
 
-            Ok(())
+            Ok(if resumed.is_empty() {
+                Resumed::Kept
+            } else {
+                Resumed::Delivered
+            })
         };
 
         #[cfg(feature = "database")]
-        return crate::db::after_commit(resume).await;
-        #[cfg(not(feature = "database"))]
+        if crate::db::callbacks::current().is_some() {
+            crate::db::after_commit(move || async move { resume().await.map(drop) }).await?;
+            return Ok(Resumed::Pending);
+        }
+
         resume().await
     }
+}
+
+/// What [`resume`] did with its value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Resumed {
+    /// A run waiting for the token took the value, and its next advance is queued.
+    Delivered,
+    /// No run waits for the token, so the store keeps the value for the first run that does.
+    Kept,
+    /// The resume waits for the current database transaction to commit.
+    Pending,
 }
 
 /// Reads a run by its ID, with its steps, or `None` when no run has the ID. The result
@@ -287,7 +313,8 @@ pub fn find(id: RunId) -> impl std::future::Future<Output = Result<Option<RunInf
     }
 }
 
-/// Cancels a run, so nothing advances it again. A step that's running finishes, and nothing starts
+/// Cancels a run, so nothing advances it again, and dispatches
+/// [`RunCancelled`](events::RunCancelled). A step that's running finishes, and nothing starts
 /// after it. Returns `false` when the run has already completed, failed or been cancelled, or
 /// doesn't exist.
 ///
@@ -307,9 +334,8 @@ pub fn find(id: RunId) -> impl std::future::Future<Output = Result<Option<RunInf
 #[track_caller]
 pub fn cancel(id: RunId) -> impl std::future::Future<Output = Result<bool>> + Send + 'static {
     let context = Context::expect("laravel::workflow::cancel()");
-    let now = now();
 
-    async move { Manager::of(context.services()).store()?.cancel(id, now).await }
+    async move { advance::cancel(&context, id).await }
 }
 
 /// The application's workflow store: the default store of `config.workflow`, created when a run

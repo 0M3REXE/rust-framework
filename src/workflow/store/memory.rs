@@ -271,8 +271,15 @@ impl Store for MemoryStore {
             state.runs.remove(id);
             state.stop_waiting(*id);
         }
-        state.early.retain(|_, (_, kept_at)| *kept_at >= before);
 
         Ok(finished.len() as u64)
+    }
+
+    async fn prune_resumes(&self, before: Timestamp) -> Result<u64> {
+        let mut state = self.state();
+        let kept = state.early.len();
+        state.early.retain(|_, (_, kept_at)| *kept_at >= before);
+
+        Ok((kept - state.early.len()) as u64)
     }
 }

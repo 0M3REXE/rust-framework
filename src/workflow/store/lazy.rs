@@ -67,4 +67,8 @@ impl ErasedStore for LazyStore {
     fn prune(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>> {
         Box::pin(async move { self.get().await?.prune(before).await })
     }
+
+    fn prune_resumes(&self, before: Timestamp) -> BoxFuture<'_, Result<u64>> {
+        Box::pin(async move { self.get().await?.prune_resumes(before).await })
+    }
 }
