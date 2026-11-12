@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use laravel::Application;
@@ -464,6 +465,143 @@ async fn a_wait_without_a_token_gets_the_same_generated_token_on_every_advance()
         .assert_failed_with("makes a wait without a token while another operation is running");
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Vote {
+    approver: i64,
+    approve: bool,
+}
+
+#[derive(Queueable)]
+struct CollectVotes {
+    token: Option<String>,
+}
+
+#[workflow(name = "expenses.votes")]
+impl CollectVotes {
+    async fn handle(self, run: &Run, records: Inject<Records>) -> laravel::Result<String> {
+        let mut votes = match self.token {
+            Some(token) => run.inbox_for::<Vote>(token),
+            None => run.inbox::<Vote>(),
+        };
+        let approve = votes
+            .resume_url(Vote {
+                approver: 1,
+                approve: true,
+            })?
+            .to_string();
+        run.step("email the approvers", async {
+            records.push(approve);
+            Ok(())
+        })
+        .await?;
+
+        let mut approvers = HashSet::new();
+        while let Some(vote) = votes.next().timeout(5.days()).await? {
+            if !vote.approve {
+                return Ok("rejected".into());
+            }
+            approvers.insert(vote.approver);
+            if approvers.len() == 2 {
+                return Ok("approved".into());
+            }
+        }
+
+        Ok("expired".into())
+    }
+}
+
+fn vote(approver: i64) -> Vote {
+    Vote {
+        approver,
+        approve: true,
+    }
+}
+
+#[tokio::test]
+async fn an_inbox_reads_every_value_in_the_order_it_arrived() {
+    let app = app();
+    let token = "expenses.7.votes";
+
+    // A vote sent before the run reaches its inbox is read first...
+    let early = app
+        .scope(async || workflow::resume(token, vote(1)).await)
+        .await
+        .unwrap();
+    assert_eq!(early, workflow::Resumed::Kept);
+    let run = app
+        .workflow(CollectVotes {
+            token: Some(token.into()),
+        })
+        .await;
+    run.assert_waiting_for(token);
+
+    // The emailed link sends approver 1 again, which the loop counts once...
+    let emailed = records(&app).await.remove(0);
+    app.get(path(&emailed)).await.assert_status(202);
+    run.advance().await.assert_waiting_for(token);
+
+    let resumed = app
+        .scope(async || workflow::resume(token, vote(2)).await)
+        .await
+        .unwrap();
+    assert_eq!(resumed, workflow::Resumed::Delivered);
+    run.advance().await.assert_completed_with("approved");
+
+    let info = app
+        .scope(async || workflow::find(run.id()).await)
+        .await
+        .unwrap()
+        .unwrap();
+    let reads: Vec<&str> = info.steps().iter().skip(1).map(|step| step.name()).collect();
+    assert_eq!(
+        reads,
+        ["expenses.7.votes #1", "expenses.7.votes #2", "expenses.7.votes #3"]
+    );
+}
+
+#[tokio::test]
+async fn an_inbox_with_a_generated_token_ends_when_no_value_arrives_in_time() {
+    let app = app();
+    let run = app.workflow(CollectVotes { token: None }).await;
+    let token = format!("{}.1", run.id());
+    run.assert_waiting_for(&token);
+
+    let emailed = records(&app).await.remove(0);
+    app.post(path(&emailed)).await.assert_status(202);
+    run.advance().await.assert_waiting_for(&token);
+
+    app.travel(121.hours());
+    run.advance().await;
+    run.assert_completed_with("expired");
+    assert_eq!(
+        records(&app).await.len(),
+        1,
+        "the approvers are emailed once over every advance"
+    );
+}
+
+#[derive(Queueable)]
+struct ReadsForever;
+
+#[workflow]
+impl ReadsForever {
+    async fn handle(self, run: &Run) -> laravel::Result<()> {
+        let mut messages = run.inbox_for::<String>("chat");
+        loop {
+            messages.next().timeout(0.seconds()).await?;
+        }
+    }
+}
+
+#[tokio::test]
+async fn reading_an_inbox_more_than_a_thousand_times_fails_the_run() {
+    let app = app();
+
+    app.workflow(ReadsForever)
+        .await
+        .assert_failed_with("reads the inbox `chat` more than 1000 times");
+}
+
 #[derive(Default)]
 struct Tries(AtomicU32);
 
@@ -777,12 +915,12 @@ mod database {
     use laravel::time::ToSpan;
     use laravel::workflow;
 
-    use super::{Onboard, Subscribed};
+    use super::{CollectVotes, Onboard, Subscribed, Vote};
     use crate::queue::Records;
 
     /// The migration the Workflows guide shows.
     pub(crate) async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
-        for table in ["workflow_waits", "workflow_steps", "workflow_runs"] {
+        for table in ["workflow_resumes", "workflow_waits", "workflow_steps", "workflow_runs"] {
             connection.schema().drop_if_exists(table).await?;
         }
         connection
@@ -828,11 +966,22 @@ mod database {
             .create("workflow_waits", |table| {
                 table.string("token");
                 table.string("run_id").length(36);
-                table.long_text("value").nullable();
-                table.big_integer("created_at");
+                table.integer("number").nullable();
+                table.big_integer("resumed_at").nullable();
 
                 table.primary(["token", "run_id"]);
                 table.index("run_id");
+            })
+            .await?;
+        connection
+            .schema()
+            .create("workflow_resumes", |table| {
+                table.string("token");
+                table.big_integer("number");
+                table.long_text("value");
+                table.big_integer("created_at");
+
+                table.primary(["token", "number"]);
             })
             .await
     }
@@ -908,6 +1057,25 @@ mod database {
             .unwrap()
             .unwrap();
         assert_eq!(listed.steps().len(), 6);
+
+        // An inbox reads each vote by its number...
+        let votes = app
+            .workflow(CollectVotes {
+                token: Some("expenses.1.votes".into()),
+            })
+            .await;
+        for approver in [1, 1, 2] {
+            votes
+                .resume(
+                    "expenses.1.votes",
+                    Vote {
+                        approver,
+                        approve: true,
+                    },
+                )
+                .await;
+        }
+        votes.assert_completed_with("approved");
     }
 
     #[tokio::test]

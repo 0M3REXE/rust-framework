@@ -24,8 +24,12 @@ impl ErasedStore for LazyStore {
         Box::pin(async move { self.get().await?.record(id, entry).await })
     }
 
-    fn wait<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(async move { self.get().await?.wait(id, token).await })
+    fn wait<'a>(&'a self, id: RunId, token: &'a str, number: u32) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async move { self.get().await?.wait(id, token, number).await })
+    }
+
+    fn stop_waiting<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.get().await?.stop_waiting(id, token).await })
     }
 
     fn resume<'a>(&'a self, token: &'a str, value: String) -> BoxFuture<'a, Result<Vec<RunId>>> {

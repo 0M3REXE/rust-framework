@@ -22,9 +22,13 @@ const TRIES: u32 = 3;
 /// How long a step waits before each retry, unless it sets [`Step::backoff`]. The last repeats.
 const BACKOFF: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(60)];
 
+/// How many times a run may read one inbox. Every read replays on every advance.
+const INBOX_READS: u32 = 1000;
+
 /// One advance of a workflow run, which `handle` receives. Every durable operation is a method
 /// on the run: [`step`](Self::step), [`sleep`](Self::sleep), [`sleep_until`](Self::sleep_until),
-/// [`wait_for`](Self::wait_for) and [`wait`](Self::wait).
+/// [`wait_for`](Self::wait_for), [`wait`](Self::wait), [`inbox_for`](Self::inbox_for) and
+/// [`inbox`](Self::inbox).
 ///
 /// Each advance calls `handle` from the top. An operation the run already recorded returns its
 /// recorded result at once, and the first one that isn't recorded does its work. When the run
@@ -46,7 +50,8 @@ pub(super) struct State {
     reached: HashSet<(Kind, String)>,
     /// How many unnamed sleeps this advance has reached, which numbers them.
     sleeps: u32,
-    /// How many waits without a token this advance has made, which numbers their tokens.
+    /// How many waits and inboxes without a token this advance has made, which numbers their
+    /// tokens.
     waits: u32,
     /// How many operations are doing work or talking to the store.
     active: usize,
@@ -173,9 +178,14 @@ impl Run {
     ///
     /// [`Wait::timeout`] stops waiting after a while and returns `None` then.
     pub fn wait_for<T>(&self, token: impl Into<String>) -> Wait<'_, T> {
+        let token = token.into();
+
         Wait {
             run: self,
-            token: token.into(),
+            kind: Kind::Wait,
+            name: token.clone(),
+            token,
+            number: 1,
             value: PhantomData,
         }
     }
@@ -200,30 +210,82 @@ impl Run {
     /// # Ok(()) }
     /// ```
     ///
-    /// The token is the run's ID and the wait's number, such as `0193b1a2-….1`, so every advance
-    /// makes the same one. Waits are numbered in the order the run makes them, apart from
-    /// [`wait_for`](Self::wait_for)'s, so adding one before another changes the other's token, and
-    /// a URL a run in flight already sent stops reaching it. Use `wait_for` with a token of your
-    /// own when that matters. Making a wait while another operation is running, as inside
-    /// `task::try_join!`, fails the run, since the order could change on a replay.
+    /// The token is the run's ID and a number, such as `0193b1a2-….1`, so every advance makes the
+    /// same one. Waits and [inboxes](Self::inbox) without a token are numbered together in the
+    /// order the run makes them, so adding one before another changes the other's token, and a URL
+    /// a run in flight already sent stops reaching it. Use [`wait_for`](Self::wait_for) with a
+    /// token of your own when that matters. Making a wait while another operation is running, as
+    /// inside `task::try_join!`, fails the run, since the order could change on a replay.
     pub fn wait<T>(&self) -> Wait<'_, T> {
+        self.wait_for(self.generate_token("a wait", "wait_for"))
+    }
+
+    /// An inbox for `token`: a wait that takes many values. Each [`next`](Inbox::next) suspends
+    /// the run until a value arrives, and returns the values in the order they arrived, so a run
+    /// can loop over approvals, replies or webhook deliveries:
+    ///
+    /// ```no_run
+    /// # use std::collections::HashSet;
+    /// # use laravel::workflow::Run;
+    /// # #[derive(serde::Serialize, serde::Deserialize)] struct Vote { approver_id: i64, approve: bool }
+    /// use laravel::time::ToSpan;
+    ///
+    /// # async fn example(run: &Run, expense_id: i64) -> laravel::Result<bool> {
+    /// let mut votes = run.inbox_for::<Vote>(format!("expenses.{expense_id}.votes"));
+    /// let mut approvers = HashSet::new();
+    ///
+    /// while let Some(vote) = votes.next().timeout(5.days()).await? {
+    ///     if !vote.approve {
+    ///         return Ok(false);
+    ///     }
+    ///     approvers.insert(vote.approver_id);
+    ///     if approvers.len() == 2 {
+    ///         return Ok(true);
+    ///     }
+    /// }
+    ///
+    /// Ok(false)
+    /// # }
+    /// ```
+    ///
+    /// [`workflow::resume`](super::resume) adds a value to the token's inbox. The inbox sees the
+    /// values that arrived before the run reached it, and every run that reads a token reads all
+    /// of its values. A run reads one inbox at most 1,000 times.
+    pub fn inbox_for<T>(&self, token: impl Into<String>) -> Inbox<'_, T> {
+        Inbox {
+            run: self,
+            token: token.into(),
+            reads: 0,
+            received: 0,
+            value: PhantomData,
+        }
+    }
+
+    /// An inbox for a token the run makes, as [`wait`](Self::wait) makes one for a single value.
+    /// Build the inbox's [resume URLs](Inbox::resume_url) before its first read, and send them in
+    /// a step.
+    pub fn inbox<T>(&self) -> Inbox<'_, T> {
+        self.inbox_for(self.generate_token("an inbox", "inbox_for"))
+    }
+
+    /// The next generated token. Fails the run when another operation is running, since the
+    /// order could change on a replay.
+    fn generate_token(&self, what: &str, method: &str) -> String {
         let mut state = self.state();
         if state.active > 0 || state.suspended {
             let error = crate::abort_with(
                 500,
                 format!(
-                    "the workflow `{}` makes a wait without a token while another operation is running: \
-                     give it a token, as in `run.wait_for::<T>(\"..\")`",
+                    "the workflow `{}` makes {what} without a token while another operation is running: \
+                     give it a token, as in `run.{method}::<T>(\"..\")`",
                     self.workflow
                 ),
             );
             state.ending.get_or_insert(Ending::Broken(error));
         }
         state.waits += 1;
-        let token = format!("{}.{}", self.id, state.waits);
-        drop(state);
 
-        self.wait_for(token)
+        format!("{}.{}", self.id, state.waits)
     }
 
     /// Resolve the workflow's services, which the generated `handle` awaits before the user's.
@@ -273,6 +335,7 @@ impl Run {
                 Kind::Step => format!("the step `{name}` runs twice: give each step its own name"),
                 Kind::Sleep => format!("the sleep `{name}` is reached twice: give each sleep its own name"),
                 Kind::Wait => format!("the token `{name}` is waited for twice: give each wait its own token"),
+                Kind::Inbox => format!("the inbox read `{name}` is reached twice: read each token's inbox once"),
             };
             let error = crate::abort_with(500, format!("the workflow `{}` {what}", self.workflow));
             return Err(state.break_with(error));
@@ -663,13 +726,18 @@ impl<'r> IntoFuture for Sleep<'r> {
     }
 }
 
-/// A wait for a token, from [`Run::wait_for`]. Await it to suspend the run until
-/// [`workflow::resume`](super::resume) gives the token a value.
+/// A wait for a token's value, from [`Run::wait_for`], [`Run::wait`] or [`Inbox::next`]. Await
+/// it to suspend the run until [`workflow::resume`](super::resume) gives the token a value.
 #[derive(Debug)]
 #[must_use = "a wait does nothing unless awaited"]
 pub struct Wait<'r, T> {
     run: &'r Run,
     token: String,
+    /// The journal entry: a wait's token, or an inbox's token and the read's number.
+    kind: Kind,
+    name: String,
+    /// Which of the token's values the wait reads, counting from 1.
+    number: u32,
     value: PhantomData<fn() -> T>,
 }
 
@@ -716,10 +784,10 @@ impl<'r, T: DeserializeOwned + Send + 'r> IntoFuture for Wait<'r, T> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let value = wait(self.run, &self.token, None).await?;
+            let value = wait(&self, None).await?;
             let value = value.ok_or_else(|| crate::abort_with(500, "the wait has no timeout, but timed out"))?;
 
-            decode_value(self.run, &self.token, &value)
+            decode_value(self.run, &self.name, &value)
         })
     }
 }
@@ -739,9 +807,8 @@ impl<'r, T: DeserializeOwned + Send + 'r> IntoFuture for TimedWait<'r, T> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            let Wait { run, token, .. } = self.wait;
-            match wait(run, &token, Some(self.timeout)).await? {
-                Some(value) => decode_value(run, &token, &value).map(Some),
+            match wait(&self.wait, Some(self.timeout)).await? {
+                Some(value) => decode_value(self.wait.run, &self.wait.name, &value).map(Some),
                 None => Ok(None),
             }
         })
@@ -749,13 +816,22 @@ impl<'r, T: DeserializeOwned + Send + 'r> IntoFuture for TimedWait<'r, T> {
 }
 
 /// Wait for the token's value, as JSON, or `None` once the timeout has passed.
-async fn wait(run: &Run, token: &str, timeout: Option<Duration>) -> Result<Option<String>> {
-    let recorded = run.reach(Kind::Wait, token, false)?;
+async fn wait<T>(wait: &Wait<'_, T>, timeout: Option<Duration>) -> Result<Option<String>> {
+    let Wait {
+        run,
+        token,
+        kind,
+        name,
+        number,
+        ..
+    } = wait;
+    let (run, kind) = (*run, *kind);
+    let recorded = run.reach(kind, name, false)?;
     if let Some(recorded) = recorded
         .as_ref()
         .filter(|recorded| recorded.status == EntryStatus::Completed)
     {
-        run.pass(Kind::Wait, token);
+        run.pass(kind, name);
         return Ok(recorded.output.clone());
     }
 
@@ -764,29 +840,125 @@ async fn wait(run: &Run, token: &str, timeout: Option<Duration>) -> Result<Optio
         Some(recorded) => (recorded.started_at, recorded.wake_at),
         None => {
             let started_at = now();
-            let mut entry = entry(Kind::Wait, token, EntryStatus::Pending, started_at);
+            let mut entry = entry(kind, name, EntryStatus::Pending, started_at);
             entry.wake_at = timeout.map(|timeout| later(started_at, timeout));
             run.record(entry.clone()).await?;
             (started_at, entry.wake_at)
         }
     };
-    let value = match run.store.wait(run.id, token).await {
+    let value = match run.store.wait(run.id, token, *number).await {
         Ok(value) => value,
         Err(error) => return Err(run.end(Ending::Store(error))),
     };
-    if value.is_none() && wake_at.is_none_or(|wake_at| wake_at > now()) {
-        drop(active);
-        return run.suspend(wake_at, false).await;
+    if value.is_none() {
+        if wake_at.is_none_or(|wake_at| wake_at > now()) {
+            drop(active);
+            return run.suspend(wake_at, false).await;
+        }
+        if let Err(error) = run.store.stop_waiting(run.id, token).await {
+            return Err(run.end(Ending::Store(error)));
+        }
     }
 
-    let mut entry = entry(Kind::Wait, token, EntryStatus::Completed, started_at);
+    let mut entry = entry(kind, name, EntryStatus::Completed, started_at);
     entry.output = value.clone();
     entry.wake_at = wake_at;
     entry.finished_at = Some(now());
     run.record(entry).await?;
-    run.pass(Kind::Wait, token);
+    run.pass(kind, name);
 
     Ok(value)
+}
+
+/// A token that takes many values, from [`Run::inbox_for`] or [`Run::inbox`]. Read its values
+/// in the order they arrived with [`next`](Self::next).
+#[derive(Debug)]
+pub struct Inbox<'r, T> {
+    run: &'r Run,
+    token: String,
+    /// How many times the run has read the inbox.
+    reads: u32,
+    /// How many of those reads returned a value, rather than timing out.
+    received: u32,
+    value: PhantomData<fn() -> T>,
+}
+
+impl<'r, T> Inbox<'r, T> {
+    /// The inbox's token, which [`workflow::resume`](super::resume) resumes.
+    #[must_use]
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// A [resume URL](super::resume_url) that adds `value` to the inbox on each request.
+    ///
+    /// # Errors
+    ///
+    /// Fails like [`workflow::resume_url`](super::resume_url).
+    #[track_caller]
+    pub fn resume_url(&self, value: impl Serialize) -> Result<super::ResumeUrl> {
+        super::resume_url(self.token.clone(), value)
+    }
+
+    /// A [webhook URL](super::webhook_url) that adds each request's JSON body to the inbox.
+    ///
+    /// # Errors
+    ///
+    /// Fails like [`workflow::webhook_url`](super::webhook_url).
+    #[track_caller]
+    pub fn webhook_url(&self) -> Result<super::ResumeUrl> {
+        super::webhook_url(self.token.clone())
+    }
+
+    /// A wait for the inbox's next value. Await it for the value, or add
+    /// [`timeout`](Wait::timeout) for `None` when no value arrives in time. A value that arrives
+    /// after a read timed out goes to the next read.
+    ///
+    /// Each read is recorded as the token and the read's number, as in `expenses.7.votes #2`.
+    /// Reading an inbox more than 1,000 times fails the run: hand a long conversation to a new
+    /// run instead.
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "a read is a durable wait to await, which may time out, not an iterator's item"
+    )]
+    pub fn next(&mut self) -> Wait<'r, T> {
+        if self.reads > 0 {
+            let previous = (Kind::Inbox, read_name(&self.token, self.reads));
+            let state = self.run.state();
+            if state
+                .journal
+                .get(&previous)
+                .is_some_and(|read| read.status == EntryStatus::Completed && read.output.is_some())
+            {
+                self.received += 1;
+            }
+        }
+        self.reads += 1;
+        if self.reads > INBOX_READS {
+            let error = crate::abort_with(
+                500,
+                format!(
+                    "the workflow `{}` reads the inbox `{}` more than {INBOX_READS} times",
+                    self.run.workflow, self.token
+                ),
+            );
+            self.run.state().ending.get_or_insert(Ending::Broken(error));
+        }
+
+        Wait {
+            run: self.run,
+            token: self.token.clone(),
+            kind: Kind::Inbox,
+            name: read_name(&self.token, self.reads),
+            number: self.received + 1,
+            value: PhantomData,
+        }
+    }
+}
+
+/// The journal name of an inbox's `read`th read.
+fn read_name(token: &str, read: u32) -> String {
+    format!("{token} #{read}")
 }
 
 fn decode_value<T: DeserializeOwned>(run: &Run, token: &str, value: &str) -> Result<T> {

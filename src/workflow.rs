@@ -80,7 +80,7 @@ pub use self::info::{RunInfo, StepInfo};
 pub use self::registration::Workflow;
 #[doc(hidden)]
 pub use self::registration::{__Registration, __WorkflowResult};
-pub use self::run::{Run, Sleep, Step, StepFailed, TimedWait, Wait, fatal};
+pub use self::run::{Inbox, Run, Sleep, Step, StepFailed, TimedWait, Wait, fatal};
 pub use self::start::PendingStart;
 use self::store::ErasedStore;
 #[doc(hidden)]
@@ -199,14 +199,15 @@ impl fmt::Display for Status {
     }
 }
 
-/// Resumes the runs that wait for `token` with [`Run::wait_for`], giving them `value`, and
-/// returns whether one took it.
+/// Gives `value` to the runs that wait for `token`, with [`Run::wait_for`] or an
+/// [`Inbox`](Run::inbox_for), and returns whether one took it.
 ///
-/// When no run waits for the token yet, the store keeps the value for the first run that does,
-/// so a webhook that arrives before its run reaches the wait isn't lost, and the resume returns
-/// [`Resumed::Kept`]. A later resume of the same token replaces a kept value. A run that has
-/// already taken its value, ended, or been cancelled doesn't wait any more, so a resume for it
-/// is kept too, until `workflow:prune --resumes` deletes it.
+/// The store adds the value to the token's list. When no run waits for the token yet, the value
+/// stays there for the runs that do, so a webhook that arrives before its run reaches the wait
+/// isn't lost, and the resume returns [`Resumed::Kept`]. A wait takes the token's first value,
+/// and an inbox reads them all in order. A run that has already taken its value, ended, or been
+/// cancelled doesn't wait any more, so a resume for it is kept too, until the run is pruned or
+/// `workflow:prune --resumes` deletes it.
 ///
 /// Inside a database transaction, the resume happens when the transaction commits, and not at
 /// all if it rolls back.

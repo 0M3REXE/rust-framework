@@ -12,8 +12,9 @@ use crate::workflow::{RunId, Status};
 /// How many runs one prune statement deletes, within every database's limit on placeholders.
 const CHUNK: usize = 200;
 
-/// The `run_id` of a value that arrived before any run waited for its token.
-const EARLY: &str = "";
+/// How many times a resume tries to number its value while other resumes for the token take
+/// the number it read.
+const RESUME_TRIES: usize = 10;
 
 const RUN_COLUMNS: [&str; 12] = [
     "id",
@@ -57,7 +58,12 @@ type EntryRow = (
     Option<i64>,
 );
 
-/// Keeps runs in three database tables. Times are Unix milliseconds.
+/// Keeps runs in four database tables. Times are Unix milliseconds.
+///
+/// A row of the waits table means the run remembers the token. Its `number` is the value the run
+/// waits for now, or NULL when it doesn't wait, and `resumed_at` is set once a resume has given
+/// that value. The resumes table numbers each token's values, and the primary key on the token
+/// and number keeps two resumes from taking one number.
 ///
 /// Every statement commits by itself. `wait` and `resume` depend on that: each writes its own row
 /// and then reads the other's, so at least one of them sees the other.
@@ -67,11 +73,17 @@ pub(crate) struct DatabaseStore {
     runs_table: String,
     steps_table: String,
     waits_table: String,
+    resumes_table: String,
 }
 
 impl DatabaseStore {
     pub(crate) fn new(database: Arc<DatabaseManager>, config: &DatabaseStoreConfig) -> Result<Self> {
-        for table in [&config.runs_table, &config.steps_table, &config.waits_table] {
+        for table in [
+            &config.runs_table,
+            &config.steps_table,
+            &config.waits_table,
+            &config.resumes_table,
+        ] {
             if !crate::db::identifier::is_identifier_path(table) {
                 return Err(crate::abort_with(
                     500,
@@ -88,6 +100,7 @@ impl DatabaseStore {
             runs_table: config.runs_table.clone(),
             steps_table: config.steps_table.clone(),
             waits_table: config.waits_table.clone(),
+            resumes_table: config.resumes_table.clone(),
         })
     }
 
@@ -122,8 +135,34 @@ impl DatabaseStore {
         Ok(self.waits()?.filter(col("token").eq(token) & col("run_id").eq(run)))
     }
 
-    async fn stop_waiting(&self, id: &str) -> Result<()> {
-        self.waits()?.filter(col("run_id").eq(id)).delete().await?;
+    fn resumes(&self) -> Result<Builder> {
+        Ok(self.connection()?.table(self.resumes_table.as_str()))
+    }
+
+    fn values(&self, token: &str) -> Result<Builder> {
+        Ok(self.resumes()?.filter(col("token").eq(token)))
+    }
+
+    /// The tokens some run remembers, as a subquery.
+    fn remembered(&self) -> Result<Builder> {
+        Ok(self.waits()?.select(["token"]))
+    }
+
+    /// Forget the tokens the runs waited for, with the values of those no other run remembers.
+    async fn forget(&self, ids: &[String]) -> Result<()> {
+        let tokens: Vec<String> = self
+            .waits()?
+            .filter(col("run_id").is_in(ids))
+            .use_write_connection()
+            .pluck("token")
+            .await?;
+        self.waits()?.filter(col("run_id").is_in(ids)).delete().await?;
+        for tokens in tokens.chunks(CHUNK) {
+            self.resumes()?
+                .filter(col("token").is_in(tokens) & !col("token").is_in(self.remembered()?))
+                .delete()
+                .await?;
+        }
 
         Ok(())
     }
@@ -187,7 +226,6 @@ impl Store for DatabaseStore {
             return Ok(false);
         }
 
-        let taken = (entry.kind == Kind::Wait && entry.status == EntryStatus::Completed).then(|| entry.name.clone());
         self.steps()?
             .upsert(
                 values! {
@@ -207,76 +245,80 @@ impl Store for DatabaseStore {
             )
             .await?;
 
-        if let Some(token) = taken {
-            self.wait_row(&token, &key)?.delete().await?;
-        }
-
         Ok(true)
     }
 
-    async fn wait(&self, id: RunId, token: &str) -> Result<Option<String>> {
+    async fn wait(&self, id: RunId, token: &str, number: u32) -> Result<Option<String>> {
         let key = id.to_string();
-        let own = || async {
-            self.wait_row(token, &key)?
-                .select(["value"])
-                .use_write_connection()
-                .first::<(Option<String>,)>()
-                .await
-        };
-        match own().await? {
-            Some((Some(value),)) => return Ok(Some(value)),
-            Some((None,)) => {}
-            None => {
-                self.waits()?
-                    .insert(values! { token: token, run_id: key.as_str(), created_at: system_now() })
-                    .await?;
-            }
-        }
-
-        // Take a value that arrived early, unless another run or a resume took it first...
-        let early: Option<String> = self
-            .wait_row(token, EARLY)?
-            .use_write_connection()
-            .value("value")
-            .await?;
-        if let Some(value) = early
-            && self.wait_row(token, EARLY)?.delete().await? == 1
-        {
-            self.wait_row(token, &key)?
-                .update(values! { value: value.as_str() })
-                .await?;
-
-            return Ok(Some(value));
-        }
-
-        Ok(own().await?.and_then(|(value,)| value))
-    }
-
-    async fn resume(&self, token: &str, value: String) -> Result<Vec<RunId>> {
         self.waits()?
             .upsert(
-                values! { token: token, run_id: EARLY, value: value.as_str(), created_at: system_now() },
+                values! {
+                    token: token,
+                    run_id: key.as_str(),
+                    number: i64::from(number),
+                    resumed_at: None::<i64>,
+                },
                 ["token", "run_id"],
-                ["value", "created_at"],
+                ["number", "resumed_at"],
             )
             .await?;
 
-        let waiting = col("token").eq(token) & col("run_id").ne(EARLY) & col("value").is_null();
+        let value: Option<String> = self
+            .values(token)?
+            .order_by("number")
+            .offset(u64::from(number.saturating_sub(1)))
+            .use_write_connection()
+            .value("value")
+            .await?;
+        if value.is_some() {
+            self.stop_waiting(id, token).await?;
+        }
+
+        Ok(value)
+    }
+
+    async fn stop_waiting(&self, id: RunId, token: &str) -> Result<()> {
+        self.wait_row(token, &id.to_string())?
+            .update(values! { number: None::<i64>, resumed_at: None::<i64> })
+            .await?;
+
+        Ok(())
+    }
+
+    async fn resume(&self, token: &str, value: String) -> Result<Vec<RunId>> {
+        let mut numbered = false;
+        for _ in 0..RESUME_TRIES {
+            let last: Option<i64> = self.values(token)?.use_write_connection().max("number").await?;
+            let row = values! {
+                token: token,
+                number: last.unwrap_or(0) + 1,
+                value: value.as_str(),
+                created_at: system_now(),
+            };
+            if self.resumes()?.insert_or_ignore(row).await? == 1 {
+                numbered = true;
+                break;
+            }
+        }
+        if !numbered {
+            return Err(crate::abort_with(
+                500,
+                format!("the workflow token `{token}` got too many resumes at once to number its value"),
+            ));
+        }
+
+        let arrived = i64::try_from(self.values(token)?.use_write_connection().count().await?).unwrap_or(i64::MAX);
+        let answered = col("token").eq(token) & !col("number").is_null() & col("number").le(arrived);
+        self.waits()?
+            .filter(answered.clone())
+            .update(values! { resumed_at: system_now() })
+            .await?;
         let runs: Vec<String> = self
             .waits()?
-            .filter(waiting.clone())
+            .filter(answered)
             .use_write_connection()
             .pluck("run_id")
             .await?;
-        if runs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        self.waits()?
-            .filter(waiting & col("run_id").is_in(&runs))
-            .update(values! { value: value.as_str() })
-            .await?;
-        self.wait_row(token, EARLY)?.delete().await?;
 
         runs.iter().map(|run| run_id(run)).collect()
     }
@@ -293,6 +335,10 @@ impl Store for DatabaseStore {
     async fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> Result<bool> {
         let key = id.to_string();
         let now = now.as_millisecond();
+        let (completed, failed) = (
+            matches!(outcome, Outcome::Completed { .. }),
+            matches!(outcome, Outcome::Failed { .. }),
+        );
         let released = match outcome {
             Outcome::Waiting { wake_at } => {
                 self.running(&key)?
@@ -330,9 +376,13 @@ impl Store for DatabaseStore {
             return Ok(false);
         }
 
-        let ended: Option<i64> = self.run(&key)?.use_write_connection().value("finished_at").await?;
-        if ended.is_some() {
-            self.stop_waiting(&key).await?;
+        if completed {
+            self.forget(&[key]).await?;
+        } else if failed {
+            self.waits()?
+                .filter(col("run_id").eq(key))
+                .update(values! { number: None::<i64>, resumed_at: None::<i64> })
+                .await?;
         }
 
         Ok(true)
@@ -394,7 +444,7 @@ impl Store for DatabaseStore {
         if cancelled == 0 {
             return Ok(false);
         }
-        self.stop_waiting(&key).await?;
+        self.forget(&[key]).await?;
 
         Ok(true)
     }
@@ -429,7 +479,7 @@ impl Store for DatabaseStore {
             & (col("leased_until").is_null() | col("leased_until").le(system_now()));
         let resumed: Vec<String> = self
             .waits()?
-            .filter(col("run_id").ne(EARLY) & !col("value").is_null())
+            .filter(!col("number").is_null() & !col("resumed_at").is_null())
             .use_write_connection()
             .pluck("run_id")
             .await?;
@@ -458,14 +508,14 @@ impl Store for DatabaseStore {
             }
 
             self.steps()?.filter(col("run_id").is_in(&ids)).delete().await?;
-            self.waits()?.filter(col("run_id").is_in(&ids)).delete().await?;
+            self.forget(&ids).await?;
             deleted += self.runs()?.filter(col("id").is_in(&ids)).delete().await?;
         }
     }
 
     async fn prune_resumes(&self, before: Timestamp) -> Result<u64> {
-        self.waits()?
-            .filter(col("run_id").eq(EARLY) & col("created_at").lt(before.as_millisecond()))
+        self.resumes()?
+            .filter(col("created_at").lt(before.as_millisecond()) & !col("token").is_in(self.remembered()?))
             .delete()
             .await
     }

@@ -35,7 +35,8 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 /// #     async fn create(&self, _: NewRun) -> laravel::Result<()> { Ok(()) }
 /// #     async fn claim(&self, _: RunId, _: Duration) -> laravel::Result<Claim> { Ok(Claim::Ended) }
 /// #     async fn record(&self, _: RunId, _: Entry) -> laravel::Result<bool> { Ok(true) }
-/// #     async fn wait(&self, _: RunId, _: &str) -> laravel::Result<Option<String>> { Ok(None) }
+/// #     async fn wait(&self, _: RunId, _: &str, _: u32) -> laravel::Result<Option<String>> { Ok(None) }
+/// #     async fn stop_waiting(&self, _: RunId, _: &str) -> laravel::Result<()> { Ok(()) }
 /// #     async fn resume(&self, _: &str, _: String) -> laravel::Result<Vec<RunId>> { Ok(Vec::new()) }
 /// #     async fn renew(&self, _: RunId, _: Duration) -> laravel::Result<bool> { Ok(true) }
 /// #     async fn release(&self, _: RunId, _: Outcome, _: Timestamp) -> laravel::Result<bool> { Ok(true) }

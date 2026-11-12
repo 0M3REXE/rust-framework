@@ -14,6 +14,7 @@
 - [Sleeping](#sleeping)
 - [Waiting and resuming](#waiting-and-resuming)
     - [Resume URLs](#resume-urls)
+    - [Inboxes](#inboxes)
 - [Rules for `handle`](#rules-for-handle)
     - [Changing a workflow with runs in flight](#changing-a-workflow-with-runs-in-flight)
 - [Inspecting and cancelling runs](#inspecting-and-cancelling-runs)
@@ -87,7 +88,7 @@ Workflows need a [queue worker](queues.md#running-the-worker) on a connection th
 <a name="the-workflow-tables"></a>
 ### The workflow tables
 
-The `database` store keeps runs in three tables on your default database connection, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you start a run:
+The `database` store keeps runs in four tables on your default database connection, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you start a run:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_workflow_tables.rs
@@ -136,11 +137,22 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         .create("workflow_waits", |table| {
             table.string("token");
             table.string("run_id").length(36);
-            table.long_text("value").nullable();
-            table.big_integer("created_at");
+            table.integer("number").nullable();
+            table.big_integer("resumed_at").nullable();
 
             table.primary(["token", "run_id"]);
             table.index("run_id");
+        })
+        .await?;
+
+    tx.schema()
+        .create("workflow_resumes", |table| {
+            table.string("token");
+            table.big_integer("number");
+            table.long_text("value");
+            table.big_integer("created_at");
+
+            table.primary(["token", "number"]);
         })
         .await
 }
@@ -394,7 +406,7 @@ A token is a name, not a secret. Anyone who may call the route may resume the ru
 
 `.timeout(span)` makes the wait return `Option<T>`, with `None` when the time passes first. The [introduction's](#introduction) example uses it to end a trial.
 
-`workflow::resume` returns `Resumed::Delivered` when a waiting run took the value, and `Resumed::Kept` when no run waits for the token. A resume that arrives before the run reaches its wait, such as a fast payment webhook, is kept until the run asks for it, and a later resume of the same token replaces a kept value. A run that already took a value for the token, or that ended, doesn't take another, so a stale click on an approval link returns `Kept`. Check it when your handler tells the user what happened. A resume inside `db::transaction` happens when the transaction commits and returns `Resumed::Pending`.
+`workflow::resume` returns `Resumed::Delivered` when a waiting run took the value, and `Resumed::Kept` when no run waits for the token. A resume that arrives before the run reaches its wait, such as a fast payment webhook, is kept until the run asks for it. When several resumes arrive first, the wait takes the earliest. A run that already took a value for the token, or that ended, doesn't take another, so a stale click on an approval link returns `Kept`. Check it when your handler tells the user what happened. A resume inside `db::transaction` happens when the transaction commits and returns `Resumed::Pending`.
 
 <a name="resume-urls"></a>
 ### Resume URLs
@@ -471,6 +483,68 @@ The signature proves that Laravel made the link, not who opened it, so anyone wh
 
 A webhook URL's body that isn't JSON gets a `400`, and the run keeps waiting. The run decodes the body as the `T` of its `run.wait_for::<T>`, and a body that doesn't decode fails the run. To reject such a body instead, respond with a handler whose `Resume<T>` names the type: a body that doesn't decode as `T` gets a `400` and resumes nothing. Register that route without the `web` middleware group, since a service can't send a CSRF token.
 
+<a name="inboxes"></a>
+### Inboxes
+
+Some waits need more than one value. A large expense may need two approvers, and a support conversation goes back and forth until someone closes it. `run.inbox_for::<T>(token)` is a wait that takes many values. Each `.next()` suspends the run until a value arrives, and the values come back in the order they arrived, so the run loops over them:
+
+```rust
+use std::collections::HashSet;
+
+use laravel::queue::Queueable;
+use laravel::time::ToSpan;
+use laravel::workflow::{Run, workflow};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+pub struct Vote {
+    pub approver_id: i64,
+    pub approve: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Outcome {
+    Approved,
+    Rejected,
+    Expired,
+}
+
+#[derive(Queueable)]
+pub struct ApproveLargeExpense {
+    pub expense_id: i64,
+}
+
+#[workflow]
+impl ApproveLargeExpense {
+    async fn handle(self, run: &Run) -> laravel::Result<Outcome> {
+        let mut votes = run.inbox_for::<Vote>(format!("expenses.{}.votes", self.expense_id));
+        run.step("ask the approvers", self.ask_approvers()).await?;
+
+        let mut approvers = HashSet::new();
+
+        while let Some(vote) = votes.next().timeout(5.days()).await? {
+            if !vote.approve {
+                return Ok(Outcome::Rejected);
+            }
+
+            approvers.insert(vote.approver_id);
+
+            if approvers.len() == 2 {
+                return Ok(Outcome::Approved);
+            }
+        }
+
+        Ok(Outcome::Expired)
+    }
+}
+```
+
+Each approver's vote reaches the inbox the same way a wait's value does, through `workflow::resume(format!("expenses.{expense_id}.votes"), vote)` in a route. The loop ends when your code returns or breaks, or when `.timeout(span)` passes with no value and `next()` returns `None`. The timeout counts from each read, and a value that arrives after a read timed out goes to the next read.
+
+`run.inbox::<T>()` makes the token for you, as `run.wait::<T>()` does, and `votes.resume_url(value)` and `votes.webhook_url()` build its [URLs](#resume-urls). Build them before the first read and send them in a step. Each request adds a value, so a link clicked twice sends two votes. Count what the loop has seen, as the set does above, rather than the values themselves.
+
+An inbox sees the values that arrived before the run reached it, and every run that reads a token reads all of its values. Every value replays on every advance, so a run reads one inbox at most 1,000 times and fails after that. For a conversation that may run longer, end the run and start a new one. `workflow:show` lists each read as the token and its number, such as `expenses.42.votes #2`.
+
 <a name="rules-for-handle"></a>
 ## Rules for `handle`
 
@@ -478,8 +552,8 @@ A webhook URL's body that isn't JSON gets a `400`, and the run keeps waiting. Th
 
 - **Do all I/O in steps.** A database query in `handle` outside a step may return a different row on the next advance. When `handle` awaits something that isn't an operation on the run, the run fails with an error that names the last step it passed.
 - **Branch only on the input and on what steps, sleeps, and waits return.** Read the clock and random values inside a step. `run.id()` and `run.started_at()` are the same on every advance, so you may use them anywhere.
-- **Use each name once in a run.** A step name or wait token that appears twice fails the run.
-- **Make a wait without a token outside concurrent code.** `run.wait::<T>()` inside `task::try_join!` while another operation runs fails the run, because its number could change on a replay. Give that wait a token with `run.wait_for`.
+- **Use each name once in a run.** A step name or wait token that appears twice fails the run, and so does reading one token's inbox through two `Inbox` values.
+- **Make waits and inboxes without a token outside concurrent code.** `run.wait::<T>()` or `run.inbox::<T>()` inside `task::try_join!` while another operation runs fails the run, because its number could change on a replay. Give it a token with `run.wait_for` or `run.inbox_for`.
 - **Don't race steps with `task::select!`, and don't spawn them.** A losing branch stops in the middle of its step and starts again on the next advance. Use `.timeout(..)` on a wait for the common race.
 
 <a name="changing-a-workflow-with-runs-in-flight"></a>
@@ -563,7 +637,7 @@ Each step also runs in a tracing span named `step`, with the run's ID, the step'
 <a name="writing-a-store"></a>
 ## Writing a store
 
-To keep runs somewhere other than your database, such as DynamoDB, implement `laravel::workflow::store::Store`. Laravel replays runs, retries steps, encodes values, and dispatches jobs, so a store only keeps runs and hands them out, as a queue driver only keeps jobs. The trait's Rustdoc describes each method and the two operations a store must make atomic: claiming a run's lease, and a wait and a resume for one token.
+To keep runs somewhere other than your database, such as DynamoDB, implement `laravel::workflow::store::Store`. Laravel replays runs, retries steps, encodes values, and dispatches jobs, so a store only keeps runs and hands them out, as a queue driver only keeps jobs. The trait's Rustdoc describes each method and the three operations a store must make atomic: claiming a run's lease, numbering a token's values, and a wait and a resume for one token.
 
 Register the store by name in `src/app.rs` or a package's service provider:
 
@@ -638,7 +712,7 @@ async fn the_trial_ends_without_a_subscription(app: Application) -> laravel::Res
 }
 ```
 
-`run.resume(token, value)` resumes a wait and advances the run. The run also has `assert_completed`, `assert_failed`, `assert_failed_with(message)`, `assert_retrying(name)` for a step waiting out its backoff, `assert_step_ran(name)`, `assert_step_not_ran(name)`, and `assert_step_tries(name, count)`. `assert_completed_with` takes the output by value, such as `Outcome::Expired`.
+`run.resume(token, value)` resumes a wait, or adds a value to an inbox, and advances the run. `run.assert_waiting_for(token)` takes an inbox's token too. The run also has `assert_completed`, `assert_failed`, `assert_failed_with(message)`, `assert_retrying(name)` for a step waiting out its backoff, `assert_step_ran(name)`, `assert_step_not_ran(name)`, and `assert_step_tries(name, count)`. `assert_completed_with` takes the output by value, such as `Outcome::Expired`.
 
 Because steps have names, a test may give a step's output in place of running it, without faking the service behind it:
 

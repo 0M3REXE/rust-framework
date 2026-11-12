@@ -98,12 +98,16 @@ impl RunInfo {
         self.finished_at
     }
 
-    /// The tokens the run is waiting for.
+    /// The tokens the run is waiting for, with a wait or an inbox.
     pub fn waiting_for(&self) -> impl Iterator<Item = &str> {
         self.steps
             .iter()
-            .filter(|step| step.kind == Kind::Wait && step.status == EntryStatus::Pending)
-            .map(|step| step.name.as_str())
+            .filter(|step| step.status == EntryStatus::Pending)
+            .filter_map(|step| match step.kind {
+                Kind::Wait => Some(step.name.as_str()),
+                Kind::Inbox => step.name.rsplit_once(" #").map(|(token, _)| token),
+                _ => None,
+            })
     }
 }
 
@@ -135,7 +139,9 @@ pub struct StepInfo {
 impl StepInfo {
     fn new(entry: Entry) -> Self {
         Self {
-            timed_out: entry.kind == Kind::Wait && entry.status == EntryStatus::Completed && entry.output.is_none(),
+            timed_out: matches!(entry.kind, Kind::Wait | Kind::Inbox)
+                && entry.status == EntryStatus::Completed
+                && entry.output.is_none(),
             kind: entry.kind,
             name: entry.name,
             status: entry.status,

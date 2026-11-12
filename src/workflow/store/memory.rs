@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 
-use super::{Claim, Entry, EntryStatus, Filter, Kind, NewRun, Outcome, RunRecord, Store};
+use super::{Claim, Entry, EntryStatus, Filter, NewRun, Outcome, RunRecord, Store};
 use crate::Result;
 use crate::workflow::{RunId, Status};
 
@@ -18,10 +18,10 @@ pub(crate) struct MemoryStore {
 struct State {
     /// Run IDs are ordered by time, so the map lists runs oldest first.
     runs: BTreeMap<RunId, Kept>,
-    /// The runs that wait for each token, with the value once one arrives.
-    waits: HashMap<String, Vec<(RunId, Option<String>)>>,
-    /// The values that arrived before any run waited for their token, and when.
-    early: HashMap<String, (String, Timestamp)>,
+    /// Each token's values, in the order they arrived, with when.
+    values: HashMap<String, Vec<(String, Timestamp)>>,
+    /// The runs that remember each token, with the number of the value each waits for now.
+    waits: HashMap<String, HashMap<RunId, Option<u32>>>,
 }
 
 struct Kept {
@@ -41,11 +41,23 @@ impl State {
         self.runs.get_mut(&id).filter(|kept| kept.run.status == Status::Running)
     }
 
-    fn stop_waiting(&mut self, id: RunId) {
-        self.waits.retain(|_, runs| {
-            runs.retain(|(run, _)| *run != id);
+    /// Forget the tokens the run waited for, with the values of those no other run remembers.
+    fn forget(&mut self, id: RunId) {
+        let values = &mut self.values;
+        self.waits.retain(|token, runs| {
+            runs.remove(&id);
+            if runs.is_empty() {
+                values.remove(token);
+            }
             !runs.is_empty()
         });
+    }
+
+    /// Whether the `number`th value of the token has arrived.
+    fn has_arrived(&self, token: &str, number: u32) -> bool {
+        self.values
+            .get(token)
+            .is_some_and(|values| values.len() >= number as usize)
     }
 }
 
@@ -92,61 +104,52 @@ impl Store for MemoryStore {
             .entries
             .iter_mut()
             .find(|recorded| recorded.kind == entry.kind && recorded.name == entry.name);
-        let taken = (entry.kind == Kind::Wait && entry.status == EntryStatus::Completed).then(|| entry.name.clone());
         match recorded {
             Some(recorded) => *recorded = entry,
             None => kept.entries.push(entry),
-        }
-        if let Some(token) = taken
-            && let Some(runs) = state.waits.get_mut(&token)
-        {
-            runs.retain(|(run, _)| *run != id);
-            if runs.is_empty() {
-                state.waits.remove(&token);
-            }
         }
 
         Ok(true)
     }
 
-    async fn wait(&self, id: RunId, token: &str) -> Result<Option<String>> {
+    async fn wait(&self, id: RunId, token: &str, number: u32) -> Result<Option<String>> {
         let mut state = self.state();
-        let waiting = state
-            .waits
+        let value = state
+            .values
             .get(token)
-            .and_then(|runs| runs.iter().find(|(run, _)| *run == id));
-        if let Some((_, value)) = waiting {
-            return Ok(value.clone());
-        }
-
-        let value = state.early.remove(token).map(|(value, _)| value);
+            .and_then(|values| values.get((number as usize).checked_sub(1)?))
+            .map(|(value, _)| value.clone());
         state
             .waits
             .entry(token.to_owned())
             .or_default()
-            .push((id, value.clone()));
+            .insert(id, value.is_none().then_some(number));
 
         Ok(value)
     }
 
-    async fn resume(&self, token: &str, value: String) -> Result<Vec<RunId>> {
-        let mut state = self.state();
-        let resumed: Vec<RunId> = state
-            .waits
-            .get_mut(token)
-            .into_iter()
-            .flatten()
-            .filter(|(_, held)| held.is_none())
-            .map(|(run, held)| {
-                *held = Some(value.clone());
-                *run
-            })
-            .collect();
-        if resumed.is_empty() {
-            state.early.insert(token.to_owned(), (value, Timestamp::now()));
+    async fn stop_waiting(&self, id: RunId, token: &str) -> Result<()> {
+        if let Some(waiting) = self.state().waits.get_mut(token).and_then(|runs| runs.get_mut(&id)) {
+            *waiting = None;
         }
 
-        Ok(resumed)
+        Ok(())
+    }
+
+    async fn resume(&self, token: &str, value: String) -> Result<Vec<RunId>> {
+        let mut state = self.state();
+        let values = state.values.entry(token.to_owned()).or_default();
+        values.push((value, Timestamp::now()));
+        let arrived = values.len();
+
+        Ok(state
+            .waits
+            .get(token)
+            .into_iter()
+            .flatten()
+            .filter(|(_, number)| number.is_some_and(|number| number as usize <= arrived))
+            .map(|(run, _)| *run)
+            .collect())
     }
 
     async fn renew(&self, id: RunId, lease: Duration) -> Result<bool> {
@@ -166,8 +169,15 @@ impl Store for MemoryStore {
         };
         kept.run.end(outcome, now);
         kept.leased_until = None;
-        if kept.run.status.has_ended() {
-            state.stop_waiting(id);
+        let status = kept.run.status;
+        match status {
+            Status::Completed => state.forget(id),
+            Status::Failed => {
+                for waiting in state.waits.values_mut().filter_map(|runs| runs.get_mut(&id)) {
+                    *waiting = None;
+                }
+            }
+            _ => {}
         }
 
         Ok(true)
@@ -214,7 +224,7 @@ impl Store for MemoryStore {
         kept.run.wake_at = None;
         kept.run.finished_at = Some(now);
         kept.leased_until = None;
-        state.stop_waiting(id);
+        state.forget(id);
 
         Ok(true)
     }
@@ -237,10 +247,10 @@ impl Store for MemoryStore {
         let state = self.state();
         let resumed: Vec<RunId> = state
             .waits
-            .values()
-            .flatten()
-            .filter(|(_, value)| value.is_some())
-            .map(|(run, _)| *run)
+            .iter()
+            .flat_map(|(token, runs)| runs.iter().map(move |(run, number)| (token, run, number)))
+            .filter(|(token, _, number)| number.is_some_and(|number| state.has_arrived(token, number)))
+            .map(|(_, run, _)| *run)
             .collect();
 
         Ok(state
@@ -269,7 +279,7 @@ impl Store for MemoryStore {
             .collect();
         for id in &finished {
             state.runs.remove(id);
-            state.stop_waiting(*id);
+            state.forget(*id);
         }
 
         Ok(finished.len() as u64)
@@ -277,9 +287,17 @@ impl Store for MemoryStore {
 
     async fn prune_resumes(&self, before: Timestamp) -> Result<u64> {
         let mut state = self.state();
-        let kept = state.early.len();
-        state.early.retain(|_, (_, kept_at)| *kept_at >= before);
+        let State { values, waits, .. } = &mut *state;
+        let mut deleted = 0;
+        values.retain(|token, values| {
+            if !waits.contains_key(token) {
+                let kept = values.len();
+                values.retain(|(_, arrived_at)| *arrived_at >= before);
+                deleted += kept - values.len();
+            }
+            !values.is_empty()
+        });
 
-        Ok((kept - state.early.len()) as u64)
+        Ok(deleted as u64)
     }
 }

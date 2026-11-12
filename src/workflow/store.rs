@@ -3,9 +3,15 @@
 //! The framework replays a run, retries its steps, encodes its values and dispatches its jobs. A
 //! store only keeps runs. It saves inputs, outputs and resume values as the JSON text it receives.
 //!
-//! A store must make two operations atomic. Everything else is a plain write:
+//! Each token has a list of the values resumes gave it, numbered from 1 in the order they
+//! arrived. A run reads the list by number: a wait reads value 1, and an inbox reads values 1, 2,
+//! 3 and on. Reading doesn't remove a value, so several runs may read one token, and a run that
+//! crashed after reading a value reads it again.
+//!
+//! A store must make three operations atomic. Everything else is a plain write:
 //!
 //! - Of two [`claim`](Store::claim) calls for one run, only one gets the lease.
+//! - Two [`resume`](Store::resume) calls for one token give their values different numbers.
 //! - A [`wait`](Store::wait) and a [`resume`](Store::resume) for one token can't miss each
 //!   other: either the `resume` returns the run that waits, or the `wait` returns the value.
 //!
@@ -130,18 +136,22 @@ pub enum Kind {
     Step,
     /// A sleep: `run.sleep(..)` or `run.sleep_until(..)`.
     Sleep,
-    /// A wait for a token: `run.wait_for(..)`.
+    /// A wait for a token: `run.wait_for(..)` or `run.wait()`.
     Wait,
+    /// One value of an inbox: `inbox.next()`. Its name is the token and the value's number, as
+    /// in `expenses.7.votes #2`.
+    Inbox,
 }
 
 impl Kind {
-    /// The kind's name, as a store may save it: `step`, `sleep` or `wait`.
+    /// The kind's name, as a store may save it: `step`, `sleep`, `wait` or `inbox`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Step => "step",
             Self::Sleep => "sleep",
             Self::Wait => "wait",
+            Self::Inbox => "inbox",
         }
     }
 
@@ -152,6 +162,7 @@ impl Kind {
             "step" => Some(Self::Step),
             "sleep" => Some(Self::Sleep),
             "wait" => Some(Self::Wait),
+            "inbox" => Some(Self::Inbox),
             _ => None,
         }
     }
@@ -194,14 +205,14 @@ impl EntryStatus {
     }
 }
 
-/// One line of a run's journal: a step, a sleep or a wait, and how far it has come. A run's
-/// entries are told apart by their kind and name.
+/// One line of a run's journal: a step, a sleep, a wait or an inbox value, and how far it has
+/// come. A run's entries are told apart by their kind and name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Entry {
-    /// Whether the entry is a step, a sleep or a wait.
+    /// Whether the entry is a step, a sleep, a wait or an inbox value.
     pub kind: Kind,
-    /// The step's or sleep's name, or the wait's token.
+    /// The step's or sleep's name, the wait's token, or the inbox's token and the value's number.
     pub name: String,
     /// How far the entry has come.
     pub status: EntryStatus,
@@ -301,14 +312,19 @@ pub struct Filter {
 ///         Ok(true)
 ///     }
 ///
-///     async fn wait(&self, id: RunId, token: &str) -> laravel::Result<Option<String>> {
-///         // Note that the run waits for the token, and return the token's value if one has arrived...
-///         # let _ = (id, token);
+///     async fn wait(&self, id: RunId, token: &str, number: u32) -> laravel::Result<Option<String>> {
+///         // Note that the run waits for the token's value with this number, and return it if it has arrived...
+///         # let _ = (id, token, number);
 ///         Ok(None)
 ///     }
 ///
+///     async fn stop_waiting(&self, id: RunId, token: &str) -> laravel::Result<()> {
+///         # let _ = (id, token);
+///         Ok(())
+///     }
+///
 ///     async fn resume(&self, token: &str, value: String) -> laravel::Result<Vec<RunId>> {
-///         // Give the value to the runs that wait for the token, and return them...
+///         // Add the value to the token's list, and return the runs that wait for it...
 ///         # let _ = (token, value);
 ///         Ok(Vec::new())
 ///     }
@@ -376,22 +392,27 @@ pub trait Store: Send + Sync + 'static {
     /// Of two calls for one run, only one may get [`Claim::Claimed`].
     fn claim(&self, id: RunId, lease: Duration) -> impl Future<Output = Result<Claim>> + Send;
 
-    /// Saves an entry, in place of the run's entry of the same kind and name. A completed
-    /// [`Kind::Wait`] entry also ends the run's [`wait`](Self::wait) for its token.
+    /// Saves an entry, in place of the run's entry of the same kind and name.
     ///
     /// Returns `false` when the run isn't [`Status::Running`], such as after a
     /// [`cancel`](Self::cancel). The run then stops before its next step.
     fn record(&self, id: RunId, entry: Entry) -> impl Future<Output = Result<bool>> + Send;
 
-    /// Notes that the run waits for `token`, and returns the token's value once a
-    /// [`resume`](Self::resume) has given one.
+    /// Notes that the run waits for the token's value numbered `number`, counting from 1 in the
+    /// order the values arrived, and returns that value when it has arrived. A run that gets its
+    /// value no longer waits for the token.
     ///
-    /// A value that arrived before any run waited for the token goes to the first run that does.
-    fn wait(&self, id: RunId, token: &str) -> impl Future<Output = Result<Option<String>>> + Send;
+    /// A run waits for one value of a token at a time: a later `wait` for the same token
+    /// replaces the number it waits for.
+    fn wait(&self, id: RunId, token: &str, number: u32) -> impl Future<Output = Result<Option<String>>> + Send;
 
-    /// Gives `value` to each run that waits for `token` without a value, and returns those runs.
-    /// When no run waits, keeps the value for the first run that does, in place of any value
-    /// kept earlier.
+    /// Notes that the run no longer waits for `token`, because its wait timed out.
+    fn stop_waiting(&self, id: RunId, token: &str) -> impl Future<Output = Result<()>> + Send;
+
+    /// Adds `value` to the end of the token's list, numbered one past the last, and returns the
+    /// runs that wait for a number up to it. The store keeps the value while a run that has
+    /// waited for the token remembers it, and otherwise until
+    /// [`prune_resumes`](Self::prune_resumes) deletes it.
     ///
     /// A `resume` and a [`wait`](Self::wait) for one token can't miss each other.
     fn resume(&self, token: &str, value: String) -> impl Future<Output = Result<Vec<RunId>>> + Send;
@@ -403,6 +424,11 @@ pub trait Store: Send + Sync + 'static {
 
     /// Saves how an advance ended at `now` and gives up the lease. [`RunRecord::end`] applies the
     /// outcome.
+    ///
+    /// A run that ends no longer waits. A failed run remembers the tokens it waited for, so a
+    /// [`retry`](Self::retry) reads on where it stopped. A completed run forgets them: the store
+    /// deletes the values of each token no other run remembers, so a later run that waits for
+    /// the token starts from value 1.
     ///
     /// Returns `false`, and saves nothing, when the run isn't [`Status::Running`].
     fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
@@ -416,7 +442,8 @@ pub trait Store: Send + Sync + 'static {
     /// The runs a filter selects, newest first.
     fn list(&self, filter: Filter) -> impl Future<Output = Result<Vec<RunRecord>>> + Send;
 
-    /// Makes a run [`Status::Cancelled`], finished at `now`. Returns `false` when the run has
+    /// Makes a run [`Status::Cancelled`], finished at `now`, and forgets the tokens it waited for,
+    /// as [`release`](Self::release) does for a completed run. Returns `false` when the run has
     /// already completed, failed or been cancelled, or doesn't exist.
     fn cancel(&self, id: RunId, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
 
@@ -425,15 +452,15 @@ pub trait Store: Send + Sync + 'static {
     fn retry(&self, id: RunId, now: Timestamp) -> impl Future<Output = Result<bool>> + Send;
 
     /// The runs that should have advanced by `now` and haven't: pending and waiting runs whose
-    /// `wake_at` has passed, waiting runs that a [`resume`](Self::resume) gave a value they
-    /// haven't taken, and running runs whose lease has run out.
+    /// `wake_at` has passed, waiting runs whose [`wait`](Self::wait) a [`resume`](Self::resume)
+    /// has answered, and running runs whose lease has run out.
     fn overdue(&self, now: Timestamp) -> impl Future<Output = Result<Vec<RunRecord>>> + Send;
 
-    /// Deletes the runs that finished before `before`, with their entries and waits. Returns how
-    /// many runs it deleted.
+    /// Deletes the runs that finished before `before`, with their entries, and forgets the tokens
+    /// they waited for. Returns how many runs it deleted.
     fn prune(&self, before: Timestamp) -> impl Future<Output = Result<u64>> + Send;
 
-    /// Deletes the values kept since before `before` that no run has waited for. Returns how
+    /// Deletes the values that arrived before `before` for tokens no run remembers. Returns how
     /// many it deleted.
     fn prune_resumes(&self, before: Timestamp) -> impl Future<Output = Result<u64>> + Send;
 }
@@ -442,7 +469,8 @@ pub(crate) trait ErasedStore: Send + Sync + 'static {
     fn create(&self, run: NewRun) -> BoxFuture<'_, Result<()>>;
     fn claim(&self, id: RunId, lease: Duration) -> BoxFuture<'_, Result<Claim>>;
     fn record(&self, id: RunId, entry: Entry) -> BoxFuture<'_, Result<bool>>;
-    fn wait<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
+    fn wait<'a>(&'a self, id: RunId, token: &'a str, number: u32) -> BoxFuture<'a, Result<Option<String>>>;
+    fn stop_waiting<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<()>>;
     fn resume<'a>(&'a self, token: &'a str, value: String) -> BoxFuture<'a, Result<Vec<RunId>>>;
     fn renew(&self, id: RunId, lease: Duration) -> BoxFuture<'_, Result<bool>>;
     fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> BoxFuture<'_, Result<bool>>;
@@ -469,8 +497,12 @@ impl<S: Store> ErasedStore for S {
         Box::pin(Store::record(self, id, entry))
     }
 
-    fn wait<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(Store::wait(self, id, token))
+    fn wait<'a>(&'a self, id: RunId, token: &'a str, number: u32) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(Store::wait(self, id, token, number))
+    }
+
+    fn stop_waiting<'a>(&'a self, id: RunId, token: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(Store::stop_waiting(self, id, token))
     }
 
     fn resume<'a>(&'a self, token: &'a str, value: String) -> BoxFuture<'a, Result<Vec<RunId>>> {
@@ -537,7 +569,8 @@ mod tests {
     }
 
     /// What every store must do: hand a run's lease to one claimer at a time, keep a resume
-    /// that arrives before its wait, and give a resume to the run that waits.
+    /// that arrives before its wait, give a resume to the run that waits, and number a token's
+    /// values in order.
     pub(crate) async fn contract(store: &dyn ErasedStore) {
         let now = Timestamp::from_second(1_800_000_000).unwrap();
         let id = RunId::generate();
@@ -581,10 +614,19 @@ mod tests {
 
         // A resume before the wait is kept; a wait before the resume is given the value...
         assert!(store.resume("early", "1".into()).await.unwrap().is_empty());
-        assert_eq!(store.wait(id, "early").await.unwrap().as_deref(), Some("1"));
-        assert_eq!(store.wait(id, "late").await.unwrap(), None);
+        assert_eq!(store.wait(id, "early", 1).await.unwrap().as_deref(), Some("1"));
+        assert_eq!(store.wait(id, "late", 1).await.unwrap(), None);
         assert_eq!(store.resume("late", "2".into()).await.unwrap(), [id]);
-        assert_eq!(store.wait(id, "late").await.unwrap().as_deref(), Some("2"));
+        assert_eq!(store.wait(id, "late", 1).await.unwrap().as_deref(), Some("2"));
+
+        // An inbox reads on by number, and a value that arrives while the run doesn't wait is kept...
+        assert!(store.resume("late", "3".into()).await.unwrap().is_empty());
+        assert_eq!(store.wait(id, "late", 2).await.unwrap().as_deref(), Some("3"));
+        assert_eq!(store.wait(id, "late", 3).await.unwrap(), None);
+        assert_eq!(store.resume("late", "4".into()).await.unwrap(), [id]);
+        assert_eq!(store.wait(id, "timeout", 1).await.unwrap(), None);
+        store.stop_waiting(id, "timeout").await.unwrap();
+        assert!(store.resume("timeout", "5".into()).await.unwrap().is_empty());
 
         assert!(
             store
@@ -599,27 +641,14 @@ mod tests {
                 .unwrap()
         );
         let overdue: Vec<RunId> = store.overdue(now).await.unwrap().iter().map(|run| run.id).collect();
-        assert_eq!(overdue, [id], "a resumed value the run hasn't taken is due");
+        assert_eq!(overdue, [id], "a value the run waits for and hasn't read is due");
 
-        // Taking the values ends the waits, so the run is no longer due...
+        // Reading the value ends the wait, so the run is no longer due...
         assert!(matches!(
             store.claim(id, Duration::ZERO).await.unwrap(),
             Claim::Claimed(..)
         ));
-        for token in ["early", "late"] {
-            let taken = Entry {
-                kind: Kind::Wait,
-                name: token.into(),
-                status: EntryStatus::Completed,
-                tries: 0,
-                output: Some("1".into()),
-                error: None,
-                wake_at: None,
-                started_at: now,
-                finished_at: Some(now),
-            };
-            assert!(store.record(id, taken).await.unwrap());
-        }
+        assert_eq!(store.wait(id, "late", 3).await.unwrap().as_deref(), Some("4"));
         assert!(
             store
                 .release(id, Outcome::Waiting { wake_at: None }, now)
@@ -649,6 +678,11 @@ mod tests {
         assert!(store.retry(id, now).await.unwrap());
         assert_eq!(store.find(id).await.unwrap().unwrap().status, Status::Pending);
         assert_eq!(store.overdue(now).await.unwrap().len(), 1);
+        assert_eq!(
+            store.wait(id, "late", 1).await.unwrap().as_deref(),
+            Some("2"),
+            "a retried run reads its values again"
+        );
         assert!(store.cancel(id, now).await.unwrap());
         assert!(!store.cancel(id, now).await.unwrap());
         assert_eq!(
@@ -664,7 +698,7 @@ mod tests {
         assert_eq!(
             store.prune_resumes(later).await.unwrap(),
             1,
-            "prune keeps values until asked"
+            "a cancelled run's values are gone, and prune keeps the others until asked"
         );
     }
 
@@ -702,7 +736,9 @@ mod tests {
                  tries INTEGER NOT NULL, output TEXT, error TEXT, wake_at BIGINT, started_at BIGINT NOT NULL, \
                  finished_at BIGINT, UNIQUE (run_id, kind, name))",
                 "CREATE TABLE workflow_waits (token VARCHAR(255) NOT NULL, run_id VARCHAR(36) NOT NULL, \
-                 value TEXT, created_at BIGINT NOT NULL, PRIMARY KEY (token, run_id))",
+                 number INTEGER, resumed_at BIGINT, PRIMARY KEY (token, run_id))",
+                "CREATE TABLE workflow_resumes (token VARCHAR(255) NOT NULL, number BIGINT NOT NULL, \
+                 value TEXT NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (token, number))",
             ] {
                 connection
                     .query(crate::db::sqlx::AssertSqlSafe(sql))

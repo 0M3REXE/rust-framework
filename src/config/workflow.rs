@@ -155,8 +155,8 @@ impl From<CustomStore> for StoreConfig {
     }
 }
 
-/// A store keeping runs in the `workflow_runs`, `workflow_steps` and `workflow_waits` tables, with
-/// the `database` driver.
+/// A store keeping runs in the `workflow_runs`, `workflow_steps`, `workflow_waits` and
+/// `workflow_resumes` tables, with the `database` driver.
 ///
 /// Table names may contain only letters, digits, and underscores, optionally qualified by a
 /// schema. A store without a `connection` uses the default connection.
@@ -176,11 +176,13 @@ pub struct DatabaseStore {
     pub steps_table: String,
     /// The table of the tokens that runs are waiting for.
     pub waits_table: String,
+    /// The table of the values resumes gave each token.
+    pub resumes_table: String,
 }
 
 impl DatabaseStore {
-    /// A store using the default database connection and the `workflow_runs`, `workflow_steps` and
-    /// `workflow_waits` tables.
+    /// A store using the default database connection and the `workflow_runs`, `workflow_steps`,
+    /// `workflow_waits` and `workflow_resumes` tables.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -188,6 +190,7 @@ impl DatabaseStore {
             runs_table: "workflow_runs".into(),
             steps_table: "workflow_steps".into(),
             waits_table: "workflow_waits".into(),
+            resumes_table: "workflow_resumes".into(),
         }
     }
 
@@ -210,10 +213,17 @@ impl DatabaseStore {
 
     /// Uses other tables, each optionally qualified by its schema.
     #[must_use]
-    pub fn tables(mut self, runs: impl Into<String>, steps: impl Into<String>, waits: impl Into<String>) -> Self {
+    pub fn tables(
+        mut self,
+        runs: impl Into<String>,
+        steps: impl Into<String>,
+        waits: impl Into<String>,
+        resumes: impl Into<String>,
+    ) -> Self {
         self.runs_table = runs.into();
         self.steps_table = steps.into();
         self.waits_table = waits.into();
+        self.resumes_table = resumes.into();
         self
     }
 }
