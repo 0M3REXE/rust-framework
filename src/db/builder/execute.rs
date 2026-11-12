@@ -849,12 +849,8 @@ impl<M> Builder<M> {
     }
 
     /// Delete matching rows and return how many were deleted.
-    ///
-    /// # Errors
-    /// Fails when the query has joins, a `having`, a union, an ordering, a limit, or an offset, or on
-    /// query errors.
     #[track_caller]
-    pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<M> {
+    pub(crate) fn delete_rows(&self) -> impl Future<Output = Result<u64>> + use<M> {
         let query = self.prepare(Statement::Delete(&self.select));
         async move { query.delete().await }
     }
@@ -1112,5 +1108,15 @@ impl Builder {
     #[track_caller]
     pub fn decrement<A: IntoExpr>(&self, column: &str, amount: A) -> impl Future<Output = Result<u64>> + use<A> {
         self.update(Values::new().set(column, col(column) - amount))
+    }
+
+    /// Delete matching rows and return how many were deleted.
+    ///
+    /// # Errors
+    /// Fails when the query has joins, a `having`, a union, an ordering, a limit, or an offset, or on
+    /// query errors.
+    #[track_caller]
+    pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<> {
+        self.delete_rows()
     }
 }

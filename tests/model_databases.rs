@@ -511,6 +511,13 @@ async fn query_contract(app: Application) -> laravel::Result<()> {
             2
         );
 
+        let leaves = Node::query().doesnt_have(Node::children).delete().await?;
+        assert_eq!(leaves, 1, "a delete with a subquery of the deleted table");
+        assert_eq!(Node::query().count().await?, 2);
+        assert_eq!(blue.labels().delete().await?, 1, "a delete through the join table");
+        let codes = Label::query().pluck(Label::code).await?;
+        assert_eq!(codes, ["rs"], "only the team's labels are deleted");
+
         Ok(())
     })
     .await

@@ -865,7 +865,7 @@ When you have only the keys, such as the IDs of the posts a user checked in a li
 let deleted = Post::destroy([1, 2, 3]).await?;
 ```
 
-To delete many rows without loading them, use the query builder: `Post::query().filter(..).delete()`.
+To delete many rows without loading them, call `delete` on a query, such as `Post::query().filter(..).delete()`. It returns how many rows it deleted, and, like a [query update](#updating-many-rows), it runs no hooks and dispatches no events. A relationship's query works too. `post.tags().delete()` deletes the post's tags themselves, so to only unlink them, [`detach`](model-relationships.md#attaching-and-syncing-join-rows) them instead.
 
 <a name="route-model-binding"></a>
 ## Route model binding
@@ -1112,7 +1112,7 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | `first_or_create` and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
 | `update!`, `update`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
-| `upsert`, `update!`, `update`, and `update_values` on a query, and the query builder's `insert` and `delete` | None | None |
+| `upsert`, and `update!`, `update`, `update_values`, and `delete` on a query, and the query builder's `insert` | None | None |
 
 <a name="testing"></a>
 ## Testing

@@ -542,6 +542,28 @@ impl<M: Model> Builder<M> {
         }
     }
 
+    /// Delete every row that the query matches, without loading the rows, and return how many were
+    /// deleted. It runs no hooks and dispatches no events. A query that joins other tables or
+    /// filters with a subquery, such as a `#[belongs_to_many]` relation's query, deletes the rows
+    /// whose keys it selects, as [`update`](Self::update) does.
+    ///
+    /// ```no_run
+    /// # use laravel::model::{HasMany, model};
+    /// # #[model] pub struct User { pub id: i64, #[has_many] pub posts: HasMany<Post> }
+    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64 }
+    /// # async fn example(user: User) -> laravel::Result<()> {
+    /// let deleted: u64 = user.posts().filter(Post::votes.lt(-10)).delete().await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the query has a `having`, a union, an ordering, a limit, or an offset, or on query
+    /// errors.
+    #[track_caller]
+    pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<M> {
+        single_table(self.clone().called_at(self.call_site())).delete_rows()
+    }
+
     /// Start an update that adds `amount` to `column` of every row the query matches, as
     /// `column = column + amount`.
     ///
