@@ -41,6 +41,9 @@ pub struct __RouteScope {
     pub field: &'static str,
     /// The relationship as `route:list` would name it, such as `User::posts`.
     pub name: &'static str,
+    /// Whether the relationship has a `filter`, so that it holds only some of the rows that an
+    /// unfiltered relationship between the same models holds.
+    pub filtered: bool,
     /// A query of the child's rows that the parent owns, as a `Builder` of the child.
     pub query: ScopeQuery,
 }
@@ -87,7 +90,8 @@ pub async fn __find_in_route<M: Model>(
 /// `#[belongs_to]` named after it, such as `Post::author` for `{author}`. Of the relationships
 /// between the two, the parent's named after the child's parameter in the plural wins, such as
 /// `User::posts` for `{post}`, then the child's named after the parent's parameter, then the
-/// parent's only one, then the child's only one.
+/// parent's only one, then the child's only one. A relationship without a `filter` counts as the
+/// only one when the others on its side have one.
 ///
 /// # Errors
 ///
@@ -114,9 +118,15 @@ fn scope<M: Model>(param: &__Parameter, parent: &__Parameter) -> Result<Option<&
             .find(|scope| scope.side == side && scope.field == field)
             .copied()
     };
-    let only = |side: __Side| match between.iter().filter(|scope| scope.side == side).collect::<Vec<_>>()[..] {
-        [scope] => Some(*scope),
-        _ => None,
+    // A filtered relationship next to an unfiltered one, such as `Team::admins` next to
+    // `Team::members`, holds some of its rows, so the unfiltered one owns the child.
+    let only = |side: __Side| {
+        let sides: Vec<&__RouteScope> = between.iter().filter(|scope| scope.side == side).copied().collect();
+        let unfiltered: Vec<&__RouteScope> = sides.iter().filter(|scope| !scope.filtered).copied().collect();
+        match (&sides[..], &unfiltered[..]) {
+            ([scope], _) | (_, [scope]) => Some(*scope),
+            _ => None,
+        }
     };
     let chosen = find(__Side::Parent, &plural)
         .or_else(|| find(__Side::Child, &parent.name))

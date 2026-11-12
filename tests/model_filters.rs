@@ -54,6 +54,10 @@ pub struct Comment {
 pub struct Role {
     pub id: i64,
     pub name: String,
+    #[belongs_to_many]
+    pub members: BelongsToMany<User, Membership>,
+    #[belongs_to_many(filter = Membership::level.eq("admin"))]
+    pub admins: BelongsToMany<User, Membership>,
 }
 
 #[join_row(table = "role_user")]
@@ -99,6 +103,9 @@ fn app(connection: ConnectionConfig) -> Application {
                 route.scope_bindings().group(|route| {
                     route.get("/boards/{board}/cards/{card}", |board: Board, card: Card| async move {
                         format!("{}: {}", board.name, card.title)
+                    });
+                    route.get("/roles/{role}/members/{user}", |role: Role, user: User| async move {
+                        format!("{}: {}", role.name, user.name)
                     });
                     route.get(
                         "/reviewers/{reviewer}/cards/{card}",
@@ -590,6 +597,14 @@ async fn nested_bindings_scope_through_the_filter(app: Application) -> laravel::
         .assert_see("Ann: open");
     app.get("/reviewers/1/cards/3").await.assert_not_found();
     app.get("/reviewers/2/cards/3").await.assert_not_found();
+
+    // `Role::members` and its filtered `Role::admins` both connect the two, and the unfiltered one
+    // scopes the binding: Taylor is a member but not an admin of `support`.
+    app.get("/roles/2/members/1")
+        .await
+        .assert_ok()
+        .assert_see("support: Taylor");
+    app.get("/roles/3/members/1").await.assert_not_found();
 
     Ok(())
 }

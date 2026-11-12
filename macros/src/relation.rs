@@ -1009,6 +1009,7 @@ impl Relation {
                 #body
             }
         };
+        let filtered = self.filter.is_some();
         let registration = quote! {
             ::laravel::__inventory::submit! {
                 ::laravel::model::__RouteScope {
@@ -1018,6 +1019,7 @@ impl Relation {
                     side: ::laravel::model::__Side::#side,
                     field: #field,
                     name: #name,
+                    filtered: #filtered,
                     query: #model::#method,
                 }
             }
