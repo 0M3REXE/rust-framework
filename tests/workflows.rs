@@ -172,7 +172,10 @@ async fn a_started_run_advances_on_the_queue_and_keeps_its_context() {
     assert_eq!(info.status(), workflow::Status::Completed);
     assert_eq!(info.output::<String>().unwrap().as_deref(), Some("team"));
     let json = serde_json::to_value(&info).unwrap();
-    assert_eq!((&json["status"], &json["output"]), (&"completed".into(), &"team".into()));
+    assert_eq!(
+        (&json["status"], &json["output"]),
+        (&"completed".into(), &"team".into())
+    );
     assert_eq!(
         info.steps().iter().map(|step| step.name()).collect::<Vec<_>>(),
         [

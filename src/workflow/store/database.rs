@@ -435,7 +435,7 @@ impl Store for DatabaseStore {
             .await?;
         let mut overdue = due | abandoned;
         if !resumed.is_empty() {
-            overdue = overdue | (col("status").eq(Status::Waiting.as_str()) & col("id").is_in(&resumed));
+            overdue |= col("status").eq(Status::Waiting.as_str()) & col("id").is_in(&resumed);
         }
 
         self.select(self.runs()?.filter(overdue).order_by("id")).await

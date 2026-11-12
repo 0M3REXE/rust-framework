@@ -689,7 +689,7 @@ mod tests {
                     .await
                     .unwrap();
             }
-            let database = Context::expect("a test")
+            let database = crate::context::Context::expect("a test")
                 .services()
                 .built::<crate::db::DatabaseManager>()
                 .unwrap();
@@ -700,6 +700,4 @@ mod tests {
         .await;
         std::fs::remove_dir_all(directory).unwrap();
     }
-
-    use crate::context::Context;
 }

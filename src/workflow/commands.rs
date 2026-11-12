@@ -134,12 +134,7 @@ fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
         entries.iter().map(|entry| {
             let took = entry
                 .finished_at
-                .map(|finished_at| {
-                    format!(
-                        "{:#}",
-                        SignedDuration::from(finished_at.duration_since(entry.started_at))
-                    )
-                })
+                .map(|finished_at| format!("{:#}", finished_at.duration_since(entry.started_at)))
                 .unwrap_or_default();
             vec![
                 Cell::new(entry.kind.as_str()),
