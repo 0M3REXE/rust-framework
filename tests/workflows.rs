@@ -3,12 +3,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use laravel::Application;
 use laravel::container::Inject;
 use laravel::event;
+use laravel::prelude::{Json, Params, StatusCode};
 use laravel::queue::Queueable;
 use laravel::task;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests, RunsWorkflows};
 use laravel::time::ToSpan;
 use laravel::workflow::events::{RunCancelled, RunCompleted, RunFailed};
-use laravel::workflow::{self, Run, StepFailed, workflow};
+use laravel::workflow::{self, Resume, Run, StepFailed, workflow};
 use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
@@ -78,6 +79,12 @@ fn app() -> Application {
         .with_services(|services| {
             services.instance(Records::default());
             services.instance(Tries::default());
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/expenses/{expense}/decided", decided);
+                route.post("/scans", scanned);
+            });
         })
         .create()
 }
@@ -285,42 +292,90 @@ fn path(url: &str) -> &str {
     url.strip_prefix("http://localhost").unwrap()
 }
 
+async fn decided(Params(expense): Params<i64>, resume: Resume<String>) -> String {
+    format!("expense {expense} {}: {:?}", resume.value, resume.outcome)
+}
+
+#[derive(Deserialize)]
+struct Scan {
+    total: i64,
+}
+
+async fn scanned(resume: Resume<Scan>) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "received": resume.value.total })),
+    )
+}
+
 #[tokio::test]
 async fn a_resume_url_resumes_the_wait_with_its_value_on_any_request() {
     let app = app();
     let token = "expenses/7 decision";
     let run = app.workflow(AwaitCallback { token: token.into() }).await;
     run.assert_waiting_for(token);
-    let (approve, plain) = app
+    let (url, expiring) = app
         .scope(async || {
             (
+                workflow::resume_url(token, "approved").unwrap().to_string(),
                 workflow::resume_url(token, "approved")
                     .unwrap()
                     .expires(1.hours())
-                    .redirect("/thanks")
                     .to_string(),
-                workflow::resume_url(token, "approved").unwrap().to_string(),
             )
         })
         .await;
 
-    app.get(path(&approve).replace("approved", "rejected"))
-        .await
-        .assert_forbidden();
-    app.get(path(&plain).replace("approved", "rejected"))
+    app.get(path(&url).replace("approved", "rejected"))
         .await
         .assert_forbidden();
     run.assert_waiting_for(token);
 
-    app.get(path(&approve))
-        .await
-        .assert_redirect_to("/thanks")
-        .assert_status(303);
+    app.get(path(&url)).await.assert_status(202);
     assert_eq!(output(&app, run.id()).await, Some("approved".into()));
 
-    app.post(path(&plain)).await.assert_status(202);
+    app.post(path(&expiring)).await.assert_status(202);
     app.travel(2.hours());
-    app.get(path(&approve)).await.assert_forbidden();
+    app.get(path(&expiring)).await.assert_forbidden();
+}
+
+#[tokio::test]
+async fn a_resume_url_answers_with_the_response_of_the_handler_it_names() {
+    let app = app();
+    let run = app
+        .workflow(AwaitCallback {
+            token: "expenses.7.decision".into(),
+        })
+        .await;
+    let url = app
+        .scope(async || {
+            workflow::resume_url("expenses.7.decision", "approved")
+                .unwrap()
+                .respond(decided, 7)
+                .unwrap()
+                .to_string()
+        })
+        .await;
+    assert!(
+        url.starts_with("http://localhost/expenses/7/decided?workflow_token="),
+        "{url}"
+    );
+
+    app.get(path(&url).replace("approved", "rejected"))
+        .await
+        .assert_forbidden();
+    app.get(path(&url).replace("/7/", "/8/")).await.assert_forbidden();
+    run.assert_waiting_for("expenses.7.decision");
+
+    app.get(path(&url))
+        .await
+        .assert_ok()
+        .assert_see("expense 7 approved: Delivered");
+    assert_eq!(output(&app, run.id()).await, Some("approved".into()));
+    app.get(path(&url))
+        .await
+        .assert_ok()
+        .assert_see("expense 7 approved: Kept");
 }
 
 #[tokio::test]
@@ -331,18 +386,31 @@ async fn a_webhook_url_resumes_the_wait_with_the_request_body() {
             token: "scans.1".into(),
         })
         .await;
-    let callback = app
-        .scope(async || workflow::webhook_url("scans.1").unwrap().respond(200, "OK").to_string())
+    let (plain, typed) = app
+        .scope(async || {
+            (
+                workflow::webhook_url("scans.1").unwrap().to_string(),
+                workflow::webhook_url("scans.1")
+                    .unwrap()
+                    .respond(scanned, ())
+                    .unwrap()
+                    .to_string(),
+            )
+        })
         .await;
 
-    app.post(path(&callback)).body("not json").await.assert_status(400);
+    app.post(path(&plain)).body("not json").await.assert_status(400);
+    app.post(path(&typed))
+        .json(serde_json::json!({ "total": "unknown" }))
+        .await
+        .assert_status(400);
     run.assert_waiting_for("scans.1");
 
-    app.post(path(&callback))
+    app.post(path(&typed))
         .json(serde_json::json!({ "total": 4200 }))
         .await
         .assert_ok()
-        .assert_see("OK");
+        .assert_json(serde_json::json!({ "received": 4200 }));
     assert_eq!(output(&app, run.id()).await, Some(serde_json::json!({ "total": 4200 })));
 }
 

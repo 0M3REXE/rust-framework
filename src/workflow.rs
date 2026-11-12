@@ -83,8 +83,10 @@ pub use self::registration::{__Registration, __WorkflowResult};
 pub use self::run::{Run, Sleep, Step, StepFailed, TimedWait, Wait, fatal};
 pub use self::start::PendingStart;
 use self::store::ErasedStore;
+#[doc(hidden)]
+pub use self::url::TakesResume;
 pub(crate) use self::url::routes;
-pub use self::url::{ResumeUrl, resume_url, webhook_url};
+pub use self::url::{Resume, ResumeUrl, resume_url, webhook_url};
 
 /// Make a [`Queueable`](crate::queue::Queueable) struct a durable workflow, from the `impl`
 /// holding its async `handle` method.
