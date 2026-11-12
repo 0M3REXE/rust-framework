@@ -425,7 +425,7 @@ fn single_table<M: Model>(query: Builder<M>) -> Builder<M> {
     let mut keys = query.retyped::<()>();
     keys.select.columns = vec![col(key.as_str()).alias("laravel_key")];
     let keys = keys.wrapped("laravel_keys").select(["laravel_key"]);
-    __query::<M>().filter(col(key).is_in(keys)).called_at(query.call_site())
+    query.reading(M::META.table).filter(col(key).is_in(keys))
 }
 
 /// Write the columns whose values differ from `before`, after the `updating` hook, with

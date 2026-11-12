@@ -2161,6 +2161,15 @@ async fn a_query_update_takes_the_models_typed_setters() -> laravel::Result<()> 
         let votes = User::query().order_by(User::id).pluck(User::votes).await?;
         assert_eq!(votes, [2, 9]);
 
+        let elsewhere = team.members().query().connection("directory");
+        let error = update!(elsewhere { votes: 0 }).await.unwrap_err();
+        assert!(
+            error.to_string().starts_with("database query on `directory`"),
+            "a joined update runs on the query's connection: {error}"
+        );
+        let votes = User::query().order_by(User::id).pluck(User::votes).await?;
+        assert_eq!(votes, [2, 9]);
+
         Ok(())
     })
     .await

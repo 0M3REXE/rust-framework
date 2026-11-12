@@ -285,11 +285,16 @@ impl<M> Builder<M> {
         }
     }
 
+    /// A query of `from` on this query's connection, with none of this query's clauses.
+    pub(crate) fn reading(&self, from: impl Into<Source>) -> Self {
+        let mut query = self.clone();
+        query.select = Select::new(from.into());
+        query
+    }
+
     /// A query of this query's rows, as a subquery under `alias`, on the same connection.
     pub(crate) fn wrapped(&self, alias: &str) -> Self {
-        let mut outer = self.clone();
-        outer.select = Select::new(sub(self.clone(), alias));
-        outer
+        self.reading(sub(self.clone(), alias))
     }
 
     /// Where the queries this runs report that they were called.
